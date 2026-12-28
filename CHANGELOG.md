@@ -5,6 +5,13 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.92.1 — unreleased
+
+- Conditional formats select the cells that Excel for Windows selects for more
+  criteria of COUNTIF, SUMIF, AVERAGEIF and the functions with several criteria:
+  `<>` with a number, comparisons without a value, TRUE and FALSE, `~`,
+  percentages, grouped numbers and full-width digits.
+
 ## 0.92.0 — 2026-12-28
 
 Minor release. It adds a heading outline for Word documents, cancellation of

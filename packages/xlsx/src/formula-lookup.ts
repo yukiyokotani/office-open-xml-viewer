@@ -1,6 +1,6 @@
 import {
   below, type Column, type ColumnIndex, compilePattern, criterionNumber, EvalArray, evalArray, type EvalScalar,
-  type EvalValue, foldText, formulaError, FormulaErrorValue, FormulaFailure, type FormulaFunction, isLogicalSpelling, MAX_AREA_CELLS, operand,
+  type EvalValue, foldText, formulaError, FormulaErrorValue, FormulaFailure, type FormulaFunction, MAX_AREA_CELLS, operand,
   type PlainScalar, singleCellValue, textOperandMatch, textOrder, toBool, toNum,
 } from './formula-values.js';
 
@@ -102,8 +102,7 @@ function positions(area: EvalArray, lists: (index: ColumnIndex) => Lists, most =
  *  same for all of one list. */
 const listsOf = (key: Key) => ({ equal }: ColumnIndex): Lists => [
   equal.get(key),
-  ...(typeof key === 'number' ? [equal.get(SPELLED + key)]
-    : typeof key === 'string' ? [equal.get(ERROR + key), isLogicalSpelling(key) ? equal.get(key === 'true') : undefined] : []),
+  typeof key === 'boolean' ? undefined : equal.get((typeof key === 'number' ? SPELLED : ERROR) + key),
 ];
 
 export function countBlanks(area: EvalArray): number {

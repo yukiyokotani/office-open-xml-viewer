@@ -354,14 +354,19 @@ export function parseNumericText(s: string): number | null {
 }
 
 /** The number a criterion or a cell text spells for COUNTIF and its relatives.
- *  Excel keeps 15 significant digits and replaces the further ones with 0
- *  (Microsoft "Excel specifications and limits"), so longer identifiers that
- *  agree in the first 15 are equal there. */
+ *  Measured in Excel for Windows: also with full-width digits, a percent sign or
+ *  thousands separators, and with 15 significant digits, so longer identifiers
+ *  that agree in those are equal. A currency or a date, which Excel reads as its
+ *  locale does, is not read; `,` groups digits, as `.` is the decimal point. */
 export function criterionNumber(s: string): number | null {
-  const n = parseNumericText(s);
-  if (n === null || s.length <= 15) return n;
+  if (!/^ *[+-]?[.\d\uff10-\uff19]/u.test(s)) return null;
+  const text = !/[,%\uff10-\uff19]/u.test(s) ? s : s.replace(/[\uff10-\uff19]/gu, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/^ *[+-]?\d{1,3}(?:,\d{3})+(?![\d,])/u, (grouped) => grouped.replace(/,/gu, ''))
+    .replace(/([\d.])%( *)$/u, '$1e-2$2');
+  const n = parseNumericText(text);
+  if (n === null || text.length <= 15) return n;
   let digits = 0;
-  return parseNumericText(s.replace(/[eE].*|\d/gsu, (c) => (
+  return parseNumericText(text.replace(/[eE].*|\d/gsu, (c) => (
     c <= '9' && (digits || c !== '0') && ++digits > 15 ? '0' : c)));
 }
 
@@ -581,9 +586,9 @@ export function textOperandMatch(pattern: WildcardPattern | string, text: string
 
 // ── Text that may be a number ──────────────────────────────────────────────
 
-// Library policy: a criterion with an order whose text Excel might read as a
-// number in some locale (separators, currency, percent, dates, times) is not
-// compared as either a number or a text without Excel evidence.
+// Library policy: a criterion with an order whose text Excel reads as a number in
+// some locale only (currency, dates, times) is not compared as either: Excel with
+// a Japanese locale orders the text 1/2/2024, and reads 2024/1/2 as a date.
 const NUMBER_LIKE_CHARS = /^[\s\d.,:/+\-%$¥€£()eE]*$/u;
 const DIGIT = /\d/u;
 

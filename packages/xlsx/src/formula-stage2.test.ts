@@ -131,8 +131,8 @@ describe('criteria', () => {
   });
 
   it.each([
-    // An equality reads a text that spells a number; an order ignores it.
-    ['COUNTIF(B1:B5,"=10")', 3], ['COUNTIF(B1:B5,10)', 3], ['COUNTIF(B1:B5,"<>10")', 2], ['COUNTIF(B1:B5,">1")', 4],
+    // Only `=` reads a text that spells a number.
+    ['COUNTIF(B1:B5,"=10")', 3], ['COUNTIF(B1:B5,10)', 3], ['COUNTIF(B1:B5,"<>10")', 3], ['COUNTIF(B1:B5,">1")', 4],
     ['SUMIF(B1:B5,10)', 20], ['SUMIF(B1:B5,"10",B1:B5)', 20], ['AVERAGEIF(B4:B5,10,B1)', 6.5],
     ['COUNTIFS(B1:B5,10)', 3], ['SUMIFS(B1:B5,B1:B5,"10")', 20], ['_xlfn.MAXIFS(B1:B4,B2:B5,10)', 10],
     // MATCH does not.
@@ -146,7 +146,7 @@ describe('criteria', () => {
     const count = evalIn([...texts.map((text, i) => t(i + 1, 1, text)), n(12, 1, 7), n(13, 1, 8)]);
     for (const area of ['A1:A20', 'IF(TRUE,A1:A20)']) {
       for (const [criterion, expected] of [
-        ['A1', 6], ['A12', 6], ['"=7"', 6], ['"<>7"', 14], ['A6', 2], ['"x7"', 1], ['">7"', 1],
+        ['A1', 6], ['A12', 6], ['"=7"', 6], ['"<>7"', 19], ['A6', 2], ['"x7"', 1], ['">7"', 1],
         // 15 digits are significant.
         ['A8', 2], ['A10', 1], ['""', 8], ['"="', 7], ['"<>"', 13],
       ] as const) expect([area, criterion, count(`COUNTIF(${area},${criterion})`)]).toEqual([area, criterion, value(expected)]);
@@ -158,7 +158,7 @@ describe('criteria', () => {
     const code = codeIn(cells);
     for (const area of ['A1:A9', 'IF(TRUE,A1:A9)']) {
       for (const [formula, expected] of [
-        [`COUNTIF(${area},A1)`, 2], [`COUNTIF(${area},"${text}")`, 2], [`COUNTIF(${area},"="&A1)`, 2], [`COUNTIF(${area},"<>"&A1)`, 7],
+        [`COUNTIF(${area},A1)`, 2], [`COUNTIF(${area},"${text}")`, 2], [`COUNTIF(${area},"="&A1)`, 2], [`COUNTIF(${area},"<>"&A1)`, /^[\d,%]+$/u.test(text) ? 9 : 7],
         [`COUNTIF(${area},7)`, 2], [`COUNTIF(${area},">6")`, 1], [`SUMIF(${area},A1,B1:B9)`, 4], [`AVERAGEIF(${area},A1,B1:B9)`, 2],
       ] as const) expect([formula, code(formula)]).toEqual([formula, value(expected)]);
     }
@@ -172,16 +172,15 @@ describe('criteria', () => {
     ['COUNTIF(B1:B4,A8)', 0], ['SUMIF(B1:B4,A8)', 0],
     // A logical or an error in any case; an order ignores cells of another type.
     ['COUNTIF(A7,"true")', 1], ['COUNTIF(B7,"#n/a")', 1], ['COUNTIF(A1:A7,">0")', 1], ['COUNTIF(A1:A7,"<m")', 3],
-    ['COUNTIF(B1:B4,"5%")', 0], ['COUNTIF(B1:B4,"1/2/2024")', 0], ['COUNTIF(A1:A4,"ß")', 0],
-    ['COUNTIF(B1:B8,">")', 2], ['COUNTIF(B1:B8,"<")', 0],
+    ['COUNTIF(B1:B4,"5%")', 0], ['COUNTIF(B1:B4,">1,000")', 0], ['COUNTIF(B1:B4,"1/2/2024")', 0], ['COUNTIF(A1:A4,"ß")', 0],
+    ['COUNTIF(B1:B8,">")', 0], ['COUNTIF(B1:B8,"<")', 0],
   ] as const)('answers %s', (formula, expected) => {
     expect(ev(formula)).toEqual(value(expected));
   });
 
   it.each([
     // The order of a locale-dependent operand, a stray tilde, and long criteria.
-    'COUNTIF(B1:B4,">1,000")', 'COUNTIF(B1:B4,"<=1/2/2024")',
-    'COUNTIF(A1:A4,"a~b")', 'COUNTIF(A1:A4,"a~")', `COUNTIF(A1:A4,"${'x'.repeat(256)}")`,
+    'COUNTIF(B1:B4,">$1")', 'COUNTIF(B1:B4,"<=1/2/2024")', 'COUNTIF(A1:A4,"a~b*")', 'COUNTIF(A1:A4,"a?~")', `COUNTIF(A1:A4,"${'x'.repeat(256)}")`,
   ])('%s is unsupported', (formula) => {
     expect(ev(formula)).toEqual(unsupported);
   });
@@ -198,13 +197,13 @@ describe('criteria', () => {
     expect(evalIn([n(1, 1, 7), n(1, 2, 2), n(2, 2, 4), t(3, 1, ''), n(3, 2, 6)])('AVERAGEIF(A1:A3,"",B1:B3)')).toEqual(value(5));
   });
 
-  it('reads an empty AVERAGEIF criterion as 0 and ignores logical and empty cells', () => {
+  it('reads an empty AVERAGEIF criterion as 0 and ignores empty targets', () => {
     const ev2 = evalIn([n(1, 1, 0), n(2, 1, 5), n(1, 2, 4), n(2, 2, 6)]);
     expect(ev2('AVERAGEIF(A1:A2,C1,B1:B2)')).toEqual(value(4));
     const ev3 = evalIn([b(1, 1, true), n(2, 1, 5), n(1, 2, 4), n(2, 2, 6)]);
-    // A1 (TRUE) and A3 (blank) are ignored; only A2 is tested.
-    expect(ev3('AVERAGEIF(A1:A3,"<>5",B1:B3)')).toEqual({ kind: 'error' });
-    expect(evalIn([b(1, 1, true), n(2, 1, 6), n(1, 2, 100), n(2, 2, 20)])('AVERAGEIF(A1:A2,"<>5",B1:B2)')).toEqual(value(20));
+    // A1 (TRUE) counts as in Excel; the target of A3 is blank.
+    expect(ev3('AVERAGEIF(A1:A3,"<>5",B1:B3)')).toEqual(value(4));
+    expect(evalIn([b(1, 1, true), n(2, 1, 6), n(1, 2, 100), n(2, 2, 20)])('AVERAGEIF(A1:A2,"<>5",B1:B2)')).toEqual(value(60));
     expect(ev3('AVERAGEIF(A1:A2,5,B1:B2)')).toEqual(value(6));
   });
 });

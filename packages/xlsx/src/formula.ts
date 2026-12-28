@@ -8,7 +8,7 @@ import {
   applyCmp, asciiFold, broadcast, type Column, compilePattern, criterionNumber, EvalArray, errorOf, evalArray, type EvalCtx,
   type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
-  keptRows, MAX_AREA_CELLS, numberOf, numbersOf, operand, singleCellValue, type Texts, textEquals, textOperandMatch, textOrder, toBool, toNum,
+  keptRows, MAX_AREA_CELLS, numberOf, numbersOf, operand, singleCellValue, type Texts, textEquals, textLogical, textOperandMatch, textOrder, toBool, toNum,
   toScalar, toStr,
 } from './formula-values.js';
 export type { FormulaEvaluation } from './formula-values.js';
@@ -736,7 +736,7 @@ function selection(
     let most = 0;
     if (share < 1 && name !== 'COUNTIF') {
       partOf(swept!.rect, sheet).eachColumn((column) => {
-        most = Math.max(most, lookup ? 1 : 3 * columnIndex(column).largest);
+        most = Math.max(most, lookup ? 1 : 2 * columnIndex(column).largest);
       });
     }
     const scans = share && Math.min(times * share, different(i));
@@ -1664,18 +1664,16 @@ function roundHalfAwayFromZero(x: number, digits: number): number {
 // logical, or text that is a comparison operator followed by an operand.
 // Text operands match without regard to case (Microsoft COUNTIF: "Criteria
 // aren't case sensitive") and with the wildcards `?` (one character) and `*`
-// (any sequence); `~` before `?`, `*` or `~` makes it literal. Microsoft
-// COUNTIF: "Excel ignores blank and text values" for a numeric criterion, and
-// the function "returns incorrect results ... to match strings longer than 255
-// characters", so a criterion longer than that is unsupported, as are
-// a stray `~` and the order of an operand that is a number only in some locale.
-// No cell of the range makes a criterion unsupported: one such cell would take
-// the format from the whole range. These pairings follow Excel's generally known
-// results, not a control of this library: an equality also matches a text that
-// spells the number; `""`, `"="` and `"<>"` treat empty text as
-// `emptyOperandCriterion` says; an order ignores cells of another type; and the
-// *IFS functions read a blank or a logical cell of a range as the others do. The
-// rest keep the results of the previous evaluator.
+// (any sequence); in a criterion with either, `~` before `?`, `*` or `~` makes it
+// literal. Microsoft COUNTIF: "Excel ignores blank and text values" for a numeric
+// criterion, and the function "returns incorrect results ... to match strings
+// longer than 255 characters", so a criterion longer than that is unsupported, as
+// are a stray `~` in a pattern and the order of an operand that is a number only
+// in some locale. No cell of the range makes a criterion unsupported: one such
+// cell would take the format from the whole range. The pairings of criteria and
+// cells below were measured in control workbooks in Excel for Windows, except
+// errors, which keep the results of the previous evaluator. One of them is not
+// implemented: Excel takes ß and ss for equal here, though not in MATCH.
 
 /** A whole-cell predicate. */
 interface Criterion {
@@ -1698,34 +1696,31 @@ function compareNumbers(op: string, a: number, b: number): boolean {
   }
 }
 
-/** A number criterion with comparison `op`. `=` and `<>` take a text that spells
- * a number as that number, while an order ignores every text. A text that is a
- * number only in some locale (a date, a percentage, a grouped number) is not
- * equal to any, as in 0.91.2: a rule that takes a second spelling of a value for
- * another value is better than none for the whole range. */
+/** A number criterion with comparison `op`. Only `=` takes a text that spells a
+ * number as that number: `<>` leaves out the equal number cells, and an order
+ * ignores every text. */
 function numberCriterion(op: string, n: number): Criterion {
-  const equality = op === '=' || op === '<>';
   return Object.assign((v: EvalScalar) => {
-    const number = typeof v === 'string' && equality ? criterionNumber(v) : v;
-    // Other text, blank, logical and error cells are not that number: only `<>`
-    // matches them (the previous evaluator's result; OpenFormula §4.11.8).
+    const number = typeof v === 'string' && op === '=' ? criterionNumber(v) : v;
     return typeof number === 'number' ? compareNumbers(op, number, n) : op === '<>';
   }, op === '=' ? { key: n } : {});
 }
 
+/** A logical criterion with `=`/`<>`/no operator, also written as text. It is
+ *  about logical cells only, not about texts such as `TRUE`. */
+function logicalCriterion(equal: boolean, logical: boolean): Criterion {
+  return Object.assign((v: EvalScalar) => (v === logical) === equal, equal ? { key: logical } : {});
+}
+
 /** A text criterion with `=`/`<>`/no operator: wildcard text equality. It also
- *  matches the logical or the error it spells. */
-function textEqualityCriterion(op: string, operand: string): Criterion {
-  const pattern = compilePattern(operand);
-  const equal = op !== '<>';
+ *  matches the error it spells. */
+function textEqualityCriterion(equal: boolean, operand: string): Criterion {
+  const pattern = /[*?]/u.test(operand) ? compilePattern(operand) : foldText(operand);
   const folded = asciiFold(operand);
-  return Object.assign((v: EvalScalar) => {
-    if (typeof v === 'string') return textOperandMatch(pattern, v) === equal;
+  return Object.assign((v: EvalScalar) => (typeof v === 'string' ? textOperandMatch(pattern, v)
     // Compare lengths first: a cached error string can be long.
-    const spelling = typeof v === 'boolean' ? String(v)
-      : v instanceof FormulaErrorValue && v.code.length === operand.length ? asciiFold(v.code) : null;
-    return (spelling === folded) === equal;
-  }, equal && typeof pattern === 'string' ? { key: pattern } : {});
+    : v instanceof FormulaErrorValue && v.code.length === operand.length && asciiFold(v.code) === folded) === equal,
+  equal && typeof pattern === 'string' ? { key: pattern } : {});
 }
 
 /** A criterion without an operand. `""` matches a blank cell and one that holds
@@ -1752,16 +1747,17 @@ function compileCriterion(criteria: EvalValue): Criterion {
   // An error-valued criterion is not modeled.
   if (raw instanceof FormulaErrorValue) throw new FormulaFailure('unsupported');
   if (typeof raw === 'number' || raw === null) return numberCriterion('=', raw ?? 0);
-  if (typeof raw === 'boolean') return Object.assign((v: EvalScalar) => v === raw, { key: raw });
+  if (typeof raw === 'boolean') return logicalCriterion(true, raw);
   if (raw.length > MAX_CRITERIA_TEXT) throw new FormulaFailure('unsupported');
   const m = /^(<=|>=|<>|<|>|=)?([\s\S]*)$/u.exec(raw)!;
   const op = m[1] ?? '=';
   const operand = m[2]!;
   const equality = op === '=' || op === '<>';
-  if (operand === '' && equality) return emptyOperandCriterion(m[1]);
+  // An order without an operand matches nothing.
+  if (operand === '') return equality ? emptyOperandCriterion(m[1]) : () => false;
   const n = criterionNumber(operand);
   if (n !== null) return numberCriterion(op, n);
-  if (equality) return textEqualityCriterion(op, operand);
+  if (equality) return isLogicalSpelling(operand) ? logicalCriterion(op === '=', textLogical(operand)) : textEqualityCriterion(op === '=', operand);
   if (isNumberLikeText(operand)) throw new FormulaFailure('unsupported');
   return textOrderCriterion(op, operand);
 }
@@ -1815,14 +1811,12 @@ function sumIf(source: EvalValue, criteria: EvalValue, target: (i: number) => Ev
 // Unresolved, kept as before without Excel evidence: an index past a shorter
 // computed target is counted instead of treated as a blank. A matched text or
 // logical target is ignored: Microsoft documents #DIV/0! for text-only cells.
-// A matched error is unsupported.
+// A matched error is unsupported. Microsoft also documents that logical cells of
+// the range are ignored, but Excel for Windows matches them as COUNTIF does.
 function averageIf(source: EvalValue, criteria: EvalValue, target: (i: number) => EvalScalar | undefined): EvalScalar {
-  const criterion = compileCriterion(criteria);
-  // Microsoft AVERAGEIF: cells of the range that hold a logical are ignored.
-  const pred: Criterion = Object.assign((v: EvalScalar) => typeof v !== 'boolean' && criterion(v), { key: criterion.key });
   let sum = 0;
   let count = 0;
-  for (const i of selected(source, pred)) {
+  for (const i of selected(source, compileCriterion(criteria))) {
     const t = target(i);
     if (t === null || typeof t === 'string' || typeof t === 'boolean') continue;
     if (typeof t === 'number') sum += t;
