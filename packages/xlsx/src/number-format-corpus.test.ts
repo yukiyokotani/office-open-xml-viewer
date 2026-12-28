@@ -147,6 +147,19 @@ table('fractions (§18.8.30 built-in ids 12/13 & p.1786-1787 ? rule)', [
   [4, '# ?/?', '4    ', 'XL'],
   // Zero is not blanked with its fraction.
   [0, '# ?/?', '0    ', 'XL'],
+  // The text of the format stays around the fraction (Excel 16, issue #3183).
+  [-1.5, '# ?/?;[Red]-# ?/?', '-1 1/2', 'XL'],
+  [-1.5, '# ?/?;(# ?/?)', '(1 1/2)', 'XL'],
+  [-0.25, '?/8;(?/8)', '(2/8)', 'XL'],
+  [1.5, '$# ?/?', '$1 1/2', 'XL'],
+  [1.5, '# ?/?"kg"', '1 1/2kg', 'XL'],
+  [0.25, '?/8" in"', '2/8 in', 'XL'],
+  // The minus of a single section stands before the text, as in `$0.00`.
+  [-1.5, '$# ?/?', '-$1 1/2', 'XL'],
+  // An integral value keeps the text around the blanked group.
+  [2, '$# ?/?"kg"', '$2    kg', 'XL'],
+  // A slash without a denominator after it is text.
+  [5.5, '0.0/"h"', '5.5/h', 'XL'],
 ]);
 
 // ── Sign sections (§18.8.31 "Number Format Codes") ──────────────────────────
