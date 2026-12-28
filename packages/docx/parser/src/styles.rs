@@ -2586,11 +2586,11 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             // adjacent borders, so they only need to be internally consistent.
             let width = attr_w(node, "sz")
                 .and_then(|s| s.parse::<f64>().ok())
-                .map(|v| v / 8.0)
+                .map(|v| v.max(0.0) / 8.0)
                 .unwrap_or(0.5);
             let space = attr_w(node, "space")
                 .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(1.0);
+                .map_or(1.0, |v| v.max(0.0));
             let color = attr_w(node, "color")
                 .filter(|c| c != "auto")
                 .map(|c| c.to_lowercase());
@@ -3552,7 +3552,7 @@ fn parse_edge_border(node: roxmltree::Node) -> EdgeBorder {
     let style = attr_w(node, "val").unwrap_or_else(|| "none".to_string());
     let width = attr_w(node, "sz")
         .and_then(|v| v.parse::<f64>().ok())
-        .map(|v| v / 8.0)
+        .map(|v| v.max(0.0) / 8.0)
         .unwrap_or(0.5);
     let color = attr_w(node, "color")
         .filter(|c| c != "auto")

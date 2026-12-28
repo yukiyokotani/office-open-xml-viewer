@@ -25,6 +25,13 @@ the corresponding minor release.
   criteria of COUNTIF, SUMIF, AVERAGEIF and the functions with several criteria:
   `<>` with a number, comparisons without a value, TRUE and FALSE, `~`,
   percentages, grouped numbers and full-width digits.
+- **Word: page number in a text box:** a `PAGE` field in a text box of the body
+  now follows the first number and the format of its section.
+- **Word and PowerPoint:** a page or slide size that is not positive, an unknown
+  text direction, a negative border and a cell over billions of columns no longer
+  keep a file from opening.
+- **Files whose main part has another name**, such as `word/document2.xml`, now
+  open (#3180, thanks to @VVlasy).
 
 ## 0.92.0 — 2026-12-28
 

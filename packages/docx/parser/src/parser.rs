@@ -8266,15 +8266,29 @@ fn read_section_break_type(sect_pr: roxmltree::Node) -> Option<String> {
 /// as before (both carriers are `skip_serializing_if = "Option::is_none"`);
 /// any other value (most commonly "tbRl" for vertical Japanese) is carried
 /// through verbatim so the renderer decides which are vertical (see
-/// `isVerticalSection`). The parser does not validate the enum — an unknown
-/// value is carried and the renderer treats it as horizontal, the safe
-/// default. Single extraction source for BOTH the body-level
+/// `isVerticalSection`). A value of neither set is dropped, hence horizontal:
+/// the layout rejects one. Single extraction source for BOTH the body-level
 /// `SectionProps.text_direction` and the per-terminating-section
 /// `SectionBreak.text_direction` (issue #1000).
 fn read_text_direction(sect_pr: roxmltree::Node) -> Option<String> {
     child_w(sect_pr, "textDirection")
         .and_then(|n| attr_w(n, "val"))
-        .filter(|td| td != "lrTb")
+        .filter(|td| {
+            matches!(
+                td.as_str(),
+                "tbRl"
+                    | "btLr"
+                    | "lrTbV"
+                    | "tbLrV"
+                    | "tbRlV"
+                    | "tb"
+                    | "rl"
+                    | "lr"
+                    | "tbV"
+                    | "rlV"
+                    | "lrV"
+            )
+        })
 }
 
 /// ECMA-376 §17.6.12 `<w:pgNumType>` — parse a section's page-numbering settings.
@@ -8340,7 +8354,7 @@ fn parse_page_border_edge(node: roxmltree::Node) -> Option<PageBorderEdge> {
     // when absent). space is a plain point count (0–31) for page borders.
     let width = attr_w(node, "sz")
         .and_then(|v| v.trim().parse::<f64>().ok())
-        .map(|v| v / 8.0)
+        .map(|v| v.max(0.0) / 8.0)
         .unwrap_or(0.5);
     let space = attr_w(node, "space")
         .and_then(|v| v.trim().parse::<f64>().ok())
@@ -8398,6 +8412,14 @@ fn spec_default_geom() -> SectionGeom {
     }
 }
 
+/// A page width or height of `<w:pgSz>` in points. One that is not positive
+/// counts as absent: no page can be laid out on it.
+fn page_extent(pg_sz: roxmltree::Node, name: &str) -> Option<f64> {
+    attr_w(pg_sz, name)
+        .map(|value| twips_to_pt(&value))
+        .filter(|extent| *extent > 0.0)
+}
+
 /// ECMA-376 §17.6.13 `<w:pgSz>` + §17.6.11 `<w:pgMar>` — extract a section's page
 /// geometry from its `<w:sectPr>` into a `SectionGeom`. Returns `None` when the
 /// sectPr declares NEITHER `<w:pgSz>` NOR `<w:pgMar>` (a section that inherits both
@@ -8414,11 +8436,11 @@ fn section_geom(sect_pr: roxmltree::Node) -> Option<SectionGeom> {
     // Spec defaults (identical to parse_section's fallback).
     let mut geom = spec_default_geom();
     if let Some(pg_sz) = pg_sz {
-        if let Some(w) = attr_w(pg_sz, "w") {
-            geom.page_width = twips_to_pt(&w);
+        if let Some(w) = page_extent(pg_sz, "w") {
+            geom.page_width = w;
         }
-        if let Some(h) = attr_w(pg_sz, "h") {
-            geom.page_height = twips_to_pt(&h);
+        if let Some(h) = page_extent(pg_sz, "h") {
+            geom.page_height = h;
         }
     }
     if let Some(pg_mar) = pg_mar {
@@ -8451,12 +8473,8 @@ fn section_page_geometry_wire(sect_pr: roxmltree::Node) -> Option<SectionPageGeo
         return None;
     }
     Some(SectionPageGeometryWire {
-        page_width: page_size
-            .and_then(|node| attr_w(node, "w"))
-            .map(|value| twips_to_pt(&value)),
-        page_height: page_size
-            .and_then(|node| attr_w(node, "h"))
-            .map(|value| twips_to_pt(&value)),
+        page_width: page_size.and_then(|node| page_extent(node, "w")),
+        page_height: page_size.and_then(|node| page_extent(node, "h")),
         margin_top: margins
             .and_then(|node| attr_w(node, "top"))
             .map(|value| twips_to_pt(&value)),
@@ -20636,11 +20654,7 @@ fn parse_table_with_diagnostics(
         let mut grid_col = 0usize;
         let mut cell_conds: Vec<CondFmt> = Vec::with_capacity(tc_nodes.len());
         for tc in &tc_nodes {
-            let span: usize = child_w(*tc, "tcPr")
-                .and_then(|p| child_w(p, "gridSpan"))
-                .and_then(|g| attr_w(g, "val"))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1);
+            let span = grid_span(child_w(*tc, "tcPr")) as usize;
             let cell_cnf = child_w(*tc, "tcPr")
                 .and_then(|p| child_w(p, "cnfStyle"))
                 .and_then(|c| attr_w(c, "val"));
@@ -21054,11 +21068,7 @@ fn parse_table_cell(
 ) -> DocTableCell {
     let tc_pr = child_w(node, "tcPr");
 
-    let col_span = tc_pr
-        .and_then(|p| child_w(p, "gridSpan"))
-        .and_then(|g| attr_w(g, "val"))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
+    let col_span = grid_span(tc_pr);
 
     // ECMA-376 §17.4.84: ST_Merge default is "continue", so a <w:vMerge/>
     // element with no val attribute means the cell continues the merged
@@ -21467,11 +21477,25 @@ fn apply_style_borders(dst: &mut TableBorders, src: &RawTblBorders) {
     }
 }
 
+/// Resource limit: every grid column takes memory in the layout, and a span
+/// can name billions of them. Word itself makes tables of up to 63 columns.
+const MAX_GRID_SPAN: u32 = 1000;
+
+/// ECMA-376 §17.4.17 `<w:gridSpan>` of a cell with the properties `tc_pr`.
+fn grid_span(tc_pr: Option<roxmltree::Node>) -> u32 {
+    tc_pr
+        .and_then(|p| child_w(p, "gridSpan"))
+        .and_then(|g| attr_w(g, "val"))
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1)
+        .min(MAX_GRID_SPAN)
+}
+
 fn parse_border_spec(node: roxmltree::Node) -> BorderSpec {
     let style = attr_w(node, "val").unwrap_or_else(|| "none".to_string());
     let width = attr_w(node, "sz")
         .map(|v| {
-            v.parse::<f64>().unwrap_or(4.0) / 8.0 // eighth-points → pt
+            v.parse::<f64>().unwrap_or(4.0).max(0.0) / 8.0 // eighth-points → pt
         })
         .unwrap_or(0.5);
     let color = attr_w(node, "color")
