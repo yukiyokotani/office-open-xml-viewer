@@ -3,7 +3,8 @@
  *
  * Public surface for the load layer (`decryptOoxml`) plus the lower-level
  * primitives, exposed so they can be unit-tested against pinned test vectors.
- * All work runs on WebCrypto (`globalThis.crypto.subtle`); Rust is unchanged.
+ * All work runs on WebCrypto (`globalThis.crypto.subtle`), or on
+ * `software-crypto.ts` where that is absent; Rust is unchanged.
  */
 export {
   parseEncryptionInfo,

@@ -1062,7 +1062,7 @@ file without uploading it.
 | | Runtime zoom (`getScale` / `setScale` / `fitWidth` / `fitPage`) | ✅ |
 | | Clickable hyperlinks (overlay hit-test, `onHyperlinkClick`; internal bookmark / anchor navigation) | ✅ |
 | | Continuous scroll viewer (`DocxScrollViewer` — virtualized page list, desk background / shadow, Ctrl/⌘+wheel zoom, borrowed-engine factory) | ✅ |
-| **Loading** | Password-protected files ([MS-OFFCRYPTO] Agile Encryption — `load(bytes, { password })`, decrypted client-side via WebCrypto; legacy Standard / Extensible encryption → typed `unsupported-encryption`) | ✅ |
+| **Loading** | Password-protected files ([MS-OFFCRYPTO] Agile Encryption — `load(bytes, { password })`, decrypted client-side, on plain HTTP origins too; legacy Standard / Extensible encryption → typed `unsupported-encryption`) | ✅ |
 
 ---
 
@@ -1128,7 +1128,7 @@ file without uploading it.
 | | Clickable hyperlinks (`onHyperlinkClick`; internal defined-name / sheet-and-cell navigation, ranges use the first cell) | ✅ |
 | | Drag-to-resize columns / rows by dragging header borders (`resizable` option, default on) — **view-only: changes the on-screen view only and never modifies the loaded file** | ✅ |
 | | Customizable cell-selection color (`selectionColor` option, `setSelectionColor()`) | ✅ |
-| **Loading** | Password-protected files ([MS-OFFCRYPTO] Agile Encryption — `load(bytes, { password })`, decrypted client-side via WebCrypto; legacy Standard / Extensible encryption → typed `unsupported-encryption`) | ✅ |
+| **Loading** | Password-protected files ([MS-OFFCRYPTO] Agile Encryption — `load(bytes, { password })`, decrypted client-side, on plain HTTP origins too; legacy Standard / Extensible encryption → typed `unsupported-encryption`) | ✅ |
 
 ---
 
@@ -1234,7 +1234,7 @@ file without uploading it.
 | | Runtime zoom (`getScale` / `setScale` / `fitWidth` / `fitPage`) | ✅ |
 | | Clickable hyperlinks (`onHyperlinkClick`; internal slide-jump navigation) | ✅ |
 | | Continuous scroll viewer (`PptxScrollViewer` — virtualized slide list, desk background / shadow, Ctrl/⌘+wheel zoom, borrowed-engine factory) | ✅ |
-| **Loading** | Password-protected files ([MS-OFFCRYPTO] Agile Encryption — `load(bytes, { password })`, decrypted client-side via WebCrypto; legacy Standard / Extensible encryption → typed `unsupported-encryption`) | ✅ |
+| **Loading** | Password-protected files ([MS-OFFCRYPTO] Agile Encryption — `load(bytes, { password })`, decrypted client-side, on plain HTTP origins too; legacy Standard / Extensible encryption → typed `unsupported-encryption`) | ✅ |
 
 ---
 
@@ -1544,7 +1544,7 @@ from the file, so treat them as untrusted text: put them in the DOM with
 
 - **No network by default.** The library does not send telemetry or analytics, and does not contact third-party services unless you ask it to. In particular, theme webfonts, Office font metric substitutes (Carlito/Caladea), and the script fallback fonts are **not** loaded from anywhere unless you pass [`fonts`](#font-sources) to the relevant `Viewer` / `load(...)` options, for example `fonts: [googleFonts()]`. This is supported uniformly by `DocxViewer`, `PptxViewer`, `XlsxViewer`, and `XlsxSheetViewer`. With `googleFonts()`, fonts for non-Latin scripts are supplied on demand from Noto families so text does not fall back to tofu: Arabic (Noto Naskh/Sans Arabic), CJK (Noto Sans/Serif KR · SC · TC · JP, plus Noto Sans HK, picked per document language so shared Han glyphs take the right shapes), Cyrillic (Noto Sans/Serif), Hebrew (Noto Sans/Serif Hebrew, RTL), Thai (Noto Sans Thai) and Devanagari (Noto Sans Devanagari). No font binaries ship in the bundle; your application is responsible for the licences of the fonts it serves (Google Fonts' Carlito, Caladea and Noto families are OFL). A hosted source receives the end user's IP address and User-Agent (`fonts.googleapis.com` and `fonts.gstatic.com` for `googleFonts()`), which may have GDPR implications; `googleFonts({ baseUrl })`, `fontCss` and `fontFiles` let you serve fonts from your own origin instead (with `baseUrl`, only the stylesheet requests start there: redirects and the font URLs in the returned CSS are the mirror's to control, and your CSP enforces the allowed hosts).
 - **XML parsing.** Uses `roxmltree` and `quick-xml`; neither resolves external entities (XXE-safe by default).
-- **Encrypted OOXML ([MS-OFFCRYPTO] Agile Encryption).** Password-protected `.docx` / `.xlsx` / `.pptx` files are OLE2/CFB containers, not ZIPs. Pass `password` to `load(...)` and the file is decrypted **client-side** via WebCrypto — no bytes and no password leave the browser:
+- **Encrypted OOXML ([MS-OFFCRYPTO] Agile Encryption).** Password-protected `.docx` / `.xlsx` / `.pptx` files are OLE2/CFB containers, not ZIPs. Pass `password` to `load(...)` and the file is decrypted **client-side** via WebCrypto, or in JavaScript where the browser offers no WebCrypto (plain HTTP origins) — no bytes and no password leave the browser:
   ```ts
   const doc = await DocxDocument.load(bytes, { password: 'secret' });
   ```

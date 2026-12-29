@@ -197,7 +197,8 @@ export interface LoadOptions {
    *
    * Password-protected Office documents are CFB (OLE2) containers, not ZIPs.
    * When this is set and the input is Agile-encrypted, `load()` decrypts it on
-   * the main thread (via WebCrypto) and parses the recovered plaintext ZIP.
+   * the main thread (via WebCrypto, or in JavaScript on a plain HTTP origin,
+   * which has none) and parses the recovered plaintext ZIP.
    *
    * Errors (thrown as {@link import('../errors/ooxml-error').OoxmlError}):
    *   - no `password` on an encrypted file → code `'encrypted'`
@@ -207,7 +208,7 @@ export interface LoadOptions {
    *
    * Note: Agile Encryption uses a high password-hash spin count (commonly
    * 100,000), so decryption of a protected file adds roughly a second of
-   * WebCrypto work before parsing begins.
+   * work before parsing begins.
    *
    * Security notes:
    *   - This value is held as an ordinary JS `string` in memory for the

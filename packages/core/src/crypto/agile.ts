@@ -1,6 +1,7 @@
 /**
  * [MS-OFFCRYPTO] Agile Encryption key derivation, password verification and
- * package decryption, implemented on `globalThis.crypto.subtle` (WebCrypto).
+ * package decryption, implemented on `globalThis.crypto.subtle` (WebCrypto), or
+ * on `software-crypto.ts` where that is absent (ordinary HTTP origins).
  *
  * Spec map (learn.microsoft.com/openspecs/office_file_formats/ms-offcrypto):
  *   - §2.3.4.11 Encryption Key Generation:
@@ -28,6 +29,7 @@ import type {
   PasswordKeyEncryptor,
   Bytes,
 } from './encryption-info';
+import type { HashName } from './software-crypto';
 
 /** blockKey constants — [MS-OFFCRYPTO] §2.3.4.13 / §2.3.4.14. */
 export const BLOCK_KEY = {
@@ -58,19 +60,22 @@ export class AgileDecryptError extends Error {
   }
 }
 
-function subtle(): SubtleCrypto {
-  const c = globalThis.crypto;
-  if (!c || !c.subtle) {
-    throw new AgileDecryptError(
-      'unsupported-encryption',
-      'WebCrypto (globalThis.crypto.subtle) is unavailable; cannot decrypt.',
-    );
-  }
-  return c.subtle;
+/**
+ * WebCrypto, or `undefined` outside secure contexts (any `http:` origin but
+ * localhost), where `software-crypto.ts` does the same work.
+ */
+function subtle(): SubtleCrypto | undefined {
+  return globalThis.crypto?.subtle;
 }
 
+const loadSoftwareCrypto = () => import('./software-crypto');
+
+/** Hash iterations, and package segments, that take well under 100 ms in JavaScript. */
+const ITERATIONS_PER_YIELD = 5000;
+const SEGMENTS_PER_YIELD = 128;
+
 /** Map an Agile `hashAlgorithm` string to a WebCrypto digest name. */
-function webCryptoHash(hashAlgorithm: string): 'SHA-1' | 'SHA-256' | 'SHA-384' | 'SHA-512' {
+function webCryptoHash(hashAlgorithm: string): HashName {
   const h = hashAlgorithm.toUpperCase().replace(/[-_]/g, '');
   switch (h) {
     case 'SHA512':
@@ -136,8 +141,10 @@ function utf16le(s: string): Bytes {
   return out;
 }
 
-async function digest(hash: string, data: Bytes): Promise<Bytes> {
-  return new Uint8Array(await subtle().digest(hash, data));
+async function digest(hash: HashName, data: Bytes): Promise<Bytes> {
+  const native = subtle();
+  if (!native) return (await loadSoftwareCrypto()).digest(hash, data);
+  return new Uint8Array(await native.digest(hash, data));
 }
 
 /** Truncate or right-pad (0x36) `data` to exactly `len` bytes (§2.3.4.11 /
@@ -156,8 +163,8 @@ function fitTo(data: Uint8Array, len: number): Bytes {
  *
  * The spin loop is `spinCount` awaited `subtle.digest` calls; at the default
  * 100,000 iterations this costs ~1 s on a modern machine, which is acceptable
- * to run on the main thread (WebCrypto is native, non-blocking). No custom
- * synchronous hash is needed at this cost.
+ * to run on the main thread (WebCrypto is native, non-blocking). Without
+ * WebCrypto the hash is synchronous, so the loop yields to the page.
  */
 export async function deriveAgileKey(
   password: string,
@@ -167,8 +174,11 @@ export async function deriveAgileKey(
 ): Promise<Bytes> {
   const hash = webCryptoHash(params.hashAlgorithm);
   let h = await digest(hash, concat(params.saltValue, utf16le(password)));
+  const software = subtle() ? null : await loadSoftwareCrypto();
   for (let i = 0; i < spinCount; i++) {
-    h = await digest(hash, concat(le32(i), h));
+    const input = concat(le32(i), h);
+    h = software ? software.digest(hash, input) : await digest(hash, input);
+    if (software && (i + 1) % ITERATIONS_PER_YIELD === 0) await software.yieldToPage();
   }
   const hFinal = await digest(hash, concat(h, blockKey));
   return fitTo(hFinal, params.keyBits / 8);
@@ -211,8 +221,11 @@ async function aesCbcDecryptNoPad(
     throw new AgileDecryptError('corrupt', 'ciphertext length is not a multiple of the block size');
   }
 
-  const decKey = await subtle().importKey('raw', key, { name: 'AES-CBC' }, false, ['decrypt']);
-  const encKey = await subtle().importKey('raw', key, { name: 'AES-CBC' }, false, ['encrypt']);
+  const native = subtle();
+  if (!native) return (await loadSoftwareCrypto()).aesCbcDecrypt(key, iv, ciphertext);
+
+  const decKey = await native.importKey('raw', key, { name: 'AES-CBC' }, false, ['decrypt']);
+  const encKey = await native.importKey('raw', key, { name: 'AES-CBC' }, false, ['encrypt']);
 
   const lastBlock = ciphertext.subarray(ciphertext.length - blockSize);
   const fullPad = new Uint8Array(blockSize).fill(blockSize); // 0x10 repeated (PKCS#7 whole block)
@@ -221,12 +234,12 @@ async function aesCbcDecryptNoPad(
   // single input block, so we take only the first output block.
   const ecbInput = xorBytes(fullPad, lastBlock);
   const cbcEnc = new Uint8Array(
-    await subtle().encrypt({ name: 'AES-CBC', iv: new Uint8Array(blockSize) }, encKey, ecbInput),
+    await native.encrypt({ name: 'AES-CBC', iv: new Uint8Array(blockSize) }, encKey, ecbInput),
   );
   const trailing = cbcEnc.subarray(0, blockSize);
 
   const padded = concat(ciphertext, trailing);
-  const decrypted = new Uint8Array(await subtle().decrypt({ name: 'AES-CBC', iv }, decKey, padded));
+  const decrypted = new Uint8Array(await native.decrypt({ name: 'AES-CBC', iv }, decKey, padded));
   // `decrypted` is the N original plaintext blocks (the trailing pad block was
   // stripped by WebCrypto's PKCS#7 removal).
   return decrypted.length >= ciphertext.length ? decrypted.subarray(0, ciphertext.length) : decrypted;
@@ -317,6 +330,7 @@ export async function decryptPackage(
   const out = new Uint8Array(plaintextSize);
   let written = 0;
   let segIndex = 0;
+  const software = subtle() ? null : await loadSoftwareCrypto();
   for (let off = 0; off < ciphertext.length; off += SEGMENT_LENGTH) {
     const segment = ciphertext.subarray(off, off + SEGMENT_LENGTH);
     const iv = await deriveIv(keyData, keyData.saltValue, le32(segIndex));
@@ -326,6 +340,7 @@ export async function decryptPackage(
     written += take;
     segIndex++;
     if (written >= plaintextSize) break;
+    if (software && segIndex % SEGMENTS_PER_YIELD === 0) await software.yieldToPage();
   }
   if (written !== plaintextSize) {
     throw new AgileDecryptError('corrupt', 'decrypted output is shorter than the declared size');
