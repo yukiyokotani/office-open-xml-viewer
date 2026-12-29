@@ -1754,6 +1754,10 @@ pub enum CfRule {
         /// cell width the bars run between. Absent means 0 to 100.
         #[serde(skip_serializing_if = "Option::is_none")]
         lengths: Option<(u8, u8)>,
+        /// How bars run from zero. Absent for a rule without the extension of
+        /// Excel 2010, whose bars all run from the left.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        axis: Option<DataBarAxis>,
         priority: i32,
         gradient: bool,
         /// `showValue="0"` (§18.3.1.28, §18.3.1.49): the cell shows the bar or
@@ -1857,6 +1861,32 @@ pub struct CfStop {
     pub kind: String,
     pub value: Option<String>,
     pub color: String,
+}
+
+/// The axis of a data bar and what its bars left and right of it look like
+/// (`CT_DataBar` of the x14 extension, [MS-XLSB] 2.4.44 BrtBeginDatabar14).
+#[derive(Debug, Default, Serialize, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DataBarAxis {
+    /// `middle` or `none`; absent for `automatic`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+    /// Absent for an axis that is not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The fill of negative bars; absent for that of the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub negative_color: Option<String>,
+    /// Absent for bars without a border.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border: Option<String>,
+    /// The border of negative bars; absent for that of the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub negative_border: Option<String>,
+    /// `leftToRight` or `rightToLeft`; absent for that of the sheet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]

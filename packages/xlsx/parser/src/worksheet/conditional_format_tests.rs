@@ -226,6 +226,33 @@ fn data_bar_lengths_are_of_the_extension_else_of_the_rule() {
 }
 
 #[test]
+fn data_bar_axis_is_of_the_extension() {
+    let axis = |attributes: &str| {
+        linked_data_bar(&format!(
+            r#"<x14:dataBar {attributes}><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:borderColor rgb="FF000001"/><x14:negativeFillColor rgb="FF000002"/><x14:negativeBorderColor rgb="FF000003"/><x14:axisColor rgb="FF000004"/></x14:dataBar>"#
+        ))["axis"]
+            .clone()
+    };
+    assert_eq!(
+        axis(""),
+        serde_json::json!({ "color": "#000004", "negativeColor": "#000002" })
+    );
+    assert_eq!(
+        axis(
+            r#"border="1" negativeBarBorderColorSameAsPositive="0" axisPosition="middle" direction="rightToLeft""#
+        ),
+        serde_json::json!({
+            "position": "middle", "color": "#000004", "negativeColor": "#000002",
+            "border": "#000001", "negativeBorder": "#000003", "direction": "rightToLeft",
+        })
+    );
+    assert_eq!(
+        axis(r#"border="1" negativeBarColorSameAsPositive="1""#),
+        serde_json::json!({ "color": "#000004", "border": "#000001" })
+    );
+}
+
+#[test]
 fn linked_x14_thresholds_are_effective_not_string_comparisons() {
     let control = linked_data_bar(
         r#"<x14:dataBar><x14:cfvo type="num"><xm:f>4</xm:f></x14:cfvo><x14:cfvo type="num"><xm:f>10</xm:f></x14:cfvo></x14:dataBar>"#,

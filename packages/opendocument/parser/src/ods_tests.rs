@@ -265,6 +265,23 @@ fn bars_and_icon_sets_can_hide_the_value() {
     assert_eq!(hidden(""), [false, false]);
 }
 
+/// The bars of LibreOffice run from an axis, whose attributes are `calcext`.
+#[test]
+fn data_bars_have_an_axis() {
+    let body = r##"<table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="float" office:value="3"/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A1"><calcext:data-bar calcext:axis-position="middle" calcext:axis-color="#010203" calcext:negative-color="#ff0000"/></calcext:conditional-format></calcext:conditional-formats></table:table>"##;
+    let workbook = read_text(&content("", body), Some(&styles(""))).unwrap();
+    let rule = &workbook.sheets[0].worksheet.conditional_formats[0].rules[0];
+    let xlsx_model::CfRule::DataBar {
+        axis: Some(axis), ..
+    } = rule
+    else {
+        panic!("{rule:?}");
+    };
+    assert_eq!(axis.position.as_deref(), Some("middle"));
+    assert_eq!(axis.color.as_deref(), Some("010203"));
+    assert_eq!(axis.negative_color.as_deref(), Some("FF0000"));
+}
+
 /// LibreOffice names the style of a conditional format by its display name;
 /// the style element carries the encoded name.
 #[test]

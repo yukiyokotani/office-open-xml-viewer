@@ -4,21 +4,42 @@ import { interpolateHex, type CfResult } from '../conditional-format.js';
 import type { CellXf } from '../types.js';
 
 /**
- * Fill a data-bar rectangle. A bar is a horizontal gradient unless
+ * Paint the data bar of a cell, and its axis. A bar is a horizontal gradient unless
  * `x14:dataBar@gradient="0"` makes it one flat colour. The gradient runs from
  * the bar colour itself to that colour at 15 % over white, and hides the fill
  * of the cell: a Windows Excel PDF of the demo workbook gives 100 % and 15 %
  * at the ends of bars of five lengths, over white and over tinted rows alike.
+ * The axis has a pixel of its own, between the bars of its two sides.
  */
-export function fillDataBar(
+export function paintDataBar(
   ctx: CanvasRenderingContext2D,
-  color: string,
-  x: number, y: number, w: number, h: number,
-  gradient: boolean,
+  bar: CfResult['dataBar'],
+  cellX: number, cellY: number, cellW: number, cellH: number,
 ): void {
+  if (!bar) return;
+  const inset = 2;
+  const room = cellW - inset * 2;
+  const axisSide = bar.axis !== undefined && bar.start + bar.ratio / 2 > bar.axis ? 1 : 0;
+  if (bar.axis !== undefined && room > 0) {
+    const x = cellX + inset + room * bar.axis + 0.5;
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([3, 1]);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = hexToRgba(bar.axisColor!);
+    ctx.moveTo(x, cellY);
+    ctx.lineTo(x, cellY + cellH);
+    ctx.stroke();
+    ctx.restore();
+  }
+  const { color } = bar;
+  const x = cellX + inset + room * bar.start + axisSide;
+  const y = cellY + inset;
+  const w = room * bar.ratio - axisSide;
+  const h = cellH - inset * 2;
   if (w <= 0 || h <= 0) return;
-  if (gradient) {
-    const grad = ctx.createLinearGradient(x, y, x + w, y);
+  if (bar.gradient) {
+    const grad = bar.leftward ? ctx.createLinearGradient(x + w, y, x, y) : ctx.createLinearGradient(x, y, x + w, y);
     grad.addColorStop(0, hexToRgba(color));
     grad.addColorStop(1, interpolateHex('#FFFFFF', color, 0.15));
     ctx.fillStyle = grad;
@@ -26,6 +47,14 @@ export function fillDataBar(
     ctx.fillStyle = hexToRgba(color);
   }
   ctx.fillRect(x, y, w, h);
+  if (bar.border && w > 1 && h > 1) {
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = hexToRgba(bar.border);
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    ctx.restore();
+  }
 }
 
 /** The width a conditional-format icon takes at the left of its cell, or 0
