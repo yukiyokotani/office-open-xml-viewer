@@ -30,6 +30,10 @@ the corresponding minor release.
 - **Word and PowerPoint:** a page or slide size that is not positive, an unknown
   text direction, a negative border and a cell over billions of columns no longer
   keep a file from opening.
+- **Excel data bars** whose shortest and longest bar are automatic, as they
+  are by default since Excel 2010, are now drawn. Bars of negative values run
+  left from an axis in their own colour, borders are drawn, and on a sheet that
+  runs from right to left the bars do too.
 - **Files whose main part has another name**, such as `word/document2.xml`, now
   open (#3180, thanks to @VVlasy).
 

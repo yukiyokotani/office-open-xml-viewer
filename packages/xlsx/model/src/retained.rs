@@ -77,6 +77,7 @@ impl RetainedBytes for CfRule {
                 min,
                 max,
                 lengths,
+                axis,
                 priority,
                 gradient,
                 active_formula,
@@ -88,6 +89,7 @@ impl RetainedBytes for CfRule {
                 .saturating_add(min.heap_bytes())
                 .saturating_add(max.heap_bytes())
                 .saturating_add(lengths.heap_bytes())
+                .saturating_add(axis.heap_bytes())
                 .saturating_add(priority.heap_bytes())
                 .saturating_add(gradient.heap_bytes())
                 .saturating_add(active_formula.heap_bytes())
@@ -157,6 +159,15 @@ impl RetainedBytes for CfRule {
 retained_struct!(CfStop { kind, value, color });
 
 retained_struct!(CfValue { kind, value });
+
+retained_struct!(DataBarAxis {
+    position,
+    color,
+    negative_color,
+    border,
+    negative_border,
+    direction
+});
 
 retained_struct!(ChartAnchor {
     z_order,
