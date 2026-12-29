@@ -202,7 +202,8 @@ export interface LoadOptions {
    * Errors (thrown as {@link import('../errors/ooxml-error').OoxmlError}):
    *   - no `password` on an encrypted file → code `'encrypted'`
    *   - wrong `password`                   → code `'invalid-password'`
-   *   - a non-Agile scheme (Standard / Extensible / legacy) → code
+   *   - a non-Agile scheme (Standard / Extensible / legacy), or a page without
+   *     WebCrypto (browsers provide it only on HTTPS and localhost) → code
    *     `'unsupported-encryption'`
    *
    * Note: Agile Encryption uses a high password-hash spin count (commonly

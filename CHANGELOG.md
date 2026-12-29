@@ -32,6 +32,9 @@ the corresponding minor release.
   keep a file from opening.
 - **Files whose main part has another name**, such as `word/document2.xml`, now
   open (#3180, thanks to @VVlasy).
+- **Password-protected files on an HTTP page:** the error now says that decryption
+  needs HTTPS or localhost, instead of naming an unsupported encryption scheme
+  (#3188, thanks to @Yongseok-2).
 
 ## 0.92.0 — 2026-12-28
 
