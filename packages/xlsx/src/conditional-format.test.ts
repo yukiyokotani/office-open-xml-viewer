@@ -312,6 +312,28 @@ describe('dataBar — bar ratio (ECMA-376 §18.3.1.28)', () => {
     expect(spans(mixed, { ...red, position: 'middle' }, { lengths })).toEqual([[0.25, 0.25], [0.35, 0.15], [0.5, 0.15], [0.5, 0.45]]);
   });
 
+  it('a value beyond a bound of zero keeps to the side of the bars', () => {
+    const lengths = [10, 90];
+    expect(bars(mixed, red, { lengths, bounds: [0, 20] })).toEqual([
+      [0, 0.05, false, null, '#FF0000'], [0, 0.05, false, null, '#FF0000'],
+      [0, 0.25, false, null, '#638EC6'], [0, 0.85, false, null, '#638EC6'],
+    ]);
+    expect(bars(mixed, red, { lengths, bounds: [-10, 0] }).map((bar) => bar.slice(0, 4))).toEqual([
+      [0.05, 0.85, true, 0.9], [0.45, 0.45, true, 0.9], [0.9, 0.05, false, 0.9], [0.9, 0.05, false, 0.9],
+    ]);
+    expect(bars([-30, -15, -5, 3], red, { lengths, bounds: [-20, -2] })).toEqual([
+      [0, 0.9, true, 0.9, '#FF0000'], [0.222, 0.678, true, 0.9, '#FF0000'],
+      [0.667, 0.233, true, 0.9, '#FF0000'], [0.8, 0.1, true, 0.9, '#638EC6'],
+    ]);
+    expect(spans(mixed, red, { bounds: [0, 0] })).toEqual([[0, 0.5], [0, 0.5], [0.5, 0.5], [0.5, 0.5]]);
+    expect(spans([0, 0], { ...red, position: 'none' })[0]).toEqual([0, 0.5]);
+  });
+
+  it('shares out unequal ends', () => {
+    expect(spans(mixed, red, { lengths: [20, 100] })).toEqual([[0, 0.367], [0.133, 0.233], [0.367, 0.233], [0.367, 0.633]]);
+    expect(spans(mixed, red, { lengths: [0, 50] })).toEqual([[0.25, 0.167], [0.333, 0.083], [0.417, 0.083], [0.417, 0.333]]);
+  });
+
   it('takes the position of the axis and leaves out one without a colour', () => {
     const middle = { ...red, position: 'middle' };
     expect(bars([-10, 20], middle)).toEqual([[0.25, 0.25, true, 0.5, '#FF0000'], [0.5, 0.5, false, 0.5, '#638EC6']]);

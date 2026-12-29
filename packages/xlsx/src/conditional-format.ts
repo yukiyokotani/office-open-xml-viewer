@@ -235,9 +235,9 @@ function cfvoValue(kind: string, n: number | undefined, samples: number[]): numb
 
 /**
  * The bar of a value between the bounds of its rule. With an axis (Windows
- * Excel's PDFs of rules of each kind): the bounds enclose zero, negative values
- * run left from it and the others right; without zero between them the bars run
- * from the side nearer to it. Each side of the axis takes half of the shortest
+ * Excel's PDFs of rules of each kind): where the bounds enclose zero, a value
+ * cut to them runs left from it if it is negative, else right; without zero
+ * between them the bars run from the side nearer to it. Each side of the axis takes half of the shortest
  * length, and what the longest leaves free is shared by both ends of the cell.
  */
 function cellDataBar(
@@ -250,35 +250,31 @@ function cellDataBar(
   const [low, high] = axis && min > max ? [max, min] : [min, max];
   const range = high - low;
   const inside = Math.max(low, Math.min(high, value));
-  const negative = value < 0;
   const bar: CellDataBar = { color: rule.color, gradient: rule.gradient, start: 0, ratio: 0 };
   if (axis) {
-    if (negative) bar.color = axis.negativeColor ?? rule.color;
-    bar.border = (negative && axis.negativeBorder) || axis.border;
+    if (value < 0) bar.color = axis.negativeColor ?? rule.color;
+    bar.border = (value < 0 && axis.negativeBorder) || axis.border;
   }
-  const middle = axis?.position === 'middle';
-  if (axis && axis.position !== 'none' && (middle || (low <= 0 && high >= 0))) {
-    const zero = middle || range === 0 ? 0.5
-      : low === 0 ? 0
-      : (100 - longest) / 200 + half + (longest - shortest) / 100 * (-low / range);
+  let zero = 0;
+  if (axis && axis.position !== 'none' && (axis.position === 'middle' || (low <= 0 && high >= 0))) {
+    // Bounds that are both zero put the axis in the middle too.
+    const middle = axis.position === 'middle' || range === 0;
     const full = middle ? 2 * Math.max(Math.abs(low), Math.abs(high)) : range;
-    bar.ratio = half + (longest - shortest) / 100 * (Math.abs(inside) / full || 0);
-    bar.start = negative ? zero - bar.ratio : zero;
-    if (negative) bar.leftward = true;
-    if (axis.color && zero > 0 && zero < 1) {
-      bar.axis = zero;
-      bar.axisColor = axis.color;
-    }
+    zero = middle ? 0.5 : low === 0 ? 0 : (100 - longest) / 200 + half + (longest - shortest) / 100 * (-low / range);
+    bar.ratio = half + (longest - shortest) / 100 * (full ? Math.abs(inside) / full : value ? 0.5 : 0);
+    bar.leftward = (full ? inside : value) < 0;
   } else {
-    const leftward = !!axis && axis.position !== 'none' && high < 0;
+    bar.leftward = !!axis && axis.position !== 'none' && high < 0;
+    if (bar.leftward) zero = longest / 100;
     // Between equal bounds of an axis rule a value takes half the length.
     const part = range !== 0 ? (min > max ? Math.max(0, Math.min(1, (value - min) / (max - min))) : (inside - low) / range)
       : value < low ? 0 : value > low ? 1 : 0.5;
-    bar.ratio = range === 0 && !axis ? 0 : length(leftward ? 1 - part : part);
-    if (leftward) {
-      bar.start = 1 - bar.ratio;
-      bar.leftward = true;
-    }
+    bar.ratio = range === 0 && !axis ? 0 : length(bar.leftward ? 1 - part : part);
+  }
+  bar.start = bar.leftward ? zero - bar.ratio : zero;
+  if (axis?.color && zero > 0 && zero < 1) {
+    bar.axis = zero;
+    bar.axisColor = axis.color;
   }
   if (axis?.direction ? axis.direction === 'rightToLeft' : rtl) {
     bar.start = 1 - bar.start - bar.ratio;
