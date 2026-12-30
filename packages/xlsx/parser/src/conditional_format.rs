@@ -1,5 +1,7 @@
 //! Links between standard conditional-format rules and their x14 extension.
 
+use crate::cell_ref::attr_bool;
+use crate::color::parse_color;
 use crate::shared_formula;
 use crate::types::*;
 use ooxml_common::ns::is_x_ns;
@@ -85,6 +87,7 @@ pub(crate) fn x14_cf_containers<'a, 'input>(
 pub(crate) struct X14DataBarFacts {
     pub(crate) gradient: Option<bool>,
     pub(crate) lengths: (Option<u8>, Option<u8>),
+    pub(crate) axis: xlsx_model::DataBarAxis,
     pub(crate) activity_formula: Option<String>,
     pub(crate) cfvos: Vec<(String, Option<String>)>,
     pub(crate) malformed: bool,
@@ -99,6 +102,37 @@ pub(crate) fn data_bar_lengths(bar: roxmltree::Node<'_, '_>) -> (Option<u8>, Opt
             .filter(|v| *v <= 100)
     };
     (percent("minLength"), percent("maxLength"))
+}
+
+/// The axis, border and direction of an x14 data bar.
+pub(crate) fn data_bar_axis(
+    bar: roxmltree::Node<'_, '_>,
+    theme_colors: &[String],
+) -> xlsx_model::DataBarAxis {
+    let color = |name| {
+        let node = bar
+            .children()
+            .find(|n| cf_ns_element(*n, X14_CF_NS, name))?;
+        parse_color(&node, theme_colors)
+    };
+    let flag = |name, default| attr_bool(&bar, name).unwrap_or(default);
+    let border = flag("border", false);
+    xlsx_model::DataBarAxis {
+        position: bar
+            .attribute("axisPosition")
+            .filter(|p| matches!(*p, "middle" | "none"))
+            .map(str::to_string),
+        color: color("axisColor"),
+        negative_color: color("negativeFillColor")
+            .filter(|_| !flag("negativeBarColorSameAsPositive", false)),
+        border: color("borderColor").filter(|_| border),
+        negative_border: color("negativeBorderColor")
+            .filter(|_| border && !flag("negativeBarBorderColorSameAsPositive", true)),
+        direction: bar
+            .attribute("direction")
+            .filter(|d| matches!(*d, "leftToRight" | "rightToLeft"))
+            .map(str::to_string),
+    }
 }
 
 pub(crate) fn x14_formula_phases(rule: roxmltree::Node<'_, '_>, kind: &str) -> u8 {

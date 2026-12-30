@@ -1,8 +1,9 @@
 /**
  * The hashes and the AES-CBC decryption of `agile.ts` in plain JavaScript, for
  * where `crypto.subtle` is absent: browsers offer it only in secure contexts, so
- * a page on an ordinary HTTP origin has none. Loaded on demand, so a page that
- * has WebCrypto never fetches it.
+ * a page on an ordinary HTTP origin has none. Carried because a supported file
+ * cannot be opened there without it, and it is small. Loaded on demand, so a page
+ * that has WebCrypto never fetches it.
  *
  * SHA-1, SHA-384 and SHA-512 follow FIPS 180-4, AES follows FIPS 197 (the
  * equivalent inverse cipher of §5.3.5, with lookup tables). Both decrypt a file

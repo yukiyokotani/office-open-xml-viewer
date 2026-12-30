@@ -6,7 +6,7 @@ use crate::cell_ref::{
 };
 use crate::color::parse_color;
 use crate::conditional_format::{
-    cf_guid, cf_ns_element, data_bar_lengths, standard_cf_link, time_period_formula,
+    cf_guid, cf_ns_element, data_bar_axis, data_bar_lengths, standard_cf_link, time_period_formula,
     x14_cf_containers, x14_formula_phases, X14DataBarFacts, X14_CF_NS, XM_CF_NS,
 };
 use crate::package::XlsxZip;
@@ -258,6 +258,7 @@ pub(crate) fn parse_projected_worksheet(
         let mut facts = X14DataBarFacts {
             gradient: None,
             lengths: (None, None),
+            axis: Default::default(),
             activity_formula: None,
             cfvos: Vec::new(),
             malformed: false,
@@ -282,6 +283,7 @@ pub(crate) fn parse_projected_worksheet(
                 .attribute("gradient")
                 .map(|g| !(g == "0" || g == "false"));
             facts.lengths = data_bar_lengths(bar);
+            facts.axis = data_bar_axis(bar, theme_colors);
             for cfvo in bar
                 .children()
                 .filter(|n| cf_ns_element(*n, X14_CF_NS, "cfvo"))
@@ -870,6 +872,7 @@ pub(crate) fn parse_projected_worksheet(
                                 }
                             }
                             let mut gradient = true;
+                            let mut axis = None;
                             // Excel takes the lengths of the extension, else
                             // those of the rule, else 10 and 90 (Windows PDF
                             // of bars with each written and absent).
@@ -885,6 +888,7 @@ pub(crate) fn parse_projected_worksheet(
                                 ambiguous_link || matches!(linked_facts, Some(None));
                             if let Some(Some(facts)) = linked_facts.filter(|_| !ambiguous_link) {
                                 gradient = facts.gradient.unwrap_or(true);
+                                axis = Some(facts.axis.clone());
                                 lengths =
                                     (facts.lengths.0.or(lengths.0), facts.lengths.1.or(lengths.1));
                                 // Effective extension facts, MS-XLSX 2.6.30;
@@ -910,8 +914,6 @@ pub(crate) fn parse_projected_worksheet(
                                 });
                                 continue;
                             }
-                            // Unsupported autoMin/autoMax retain their distinct
-                            // kinds; renderer does not guess the required zero clamp.
                             let min = cfvos
                                 .first()
                                 .map(|(k, v)| CfValue {
@@ -938,6 +940,7 @@ pub(crate) fn parse_projected_worksheet(
                                 min,
                                 max,
                                 lengths: (lengths != (0, 100)).then_some(lengths),
+                                axis,
                                 priority,
                                 gradient,
                                 hide_value: bar

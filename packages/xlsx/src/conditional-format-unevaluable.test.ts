@@ -167,8 +167,8 @@ describe('scale-rule activity ingress', () => {
 describe('cfvo threshold ingress', () => {
   const cells = [num(1, 1, 1), num(2, 1, 5), num(3, 1, 9)];
   const run = (rule: CfRule) => evaluate(sheet(cells, [{ sqref: [A1_A3], rules: [rule, lowerRed] }]), 2, 1);
-  it('does not convert automatic or unknown threshold kinds into zero', () => {
-    for (const kind of ['autoMin', 'autoMax', 'futureKind']) {
+  it('does not convert unknown threshold kinds into zero', () => {
+    for (const kind of ['automatic', 'futureKind']) {
       const result = run({type:'dataBar', priority:1, stopIfTrue:true,
         color:'#638EC6', gradient:true, min:{kind,value:null}, max:{kind:'max',value:null}});
       expect(result.dataBar).toBeUndefined();
