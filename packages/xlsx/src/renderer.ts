@@ -17,7 +17,7 @@ import type {
   Worksheet, Styles, Cell, CellFont, CellFill, Border, BorderEdge, CellXf, ViewportRange,
   RenderViewportOptions, Dxf, GradientFillSpec, ShapeInfo, ShapeHatchFill, ShapeImageFill,
   ShapeAnchor, ImageAnchor, ChartAnchor, SlicerItem, SlicerStyle, SlicerElementStyle, Duotone,
-  PathInfo, XlsxLoadedFontSources,
+  PathInfo, XlsxLoadedFontSources, Run,
 } from './types.js';
 import type {
   Stroke,
@@ -2026,6 +2026,14 @@ interface AutoRowHeightState {
 
 const autoRowHeightState = new WeakMap<Worksheet, AutoRowHeightState>();
 
+/** One line, as tall as its largest run. (Not `Math.max(...sizes)`: a value can
+ *  have more runs than a call takes arguments.) */
+function singleLineHeightPx(font: CellFont, runs: readonly Run[] | null | undefined): number {
+  let sizePt = runs?.length ? 0 : font.size;
+  for (const run of runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
+  return vMetricPx(sizePt, 1, 1.2);
+}
+
 function requiredAutoCellHeightPx(
   ctx: CanvasRenderingContext2D,
   cell: Cell,
@@ -2085,11 +2093,7 @@ function requiredAutoCellHeightPx(
   // the row is fitted to both, issue #2592.)
   const maxWidth = breaksAtLineFeedsOnly(cell, xf) ? Infinity : availableWidth;
   if (!breaksLines) {
-    // One line, as tall as its largest run. (Not `Math.max(...sizes)`: a
-    // value can have more runs than a call takes arguments.)
-    let sizePt = runs?.length ? 0 : font.size;
-    for (const run of runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
-    lineHeights = [vMetricPx(sizePt, 1, 1.2)];
+    lineHeights = [singleLineHeightPx(font, runs)];
   } else if (runs?.length) {
     lineHeights = layoutRichTextLines(ctx, runs, font, 1, maxWidth, cjkFallback)
       .map((line) => vMetricPx(line.maxFontSize, 1, 1.2));
@@ -2136,10 +2140,12 @@ function cellCanGrowAutomaticRow(
  * ECMA-376 Part 1 §18.3.1.73 defines `customHeight` only as the fact that a row
  * was manually sized and defines `ht` as the point height; it does not specify
  * an auto-fit formula. Office behavior therefore supplies the limited
- * compatibility contract here: explicit/hidden heights win, merged cells do not
- * drive auto-fit, and unmerged cells use
- * the exact same Canvas wrapping, rich-run line metrics, font fallback, and
- * rotation geometry as cell paint. Only text that breaks lines
+ * compatibility contract here: explicit/hidden heights win and unmerged cells
+ * use the exact same Canvas wrapping, rich-run line metrics, font fallback, and
+ * rotation geometry as cell paint. Every cell of a merge within one row, the
+ * covered ones too, counts one horizontal line of its font, whatever its
+ * wrapping or rotation, and no cell of a merge over several rows counts (PDF of
+ * Windows Excel). Only text that breaks lines
  * (cellBreaksLines) has more than one: a number is one line. A cell without a
  * value counts with its font.
  *
@@ -2179,6 +2185,9 @@ export function applyAutoRowHeights(
     getSheetRenderCache(worksheet, styles);
   beginCfPass(cfContext);
   const heightRules = textRules(cfContext, styles.dxfs ?? []);
+  const tallMerges = (worksheet.mergeCells ?? []).filter((merge) => merge.bottom > merge.top);
+  const inTallMerge = (row: number, col: number): boolean => tallMerges.some((merge) =>
+    row >= merge.top && row <= merge.bottom && col >= merge.left && col <= merge.right);
   const derived = new Map<number, number>();
   let changed = false;
   ctx.save();
@@ -2197,11 +2206,12 @@ export function applyAutoRowHeights(
       let requiredPx = leastHeightPx;
       for (const cell of row.cells) {
         const key = `${row.index}:${cell.col}`;
-        if (mergeAnchorSet.has(key) || mergeSkipSet.has(key)) continue;
         const { font, xf } = resolveXf(styles, cell.styleIndex ?? 0);
-        if (cell.value.type === 'empty') {
-          const lineHeightPx = vMetricPx(font.size, 1, 1.2);
-          if (lineHeightPx > defaultFontLineHeightPx) requiredPx = Math.max(requiredPx, lineHeightPx + 2);
+        const merged = mergeAnchorSet.has(key) || mergeSkipSet.has(key);
+        if (merged || cell.value.type === 'empty') {
+          const lineHeightPx = singleLineHeightPx(font, cell.value.type === 'text' ? cell.value.runs : null);
+          if (lineHeightPx > defaultFontLineHeightPx && lineHeightPx + 2 > requiredPx
+            && !(merged && inTallMerge(row.index, cell.col))) requiredPx = lineHeightPx + 2;
           continue;
         }
         // The common spreadsheet case (ordinary unwrapped default-font cells)
