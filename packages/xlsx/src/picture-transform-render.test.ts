@@ -228,7 +228,7 @@ describe('XML twoCellAnchor editAs=oneCell initial geometry (#1713)', () => {
       shapeGroups: [group({ editAs: 'twoCell' }), group({ editAs: 'oneCell' })],
     });
     const project = (context: XlsxElementContext) =>
-      projectXlsxElementContext(ws, context, ELEMENT_VIEWPORT)?.rect;
+      projectXlsxElementContext(ws, context, ELEMENT_VIEWPORT)[0]?.rect;
 
     const imageSibling = project(elementContext('image', 0));
     expect(imageSibling).toBeDefined();

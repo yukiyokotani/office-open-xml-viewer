@@ -370,25 +370,25 @@ export class SelectionOverlay {
     const worksheet = this.host.worksheet();
     const viewport = this.host.elementContextViewport();
     if (!context || !worksheet || !viewport || context.sheetIndex !== this.host.currentSheet()) return;
-    const projection = projectXlsxElementContext(worksheet, context, viewport);
-    if (!projection) return;
-    const clip = this.host.ownerDocument.createElement('div');
-    clip.setAttribute('data-xlsx-element-context-clip', '');
-    clip.style.cssText =
-      `position:absolute;left:${projection.clip.x}px;top:${projection.clip.y}px;` +
-      `width:${projection.clip.width}px;height:${projection.clip.height}px;` +
-      'overflow:hidden;pointer-events:none;';
-    const frame = this.host.ownerDocument.createElement('div');
-    frame.setAttribute('data-xlsx-element-context-outline', context.elementType);
-    const color = this.host.selectionColor() ?? DEFAULT_SELECTION_COLOR;
-    frame.style.cssText =
-      `position:absolute;left:${projection.rect.x - projection.clip.x}px;` +
-      `top:${projection.rect.y - projection.clip.y}px;` +
-      `width:${projection.rect.width}px;height:${projection.rect.height}px;` +
-      `box-sizing:border-box;border:2px solid ${color};` +
-      `background:color-mix(in srgb, ${color} 6%, transparent);` +
-      `transform:rotate(${projection.rotation}deg);transform-origin:center;pointer-events:none;`;
-    clip.appendChild(frame);
-    this.host.overlayHost.appendSelection(clip);
+    for (const projection of projectXlsxElementContext(worksheet, context, viewport)) {
+      const clip = this.host.ownerDocument.createElement('div');
+      clip.setAttribute('data-xlsx-element-context-clip', '');
+      clip.style.cssText =
+        `position:absolute;left:${projection.clip.x}px;top:${projection.clip.y}px;` +
+        `width:${projection.clip.width}px;height:${projection.clip.height}px;` +
+        'overflow:hidden;pointer-events:none;';
+      const frame = this.host.ownerDocument.createElement('div');
+      frame.setAttribute('data-xlsx-element-context-outline', context.elementType);
+      const color = this.host.selectionColor() ?? DEFAULT_SELECTION_COLOR;
+      frame.style.cssText =
+        `position:absolute;left:${projection.rect.x - projection.clip.x}px;` +
+        `top:${projection.rect.y - projection.clip.y}px;` +
+        `width:${projection.rect.width}px;height:${projection.rect.height}px;` +
+        `box-sizing:border-box;border:2px solid ${color};` +
+        `background:color-mix(in srgb, ${color} 6%, transparent);` +
+        `transform:rotate(${projection.rotation}deg);transform-origin:center;pointer-events:none;`;
+      clip.appendChild(frame);
+      this.host.overlayHost.appendSelection(clip);
+    }
   }
 }

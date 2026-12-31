@@ -129,7 +129,7 @@ function outline(
   return projectXlsxElementContext(ws, context, {
     width: 800, height: 600, cellScale, viewport: RANGE,
     scrollOffsetX: 0, scrollOffsetY: 0, freezeRows: 0, freezeCols: 0,
-  })?.rect ?? null;
+  })[0]?.rect ?? null;
 }
 
 function expectSize(actual: readonly number[] | undefined, width: number, height: number): void {
