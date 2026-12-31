@@ -5,7 +5,9 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
-## 0.92.1 — unreleased
+## 0.92.1 — 2027-01-01
+
+Compatible patch release. No migration is required.
 
 - **Excel: text in fraction formats:** a cell with a fraction format such as
   `# ?/?;(# ?/?)` showed the digits alone. The minus sign or parentheses of a
