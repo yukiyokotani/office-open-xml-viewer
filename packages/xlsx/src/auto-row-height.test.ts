@@ -334,6 +334,76 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     expect(ws.rowHeights[1]).toBeGreaterThan(15);
   });
 
+  // Windows Excel PDF: every cell of a merge in one row counts one horizontal
+  // line of its font; no cell of a merge over several rows counts.
+  describe('merged cells', () => {
+    const wide = 'words that need several lines in one narrow column';
+    const oneLine = (fontSize: number) => Math.ceil(rowHeightToPx(fontSize * 1.2) + 2);
+    const fit = (cells: Worksheet['rows'][number]['cells'], merge: Worksheet['mergeCells'][number] | null) => {
+      const ws = worksheet();
+      ws.rows = [{ index: 1, height: null, cells }];
+      ws.rowHeights = {};
+      ws.mergeCells = merge ? [merge] : [];
+      applyAutoRowHeights(measurementContext(), ws, styles);
+      return getGridGeometryForWorksheet(ws).row.sizeOf(1);
+    };
+    const across = { top: 1, bottom: 1, left: 1, right: 4 };
+    const down = { top: 1, bottom: 2, left: 1, right: 2 };
+    const text = (styleIndex: number, value = 'Title') =>
+      ({ row: 1, col: 1, styleIndex, value: { type: 'text' as const, text: value } });
+    const blank = (col: number, styleIndex: number) =>
+      ({ row: 1, col, styleIndex, value: { type: 'empty' as const } });
+
+    it('fits a merge in one row to the size of its text, as an unmerged cell', () => {
+      expect(fit([text(2)], across)).toBe(oneLine(20));
+      expect(fit([text(2)], across)).toBe(fit([text(2)], null));
+      expect(fit([text(2), blank(2, 0)], across)).toBe(oneLine(20));
+    });
+
+    it('counts empty merges and the format of covered cells', () => {
+      expect(fit([blank(1, 2)], across)).toBe(oneLine(20));
+      expect(fit([text(0), blank(2, 2)], across)).toBe(oneLine(20));
+    });
+
+    it('counts the largest run', () => {
+      const rich = { ...text(0), value: { type: 'text' as const, text: 'ab', runs: [{ text: 'a' }, { text: 'b', font: { ...fonts[1] } }] } };
+      expect(fit([rich], across)).toBe(oneLine(20));
+    });
+
+    it('counts the font of the cell where every run is smaller, merged or not', () => {
+      const small = { ...text(2), value: { type: 'text' as const, text: 'ab', runs: [{ text: 'ab', font: { ...fonts[0] } }] } };
+      expect(fit([small], across)).toBe(oneLine(20));
+      expect(fit([small], null)).toBe(oneLine(20));
+    });
+
+    it('leaves out wrapped lines, rotation and stacking', () => {
+      const normal = rowHeightToPx(15);
+      for (const cell of [text(1, wide), text(1, 'a\nb'), text(3, wide), text(4, 'Stack')]) {
+        expect(fit([cell], null)).toBeGreaterThan(normal);
+        expect(fit([cell], across)).toBe(normal);
+      }
+    });
+
+    it('leaves out every cell of a merge over several rows', () => {
+      expect(fit([text(2), blank(2, 2)], down)).toBe(rowHeightToPx(15));
+    });
+
+    it('reads each merge a bounded number of times, not once per merged cell', () => {
+      const count = 500;
+      let reads = 0;
+      const ws = worksheet();
+      ws.rows = Array.from({ length: count }, (_, i) => ({
+        index: i * 2 + 1, height: null, cells: [{ ...text(2), row: i * 2 + 1 }],
+      }));
+      ws.rowHeights = {};
+      ws.mergeCells = Array.from({ length: count }, (_, i) => ({
+        get top() { reads++; return i * 2 + 1; }, bottom: i * 2 + 2, left: 1, right: 1,
+      }));
+      expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(false);
+      expect(reads).toBeLessThan(count * 50);
+    });
+  });
+
   // Windows Excel PDF: defaults of 12 and 24 pt with customHeight.
   it('fits a row element under a manually authored default, and leaves absent rows to it', () => {
     for (const [height, manual] of [[12, true], [30, true], [12, false]] as const) {
