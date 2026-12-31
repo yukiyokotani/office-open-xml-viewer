@@ -34,6 +34,10 @@ the corresponding minor release.
   are by default since Excel 2010, are now drawn. Bars of negative values run
   left from an axis in their own colour, borders are drawn, and on a sheet that
   runs from right to left the bars do too.
+- **Excel: large text in merged cells:** a row without a stated height now grows for
+  the text size of cells merged within that row, such as a title merged over the
+  columns of a table. It used to cut the text off at the top (#3193, thanks to
+  @kenmueller).
 - **Files whose main part has another name**, such as `word/document2.xml`, now
   open (#3180, thanks to @VVlasy).
 - **Password-protected files on an HTTP page:** the error now says that decryption
