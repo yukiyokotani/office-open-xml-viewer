@@ -15,7 +15,7 @@ import SiteFooter from '../components/SiteFooter.astro';
       <div class="wrap">
         <p class="eyebrow">Current measurement</p>
         <h1>Bundle size.</h1>
-        <p>Current production assets for v0.92.0.</p>
+        <p>Current production assets for v0.92.1.</p>
       </div>
     </header>
 
@@ -28,18 +28,18 @@ import SiteFooter from '../components/SiteFooter.astro';
           <tbody>
             <tr>
               <th>DOCX static JavaScript</th>
-              <td>2,463 KiB</td>
+              <td>2,464 KiB</td>
               <td>751 KiB</td>
             </tr>
             <tr>
               <th>XLSX static JavaScript</th>
-              <td>1,074 KiB</td>
-              <td>344 KiB</td>
+              <td>1,077 KiB</td>
+              <td>345 KiB</td>
             </tr>
             <tr>
               <th>PPTX static JavaScript</th>
-              <td>1,016 KiB</td>
-              <td>321 KiB</td>
+              <td>1,018 KiB</td>
+              <td>322 KiB</td>
             </tr>
           </tbody>
         </table>
@@ -58,7 +58,7 @@ import SiteFooter from '../components/SiteFooter.astro';
           </thead>
           <tbody>
             <tr><th>DOCX viewer, re-bundled</th><td>2,303 KiB</td><td>702 KiB</td></tr>
-            <tr><th>XLSX viewer, re-bundled</th><td>995 KiB</td><td>303 KiB</td></tr>
+            <tr><th>XLSX viewer, re-bundled</th><td>997 KiB</td><td>304 KiB</td></tr>
             <tr><th>PPTX viewer, re-bundled</th><td>911 KiB</td><td>280 KiB</td></tr>
           </tbody>
         </table>
@@ -96,13 +96,13 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>Configuration</th><th>Raw</th><th>gzip</th></tr>
           </thead>
           <tbody>
-            <tr><th>Classic chart renderer</th><td>458.1 KiB</td><td>150.0 KiB</td></tr>
+            <tr><th>Classic chart renderer</th><td>458.1 KiB</td><td>149.9 KiB</td></tr>
           </tbody>
         </table>
       </div>
       <h2>Legacy Office add-on</h2>
       <p>
-        Experimental <code>@silurus/ooxml-legacy-office</code> v0.92.0 assets, measured separately
+        Experimental <code>@silurus/ooxml-legacy-office</code> v0.92.1 assets, measured separately
         from the viewer totals above. Entry rows exclude the add-on's shared helper, counted
         once below, and the viewer peer. Creating a source fetches nothing; its reader module and
         dedicated WASM load only for a claimed file. Ordinary OOXML imports include none of these
@@ -120,14 +120,14 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>XLS reader module</th><td>10.5 KiB</td><td>4.0 KiB</td></tr>
             <tr><th>PPT reader module</th><td>10.0 KiB</td><td>3.9 KiB</td></tr>
             <tr><th>DOC reader WASM</th><td>1,431.9 KiB</td><td>543.7 KiB</td></tr>
-            <tr><th>XLS reader WASM</th><td>1,456.4 KiB</td><td>553.4 KiB</td></tr>
+            <tr><th>XLS reader WASM</th><td>1,458.0 KiB</td><td>553.9 KiB</td></tr>
             <tr><th>PPT reader WASM</th><td>1,396.6 KiB</td><td>554.1 KiB</td></tr>
           </tbody>
         </table>
       </div>
       <h2>OpenDocument add-on</h2>
       <p>
-        Experimental <code>@silurus/ooxml-opendocument</code> v0.92.0 assets, measured separately
+        Experimental <code>@silurus/ooxml-opendocument</code> v0.92.1 assets, measured separately
         from the viewer totals above. Entry rows exclude the add-on's shared helper, counted
         once below, and the viewer peer. Creating a source fetches nothing; its reader module and
         dedicated WASM load only for a claimed file. Ordinary OOXML imports include none of these
@@ -144,9 +144,9 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>ODT reader module</th><td>9.8 KiB</td><td>3.8 KiB</td></tr>
             <tr><th>ODP reader module</th><td>10.0 KiB</td><td>3.8 KiB</td></tr>
             <tr><th>ODS reader module</th><td>10.1 KiB</td><td>3.8 KiB</td></tr>
-            <tr><th>ODT reader WASM</th><td>1,231.6 KiB</td><td>490.7 KiB</td></tr>
-            <tr><th>ODP reader WASM</th><td>1,065.0 KiB</td><td>430.9 KiB</td></tr>
-            <tr><th>ODS reader WASM</th><td>1,148.3 KiB</td><td>454.3 KiB</td></tr>
+            <tr><th>ODT reader WASM</th><td>1,231.5 KiB</td><td>490.6 KiB</td></tr>
+            <tr><th>ODP reader WASM</th><td>1,066.6 KiB</td><td>431.4 KiB</td></tr>
+            <tr><th>ODS reader WASM</th><td>1,151.4 KiB</td><td>455.3 KiB</td></tr>
           </tbody>
         </table>
       </div>
@@ -157,10 +157,10 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>Asset</th><th>Raw</th><th>gzip</th></tr>
           </thead>
           <tbody>
-            <tr><th>DOCX parser WASM</th><td>2,491 KiB</td><td>997 KiB</td></tr>
-            <tr><th>XLSX parser WASM</th><td>1,971 KiB</td><td>775 KiB</td></tr>
-            <tr><th>PPTX parser WASM</th><td>1,962 KiB</td><td>751 KiB</td></tr>
-            <tr><th>MathJax runtime</th><td>3,846 KiB</td><td>1,269 KiB</td></tr>
+            <tr><th>DOCX parser WASM</th><td>2,495 KiB</td><td>999 KiB</td></tr>
+            <tr><th>XLSX parser WASM</th><td>1,979 KiB</td><td>778 KiB</td></tr>
+            <tr><th>PPTX parser WASM</th><td>1,966 KiB</td><td>753 KiB</td></tr>
+            <tr><th>MathJax runtime</th><td>3,847 KiB</td><td>1,269 KiB</td></tr>
           </tbody>
         </table>
       </div>
