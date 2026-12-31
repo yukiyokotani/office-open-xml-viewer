@@ -2148,9 +2148,11 @@ function cellCanGrowAutomaticRow(
  * rotation; the cells of a merge over several rows do not count. Controls in
  * PDFs of Windows Excel: text of 14 to 28 pt, empty cells, numbers, larger and
  * smaller runs, wrapped, rotated and stacked text, and merges over two rows. The
- * heights stored in public workbooks that Excel saved agree, for rows whose
- * largest font is in a merge: it set the height in 2943 of 2948 rows for a merge
- * within the row, and in 4 of 1070 for a merge over rows.
+ * heights stored in public workbooks that Excel saved, nearly all of them .xls,
+ * agree: in rows not marked as sized by hand whose largest font is in a merge, by
+ * 1.5pt or more and without rotated, rich or other wrapped text, that font set
+ * the height in 2943 of 2948 rows for a merge within the row, and in 4 of 1070
+ * for a merge over rows.
  *
  * A manually set default (`sheetFormatPr@customHeight`) is the height of the
  * rows without a `<row>` element only. Excel fits the others to their cells, one
