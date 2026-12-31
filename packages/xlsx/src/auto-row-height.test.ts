@@ -73,6 +73,7 @@ const styles: Styles = {
     xf(2, { textRotation: 255 }),
     { ...xf(0, { wrapText: true }), numFmtId: 164 },
     { ...xf(0, { wrapText: true }), numFmtId: 165 },
+    xf(1, { wrapText: true }),
   ],
   numFmts: [
     { numFmtId: 164, formatCode: '"one two three"' },
@@ -205,7 +206,7 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     // 2 × 18px Calibri line boxes + 4px top/bottom inset = 40px = 30pt.
     expect(ws.rowHeights[1]).toBe(30);
     expect(ws.rowHeights[2]).toBe(15); // authored row@ht always wins
-    expect(ws.rowHeights[3]).toBeUndefined(); // merged cells do not drive auto-fit
+    expect(ws.rowHeights[3]).toBeUndefined(); // merged text counts as one line
     expect(ws.rowHeights[4]).toBeGreaterThan(15); // single large-font line
     expect(ws.rowHeights[5]).toBeGreaterThan(15); // rotated width becomes vertical extent
     expect(ws.rowHeights[6]).toBeGreaterThan(ws.rowHeights[1]); // rich max run metrics
@@ -369,6 +370,12 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
       expect(fit([rich], across)).toBe(oneLine(20));
     });
 
+    it('counts the font of the cell where every run is smaller, merged or not', () => {
+      const small = { ...text(2), value: { type: 'text' as const, text: 'ab', runs: [{ text: 'ab', font: { ...fonts[0] } }] } };
+      expect(fit([small], across)).toBe(oneLine(20));
+      expect(fit([small], null)).toBe(oneLine(20));
+    });
+
     it('leaves out wrapped lines, rotation and stacking', () => {
       const normal = rowHeightToPx(15);
       for (const cell of [text(1, wide), text(1, 'a\nb'), text(3, wide), text(4, 'Stack')]) {
@@ -428,6 +435,37 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(true);
     expect(ws.rowHeights[1]).toBeUndefined();
     expect(ws.rowHeights[2]).toBeGreaterThan(15);
+  });
+
+  // The rule and what it was read from: see applyAutoRowHeights.
+  it('fits a row to one line of the cells merged within it, and not to a merge over rows', () => {
+    const title = { type: 'text' as const, text: 'one two three four five six' };
+    const largeRun = { ...title, runs: [{ text: 'one ' }, { text: 'two three', font: { ...fonts[1] } }] };
+    // The heights of rows 1 and 2: a value in A1, and B1 and A2 without one.
+    const heights = (bottomOfMerge: number | null, a: number, b: number, value: typeof title = title) => {
+      const ws = worksheet();
+      ws.rows = [
+        { index: 1, height: null, cells: [
+          { row: 1, col: 1, styleIndex: a, value },
+          { row: 1, col: 2, styleIndex: b, value: { type: 'empty' } },
+        ] },
+        { index: 2, height: null, cells: [{ row: 2, col: 1, styleIndex: a, value: { type: 'empty' } }] },
+      ];
+      ws.rowHeights = {};
+      ws.mergeCells = bottomOfMerge === null ? [] : [{ top: 1, left: 1, bottom: bottomOfMerge, right: 2 }];
+      applyAutoRowHeights(measurementContext(), ws, styles);
+      return [ws.rowHeights[1], ws.rowHeights[2]];
+    };
+    const [oneLine] = heights(null, 2, 0);
+    expect(oneLine).toBe(25.5); // 20pt: a line of 32px and the bottom inset
+    expect(heights(1, 2, 0)[0]).toBe(oneLine);
+    // Wrapped, the text has more lines, which count only where it is not merged.
+    expect(heights(null, 7, 0)[0]).toBeGreaterThan(oneLine);
+    expect(heights(1, 7, 0)[0]).toBe(oneLine);
+    // A large run and a large covered cell count too.
+    expect(heights(1, 0, 0, largeRun)[0]).toBe(oneLine);
+    expect(heights(1, 0, 2)[0]).toBe(oneLine);
+    expect(heights(2, 2, 2)).toEqual([undefined, undefined]);
   });
 
   it('preserves a row marked customHeight even when ht is absent', () => {
