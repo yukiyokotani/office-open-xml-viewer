@@ -17,7 +17,7 @@ import type {
   Worksheet, Styles, Cell, CellFont, CellFill, Border, BorderEdge, CellXf, ViewportRange,
   RenderViewportOptions, Dxf, GradientFillSpec, ShapeInfo, ShapeHatchFill, ShapeImageFill,
   ShapeAnchor, ImageAnchor, ChartAnchor, SlicerItem, SlicerStyle, SlicerElementStyle, Duotone,
-  PathInfo, XlsxLoadedFontSources, Run,
+  PathInfo, XlsxLoadedFontSources, Run, MergeCell,
 } from './types.js';
 import type {
   Stroke,
@@ -2145,7 +2145,8 @@ function cellCanGrowAutomaticRow(
  * rotation geometry as cell paint. Every cell of a merge within one row, the
  * covered ones too, counts one horizontal line of its font, whatever its
  * wrapping or rotation, and no cell of a merge over several rows counts (PDF of
- * Windows Excel). Only text that breaks lines
+ * Windows Excel: text of 14 to 28 pt, empty cells, numbers, runs, wrapped,
+ * rotated and stacked text, and merges over two rows). Only text that breaks lines
  * (cellBreaksLines) has more than one: a number is one line. A cell without a
  * value counts with its font.
  *
@@ -2185,9 +2186,13 @@ export function applyAutoRowHeights(
     getSheetRenderCache(worksheet, styles);
   beginCfPass(cfContext);
   const heightRules = textRules(cfContext, styles.dxfs ?? []);
-  const tallMerges = (worksheet.mergeCells ?? []).filter((merge) => merge.bottom > merge.top);
-  const inTallMerge = (row: number, col: number): boolean => tallMerges.some((merge) =>
-    row >= merge.top && row <= merge.bottom && col >= merge.left && col <= merge.right);
+  /** The merges within one row, by row. */
+  const rowMerges = new Map<number, MergeCell[]>();
+  for (const merge of worksheet.mergeCells ?? []) {
+    if (merge.bottom > merge.top) continue;
+    const merges = rowMerges.get(merge.top);
+    if (merges) merges.push(merge); else rowMerges.set(merge.top, [merge]);
+  }
   const derived = new Map<number, number>();
   let changed = false;
   ctx.save();
@@ -2211,7 +2216,9 @@ export function applyAutoRowHeights(
         if (merged || cell.value.type === 'empty') {
           const lineHeightPx = singleLineHeightPx(font, cell.value.type === 'text' ? cell.value.runs : null);
           if (lineHeightPx > defaultFontLineHeightPx && lineHeightPx + 2 > requiredPx
-            && !(merged && inTallMerge(row.index, cell.col))) requiredPx = lineHeightPx + 2;
+            && (!merged || rowMerges.get(row.index)?.some((merge) => cell.col >= merge.left && cell.col <= merge.right))) {
+            requiredPx = lineHeightPx + 2;
+          }
           continue;
         }
         // The common spreadsheet case (ordinary unwrapped default-font cells)

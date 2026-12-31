@@ -380,6 +380,21 @@ describe('XLSX automatic row height (ECMA-376 §18.3.1.73 / Office auto-fit)', (
     it('leaves out every cell of a merge over several rows', () => {
       expect(fit([text(2), blank(2, 2)], down)).toBe(rowHeightToPx(15));
     });
+
+    it('reads each merge a bounded number of times, not once per merged cell', () => {
+      const count = 500;
+      let reads = 0;
+      const ws = worksheet();
+      ws.rows = Array.from({ length: count }, (_, i) => ({
+        index: i * 2 + 1, height: null, cells: [{ ...text(2), row: i * 2 + 1 }],
+      }));
+      ws.rowHeights = {};
+      ws.mergeCells = Array.from({ length: count }, (_, i) => ({
+        get top() { reads++; return i * 2 + 1; }, bottom: i * 2 + 2, left: 1, right: 1,
+      }));
+      expect(applyAutoRowHeights(measurementContext(), ws, styles)).toBe(false);
+      expect(reads).toBeLessThan(count * 50);
+    });
   });
 
   // Windows Excel PDF: defaults of 12 and 24 pt with customHeight.
