@@ -2085,11 +2085,9 @@ function requiredAutoCellHeightPx(
   // the row is fitted to both, issue #2592.)
   const maxWidth = breaksAtLineFeedsOnly(cell, xf) ? Infinity : availableWidth;
   if (!breaksLines) {
-    // One line, as tall as its largest run. (Not `Math.max(...sizes)`: a
-    // value can have more runs than a call takes arguments.)
-    let sizePt = runs?.length ? 0 : font.size;
-    for (const run of runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
-    lineHeights = [vMetricPx(sizePt, 1, 1.2)];
+    // One line, as tall as the largest font. The cell's own counts also where
+    // every run is smaller (PDF of Windows Excel).
+    lineHeights = [vMetricPx(largestFontSize(cell, font), 1, 1.2)];
   } else if (runs?.length) {
     lineHeights = layoutRichTextLines(ctx, runs, font, 1, maxWidth, cjkFallback)
       .map((line) => vMetricPx(line.maxFontSize, 1, 1.2));
@@ -2106,7 +2104,9 @@ function requiredAutoCellHeightPx(
   return textHeight + (lineHeights.length > 1 ? paddingY * 2 : paddingY);
 }
 
-/** The largest font size in a cell, its own or that of a run, in points. */
+/** The largest font size in a cell, its own or that of a run, in points. (Not
+ *  `Math.max(...sizes)`: a value can have more runs than a call takes
+ *  arguments.) */
 function largestFontSize(cell: Cell, font: CellFont): number {
   let sizePt = font.size;
   if (cell.value.type === 'text') {
@@ -2143,17 +2143,16 @@ function cellCanGrowAutomaticRow(
  * (cellBreaksLines) has more than one: a number is one line. A cell without a
  * value counts with its font.
  *
- * Each cell of a merge within one row counts one line of its largest font, also
- * where the merged text wraps; the cells of a merge over several rows do not
- * count. This is read from the heights stored in public workbooks that Excel
- * saved, nearly all of them .xls, for rows not marked as sized by hand. In rows
- * whose largest font is in a merge, by 1.5pt or more and without rotated, rich
- * or other wrapped text, that font set the height in 2943 of 2948 rows for a
- * merge within the row, and in 4 of 1070 for a merge over rows. Of 29 rows whose
- * merged text is too long for one line, by an estimate of its width, 28 are one
- * line high. That a larger covered cell and a larger run count is seen in two
- * rows of one file each. None of these rows has rotated merged text: counting it
- * as upright text is a guess.
+ * Each cell of a merge within one row, covered or not, counts one horizontal
+ * line of its largest font, its own or that of a run, whatever its wrapping or
+ * rotation; the cells of a merge over several rows do not count. Controls in
+ * PDFs of Windows Excel: text of 14 to 28 pt, empty cells, numbers, larger and
+ * smaller runs, wrapped, rotated and stacked text, and merges over two rows. The
+ * heights stored in public workbooks that Excel saved, nearly all of them .xls,
+ * agree: in rows not marked as sized by hand whose largest font is in a merge, by
+ * 1.5pt or more and without rotated, rich or other wrapped text, that font set
+ * the height in 2943 of 2948 rows for a merge within the row, and in 4 of 1070
+ * for a merge over rows.
  *
  * A manually set default (`sheetFormatPr@customHeight`) is the height of the
  * rows without a `<row>` element only. Excel fits the others to their cells, one
