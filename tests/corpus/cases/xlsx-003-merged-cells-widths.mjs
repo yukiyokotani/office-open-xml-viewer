@@ -23,7 +23,7 @@ export default {
     const s = sheet({
       id: 'xlsx-003',
       title: 'Merged cells and column widths',
-      verify: 'Verify: columns B to E are 6, 12, 18 and 24 characters wide; each merged range spans the cells it names.',
+      verify: 'Verify: columns B to E are 6, 12, 18 and 24 characters wide; each merged range spans the cells it names; the row of the large merged text fits it.',
       cols: [['A', MARGIN_COL], ...WIDTHS],
       gridLines: true,
     });
@@ -45,6 +45,11 @@ export default {
     const top = r + 1;
     const range = `C${top}:D${top + 2}`;
     s.set(`C${top}`, `${range} · 30`).merge(range);
+
+    r = top + 4;
+    s.set(`B${r}`, 'Merged across columns in a row without a height: the row fits the size of the text', { font: 'captionBold' });
+    r += 1;
+    s.set(`B${r}`, `B${r}:E${r} · 24 pt`, { font: 'title' }).merge(`B${r}:E${r}`);
     return s.build();
   },
 };

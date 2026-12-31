@@ -17,7 +17,7 @@ import type {
   Worksheet, Styles, Cell, CellFont, CellFill, Border, BorderEdge, CellXf, ViewportRange,
   RenderViewportOptions, Dxf, GradientFillSpec, ShapeInfo, ShapeHatchFill, ShapeImageFill,
   ShapeAnchor, ImageAnchor, ChartAnchor, SlicerItem, SlicerStyle, SlicerElementStyle, Duotone,
-  PathInfo, XlsxLoadedFontSources,
+  PathInfo, XlsxLoadedFontSources, MergeCell,
 } from './types.js';
 import type {
   Stroke,
@@ -93,7 +93,7 @@ import {
 import {
   tableRunFontColor, styleFontColor, richRunsWithTableColor, layeredCellFont,
 } from './render/table-style.js';
-import { fillDataBar, cellIconPad, paintCellIcon } from './render/conditional-format-visuals.js';
+import { paintDataBar, cellIconPad, paintCellIcon } from './render/conditional-format-visuals.js';
 import { drawCommentMarker } from './render/comment-marker.js';
 
 export {
@@ -890,11 +890,7 @@ function renderQuadrant(
     if (!paintCellPatternFill(ctx, effectiveFill, aCx, aCy, cW, cH) && styleFormat?.fill) {
       paintCellPatternFill(ctx, styleFormat.fill, aCx, aCy, cW, cH);
     }
-    if (cf.dataBar && cf.dataBar.ratio > 0) {
-      const bInset = 2;
-      const bW = Math.max(0, (cW - bInset * 2) * cf.dataBar.ratio);
-      fillDataBar(ctx, cf.dataBar.color, aCx + bInset, aCy + bInset, bW, cH - bInset * 2, cf.dataBar.gradient);
-    }
+    paintDataBar(ctx, cf.dataBar, aCx, aCy, cW, cH);
     // Defer this off-screen-anchored merge's border too: its in-viewport span
     // is exposed to the same gridline overpaint (left-column cells in the
     // covered rows stroke their right gridline over it in the main loop). Note
@@ -1184,13 +1180,7 @@ function renderQuadrant(
         drawCommentMarker(ctx, cx, cy, cellW, cellH);
       }
 
-      // DataBar (drawn inside the cell, left-anchored). Excel 2010+ renders
-      // these with a horizontal gradient by default.
-      if (cf.dataBar && cf.dataBar.ratio > 0) {
-        const barInset = 2;
-        const barW = Math.max(0, (cellW - barInset * 2) * cf.dataBar.ratio);
-        fillDataBar(ctx, cf.dataBar.color, cx + barInset, cy + barInset, barW, cellH - barInset * 2, cf.dataBar.gradient);
-      }
+      paintDataBar(ctx, cf.dataBar, cx, cy, cellW, cellH);
 
       // Sparkline (Office 2010 x14:sparklineGroup). Drawn after the cell
       // background but before borders / text so borders frame the sparkline
@@ -2095,11 +2085,9 @@ function requiredAutoCellHeightPx(
   // the row is fitted to both, issue #2592.)
   const maxWidth = breaksAtLineFeedsOnly(cell, xf) ? Infinity : availableWidth;
   if (!breaksLines) {
-    // One line, as tall as its largest run. (Not `Math.max(...sizes)`: a
-    // value can have more runs than a call takes arguments.)
-    let sizePt = runs?.length ? 0 : font.size;
-    for (const run of runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
-    lineHeights = [vMetricPx(sizePt, 1, 1.2)];
+    // One line, as tall as the largest font. The cell's own counts also where
+    // every run is smaller (PDF of Windows Excel).
+    lineHeights = [vMetricPx(largestFontSize(cell, font), 1, 1.2)];
   } else if (runs?.length) {
     lineHeights = layoutRichTextLines(ctx, runs, font, 1, maxWidth, cjkFallback)
       .map((line) => vMetricPx(line.maxFontSize, 1, 1.2));
@@ -2116,6 +2104,17 @@ function requiredAutoCellHeightPx(
   return textHeight + (lineHeights.length > 1 ? paddingY * 2 : paddingY);
 }
 
+/** The largest font size in a cell, its own or that of a run, in points. (Not
+ *  `Math.max(...sizes)`: a value can have more runs than a call takes
+ *  arguments.) */
+function largestFontSize(cell: Cell, font: CellFont): number {
+  let sizePt = font.size;
+  if (cell.value.type === 'text') {
+    for (const run of cell.value.runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
+  }
+  return sizePt;
+}
+
 function cellCanGrowAutomaticRow(
   cell: Cell,
   font: CellFont,
@@ -2123,21 +2122,13 @@ function cellCanGrowAutomaticRow(
   defaultFontLineHeightPx: number,
 ): boolean {
   if (cellBreaksLines(cell, xf) || (xf.textRotation ?? 0) > 0) return true;
-  if (cell.value.type === 'text') {
-    for (const run of cell.value.runs ?? []) {
-      const runFont = applyRunFont(font, run);
-      if (vMetricPx(runFont.size, 1, 1.2) > defaultFontLineHeightPx) {
-        return true;
-      }
-    }
-  }
   // Excel's authored/default row height already accommodates a Normal-style
   // single line. Comparing that design line box with the rounded CSS-pixel row
   // height can spuriously grow every ordinary row by one pixel (for example a
   // 14.25pt default row rounds to 19px while Calibri 11pt plus cell inset is
   // 20px). Only a font whose design line box exceeds the workbook Normal font
   // can make an otherwise unwrapped, single-line cell eligible for auto-fit.
-  return vMetricPx(font.size, 1, 1.2) > defaultFontLineHeightPx;
+  return vMetricPx(largestFontSize(cell, font), 1, 1.2) > defaultFontLineHeightPx;
 }
 
 /**
@@ -2146,12 +2137,22 @@ function cellCanGrowAutomaticRow(
  * ECMA-376 Part 1 §18.3.1.73 defines `customHeight` only as the fact that a row
  * was manually sized and defines `ht` as the point height; it does not specify
  * an auto-fit formula. Office behavior therefore supplies the limited
- * compatibility contract here: explicit/hidden heights win, merged cells do not
- * drive auto-fit, and unmerged cells use
+ * compatibility contract here: explicit/hidden heights win, and unmerged cells use
  * the exact same Canvas wrapping, rich-run line metrics, font fallback, and
  * rotation geometry as cell paint. Only text that breaks lines
  * (cellBreaksLines) has more than one: a number is one line. A cell without a
  * value counts with its font.
+ *
+ * Each cell of a merge within one row, covered or not, counts one horizontal
+ * line of its largest font, its own or that of a run, whatever its wrapping or
+ * rotation; the cells of a merge over several rows do not count. Controls in
+ * PDFs of Windows Excel: text of 14 to 28 pt, empty cells, numbers, larger and
+ * smaller runs, wrapped, rotated and stacked text, and merges over two rows. The
+ * heights stored in public workbooks that Excel saved, nearly all of them .xls,
+ * agree: in rows not marked as sized by hand whose largest font is in a merge, by
+ * 1.5pt or more and without rotated, rich or other wrapped text, that font set
+ * the height in 2943 of 2948 rows for a merge within the row, and in 4 of 1070
+ * for a merge over rows.
  *
  * A manually set default (`sheetFormatPr@customHeight`) is the height of the
  * rows without a `<row>` element only. Excel fits the others to their cells, one
@@ -2187,6 +2188,12 @@ export function applyAutoRowHeights(
     ? defaultFontLineHeightPx + 2 : defaultHeightPx;
   const { cfContext, mergeAnchorSet, mergeSkipSet, structuredStyleMap } =
     getSheetRenderCache(worksheet, styles);
+  const mergesWithinRow = new Map<number, MergeCell[]>();
+  for (const merge of worksheet.mergeCells ?? []) {
+    if (merge.top !== merge.bottom) continue;
+    const merges = mergesWithinRow.get(merge.top);
+    if (merges) merges.push(merge); else mergesWithinRow.set(merge.top, [merge]);
+  }
   beginCfPass(cfContext);
   const heightRules = textRules(cfContext, styles.dxfs ?? []);
   const derived = new Map<number, number>();
@@ -2207,11 +2214,15 @@ export function applyAutoRowHeights(
       let requiredPx = leastHeightPx;
       for (const cell of row.cells) {
         const key = `${row.index}:${cell.col}`;
-        if (mergeAnchorSet.has(key) || mergeSkipSet.has(key)) continue;
+        const merged = mergeAnchorSet.has(key) || mergeSkipSet.has(key);
         const { font, xf } = resolveXf(styles, cell.styleIndex ?? 0);
-        if (cell.value.type === 'empty') {
-          const lineHeightPx = vMetricPx(font.size, 1, 1.2);
-          if (lineHeightPx > defaultFontLineHeightPx) requiredPx = Math.max(requiredPx, lineHeightPx + 2);
+        if (merged || cell.value.type === 'empty') {
+          const lineHeightPx = vMetricPx(largestFontSize(cell, font), 1, 1.2);
+          if (lineHeightPx <= defaultFontLineHeightPx || lineHeightPx + 2 <= requiredPx) continue;
+          if (merged && !mergesWithinRow.get(row.index)?.some(
+            ({ left, right }) => left <= cell.col && cell.col <= right,
+          )) continue;
+          requiredPx = lineHeightPx + 2;
           continue;
         }
         // The common spreadsheet case (ordinary unwrapped default-font cells)

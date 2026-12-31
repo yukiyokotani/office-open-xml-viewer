@@ -310,7 +310,8 @@ pub(crate) struct PackageSession {
     /// ECMA-376 Part 2 §6.2.2.3 part-name equivalence index
     /// ([`crate::rels::part_name_equivalence_key`]). ZIP validation rejects
     /// two items with one key, so each key names exactly one entry. Empty
-    /// under [`ItemNamePolicy::ExactUtf8`], whose lookups never fold.
+    /// under [`ItemNamePolicy::ExactUtf8`], whose lookups never fold. Package
+    /// admission may add a second key for an entry ([`Self::alias_entry`]).
     by_key: HashMap<String, usize>,
     governor: ResourceGovernor,
     operations: HashMap<ResourceOperation, OperationRecord>,
@@ -654,6 +655,17 @@ impl PackageSession {
         })
     }
 
+    /// Also resolve `alias` to the entry naming the same part as `path`. A
+    /// stored item already equivalent to `alias` keeps its name, so an alias
+    /// never hides a part of the package.
+    pub(crate) fn alias_entry(&mut self, alias: &str, path: &str) {
+        if let Some(index) = self.entry_index(path) {
+            self.by_key
+                .entry(crate::rels::part_name_equivalence_key(alias))
+                .or_insert(index);
+        }
+    }
+
     /// Whether a validated package contains a part equivalent to `path`.
     pub(crate) fn contains_entry(&self, path: &str) -> bool {
         self.entry_index(path).is_some()
@@ -971,6 +983,11 @@ impl PackageSessionHandle {
     /// Part 2 §6.2.2.3).
     pub fn contains_entry(&self, path: &str) -> bool {
         self.inner.borrow().contains_entry(path)
+    }
+
+    /// Also resolve `alias` to the entry naming the same part as `path`.
+    pub(crate) fn alias_entry(&self, alias: &str, path: &str) {
+        self.inner.borrow_mut().alias_entry(alias, path);
     }
 
     /// Whether the package contains this exact ZIP item name.

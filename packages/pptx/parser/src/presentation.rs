@@ -280,8 +280,14 @@ pub(crate) fn bootstrap_presentation(
     let pres_root = pres_doc.root_element();
 
     let sld_sz = child(pres_root, "sldSz");
-    let slide_width = sld_sz.and_then(|n| attr_i64(&n, "cx")).unwrap_or(9_144_000);
-    let slide_height = sld_sz.and_then(|n| attr_i64(&n, "cy")).unwrap_or(6_858_000);
+    // An extent that is not positive counts as absent: a slide needs an area.
+    let extent = |name| {
+        sld_sz
+            .and_then(|n| attr_i64(&n, name))
+            .filter(|extent| *extent > 0)
+    };
+    let slide_width = extent("cx").unwrap_or(9_144_000);
+    let slide_height = extent("cy").unwrap_or(6_858_000);
 
     // Ordered slide relationship identities. Keep one slot per `p:sldId`
     // even when the required `r:id` is malformed or missing, so partial

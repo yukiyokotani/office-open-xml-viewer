@@ -202,6 +202,15 @@ describe('section divisors (OpenDocument display factor)', () => {
     expect(formatChartValWithCode(-5, '[<0]\\-0.0;0', false)).toBe('-5.0');
     expect(formatChartValWithCode(5, '[<0]0;[>10]0', false)).toBe('#');
   });
+  it('puts no minus before a number that rounds to zero, as worksheet cells do', () => {
+    expect(['0', '0.0', '#,##0', '0%', '$0', '0.0E+00', '"N/A"', '0;-0', '# ?/?'].map((code) => formatChartValWithCode(-0.25, code)))
+      .toEqual(['0', '-0.3', '0', '-25%', '$0', '-2.5E-01', '-N/A', '-0', '-1/4']);
+    expect(formatChartValWithCode(-0.04, '?/?')).toBe('0/1');
+    // The percentage overflows: the label must still end.
+    expect(typeof formatChartValWithCode(1.7e308, '# ?/?%')).toBe('string');
+    expect(formatChartValWithCode(-40, '0.0,"K"')).toBe('0.0K');
+    expect(formatChartValWithCode(-5, '[<1000]0;0.0,"K"')).toBe('-5');
+  });
   it('reads a condition value with an explicit plus sign', () => {
     expect(formatChartValWithCode(1, '[>=+2]0;0.00')).toBe('1.00');
     expect(formatChartValWithCode(3, '[>=+2]0;0.00')).toBe('3');

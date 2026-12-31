@@ -746,6 +746,8 @@ function buildLayoutSourceModelAdapter(
     privateDocument.body,
     footnotes,
     [...storyBodies(privateDocument), ...endnotes.map((note) => note.content), ...separatorStories],
+    [privateDocument.section.pageNumType, ...privateDocument.body.map((element) => (
+      element.type === 'sectionBreak' ? element.pageNumType : null))].some((numbers) => numbers?.start != null || numbers?.fmt != null),
   );
   // One model walk yields both facts (vertical-render-capability.ts). It
   // stops at a vertical section, as the vertical-only walk did before

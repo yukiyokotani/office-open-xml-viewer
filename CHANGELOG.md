@@ -5,6 +5,45 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.92.1 — unreleased
+
+- **Excel: text in fraction formats:** a cell with a fraction format such as
+  `# ?/?;(# ?/?)` showed the digits alone. The minus sign or parentheses of a
+  negative number, currency signs and units now show, and the spacing of the
+  fraction follows Excel (#3183).
+- **Excel and charts: choice of the fraction:** `# ???/???` often showed a poor
+  approximation, or none. Fractions now follow Excel's choice (#3183).
+- **Excel and charts: negative numbers in formats with conditions:** a format
+  such as `[<1000]0;[<1000000]0.0,"K";0.0,,"M"` showed negative numbers without
+  their minus sign. The sign now shows or is left out as in Excel, and a cell
+  that no section takes is filled with `#`.
+- **Excel and charts: small negative numbers:** a number that rounds to zero,
+  such as -0.25 under `#,##0`, showed `-0`. It now shows `0`, as in Excel.
+- **OpenDocument spreadsheets:** a number format with a text style and one
+  condition keeps the minus sign of the numbers the condition leaves out.
+- **Excel: conditional formats** select the cells that Excel for Windows selects for more
+  criteria of COUNTIF, SUMIF, AVERAGEIF and the functions with several criteria:
+  `<>` with a number, comparisons without a value, TRUE and FALSE, `~`,
+  percentages, grouped numbers and full-width digits.
+- **Word: page number in a text box:** a `PAGE` field in a text box of the body
+  now follows the first number and the format of its section.
+- **Word and PowerPoint:** a page or slide size that is not positive, an unknown
+  text direction, a negative border and a cell over billions of columns no longer
+  keep a file from opening.
+- **Excel data bars** whose shortest and longest bar are automatic, as they
+  are by default since Excel 2010, are now drawn. Bars of negative values run
+  left from an axis in their own colour, borders are drawn, and on a sheet that
+  runs from right to left the bars do too.
+- **Excel: large text in merged cells:** a row without a stated height now grows for
+  the text size of cells merged within that row, such as a title merged over the
+  columns of a table. It used to cut the text off at the top (#3193, #3194,
+  thanks to @kenmueller).
+- **Files whose main part has another name**, such as `word/document2.xml`, now
+  open (#3180, thanks to @VVlasy).
+- **Password-protected files on an HTTP page:** the error now says that decryption
+  needs HTTPS or localhost, instead of naming an unsupported encryption scheme
+  (#3188, thanks to @Yongseok-2).
+
 ## 0.92.0 — 2026-12-28
 
 Minor release. It adds a heading outline for Word documents, cancellation of

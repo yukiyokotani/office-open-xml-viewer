@@ -978,6 +978,7 @@ fn databar(
             min,
             max,
             lengths: ((minimum, maximum) != (0, 100)).then_some((minimum, maximum)),
+            axis: None,
             priority,
             // CF12 data bars have no fill-type field; Excel draws them with
             // its 2007 gradient (observed in the same PDF).

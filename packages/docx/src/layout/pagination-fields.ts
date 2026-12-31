@@ -60,6 +60,7 @@ export function paginationFieldDependency(
 export function storyHasPaginationFields(
   elements: readonly (BodyElement | CellElement)[],
   inTextBox = false,
+  numbersPages = false,
 ): boolean {
   return elements.some((element) => {
     if (element.type === 'paragraph') {
@@ -67,17 +68,18 @@ export function storyHasPaginationFields(
         if (run.type === 'shape') {
           // §20.4.2.38: the story of the text box, tables included.
           const content = (run as Readonly<{ textBoxContent?: readonly BodyElement[] }>).textBoxContent;
-          return content !== undefined && storyHasPaginationFields(content, true);
+          return content !== undefined && storyHasPaginationFields(content, true, numbersPages);
         }
         if (run.type !== 'field') return false;
         const dependency = paginationFieldDependency(run);
-        // A text box is laid out for its page, so only the total is missing.
-        return dependency === 'total-pages' || dependency === 'page' && !inTextBox;
+        // A text box is laid out for its page, so only the total is missing, and
+        // the number of a page whose section does not just count on.
+        return dependency === 'total-pages' || dependency === 'page' && (!inTextBox || numbersPages);
       });
     }
     if (element.type === 'table') {
       return element.rows.some((row) => row.cells.some((cell) =>
-        storyHasPaginationFields(cell.content, inTextBox)));
+        storyHasPaginationFields(cell.content, inTextBox, numbersPages)));
     }
     return false;
   });
@@ -95,10 +97,12 @@ export function paginatedFlowHasPaginationDependentFields(
   body: readonly BodyElement[],
   footnotes: readonly DocNote[] = [],
   additionalStories: readonly (readonly (BodyElement | CellElement)[])[] = [],
+  /** Whether a section restarts or formats its page numbers (§17.6.12). A text
+   * box then needs the number of its page as well, not only its index. */
+  numbersPages = false,
 ): boolean {
-  return storyHasPaginationFields(body)
-    || footnotes.some((note) => storyHasPaginationFields(note.content))
-    || additionalStories.some((story) => storyHasPaginationFields(story));
+  return [body, ...footnotes.map((note) => note.content), ...additionalStories]
+    .some((story) => storyHasPaginationFields(story, false, numbersPages));
 }
 
 /**

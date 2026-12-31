@@ -7,6 +7,7 @@
 
 import { excelSerialToUtcDate, isExcelDisplayDateSerial } from '../excel-date';
 import {
+  fractionWithin,
   formatExcelDateTime,
   isDateFormatSection,
   generalSectionAffixes,
@@ -300,8 +301,7 @@ export function formatChartValLabel(
   if (isDateFormatSection(section)) {
     return plainLabel(formatExcelDateTime(explicitNegative ? -v : v, section, date1904, regionalFormat, locales?.[selected.index]));
   }
-  const needsLeadingMinus = v < 0 && !explicitNegative;
-  return joinLabelText([needsLeadingMinus ? '-' : '', applyChartNumberSection(Math.abs(v), section, symbols)]);
+  return applyChartNumberSection(Math.abs(v), section, symbols, v < 0 && !explicitNegative ? '-' : '');
 }
 
 /**
@@ -393,7 +393,7 @@ function isGeneralSection(section: string): boolean {
   return section.trim().toLowerCase() === 'general';
 }
 
-function applyChartNumberSection(abs: number, section: string, symbols: NumberSymbols): ChartLabelText {
+function applyChartNumberSection(abs: number, section: string, symbols: NumberSymbols, minus: string): ChartLabelText {
   // Tokenize the section, separating numeric-pattern runs (`#`, `0`, `.`,
   // `,`, `?`) from literal runs so percent / decimal handling runs once.
   // A scientific section (§18.8.30 `E+` / `E-` after the digit pattern) has
@@ -407,6 +407,7 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
   let exponent: { plus: boolean; digits: number } | null = null;
   let fraction = false;
   let barePoint = true;
+  let nearest = false;
   const isPlaceholder = (ch: string | undefined): boolean => ch === '0' || ch === '#' || ch === '?';
   while (i < section.length) {
     const c = section[i];
@@ -439,7 +440,9 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
     if (c === '[') {
       const from = ++i;
       while (i < section.length && section[i] !== ']') i++;
-      if (section.slice(from, i) === '.') barePoint = false;
+      const marker = section.slice(from, i);
+      if (marker === '.') barePoint = false;
+      else if (marker === '/') nearest = true;
       if (i < section.length) i++;
       continue;
     }
@@ -482,14 +485,14 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
   }
   if (!pushedNum) {
     // No numeric pattern at all — section is purely literal (e.g. `"N/A"`).
-    return plainLabel(toks.map(t => t.text).join(''));
+    return plainLabel(minus + toks.map(t => t.text).join(''));
   }
   let pattern = '';
   for (const t of toks) if (t.kind === 'num') pattern += t.text;
   // Each comma after the last placeholder divides by a thousand (§18.8.30).
   const thousandths = /,*$/.exec(pattern)![0].length;
   const value = (percent ? abs * 100 : abs) / 1000 ** thousandths;
-  if (fraction) return formatFractionSection(value, toks, symbols);
+  if (fraction) return formatFractionSection(value, toks, symbols, nearest, minus);
   if (exponent) {
     // The exponent is a multiple of the integer placeholders (`##0.0E+0`
     // is engineering notation); a mantissa that rounds up to the next
@@ -505,13 +508,13 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
     const sign = exp < 0 ? '-' : exponent.plus ? '+' : '';
     const exponentText = `E${sign}${String(Math.abs(exp)).padStart(exponent.digits, '0')}`;
     let seen = false;
-    return joinLabelText(toks.map(t => {
+    return joinLabelText([minus, ...toks.map(t => {
       if (t.kind === 'lit') return t.text;
       if (t.kind === 'exp') return exponentText;
       if (seen) return '';
       seen = true;
       return mantissa;
-    }));
+    })]);
   }
   // Merge numeric tokens into one pattern — Excel treats `#,##0.00` as a
   // single pattern even when flanked by literals. We keep the literal tokens
@@ -519,35 +522,13 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
   // dropping subsequent num tokens (they're all part of the same pattern).
   const formatted = formatNumericPattern(value, pattern, symbols, 0, barePoint);
   let seenNum = false;
-  return joinLabelText(toks.map(t => {
+  // Excel puts no minus before a number that rounds to zero.
+  return joinLabelText([/[1-9]/.test(formatted.text) ? minus : '', ...toks.map(t => {
     if (t.kind === 'lit') return t.text;
     if (seenNum) return '';
     seenNum = true;
     return formatted;
-  }));
-}
-
-/** The fraction `numerator / denominator` nearest to the non-negative
- *  `value` with a denominator of at most `maxDenominator`: the last
- *  convergent of its continued fraction within the bound, or the last
- *  semiconvergent after it, whichever is nearer. The terms of a continued
- *  fraction grow the denominator at least as fast as the Fibonacci numbers,
- *  so the loop is short whatever the bound. */
-function nearestFraction(value: number, maxDenominator: number): [number, number] {
-  let [p0, q0, p1, q1] = [0, 1, 1, 0];
-  let x = value;
-  for (let i = 0; i < 64; i++) {
-    const term = Math.floor(x);
-    const q2 = q0 + term * q1;
-    if (q2 > maxDenominator) break;
-    [p0, q0, p1, q1] = [p1, q1, p0 + term * p1, q2];
-    const rest = x - term;
-    if (rest < 1e-12) return [p1, q1];
-    x = 1 / rest;
-  }
-  const steps = Math.floor((maxDenominator - q0) / q1);
-  const [sn, sd] = [p0 + steps * p1, q0 + steps * q1];
-  return Math.abs(sn / sd - value) < Math.abs(p1 / q1 - value) ? [sn, sd] : [p1, q1];
+  })]);
 }
 
 /** A fraction section: the digit run before `/` is the numerator, the runs
@@ -559,6 +540,8 @@ function formatFractionSection(
   value: number,
   toks: { kind: 'lit' | 'num' | 'exp' | 'den' | 'slash'; text: string }[],
   symbols: NumberSymbols,
+  nearest: boolean,
+  minus: string,
 ): ChartLabelText {
   const slash = toks.findIndex(t => t.kind === 'slash');
   const numerator = slash - 1;
@@ -570,14 +553,14 @@ function formatFractionSection(
   const rest = value - whole;
   let [n, d] = fixed !== null
     ? [Math.round(rest * fixed), fixed]
-    : nearestFraction(rest, 10 ** Math.min(denominatorSpec.length, 7) - 1);
+    : fractionWithin(rest, denominatorSpec.length, nearest);
   let shownWhole = whole;
   if (mixed && n >= d) { shownWhole += 1; n -= d; }
   const wholeText = mixed ? formatNumericPattern(shownWhole, wholeToks.map(t => t.text).join(''), symbols) : plainLabel('');
   const first = toks.findIndex(t => t.kind === 'num');
   const showWhole = mixed && (shownWhole !== 0 || n === 0);
   const showFraction = !mixed || n !== 0;
-  return joinLabelText(toks.map((t, index) => {
+  return joinLabelText([mixed || n > 0 ? minus : '', ...toks.map((t, index) => {
     // Literals between the whole part and the fraction (the space of
     // `# ?/?`) belong to showing both.
     if (mixed && index > first && index < numerator) return showWhole && showFraction && t.kind === 'lit' ? t.text : '';
@@ -586,7 +569,7 @@ function formatFractionSection(
     if (t.kind === 'slash') return showFraction ? '/' : '';
     if (t.kind === 'den') return showFraction ? String(d) : '';
     return t.kind === 'lit' ? t.text : '';
-  }));
+  })]);
 }
 
 /** `leastIntDigits` is 1 for a mantissa, whose zero shows with any placeholder.

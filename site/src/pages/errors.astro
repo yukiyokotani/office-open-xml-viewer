@@ -33,7 +33,7 @@ export function previewErrorMessage(error: unknown): string {
     switch (error.code) {
       case 'encrypted': return 'Enter the password to preview this file.';
       case 'invalid-password': return 'The password is incorrect.';
-      case 'unsupported-encryption': return 'This encryption method is not supported.';
+      case 'unsupported-encryption': return 'This file cannot be decrypted here.';
       case 'unsupported-image-effect': return 'A picture has malformed effect data or its pixel surface is unavailable.';
       case 'invalid-numbering': return 'This Word document has list numbering that Word itself cannot open.';
       case 'unsupported-content': return 'This file uses content outside the enabled reader’s supported subset. Convert it to DOCX, XLSX or PPTX.';
@@ -166,7 +166,7 @@ try {
       <div class="code-actions">
         <div><code>encrypted</code><span>No password was supplied.</span><strong>Ask for a password and retry.</strong></div>
         <div><code>invalid-password</code><span>The supplied password did not decrypt the file.</span><strong>Ask the user to check it and retry.</strong></div>
-        <div><code>unsupported-encryption</code><span>The file uses an encryption scheme the library cannot decrypt.</span><strong>Request an unencrypted or supported copy.</strong></div>
+        <div><code>unsupported-encryption</code><span>The file uses an encryption scheme the library cannot decrypt, or the page is neither on HTTPS nor on localhost, where browsers provide no WebCrypto.</span><strong>Request an unencrypted or supported copy, or serve the page over HTTPS.</strong></div>
         <div><code>legacy-binary-format</code><span>The input is <code>.doc</code>, <code>.xls</code> or <code>.ppt</code> and no matching legacy source claimed it.</span><strong>Enable <code>@silurus/ooxml-legacy-office</code> for that format or request conversion to DOCX, XLSX or PPTX.</strong></div>
         <div><code>unsupported-image-effect</code><span>A picture has malformed DrawingML effect data, or its pixel-effect surface is unavailable. Authored picture effects are applied in document order.</span><strong>Check the picture data and the available Canvas image-processing support.</strong></div>
         <div><code>invalid-numbering</code><span>A DOCX paragraph uses an invalid numbering level, or a level definition is out of range, so Word cannot open the document normally.</span><strong>Repair the numbering in Word or request a corrected file.</strong></div>

@@ -46,6 +46,15 @@ How work moves from a branch to `main`, and what may be committed.
   `gh pr ready` → CI green on the current head → merge with
   `gh pr merge <n> --merge --match-head-commit <full sha>`. Copy SHAs from
   `gh pr view <n> --json headRefOid` output; never retype or expand one.
+- Look for an open PR on an issue twice: before you start its fix and again
+  just before you merge it. A person can send one while you work:
+  `gh pr list --state open --search "<issue number>"`.
+- When a contributor has an open PR that fixes the issue, it is the fix. Review
+  it, then push what it still needs onto its branch if the author allows that,
+  or ask for it in the PR, and merge it with the author's commits. Do not write
+  a separate fix, and do not close the PR as a duplicate of your own. If the PR
+  cannot be used, bring the reason to the user first. If your fix is already on
+  `main`, tell the user and bring the contribution in after it.
 - Do not open PRs faster than they can land. Retarget and rebase the next
   stacked PR after each merge.
 - A fix that makes some documents better and others worse is not merged by
