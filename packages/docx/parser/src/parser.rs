@@ -951,7 +951,48 @@ mod private_typography_wire_tests {
         assert_eq!(ruby["guideRuns"][0]["rtl"], false);
         assert_eq!(ruby["guideRuns"][0]["cs"], false);
         assert!(ruby["guideRuns"][0]["fontHint"].is_null());
+        assert_eq!(ruby["guideRuns"][0]["lang"], "ja-jp");
+        assert!(ruby["guideRuns"][0].get("langEastAsia").is_none());
         assert!(ruby.get("runFontSizePt").is_none());
+    }
+
+    #[test]
+    fn ruby_guide_runs_resolve_their_own_language_axes() {
+        // §17.3.2.20 w:lang through the guide run's cascade: defaults, the
+        // character style, then direct formatting, axis by axis. The base
+        // run's language is not part of it.
+        let styles = StyleMap::parse(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="en-US" w:eastAsia="ja-JP" w:bidi="ar-SA"/></w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="character" w:styleId="G"><w:rPr><w:lang w:val="sr-Latn-RS"/></w:rPr></w:style>
+            </w:styles>"#,
+        );
+        let guide = |properties: &str| {
+            let paragraph = parse_p(
+                &format!(
+                    r#"<w:r><w:ruby><w:rubyPr/>
+                      <w:rt><w:r><w:rPr>{properties}</w:rPr><w:t>r</w:t></w:r></w:rt>
+                      <w:rubyBase><w:r><w:rPr><w:lang w:val="fr-FR" w:eastAsia="zh-CN"/></w:rPr><w:t>漢</w:t></w:r></w:rubyBase>
+                    </w:ruby></w:r>"#
+                ),
+                &styles,
+            );
+            let guide = &first_run_json(&paragraph, "text")["__typographyAcquisition"]["ruby"]
+                ["guideRuns"][0];
+            ["lang", "langEastAsia", "langBidi", "langEastAsiaAutomatic"]
+                .map(|key| guide.get(key).cloned().unwrap_or_default())
+        };
+        use serde_json::{json, Value::Null};
+        assert_eq!(
+            guide(""),
+            [json!("en-us"), json!("ja-jp"), json!("ar-sa"), Null]
+        );
+        assert_eq!(
+            guide(r#"<w:rStyle w:val="G"/><w:lang w:eastAsia="zh-TW"/>"#),
+            [json!("sr-latn-rs"), json!("zh-tw"), json!("ar-sa"), Null]
+        );
+        // An axis named empty is automatic (TextRun::lang_east_asia_automatic).
+        assert_eq!(guide(r#"<w:lang w:eastAsia=""/>"#)[3], json!(true));
     }
 
     #[test]
@@ -11594,10 +11635,6 @@ fn ruby_typography_wire(
                 apply_run(&mut fmt, &direct);
                 apply_run(&mut own, &direct);
             }
-            let language = rpr
-                .and_then(|properties| child_w(properties, "lang"))
-                .and_then(|lang| attr_w(lang, "val"))
-                .map(|value| value.to_lowercase());
             let east_asia = theme.resolve_font_ref(fmt.font_family_east_asia.clone());
             let ascii = theme.resolve_font_ref(fmt.font_family_ascii.clone());
             let fonts = RubyGuideRunFontsWire {
@@ -11614,7 +11651,14 @@ fn ruby_typography_wire(
                 bold: fmt.bold.unwrap_or(false),
                 italic: fmt.italic.unwrap_or(false),
                 color: fmt.color.clone(),
-                language,
+                lang: fmt.lang.clone(),
+                lang_east_asia: fmt.lang_east_asia.clone(),
+                lang_bidi: fmt.lang_bidi.clone(),
+                lang_east_asia_automatic: language_axis_automatic(
+                    &fmt.lang_east_asia,
+                    fmt.lang_east_asia_empty,
+                ),
+                lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
                 font_hint: own.font_hint.clone(),
                 rtl: own.rtl.unwrap_or(false),
                 cs: own.cs_toggle.unwrap_or(false),

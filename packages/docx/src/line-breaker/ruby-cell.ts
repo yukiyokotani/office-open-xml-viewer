@@ -319,7 +319,7 @@ function guideShapes(
     measure = true,
   ): GuideShape =>
     service.shape({
-      ...rubyGuideShapeRequest(request, text),
+      ...rubyGuideShapeRequest(request, text, ruby.guideLanguages),
       // The guide run's faces are resolved, theme references included, and
       // its slots are selected by its own script controls, not the base's.
       ...(face ? {
@@ -329,6 +329,9 @@ function guideShapes(
       } : {}),
       fontSizePt: sizePx,
       measure,
+      // A vertical guide paints presentation forms, which its own language
+      // must be proved for whatever its base run's direction.
+      ...(vertical && ruby.guideLanguages ? { verticalForms: true as const } : {}),
       // A vertical guide takes its geometry from its planned cells; only
       // its faces are read from the shape.
       ...(vertical || !measure ? { clusterGeometry: false } : {}),
@@ -418,6 +421,7 @@ function verticalGuideCells(
       charScale: 1,
       growTrRotateInk: false,
       writingMode: 'vertical-rl',
+      ...(span.fontRoute.lang !== undefined ? { lang: span.fontRoute.lang } : {}),
     });
     const advanceOf = (part: string) => plan(part).reduce((sum, cell) => sum + cell.advancePt, 0);
     const face = { fontRoute: span.fontRoute, fontWeight: span.font.weight, fontStyle: span.font.style };

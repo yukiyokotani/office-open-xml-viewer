@@ -57,6 +57,10 @@ const C = [
   row(cyr({ val: 'RU-ru' }), 'w:val="RU-ru" (case variant)', 'expect: default б (tags ignore case)'),
   row(cyr({ val: 'SR-latn-RS' }), 'w:val="SR-latn-RS"', 'expect: Serbian б (language decides)'),
   row(cyr({ val: 'en-US' }), 'w:val="en-US"', 'expect: default б'),
+  // zh-yue is mapped to yue since #2388. Noto Sans JP has no Chinese locl, so
+  // the expected drawing is still the untagged one; only the printed
+  // "deferred" is out of date. Reword it with the next Office export (a text
+  // change makes the reference PDFs stale).
   row(sample(HAN, { lang: { eastAsia: 'zh-yue' } }), 'w:eastAsia="zh-yue" (extlang) 直骨角', 'expect change: none (deferred #2388)'),
 ];
 

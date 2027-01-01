@@ -1,4 +1,6 @@
 import { canvasLanguageAxes, scriptSlotLanguage, type FontScriptSlot } from './layout/text.js';
+import { wordRubyGuideLanguageRun } from './layout/line-compatibility.js';
+import type { InternalRunTypographyWire } from './layout/typography-input.js';
 
 /** Run kinds whose objects carry §17.3.2.20 language facts directly. */
 const LANGUAGE_RUN_TYPES = new Set(['text', 'field']);
@@ -25,7 +27,7 @@ const LANGUAGE_SLOTS: readonly FontScriptSlot[] = ['ascii', 'eastAsia', 'complex
  * that shaping would hand to Canvas `lang`. The decision is shaping's own
  * (layout/text.ts): an ODF script-class language takes precedence (empty
  * names none), a DOCX axis marked automatic names none, and x-none,
- * ill-formed and extlang tags name none. Such text reaches Canvas `lang`
+ * ill-formed and unmapped extlang tags name none. Such text reaches Canvas `lang`
  * wherever the measuring realm can prove named-family ownership (core
  * createNamedFamilyOracle), so a render worker lays a document carrying one
  * out only where that capability holds; a document without one never consults
@@ -36,7 +38,7 @@ const LANGUAGE_SLOTS: readonly FontScriptSlot[] = ['ascii', 'eastAsia', 'complex
  * from the acquired paragraphs ({@link paragraphFactsNameRunLanguage},
  * {@link runNamesLanguage}).
  */
-export function recordNamesRunLanguage(record: Record<string, unknown>): boolean {
+export function recordNamesRunLanguage(record: Readonly<Record<string, unknown>>): boolean {
   const language = unwrap(record.lang);
   const eastAsia = unwrap(record.langEastAsia);
   const bidi = unwrap(record.langBidi);
@@ -78,14 +80,26 @@ export function paragraphFactsNameRunLanguage(source: object): boolean {
     && factsName((numbering as Record<string, unknown>).fontFacts);
 }
 
+/** Whether the guide of a ruby base (§17.3.3.25; `run` carries
+ * `ruby`) names such a language: guide runs hold theirs on the base run's
+ * acquisition record, as parsed or as retained (typographyInput). */
+export function rubyGuideNamesLanguage(run: Readonly<Record<string, unknown>>): boolean {
+  const { __typographyAcquisition, typographyInput } = run as {
+    __typographyAcquisition?: InternalRunTypographyWire; typographyInput?: InternalRunTypographyWire };
+  const guides = (__typographyAcquisition ?? typographyInput)?.ruby?.guideRuns;
+  const languageRun = guides && wordRubyGuideLanguageRun(guides);
+  return languageRun !== undefined && recordNamesRunLanguage(languageRun);
+}
+
 /** Whether one run of a paragraph names such a language: a text or field
- * run its own properties, any other run the facts of its inline object host
- * (see {@link paragraphFactsNameRunLanguage}). */
+ * run its own properties or those of its ruby guide, any other run the facts
+ * of its inline object host (see {@link paragraphFactsNameRunLanguage}). */
 export function runNamesLanguage(run: unknown): boolean {
   if (run === null || typeof run !== 'object') return false;
   const record = run as Record<string, unknown>;
   return typeof record.type === 'string' && LANGUAGE_RUN_TYPES.has(record.type)
-    ? recordNamesRunLanguage(record) : factsName(record.__inlineObjectFontFacts);
+    ? recordNamesRunLanguage(record) || (record.ruby != null && rubyGuideNamesLanguage(record))
+    : factsName(record.__inlineObjectFontFacts);
 }
 
 /**

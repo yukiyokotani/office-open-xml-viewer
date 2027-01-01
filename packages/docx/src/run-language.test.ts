@@ -54,10 +54,10 @@ vi.mock('@silurus/ooxml-core', async (importOriginal) => {
       // of "Kashida Face" only.
       // '〓' likewise stands for East Asian text only a fallback draws.
       // "Fallback Face" stands for a route no named family of which draws.
-      draws: (list: string, _w: number, _s: string, text: string) => !/[ж〓]/u.test(text)
+      draws: (list: string, _w: number, _s: string, text: string) => !/[ж〓\ufe41]/u.test(text)
         && !list.includes('Fallback Face')
         && (!text.includes('\u0640') || list.includes('Kashida Face')),
-      drawsCluster: (list: string, _w: number, _s: string, text: string) => !/[ж〓]/u.test(text)
+      drawsCluster: (list: string, _w: number, _s: string, text: string) => !/[ж〓\ufe41]/u.test(text)
         && !list.includes('Fallback Face')
         && (!text.includes('\u0640') || list.includes('Kashida Face')),
     }),
@@ -226,7 +226,7 @@ describe('text service: §17.3.2.20 language per font slot', () => {
       .spans[0]!.fontRoute.lang).toBe('sr-rs');
   });
 
-  it('shapes a ruby guide without a Canvas language, keeping the base regional font input', () => {
+  it('never gives a ruby guide the base run\'s Canvas language, keeping its regional font input', () => {
     const base = { text: '漢', fontSizePt: 10, fonts, language: 'en-us', eastAsiaLanguage: 'zh-cn',
       complexScriptLanguage: 'ar-sa', canvasLanguagePin: { group: 'eastAsia' as const, route: ROUTE, lang: 'zh-cn' } };
     const guide = rubyGuideShapeRequest(base, 'かんab');
@@ -237,6 +237,19 @@ describe('text service: §17.3.2.20 language per font slot', () => {
     // An untagged base gives an untagged guide request, as before languages.
     const untagged = rubyGuideShapeRequest({ text: '漢', fontSizePt: 10, fonts }, 'かん');
     expect('canvasEastAsiaLanguage' in untagged).toBe(false);
+  });
+
+  it('shapes a ruby guide in its own languages', () => {
+    const base = { text: '漢', fontSizePt: 10, fonts, language: 'en-us', eastAsiaLanguage: 'zh-cn',
+      clusterGeometry: false as const };
+    const languages = (own: Parameters<typeof rubyGuideShapeRequest>[2]) =>
+      service.shape(rubyGuideShapeRequest(base, 'かж', own)).spans.map(span => span.fontRoute.lang);
+    expect(languages({ language: 'sr-rs', canvasEastAsiaLanguage: 'ja-jp' })).toEqual(['ja-jp', 'sr-rs']);
+    // An axis the guide leaves out takes nothing from the base.
+    expect(languages({ language: 'sr-rs' })).toEqual([undefined, 'sr-rs']);
+    expect(languages({ canvasEastAsiaLanguage: null })).toEqual([undefined, undefined]);
+    // Regional font selection stays the base's.
+    expect(rubyGuideShapeRequest(base, 'か', { canvasEastAsiaLanguage: 'ja-jp' }).eastAsiaLanguage).toBe('zh-cn');
   });
 
   it('shapes a fragment through the route its piece was resolved and painted with', () => {
@@ -1147,8 +1160,12 @@ describe('Canvas lang at measure and paint', () => {
   it('admits only well-formed BCP 47 tags', () => {
     expect(['sr-Latn-RS', 'i-klingon', 'zh-min-nan', 'x-private', 'iw'].map(canvasLanguageTag))
       .toEqual(['sr-latn-rs', 'i-klingon', 'zh-min-nan', 'x-private', 'he']);
-    // Extlang tags need the registry's prefix pairs: none is admitted.
-    expect(['zh-cmn-Hans-CN', 'en-cmn-Hans-CN', 'en-eng'].map(canvasLanguageTag)).toEqual([undefined, undefined, undefined]);
+    // RFC 5646 §4.5: a registered zh extlang replaces its prefix.
+    expect(['zh-yue', 'zh-Yue-HK', 'zh-cmn-Hans-CN', 'zh-nan-TW'].map(canvasLanguageTag))
+      .toEqual(['yue', 'yue-hk', canvasLanguageTag('cmn-Hans-CN'), 'nan-tw']);
+    // Under another prefix, unregistered, or unmapped: no language.
+    expect(['en-cmn-Hans-CN', 'en-eng', 'zh-abc', 'zh-yuex-HK-yue', 'ar-arz'].map(canvasLanguageTag))
+      .toEqual([undefined, undefined, undefined, undefined, undefined]);
     expect(['en-a', 'en-us-gb', 'x-none', 'inherit', '', `en-${'a'.repeat(70)}`].map(canvasLanguageTag))
       .toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
     // The written spelling must be ASCII: Unicode lowering would fold
@@ -2233,6 +2250,79 @@ describe('Canvas lang at measure and paint', () => {
     })]), canvas, 0, { dpr: 1, width: 600 });
     expect(draws.filter(draw => draw.text === 'ab').map(draw => draw.lang)).toEqual(['sr-rs']);
     expect([...new Set(draws.filter(draw => /[гд]/u.test(draw.text)).map(draw => draw.lang))]).toEqual(['inherit']);
+  });
+
+  it('measures and draws a ruby guide whole in the language of its first run', async () => {
+    const guideRun = (text: string, extra: Record<string, unknown> = {}) => ({
+      text, fontFamily: null, fontSizePt: FONT_PX / 2, bold: false, italic: true, color: null, ...extra,
+    });
+    // hpsRaise absent: the line reserve is taken from the guide's own ink.
+    const absent = { status: 'absent', raw: null, value: null };
+    for (const raise of [absent, { status: 'valid', raw: '20', value: 10 }]) {
+      const { canvas, draws, measures } = recordingCanvas();
+      await renderDocumentToCanvas(documentOf([run('ab', {
+        lang: 'ru-ru',
+        ruby: { text: 'гдлп', fontSizePt: FONT_PX / 2 },
+        __typographyAcquisition: { ruby: {
+          align: absent, baseFontSizePt: absent, raisePt: raise, language: absent,
+          guideRuns: [guideRun(''), guideRun('гд', { lang: 'sr-rs' }), guideRun('лп', { lang: 'mk-mk' })],
+        } },
+      })]), canvas, 0, { dpr: 1, width: 600 });
+      const languagesOf = (records: Array<{ text: string; lang: string }>, letters: RegExp) =>
+        [...new Set(records.filter(record => letters.test(record.text)).map(record => record.lang))];
+      for (const records of [draws, measures]) {
+        expect(languagesOf(records, /[гдлп]/u)).toEqual(['sr-rs']);
+        expect(languagesOf(records, /^ab$/u)).toEqual(['ru-ru']);
+      }
+      // One language, one face: shaped as one string across the run boundary.
+      expect(measures.map(measure => measure.text)).toContain('гдлп');
+    }
+  });
+
+  it('proves a vertical guide\'s language for the presentation forms it paints', async () => {
+    const absent = { status: 'absent', raw: null, value: null };
+    const guideLanguages = async (text: string) => {
+      const { canvas, draws } = recordingCanvas();
+      await renderDocumentToCanvas(documentOf([run('ab', {
+        ruby: { text, fontSizePt: FONT_PX / 2 },
+        __typographyAcquisition: { ruby: {
+          align: { status: 'valid', raw: 'rightVertical', value: 'rightVertical' },
+          baseFontSizePt: absent, raisePt: absent, language: absent,
+          guideRuns: [{ text, fontFamily: null, fontSizePt: FONT_PX / 2, bold: false, italic: true, color: null,
+            langEastAsia: 'ja-jp' }],
+        } },
+      })]), canvas, 0, { dpr: 1, width: 600 });
+      return draws.filter(draw => draw.text !== 'ab').map(draw => [draw.text, draw.lang]);
+    };
+    expect(await guideLanguages('か')).toEqual([['か', 'ja-jp']]);
+    // No named family draws U+FE41, the vertical form of U+300C.
+    expect(await guideLanguages('\u300c')).toEqual([['\ufe41', 'inherit']]);
+  });
+
+  it('keys a vertical guide apart from the same horizontal text', () => {
+    const vertical = createTextLayoutService({
+      fonts: createFontResolver([{ requestedFamily: 'Face', resolvedFamily: 'Face', source: 'local' }]),
+      measurer: { fingerprint: 'vertical-guide', namedFamiliesDraw: ({ text }) => !text.includes('\ufe41'),
+        measure: () => ({ advancePt: 5, ascentPt: 8, descentPt: 2 }) },
+    });
+    const guide = { text: '\u300c', fontSizePt: 10, fonts: { eastAsia: 'Face' }, canvasEastAsiaLanguage: 'ja-jp',
+      clusterGeometry: false as const };
+    expect(vertical.shape(guide).spans[0]!.fontRoute.lang).toBe('ja-jp');
+    expect(vertical.shape({ ...guide, verticalForms: true }).spans[0]!.fontRoute.lang).toBeUndefined();
+  });
+
+  it('draws a numbered note reference in the language of its own run', async () => {
+    const { canvas, draws } = recordingCanvas();
+    const document = documentOf([
+      run('гг', { lang: 'ru-ru' }),
+      run('1', { lang: 'sr-rs', vertAlign: 'super', noteRef: { kind: 'footnote', id: '1' } }),
+      run('пп', { lang: 'ru-ru' }),
+    ]);
+    (document as unknown as { footnotes: unknown }).footnotes = [{ id: '1', text: 'n', content: [] }];
+    (document as unknown as { __noteLayoutSettings: unknown }).__noteLayoutSettings = { footnoteNumberFormat: 'russianLower' };
+    await renderDocumentToCanvas(document, canvas, 0, { dpr: 1, width: 600 });
+    expect(draws.slice(0, 3).map(draw => [draw.text, draw.lang]))
+      .toEqual([['гг', 'ru-ru'], ['а', 'sr-rs'], ['пп', 'ru-ru']]);
   });
   it('probes punctuation compression and width balance in the acquired language state', async () => {
     const settings = { characterSpacingControl: 'compressPunctuation', balanceSingleByteDoubleByteWidth: true };

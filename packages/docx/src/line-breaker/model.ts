@@ -413,6 +413,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
     /** The w:rt runs (§17.3.3.24) in order, whose texts make up `text`,
      * each with its own faces. */
     guideRuns?: readonly RubyGuideRunFace[];
+    /** The guide's §17.3.2.20 Canvas languages (WORD_RUBY_GUIDE_LANGUAGE);
+     * absent where it names none. */
+    guideLanguages?: import('../layout/text.js').RubyGuideLanguages;
   };
   /** The ruby run this segment is a piece of, shared by every piece (the
    * first also carries `ruby`). Its cell geometry is computed once and read

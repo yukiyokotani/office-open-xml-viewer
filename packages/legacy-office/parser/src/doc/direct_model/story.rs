@@ -1169,11 +1169,11 @@ fn push_ruby(
         story,
         &mut Some(&mut *formatting),
         |formatting, fc, prm| {
-            formatting.direct_ruby_guide_run(style, table_style, fc, prm, &story.prcs)
+            formatting.direct_text_run(style, table_style, fc, prm, &story.prcs, String::new())
         },
         |part, run| {
             // Hidden guide characters are not displayed.
-            let Some((run, language)) = run.flatten() else {
+            let Some(run) = run.flatten() else {
                 return Ok(());
             };
             budget.charge(std::mem::size_of::<RubyGuideRunTypographyWire>() + part.len())?;
@@ -1184,7 +1184,9 @@ fn push_ruby(
                 bold: run.bold,
                 italic: run.italic,
                 color: run.color,
-                language: language.map(str::to_ascii_lowercase),
+                lang: run.lang,
+                lang_east_asia: run.lang_east_asia,
+                lang_bidi: run.lang_bidi,
                 // The guide's per-slot faces and script controls are not
                 // read from the binary run properties here: the guide is
                 // shaped in the base run's faces.

@@ -543,7 +543,9 @@ impl Total {
             self.string(&run.text)?;
             self.option_string(&run.font_family)?;
             self.option_string(&run.color)?;
-            self.option_string(&run.language)?;
+            self.option_string(&run.lang)?;
+            self.option_string(&run.lang_east_asia)?;
+            self.option_string(&run.lang_bidi)?;
             self.option_string(&run.fonts.ascii)?;
             self.option_string(&run.fonts.high_ansi)?;
             self.option_string(&run.fonts.east_asia)?;

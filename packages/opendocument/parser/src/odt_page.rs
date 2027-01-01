@@ -891,6 +891,16 @@ impl NotesConfiguration {
             })
     }
 
+    /// Text of the Table 22 class (§20.358) a note's number has in its format
+    /// (`note_number_format`): ASCII digits and letters are Latin; a circled
+    /// digit is in no range of the table, so it takes its position's class.
+    pub fn number_sample(&self, kind: &str) -> &'static str {
+        match self.config(kind).and_then(|c| c.format) {
+            Some("decimalEnclosedCircle") => "\u{2460}",
+            _ => "1",
+        }
+    }
+
     pub fn wire(&self, pages: &Pages<'_, '_>, master: &str) -> Option<NoteLayoutSettingsWire> {
         let footnote = self.footnote.as_ref();
         let endnote = self.endnote.as_ref();
