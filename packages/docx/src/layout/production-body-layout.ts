@@ -2039,6 +2039,7 @@ function applyBodyAcquisitionLocationTo(
   target.pageH = geometry.pageHeight;
   target.marginLeft = geometry.marginLeft;
   target.marginRight = geometry.marginRight;
+  target.anchorMargins = next.anchorMargins;
   target.marginTop = bodyMarginInsetPt(geometry.marginTop);
   target.marginBottom = bodyMarginInsetPt(geometry.marginBottom);
   target.contentX = next.availableBounds.xPt;

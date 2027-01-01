@@ -839,6 +839,7 @@ function acquireAnchorOccurrence(
       relativeHeight: behavior.relativeHeight,
       sourceOrder: outer.runIndex,
       ...(readsPageParity ? { pageDependent: true as const } : {}),
+      ...(effectiveResult.axes.horizontal.relativeFrom === 'column' ? { columnHorizontal: true as const } : {}),
       horizontalOwnership: anchorAxisOwnership(
         effectiveResult,
         'horizontal',

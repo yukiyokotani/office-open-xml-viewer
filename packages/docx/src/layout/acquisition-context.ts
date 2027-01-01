@@ -128,6 +128,8 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
   marginTop: number;
   marginBottom: number;
   pageWidth: number;
+  /** BodyAcquisitionLocation.anchorMargins */
+  anchorMargins?: Readonly<{ marginLeft: number; marginRight: number }>;
   layoutSettings: DocumentLayoutSettings;
   sectionLayout: SectionLayoutContext;
   storyContext: StoryContext;

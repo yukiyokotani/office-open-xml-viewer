@@ -697,6 +697,7 @@ function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocatio
     ?? region.section.columns.map((_, index) => index);
   const column = region.columns[columnIndexes.indexOf(state.flow.columnIndex)];
   if (!column) throw new Error('Missing active body column');
+  const opening = state.pages.at(-1)?.accumulator.sectionRegions[0] ?? region;
   return Object.freeze({
     pageIndex: state.flow.pageIndex,
     columnIndex: state.flow.columnIndex,
@@ -714,7 +715,26 @@ function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocatio
     }),
     ...(state.flow.cursorBlockPt === state.flow.pageContentStartBlockPt ? { opensPageColumn: true } : {}),
     pageExtentPt: state.flow.pageContentEndBlockPt - state.flow.pageContentStartBlockPt,
+    ...(opening !== region && placesDrawingsFromOpening(opening, region)
+      && (opening.section.geometry.marginLeft !== region.section.geometry.marginLeft
+        || opening.section.geometry.marginRight !== region.section.geometry.marginRight)
+      ? {
+        anchorMargins: Object.freeze({
+          marginLeft: opening.section.geometry.marginLeft, marginRight: opening.section.geometry.marginRight,
+        }),
+      } : {}),
   });
+}
+
+type RegionSection = Readonly<{ section: DeepReadonly<SectionLayoutContext> }>;
+
+/** word-page-anchor-region-registration: whether a drawing anchored in the
+ * section region `own` belongs to the page as its first region `opening` states
+ * it. Vertical sections and other top or bottom margins are unmeasured. */
+function placesDrawingsFromOpening(opening: RegionSection, own: RegionSection): boolean {
+  const [from, to] = [opening.section, own.section];
+  return sectionWritingMode(from) === 'horizontal-tb' && sectionWritingMode(to) === 'horizontal-tb'
+    && from.geometry.marginTop === to.geometry.marginTop && from.geometry.marginBottom === to.geometry.marginBottom;
 }
 
 function transitionFactory(
@@ -8375,6 +8395,13 @@ function regionFlowDomainOpening(page: LayoutPage, flowDomainId: string): string
     ?.flowDomainIds[0] ?? flowDomainId;
 }
 
+/** Where the page opens, for a drawing of it anchored in `flowDomainId`. */
+function pageFlowDomainOpening(page: LayoutPage, flowDomainId: string): string | undefined {
+  const opening = page.sectionRegions[0];
+  const own = page.sectionRegions.find((region) => region.flowDomainIds.includes(flowDomainId));
+  return opening && own && placesDrawingsFromOpening(opening, own) ? opening.flowDomainIds[0] : undefined;
+}
+
 /** Flow order and anchor line of each page-owned drawing in a pass. */
 function pageOwnedDrawingFlowPositions(layout: DocumentLayout) {
   const positions = new Map<string, Readonly<{ order: number; lineKey: string }>>();
@@ -8437,9 +8464,10 @@ function pageAnchorDestinationPlan(layout: DocumentLayout, regionTables?: Readon
           paragraphSource: node.source,
           pageIndex: page.pageIndex,
           // word-page-anchor-region-registration: register the drawing where
-          // its section region opens on the page, so earlier columns of the
-          // region wrap around it too.
-          flowDomainId: regionFlowDomainOpening(page, node.flowDomainId),
+          // its page opens, so every column and section of it wraps. One placed
+          // from a column is registered where its section region opens.
+          flowDomainId: (!anchor.columnHorizontal && pageFlowDomainOpening(page, node.flowDomainId))
+            || regionFlowDomainOpening(page, node.flowDomainId),
         }));
       }
     }

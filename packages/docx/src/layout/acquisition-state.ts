@@ -47,7 +47,7 @@ type BodyAnchorFrameState = Pick<
   | 'marginBottom'
   | 'contentX'
   | 'contentW'
-> & Partial<Pick<BodyAcquisitionState, 'sectionLayout'>>;
+> & Partial<Pick<BodyAcquisitionState, 'sectionLayout' | 'anchorMargins'>>;
 
 /** Projects the body page, margin, and column reference frames without
  * crossing out of retained layout's canonical point coordinate space. */
@@ -61,6 +61,7 @@ export function bodyAnchorReferenceFrames(
     0,
     state.pageH - state.marginTop - state.marginBottom,
   );
+  const { marginLeft, marginRight } = state.anchorMargins ?? state;
 
   return {
     page: {
@@ -70,9 +71,9 @@ export function bodyAnchorReferenceFrames(
       heightPt: state.pageH,
     },
     margin: {
-      xPt: state.marginLeft,
+      xPt: marginLeft,
       yPt: state.marginTop,
-      widthPt: Math.max(0, state.pageWidth - state.marginLeft - state.marginRight),
+      widthPt: Math.max(0, state.pageWidth - marginLeft - marginRight),
       heightPt: blockExtentPt,
     },
     column: {
