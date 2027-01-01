@@ -199,12 +199,18 @@ export interface BodyParagraphSourceInput {
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];
 }
 
+/** §17.4.57 least distances between a floating table and the text around it. */
+export type TableTextDistances = Readonly<{ leftPt: number; rightPt: number; topPt: number; bottomPt: number }>;
+
 export interface BodyTableSourceInput {
   readonly kind: 'table';
   readonly source: SourceRef;
   readonly rowCount?: number;
   /** §17.4.57 page/margin-positioned table whose exclusion can affect earlier text. */
   readonly pageOwnedFloatingTable?: boolean;
+  /** One whose horizontal place is that of the page or its margins too: its
+   * distances from text. */
+  readonly pagePlacedFloatingTable?: TableTextDistances;
   /** §17.4.57 table positioned from its anchor paragraph. */
   readonly textAnchoredFloatingTable?: boolean;
 }

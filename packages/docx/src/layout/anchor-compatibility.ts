@@ -126,7 +126,19 @@ export const WORD_PAGE_ANCHOR_REGION_REGISTRATION = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'A page-owned drawing belongs to its page, not to the newspaper column its anchor line reaches: in a two-column control Word keeps column 1 wrapped below a margin-relative topAndBottom picture over column 1 while the anchor paragraph moves into column 2. Register such drawings where their section region opens on the page. A page- or margin-anchored floating table (§17.4.57) is registered in the column that reaches it; only a table that then alternates between columns of one page is registered where the region opens, without a Word control: it moved its preceding text out of a column that it no longer covers, and the layout would not settle.',
+  description: 'A page-owned drawing belongs to its page, not to the newspaper column its anchor line reaches: in a two-column control Word keeps column 1 wrapped below a margin-relative topAndBottom picture over column 1 while the anchor paragraph moves into column 2. Register such drawings where their section region opens on the page.',
+});
+
+export const WORD_PAGE_TABLE_PAGE_REGISTRATION = defineCompatibilityRule({
+  id: 'word-page-table-page-registration',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'page-table-columns',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A floating table (§17.4.57) anchored to the page or its margins in both directions is an exclusion of its page: the text of every column it stands over wraps, whichever column holds its anchor. Measured in 40 two-column controls with horzAnchor margin or page and vertAnchor margin or page: columns balanced before a continuous section, columns ended by a next-page section or the document, a full page before a balanced one, a section that starts in the middle of the page, and a table over column 2 with its anchor in column 1; compatibility modes 12, 14 and 15. The table belongs to the page on which the text before it ends when that page is laid out around the table, also when the paragraph after it then opens the next page. Where that text would not end there, the table goes to the next page for good, and this page is laid out without it. Of two tables the earlier one is settled first. Measured in 20 two-column controls with 774 to 830 words before a table of 72pt, on a page for 831 words without the table and about 810 around it, balanced and not, modes 14 and 15, three of them with two tables. The margins are those of the section that holds the anchor, also where the page starts with another (8 controls, mode 15). With horzAnchor text (16 controls) the table stands over the column that holds its anchor, so it is registered in that column only. Vertical sections are unmeasured.',
 });
 
 export const WORD_ZERO_RELATIVE_SIZE_EXTENT_FALLBACK = defineCompatibilityRule({
