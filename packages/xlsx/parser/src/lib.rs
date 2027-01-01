@@ -1,6 +1,7 @@
 use wasm_bindgen::prelude::*;
 
 use ooxml_common::json_measurement::{serialize_json, serialize_json_string};
+use ooxml_common::markdown::MarkdownWriter;
 use ooxml_common::resource::HardResourceLimitKind;
 pub(crate) use ooxml_common::retained_package::{read_zip_string, FormatPackage};
 #[cfg(test)]
@@ -163,8 +164,11 @@ fn to_markdown_impl_with_limits(
 /// JSON never diverge on cell values).
 fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
     let shared = WorkbookShared::load(archive)?;
-    let mut out = String::new();
-    let mut review_comments = String::new();
+    let reporter = archive.operation()?.limit_reporter()?;
+    let limit = xlsx_markdown_limit();
+    let mut out = MarkdownWriter::new(limit);
+    // Comments are appended after every table; they share its ceiling.
+    let mut review_comments = out.sharing_budget();
     let mut has_comments = false;
     for (idx, sheet_meta) in shared.sheets.iter().enumerate() {
         let sheet_json =
@@ -176,34 +180,18 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
             })?;
         let sheet: serde_json::Value =
             serde_json::from_slice(&sheet_json).map_err(|e| e.to_string())?;
-        // Comments are retained for the end of the document, so they share
-        // the budget every later table is checked against.
-        let table_budget = xlsx_markdown_limit().saturating_sub(review_comments.len() as u64);
-        let rendered =
-            markdown::render_sheet(&sheet, &shared.shared_strings, &mut out, table_budget);
-        if let Err(observed) = rendered {
-            let projected = observed.saturating_add(review_comments.len() as u64);
-            return Err(markdown_limit_error(archive, projected));
-        }
-        // Comments are appended after every table; charge them to the same
-        // budget as they are written, so they cannot accumulate past it.
-        let comment_budget = xlsx_markdown_limit().saturating_sub(out.len() as u64);
-        if let Err(observed) = markdown::render_sheet_comments(
-            &sheet,
-            &mut review_comments,
-            &mut has_comments,
-            comment_budget,
-        ) {
-            let projected = (out.len() as u64).saturating_add(observed);
-            return Err(markdown_limit_error(archive, projected));
-        }
+        markdown::render_sheet(&sheet, &shared.shared_strings, &mut out);
+        markdown::render_sheet_comments(&sheet, &mut review_comments, &mut has_comments);
+        reporter.observe_hard_limit(
+            HardResourceLimitKind::XlsxMarkdownBytes,
+            None,
+            limit,
+            out.observed(),
+        )?;
     }
-    let total = (out.len() as u64).saturating_add(review_comments.len() as u64);
-    if total > xlsx_markdown_limit() {
-        return Err(markdown_limit_error(archive, total));
-    }
-    out.push_str(&review_comments);
-    Ok(out)
+    let mut rendered = out.into_string();
+    rendered.push_str(&review_comments.into_string());
+    Ok(rendered)
 }
 
 /// Markdown output ceiling, matching the DOCX and PPTX markdown hard ceilings.
@@ -212,29 +200,6 @@ fn to_markdown_from_archive(archive: &mut XlsxZip) -> Result<String, String> {
 fn xlsx_markdown_limit() -> u64 {
     HardResourceLimitKind::XlsxMarkdownBytes
         .limit(ooxml_common::resource::HARD_MAX_PPTX_MARKDOWN_BYTES)
-}
-
-fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
-    let reported = archive
-        .operation()
-        .and_then(|operation| operation.limit_reporter())
-        .and_then(|reporter| {
-            reporter.observe_hard_limit(
-                HardResourceLimitKind::XlsxMarkdownBytes,
-                None,
-                xlsx_markdown_limit(),
-                observed,
-            )
-        });
-    match reported {
-        Err(error) => error,
-        Ok(()) => {
-            format!(
-                "xlsx markdown projection exceeds {} bytes ({observed})",
-                xlsx_markdown_limit()
-            )
-        }
-    }
 }
 
 /// Parses a single worksheet by 0-based index and returns it as JSON.

@@ -909,15 +909,21 @@ export { fontAdvanceBiasEm } from './text/font-advance-metrics';
 export {
   buildTextIndex,
   findMatches,
+  copyFindQuery,
+  normalizeFindQuery,
+  withFindColor,
   type SearchRun,
   type TextIndex,
   type MatchRunSlice,
   type TextMatch,
   type FindMatchesOptions,
+  type FindQuery,
+  type FindTerm,
 } from './search/text-index';
 export { sliceHorizontalExtent, overlayPercent } from './search/highlight-rect';
 export { nextActive, prevActive, clampActive } from './search/find-cursor';
 export type { FindMatch } from './search/find-match';
+export type { FindSession } from './search/find-session';
 export type { FindHighlightColors } from './search/find-highlight';
 
 export { resolveDrawingMLGeometry, requireResolvedDrawingMLGeometry, drawingMLGeometryBounds, type ResolvedDrawingMLGeometry } from './shape/drawingml-geometry';

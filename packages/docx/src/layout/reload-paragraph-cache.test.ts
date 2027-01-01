@@ -6,7 +6,8 @@ import { layoutSourceStore } from '../layout-source-model-adapter.js';
 import { paragraphAcquisitionInput } from '../parser-model.js';
 import { compatProfile } from '../test-support/compat-environment.test-support.js';
 import type { DocParagraph, DocRun, DocxDocumentModel } from '../types.js';
-import { acquireParagraphResult, type ParagraphAcquisitionOptions } from './paragraph.js';
+import { acquireParagraphResult } from './paragraph.js';
+import type { ParagraphAcquisitionOptions } from './paragraph-acquisition-options.js';
 import {
   attachReloadParagraphSession,
   MAX_RETAINED_BYTES,

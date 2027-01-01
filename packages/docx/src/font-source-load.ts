@@ -36,7 +36,7 @@ import type { DocxSourceFonts } from './source-font-metrics.js';
 // The demand plan travels with the session: the main thread imports both
 // together, and only when sources are configured.
 export { completeDocxFontPresence, docxFontDemandCandidates, docxFontFamilyPlan } from './font-demand-plan.js';
-import { emphasisGlyph } from './layout/paragraph.js';
+import { emphasisGlyph } from './layout/measured-text-segment.js';
 import { isNoteSeparatorMarkerRun } from './layout/selected-note-separators.js';
 import { LAYOUT_SYNTHESIZED_SCALARS } from './line-layout.js';
 import { mathFallbackText } from './layout/math-fallback-text.js';
@@ -284,7 +284,7 @@ export async function loadDocxFontSources(
     ...options, sources, readMetricTables: readFontResourceMetrics,
     // Without an `'all'` paint path (docxSynthesizedPaint: no chart or other
     // unmodelled text) every painted run is regular or bold:
-    // WordprocessingML §17.3.2.1 `b` (layout paragraph.ts, tabs,
+    // WordprocessingML §17.3.2.1 `b` (layout/measured-text-segment.ts, tabs,
     // shape-drawing-plan text paths), so 400 and 700 are the only weights.
     // The session uses them only for a finite demand (an `'all'` demand
     // registers every declaration as its own face). Metafile text paints at

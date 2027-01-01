@@ -9,7 +9,7 @@ import {
   type Stories,
 } from './test-support/vertical-section-upright.test-support.js';
 
-// The anchor reflow of a paragraph (AnchorReflowMoves, layout/paragraph.ts):
+// The anchor reflow of a paragraph (AnchorReflowMoves, layout/paragraph-acquisition-options.ts):
 // a wrapped drawing positioned from its character follows text that its own
 // exclusion moves, so its positions can repeat without settling. The reflow
 // then ends in the hold pass, in whichever story the paragraph lies, and the

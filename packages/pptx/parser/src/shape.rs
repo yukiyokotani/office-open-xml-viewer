@@ -5400,7 +5400,7 @@ mod picture_property_resolution_tests {
             &PptxTheme::default(),
             &mut zip,
         );
-        let mut out = crate::markdown::MarkdownWriter::new(u64::MAX);
+        let mut out = ooxml_common::markdown::MarkdownWriter::new(u64::MAX);
         crate::markdown::render_element_md(&SlideElement::Picture(picture), &mut out);
         assert!(out.into_string().contains("Caption"));
     }
@@ -5525,7 +5525,7 @@ mod picture_property_resolution_tests {
                 Some("Picture title"),
                 "{ph}"
             );
-            let mut out = crate::markdown::MarkdownWriter::new(u64::MAX);
+            let mut out = ooxml_common::markdown::MarkdownWriter::new(u64::MAX);
             crate::markdown::render_element_md(&elements[0], &mut out);
             assert!(!out.into_string().contains("Picture title"), "{ph}");
         }

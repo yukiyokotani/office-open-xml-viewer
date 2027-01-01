@@ -248,9 +248,11 @@ function resolveObjectPosition(
  *  - `clear`: it stays at its authored place;
  *  - `placed`: it moves to a place inside the area;
  *  - `next-page`: the place directly above starts over the area's top or meets
- *    another object, so the table moves on; where a page holds nothing before
- *    it, it takes the place given instead;
- *  - `none`: no place at all;
+ *    another object, other than as under `none`, so the table moves on; where
+ *    a page holds nothing before it, it takes the place given instead;
+ *  - `none`: no place at all: the place directly above is not on the page, or
+ *    the table meets only frames where it stands and on every step up, and
+ *    no step is free on the page;
  *  - `unmeasured`: `resolveFloatPlacement` decides. */
 export type TableDisplacement =
   | Readonly<{ kind: 'clear' | 'none' | 'unmeasured' }>
@@ -324,11 +326,19 @@ export function resolveTableDisplacement(input: ResolveTableDisplacementInput): 
   }
   const meets = (rect: AxisAlignedRect) =>
     blockers.filter((blocker) => axisAlignedRectsOverlap(rect, blocker, epsilon));
-  const bottom = Math.min(...meets(authored).map((blocker) => blocker.top));
+  const isFrame = (blocker: AxisAlignedRect) => input.blockers[blockers.indexOf(blocker)]!.kind === 'frame';
+  const metHere = meets(authored);
+  const bottom = Math.min(...metHere.map((blocker) => blocker.top));
   const above = { ...authored, top: bottom - height, bottom };
-  if (above.top < area.pageTopPt - epsilon) return Object.freeze({ kind: 'none' });
   const free = meets(above).length === 0;
-  const higher = free ? above.top : resolveAbove(above, blockers, epsilon) ?? authored.top;
+  let onlyFrames = metHere.every(isFrame);
+  const higher = free ? above.top : resolveAbove(above, blockers, epsilon, (blocker) => {
+    onlyFrames &&= isFrame(blocker);
+  }) ?? authored.top;
+  if (above.top < area.pageTopPt - epsilon
+    || (higher < area.pageTopPt - epsilon && onlyFrames)) {
+    return Object.freeze({ kind: 'none' });
+  }
   return Object.freeze({
     kind: free && above.top >= area.topPt - epsilon ? 'placed' : 'next-page',
     xPt: authored.left,
@@ -389,6 +399,7 @@ function resolveAbove(
   moving: AxisAlignedRect,
   blockers: readonly AxisAlignedRect[],
   overlapEpsilon: number,
+  onMeet?: (blocker: AxisAlignedRect) => void,
 ): number | null {
   const height = moving.bottom - moving.top;
   let top = moving.top;
@@ -397,6 +408,7 @@ function resolveAbove(
     const intersecting = blockers.filter((blocker) =>
       axisAlignedRectsOverlap(current, blocker, overlapEpsilon));
     if (intersecting.length === 0) return top;
+    if (onMeet) intersecting.forEach(onMeet);
     top = Math.min(...intersecting.map((blocker) => blocker.top)) - height;
   }
   return null;

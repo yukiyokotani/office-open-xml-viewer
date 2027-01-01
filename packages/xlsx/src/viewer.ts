@@ -11,7 +11,7 @@ import {
 } from './workbook.js';
 import type { LoadOptions } from './workbook.js';
 import type { ViewportRange, Worksheet, XlsxChromeColors, XlsxComment } from './types.js';
-import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
 import { nextVisibleIndex, resolveVisibleIndex, countVisible, anchoredZoomOffset, openExternalHyperlink, nextZoomStep, prevZoomStep, fitScale } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
@@ -961,6 +961,7 @@ class XlsxViewerEngine implements ZoomableViewer {
       cellRect: (row, col) => this._cellRect(row, col),
       screenX: (x, w) => this.screenX(x, w),
       goToSheet: (index, signal) => this.navigateToSheet(index, signal),
+      reportError: (error) => this._reportRenderError(error),
       scrollCellIntoView: (row, col) => this._scrollCellIntoView(row, col),
     });
 
@@ -2191,9 +2192,13 @@ class XlsxViewerEngine implements ZoomableViewer {
    * text flattened), so a query matches what the grid shows. Case-insensitive by
    * default; pass `{ caseSensitive: true }` for an exact match. An empty query
    * clears the find.
+   * With several terms, a cell whose display has shorter number forms is
+   * searched in its full text first, and its matches come from the first of
+   * those texts that has any match: with 0.6666666666 shown as 0.67,
+   * `['0.67', '0.6']` finds only 0.6.
    */
   async findText(
-    query: string,
+    query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<XlsxMatchLocation>[]> {
     return this.finder.find(query, opts);
@@ -2219,9 +2224,15 @@ class XlsxViewerEngine implements ZoomableViewer {
     return this.finder.prev();
   }
 
-  /** IX2 — clear all highlights and reset the find state. */
+  /** Clear the query, highlights and position of {@link findText}. */
   clearFind(): void {
     this.finder.clear();
+  }
+
+  /** Create a further search beside {@link findText}, with its own query,
+   *  matches, highlights and position (see {@link FindSession}). */
+  createFindSession(): FindSession<XlsxMatchLocation> {
+    return this.finder.createSession();
   }
 
   /**
@@ -3039,7 +3050,7 @@ export class XlsxSheetViewer implements ZoomableViewer {
   }
 
   async findText(
-    query: string,
+    query: FindQuery,
     options?: FindMatchesOptions,
   ): Promise<FindMatch<XlsxMatchLocation>[]> {
     this.assertOpen();
@@ -3065,6 +3076,25 @@ export class XlsxSheetViewer implements ZoomableViewer {
   }
 
   clearFind(): void { this.assertOpen(); this.engine.clearFind(); }
+
+  /** Create a further search beside {@link findText}, with its own query,
+   *  matches, highlights and position (see {@link FindSession}). */
+  createFindSession(): FindSession<XlsxMatchLocation> {
+    this.assertOpen();
+    const session = this.engine.createFindSession();
+    const moved = async (
+      move: Promise<FindMatch<XlsxMatchLocation> | null>,
+    ): Promise<FindMatch<XlsxMatchLocation> | null> => {
+      const match = await move;
+      if (!this.destroyed) this.captureSnapshot();
+      return match;
+    };
+    return {
+      ...session,
+      next: () => moved(session.next()),
+      prev: () => moved(session.prev()),
+    };
+  }
 
   async getResourceMetrics(): Promise<OoxmlResourceMetrics> {
     if (this.destroyed) {

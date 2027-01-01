@@ -16,7 +16,7 @@ import type {
   VerticalGlyphMeasurementService,
 } from './measurement-capabilities.js';
 import type { BodyAcquisitionInputProjections } from './acquisition-input-projections.js';
-import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
+import type { CompleteTextBoxStoryAcquirer } from './paragraph-acquisition-options.js';
 import type {
   RetainedTableAcquisition,
   RetainedTableAcquisitionDependencies,

@@ -31,6 +31,7 @@
     "./types": "./src/types/common.ts",
     "./testing": "./src/testing/index.ts",
     "./testing/metafile-paint": "./src/testing/metafile-paint.ts",
+    "./testing/find-session-contract": "./src/testing/find-session-contract.ts",
     "./testing/scroll-viewer-dom": "./src/testing/scroll-viewer-dom.ts",
     "./internal/bounded-async-lru-cache": "./src/internal/bounded-async-lru-cache.ts",
     "./internal/bounded-raw-part-cache": "./src/internal/bounded-raw-part-cache.ts",

@@ -4,6 +4,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installImageBitmapShim, installOffscreenCanvasShim, type NodeCanvasFactory } from './render.ts';
 import { importForTests, loadSkiaForTests } from './test-imports';
+import { storedZip } from './test-ooxml-package.ts';
 
 /**
  * IX2 findText END-TO-END on the real demo pptx: parse → render each slide
@@ -88,7 +89,7 @@ type Run = {
 describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod || !haveDemo)(
   'IX2 pptx findText + highlight on the demo fixture',
   () => {
-    async function collectSlides(): Promise<Run[][]> {
+    async function collectSlides(bytes: Uint8Array = readFileSync(DEMO)): Promise<Run[][]> {
       const restore = [installOffscreenCanvasShim(factory), installImageBitmapShim(factory)];
       try {
         const { materializePptxPresentation } = pptxMod as { materializePptxPresentation: (b: Uint8Array) => Promise<{ slides: unknown[]; slideWidth: number; slideHeight: number; defaultTextColor?: string; majorFont?: unknown; minorFont?: unknown; hlinkColor?: unknown }> };
@@ -102,7 +103,7 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
             onTextRun?: (r: Run) => void,
           ) => Promise<unknown>;
         };
-        const pres = await materializePptxPresentation(readFileSync(DEMO));
+        const pres = await materializePptxPresentation(bytes);
         const out: Run[][] = [];
         for (let s = 0; s < pres.slides.length; s++) {
           const canvas = new Canvas(960, 540);
@@ -221,6 +222,63 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
       expect(left).toBeGreaterThanOrEqual(run.inShapeX - 0.5);
       expect(top).toBeCloseTo(run.inShapeY, 1);
       expect(box.style.background).toMatch(/rgba/);
+    });
+
+    it('finds several terms at once and keeps whole words at run seams', async () => {
+      const slides = await collectSlides();
+      const { PptxFindController } = findMod as {
+        PptxFindController: new (count: () => number, collect: (u: number) => Promise<Run[]>) => {
+          find: (q: unknown, o?: unknown) => Promise<
+            { text: string; term: number; color?: string; location: { slide: number } }[]
+          >;
+        };
+      };
+      const controller = () =>
+        new PptxFindController(
+          () => slides.length,
+          (u) => Promise.resolve(slides[u] ?? []),
+        );
+      // Words that fill a run to its last letter; the next run of the page is
+      // usually another paragraph, cell or line.
+      const words = new Set(
+        slides.flat().flatMap((r) => /(?:^|[^\p{L}\p{N}_])(\p{L}{4,})$/u.exec(r.text)?.[1] ?? []),
+      );
+      expect(words.size).toBeGreaterThan(0);
+      const [first, second] = [...words];
+      const alone = await controller().find(first, { caseSensitive: true, wholeWord: true });
+      expect(alone.length).toBeGreaterThanOrEqual(1);
+
+      const both = await controller().find(
+        [{ text: 'zzzz-not-there' }, { text: first, color: 'teal' }, ...(second ? [second] : [])],
+        { caseSensitive: true, wholeWord: true },
+      );
+      const own = both.filter((m) => m.term === 1);
+      expect(own.map((m) => m.location)).toEqual(alone.map((m) => m.location));
+      expect(own.every((m) => m.color === 'teal' && m.text === first)).toBe(true);
+      expect(both.some((m) => m.term === 0)).toBe(false);
+    });
+
+    it('ends a whole word at a tab', async () => {
+      const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+      const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+      const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+      const PKG = 'http://schemas.openxmlformats.org/package/2006';
+      const TYPE = 'application/vnd.openxmlformats-officedocument.presentationml';
+      const [runs] = await collectSlides(storedZip({
+        '[Content_Types].xml': `<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/ppt/presentation.xml" ContentType="${TYPE}.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="${TYPE}.slide+xml"/></Types>`,
+        '_rels/.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
+        'ppt/presentation.xml': `<p:presentation xmlns:p="${P}" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>`,
+        'ppt/_rels/presentation.xml.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+        'ppt/slides/slide1.xml': `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="8000000" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US"/><a:t>Total\tCo</a:t></a:r><a:r><a:rPr lang="en-US" b="1"/><a:t>st</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+      }));
+      const { PptxFindController } = findMod as {
+        PptxFindController: new (count: () => number, collect: () => Promise<Run[]>) => {
+          find: (q: unknown, o?: unknown) => Promise<{ text: string }[]>;
+        };
+      };
+      const ctrl = new PptxFindController(() => 1, () => Promise.resolve(runs));
+      const matches = await ctrl.find(['total', 'cost', 'co', 'st'], { wholeWord: true });
+      expect(matches.map((m) => m.text)).toEqual(['Total', 'Cost']);
     });
   },
 );

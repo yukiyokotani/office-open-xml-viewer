@@ -256,11 +256,12 @@ export function layoutLines(
  *   the ASCII number formats (`resolveFieldText`, `formatNoteNumber`; other
  *   formats make demand `'all'`), DATE / TIME picture items (digits, English
  *   month and weekday names, AM/PM; `formatDateTimePicture`), tab leaders
- *   `.` `-` `_` (layout/paragraph.ts), optional and automatic hyphens `-`
- *   (segment-builder.ts), the `x` metric probe, the underline probe `_` and
- *   baseline probe `M` (paragraph.ts), the reference-advance probe letters
+ *   `.` `-` `_` (layout/measured-line-plan.ts), optional and automatic hyphens `-`
+ *   (segment-builder.ts), the `x` metric probe, the underline probe `_`
+ *   (measured-text-segment.ts, measured-line-plan.ts, paragraph-numbering.ts) and
+ *   baseline probe `M` (measured-line-plan.ts), the reference-advance probe letters
  *   and digit (layout-runtime.ts), and the shared Canvas sentinels;
- * - U+00B7 MIDDLE DOT: the `middleDot` tab leader (layout/paragraph.ts);
+ * - U+00B7 MIDDLE DOT: the `middleDot` tab leader (layout/measured-line-plan.ts);
  * - U+3042 HIRAGANA LETTER A: the East Asian paragraph-mark probe
  *   (line-breaker/line-metrics.ts, segment-builder.ts) and the
  *   reference-advance probe (layout-runtime.ts);
@@ -272,7 +273,7 @@ export function layoutLines(
  * scalar layout measures or paints over a representative corpus.
  *
  * Emphasis-mark glyphs (§17.3.2.12) are demanded per run that carries one
- * (layout/paragraph.ts `emphasisGlyph`), not here, so a document without them never
+ * (layout/measured-text-segment.ts `emphasisGlyph`), not here, so a document without them never
  * loads the subsets holding them.
  */
 export const LAYOUT_SYNTHESIZED_SCALARS: readonly number[] = Object.freeze([

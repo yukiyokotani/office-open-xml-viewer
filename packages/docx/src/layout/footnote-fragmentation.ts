@@ -1,5 +1,5 @@
 import type { NoteSourceContinuation } from './body-layout-kernel.js';
-import { engineContinuation, sliceParagraphLayout } from './paragraph.js';
+import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
 import {
   indexParagraph, lineSourcePosition, sameSourcePosition,
   type ChargePartitionWork, type LineSourcePosition, type ParagraphContinuationIndex,

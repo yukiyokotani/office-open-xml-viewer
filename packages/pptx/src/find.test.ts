@@ -45,3 +45,43 @@ it('keeps preview tables separate when they have no source-model locator', async
   await expect(find.find('Hello')).resolves.toHaveLength(1);
   await expect(find.find('Helloworld')).resolves.toEqual([]);
 });
+
+it('searches several terms at once, and treats an all-empty list as a clear', async () => {
+  const slides = [[run('the cat sat')], [run('a concatenated dog')]];
+  const find = new PptxFindController(() => slides.length, async (slide) => slides[slide]);
+  const matches = await find.find(['dog', 'cat'], { wholeWord: true });
+  expect(matches.map((m) => [m.location.slide, m.text])).toEqual([[0, 'cat'], [1, 'dog']]);
+  expect(await find.find([''])).toEqual([]);
+  expect(find.matches()).toEqual([]);
+});
+
+it("carries each term's colour into the matches and the highlights", async () => {
+  const find = new PptxFindController(() => 1, async () => [run('the cat and the dog')]);
+  const matches = await find.find([{ text: 'dog', color: 'red' }, 'cat']);
+  expect(matches.map((m) => [m.text, m.color])).toEqual([['cat', undefined], ['dog', 'red']]);
+  expect(find.slideHighlights(0).map((h) => h.color)).toEqual([undefined, 'red']);
+  expect(find.next()?.color).toBeUndefined();
+  expect(find.next()?.color).toBe('red');
+});
+
+it.each([
+  ['the end of a shape', { renderElementIndex: 1 }, true],
+  ['the end of a cell', { tableCell: { row: 0, column: 1 } }, true],
+  ['a line end', { inShapeY: 12 }, true],
+  ['a formatting change', { inShapeX: 40 }, false],
+] as const)('ends a whole word at %s: %#', async (_seam, second, ends) => {
+  const runs = [
+    run('Total', { renderElementIndex: 0, tableCell: { row: 0, column: 0 } }),
+    run('cost', { renderElementIndex: 0, tableCell: { row: 0, column: 0 }, ...second }),
+  ];
+  const find = new PptxFindController(() => 1, async () => runs);
+  expect(await find.find(['total', 'cost'], { wholeWord: true })).toHaveLength(ends ? 2 : 0);
+});
+
+it('reads a stacked line as one text down its column', async () => {
+  const column = (text: string, inShapeX: number) => [...text].map((character, index) =>
+    ({ ...run(character, { inShapeX, inShapeY: index * 10 }), __stacked: true }));
+  const find = new PptxFindController(() => 1, async () => [...column('CAT', 0), ...column('CATS', 20)]);
+  expect(await find.find('a', { wholeWord: true })).toEqual([]);
+  expect(await find.find('cat', { wholeWord: true })).toHaveLength(1);
+});

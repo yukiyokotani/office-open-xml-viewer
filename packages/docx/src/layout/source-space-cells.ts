@@ -1,5 +1,5 @@
 import type { SegmentLineSourceCell } from '@silurus/ooxml-core/internal/bidi-line';
-import type { MeasuredLinePlanSegment, MeasuredTextPlanSegment } from './paragraph.js';
+import type { MeasuredLinePlanSegment, MeasuredTextPlanSegment } from './line-plan-input.js';
 import type { TextPaintOp } from './types.js';
 
 export interface SourceSpaceCells {
