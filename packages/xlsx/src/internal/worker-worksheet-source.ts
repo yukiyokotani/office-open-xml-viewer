@@ -1,19 +1,12 @@
 import type { WasmParserHost } from '@silurus/ooxml-core';
-import { archiveUnavailableError } from '@silurus/ooxml-core/worker';
 import {
-  copyModelSourceBytes,
-  hasModelSourceCapability,
   openModelSourceModule,
   requireModelSourceArchiveMethods,
-  unsupportedModelSourceCapability,
   type ModelSourceModuleDescriptor,
   type ModelSourceOpenContext,
   type OpenedModelSourceModule,
 } from '@silurus/ooxml-core/internal/model-source';
-import {
-  copyingCursorArchive,
-  runModelSourceOperation,
-} from '@silurus/ooxml-core/internal/worker-model-source';
+import { WorkerModelSourceOwner } from '@silurus/ooxml-core/internal/worker-model-source';
 import type { WorksheetCursorArchive } from '../worksheet-pull-source-worker.js';
 import {
   configureHostLayout,
@@ -83,19 +76,16 @@ type OpenModelSource = (
 const openXlsxModelSource: OpenModelSource = (descriptor, bytes, transfer, context) =>
   openModelSourceModule(descriptor, bytes, validateXlsxModelSourceArchive, undefined, transfer, context);
 
-interface OwnedModelSource {
-  readonly archive: XlsxModelSourceArchive;
-  readonly transferArchive: XlsxModelSourceArchive;
-  close(): void;
-}
-
-/** Own exactly one worker-local workbook archive: XLSX parser or model source. */
-export class WorkerWorksheetSourceOwner<TArchive extends OoxmlWorksheetArchive> {
-  private modelSource: OwnedModelSource | undefined;
+/** The XLSX {@link WorkerModelSourceOwner}, which also settles the host layout. */
+export class WorkerWorksheetSourceOwner<TArchive extends OoxmlWorksheetArchive>
+  extends WorkerModelSourceOwner<WorkerWorksheetArchive, XlsxModelSourceArchive, TArchive> {
   private measuredMaximumDigitWidth: number | undefined;
 
-  copyBytes(value: Uint8Array): ArrayBuffer {
-    return copyModelSourceBytes(value);
+  constructor(
+    ooxmlHost: WasmParserHost<TArchive>,
+    private readonly openSource: OpenModelSource = openXlsxModelSource,
+  ) {
+    super(ooxmlHost, { noun: 'Workbook', cursorMethod: 'pull_sheet_cursor' });
   }
 
   isHostLayoutResult(value: unknown): boolean {
@@ -109,19 +99,6 @@ export class WorkerWorksheetSourceOwner<TArchive extends OoxmlWorksheetArchive> 
     return requestHostLayoutFromPage(scope, font);
   }
 
-  extractImage(path: string): ArrayBuffer {
-    return this.execute((archive) => this.copyBytes(archive.extract_image(path)));
-  }
-
-  constructor(
-    private readonly ooxmlHost: WasmParserHost<TArchive>,
-    private readonly openSource: OpenModelSource = openXlsxModelSource,
-  ) {}
-
-  get kind(): 'ooxml' | 'model-source' {
-    return this.modelSource ? 'model-source' : 'ooxml';
-  }
-
   /**
    * Open a model source and settle its host layout before any bootstrap or
    * sheet cursor exists. `measure` is the host's renderer-owned measurement.
@@ -133,25 +110,12 @@ export class WorkerWorksheetSourceOwner<TArchive extends OoxmlWorksheetArchive> 
     transfer: readonly Transferable[] = [],
     context?: ModelSourceOpenContext,
   ): Promise<void> {
-    if (this.modelSource || this.ooxmlHost.archive) throw new Error('Workbook source already loaded');
+    if (this.loaded) throw new Error('Workbook source already loaded');
     const opened = await this.openSource(descriptor, bytes, transfer, context);
+    this.adopt(opened, validateXlsxModelSourceViewDefaults);
+    const source = this.modelSource;
     try {
-      validateXlsxModelSourceViewDefaults(opened.viewDefaults);
-      if (this.modelSource || this.ooxmlHost.archive) {
-        throw new Error('Workbook source open was superseded');
-      }
-    } catch (error) {
-      try { opened.close(); } catch {}
-      throw error;
-    }
-    const transferArchive = copyingCursorArchive(opened.archive, 'pull_sheet_cursor');
-    const source = { archive: opened.archive, transferArchive, close: opened.close };
-    this.modelSource = source;
-    try {
-      this.measuredMaximumDigitWidth = await configureHostLayout(
-        opened.archive,
-        measure,
-      );
+      this.measuredMaximumDigitWidth = await configureHostLayout(opened.archive, measure);
       if (this.modelSource !== source) throw new Error('Workbook source open was superseded');
     } catch (error) {
       if (this.modelSource === source) {
@@ -166,56 +130,8 @@ export class WorkerWorksheetSourceOwner<TArchive extends OoxmlWorksheetArchive> 
     return this.measuredMaximumDigitWidth;
   }
 
-  cursor(): WorkerWorksheetArchive | null {
-    return this.modelSource?.archive ?? this.ooxmlHost.archive;
-  }
-
-  execute<T>(operation: (archive: WorkerWorksheetArchive) => T): T {
-    const source = this.modelSource;
-    if (!source) {
-      const archive = this.ooxmlHost.archive;
-      if (!archive) throw archiveUnavailableError('Workbook not loaded');
-      return this.ooxmlHost.run(() => operation(archive));
-    }
-    return runModelSourceOperation(
-      () => operation(source.transferArchive),
-      () => { if (this.modelSource === source) this.closeModelSource(); },
-    );
-  }
-
-  /** ZIP resource accounting; `undefined` when the source lacks the capability. */
-  resourceUsage(): Uint8Array | undefined {
-    const source = this.modelSource;
-    if (source) {
-      if (!hasModelSourceCapability(source.archive, 'resource_usage')) return undefined;
-      return this.execute(() => (source.archive.resource_usage as () => Uint8Array)());
-    }
-    const archive = this.ooxml();
-    return this.ooxmlHost.run(() => archive.resource_usage());
-  }
-
-  toMarkdown(): string {
-    const source = this.modelSource;
-    if (source) {
-      if (!hasModelSourceCapability(source.archive, 'to_markdown')) {
-        throw unsupportedModelSourceCapability('Markdown conversion');
-      }
-      return this.execute(() => (source.archive.to_markdown as () => string)());
-    }
-    const archive = this.ooxml();
-    return this.ooxmlHost.run(() => archive.to_markdown());
-  }
-
-  closeModelSource(): void {
-    const source = this.modelSource;
-    this.modelSource = undefined;
+  override closeModelSource(): void {
     this.measuredMaximumDigitWidth = undefined;
-    source?.close();
-  }
-
-  private ooxml(): TArchive {
-    const archive = this.ooxmlHost.archive;
-    if (!archive) throw new Error('Workbook not loaded');
-    return archive;
+    super.closeModelSource();
   }
 }
