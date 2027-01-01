@@ -101,6 +101,50 @@ pub fn apply_tint_channels(rgb: (f64, f64, f64), val: f64, tint_mode: TintMode) 
     }
 }
 
+/// Apply a DrawingML shade (ECMA-376 §20.1.2.3.31, `val` = retained input) to
+/// normalized RGB channels. The specification's worked example, `00FF00` with
+/// `val="50000"` giving `(00, BC, 00)`, is a blend in linear light; an encoded
+/// blend gives `80`. Word blends encoded channels instead (module header).
+pub fn apply_shade_channels(
+    rgb: (f64, f64, f64),
+    val: f64,
+    tint_mode: TintMode,
+) -> (f64, f64, f64) {
+    let apply = |channel: f64| match tint_mode {
+        TintMode::WordLiteral => channel * val,
+        TintMode::PowerPointLinear => {
+            linear_to_srgb((srgb_to_linear(channel) * val).clamp(0.0, 1.0))
+        }
+    };
+    (apply(rgb.0), apply(rgb.1), apply(rgb.2))
+}
+
+/// Read the RGB part of a hex colour of at least six bytes as normalized
+/// channels. An unreadable channel is 0.
+pub fn hex_to_channels(hex: &str) -> (f64, f64, f64) {
+    let channel = |range| {
+        hex.get(range)
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+            .unwrap_or(0) as f64
+            / 255.0
+    };
+    (channel(0..2), channel(2..4), channel(4..6))
+}
+
+/// Write normalized channels as `RRGGBB`, or `RRGGBBAA` when not opaque.
+pub fn channels_to_hex((r, g, b): (f64, f64, f64), alpha: f64) -> String {
+    // One nearest-byte rounding for every colour. Office's exact-.5 ties go
+    // either way (its internal fixed-point HSL arithmetic decides), so no
+    // tie rule is justified; a 1/255 residual is accepted.
+    let byte = |channel: f64| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (r, g, b) = (byte(r), byte(g), byte(b));
+    if (alpha - 1.0).abs() < 0.004 {
+        format!("{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("{r:02X}{g:02X}{b:02X}{:02X}", byte(alpha))
+    }
+}
+
 /// Apply a generated signed DrawingML shade/tint to a hex colour.
 ///
 /// `amount < 0` shades toward black by `-amount`; `amount > 0` tints toward
@@ -123,16 +167,7 @@ pub fn apply_signed_tint_or_shade(hex: &str, amount: f64, tint_mode: TintMode) -
     let rgb = (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
     let amount = amount.clamp(-1.0, 1.0);
     let transformed = if amount < 0.0 {
-        let retained = 1.0 + amount;
-        match tint_mode {
-            TintMode::WordLiteral => (rgb.0 * retained, rgb.1 * retained, rgb.2 * retained),
-            TintMode::PowerPointLinear => {
-                let shade = |channel: f64| {
-                    linear_to_srgb((srgb_to_linear(channel) * retained).clamp(0.0, 1.0))
-                };
-                (shade(rgb.0), shade(rgb.1), shade(rgb.2))
-            }
-        }
+        apply_shade_channels(rgb, 1.0 + amount, tint_mode)
     } else {
         apply_tint_channels(rgb, 1.0 - amount, tint_mode)
     };
@@ -156,13 +191,7 @@ pub fn apply_color_transforms(hex: &str, node: Node, tint_mode: TintMode) -> Str
     if hex.len() < 6 {
         return hex.to_owned();
     }
-    let r = u8::from_str_radix(hex.get(0..2).unwrap_or(""), 16).unwrap_or(0);
-    let g = u8::from_str_radix(hex.get(2..4).unwrap_or(""), 16).unwrap_or(0);
-    let b = u8::from_str_radix(hex.get(4..6).unwrap_or(""), 16).unwrap_or(0);
-
-    let mut rf = r as f64 / 255.0;
-    let mut gf = g as f64 / 255.0;
-    let mut bf = b as f64 / 255.0;
+    let (mut rf, mut gf, mut bf) = hex_to_channels(hex);
     let mut alpha = if hex.len() >= 8 {
         u8::from_str_radix(hex.get(6..8).unwrap_or(""), 16).unwrap_or(255) as f64 / 255.0
     } else {
@@ -240,20 +269,8 @@ pub fn apply_color_transforms(hex: &str, node: Node, tint_mode: TintMode) -> Str
                 bf = nb;
             }
             "shade" => {
-                // ECMA-376 §20.1.2.3.31: result = val·input + (1-val)·black.
                 let val = attr_pct(&t, "val", 100_000.0);
-                if tint_mode == TintMode::PowerPointLinear {
-                    let apply = |channel: f64| {
-                        linear_to_srgb((srgb_to_linear(channel) * val).clamp(0.0, 1.0))
-                    };
-                    rf = apply(rf);
-                    gf = apply(gf);
-                    bf = apply(bf);
-                } else {
-                    rf *= val;
-                    gf *= val;
-                    bf *= val;
-                }
+                (rf, gf, bf) = apply_shade_channels((rf, gf, bf), val, tint_mode);
             }
             "tint" => {
                 let val = attr_pct(&t, "val", 0.0);
@@ -328,18 +345,7 @@ pub fn apply_color_transforms(hex: &str, node: Node, tint_mode: TintMode) -> Str
         }
     }
 
-    // One nearest-byte rounding for every colour. Office's exact-.5 ties go
-    // either way (its internal fixed-point HSL arithmetic decides), so no
-    // tie rule is justified; a 1/255 residual is accepted.
-    let r = (rf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let g = (gf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let b = (bf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    if (alpha - 1.0).abs() < 0.004 {
-        format!("{:02X}{:02X}{:02X}", r, g, b)
-    } else {
-        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!("{:02X}{:02X}{:02X}{:02X}", r, g, b, a)
-    }
+    channels_to_hex((rf, gf, bf), alpha)
 }
 
 /// A DrawingML color element (`<a:srgbClr>` / `<a:sysClr>` / `<a:prstClr>` /
@@ -1044,6 +1050,14 @@ mod tests {
         assert_eq!(word.len(), 6);
         assert!(!word.contains('#'));
         assert!(word.chars().all(|ch| ch.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn linear_shade_matches_the_specification_example() {
+        // ECMA-376 §20.1.2.3.31: 00FF00 with shade 50 % is (00, BC, 00).
+        let shaded =
+            apply_shade_channels(hex_to_channels("00FF00"), 0.5, TintMode::PowerPointLinear);
+        assert_eq!(channels_to_hex(shaded, 1.0), "00BC00");
     }
 
     /// PowerPoint applies `shade` in linear sRGB before subsequent HSL

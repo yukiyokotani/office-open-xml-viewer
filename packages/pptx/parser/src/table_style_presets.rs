@@ -10,7 +10,9 @@
 use std::collections::HashMap;
 
 use crate::{Fill, Stroke, TableLineStyle, TableStyleDef, TableTextStyle};
-use ooxml_common::color::{apply_tint_channels, hls_to_rgb, rgb_to_hls, TintMode};
+use ooxml_common::color::{
+    apply_shade_channels, apply_tint_channels, channels_to_hex, hex_to_channels, TintMode,
+};
 
 // ── Color helpers ────────────────────────────────────────────────────────────
 
@@ -20,60 +22,23 @@ pub(crate) fn apply_transforms(hex: &str, transforms: &[(&str, i64)]) -> String 
     if hex.len() < 6 {
         return hex.to_owned();
     }
-    let r = u8::from_str_radix(hex.get(0..2).unwrap_or(""), 16).unwrap_or(0);
-    let g = u8::from_str_radix(hex.get(2..4).unwrap_or(""), 16).unwrap_or(0);
-    let b = u8::from_str_radix(hex.get(4..6).unwrap_or(""), 16).unwrap_or(0);
-    let mut rf = r as f64 / 255.0;
-    let mut gf = g as f64 / 255.0;
-    let mut bf = b as f64 / 255.0;
+    let mut rgb = hex_to_channels(hex);
     let mut alpha = 1.0_f64;
     for (name, val) in transforms {
         let v = *val as f64 / 100_000.0;
         match *name {
-            "lumMod" => {
-                let (h, l, s) = rgb_to_hls(rf, gf, bf);
-                let (nr, ng, nb) = hls_to_rgb(h, (l * v).min(1.0), s);
-                rf = nr;
-                gf = ng;
-                bf = nb;
-            }
-            "lumOff" => {
-                let (h, l, s) = rgb_to_hls(rf, gf, bf);
-                let (nr, ng, nb) = hls_to_rgb(h, (l + v).clamp(0.0, 1.0), s);
-                rf = nr;
-                gf = ng;
-                bf = nb;
-            }
-            "shade" => {
-                // Generated table presets shade the encoded sRGB channels,
-                // unlike `ooxml_common::color::apply_color_transforms`, which
-                // shades PowerPoint colours in linear light. Keep this space
-                // choice local: moving it changes preset table colours.
-                rf *= v;
-                gf *= v;
-                bf *= v;
-            }
-            "tint" => {
-                // ECMA-376 §20.1.2.3.34; PowerPoint applies tint in linear
-                // sRGB, including generated table presets. Tagged PDF controls
-                // for Medium Style 2 distinguish this from encoded-sRGB tint.
-                (rf, gf, bf) = apply_tint_channels((rf, gf, bf), v, TintMode::PowerPointLinear);
-            }
-            "alpha" => {
-                alpha = v;
-            }
+            // ECMA-376 §20.1.2.3.31 and §20.1.2.3.34, in linear light like
+            // every XML-backed PowerPoint colour: a style means the same with
+            // or without its definition in tableStyles.xml. Tagged PDF controls
+            // for Medium Style 2 confirm the tint; the specification's own
+            // example (00FF00, shade 50 % = 00BC00) decides the shade.
+            "shade" => rgb = apply_shade_channels(rgb, v, TintMode::PowerPointLinear),
+            "tint" => rgb = apply_tint_channels(rgb, v, TintMode::PowerPointLinear),
+            "alpha" => alpha = v,
             _ => {}
         }
     }
-    let ro = (rf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let go = (gf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let bo = (bf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    if (alpha - 1.0).abs() < 0.004 {
-        format!("{:02X}{:02X}{:02X}", ro, go, bo)
-    } else {
-        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!("{:02X}{:02X}{:02X}{:02X}", ro, go, bo, a)
-    }
+    channels_to_hex(rgb, alpha)
 }
 
 // ── Theme color helpers ──────────────────────────────────────────────────────
@@ -1036,6 +1001,56 @@ mod tests {
         assert_eq!(style.last_row.text.bold, Some(true));
         assert_eq!(style.first_col.text.bold, Some(true));
         assert_eq!(style.last_col.text.bold, Some(true));
+    }
+
+    /// A Dark Style 1 preset shades like the same `<a:shade>` read from
+    /// tableStyles.xml (ECMA-376 §20.1.2.3.31, linear light).
+    #[test]
+    fn dark_style_1_accent_1_shades_like_an_authored_shade() {
+        let theme = HashMap::from([
+            ("accent1".to_owned(), "4472C4".to_owned()),
+            ("lt1".to_owned(), "FFFFFF".to_owned()),
+            ("dk1".to_owned(), "000000".to_owned()),
+        ]);
+        let style = lookup_builtin_table_style("{125E5076-3810-47DD-B79F-674D7AD40C01}", &theme)
+            .expect("known PowerPoint table style");
+        let authored = |val: u32| {
+            let xml = format!(r#"<a:accent1 xmlns:a="urn:a"><a:shade val="{val}"/></a:accent1>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            ooxml_common::color::apply_color_transforms(
+                "4472C4",
+                doc.root_element(),
+                TintMode::PowerPointLinear,
+            )
+        };
+        for (fill, val, expected) in [
+            (&style.whole_tbl.fill, 20_000, "1C335D"),
+            (&style.band1_h.fill, 40_000, "2A4981"),
+            (&style.last_row.fill, 60_000, "34599C"),
+            (&style.first_col.fill, 60_000, "34599C"),
+            (&style.last_col.fill, 60_000, "34599C"),
+        ] {
+            assert_eq!(solid_color(fill), Some(expected));
+            assert_eq!(authored(val), expected);
+        }
+    }
+
+    /// Without an accent the preset takes dk1 as its base colour and shades it
+    /// the same way; a black dk1 stays black.
+    #[test]
+    fn dark_style_1_without_an_accent_shades_dk1() {
+        for (dk1, whole, band, total) in [
+            ("44546A", "1C242F", "2A3544", "344153"),
+            ("000000", "000000", "000000", "000000"),
+        ] {
+            let theme = HashMap::from([("dk1".to_owned(), dk1.to_owned())]);
+            let style =
+                lookup_builtin_table_style("{E8034E78-7F5D-4C2E-B375-FC64B27BC917}", &theme)
+                    .expect("known PowerPoint table style");
+            assert_eq!(solid_color(&style.whole_tbl.fill), Some(whole));
+            assert_eq!(solid_color(&style.band1_h.fill), Some(band));
+            assert_eq!(solid_color(&style.last_row.fill), Some(total));
+        }
     }
 
     /// Built-in Medium Style 1 is not serialized into tableStyles.xml. An
