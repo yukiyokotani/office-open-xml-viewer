@@ -1,4 +1,5 @@
 import { OoxmlResourceLimitError } from '@silurus/ooxml-core';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { measureStructuralJson } from '@silurus/ooxml-core/internal/resource-measurement';
 import { describe, expect, it, vi } from 'vitest';
 import { PptxSlideRepository } from './slide-repository.js';
@@ -12,16 +13,6 @@ function slide(index: number, notes = ''): Slide {
     elements: [],
     notes,
   };
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
 }
 
 function resourceLimitError(): OoxmlResourceLimitError {

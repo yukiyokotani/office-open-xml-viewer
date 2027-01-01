@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 // @ts-ignore — wasm-pack generated JavaScript is local build output.
 import * as pptxWasm from '../../pptx/src/wasm/pptx_parser.js';
@@ -306,12 +307,6 @@ type ArchivePrototype = {
 function archivePrototype(): ArchivePrototype {
   return (pptxWasm as unknown as { PptxArchive: { prototype: ArchivePrototype } })
     .PptxArchive.prototype;
-}
-
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((res) => { resolve = res; });
-  return { promise, resolve };
 }
 
 /** A deck whose presentation theme sets dk1 but whose master names a missing
