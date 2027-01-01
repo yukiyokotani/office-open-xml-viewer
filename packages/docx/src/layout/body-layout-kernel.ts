@@ -58,6 +58,9 @@ export interface BodyAcquisitionLocation {
   readonly opensPageColumn?: boolean;
   /** Height of the page's body, whatever stands on the page. */
   readonly pageExtentPt?: number;
+  /** The side margins of the section the page opens with, where they are not
+   * those of this one (word-page-anchor-region-registration). */
+  readonly anchorMargins?: Readonly<{ marginLeft: number; marginRight: number }>;
 }
 
 export interface BodyLayoutSessionInput {
@@ -492,6 +495,9 @@ export interface PageAnchorPrescanInput {
         kind: 'drawing';
         occurrenceId: string;
         paragraphSource: SourceRef;
+        /** The side margins of the anchor's section, which its relative width
+         * counts from, where they are not those of `location`. */
+        sectionMargins?: NonNullable<BodyAcquisitionLocation['anchorMargins']>;
       }>
     | Readonly<{
         kind: 'floating-table';

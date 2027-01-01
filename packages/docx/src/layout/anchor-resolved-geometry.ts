@@ -1,6 +1,6 @@
 // Geometry of a resolved anchor: resizing, physical projection, and the moves
 // that keep it clear of other drawings.
-import type { AnchorFrameResult } from './anchor-frame.js';
+import type { AnchorFrameResult, AnchorReferenceFramesInput } from './anchor-frame.js';
 import { wordPreservesLowerLayerSameParagraphComposition } from './anchor-compatibility.js';
 import { resolveFloatPlacement, type FloatPlacementParticipant } from './floats.js';
 import { transformPoint, transformRect, transformRectEdges } from './coordinate-space.js';
@@ -201,6 +201,26 @@ export function resizeResolvedAnchorGeometry(
   };
 }
 
+
+const TEXT_REFERENCE_FRAMES: ReadonlySet<string> = new Set(['column', 'character', 'paragraph', 'line']);
+
+/** word-page-anchor-region-registration: whether a drawing of a horizontal
+ * page is placed from the page or its margins on both axes. */
+export function isPlacedFromPage(result: AnchorFrameResult): boolean {
+  return result.status === 'resolved' && [result.axes.horizontal, result.axes.vertical].every((axis) =>
+    axis.status === 'resolved' && !TEXT_REFERENCE_FRAMES.has(axis.referenceFrame));
+}
+
+/** `frames` with other side margins (word-page-anchor-region-registration). */
+export function withSideMargins<Frames extends Pick<AnchorReferenceFramesInput, 'page' | 'margin'>>(
+  frames: Frames,
+  { marginLeft, marginRight }: Readonly<{ marginLeft: number; marginRight: number }>,
+): Frames {
+  return frames.page && frames.margin ? {
+    ...frames,
+    margin: { ...frames.margin, xPt: marginLeft, widthPt: Math.max(0, frames.page.widthPt - marginLeft - marginRight) },
+  } : frames;
+}
 
 export function anchorAxisOwnership(
   result: Extract<AnchorFrameResult, { status: 'resolved' }>,
