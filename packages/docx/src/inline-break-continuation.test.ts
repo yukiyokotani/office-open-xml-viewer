@@ -103,3 +103,13 @@ describe('the text after a break inside a paragraph (WORD_INLINE_BREAK_CONTINUAT
     expect(firstTextX(second![0]!)).toBeCloseTo(56, 5);
   });
 });
+
+// Line breaks (§17.3.3.1) own one source unit that no line's range holds.
+it('keeps the source offsets of a paragraph whose line breaks fall at page ends', () => {
+  const lines = Array.from({ length: 40 }, (_, index) => text(`L🙂${String(index).padStart(2, '0')}`));
+  const laidOut = pages(p(lines.join(br('textWrapping'))));
+  expect(laidOut.length).toBeGreaterThan(2);
+  // Five UTF-16 units (one surrogate pair) and the break after them.
+  expect(laidOut.flat().flatMap((node) => node.lines.map((line) => line.range)))
+    .toEqual(lines.map((_, index) => ({ start: index * 6, end: index * 6 + 5 })));
+});

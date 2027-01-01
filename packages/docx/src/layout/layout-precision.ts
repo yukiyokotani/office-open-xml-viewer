@@ -1,3 +1,5 @@
+import { EMU_PER_PT } from '@silurus/ooxml-core';
+
 /** Half of one EMU (1/12700 pt), in points: the resolution of every layout
  * length comparison. This is a chosen layout resolution, not a normative
  * value. It is anchored to the integer length units of the schema:
@@ -16,7 +18,7 @@
  * 59.999999999999886 pt. That drift grows with the number of advances, not
  * with the magnitude of either side, so a ULP-scaled bound cannot cover it,
  * while it stays many orders of magnitude below half an EMU for any page. */
-export const LAYOUT_LENGTH_RESOLUTION_PT = 1 / (2 * 12700);
+export const LAYOUT_LENGTH_RESOLUTION_PT = 1 / (2 * EMU_PER_PT);
 
 /** Inclusive length comparison at layout resolution: `left <= right` unless
  * `left` exceeds `right` by half an EMU or more. Body flow fit decisions

@@ -26,6 +26,7 @@ use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::{is_r_ns, is_x_ns};
 use ooxml_common::resource::HardResourceLimitKind;
 use ooxml_common::retained_package::{read_zip_string, FormatPackage};
+use ooxml_common::xml_node::attr_flag;
 use ooxml_common::xstring::{xstring, xstring_attr};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -354,10 +355,7 @@ pub(crate) fn parse_projected_worksheet(
                 continue;
             };
             let kind = x14_rule.attribute("type").unwrap_or("");
-            let stop_if_true = x14_rule
-                .attribute("stopIfTrue")
-                .map(|v| v == "1" || v == "true")
-                .unwrap_or(false);
+            let stop_if_true = attr_flag(&x14_rule, "stopIfTrue").unwrap_or(false);
             let phases = x14_formula_phases(x14_rule, kind);
             let icon_node = x14_rule
                 .children()
@@ -397,18 +395,12 @@ pub(crate) fn parse_projected_worksheet(
                 continue;
             }
             let icon_node = icon_node.expect("admitted iconSet child");
-            let custom = icon_node
-                .attribute("custom")
-                .map(|v| v == "1" || v == "true")
-                .unwrap_or(false);
+            let custom = attr_flag(&icon_node, "custom").unwrap_or(false);
             let icon_set_name = icon_node
                 .attribute("iconSet")
                 .unwrap_or(if custom { "" } else { "3TrafficLights1" })
                 .to_string();
-            let reverse = icon_node
-                .attribute("reverse")
-                .map(|v| v == "1" || v == "true")
-                .unwrap_or(false);
+            let reverse = attr_flag(&icon_node, "reverse").unwrap_or(false);
             let mut cfvos: Vec<CfValue> = Vec::new();
             let mut custom_icons: Vec<CfIcon> = Vec::new();
             for ch in icon_node
@@ -737,10 +729,7 @@ pub(crate) fn parse_projected_worksheet(
                     let dxf_id: Option<u32> = cf.attribute("dxfId").and_then(|s| s.parse().ok());
                     // §18.3.1.10 `stopIfTrue` (xsd:boolean, default false),
                     // kept for every rule type (see `CfRule`).
-                    let stop_if_true = cf
-                        .attribute("stopIfTrue")
-                        .map(|v| v == "1" || v == "true")
-                        .unwrap_or(false);
+                    let stop_if_true = attr_flag(&cf, "stopIfTrue").unwrap_or(false);
                     // colorScale / dataBar / iconSet: an optional `<formula>`
                     // is the rule's activity condition (see `CfRule`).
                     let mut active_formula = cf
@@ -967,14 +956,8 @@ pub(crate) fn parse_projected_worksheet(
                             });
                         }
                         "top10" => {
-                            let top = !cf
-                                .attribute("bottom")
-                                .map(|v| v == "1" || v == "true")
-                                .unwrap_or(false);
-                            let percent = cf
-                                .attribute("percent")
-                                .map(|v| v == "1" || v == "true")
-                                .unwrap_or(false);
+                            let top = !attr_flag(&cf, "bottom").unwrap_or(false);
+                            let percent = attr_flag(&cf, "percent").unwrap_or(false);
                             let rank = cf
                                 .attribute("rank")
                                 .and_then(|s| s.parse().ok())
@@ -996,10 +979,7 @@ pub(crate) fn parse_projected_worksheet(
                             // ECMA-376 §18.3.1.10: `equalAverage` (default
                             // false) and `stdDev` (optional, number of
                             // standard deviations for the band threshold).
-                            let equal_average = cf
-                                .attribute("equalAverage")
-                                .map(|v| v == "1" || v == "true")
-                                .unwrap_or(false);
+                            let equal_average = attr_flag(&cf, "equalAverage").unwrap_or(false);
                             let std_dev = cf
                                 .attribute("stdDev")
                                 .and_then(|v| v.parse::<u32>().ok())
@@ -1024,8 +1004,7 @@ pub(crate) fn parse_projected_worksheet(
                                 .unwrap_or("3TrafficLights1")
                                 .to_string();
                             let reverse = icon_set_node
-                                .and_then(|n| n.attribute("reverse"))
-                                .map(|v| v == "1" || v == "true")
+                                .and_then(|n| attr_flag(&n, "reverse"))
                                 .unwrap_or(false);
                             let cfvos: Vec<CfValue> = icon_set_node
                                 .map(|n| {

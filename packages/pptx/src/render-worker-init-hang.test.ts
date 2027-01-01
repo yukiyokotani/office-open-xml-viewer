@@ -1,4 +1,5 @@
 import { googleFonts } from '@silurus/ooxml-core/internal/font-sources';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 /**
@@ -29,11 +30,6 @@ const WORKER_REPLY_WAIT = { timeout: 10_000, interval: 10 } as const;
 const SUITE_OPTIONS = { timeout: 60_000 } as const;
 function settle(assertion: () => void): Promise<void> {
   return vi.waitFor(assertion, WORKER_REPLY_WAIT);
-}
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
 }
 const resourcePolicy = {
   maxArchiveEntryBytes: null,

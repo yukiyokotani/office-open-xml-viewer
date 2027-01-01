@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { deferred } from '../internal/deferred.js';
 import { DecodeQueue } from './decode-queue.js';
-
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => { resolve = done; });
-  return { promise, resolve };
-}
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('DecodeQueue', () => {
   it('drops a queued job whose holder is released before it runs', async () => {
     const queue = new DecodeQueue(1);
-    const running = deferred();
+    const running = deferred<void>();
     const ran: string[] = [];
     const live = {}, released = {};
     void queue.run({}, live, async () => { ran.push('first'); await running.promise; });
@@ -27,7 +22,7 @@ describe('DecodeQueue', () => {
 
   it('rejects a cancelled waiter promptly, while the job keeps its other holders', async () => {
     const queue = new DecodeQueue(1);
-    const running = deferred();
+    const running = deferred<void>();
     const key = {};
     const controller = new AbortController();
     const other = queue.run(key, {}, () => running.promise);
@@ -40,7 +35,7 @@ describe('DecodeQueue', () => {
 
   it('runs a live job ahead of jobs whose holders left', async () => {
     const queue = new DecodeQueue(1);
-    const running = deferred();
+    const running = deferred<void>();
     const order: string[] = [];
     const gone = {}, live = {};
     void queue.run({}, live, async () => { order.push('running'); await running.promise; });
@@ -55,7 +50,7 @@ describe('DecodeQueue', () => {
 
   it('shares one job per key and bounds concurrency', async () => {
     const queue = new DecodeQueue(2);
-    const gates = [deferred(), deferred(), deferred()];
+    const gates = [deferred<void>(), deferred<void>(), deferred<void>()];
     let active = 0, peak = 0, runs = 0;
     const job = (gate: ReturnType<typeof deferred>) => async () => {
       runs++; active++; peak = Math.max(peak, active);

@@ -37,6 +37,7 @@ use ooxml_common::blip::{
     SrcRect,
 };
 use ooxml_common::custom_geometry::CustomTextRectangle;
+use ooxml_common::preset_geometry::{adjust_guides, guide_operand};
 use ooxml_common::rels::relationship_part_path;
 use ooxml_common::retained_package::FormatPackage;
 use std::collections::HashMap;
@@ -210,13 +211,7 @@ impl InheritedShapeGeometry {
 
         let prst_geom_node = prst_geom_node?;
         let geometry = attr(&prst_geom_node, "prst")?;
-        let gd_nodes: Vec<_> = child(prst_geom_node, "avLst")
-            .map(|av| {
-                av.children()
-                    .filter(|n| n.is_element() && n.tag_name().name() == "gd")
-                    .collect()
-            })
-            .unwrap_or_default();
+        let gd_nodes: Vec<_> = adjust_guides(prst_geom_node).collect();
         Some(Self {
             geometry,
             cust_geom: None,
@@ -252,9 +247,7 @@ pub(crate) fn preset_adjustment(gd_nodes: &[roxmltree::Node<'_, '_>], index: usi
             }
         })
         .or_else(|| gd_nodes.get(index))
-        .and_then(|gd| attr(gd, "fmla"))
-        .and_then(|fmla| fmla.strip_prefix("val ").map(str::to_owned))
-        .and_then(|value| value.parse::<f64>().ok())
+        .and_then(|gd| guide_operand(*gd)?.parse().ok())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

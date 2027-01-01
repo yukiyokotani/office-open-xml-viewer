@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import type { WorkerBridgeTransport } from '@silurus/ooxml-core';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
@@ -18,16 +19,6 @@ import type { Slide } from './types.js';
 type PullResponse = PullSessionResponse<ArrayBuffer, number>;
 
 afterEach(() => vi.useRealTimers());
-
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 function slide(index: number): Slide {
   return {

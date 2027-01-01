@@ -12,7 +12,7 @@ import {
   selectionCoordinateCountUpperBound,
 } from '../../selection.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
-import { safeUtf16Prefix as sharedSafeUtf16Prefix } from '@silurus/ooxml-core/internal/utf16-prefix';
+import { safeUtf16Prefix } from '@silurus/ooxml-core/internal/utf16-prefix';
 
 type SelectionInterval = Readonly<{ first: number; last: number }>;
 
@@ -65,10 +65,6 @@ function orderedBy<T>(items: readonly T[], key: (item: T) => number): readonly T
 
 const DEFAULT_SELECTION_CONTEXT_TEXT_CHARACTERS = 1 * 1_024 * 1_024;
 const MAX_SELECTION_CONTEXT_FIELD_CHARACTERS = 65_536;
-
-function safeUtf16Prefix(value: string, maxCodeUnits: number): string {
-  return sharedSafeUtf16Prefix(value, Math.max(0, maxCodeUnits));
-}
 
 /**
  * Builds the serializable, bounded range context for a cell selection: the

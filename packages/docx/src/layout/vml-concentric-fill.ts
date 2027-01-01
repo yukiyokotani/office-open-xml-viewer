@@ -1,4 +1,4 @@
-import { drawingMLGeometryBounds } from '@silurus/ooxml-core';
+import { drawingMLGeometryBounds, hexRgb } from '@silurus/ooxml-core';
 import type { DrawingMLShapePaintPlan } from '@silurus/ooxml-core';
 import type { DrawingPaintCommand } from './types.js';
 
@@ -28,9 +28,7 @@ export function acquireVmlConcentricFill(plan: DrawingMLShapePaintPlan): Concent
     const t = Math.max(0, Math.min(1, (at - a.position) / (b.position - a.position || 1)));
     const rgba = (raw: string) => {
       const hex = raw.replace(/^#/u, '');
-      return [0, 2, 4, 6].map((offset) =>
-        offset === 6 && hex.length === 6 ? 255 : parseInt(hex.slice(offset, offset + 2), 16),
-      );
+      return [...hexRgb(hex), hex.length === 6 ? 255 : parseInt(hex.slice(6, 8), 16)];
     };
     const ac = rgba(a.color),
       bc = rgba(b.color);
