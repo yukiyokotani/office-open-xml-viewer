@@ -878,13 +878,10 @@ function acquireBodyStoryLayout(
   const { source, services } = dependencies;
   const root = bodyStoryRoot(source, requested.source);
   // `pagePlacedFrameWrap: false` changes only a footer holding page-placed
-  // frames, drawings or positioned tables; for any other story it is the
-  // ordinary request, and acquires (and caches) as one.
+  // frames or positioned tables; for any other story it is the ordinary request, and acquires
+  // (and caches) as one.
   const request = requested.pagePlacedFrameWrap === false
     && !(requested.source.story === 'footer' && root.some((block) => isPagePlacedStoryFrameSource(block)
-      || (block.type === 'paragraph' && dependencies.state.layoutSettings.compat.headerTextOverDrawings === 'none'
-        && block.runs.some((run) => (run.type === 'image' || run.type === 'chart' || run.type === 'shape')
-          && isPageLevelWrapFloat(run)))
       || (block.type === 'table' && source.acquisition.effectiveTablePositioning(block) !== null)))
     ? (({ pagePlacedFrameWrap: _unused, ...ordinary }) => ordinary)(requested)
     : requested;
@@ -1195,7 +1192,6 @@ function layoutBodyStory(
   const headerWrap = request.source.story !== 'header'
     && !(request.source.story === 'footer' && headerTextOverDrawings !== 'every') ? {}
     : headerTextOverDrawings !== 'none' ? { headerWrapBand: headerTextOverDrawings }
-    : request.pagePlacedFrameWrap === false ? { headerWrapBand: 'page-placed' as const }
     : band ? { headerWrapBand: band.yPt } : {};
   const headerFloats = candidate.floats;
   if (typeof headerWrap.headerWrapBand === 'string') {
@@ -1268,6 +1264,7 @@ function layoutBodyStory(
     : Number.NEGATIVE_INFINITY;
   let bandDependent = false;
   let pagePlacedFrames = false;
+  let pagePlacedDrawings = false;
   const blockInputs: StoryBlockInput[] = root.flatMap((element, index): StoryBlockInput[] => {
     if (request.sourceStart && index < request.sourceStart.blockIndex) return [];
     const source: SourceRef = {
@@ -1548,12 +1545,12 @@ function layoutBodyStory(
       }
       // WORD_HEADER_ANCHOR_WRAP: such a drawing wraps the story where the band
       // places it. As beside a page-placed frame, the band of a header does
-      // not depend on what it pushes down, and a footer finds its band without it.
+      // not depend on what it pushes down; a footer finds its band in layoutBandStory.
       if ((request.source.story === 'header' || request.source.story === 'footer') && headerTextOverDrawings === 'none'
         && result.layout.anchorFrames?.some((frame) => frame.status === 'resolved' && frame.geometry.wrapBounds !== null
           && frame.geometry.wrap.kind !== 'none' && anchorAxisOwnership(frame, 'vertical') === 'page')) {
-        pagePlacedFrames ||= request.source.story === 'footer';
-        if (request.pagePlacedFrameWrap !== false) bandDependent = true;
+        bandDependent = true;
+        pagePlacedDrawings = true;
       }
       const retained = request.source.story === 'footnote' || request.source.story === 'endnote'
         ? deepFreezePlainDataWithFrozenAliases({
@@ -1969,6 +1966,7 @@ function layoutBodyStory(
     ...acquired,
     ...(bandDependent || textBoxBandDependent ? { bandDependent: true as const } : {}),
     ...(pagePlacedFrames ? { pagePlacedFrames: true as const } : {}),
+    ...(pagePlacedDrawings ? { pagePlacedDrawings: true as const } : {}),
     blocks: Object.freeze(
       acquired.blocks.map((block, index) => {
         if (block.kind !== 'paragraph' && block.kind !== 'table') {

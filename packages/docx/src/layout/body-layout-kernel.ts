@@ -326,8 +326,8 @@ export interface StoryLayoutAcquisitionInput {
   readonly pageFrames?: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
   /**
    * `false` lays a footer out to find its band: its page- or margin-anchored
-   * frame paragraphs, positioned tables and wrapped drawings are placed but
-   * register no wrap exclusion (WORD_FOOTER_PAGE_FRAME_FIXED_BAND).
+   * frame paragraphs are placed but register no wrap exclusion
+   * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND).
    */
   readonly pagePlacedFrameWrap?: false;
   /** WORD_HEADER_ANCHOR_WRAP: drawings of this header or footer over lines

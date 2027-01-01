@@ -1324,11 +1324,13 @@ export interface StoryLayout {
   readonly bandDependent?: true;
   /** @internal The story holds a header/footer frame paragraph placed by a
    * page or margin anchor (`pagePlacedStoryFrame`), or a positioned root table
-   * whose place depends on the page (WORD_HEADER_FOOTER_POSITIONED_TABLE), or a
-   * wrapped footer drawing placed on the page (WORD_HEADER_ANCHOR_WRAP); a
+   * whose place depends on the page (WORD_HEADER_FOOTER_POSITIONED_TABLE); a
    * footer then takes its band from its layout without them (body-paginator.ts
    * layoutBandStory, WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   readonly pagePlacedFrames?: true;
+  /** @internal The text of this header or footer wraps around a drawing placed
+   * on the page (WORD_HEADER_ANCHOR_WRAP). */
+  readonly pagePlacedDrawings?: true;
 }
 
 /** Page-owned occurrence of one reserved separator story: the separator or

@@ -47,7 +47,7 @@ const edges: AnchorEdgesInput = {
   bottomPt: null, bottomStatus: 'missing', leftPt: null, leftStatus: 'missing',
 };
 
-function logo(relativeFrom: 'page' | 'paragraph', heightPt: number, xPt = 0, yPt = 0,
+function logo(relativeFrom: 'page' | 'paragraph' | 'bottomMargin', heightPt: number, xPt = 0, yPt = 0,
   widthPt = 100, kind: 'topAndBottom' | 'square' = 'topAndBottom'): Run {
   const acquisition: AnchorAcquisitionInput = {
     occurrenceId: 'logo',
@@ -222,41 +222,50 @@ describe('a topAndBottom drawing of a header', () => {
     expect(storyLines('footer', 15, logo('paragraph', 20, 40, 0, 50, 'square'))).toEqual([[40, 260], [90, 270], [90, 280]]);
   });
 
-  // As in the Word PDFs of the control footer-wrap.
-  it('wraps the footer text around a logo on the page and keeps the footer in place', () => {
-    expect(storyLines('footer', 15, logo('page', 20, 40, 270, 50, 'square'))).toEqual([[40, 260], [90, 270], [90, 280]]);
-    // Also the text before its paragraph.
-    expect(storyLines('footer', 15, logo('page', 15, 40, 260, 50, 'square'))).toEqual([[90, 260], [90, 270], [40, 280]]);
-    // Text it moves runs on below the end of the footer, at 290.
-    expect(storyLines('footer', 15, logo('page', 20, 40, 270))).toEqual([[40, 260], [40, 290], [40, 300]]);
-    expect(storyLines('footer', 15, logo('page', 20, 40, 265))).toEqual([[40, 285], [40, 295], [40, 305]]);
-    // It stands clear of the footer.
-    for (const yPt of [0, 240, 290]) {
-      expect(storyLines('footer', 15, logo('page', 20, 40, yPt))).toEqual([[40, 260], [40, 270], [40, 280]]);
+  // The pages of the controls footer-wrap and footer-tall: 842 high, 12pt lines,
+  // the tops of the footer lines and the number of body lines in Word's PDFs.
+  const controlPage = (footer: BodyElement[], marginBottom: number, footerDistance: number, mode = 15) => {
+    const model = modelOf([], mode, 72, Array.from({ length: 60 }, () => 'b'));
+    Object.assign(model.section, { pageWidth: 595.3, pageHeight: 841.9, marginLeft: 72, marginRight: 72, marginBottom, footerDistance });
+    Object.assign(model.footers, { default: { body: footer } });
+    for (const block of [...model.body, ...footer] as DocParagraph[]) {
+      for (const run of block.runs) if ('fontSize' in run) run.fontSize = 12;
+      block.defaultFontSize = 12;
     }
-  });
-
-  it('places the footer without the logo on the page, also where it holds one placed from its paragraph', () => {
-    // A square logo as wide as the page, at its top.
-    expect(storyLines('footer', 15, logo('page', 20, 0, 0, 400, 'square'))).toEqual([[40, 260], [40, 270], [40, 280]]);
-    const onPage = JSON.parse(JSON.stringify(logo('page', 20, 40, 100)).replaceAll('"logo"', '"second"')) as Run;
-    const host = { type: 'anchorHost', fontSize: 10, __anchorOccurrenceId: 'second' } as unknown as Run;
-    const blocks = [paragraph('pp'), paragraph('ss', logo('paragraph', 20, 40)), paragraph('nn')];
-    (blocks[2] as DocParagraph).runs.unshift(host, onPage);
-    const model = modelOf([], 15, 60, ['body']);
-    Object.assign(model.footers, { default: { body: blocks } });
-    const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
-    // The logo of the paragraph still moves the footer up by its height.
-    expect(pages[0]!.layers.footer.flatMap((node) => (node.kind === 'paragraph'
-      ? node.lines.map(({ bounds }) => Math.round(bounds.yPt)) : []))).toEqual([240, 270, 280]);
-  });
-
-  it('ends the body above the footer without such a logo', () => {
-    const lines = (drawing: Run) => {
-      const { body } = storyPage('footer', 15, drawing, Array.from({ length: 30 }, () => 'aa')).layers;
-      return body.length;
+    const layout = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+    const { footer: shown, body } = layout.pages[0]!.layers;
+    return {
+      lines: shown.flatMap((node) => (node.kind === 'paragraph' ? node.lines.map(({ bounds }) => Math.round(bounds.yPt)) : [])),
+      body: body.length,
     };
-    expect(lines(logo('page', 20, 40, 270))).toBe(lines(logo('page', 20, 40, 0)));
+  };
+  const footerOf = (lines: number, host: number, drawing: Run) => Array.from({ length: lines },
+    (_, index) => (index === host ? paragraph('f', drawing) : paragraph('f')));
+
+  it.each([
+    // [case, lines, paragraph of the logo, logo, bottom margin, footer distance, line tops, body lines]
+    ['the footer fits, clear of the logo', 3, 1, logo('page', 40, 72, 690, 90), 200, 30, [776, 788, 800], 47],
+    ['the footer fits, the logo at the margin edge', 3, 1, logo('page', 40, 72, 655, 90), 200, 30, [735, 747, 759], 47],
+    ['the body ends by the first layout', 3, 1, logo('page', 20, 72, 764, 90), 72, 30, [784, 796, 808], 57],
+    // ef: the text ends above the logo.
+    ['taller than the margin', 6, 2, logo('page', 40, 72, 763.9, 90), 60, 30, [690, 702, 714, 726, 738, 750], 53],
+    ['taller, and the first lines stay above the logo', 6, 2, logo('page', 40, 72, 788, 90), 60, 30, [740, 752, 764, 776, 828, 840], 51],
+    ['taller, from bottomMargin', 6, 2, logo('bottomMargin', 40, 72, 0, 90), 60, 30, [740, 752, 764, 776, 788, 800], 52],
+    ['taller, below the edge of bottomMargin', 6, 2, logo('bottomMargin', 40, 72, 12.001, 90), 60, 30, [700, 752, 764, 776, 788, 800], 52],
+    // Letterheads. Word too loses the lines past the page end.
+    ['a letterhead of 3 lines', 3, 0, logo('page', 40, 72, 770, 90), 72, 36, [810, 822, 834], 54],
+    ['a letterhead of 4 lines', 4, 0, logo('page', 50, 72, 790, 90), 72, 36, [758, 770, 840, 852], 52],
+  ] as const)('places a footer with a logo on the page as Word: %s', (_, lines, host, drawing, marginBottom, distance, lineTops, bodyLines) => {
+    expect(controlPage(footerOf(lines, host, drawing), marginBottom, distance)).toEqual({ lines: lineTops, body: bodyLines });
+  });
+
+  it('leaves the footer under a logo on the page in mode 14', () => {
+    expect(controlPage(footerOf(6, 2, logo('page', 40, 72, 763.9, 90)), 60, 30, 14).lines).toEqual([740, 752, 764, 776, 788, 800]);
+  });
+
+  it('wraps the footer text beside a logo on the page, before and after its paragraph', () => {
+    expect(storyLines('footer', 15, logo('page', 20, 40, 270, 50, 'square'))).toEqual([[40, 260], [90, 270], [90, 280]]);
+    expect(storyLines('footer', 15, logo('page', 15, 40, 260, 50, 'square'))).toEqual([[90, 260], [90, 270], [40, 280]]);
   });
 
   it('wraps the lines before the paragraph around a logo placed over them', () => {
