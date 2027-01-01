@@ -425,6 +425,27 @@ describe('immutable DOCX page-flow transitions', () => {
     }]);
   });
 
+  it.each([1, 2])('starts a continuous section at the page edge when %i full column(s) end past it', (count) => {
+    const columns = [{ xPt: 72, wPt: 224 }, { xPt: 316, wPt: 224 }].slice(0, count);
+    const page = { pageHeight: 841.9, marginTop: 56.7, marginBottom: 65.2 };
+    const initial = createPageFlowState(section('section-0', { ...page, columns }));
+    // Sixty lines of 12 pt fill the page, and the sum rounds to just past its edge.
+    const full = Array.from({ length: 60 }).reduce<typeof initial>(
+      (state) => placeFlowNode(state, drawingNode('line', 12), 12).state,
+      initial,
+    );
+    expect(full.cursorBlockPt).toBeGreaterThan(full.pageContentEndBlockPt);
+
+    const { state } = beginSection(full, section('section-1', page), 'continuous');
+
+    expect(state).toMatchObject({
+      pageIndex: 0,
+      cursorBlockPt: full.pageContentEndBlockPt,
+      regionStartBlockPt: full.pageContentEndBlockPt,
+      regionEndBlockPt: full.pageContentEndBlockPt,
+    });
+  });
+
   it('starts a continuous section on the next page when the current page owns a footnote reference', () => {
     const outgoing = section('section-0');
     const incoming = section('section-1');
