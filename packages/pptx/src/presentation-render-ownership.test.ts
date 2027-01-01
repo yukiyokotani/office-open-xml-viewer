@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { StaticCanvasRenderDispatcher } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import { PptxPresentation } from './presentation';
 import { publishPptxLayout } from './presentation-layout-events';
@@ -15,13 +16,6 @@ const media: MediaElement = {
   posterPath: '', posterMimeType: '', x: 0, y: 0, width: size, height: size,
   rotation: 0, flipH: false, flipV: false,
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
-  const promise = new Promise<T>((accept, decline) => { resolve = accept; reject = decline; });
-  return { promise, resolve, reject };
-}
 
 function presentationFor(mode: 'main' | 'worker', firstMedia: MediaElement[] = []) {
   const slides: Slide[] = ['FF0000', '0000FF'].map((color, index) => ({

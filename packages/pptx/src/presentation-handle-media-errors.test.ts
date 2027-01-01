@@ -1,19 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { createPresentationHandle, type PresentOptions } from './presentation-handle';
 import { OoxmlDecodedImageLimitError, OoxmlResourceLimitError } from '@silurus/ooxml-core';
 import type { MediaElement } from './types';
 
 type Listener = (event: Event) => void;
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 function mediaElement(kind: 'audio' | 'video' = 'audio'): MediaElement {
   return {

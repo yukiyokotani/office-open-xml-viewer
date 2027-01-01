@@ -1,4 +1,4 @@
-import { imageNaturalSize } from '@silurus/ooxml-core';
+import { EMU_PER_PT, imageNaturalSize } from '@silurus/ooxml-core';
 import { drawingMLTileDpi, drawingMLTileGeometry } from './browser-images.js';
 import type { DeepReadonly, ImagePaintResourceDescriptor } from '../layout/types.js';
 import type { DrawingMLTileBrush, VmlImageBrush } from './vml-image-brush.js';
@@ -62,8 +62,8 @@ export function acquireDrawingMLTileBrush(
   const dpi = drawingMLTileDpi(source as object);
   const tileWidthPt = geometry.windowWidth * 72 / dpi.x * (tile.sx ?? 1);
   const tileHeightPt = geometry.windowHeight * 72 / dpi.y * (tile.sy ?? 1);
-  const offsetXPt = (tile.tx ?? 0) / 12700;
-  const offsetYPt = (tile.ty ?? 0) / 12700;
+  const offsetXPt = (tile.tx ?? 0) / EMU_PER_PT;
+  const offsetYPt = (tile.ty ?? 0) / EMU_PER_PT;
   if (![tileWidthPt, tileHeightPt].every((value) => Number.isFinite(value) && value > 0)
     || ![offsetXPt, offsetYPt].every(Number.isFinite)) {
     throw new RangeError('DrawingML tile requires a positive tile size and a finite offset');
