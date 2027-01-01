@@ -172,7 +172,7 @@ import {
 } from './table-pagination.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
-import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, resizeResolvedAnchorGeometry, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
+import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, resizeResolvedAnchorGeometry, withSideMargins, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
 import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
@@ -772,6 +772,7 @@ function acquireBodyParagraphAtLocation(
             sourceRangeStart: continuation.sourceRangeStart,
           }),
       anchorFrames: bodyAnchorReferenceFrames(state),
+      ...(location.anchorMargins ? { pageOpeningMargins: location.anchorMargins } : {}),
       ...(hasPagePositionedStoryAnchor(paragraph)
         ? { storyAnchorMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
         : {}),
@@ -2135,6 +2136,7 @@ function measureBodyParagraphEntry(
           acquiredGroup = acquired;
         },
         ...(frozen ? { frozenYPt: frozen.yPt } : {}),
+        ...(request.location.anchorMargins ? { pageOpeningMargins: request.location.anchorMargins } : {}),
       },
     );
     if (!acquiredGroup) throw new Error('Body frame acquisition omitted its retained group');
@@ -3774,10 +3776,14 @@ function prescanBodyPageAnchors(
       : undefined;
     const uprightFrames = verticalSpace
       ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
-      : frames;
+      : request.location.anchorMargins ? withSideMargins(frames, request.location.anchorMargins) : frames;
+    // word-page-anchor-region-registration: the width counts from the margins
+    // of the anchor's section.
     const authored = resolveAnchorFrame({
       acquisition: payloads[0]!.run.anchorAcquisitionInput,
       frames: uprightFrames,
+      ...(verticalSpace ? {}
+        : { sizeFrames: anchor.sectionMargins ? withSideMargins(frames, anchor.sectionMargins) : frames }),
     });
     // An anchor without a position or a wrap kind has no place: its paragraph
     // leaves the drawing out and says why.
@@ -5526,6 +5532,8 @@ type FrameBoxAcquisitionOptions = Readonly<{
   /** A footer's page-placed frame: its overflow clamp uses the page
    * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   pageOverflowClamp?: true;
+  /** BodyAcquisitionLocation.anchorMargins, for the drawings of the frame. */
+  pageOpeningMargins?: BodyAcquisitionLocation['anchorMargins'];
 }>;
 
 function resolveFrameBox(
@@ -5612,6 +5620,7 @@ function resolveFrameBox(
       });
     },
     anchorFrames: bodyAnchorReferenceFrames(state),
+    ...(acquisition.pageOpeningMargins ? { pageOpeningMargins: acquisition.pageOpeningMargins } : {}),
   });
   onAcquired?.(acquired);
   const box: FrameBox = {

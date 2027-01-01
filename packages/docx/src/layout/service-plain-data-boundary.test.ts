@@ -183,7 +183,7 @@ const acquisitionOptionClasses: Record<keyof ParagraphAcquisitionOptions, Acquis
   source: 'engine-run', context: 'engine-run', placement: 'engine-run', measurer: 'engine-run',
   exclusions: 'engine-run', anchorCollisions: 'engine-run', uprightTables: 'engine-run',
   anchorReflowMoves: 'engine-run', uprightTableWrapExclusions: 'engine-run',
-  anchorCellBounds: 'engine-run', paragraphBorderEdges: 'engine-run', anchorFrames: 'engine-run',
+  anchorCellBounds: 'engine-run', paragraphBorderEdges: 'engine-run', anchorFrames: 'engine-run', pageOpeningMargins: 'engine-run',
   storyAnchorFrames: 'engine-run', acquireCompleteStory: 'engine-run',
   hostFlowPageTranslationPt: 'engine-run', hostPageFrames: 'engine-run',
   headerWrapBand: 'primitive',

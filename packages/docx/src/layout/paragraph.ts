@@ -3304,6 +3304,9 @@ export interface ParagraphAcquisitionOptions {
     AnchorReferenceFramesInput,
     'page' | 'margin' | 'column' | 'pageParity' | 'pageBandDistances'
   >>;
+  /** The side margins of the section the page opens with, where they are not
+   * those of `anchorFrames` (word-page-anchor-region-registration). */
+  readonly pageOpeningMargins?: Readonly<{ marginLeft: number; marginRight: number }>;
   /** Real page and enclosing column frames for page-positioned story VML. */
   readonly storyAnchorFrames?: ParagraphAcquisitionOptions['anchorFrames'];
   readonly acquireCompleteStory?: CompleteTextBoxStoryAcquirer;
@@ -6460,6 +6463,26 @@ export function resizeResolvedAnchorGeometry(
 }
 
 
+const TEXT_REFERENCE_FRAMES: ReadonlySet<string> = new Set(['column', 'character', 'paragraph', 'line']);
+
+/** word-page-anchor-region-registration: whether a drawing of a horizontal
+ * page is placed from the page or its margins on both axes. */
+export function isPlacedFromPage(result: AnchorFrameResult): boolean {
+  return result.status === 'resolved' && [result.axes.horizontal, result.axes.vertical].every((axis) =>
+    axis.status === 'resolved' && !TEXT_REFERENCE_FRAMES.has(axis.referenceFrame));
+}
+
+/** `frames` with other side margins (word-page-anchor-region-registration). */
+export function withSideMargins<Frames extends Pick<AnchorReferenceFramesInput, 'page' | 'margin'>>(
+  frames: Frames,
+  { marginLeft, marginRight }: Readonly<{ marginLeft: number; marginRight: number }>,
+): Frames {
+  return frames.page && frames.margin ? {
+    ...frames,
+    margin: { ...frames.margin, xPt: marginLeft, widthPt: Math.max(0, frames.page.widthPt - marginLeft - marginRight) },
+  } : frames;
+}
+
 export function anchorAxisOwnership(
   result: Extract<AnchorFrameResult, { status: 'resolved' }>,
   axis: 'horizontal' | 'vertical',
@@ -6811,11 +6834,16 @@ function acquireAnchorOccurrence(
     cellFrames = wordRotatedCellPictureFrames(cellPictureTurn, cellLineLengthPt, options.placement.startYPt,
       resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames)?.heightPt ?? 0);
   }
+  // word-page-anchor-region-registration
+  const bodyAnchor = !coordinateSpace && options.anchorCellBounds === undefined;
+  const pageMargins = bodyAnchor ? options.pageOpeningMargins : undefined;
+  const pageFrames = pageMargins ? withSideMargins(referenceFrames, pageMargins) : null;
   let acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
-    frames: cellFrames ?? referenceFrames,
-    ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
+    frames: cellFrames ?? pageFrames ?? referenceFrames,
+    ...(cellFrames || pageFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  const fromPage = bodyAnchor && isPlacedFromPage(acquiredResult);
   let cutByRotatedCell = false;
   if (cellPictureTurn) {
     cellFrames = null;
@@ -7217,6 +7245,7 @@ function acquireAnchorOccurrence(
       relativeHeight: behavior.relativeHeight,
       sourceOrder: outer.runIndex,
       ...(readsPageParity ? { pageDependent: true as const } : {}),
+      ...(fromPage ? { placedFromPage: true as const } : {}),
       horizontalOwnership: anchorAxisOwnership(
         effectiveResult,
         'horizontal',
@@ -9250,6 +9279,8 @@ function paragraphAcquisitionKey(
     lineOnly ? null : options.sourceRangeStart ?? null,
     lineOnly ? null : options.storyAnchorMarginBottomPt ?? null,
     lineOnly ? null : options.storyAnchorFrames ?? null,
+    lineOnly ? null : options.pageOpeningMargins
+      ? [options.pageOpeningMargins.marginLeft, options.pageOpeningMargins.marginRight] : null,
     lineOnly ? null : anchorFrames ? [
       anchorFrames.page
         ? [
@@ -9982,6 +10013,7 @@ export interface RetainedFrameGroupOptions {
   readonly environment: ParagraphMeasurementEnvironment;
   readonly containerShading?: string | null;
   readonly anchorFrames: NonNullable<ParagraphAcquisitionOptions['anchorFrames']>;
+  readonly pageOpeningMargins?: ParagraphAcquisitionOptions['pageOpeningMargins'];
   /** C1 still owns legacy frame placement in renderer. This point-space seam
    * lets retained acquisition choose final content geometry without depending
    * on display scale or renderer state. */
@@ -10117,6 +10149,7 @@ export function acquireRetainedFrameGroup(
     retainedFrameMemberKey(options),
     options.containerShading ?? null,
     frameFingerprintValue(options.anchorFrames),
+    frameFingerprintValue(options.pageOpeningMargins ?? null),
   ]);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
@@ -10194,6 +10227,7 @@ export function acquireRetainedFrameGroup(
           frameGroupMember: true,
           trailingExtentPt: Math.max(context.spaceAfterPt, borderExtentPt),
           anchorFrames: options.anchorFrames,
+          ...(options.pageOpeningMargins ? { pageOpeningMargins: options.pageOpeningMargins } : {}),
         },
       );
       const { measured, layout: fragment } = acquired;
