@@ -62,7 +62,8 @@ export interface WorkerSourceArchive {
   extract_image(path: string): Uint8Array;
 }
 
-/** What the OOXML parser archives offer and a model source may leave out. */
+/** The two methods every OOXML parser archive adds; a model source may leave
+ *  them out. */
 export interface OoxmlSourceArchive extends WorkerSourceArchive {
   resource_usage(): Uint8Array;
   to_markdown(): string;
