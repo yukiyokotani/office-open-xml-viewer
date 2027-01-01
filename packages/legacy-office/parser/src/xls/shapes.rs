@@ -20,7 +20,9 @@
 use super::drawing_anchors::{self, CellCorner, GroupFrame, ShapeSource};
 use super::{styles, u16_at, unsupported, Record, SheetData};
 use crate::officeart::{paint::Paint, record_with_end};
-use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
+use ooxml_common::drawing::{
+    anchor_holds_turned_box, DrawingGroupSpec, DrawingGroupTransform, DrawingRect,
+};
 use std::collections::BTreeMap;
 
 mod alternative;
@@ -106,15 +108,12 @@ struct Placement {
 /// is never swapped.
 fn drawing_rect(rect: [f64; 4], rotation: i32, flip_h: bool, flip_v: bool) -> DrawingRect {
     let [x, y, w, h] = rect;
-    let normalized = i64::from(rotation).rem_euclid(360 * 65_536);
-    let swapped = (45 * 65_536..135 * 65_536).contains(&normalized)
-        || (225 * 65_536..315 * 65_536).contains(&normalized);
-    let (x, y, w, h) = if swapped {
+    let degrees = f64::from(rotation) / 65_536.0;
+    let (x, y, w, h) = if anchor_holds_turned_box(degrees, false, false) {
         (x + (w - h) / 2.0, y + (h - w) / 2.0, h, w)
     } else {
         (x, y, w, h)
     };
-    let degrees = f64::from(rotation) / 65_536.0;
     DrawingRect {
         x,
         y,
@@ -482,6 +481,8 @@ impl Shapes {
                     anchor_tag: None,
                     anchor_ext_cx: None,
                     anchor_ext_cy: None,
+                    // `drawing_rect` has already turned the box back.
+                    turned_box: false,
                     shapes,
                 });
             }

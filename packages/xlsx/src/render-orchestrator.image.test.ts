@@ -1806,7 +1806,7 @@ describe('tagged anchor metafile raster preparation (#1713)', () => {
   afterEach(() => vi.unstubAllGlobals());
   it.each([
     ['picture', [480, 180]], ['group', [240, 90]],
-    ['oneCell-crop', [480, 90]], ['untagged', [2, 2]],
+    ['oneCell-crop', [480, 90]], ['untagged', [2, 2]], ['untagged-turned', [180, 480]],
   ] as const)('sizes the real WMF player for %s', async (kind, expected) => {
     stubOffscreenCanvas();
     vi.stubGlobal('createImageBitmap', vi.fn(async (surface: { width: number; height: number }) =>
@@ -1820,8 +1820,9 @@ describe('tagged anchor metafile raster preparation (#1713)', () => {
     const path = 'xl/media/synthetic-metafile.wmf';
     ws.images = [];
     ws.shapeGroups = [];
-    if (kind === 'picture' || kind === 'untagged') {
-      ws.images = [{ ...facts, ...(kind === 'picture' ? { anchorTag: 'twoCellAnchor' as const } : {}), imagePath: path, mimeType: 'image/wmf' }];
+    if (kind === 'picture' || kind === 'untagged' || kind === 'untagged-turned') {
+      ws.images = [{ ...facts, ...(kind === 'picture' ? { anchorTag: 'twoCellAnchor' as const } : {}),
+        ...(kind === 'untagged-turned' ? { editAs: 'twoCell', __turnedBox: true } : {}), imagePath: path, mimeType: 'image/wmf' }];
     } else {
       ws.shapeGroups = [{
         ...facts, anchorTag: kind === 'group' ? 'twoCellAnchor' : 'oneCellAnchor',

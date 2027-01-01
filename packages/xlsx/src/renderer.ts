@@ -3444,16 +3444,20 @@ function renderShape(
     const meets = (rect: ImageTransformRect): boolean =>
       rect.x + rect.width >= clipX && rect.x <= clipX + pane.scrollAreaW
       && rect.y + rect.height >= pane.scrollAreaY && rect.y <= pane.scrollAreaY + pane.scrollAreaH;
-    return { pane, clipX, x: x + shape.x * w, y: y + shape.y * h, meets, group: meets({ x, y, width: w, height: h }) };
+    const leaf = { x: x + shape.x * w, y: y + shape.y * h };
+    // The leaf alone is turned, and by any angle: part of it can be in view
+    // while the group rectangle is not.
+    const near = meets({ x, y, width: w, height: h })
+      || meets(rotatedImageBounds({ ...leaf, width: sw, height: sh }, shape.rot));
+    return { pane, clipX, ...leaf, meets, near };
   });
   // A picture leaf with a CT_Blip chain may paint an effect outset beyond
-  // the group rectangle; such groups are not culled by that rectangle.
+  // these rectangles; such leaves are not culled by them.
   const effectLeaf = shape.geom?.type === 'image' && blipEffectsMayExtendCoverage(shape.geom.blipEffects ?? []);
-  if (!effectLeaf && !placed.some(({ group }) => group)) return;
+  if (!effectLeaf && !placed.some(({ near }) => near)) return;
   const ink = panes.length > 1 && shape.geom?.type !== 'image' ? shapeInkBounds(ctx, shape, sw, sh, cs) : null;
-  for (const { pane, clipX, x, y, meets, group } of placed) {
-    if (!effectLeaf && !group
-      && !meets(rotatedImageBounds({ x, y, width: sw, height: sh }, shape.rot))
+  for (const { pane, clipX, x, y, meets, near } of placed) {
+    if (!effectLeaf && !near
       && !(ink && meets({ ...ink, x: x + ink.x, y: y + ink.y }))) continue;
     ctx.save();
     ctx.beginPath();

@@ -12,7 +12,9 @@ use ooxml_common::blip::{
 };
 use ooxml_common::bullet::BulletProps;
 use ooxml_common::depth::{parse_guarded, DepthGuard};
-use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
+use ooxml_common::drawing::{
+    anchor_holds_turned_box, DrawingGroupSpec, DrawingGroupTransform, DrawingRect,
+};
 use ooxml_common::math::{display_equations, parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::ns::{attr_ns, is_a_ns, is_xdr_ns, relationships};
 use ooxml_common::retained_package::FormatPackage;
@@ -404,6 +406,11 @@ fn parse_drawing_doc_anchors(
             anchor_tag: Some(tag),
             anchor_ext_cx,
             anchor_ext_cy,
+            turned_box: anchor_holds_turned_box(
+                rotation.unwrap_or(0.0),
+                flip_h.is_some(),
+                flip_v.is_some(),
+            ),
             native_ext_cx,
             native_ext_cy,
             rotation,
@@ -1822,6 +1829,7 @@ fn parse_shape_doc_anchors(
         };
         let native_ext_cx: i64;
         let native_ext_cy: i64;
+        let turned_box: bool;
         let mut anchor_ext_cx: Option<i64> = None;
         let mut anchor_ext_cy: Option<i64> = None;
         if xml_anchor_tag == DrawingAnchorTag::AbsoluteAnchor {
@@ -1912,6 +1920,7 @@ fn parse_shape_doc_anchors(
             // untagged legacy models retain the existing native-size policy.
             native_ext_cx = root.ext_x as i64;
             native_ext_cy = root.ext_y as i64;
+            turned_box = anchor_holds_turned_box(root.rot, root.flip_h, root.flip_v);
 
             // Map child coords → root coords through the same shared DrawingML
             // transform contract used by DOCX and PPTX.
@@ -1998,6 +2007,7 @@ fn parse_shape_doc_anchors(
             }
             native_ext_cx = xfrm.ext_x as i64;
             native_ext_cy = xfrm.ext_y as i64;
+            turned_box = anchor_holds_turned_box(xfrm.rot, xfrm.flip_h, xfrm.flip_v);
             // Normalize against the shape's own extent; a zero axis has no
             // extent to divide by, so use a unit one there (only there: a
             // negative extent still normalizes to the full anchor as before).
@@ -2050,6 +2060,7 @@ fn parse_shape_doc_anchors(
             anchor_tag: Some(xml_anchor_tag),
             anchor_ext_cx,
             anchor_ext_cy,
+            turned_box,
             shapes,
         });
     }
@@ -2652,6 +2663,7 @@ pub(crate) fn parse_ole_object_anchors(
             anchor_tag: None,
             anchor_ext_cx: None,
             anchor_ext_cy: None,
+            turned_box: false,
             native_ext_cx: 0,
             native_ext_cy: 0,
             rotation: None,
@@ -3922,6 +3934,44 @@ mod style_lnref_tests {
         assert!(json.contains("\"anchorTag\":\"absoluteAnchor\""), "{json}");
     }
 
+    /// The turn of the anchored object itself decides, not that of a child.
+    #[test]
+    fn a_quarter_turned_object_marks_its_anchor() {
+        let sp = |xfrm: &str| {
+            format!(
+                r#"<xdr:sp><xdr:nvSpPr/><xdr:spPr><a:xfrm {xfrm}><a:off x="0" y="0"/><a:ext cx="100" cy="300"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp>"#
+            )
+        };
+        let group = |xfrm: &str, child: &str| {
+            format!(
+                r#"<xdr:grpSp><xdr:nvGrpSpPr/><xdr:grpSpPr><a:xfrm {xfrm}><a:off x="0" y="0"/><a:ext cx="100" cy="300"/><a:chOff x="0" y="0"/><a:chExt cx="100" cy="300"/></a:xfrm></xdr:grpSpPr>{}</xdr:grpSp>"#,
+                sp(child)
+            )
+        };
+        let quarter = r#"rot="5400000""#;
+        for (content, turned) in [
+            (sp(""), false),
+            (sp(quarter), true),
+            (sp(r#"rot="2700000" flipH="1""#), false),
+            (group(quarter, ""), true),
+            (group("", quarter), false),
+        ] {
+            let xml = format!(
+                r#"<xdr:wsDr {NS}><xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="300" cy="100"/>{content}<xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#
+            );
+            let anchors = parse_shape_anchors(
+                &xml,
+                &theme(),
+                &ThemeFormatScheme::default(),
+                (None, None),
+                &HashMap::new(),
+            );
+            assert_eq!(anchors[0].turned_box, turned, "{content}");
+            let json = serde_json::to_string(&anchors[0]).unwrap();
+            assert_eq!(json.contains("\"__turnedBox\":true"), turned, "{json}");
+        }
+    }
+
     /// A twoCellAnchor `sp` is tagged from the actual XML element, carries no
     /// anchor-level ext, and keeps its raw xfrm ext. (The twoCellAnchor `pic`
     /// dedupe is covered by `standalone_twocellanchor_pic_is_not_a_shape_anchor`.)
@@ -4450,6 +4500,19 @@ mod blip_svg_tests {
         anchors.into_iter().next().unwrap()
     }
 
+    #[test]
+    fn a_quarter_turned_picture_marks_its_anchor() {
+        let rels = HashMap::from([("rId1".to_string(), "../media/image1.png".to_string())]);
+        let xml = drawing_xml(r#"<a:blip r:embed="rId1"/>"#);
+        assert!(!parse_one(r#"<a:blip r:embed="rId1"/>"#, &rels).turned_box);
+        let xml = xml.replace("<a:xfrm>", r#"<a:xfrm rot="16200000">"#);
+        let mut archive = crate::XlsxZip::new(Cursor::new(build_media_zip(PNG_1X1, SVG))).unwrap();
+        let anchors =
+            parse_drawing_anchors(&xml, &rels, "xl/drawings/drawing1.xml", &mut archive, &[]);
+        assert!(anchors[0].turned_box);
+        assert_eq!(anchors[0].rotation, Some(270.0));
+    }
+
     /// §20.5.2.24 — a picture anchored with `<xdr:oneCellAnchor>` is emitted,
     /// tagged, and sized from the anchor-level `<xdr:ext>`. Its `<xdr:spPr>`
     /// need not carry an `<a:xfrm>` (CT_ShapeProperties makes it optional).
@@ -4801,6 +4864,7 @@ mod blip_svg_tests {
             anchor_tag: Some(DrawingAnchorTag::TwoCellAnchor),
             anchor_ext_cx: None,
             anchor_ext_cy: None,
+            turned_box: false,
             native_ext_cx: 300000,
             native_ext_cy: 200000,
             rotation: None,
@@ -4826,6 +4890,7 @@ mod blip_svg_tests {
             anchor_tag: None,
             anchor_ext_cx: None,
             anchor_ext_cy: None,
+            turned_box: false,
             ..anchor.clone()
         };
         assert!(!serde_json::to_string(&untagged)
