@@ -115,7 +115,7 @@ describe('lookup functions', () => {
     ['MATCH(25,$A$1:$A$4,0)', '#N/A'], ['MATCH(15,$C$1:$C$4,-1)', 2], ['MATCH(20,$C$1:$C$4,-1)', 2], ['MATCH(31,$C$1:$C$4,-1)', '#N/A'],
     ['MATCH("APPLE",$D$1:$D$6,0)', 2], ['MATCH("a~*c",$D$1:$D$6,0)', 3], ['MATCH("p*",$D$1:$D$6,0)', 1], ['MATCH("?at",$B$1:$B$4,0)', 3],
     ['MATCH("cow",$B$1:$B$4)', 3], ['MATCH(TRUE,$A$1:$A$6,0)', 6], ['MATCH(7,$D:$D,0)', 6], ['MATCH("20",$A$1:$A$4,0)', '#N/A'],
-    ['MATCH(1,$A$1:$B$4,0)', '#N/A'], ['MATCH(30,$A$1:$E$1,0)', 3], ['MATCH(NA(),$A$1:$A$4,0)', '#N/A'], ['MATCH(REPT("x",256),$B:$B,0)', 'unsupported'],
+    ['MATCH(1,$A$1:$B$4,0)', '#N/A'], ['MATCH(30,$A$1:$E$1,0)', 3], ['MATCH(NA(),$A$1:$A$4,0)', '#N/A'], ['MATCH(REPT("x",256),$B:$B,0)', '#VALUE!'],
     ['MATCH(20,$A$1:$A$4,)', 2],
     ['VLOOKUP(20,$A$1:$C$4,3,FALSE)', 20], ['VLOOKUP(25,$A$1:$C$4,2)', 'bee'], ['VLOOKUP(25,$A$1:$C$4,2,TRUE)', 'bee'], ['VLOOKUP(20,$A:$C,2,0)', 'bee'],
     ['VLOOKUP("apple",$D$1:$E$4,2,FALSE)', 2], ['VLOOKUP(1,$A$1:$C$4,2,FALSE)', '#N/A'], ['VLOOKUP(20,$A$1:$C$4,4,FALSE)', '#REF!'],

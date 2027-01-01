@@ -5,7 +5,8 @@ import {
 } from './formula-values.js';
 
 // Lookup functions of the conditional-formatting formula evaluator
-// (ECMA-376 Part 1 §18.17.7: CHOOSE, HLOOKUP, INDEX, LOOKUP, MATCH, VLOOKUP).
+// (ECMA-376 Part 1 §18.17.7: HLOOKUP, INDEX, LOOKUP, MATCH, VLOOKUP;
+// Microsoft's function pages: XLOOKUP, XMATCH).
 
 /** One row or column of an area: `n` elements from `start`, `step` apart. A
  *  column stands for `size` elements, those past `n` equal to the last one, and
@@ -142,11 +143,12 @@ export function areaEquality(area: EvalArray, value: EvalScalar, equal: boolean)
 }
 
 /** The position of the first element equal to `value`: same type, text
- * without regard to case and with the wildcards of a criterion. */
-function exactPosition(value: PlainScalar, v: Vector): number {
+ * without regard to case and, unless `literal`, with the wildcards of a
+ * criterion. */
+function exactPosition(value: PlainScalar, v: Vector, literal = false): number {
   // Microsoft MATCH/VLOOKUP: a lookup text over 255 characters is #VALUE!.
   if (typeof value === 'string' && value.length > 255) throw new FormulaFailure('error', '#VALUE!');
-  const pattern = typeof value === 'string' ? compilePattern(value) : null;
+  const pattern = typeof value === 'string' ? (literal ? foldText : compilePattern)(value) : null;
   const { area } = v;
   const key = pattern ?? value;
   let rows: number[] | undefined;
@@ -279,10 +281,65 @@ function index(args: EvalValue[]): EvalValue {
   return out.length === 1 ? out[0]! : evalArray(out, part.cols);
 }
 
+/** The position XMATCH and XLOOKUP find (Microsoft's function pages): of an
+ * equal element, or with mode -1 or 1 else of the next smaller or larger one,
+ * the first or, searching from the end, the last. Without a wildcard mode, `*`
+ * and `?` are characters. A blank lookup value, a text over 255 characters and
+ * a binary search, whose result for unsorted data is not documented, are
+ * unsupported. */
+function extendedPosition(lookup: EvalValue, area: EvalArray, modes: (EvalValue | undefined)[]): number {
+  const [mode, search] = modes.map((v, i) => (v === undefined ? null : operand(singleCellValue(v))) ?? i).map((n) => Math.trunc(toNum(n))) as [number, number];
+  const value = operand(singleCellValue(lookup));
+  if (![-1, 0, 1, 2].includes(mode) || ![-2, -1, 1, 2].includes(search) || (area.rows > 1 && area.cols > 1)) throw new FormulaFailure('error', '#VALUE!');
+  if (value === null || Math.abs(search) === 2 || (typeof value === 'string' && value.length > 255)) throw new FormulaFailure('unsupported');
+  const v = area.cols > 1 ? row(area, 0) : column(area, 0);
+  if (search === 1) {
+    const i = exactPosition(value, v, mode !== 2);
+    if (i >= 0 || mode === 0 || mode === 2) return i;
+  }
+  const pattern = typeof value !== 'string' || mode !== 2 ? null : compilePattern(value);
+  const folded = typeof value === 'string' ? foldText(value) : value;
+  let best = -1;
+  let exact = false;
+  for (let i = next(v, 0); i < v.n; i = next(v, i + 1)) {
+    const x = at(v, i);
+    if (typeof x !== typeof value) continue;
+    if (pattern !== null ? textOperandMatch(pattern, x as string) : (typeof x === 'string' ? foldText(x) : x) === folded) {
+      best = i;
+      exact = true;
+    } else if (!exact && (mode === 1 || mode === -1) && order(x, value) * mode > 0) {
+      const closer = best < 0 ? 1 : -order(x, at(v, best) as PlainScalar) * mode;
+      if (closer > 0 || (closer === 0 && search < 0)) best = i;
+    }
+  }
+  return best;
+}
+
+function extendedMatch(args: EvalValue[]): EvalScalar {
+  const i = extendedPosition(args[0]!, areaOf(args[1]!), [args[2], args[3]]);
+  return i < 0 ? notFound() : i + 1;
+}
+
+/** XLOOKUP. A result of several cells, from a wider return array, is
+ *  unsupported. */
+function extendedLookup(args: EvalValue[], _: unknown, isReference: (i: number) => boolean): EvalScalar {
+  const area = areaOf(args[1]!);
+  const result = areaOf(args[2]!);
+  const i = extendedPosition(args[0]!, area, [args[4], args[5]]);
+  const across = area.cols > 1;
+  if (across ? result.cols !== area.cols : result.height !== area.height) return formulaError('#VALUE!');
+  if ((across ? result.height : result.cols) > 1) throw new FormulaFailure('unsupported');
+  if (i >= 0) return result.at(Math.min(i, result.length - 1));
+  const otherwise = args[3];
+  return otherwise === undefined || (otherwise === null && !isReference(3)) ? notFound() : singleCellValue(otherwise);
+}
+
 export const LOOKUP_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
   MATCH: [2, 3, 2, match],
   VLOOKUP: [3, 4, 2, tableLookup(true)],
   HLOOKUP: [3, 4, 2, tableLookup(false)],
   LOOKUP: [2, 3, 6, lookup],
   INDEX: [2, 4, -1, index],
+  XMATCH: [2, 4, 2, extendedMatch],
+  XLOOKUP: [3, 6, 6, extendedLookup],
 };

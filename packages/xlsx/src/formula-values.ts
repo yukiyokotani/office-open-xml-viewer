@@ -1,4 +1,4 @@
-import type { Cell, DefinedName } from './types.js';
+import type { Cell, TableInfo, WorksheetCellRange } from './types.js';
 
 // Values, coercions and text comparison of the conditional-formatting formula
 // evaluator (see formula.ts), shared by its operators and function families.
@@ -11,11 +11,23 @@ export interface EvalCtx {
   anchorCol: number;
   cellIndex: ReadonlyMap<string, Cell>;
   /** In-scope names keyed by spelling; see `lookupDefinedName`. */
-  definedNames: ReadonlyMap<string, DefinedName>;
-  /** The sheet's own name: a reference qualified with it is a plain one, and
-   *  one qualified with another sheet is unsupported. Absent: not checked. */
+  definedNames: ReadonlyMap<string, { formula: string }>;
+  /** The sheet's own name: a reference qualified with it is a plain one.
+   *  Absent: not checked. */
   sheetName?: string;
+  /** The other sheets that the formulas name, with their cached values. One that
+   *  is not among them is unsupported. */
+  sheets?: readonly { name: string; cells: readonly Cell[] }[];
+  /** What structured references need of the sheet's tables. The parser sends
+   *  the names beside the public model. */
+  tables?: readonly FormulaTable[];
+  /** The hidden rows of the sheet and the ranges of its filters that hold a
+   *  condition, for SUBTOTAL. */
+  hiddenRows?: Iterable<number>;
+  filters?: readonly WorksheetCellRange[];
 }
+
+export type FormulaTable = Pick<TableInfo, 'range' | 'headerRowCount' | 'totalsRowCount'> & { name?: string; columns: { name?: string }[] };
 
 /** An ECMA-376 §18.17 error value (`#DIV/0!`, `#N/A`, …), from an error
  *  literal, a cell's cached error or a function/operator domain failure. It
@@ -163,6 +175,10 @@ export function isMulti(v: EvalValue): v is EvalArray {
  * truncated, because a partial range silently changes COUNTIF/SUM/...
  * results. */
 export const MAX_AREA_CELLS = 1 << 19;
+
+/** The characters a cell can hold (Microsoft "Excel specifications and
+ *  limits"); a longer result of a text function is #VALUE!. */
+export const MAX_TEXT = 32_767;
 
 /** Applies a scalar function to its arguments element by element. A
  * conditional-formatting formula is an array formula, so an operator or a
@@ -336,17 +352,16 @@ export function numberOf(s: EvalScalar): number | FormulaErrorValue {
   if (typeof s === 'boolean') return s ? 1 : 0;
   if (s == null) return 0;
   if (s instanceof FormulaErrorValue) return s;
-  // §18.17.3 #VALUE!: text is an incompatible operand unless converted.
-  return parseNumericText(s) ?? formulaError('#VALUE!');
+  // §18.17.3 #VALUE!: text is an incompatible operand unless converted. §18.17.2.6
+  // leaves the conversion open; Microsoft's VALUE page names every constant format
+  // that Excel recognizes. Those that no locale reads differently convert, as in a
+  // criterion; a currency, a date or a time is #VALUE! here.
+  return criterionNumber(s) ?? formulaError('#VALUE!');
 }
 
-/** Library policy, not an Excel rule: §18.17.2.6 leaves text-to-number
- * conversion implementation-defined. Only the locale-independent §18.17.2.1
- * numeric-constant spelling converts, with an optional sign and surrounding
- * U+0020 spaces; underflow reads as 0, as the literal tokenizer does. Other
- * spellings Excel may convert through locale or number formats (percent,
- * currency, grouping, dates, times) fail as #VALUE!, as does a numeric
- * prefix ("1x") or overflow, rather than as a guess. */
+/** The locale-independent spelling of a number (§18.17.2.1 numeric-constant) with
+ * an optional sign and surrounding U+0020 spaces; underflow reads as 0, as the
+ * literal tokenizer does. */
 export function parseNumericText(s: string): number | null {
   if (!/^ *[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)? *$/u.test(s)) return null;
   const n = Number(s);
