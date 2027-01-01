@@ -156,6 +156,20 @@ const DRAWINGS: Record<string, Partial<Worksheet>> = {
   },
 };
 
+/** Drawings with slanted edges. Skia shades the pixels of a slanted edge
+ * differently under another clip, and by how much depends on the platform. */
+const SLANTED = new Set(['rotated picture', 'callout', 'callout filled with a picture']);
+
+/** Whether `value` is a shade between the colours that meet at a pixel. Inside
+ * an area of one colour only that colour passes. */
+function isEdgeShade(image: (x: number, y: number) => number[], x: number, y: number, value: number[]): boolean {
+  const around = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => image(x + dx, y + dy)));
+  return value.every((channel, i) => {
+    const shades = around.map((colour) => colour[i]);
+    return channel >= Math.min(...shades) - 2 && channel <= Math.max(...shades) + 2;
+  });
+}
+
 describe('drawings in frozen panes', () => {
   // At its origin a sheet with frozen panes shows what it shows without them.
   it.each(
@@ -180,7 +194,10 @@ describe('drawings in frozen panes', () => {
         if (Math.abs(x - lineX) <= 1) continue;
         const expected = plain(x, y);
         if (expected.some((value) => value !== 255)) painted++;
-        if (frozen(x, y).some((value, channel) => Math.abs(value - expected[channel]) > 2)) different.push(`${x},${y}`);
+        const actual = frozen(x, y);
+        if (actual.every((value, channel) => Math.abs(value - expected[channel]) <= 2)) continue;
+        if (SLANTED.has(kind) && isEdgeShade(plain, x, y, actual)) continue;
+        different.push(`${x},${y}`);
       }
     }
     expect(painted).toBeGreaterThan(2000);
