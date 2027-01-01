@@ -217,13 +217,17 @@ function admit(node: FormulaNode, sheet: SheetCtx, { anchorRow: row, anchorCol: 
   const budget = FORMULA_UNITS[kind];
   const estimate: Estimate = {
     limit: Math.min(budget, 2 * budget - store.admitted[kind]),
-    corners: [{ ...at, row, col }, { ...at, row: bottom, col: right }], units: 0,
+    corners: [{ ...at, row, col }, { ...at, row: bottom, col: right }], units: 0, spent: 0,
     times: (byRow, byCol) => (byRow ? rows : 1) * (byCol ? cols : 1),
   };
-  const units = measure(node, estimate).units * rows * cols + estimate.units;
-  if (units <= LINEAR_UNITS * (cellIndex.size + rows * cols)) return;
-  if (units > estimate.limit) throw new FormulaFailure('unsupported');
-  store.admitted[kind] += units;
+  let units = Infinity;
+  try {
+    units = measure(node, estimate).units * rows * cols + estimate.units;
+    if (units > estimate.limit) throw new FormulaFailure('unsupported');
+  } finally {
+    if (units > estimate.limit) store.admitted[kind] += estimate.spent;
+    else if (units > LINEAR_UNITS * (cellIndex.size + rows * cols)) store.admitted[kind] += units;
+  }
 }
 
 /** The value of a rule's formula at a cell. */
@@ -445,6 +449,8 @@ type FormulaNode = {
   kept?: { inputs: Input[]; results: Results };
   /** The rows and columns that `measureComputed` counted with for a moving reference. */
   most?: [rows: number, cols: number];
+  /** Whether it counted with the defined names that an INDIRECT may name. */
+  names?: boolean;
 } & (
   | { t: 'lit'; v: EvalScalar }
   | { t: 'ref'; ref: CellRef }
@@ -493,7 +499,7 @@ interface FoldedNameIndex {
 }
 const foldedNameIndexes = new WeakMap<EvalCtx['definedNames'], FoldedNameIndex>();
 
-function lookupDefinedName(names: EvalCtx['definedNames'], spelling: string): { formula: string } | undefined {
+function foldedNames(names: EvalCtx['definedNames']): Map<string, string> {
   let index = foldedNameIndexes.get(names);
   if (!index || index.size !== names.size) {
     const keys = new Map<string, string>();
@@ -501,7 +507,11 @@ function lookupDefinedName(names: EvalCtx['definedNames'], spelling: string): { 
     index = { size: names.size, keys };
     foldedNameIndexes.set(names, index);
   }
-  const key = index.keys.get(asciiFold(spelling));
+  return index.keys;
+}
+
+function lookupDefinedName(names: EvalCtx['definedNames'], spelling: string): { formula: string } | undefined {
+  const key = foldedNames(names).get(asciiFold(spelling));
   return key === undefined ? undefined : names.get(key);
 }
 
@@ -542,7 +552,7 @@ const MAX_KEY_TEXT = 255;
 /** What an input is at the evaluated cell; a result is kept by all of them. */
 function inputValue({ n, named, place }: Input, ctx: SheetCtx): unknown {
   if (n.t === 'call') return n.name === 'TODAY' || n.name === 'NOW' ? ctx.store[n.name] : n.name === 'ROW' ? ctx.row : ctx.col;
-  const at = named ? { ...ctx, anchorRow: 1, anchorCol: 1 } : ctx;
+  const at = anchored(ctx, named);
   if (n.t === 'ref' && !place) {
     const value = resolveRef(n.ref, at);
     if (typeof value !== 'string' || value.length <= MAX_KEY_TEXT) return value;
@@ -562,6 +572,8 @@ interface Estimate {
   times(byRow: boolean, byCol: boolean): number;
   /** The units that the rule may take. */
   limit: number;
+  /** Those taken already. */
+  spent: number;
 }
 
 /** The most work a node can take for the data of the sheet: the largest size of
@@ -575,6 +587,8 @@ interface Cost extends Texts {
   /** For a reference whose size may change: the cells with a value of the sheet
    *  that has the most. */
   filled?: number;
+  /** For a computed reference, or INDEX where an area is taken. */
+  extents?: Extents;
 }
 
 const literal = (v: EvalScalar): Texts => {
@@ -719,7 +733,7 @@ const scan = (elements: number, each: number, { chars }: Texts) => elements * (e
 function measureReference(n: FormulaNode, estimate: Estimate, named: boolean, cost: Cost): Cost {
   const [sheet] = estimate.corners;
   const [first, last] = estimate.corners.map((corner) => {
-    const rect = referenceRect(n, named ? { ...corner, anchorRow: 1, anchorCol: 1 } : corner)!;
+    const rect = referenceRect(n, anchored(corner, named))!;
     const { rows, cols, height } = sheetArea(rect, corner);
     cost.rows = Math.max(cost.rows, rows);
     cost.height = Math.max(cost.height, height);
@@ -758,6 +772,7 @@ function selection(
     const line = lookup && swept ? factsOf(swept.first, sheet) : undefined;
     const size = lookup ? Math.max(Math.min(rows, line ? line.tallest + 20 : rows), cols) : rows * cols;
     const text = { ...areaOf(c), chars: Math.max(chars, line?.tallest ? line.fullest / line.tallest : 0) };
+    if (!lookup && size > MAX_AREA_CELLS) return sum;
     return sum + scan(size, 8, text) + size * text.chars * Math.min(MAX_CRITERIA_TEXT, parts[c]!.wild) / 8;
   }, 0);
   // Only an exact match in a column uses its index.
@@ -781,8 +796,9 @@ function selection(
     const share = e.t === 'lit' ? Number(readsAll(e.v, blanks)) : blanks ? 1 : parts[c]!.special;
     return [share, share, 1];
   });
-  // Only an index tests so many cells, and in some cell of the rule none can.
-  if (!lookup && facts.every(([share]) => share) && criteria.some((c) => sizeOf(areaOf(c)) > MAX_AREA_CELLS)) throw new FormulaFailure('unsupported');
+  // Only an index tests so many cells, and no cell of the rule can use one.
+  // Where only the text of a cell is such a criterion, that cell alone is left out.
+  if (!lookup && facts.every(([share]) => share >= 1) && criteria.some((c) => sizeOf(areaOf(c)) > MAX_AREA_CELLS)) throw new FormulaFailure('unsupported');
   /** How many different criteria there are, or of those with a value of this kind. */
   const different = (kind?: number) => (
     facts.reduce((product, [, kinds, values], i) => product * (i === kind ? kinds : values), places));
@@ -802,71 +818,73 @@ function selection(
   }));
 }
 
+/** The place that relative references count from: in a defined name it is A1. */
+const anchored = (ctx: SheetCtx, named: boolean): SheetCtx => (named ? { ...ctx, anchorRow: 1, anchorCol: 1 } : ctx);
+
 const absent = (n: FormulaNode | undefined): boolean => !n || (n.t === 'lit' && n.v === null);
 
-/** Whether an expression has one value in all cells of a rule. */
-const still = (n: FormulaNode): boolean => !dependsOn(n, 'row') && !dependsOn(n, 'col')
-  && !(n.t === 'call' && /^(TODAY|NOW|INDIRECT)$/u.test(n.name)) && operandsOf(n).every(still);
+/** The rows or the columns that a reference takes at one cell of a rule: it lies
+ * between two of them, has at most `size`, and if `fixed` always that many. */
+interface Extent { from: number; to: number; size: number; fixed: boolean }
+/** Of its rows and of its columns, at the first and the last cell of the rule. */
+type Extents = [Extent, Extent][];
+const SHEET = [MAX_WORKSHEET_ROW, MAX_WORKSHEET_COL] as const;
+const somewhere = (axis: number, size: number = SHEET[axis]!, fixed = false): Extent => ({ from: 1, to: SHEET[axis]!, size, fixed });
 
-/** A number, or NaN for an error. */
-function numberAt(n: FormulaNode, ctx: SheetCtx): number {
-  const v = toScalar(evaluate(n, ctx));
-  return v instanceof FormulaErrorValue ? NaN : toNum(v);
+function extentsOf(n: FormulaNode, cost: Cost, { corners }: Estimate, named: boolean): Extents | undefined {
+  if (n.t === 'name') return extentsOf(n.body, cost, { corners } as Estimate, true);
+  if (n.t !== 'ref' && n.t !== 'range') return cost.extents;
+  return corners.map((ctx) => {
+    const { r1, c1, r2, c2 } = referenceRect(n, anchored(ctx, named))!;
+    return [{ from: r1, to: r2, size: r2 - r1 + 1, fixed: true }, { from: c1, to: c2, size: c2 - c1 + 1, fixed: true }];
+  });
 }
 
-/** The first and the last row or column of a reference, and whether these are
- * exact: it stays within them. */
-type Extent = [from: number, to: number, exact: boolean];
-function extentOf(n: FormulaNode, axis: 0 | 1, ctx: SheetCtx): Extent | undefined {
-  if (n.t === 'name') return extentOf(n.body, axis, { ...ctx, anchorRow: 1, anchorCol: 1 });
-  const [base, ...rest] = operandsOf(n);
-  if (n.t === 'ref' || n.t === 'range' || (n.t === 'call' && n.name === 'INDEX' && rest.every(still))) {
-    const rect = referenceRect(n, ctx);
-    return rect ? axis ? [rect.c1, rect.c2, true] : [rect.r1, rect.r2, true] : undefined;
-  }
-  const area = base && extentOf(base, axis, ctx);
-  if (!area) return undefined;
-  const [from, to, exact] = area;
-  if (n.t === 'span') {
-    const other = extentOf(rest[0]!, axis, ctx);
-    return other && [Math.min(from, other[0]), Math.max(to, other[1]), exact && other[2]];
-  }
-  if (n.t !== 'call') return undefined;
-  if (n.name === 'INDEX') return [from, to, false];
-  const [move, size] = [rest[axis]!, rest[2 + axis]];
-  if (n.name !== 'OFFSET' || !still(move) || !(absent(size) || still(size!))) return undefined;
-  const start = from + Math.trunc(numberAt(move, ctx));
-  const count = absent(size) ? to - from + 1 : Math.trunc(numberAt(size!, ctx));
-  return Number.isNaN(start + count) ? undefined : count < 0 ? [start + count + 1, start, exact] : [start, start + count - 1, exact];
+/** The text of an INDIRECT with `#` for what is not literal, and `?` for letters. An
+ * address may have a `:` there only where the formula holds one. */
+function patternOf(n: FormulaNode): string {
+  if (n.t === 'lit') return String(n.v);
+  const parts = operandsOf(n).map(patternOf);
+  if ((n.t === 'chain' && n.rest[0]!.op === '&') || (n.t === 'call' && /^CONCAT/u.test(n.name))) return parts.join('');
+  return parts.some((part) => part.includes(':')) ? ':' : n.t === 'call' && n.name === 'ADDRESS' ? '$' : n.t === 'call' && n.name === 'CHAR' ? '?' : '#';
 }
 
-/** The text of an INDIRECT behind its sheet, with `#` for what is not literal. */
-const addressOf = (n: FormulaNode): string => {
-  const text = (e: FormulaNode): string => (e.t === 'lit' ? String(e.v) : e.t === 'chain' && e.rest[0]!.op === '&' ? operandsOf(e).map(text).join('') : '#');
-  return `!${text(n)}`.replace(/^.*!/u, '') || '#';
-};
+/** Whether such a text may hold the name of a table, or one that is not built in. */
+function reaches(pattern: string, { definedNames, tables = [] }: SheetCtx): boolean {
+  const ends = asciiFold(pattern).replace(/^.*!/u, '').split(':').map((part) => part.split(/[#?]/u));
+  return [...foldedNames(definedNames).keys(), ...tables.map(({ name }) => asciiFold(name ?? ''))].some((name) => (
+    !/^_xlnm\./iu.test(name) && ends.some((part) => name.startsWith(part[0]!) && name.endsWith(part.at(-1)!))));
+}
 
-/** The rows and columns that such a text names, and whether they are always as many.
- * What is not literal is taken for a part of a number, so that a text without `:` is a
- * cell, unless an area of any size may stand there. */
-function sizesOf(text: string, place: boolean | 'any'): [[number, boolean], [number, boolean]] {
-  const m = /^\$?([A-Z]{0,3})\$?([\d#]*)(?::\$?([A-Z]{1,3})\$?([\d#]*))?$/iu.exec(text);
-  if (!m || !m[1]) return !text.includes(':') && place !== 'any' ? [[1, true], [1, true]] : [[MAX_WORKSHEET_ROW, false], [MAX_WORKSHEET_COL, false]];
-  const [, a, top, b = a, bottom = top] = m as unknown as [string, string, string, string, string];
+/** The rows and columns that such a text names. One without `:` is taken for a cell,
+ * unless an area of any size may stand there. */
+function textExtents(pattern: string, any: boolean, mayName: boolean): [Extent, Extent] {
+  const m = /^(?:.*!)?\$?([A-Z]{1,3})\$?([\d#]*)(?::\$?([A-Z]{1,3})\$?([\d#]*))?$/iu.exec(pattern);
+  const area = pattern.includes(':');
+  const cell = !area && (!any || pattern === '$' || (m && !mayName));
+  if (cell || !m || !area) return [0, 1].map((axis) => somewhere(axis, cell ? 1 : undefined, !!cell)) as [Extent, Extent];
+  const [, a, top, b, bottom] = m as unknown as [string, string, string, string, string];
   const column = (letters: string) => tryParseCellRef(`${letters.toUpperCase()}1`)?.col ?? 1;
-  const exact = !(top + bottom).includes('#') || !m[3];
+  const fixed = !(top + bottom).includes('#');
   return [
-    [!m[3] ? 1 : exact && top && bottom ? Math.abs(Number(bottom) - Number(top)) + 1 : MAX_WORKSHEET_ROW, exact],
-    [Math.abs(column(a) - column(b)) + 1, true],
+    somewhere(0, fixed && top && bottom ? Math.abs(Number(bottom) - Number(top)) + 1 : undefined, fixed),
+    somewhere(1, Math.abs(column(a) - column(b)) + 1, true),
   ];
 }
 
-/** The most characters of defined names that one text of INDIRECT has parsed: of a
- * name that is no plain area, perhaps those of others. */
-const namesLength = ({ definedNames }: SheetCtx): number => {
-  let most = 0;
-  for (const { formula } of definedNames.values()) most = Math.max(most, /^[^!]*![$A-Z\d:]*$/iu.test(formula) ? formula.length : MAX_KEY_TEXT);
-  return most;
+const NO_NAMES: SheetCtx['definedNames'] = new Map();
+
+const constant = (n: FormulaNode, ctx: SheetCtx): FormulaNode => {
+  try {
+    return { t: 'lit', v: singleCellValue(evaluate(n, ctx)) };
+  } catch (error) {
+    return { t: 'lit', v: errorOf(error) };
+  }
+};
+/** The number that a literal stands for, if it does. */
+const numberIn = (n: FormulaNode): number | undefined => {
+  const v = n.t === 'lit' && numberOf(n.v);
+  return typeof v === 'number' ? Math.trunc(v) : undefined;
 };
 
 /** Estimates OFFSET, INDIRECT or a span. One that is the same for all cells, as
@@ -876,17 +894,24 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
   const [corner] = estimate.corners;
   const name = n.t === 'call' ? n.name : '';
   const operands = operandsOf(n);
+  const { units: before, spent } = estimate;
   const parts = operands.map((e, i) => measure(e, estimate, named, name ? name === 'OFFSET' && !i : true));
   const all = together(parts);
+  const still = (i: number) => !parts[i]!.inputs.length && operands[i]!.t !== 'lit';
   const [, style] = operands;
   if (name === 'INDIRECT' && style && !(style.t === 'lit' && style.v)) {
     // The R1C1 notation may count from the evaluated cell.
     for (const axis of ['ROW', 'COLUMN']) all.inputs.push({ n: { t: 'call', name: axis, args: [] }, named, place: false });
   }
-  if (!all.inputs.length) {
+  // What is the same for all cells is computed here. It counts for the sheet also if
+  // the rule is refused.
+  if (!all.inputs.length || (name === 'OFFSET' && parts.some((_, i) => i && still(i)))) {
     estimate.units += all.units;
     if (estimate.units > estimate.limit) throw new FormulaFailure('unsupported');
-    Object.assign(n, writtenReference(n, named ? { ...corner, anchorRow: 1, anchorCol: 1 } : corner));
+    estimate.spent = spent + estimate.units - before;
+  }
+  if (!all.inputs.length) {
+    Object.assign(n, writtenReference(n, anchored(corner, named)));
     return measure(n, estimate, named, place);
   }
   // It may be on any of the sheets.
@@ -897,24 +922,40 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
   const { longest, special, wild, long } = together(sheets);
   // An area whose size may change is taken for as large as it can be, so that the
   // rule is decided on as a whole.
-  estimate.units += all.units;
-  if (estimate.units > estimate.limit) throw new FormulaFailure('unsupported');
-  const at = estimate.corners.map((ctx) => (named ? { ...ctx, anchorRow: 1, anchorCol: 1 } : ctx));
-  const text = name === 'INDIRECT' ? addressOf(operands[0]!) : '';
-  const [[height, tall], [cols, wide]] = text ? sizesOf(text, place) : ([0, 1] as const).map((axis) => {
-    const e = operands[3 + axis];
-    if (name && !absent(e)) return still(e!) ? [Math.abs(Math.trunc(numberAt(e!, at[0]!))) || 1, true] : [[MAX_WORKSHEET_ROW, MAX_WORKSHEET_COL][axis]!, false];
-    const [a, b] = at.map((ctx) => extentOf(name ? operands[0]! : n, axis, ctx));
-    const size = (x: Extent | undefined) => (x ? x[1] - x[0] + 1 : [MAX_WORKSHEET_ROW, MAX_WORKSHEET_COL][axis]!);
-    return [Math.max(size(a), size(b)), !!a && !!b && a[2] && b[2] && size(a) === size(b)];
+  const at = anchored(corner, named);
+  if (name === 'OFFSET') parts.forEach((_, i) => { if (i && still(i)) operands[i] = constant(operands[i]!, at); });
+  const pattern = name !== 'INDIRECT' ? '' : style && !(style.t === 'lit' && style.v) ? '#' : patternOf(operands[0]!);
+  n.names = !!pattern && reaches(pattern, corner);
+  const [first, second] = parts.map((part, i) => extentsOf(operands[i]!, part, estimate, named));
+  const extents = estimate.corners.map((_, k) => ([0, 1] as const).map((axis): Extent => {
+    if (name === 'INDIRECT') return textExtents(pattern, place === 'any', n.names!)[axis];
+    const a = first?.[k]![axis];
+    const b = second?.[k]![axis];
+    if (!a || (!name && !b)) throw new FormulaFailure('unsupported');
+    if (name) {
+      const move = numberIn(operands[1 + axis]!);
+      const e = operands[3 + axis];
+      const fixed = absent(e) ? a.fixed : e!.t === 'lit';
+      const size = absent(e) ? a.size : fixed ? numberIn(e!) || 1 : SHEET[axis];
+      // Only of a single row or column it is known where the rest lies.
+      if (move === undefined || a.from !== a.to) return somewhere(axis, Math.abs(size), fixed);
+      return { from: a.from + move + Math.min(0, size + 1), to: a.to + move + Math.max(0, size - 1), size: Math.abs(size), fixed };
+    }
+    const from = Math.min(a.from, b!.from);
+    const to = Math.max(a.to, b!.to);
+    return { from, to, size: to - from + 1, fixed: [a, b!].every((e) => e.fixed && e.to - e.from < e.size) };
+  })) as Extents;
+  const [[height, tall], [cols, wide]] = ([0, 1] as const).map((axis) => {
+    const [a, b] = extents.map((both) => both[axis]) as [Extent, Extent];
+    return [Math.min(SHEET[axis]!, Math.max(a.size, b.size)), a.fixed && b.fixed && a.size === b.size];
   }) as [[number, boolean], [number, boolean]];
   const grows = !tall || !wide;
   if (grows && place !== 'any') throw new FormulaFailure('unsupported');
   const rows = Math.max(keptRows(height, cols, lastRowOf(corner)), grows ? Math.min(height, Math.ceil(CLIPPED_AREA_CELLS / cols)) : 1);
   n.most = [height, cols];
-  // The text of INDIRECT is parsed, with the names it uses.
-  const units = all.units + 500 + (name === 'INDIRECT' ? 64 * Math.min(all.longest + namesLength(corner), 2 * MAX_KEY_TEXT) : all.longest);
-  return { ...all, rows, cols, height, units, ...(grows && { filled: Math.max(...sheets.map((sheet) => sheet.filled)) }), chars: longest, longest, special: Math.min(1, special), wild, long: Math.min(long, rows * cols) };
+  // The text of INDIRECT is parsed, with the names it uses: only where it may be one.
+  const units = all.units + 500 + (name === 'INDIRECT' ? 64 * (Math.min(all.longest, MAX_KEY_TEXT) + (n.names ? MAX_KEY_TEXT : 0)) : all.longest);
+  return { ...all, extents, rows, cols, height, units, ...(grows && { filled: Math.max(...sheets.map((sheet) => sheet.filled)) }), chars: longest, longest, special: Math.min(1, special), wild, long: Math.min(long, rows * cols) };
 }
 
 /** Refuses an OFFSET or INDIRECT that contains ROW() or COLUMN(), except where
@@ -987,6 +1028,10 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place: boole
     // area may keep more rows than the whole.
     all.rows = name !== 'INDEX' || all.height === 1 ? all.height
       : Math.max(areas.rows, keptRows(all.height, all.cols, lastRowOf(estimate.corners[0])));
+    if (name === 'INDEX' && place) {
+      all.extents = extentsOf(args[0]!, parts[0]!, estimate, named)?.map((both) => (
+        both.map((e, axis) => (whole(axis + 1) ? e : { ...e, size: 1, fixed: true })) as [Extent, Extent]));
+    }
     // The numbers are written out, whatever takes them. More are unsupported.
     if (/^(ROW|COLUMN)$/u.test(name) && sizeOf(all) > 1) {
       if (sizeOf(all) <= MAX_AREA_CELLS) all.units += scan(sizeOf(all), 1 / 4, NO_TEXT);
@@ -1507,7 +1552,7 @@ function computedRect(n: FormulaNode, ctx: SheetCtx): CellRect {
   const scalar = (e: FormulaNode) => singleCellValue(evaluate(e, ctx));
   let rect: CellRect;
   if (n.t === 'call' && n.name === 'INDIRECT') {
-    rect = textReference(toStr(scalar(first!)), !rest.length || toBool(scalar(rest[0]!)), ctx);
+    rect = textReference(toStr(scalar(first!)), !rest.length || toBool(scalar(rest[0]!)), n.names === false ? { ...ctx, definedNames: NO_NAMES } : ctx);
   } else {
     const base = referenceRect(first!, ctx);
     if (!base) throw new FormulaFailure('unsupported');

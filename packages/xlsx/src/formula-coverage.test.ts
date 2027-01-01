@@ -273,10 +273,25 @@ it('applies a rule with a growing reference to all its cells or to none', () => 
     'LARGE(OFFSET($A1,0,0,$A$1,1),1)=1', 'MEDIAN($A1:OFFSET($A1,2,0))=1', 'MATCH(1,INDIRECT("$A:$A"),0)=1']) {
     expect(painted(40, formula, 40).length).toBeGreaterThanOrEqual(38);
   }
+  // Here only the place changes, or a number is an error in all cells.
+  for (const formula of ['OFFSET(INDIRECT("A"&$A1),0,0)=1', 'OFFSET(INDEX($A:$A,MATCH($A1,$A:$A,0)),0,0)=1', 'OFFSET(OFFSET($A$1,$A1,0),1,0)=1', 'ISERROR(SUM(OFFSET($A1,0,0,"abc"&$A$1,1)))']) {
+    expect(painted(40, formula, 40)).toHaveLength(40);
+  }
   // Only functions that take an area of any size get one: here it is refused, also
   // in the cells where it is small.
   for (const formula of ['SUMPRODUCT(--(OFFSET($A$1,0,0,$A1,300)=1))>0', 'ISEVEN(OFFSET($A$1,0,0,$A1,1))=FALSE', 'MATCH(1,$A$1:INDEX($A:$A,ROW()),0)=1']) {
     expect(painted(2000, formula)).toEqual([]);
   }
   expect(painted(2000, 'SUM(OFFSET($A$1,0,0,ROW(),6))>0')).toHaveLength(2000);
+});
+
+it('leaves out only the cell whose text a count of a whole sheet cannot look up', () => {
+  const cells = cellsOf(Array.from({ length: 100 }, (_, i) => [i === 49 ? 'Why?' : 1]));
+  for (const formula of ['COUNTIF($1:$1048576,A1)>1', 'COUNTIFS($A:$XFD,A1)>1', 'SUMIF($A$1:$XFD$100,A1)>1']) {
+    const cf = compileCf({
+      name: 'Data', rows: cells.map((cell) => ({ index: cell.row, height: null, cells: [cell] })),
+      conditionalFormats: [{ sqref: [{ top: 1, left: 1, bottom: 100, right: 1 }], rules: [{ type: 'expression', formula, dxfId: null, priority: 1, stopIfTrue: false, dxf: { fill: { patternType: 'solid', fgColor: '#FF0000', bgColor: null } } }] }],
+    } as unknown as Worksheet, undefined, []);
+    expect(cells.filter((cell) => evaluateCf(cell, cell.row, 1, cf, []).fill)).toHaveLength(99);
+  }
 });
