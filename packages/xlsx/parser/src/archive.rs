@@ -1,6 +1,7 @@
 //! `XlsxArchive`, the stateful WASM handle over one opened workbook, and its
 //! worksheet cursor session.
 
+use crate::formula_sources::load_formula_sheets;
 use crate::package::XlsxZip;
 use crate::shared_strings::mark_rows_run_colors;
 use crate::sheet::{
@@ -24,7 +25,7 @@ use crate::worksheet_reference::{
 };
 use crate::worksheet_resource_policy::WorksheetResourcePolicy;
 use ooxml_common::depth::parse_guarded;
-use ooxml_common::json_measurement::{serialize_json, serialize_json_with_limit};
+use ooxml_common::json_measurement::{measure_json, serialize_json, serialize_json_with_limit};
 use ooxml_common::package_session::PackageLimitReporter;
 use ooxml_common::resource::{
     HardResourceLimitKind, ResourceUsage, HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
@@ -210,7 +211,7 @@ enum ActiveWorksheetSource {
 }
 
 fn serialize_cursor_finished(
-    worksheet: Worksheet,
+    mut worksheet: Worksheet,
     limit_reporter: Option<&PackageLimitReporter>,
     part: Option<&str>,
 ) -> Result<Vec<u8>, String> {
@@ -218,6 +219,12 @@ fn serialize_cursor_finished(
     struct Finished {
         kind: &'static str,
         worksheet: Worksheet,
+    }
+    let limit = HardResourceLimitKind::WorksheetJsonBytes.limit(HARD_MAX_XLSX_WORKSHEET_JSON_BYTES);
+    // A worksheet never fails for the cells of others that its formulas name;
+    // the envelope takes less than 64 bytes.
+    if !worksheet.formula_sheets.is_empty() && measure_json(&worksheet)?.json_bytes + 64 > limit {
+        worksheet.formula_sheets.clear();
     }
     let finished = Finished {
         kind: "finished",
@@ -228,7 +235,7 @@ fn serialize_cursor_finished(
         limit_reporter,
         HardResourceLimitKind::WorksheetJsonBytes,
         part,
-        HardResourceLimitKind::WorksheetJsonBytes.limit(HARD_MAX_XLSX_WORKSHEET_JSON_BYTES),
+        limit,
         "worksheet JSON exceeds its hard ceiling",
     )
 }
@@ -686,7 +693,7 @@ impl XlsxArchive {
                         CurrentSheetLookup::Seed(None)
                     };
                     let zip = &mut self.archive;
-                    let (worksheet, _, _) = finalize_projected_sheet_reusing(
+                    let (mut worksheet, _, _) = finalize_projected_sheet_reusing(
                         zip,
                         shared,
                         active.sheet_index,
@@ -696,6 +703,8 @@ impl XlsxArchive {
                         current_index,
                         active.preview_parts.take(),
                     )?;
+                    // A preview paints no formula rule, so only this reads them.
+                    load_formula_sheets(zip, shared, &active.name, &mut worksheet);
                     // Ancillary parsers intentionally degrade malformed parts to
                     // placeholders, but a resource-limit violation is terminal
                     // for the package operation and must never be downgraded.

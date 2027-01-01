@@ -193,6 +193,15 @@ pub struct Worksheet {
     /// AutoFilter range (ECMA-376 §18.3.1.2)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_filter: Option<CellRange>,
+    /// The ranges of the sheet's AutoFilter and of its tables' that hold a filter
+    /// condition: SUBTOTAL leaves out the rows that they hide. None if the source
+    /// does not tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_filters: Option<Vec<CellRange>>,
+    /// The cached values of the other sheets that the conditional-formatting
+    /// formulas name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub formula_sheets: Vec<FormulaSheet>,
     /// Hyperlinks in this worksheet (ECMA-376 §18.3.1.47)
     pub hyperlinks: Vec<Hyperlink>,
     /// Cell refs (A1-style) that have an associated <comment> in xl/commentsN.xml.
@@ -332,6 +341,8 @@ impl Worksheet {
             outline_pr: None,
             tab_color: None,
             auto_filter: None,
+            active_filters: None,
+            formula_sheets: Vec::new(),
             hyperlinks: Vec::new(),
             comment_refs: Vec::new(),
             comments: Vec::new(),
@@ -655,6 +666,9 @@ pub struct Sparkline {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TableInfo {
+    /// `<table displayName>` (§18.5.1.2), the name formulas use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Inclusive table area including the header row.
     pub range: CellRange,
     /// Built-in style name like "TableStyleLight18" (ECMA-376 §18.5.1.4).
@@ -725,12 +739,26 @@ pub struct TableInfo {
     pub columns: Vec<TableColumnInfo>,
 }
 
+/// Another sheet as the formulas of this one see it: the cells with a cached value
+/// in the areas that they name.
+#[derive(Debug, Serialize, Default)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FormulaSheet {
+    pub name: String,
+    pub ranges: Vec<CellRange>,
+    pub cells: Vec<Cell>,
+}
+
 /// Per-column DXF references inside a `<table>` element
 /// (ECMA-376 §18.5.1.3 `tableColumn`).
 #[derive(Debug, Serialize, Default, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TableColumnInfo {
+    /// `<tableColumn name>`, for the structured references of formulas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// `<tableColumn dataDxfId>` — applied to data-region cells in this column.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_dxf_id: Option<u32>,
@@ -1677,7 +1705,7 @@ pub use ooxml_common::blip::SrcRect;
 /// and xlsx parsers (see `ooxml_common::blip`).
 pub use ooxml_common::blip::{BlipEffect, Duotone};
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CellRange {
@@ -1731,6 +1759,10 @@ pub enum CfRule {
         operator: String,
         formulas: Vec<String>,
         dxf_id: Option<u32>,
+        /// The differential format of an x14 rule, which the rule itself holds
+        /// ([MS-XLSX] 2.6.27) in place of a `dxf_id`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dxf: Option<Box<Dxf>>,
         priority: i32,
         /// §18.3.1.10 `stopIfTrue`; see `CfRule`. Serialized only when set.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1740,6 +1772,10 @@ pub enum CfRule {
     Expression {
         formula: String,
         dxf_id: Option<u32>,
+        /// The differential format of an x14 rule, which the rule itself holds
+        /// ([MS-XLSX] 2.6.27) in place of a `dxf_id`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dxf: Option<Box<Dxf>>,
         priority: i32,
         stop_if_true: bool,
     },

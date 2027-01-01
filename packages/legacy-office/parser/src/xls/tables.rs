@@ -315,6 +315,7 @@ fn table_info(
     let row_stripes = flags & 0x04 != 0;
     let column_stripes = flags & 0x08 != 0;
     let mut info = xlsx_model::TableInfo {
+        name: None,
         range: table.range,
         accent_color: builtin_accent(&style_name, context.theme),
         style_name: style_name.clone(),

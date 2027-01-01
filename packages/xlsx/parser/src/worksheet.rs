@@ -7,7 +7,7 @@ use crate::cell_ref::{
 use crate::color::parse_color;
 use crate::conditional_format::{
     cf_guid, cf_ns_element, data_bar_axis, data_bar_lengths, standard_cf_link, time_period_formula,
-    x14_cf_containers, x14_formula_phases, X14DataBarFacts, X14_CF_NS, XM_CF_NS,
+    x14_cf_containers, x14_formula_phases, x14_formula_rule, X14DataBarFacts, X14_CF_NS, XM_CF_NS,
 };
 use crate::package::XlsxZip;
 use crate::rels::parse_rels_map;
@@ -202,6 +202,8 @@ pub(crate) fn parse_projected_worksheet(
     let mut right_to_left = false;
     let mut tab_color: Option<String> = None;
     let mut auto_filter: Option<CellRange> = None;
+    let mut active_filters: Vec<CellRange> = Vec::new();
+    let mut filter_mode = false;
     let mut hyperlink_rids: HyperlinkRids = Vec::new();
     // ECMA-376 §18.3.1.73 (CT_Row, sml.xsd) makes `@r` on `<row>` optional with
     // no default; the spec does not spell out how an omitted value is resolved.
@@ -359,9 +361,16 @@ pub(crate) fn parse_projected_worksheet(
             let icon_node = x14_rule
                 .children()
                 .find(|n| cf_ns_element(*n, X14_CF_NS, "iconSet"));
-            // Standalone expression/cellIs and inline-DXF scales are not
-            // implemented. Preserve only bounded formula provenance; no raw
-            // formula/DXF copy, guessed formatting or false stopIfTrue.
+            if let Some(rule) =
+                x14_formula_rule(x14_rule, kind, &sqref, priority, stop_if_true, theme_colors)
+            {
+                rules.push(rule);
+                continue;
+            }
+            // Standalone data bars and color scales are not implemented, nor are
+            // the kinds that are not a formula. Preserve only bounded formula
+            // provenance; no raw formula/DXF copy, guessed formatting or false
+            // stopIfTrue.
             // x14 formula thresholds have special MS-XLSX 2.7.9 semantics:
             // even a numeric literal is not a standard formula threshold.
             let unsupported_icon_threshold = icon_node.is_some_and(|icon| {
@@ -607,6 +616,10 @@ pub(crate) fn parse_projected_worksheet(
                     summary_right: attr_bool(&node, "summaryRight").unwrap_or(true),
                 });
             }
+            // §18.3.1.82: a filter is on. An advanced one leaves no other trace.
+            "sheetPr" if is_x_ns(node.tag_name().namespace()) => {
+                filter_mode = attr_bool(&node, "filterMode").unwrap_or(false);
+            }
             "tabColor" if is_x_ns(node.tag_name().namespace()) => {
                 tab_color = parse_color(&node, theme_colors);
             }
@@ -631,6 +644,12 @@ pub(crate) fn parse_projected_worksheet(
                             right: col,
                         })
                     };
+                    // Not that of a `customSheetView`.
+                    if node.parent() == Some(doc.root_element())
+                        && crate::table::has_condition(node)
+                    {
+                        active_filters.extend(auto_filter.clone());
+                    }
                 }
             }
             "hyperlinks" if is_x_ns(node.tag_name().namespace()) => {
@@ -743,6 +762,7 @@ pub(crate) fn parse_projected_worksheet(
                                 operator,
                                 formulas,
                                 dxf_id,
+                                dxf: None,
                                 priority,
                                 stop_if_true,
                             });
@@ -772,6 +792,7 @@ pub(crate) fn parse_projected_worksheet(
                             rules.push(CfRule::Expression {
                                 formula,
                                 dxf_id,
+                                dxf: None,
                                 priority,
                                 stop_if_true,
                             });
@@ -1154,6 +1175,8 @@ pub(crate) fn parse_projected_worksheet(
         outline_pr,
         tab_color,
         auto_filter,
+        active_filters: (!filter_mode || !active_filters.is_empty()).then_some(active_filters),
+        formula_sheets: Vec::new(),
         hyperlinks: Vec::new(),
         comment_refs: Vec::new(),
         comments: Vec::new(),

@@ -1039,6 +1039,8 @@ where
     /// Whether rows are projected for a reference index, which reads only
     /// their cached cells. `plain_rows` then serves the rows it can.
     cached_cells_only: bool,
+    /// A limit that is crossed is not reported to the package.
+    optional: bool,
     plain_rows: Option<PlainRowReader>,
     finished_tail: Option<StreamedWorksheetRows>,
     shared_strings: Option<S>,
@@ -1123,6 +1125,7 @@ where
             // The test-only stream_sheet_data uses this default with no defined names and sheet index 0.
             shared_formulas: Some(SharedFormulas::default()),
             cached_cells_only: false,
+            optional: false,
             plain_rows: None,
             finished_tail: None,
             shared_strings: Some(shared_strings),
@@ -1784,7 +1787,13 @@ where
                 }
                 Ok(item)
             })
-            .map_err(|error| report_projector_limit(self.limit_reporter.as_ref(), error));
+            .map_err(|error| {
+                if self.optional {
+                    error
+                } else {
+                    report_projector_limit(self.limit_reporter.as_ref(), error)
+                }
+            });
         if result.is_err() {
             self.state = WorksheetProjectorState::Failed;
             self.discard_failed_transaction();
@@ -1852,6 +1861,25 @@ impl WorksheetRowProjector<Box<dyn Read>, Rc<[SharedString]>, Rc<[String]>> {
         );
         projector.cached_cells_only = true;
         Ok(projector)
+    }
+
+    /// The same of an entry that the caller can do without: at most the `bytes` it
+    /// declares, and a limit that it crosses fails nothing but this projection.
+    pub(super) fn optional_cached_cells(entry: PackageEntryStream, bytes: u64) -> Self {
+        let mut projector = Self::with_limits_and_reporter(
+            Box::new(entry.take(bytes)) as Box<dyn Read>,
+            Rc::from([]),
+            Rc::from([]),
+            STREAMED_XML_EVENT_BYTES,
+            STREAMED_ROW_PROJECTION_BYTES,
+            STREAMED_WORKSHEET_SHELL_BYTES,
+            None,
+            None,
+        );
+        projector.shared_formulas = None;
+        projector.cached_cells_only = true;
+        projector.optional = true;
+        projector
     }
 }
 

@@ -3,6 +3,7 @@
 //! carrying a part-tagged `parseError`, so the other sheets stay openable.
 use super::*;
 use crate::package::write_test_content_types;
+use crate::sheet::parse_sheet_model_with;
 use crate::workbook::{parse_xlsx_inner, parse_xlsx_inner_with_limits};
 use crate::worksheet::parse_worksheet;
 use crate::{
@@ -1290,6 +1291,84 @@ fn wasm_cursor_current_sheet_sparkline_matches_legacy_drain() {
         model["sparklineGroups"][0]["sparklines"][0]["values"],
         serde_json::json!([5.0, 7.0])
     );
+}
+
+#[test]
+fn conditional_formatting_takes_the_cached_values_of_the_sheets_it_names() {
+    let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>99</v></c></row></sheetData><autoFilter ref="A1:B9"><filterColumn colId="0"><filters><filter val="1"/></filters></filterColumn></autoFilter><conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>COUNTIF(FORMULA,A1)</formula></cfRule></conditionalFormatting><drawing r:id="rDrawing"/></worksheet>"#;
+    let data = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>1+10</f><v>11</v></c><c r="B1" s="0"/></row><row r="3"><c r="B3" t="b"><v>1</v></c><c r="C3" t="e"><v>#N/A</v></c><c r="D3" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>"#;
+    let chart =
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#;
+    let parse = |range: &str| {
+        assert_cursor_parity(build_chart_workbook(
+            &sheet_xml.replace("FORMULA", range),
+            chart,
+            Some(data),
+        ))
+    };
+    let model = parse("data!A:D");
+    let sheets = &model["formulaSheets"];
+    assert_eq!(sheets.as_array().unwrap().len(), 1);
+    assert_eq!(sheets[0]["name"], "Data");
+    let cells = sheets[0]["cells"].as_array().unwrap();
+    let places: Vec<_> = cells
+        .iter()
+        .map(|cell| (cell["row"].as_u64(), cell["col"].as_u64()))
+        .collect();
+    // Without the empty B1.
+    assert_eq!(
+        places,
+        [(1, 1), (3, 2), (3, 3), (3, 4)].map(|(r, c)| (Some(r), Some(c)))
+    );
+    assert_eq!(cells[0]["value"]["number"], 11.0);
+    assert!(cells[0].get("formula").is_none());
+    assert_eq!(cells[1]["value"]["bool"], true);
+    assert_eq!(cells[2]["value"]["error"], "#N/A");
+    assert_eq!(cells[3]["value"]["text"], "x");
+    assert_eq!(model["activeFilters"][0]["bottom"], 9);
+    // Only the cells that it names.
+    let model = parse("Data!$B$1:$C$3");
+    let sheet = &model["formulaSheets"][0];
+    assert_eq!(sheet["cells"].as_array().unwrap().len(), 2);
+    assert_eq!(sheet["ranges"][0]["bottom"], 3);
+    // A named sheet that the package has no room for is left out, and nothing fails.
+    let data_bytes =
+        build_chart_workbook(&sheet_xml.replace("FORMULA", "Data!A:D"), chart, Some(data));
+    let limited = |bytes: &[u8], total: Option<u64>| {
+        let mut zip = XlsxZip::open_package(bytes.to_vec(), None, total, None, None).unwrap();
+        let (sheet, used) = zip
+            .run_operation("parse-sheet", |zip| {
+                let shared = WorkbookShared::load(zip)?;
+                let (sheet, _) = parse_sheet_model_with(zip, &shared, 0, "Sheet1")?;
+                Ok((sheet, zip.usage()))
+            })
+            .unwrap();
+        (
+            sheet.rows.len(),
+            sheet.formula_sheets.len(),
+            used.declared_inflated_bytes,
+        )
+    };
+    let (_, sheets, declared) = limited(&data_bytes, None);
+    assert_eq!(sheets, 1);
+    assert_eq!(limited(&data_bytes, Some(declared)).1, 1);
+    let (rows, sheets, _) = limited(&data_bytes, Some(declared - 1));
+    assert_eq!((rows, sheets), (1, 0));
+    // Nothing far behind the last named row is read.
+    let more: String = (4..5000)
+        .map(|row| format!("<row r=\"{row}\"><c r=\"A{row}\"><v>1</v></c></row>"))
+        .collect();
+    let broken = data.replace("</sheetData>", &format!("{more}</wrong>"));
+    for (range, sheets) in [("Data!$A$1:$B$3", 1), ("Data!$A$1:$B$5000", 0)] {
+        let bytes =
+            build_chart_workbook(&sheet_xml.replace("FORMULA", range), chart, Some(&broken));
+        let (rows, sent, _) = limited(&bytes, None);
+        assert_eq!((rows, sent), (1, sheets));
+    }
+    // The sheet itself and an unknown one are not sent.
+    for range in ["Sheet1!A:A", "Missing!A:A", "A:A"] {
+        assert!(parse(range).get("formulaSheets").is_none());
+    }
 }
 
 #[test]

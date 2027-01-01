@@ -861,12 +861,14 @@ fn condition_rule(
         operator: operator.into(),
         formulas,
         dxf_id,
+        dxf: None,
         priority,
         stop_if_true: false,
     };
     let expression = |formula: String| CfRule::Expression {
         formula,
         dxf_id,
+        dxf: None,
         priority,
         stop_if_true: false,
     };

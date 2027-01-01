@@ -985,6 +985,22 @@ pub fn retain_instance(
     }))
 }
 
+/// Whether an entry of `declared` bytes, and then every entry of the package, can be
+/// read without crossing a limit on inflated bytes. Valid entries have the size they
+/// declare.
+pub(crate) fn can_read_all(governor: &ResourceGovernor, declared: u64) -> bool {
+    let state = governor.0.borrow();
+    let (total, _) = effective_limit(
+        state.policy.public_total,
+        HardResourceLimitKind::ArchiveTotalInflatedBytes.effective(
+            HARD_MAX_TOTAL_INFLATED_BYTES,
+            state.policy.internal_limit_scale,
+        ),
+    );
+    declared <= archive_entry_ceiling(state.policy).0
+        && state.usage.declared_inflated_bytes <= total
+}
+
 fn archive_entry_ceiling(policy: ResourcePolicy) -> (u64, bool, bool) {
     let scaled = HardResourceLimitKind::ArchiveEntryDeclaredBytes
         .effective(HARD_MAX_ARCHIVE_ENTRY_BYTES, policy.internal_limit_scale);

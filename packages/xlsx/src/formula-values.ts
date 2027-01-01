@@ -1,4 +1,5 @@
-import type { Cell, DefinedName } from './types.js';
+import { utcDateToExcelSerial } from '@silurus/ooxml-core';
+import type { Cell, TableInfo, WorksheetCellRange } from './types.js';
 
 // Values, coercions and text comparison of the conditional-formatting formula
 // evaluator (see formula.ts), shared by its operators and function families.
@@ -11,11 +12,23 @@ export interface EvalCtx {
   anchorCol: number;
   cellIndex: ReadonlyMap<string, Cell>;
   /** In-scope names keyed by spelling; see `lookupDefinedName`. */
-  definedNames: ReadonlyMap<string, DefinedName>;
-  /** The sheet's own name: a reference qualified with it is a plain one, and
-   *  one qualified with another sheet is unsupported. Absent: not checked. */
+  definedNames: ReadonlyMap<string, { formula: string }>;
+  /** The sheet's own name: a reference qualified with it is a plain one.
+   *  Absent: not checked. */
   sheetName?: string;
+  /** The other sheets that the formulas name, with the cached values in `ranges`.
+   *  Anything else of other sheets is unsupported. */
+  sheets?: readonly { name: string; ranges: readonly WorksheetCellRange[]; cells: readonly Cell[] }[];
+  /** What structured references need of the sheet's tables. The parser sends
+   *  the names beside the public model. */
+  tables?: readonly FormulaTable[];
+  /** The hidden rows of the sheet and the ranges of its filters that hold a
+   *  condition, for SUBTOTAL. Without `filters` it is not known what hid a row. */
+  hiddenRows?: Iterable<number>;
+  filters?: readonly WorksheetCellRange[];
 }
+
+export type FormulaTable = Pick<TableInfo, 'range' | 'headerRowCount' | 'totalsRowCount'> & { name?: string; columns: { name?: string }[] };
 
 /** An ECMA-376 §18.17 error value (`#DIV/0!`, `#N/A`, …), from an error
  *  literal, a cell's cached error or a function/operator domain failure. It
@@ -46,6 +59,8 @@ export interface ColumnIndex {
   /** The length of the longest list in `equal`. */
   largest: number;
   errors: number[];
+  /** Whether `equal` has the numbers with more than 15 digits too. */
+  long?: true;
 }
 
 /** How many values of an ascending list are below `x`. */
@@ -164,6 +179,10 @@ export function isMulti(v: EvalValue): v is EvalArray {
  * results. */
 export const MAX_AREA_CELLS = 1 << 19;
 
+/** The characters a cell can hold (Microsoft "Excel specifications and
+ *  limits"); a longer result of a text function is #VALUE!. */
+export const MAX_TEXT = 32_767;
+
 /** Applies a scalar function to its arguments element by element. A
  * conditional-formatting formula is an array formula, so an operator or a
  * scalar argument that receives an area yields an array: a single row or
@@ -225,7 +244,7 @@ export function flatten(v: EvalValue, zeros = false): EvalScalar[] {
   return values;
 }
 
-const CLIPPED_AREA_CELLS = 4096;
+export const CLIPPED_AREA_CELLS = 4096;
 
 /** How many rows of an area are kept: of a larger one no more than reach a blank
  * row below the last value of the sheet from wherever the area begins, so that
@@ -284,6 +303,13 @@ export function numbersOf(args: EvalValue[], zeros = false): number[] {
   return out;
 }
 
+/** The numbers of a data set. Text, logicals and blanks of an area are
+ *  ignored, while a number, logical or numeric text written as an argument
+ *  counts (§18.17.7.209 MEDIAN, §18.17.7.299 STDEV). */
+export function dataOf(args: EvalValue[], isReference: (i: number) => boolean, zeros = false): number[] {
+  return args.flatMap((a, i) => (isReference(i) ? numbersOf([a], zeros) : [toNum(a)]));
+}
+
 /** Logical operand (§18.17.2.2: 0 tests FALSE, any other number TRUE; an
  * empty cell is FALSE). Neither ECMA-376 nor Microsoft's documentation says
  * how other text converts to a logical (OASIS OpenFormula §6.3.12 calls it
@@ -336,17 +362,59 @@ export function numberOf(s: EvalScalar): number | FormulaErrorValue {
   if (typeof s === 'boolean') return s ? 1 : 0;
   if (s == null) return 0;
   if (s instanceof FormulaErrorValue) return s;
-  // §18.17.3 #VALUE!: text is an incompatible operand unless converted.
-  return parseNumericText(s) ?? formulaError('#VALUE!');
+  // §18.17.3 #VALUE!: text is an incompatible operand unless converted. §18.17.2.6
+  // leaves the conversion open. Excel reads every format of a constant; those that
+  // no locale reads differently convert here.
+  const n = criterionNumber(s);
+  if (n !== null) return n;
+  const moment = momentOf(s);
+  if (moment) return (moment[0] ?? 0) + moment[1];
+  if (s.length < 64 && CONSTANT.test(s) && !IDENTIFIER.test(s)) throw new FormulaFailure('unsupported');
+  return formulaError('#VALUE!');
 }
 
-/** Library policy, not an Excel rule: §18.17.2.6 leaves text-to-number
- * conversion implementation-defined. Only the locale-independent §18.17.2.1
- * numeric-constant spelling converts, with an optional sign and surrounding
- * U+0020 spaces; underflow reads as 0, as the literal tokenizer does. Other
- * spellings Excel may convert through locale or number formats (percent,
- * currency, grouping, dates, times) fail as #VALUE!, as does a numeric
- * prefix ("1x") or overflow, rather than as a guess. */
+/** Text that may be a date, a time, a fraction or an amount of money to Excel: it
+ *  consists of digits, separators and the words of a date. Each character belongs to
+ *  one alternative. Only short texts are tested, as spaces are passed again. */
+const CONSTANT = /^(?=.*[\d０-９])(?:[\p{Sc}\d０-９ .,:/()+%年月日時分秒円元／：．，－　-]|(?<=\d *)[ap]m?(?![a-z])|[mtshr](?=\d+[-./年])|明治|大正|昭和|平成|令和|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z]))*$/iu;
+/** Of these, what has too many digits for a date: an identifier, an address or a telephone number. */
+const IDENTIFIER = /\d-(?:\d{3}(?!\d)|\d{5})|(?:^|\D)\d{3}-\d|\d{5}-\d|\d{4}[- ]\d{4}|\d([-.])\d+\1\d+\1\d/u;
+
+/** The date system of the sheet whose formula is computed: numbers are read from
+ *  texts in places that know no sheet. */
+let dates1904 = false;
+export function useDateSystem(date1904: boolean | undefined): void { dates1904 = !!date1904; }
+
+/** The day, if there is one, and the time of a text in the spelling that no locale
+ *  reads differently: year first, and hours first. */
+export function momentOf(s: string): [day: number | undefined, time: number] | null {
+  // The spaces could be divided in many ways.
+  const m = s.length < 64 && /^ *(?:(\d{4})([-/])(\d{1,2})\2(\d{1,2}))?(?:(?:^| +)(\d{1,2}):(\d{2})(?::(\d{2}))?)? *$/u.exec(s);
+  if (!m || (!m[1] && !m[5])) return null;
+  const [year, month, day, hour, minute, second] = [m[1], m[3], m[4], m[5], m[6], m[7]].map((part) => Number(part ?? 0)) as [number, number, number, number, number, number];
+  const time = (hour * 3600 + minute * 60 + second) / 86_400;
+  if (minute > 59 || second > 59 || hour > 23) return null;
+  if (!m[1]) return [undefined, time];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || year < (dates1904 ? 1904 : 1900) ? null
+    : [Math.floor(utcDateToExcelSerial(date, dates1904)), time];
+}
+
+/** A day before March 1900, in which Excel's calendar has a 0 January and a 29
+ *  February. */
+export const earlyDate = (serial: number) => ({ y: 1900, m: serial < 32 ? 1 : 2, d: serial < 32 ? serial : serial - 31 });
+
+/** A number at the 15 significant digits by which Excel compares. */
+export const shown = (n: number): number => Number(n.toPrecision(15));
+/** The same where it makes a whole number of one that is just beside it. */
+export const settled = (n: number): number => {
+  const off = Math.abs(n - Math.round(n));
+  return off && off < 1e-14 * Math.abs(n) ? shown(n) : n;
+};
+
+/** The locale-independent spelling of a number (§18.17.2.1 numeric-constant) with
+ * an optional sign and surrounding U+0020 spaces; underflow reads as 0, as the
+ * literal tokenizer does. */
 export function parseNumericText(s: string): number | null {
   if (!/^ *[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)? *$/u.test(s)) return null;
   const n = Number(s);
@@ -371,22 +439,12 @@ export function criterionNumber(s: string): number | null {
     c <= '9' && (digits || c !== '0') && ++digits > 15 ? '0' : c)));
 }
 
-// Excel also accepts a trailing percent for these four functions. Formatted
-// numeric text outside this grammar can depend on the workbook locale.
-export function extendedNumber(value: EvalValue, parity = false): number {
+/** The number of an argument for which a logical or digits in groups are not
+ *  documented. */
+export function extendedNumber(value: EvalValue): number {
   const v = operand(singleCellValue(value));
-  if (typeof v === 'boolean') throw new FormulaFailure('unsupported');
-  if (typeof v !== 'string') return toNum(v);
-  let end = v.length;
-  while (end > 0 && v[end - 1] === ' ') end--;
-  const percent = v[end - 1] === '%';
-  if (percent && v[end - 2] === ' ') throw new FormulaFailure('unsupported');
-  const number = parseNumericText(percent ? v.slice(0, end - 1) : v);
-  if (number !== null) return percent ? number / 100 : number;
-  // ISEVEN/ISODD document #VALUE! for nonnumeric text. Leave possible
-  // dates, currencies and localized number formats to Excel.
-  if (parity && /^ *[A-Za-z]+ *$/u.test(v)) throw new FormulaFailure('error', '#VALUE!');
-  throw new FormulaFailure('unsupported');
+  if (typeof v === 'boolean' || (typeof v === 'string' && v.includes(','))) throw new FormulaFailure('unsupported');
+  return toNum(v);
 }
 
 export function toStr(v: EvalValue): string {
@@ -460,7 +518,8 @@ export function applyCmp(op: string, a: PlainScalar, b: PlainScalar): boolean {
     const y = Number(b);
     // An unordered (NaN) intermediate equals nothing, as before.
     if (Number.isNaN(x) || Number.isNaN(y)) return op === '<>';
-    order = x < y ? -1 : x > y ? 1 : 0;
+    // Measured in Excel: 0.1+0.2 is equal to 0.3.
+    order = x === y || (Math.abs(x - y) < 1e-14 * Math.abs(x) && shown(x) === shown(y)) ? 0 : x < y ? -1 : 1;
   }
   switch (op) {
     case '<':  return order < 0;

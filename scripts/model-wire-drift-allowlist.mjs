@@ -407,6 +407,14 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'CfRule<type=dataBar>.lengths: missing-in-ts': 'internal channel',
     // The axis of an x14 data bar; read there in the same way.
     'CfRule<type=dataBar>.axis: missing-in-ts': 'internal channel',
+    // What conditional-formatting formulas need beside the public model; read by
+    // conditional-format.ts and formula.ts through their own types.
+    'CfRule<type=cellIs>.dxf: missing-in-ts': 'internal channel',
+    'CfRule<type=expression>.dxf: missing-in-ts': 'internal channel',
+    'TableInfo.name: missing-in-ts': 'internal channel',
+    'TableColumnInfo.name: missing-in-ts': 'internal channel',
+    'Worksheet.activeFilters: missing-in-ts': 'internal channel',
+    'Worksheet.formulaSheets: missing-in-ts': 'internal channel',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page

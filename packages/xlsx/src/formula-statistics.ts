@@ -1,17 +1,10 @@
 import {
-  EvalArray, evalArray, type EvalScalar, type EvalValue, formulaError, FormulaErrorValue, FormulaFailure,
+  dataOf, EvalArray, evalArray, type EvalScalar, type EvalValue, formulaError, FormulaErrorValue, FormulaFailure,
   type FormulaFunction, MAX_AREA_CELLS, numbersOf, toNum,
 } from './formula-values.js';
 
 // SUMPRODUCT, rank and statistical functions of the conditional-formatting
 // formula evaluator (ECMA-376 Part 1 §18.17.7).
-
-/** The numbers of a data set. Text, logicals and blanks of an area are
- *  ignored, while a number, logical or numeric text written as an argument
- *  counts (§18.17.7.209 MEDIAN, §18.17.7.299 STDEV). */
-function dataOf(args: EvalValue[], isReference: (i: number) => boolean): number[] {
-  return args.flatMap((a, i) => (isReference(i) ? numbersOf([a]) : [toNum(a)]));
-}
 
 /** The numbers of a data set in ascending order. */
 const ascending = (values: number[]) => Float64Array.from(values).sort();

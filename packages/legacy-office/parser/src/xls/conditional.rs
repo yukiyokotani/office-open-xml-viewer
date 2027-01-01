@@ -444,6 +444,7 @@ fn condition(
                 operator: operator.to_string(),
                 formulas,
                 dxf_id,
+                dxf: None,
                 priority,
                 stop_if_true,
             })
@@ -555,6 +556,7 @@ fn expression(
     Ok(xlsx_model::CfRule::Expression {
         formula: formula(rgce1)?,
         dxf_id,
+        dxf: None,
         priority,
         stop_if_true,
     })
@@ -1493,6 +1495,7 @@ mod tests {
                 dxf_id,
                 priority,
                 stop_if_true,
+                ..
             } = rule
             else {
                 panic!("expression for template {template:#x}");
