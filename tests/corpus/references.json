@@ -1391,6 +1391,14 @@
     "source": "90250b16c542f59f45abb5f455f46e6c1c8d117d45681e7a6ca164c4cf4c76c8",
     "pdf": "68c40ac9ca8277afc61eae93684c73d8824ff601ec9faf8cf9056f7b4d51487f"
   },
+  "docx-193-ruby-language.mac.pdf": {
+    "source": "7e7ee78823fd08258f96bbad51f15b7d39b8bbad673e7bf188f9d1963a1ee849",
+    "pdf": "ed6a01c53c0ac0a16aef2f34cbd5aff2a345c2920e5ee7604722333f84677e96"
+  },
+  "docx-193-ruby-language.win.pdf": {
+    "source": "7e7ee78823fd08258f96bbad51f15b7d39b8bbad673e7bf188f9d1963a1ee849",
+    "pdf": "ee60b5456249f20f710907f6790ee4317d69286778c462addb750e2ddbf082d0"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
