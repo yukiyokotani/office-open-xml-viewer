@@ -240,6 +240,46 @@ mod tests {
     }
 
     #[test]
+    fn places_nested_groups_from_the_outermost_inwards() {
+        // A group stretched to twice its width holds a group turned 45 degrees
+        // that holds a shape turned 45 degrees. Each level is stretched across
+        // its own turned box. From the innermost outwards the outer group would
+        // meet a shape turned 90 degrees and give 32000 x 20000.
+        let outer = GroupTransform {
+            cx: 100_000,
+            cy: 50_000,
+            ch_x: -25_000,
+            ch_y: -25_000,
+            ch_cx: 50_000,
+            ch_cy: 50_000,
+            ..GroupTransform::default()
+        };
+        let inner = GroupTransform {
+            x: -20_000,
+            y: -20_000,
+            cx: 40_000,
+            cy: 40_000,
+            ch_cx: 40_000,
+            ch_cy: 40_000,
+            rot: 45.0,
+            ..GroupTransform::default()
+        };
+        let leaf = Transform {
+            x: 6_000,
+            y: 12_000,
+            cx: 32_000,
+            cy: 10_000,
+            rot: 45.0,
+            ..Transform::default()
+        };
+        let mapped = flatten(leaf, &[outer, inner]);
+        assert_eq!(
+            (mapped.x, mapped.y, mapped.cx, mapped.cy, mapped.rot),
+            (23_657, 17_172, 64_000, 10_000, 90.0)
+        );
+    }
+
+    #[test]
     fn rejects_missing_spaces_but_not_zero_sized_ones() {
         let mut s = shape(1);
         s.anchor = None;
