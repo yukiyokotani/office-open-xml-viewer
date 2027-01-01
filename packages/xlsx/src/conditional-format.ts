@@ -104,7 +104,7 @@ export function beginCfPass(cfCtx: CfContext): void {
 }
 
 const formatOf = (rule: CfRule, dxfs: Dxf[]): Dxf | undefined => (
-  (rule as OwnFormatRule).dxf ?? ('dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : undefined));
+  'dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : (rule as OwnFormatRule).dxf);
 
 function* hiddenRows(worksheet: Worksheet): Iterable<number> {
   for (const { index, hidden } of worksheet.rows) if (hidden) yield index;

@@ -212,14 +212,15 @@ function admit(node: FormulaNode, sheet: SheetCtx, { anchorRow: row, anchorCol: 
     Math.max(1, Math.min(to, last, kind ? Infinity : from + painted - 1) - from + 1));
   const rows = count(row, bottom, lastRow, PAINT_ROWS);
   const cols = count(col, right, lastCol, PAINT_COLS);
+  const budget = FORMULA_UNITS[kind];
   const estimate: Estimate = {
+    limit: Math.min(budget, 2 * budget - store.admitted[kind]),
     corners: [{ ...at, row, col }, { ...at, row: bottom, col: right }], units: 0,
     times: (byRow, byCol) => (byRow ? rows : 1) * (byCol ? cols : 1),
   };
   const units = measure(node, estimate).units * rows * cols + estimate.units;
   if (units <= LINEAR_UNITS * (cellIndex.size + rows * cols)) return;
-  const budget = FORMULA_UNITS[kind];
-  if (units > budget || store.admitted[kind] + units > 2 * budget) throw new FormulaFailure('unsupported');
+  if (units > estimate.limit) throw new FormulaFailure('unsupported');
   store.admitted[kind] += units;
 }
 
@@ -566,6 +567,8 @@ interface Estimate {
   units: number;
   /** The number of its cells, or of its rows or columns that hold them. */
   times(byRow: boolean, byCol: boolean): number;
+  /** The units that are left for it. */
+  limit: number;
 }
 
 /** The most work a node can take for the data of the sheet: the largest size of
@@ -802,10 +805,6 @@ function selection(
   }));
 }
 
-/** In how many cells a computed reference of unknown size is looked up, to find
- *  the largest. */
-const MAX_MOVING_CELLS = 1 << 16;
-
 const absent = (n: FormulaNode | undefined): boolean => !n || (n.t === 'lit' && n.v === null);
 
 /** Estimates OFFSET, INDIRECT or a span. One that is the same for all cells, as
@@ -840,7 +839,11 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
     return absent(e) ? (i === 3 ? parts[0]!.height : parts[0]!.cols) : e!.t === 'lit' && typeof e!.v === 'number' ? Math.abs(Math.trunc(e!.v)) || 1 : 0;
   }) as [number, number] : [0, 0];
   const units = all.units + 200 + all.longest;
-  const [height, cols] = extents[0] && extents[1] ? extents : largestExtents(n, estimate, named, all.inputs, units);
+  // Its operands may have kept results, which were charged for the cells of a
+  // viewport.
+  const painted = estimate.times(all.inputs.some((input) => dependsOn(input.n, 'row')), all.inputs.some((input) => dependsOn(input.n, 'col')));
+  const [height, cols] = extents[0] && extents[1] ? extents
+    : largestExtents(n, estimate, named, all.inputs, units + (estimate.units - before) / painted);
   const rows = keptRows(height, cols, lastRowOf(corner));
   // Beyond this size some cells would have a value and others none.
   if (place !== 'one' && (place === 'rows' ? height : rows * cols) > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
@@ -848,15 +851,17 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
 }
 
 /** The most rows and columns that a computed reference has in a cell of the
- * rule, by computing it in each, so that the rule is decided on as a whole:
- * the area of `SUM(OFFSET($A$1,0,0,ROW(),1))` grows from cell to cell. */
+ * rule, by computing it in each down to the end of the data, so that the rule is
+ * decided on as a whole: the area of `SUM(OFFSET($A$1,0,0,ROW(),1))` grows from
+ * cell to cell. `units` is what computing it takes, which has to fit first. */
 function largestExtents(n: FormulaNode, estimate: Estimate, named: boolean, inputs: Input[], units: number): [number, number] {
   const [first, last] = estimate.corners;
-  const end = (axis: 'row' | 'col') => (inputs.some((input) => dependsOn(input.n, axis)) ? last[axis] : first[axis]);
-  const [bottom, right] = [end('row'), end('col')];
-  const cells = (bottom - first.row + 1) * (right - first.col + 1);
-  if (cells > MAX_MOVING_CELLS) throw new FormulaFailure('unsupported');
-  estimate.units += cells * units;
+  const grid = gridOf(first);
+  const moves = (axis: 'row' | 'col') => inputs.some((input) => dependsOn(input.n, axis));
+  const bottom = moves('row') ? Math.max(first.row, Math.min(last.row, grid.lastRow)) : first.row;
+  const right = moves('col') ? Math.max(first.col, Math.min(last.col, grid.lastCol)) : first.col;
+  estimate.units += (bottom - first.row + 1) * (right - first.col + 1) * units;
+  if (estimate.units > estimate.limit) throw new FormulaFailure('unsupported');
   const most: [number, number] = [1, 1];
   const at = { ...first, ...(named && { anchorRow: 1, anchorCol: 1 }) };
   for (at.row = first.row; at.row <= bottom; at.row++) {
@@ -1758,7 +1763,7 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
   const [, , areas = 0, run] = ownValue(FUNCTIONS, name)!;
   const isArea = (i: number) => ((areas >> i) & 1) === 1;
   const call = (values: EvalValue[]) => (run
-    ? run(values, ctx, (i) => values[i] instanceof EvalArray || refersTo(argNodes[i]!, ctx))
+    ? run(values, ctx, (i) => values[i] instanceof EvalArray || refersTo(argNodes[i]!, values[i]!))
     : callBuiltin(name, values, ctx));
   if (!args.some((a, i) => isMulti(a) && !isArea(i))) return call(args);
   // How many arguments the function converts to numbers before anything else.
@@ -1776,12 +1781,23 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
   });
 }
 
-/** Whether the value of a node comes from cells. IF and CHOOSE pass on a
- *  reference: what they choose from tells. */
-function refersTo(n: FormulaNode, ctx: SheetCtx): boolean {
+/** Whether the value of a node is that of a reference, of which an aggregate
+ * counts only the numbers. IF, CHOOSE and XLOOKUP pass a reference on. Where
+ * only some of their arguments are one, and for the functions of which that is
+ * not documented, a value that it matters for is unsupported. */
+function refersTo(n: FormulaNode, value: EvalValue): boolean {
   const e = unnamed(n);
-  return e.t === 'call' && /^(IF|CHOOSE)$/u.test(e.name)
-    ? e.args.some((arg, i) => i > 0 && refersTo(arg, ctx)) : referenceRect(n, ctx) !== null;
+  if (e.t !== 'call') return /^(ref|range|span)$/u.test(e.t);
+  const { name, args } = e;
+  if (name === 'OFFSET' || name === 'INDIRECT') return true;
+  if (name === 'INDEX') return refersTo(args[0]!, value);
+  if (!/^(IF|CHOOSE|IFS|SWITCH|IFERROR|IFNA|XLOOKUP)$/u.test(name)) return false;
+  const from = name === 'XLOOKUP' ? args.slice(2, 4) : args.slice(name === 'IFERROR' || name === 'IFNA' ? 0 : 1);
+  const refs = from.map((arg) => refersTo(arg, value));
+  if (!refs.includes(true)) return false;
+  if (/^(IF|CHOOSE|XLOOKUP)$/u.test(name) && !refs.includes(false) && (name !== 'IF' || refs.length > 1)) return true;
+  if (typeof value === 'number' || value instanceof FormulaErrorValue) return false;
+  throw new FormulaFailure('unsupported');
 }
 
 /** Functions of already evaluated arguments. An area reaches only the

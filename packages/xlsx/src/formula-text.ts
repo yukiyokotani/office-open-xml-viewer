@@ -44,7 +44,10 @@ function repeat(args: EvalValue[]): EvalScalar {
 const STYLES = { fonts: [], fills: [], borders: [], cellXfs: [], numFmts: [], dxfs: [] } as unknown as Parameters<typeof formatCellValue>[1];
 
 /** A text that Excel may read as a date, a time or an amount of money. */
-const DATE_TEXT = /\d.*(?:[-/:.,$¥€£()年月日時]|[ap]m?\b|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|(?:[$¥€£(]|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec).*\d/iu;
+const mayBeDate = (s: string): boolean => {
+  const digit = s.search(/\d/u);
+  return digit >= 0 && (/[$¥€£(]|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec/iu.test(s) || /[-/:.,年月日時]|[ap]m?\b/iu.test(s.slice(digit)));
+};
 
 /** TEXT (§18.17.7), by the number formats of cells. The names of days and
  * months, and the separators, are always the English ones: a rule compares the
@@ -54,7 +57,7 @@ function text([v, f]: EvalValue[], { date1904 }: EvalCtx): EvalScalar {
   const formatCode = toStr(f!);
   if (!formatCode) return '';
   const number = typeof value === 'boolean' ? value : numberOf(value);
-  if (typeof value === 'string' && typeof number !== 'number' && DATE_TEXT.test(value)) throw new FormulaFailure('unsupported');
+  if (typeof value === 'string' && typeof number !== 'number' && mayBeDate(value)) throw new FormulaFailure('unsupported');
   const shown = typeof number === 'number' ? { type: 'number', number } as const : { type: 'text', text: toStr(value) } as const;
   const out = formatCellValue({ row: 1, col: 1, value: shown }, STYLES, { numFmtId: -1, formatCode }, date1904, 'en-US');
   // A cell shows a date before the first one as a row of `#`.
