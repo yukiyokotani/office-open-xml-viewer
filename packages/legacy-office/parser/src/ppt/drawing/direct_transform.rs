@@ -96,13 +96,16 @@ pub(super) fn group<R, C, S>(
     }))
 }
 
-/// Ancestors are ordered outermost first. Applying in reverse preserves the
-/// same local-to-parent composition as nested DrawingML groups, without XML.
-pub(super) fn flatten(mut leaf: Transform, ancestors: &[GroupTransform]) -> Transform {
-    for group in ancestors.iter().rev() {
-        leaf = group.apply_to_transform(leaf);
+/// Ancestors are ordered outermost first, as nested DrawingML groups are placed.
+pub(super) fn flatten(leaf: Transform, ancestors: &[GroupTransform]) -> Transform {
+    let mut placed = None;
+    for group in ancestors {
+        placed = Some(group.placed_in(placed.as_ref()));
     }
-    leaf
+    match placed {
+        Some(group) => group.apply_to_transform(leaf),
+        None => leaf,
+    }
 }
 
 #[cfg(test)]
@@ -233,6 +236,46 @@ mod tests {
         assert_eq!(
             (mapped.x, mapped.y, mapped.cx, mapped.cy),
             (122, 266, 6, 12)
+        );
+    }
+
+    #[test]
+    fn places_nested_groups_from_the_outermost_inwards() {
+        // A group stretched to twice its width holds a group turned 45 degrees
+        // that holds a shape turned 45 degrees. Each level is stretched across
+        // its own turned box. From the innermost outwards the outer group would
+        // meet a shape turned 90 degrees and give 32000 x 20000.
+        let outer = GroupTransform {
+            cx: 100_000,
+            cy: 50_000,
+            ch_x: -25_000,
+            ch_y: -25_000,
+            ch_cx: 50_000,
+            ch_cy: 50_000,
+            ..GroupTransform::default()
+        };
+        let inner = GroupTransform {
+            x: -20_000,
+            y: -20_000,
+            cx: 40_000,
+            cy: 40_000,
+            ch_cx: 40_000,
+            ch_cy: 40_000,
+            rot: 45.0,
+            ..GroupTransform::default()
+        };
+        let leaf = Transform {
+            x: 6_000,
+            y: 12_000,
+            cx: 32_000,
+            cy: 10_000,
+            rot: 45.0,
+            ..Transform::default()
+        };
+        let mapped = flatten(leaf, &[outer, inner]);
+        assert_eq!(
+            (mapped.x, mapped.y, mapped.cx, mapped.cy, mapped.rot),
+            (23_657, 17_172, 64_000, 10_000, 90.0)
         );
     }
 
