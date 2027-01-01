@@ -245,7 +245,7 @@ pub(crate) struct FinalizedSheetParts {
     pub(crate) comments: Vec<XlsxComment>,
     comment_refs: Vec<String>,
     tables: Vec<TableInfo>,
-    active_filters: Vec<CellRange>,
+    active_filters: Option<Vec<CellRange>>,
     formula_sheets: Vec<FormulaSheet>,
     slicers: Vec<SlicerAnchor>,
     pivot_tables: Vec<PivotTableMetadata>,
@@ -417,7 +417,12 @@ pub(crate) fn finalize_projected_sheet_reusing(
             shared.shared_strings.as_ref(),
         );
         ws.defined_names = defined_names;
-        ws.tables = load_sheet_tables(archive, sheet_path, theme_colors, &mut ws.active_filters);
+        ws.tables = load_sheet_tables(
+            archive,
+            sheet_path,
+            theme_colors,
+            ws.active_filters.get_or_insert_default(),
+        );
         ws.slicers = load_sheet_slicers(archive, sheet_path, theme_colors);
         (ws.pivot_tables, ws.pivot_diagnostics) =
             load_sheet_pivots(archive, sheet_path, theme_colors);

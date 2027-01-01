@@ -1,135 +1,150 @@
 //! The cached values of other sheets that conditional-formatting formulas name.
 
+use crate::shared_formula::{Axis, Reference};
 use crate::types::*;
 use crate::workbook::resolve_sheet_path;
 use crate::worksheet_projector::{WorksheetProjectorItem, WorksheetRowProjector};
 use crate::XlsxZip;
 use ooxml_common::retained_package::FormatPackage;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// Library resource policy: the cells of other sheets, and the bytes of their
 /// texts, that a worksheet takes along: a small part of what its own model may
-/// take. A sheet that does not fit is left out, which makes the formulas that
-/// name it unsupported; it is no failure of the worksheet. Exceeding a
-/// limit of the package while reading such a sheet is one.
+/// take. A sheet whose named cells do not fit is left out, which makes the
+/// formulas that name it unsupported; it is no failure of the worksheet.
+/// Exceeding a limit of the package while reading such a sheet is one.
 const MAX_CELLS: usize = 1 << 17;
 const MAX_TEXT_BYTES: usize = 4 << 20;
+/// Every cell is looked up in the areas, so they stay few: another one widens the
+/// last.
+const MAX_AREAS: usize = 32;
+/// The last row and column of a sheet.
+const LAST: (u32, u32) = (1_048_576, 16_384);
 
-fn is_name_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '.') || !c.is_ascii()
-}
-
-/// The sheet names before a `!` of a formula or of a text in it, folded: an
-/// INDIRECT may name a sheet too. One too many only costs the time to read it.
-fn qualifiers(formula: &str, out: &mut HashSet<String>) {
-    for (bang, _) in formula.match_indices('!') {
-        let before = &formula[..bang];
-        let name = match before.strip_suffix('\'') {
-            // `''` is an apostrophe of a quoted name.
-            Some(quoted) => {
-                let mut start = quoted.len();
-                while let Some(at) = quoted[..start].rfind('\'') {
-                    if !quoted[..at].ends_with('\'') {
-                        start = at + 1;
-                        break;
-                    }
-                    start = at - 1;
-                }
-                quoted[start..].replace("''", "'")
+/// The area that the beginning of `text` names. Its relative references stand for
+/// all rows and columns from there on that `moves` reaches.
+fn area(text: &str, moves: (u32, u32)) -> Option<CellRange> {
+    let end = text
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '$' && c != ':')
+        .unwrap_or(text.len());
+    let (first, last) = match text[..end].split_once(':') {
+        Some((first, last)) => (Reference::parse(first)?, Reference::parse(last)?),
+        None => {
+            let cell = Reference::parse(&text[..end])?;
+            // Without a colon it is a name.
+            if cell.col.is_none() || cell.row.is_none() {
+                return None;
             }
-            None => before[before.rfind(|c| !is_name_char(c)).map_or(0, |at| {
-                at + before[at..].chars().next().map_or(1, char::len_utf8)
-            })..]
-                .to_string(),
-        };
-        out.insert(name.to_lowercase());
-    }
+            (cell, cell)
+        }
+    };
+    let span = |a: Option<Axis>, b: Option<Axis>, by: u32, last: u32| match (a, b) {
+        (Some(a), Some(b)) => {
+            let end = |x: Axis| x.ordinal + if x.absolute { 0 } else { by };
+            (a.ordinal.min(b.ordinal), end(a).max(end(b)).min(last))
+        }
+        _ => (1, last),
+    };
+    let (top, bottom) = span(first.row, last.row, moves.0, LAST.0);
+    let (left, right) = span(first.col, last.col, moves.1, LAST.1);
+    Some(CellRange {
+        top,
+        left,
+        bottom,
+        right,
+    })
 }
 
-fn rule_formulas(rule: &CfRule) -> Vec<&str> {
-    match rule {
-        CfRule::CellIs { formulas, .. } => formulas.iter().map(String::as_str).collect(),
-        CfRule::Expression { formula, .. } => vec![formula],
-        CfRule::ColorScale {
-            stops,
-            active_formula,
-            ..
-        } => stops
-            .iter()
-            .filter_map(|stop| stop.value.as_deref())
-            .chain(active_formula.as_deref())
-            .collect(),
-        CfRule::DataBar {
-            min,
-            max,
-            active_formula,
-            ..
-        } => [min, max]
-            .into_iter()
-            .filter_map(|cfvo| cfvo.value.as_deref())
-            .chain(active_formula.as_deref())
-            .collect(),
-        CfRule::IconSet {
-            cfvos,
-            active_formula,
-            ..
-        } => cfvos
-            .iter()
-            .filter_map(|cfvo| cfvo.value.as_deref())
-            .chain(active_formula.as_deref())
-            .collect(),
-        _ => Vec::new(),
-    }
+fn widen(area: &mut CellRange, by: &CellRange) {
+    area.top = area.top.min(by.top);
+    area.left = area.left.min(by.left);
+    area.bottom = area.bottom.max(by.bottom);
+    area.right = area.right.max(by.right);
 }
 
-/// The folded names of the sheets that the formulas of the rules name, in
-/// themselves or through defined names.
-fn named_sheets(formats: &[ConditionalFormat], names: &[DefinedName]) -> HashSet<String> {
-    let mut sheets = HashSet::new();
-    let mut pending: Vec<&str> = formats
-        .iter()
-        .flat_map(|format| format.rules.iter().flat_map(rule_formulas))
-        .collect();
-    // Without a qualified name there is nothing to look for.
-    let mut names: Vec<(String, &str)> = if names.iter().any(|name| name.formula.contains('!')) {
+/// The areas of the sheets `folded` that the formulas of the rules name, in
+/// themselves, in a text, as INDIRECT may take one, or through defined names. One
+/// too many only costs the time to read it.
+fn named_areas(
+    formats: &[ConditionalFormat],
+    names: &[DefinedName],
+    folded: &[String],
+) -> Vec<Vec<CellRange>> {
+    let mut out: Vec<Vec<CellRange>> = folded.iter().map(|_| Vec::new()).collect();
+    // Without a qualified name there is nothing to look for. Each is followed once.
+    let mut names: HashMap<String, String> = if names.iter().any(|name| name.formula.contains('!'))
+    {
         names
             .iter()
-            .map(|name| (name.name.to_lowercase(), name.formula.as_str()))
+            .map(|name| (name.name.to_lowercase(), name.formula.to_lowercase()))
             .collect()
     } else {
-        Vec::new()
+        HashMap::new()
     };
-    while !pending.is_empty() {
-        let mut words = HashSet::new();
-        for formula in std::mem::take(&mut pending) {
-            qualifiers(formula, &mut sheets);
-            if !names.is_empty() {
-                words.extend(
-                    formula
-                        .split(|c| !is_name_char(c))
-                        .filter(|word| !word.is_empty())
-                        .map(str::to_lowercase),
-                );
+    // With each formula, how many rows and columns its references may move: as far as
+    // the cells of the rule reach, or anywhere in a name.
+    let mut pending: Vec<(String, (u32, u32))> = Vec::new();
+    for format in formats {
+        let Some(mut all) = format.sqref.first().cloned() else {
+            continue;
+        };
+        for range in &format.sqref {
+            widen(&mut all, range);
+        }
+        let moves = (all.bottom - all.top, all.right - all.left);
+        for rule in &format.rules {
+            let formulas = match rule {
+                CfRule::CellIs { formulas, .. } => formulas.as_slice(),
+                CfRule::Expression { formula, .. } => std::slice::from_ref(formula),
+                _ => &[],
+            };
+            for formula in formulas {
+                pending.push((formula.to_lowercase(), moves));
             }
         }
-        // Each name is followed once.
-        names.retain(|(name, formula)| {
-            let mentioned = words.contains(name);
-            if mentioned {
-                pending.push(formula);
-            }
-            !mentioned
-        });
     }
-    sheets
+    while let Some((formula, moves)) = pending.pop() {
+        for word in formula
+            .split(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_' && c != '.')
+        {
+            if let Some(formula) = names.remove(word) {
+                pending.push((formula, LAST));
+            }
+        }
+        for (bang, _) in formula.match_indices('!') {
+            let Some(area) = area(&formula[bang + 1..], moves) else {
+                continue;
+            };
+            let before = &formula[..bang];
+            // `''` is an apostrophe of a quoted name.
+            let quoted = before.ends_with('\'');
+            for (name, areas) in folded.iter().zip(&mut out) {
+                let named = if quoted {
+                    before[..bang - 1].ends_with(&name.replace('\'', "''"))
+                } else {
+                    before.ends_with(name.as_str())
+                };
+                if !named || areas.contains(&area) {
+                    continue;
+                }
+                if areas.len() < MAX_AREAS {
+                    areas.push(area.clone());
+                } else {
+                    widen(&mut areas[MAX_AREAS - 1], &area);
+                }
+            }
+        }
+    }
+    out
 }
 
-/// The cells with a cached value of a worksheet part, or None for a part that
-/// cannot be read or holds more than `cells` and `bytes`, which are reduced by
-/// what it takes.
+/// The cells with a cached value in some areas of a worksheet part, or None for a
+/// part that cannot be read or holds more than `cells` and `bytes` there, which are
+/// reduced by what it takes.
 fn cached_values(
     archive: &mut XlsxZip,
     part: &str,
+    ranges: &[CellRange],
     shared_strings: &[SharedString],
     cells: &mut usize,
     bytes: &mut usize,
@@ -140,6 +155,12 @@ fn cached_values(
     let mut left = (*cells, *bytes);
     while let WorksheetProjectorItem::Row(row) = projector.next_item().ok()? {
         for cell in row.row.cells {
+            if !ranges.iter().any(|range| {
+                (range.top..=range.bottom).contains(&cell.row)
+                    && (range.left..=range.right).contains(&cell.col)
+            }) {
+                continue;
+            }
             let value = match cell.value {
                 CellValue::Empty => continue,
                 CellValue::Shared { si } => text(shared_strings.get(si)?.text.clone()),
@@ -185,45 +206,102 @@ pub(crate) fn load_formula_sheets(
     if formats.is_empty() {
         return Vec::new();
     }
-    let named = named_sheets(formats, names);
-    if named.is_empty() {
-        return Vec::new();
-    }
-    let (mut cells, mut bytes) = (MAX_CELLS, MAX_TEXT_BYTES);
-    sheets
+    let others: Vec<&SheetMeta> = sheets.iter().filter(|sheet| sheet.name != own).collect();
+    let folded: Vec<String> = others
         .iter()
-        .filter(|sheet| sheet.name != own && named.contains(&sheet.name.to_lowercase()))
-        .filter_map(|sheet| {
-            let part = format!("xl/{}", resolve_sheet_path(workbook_rels, &sheet.r_id)?);
-            Some(FormulaSheet {
+        .map(|sheet| sheet.name.to_lowercase())
+        .collect();
+    let (mut cells, mut bytes) = (MAX_CELLS, MAX_TEXT_BYTES);
+    let mut out = Vec::new();
+    for (sheet, ranges) in others.iter().zip(named_areas(formats, names, &folded)) {
+        if ranges.is_empty() {
+            continue;
+        }
+        let cells = resolve_sheet_path(workbook_rels, &sheet.r_id).and_then(|path| {
+            let part = format!("xl/{path}");
+            cached_values(
+                archive,
+                &part,
+                &ranges,
+                shared_strings,
+                &mut cells,
+                &mut bytes,
+            )
+        });
+        if let Some(cells) = cells {
+            out.push(FormulaSheet {
                 name: sheet.name.clone(),
-                cells: cached_values(archive, &part, shared_strings, &mut cells, &mut bytes)?,
-            })
-        })
-        .collect()
+                ranges,
+                cells,
+            });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn names_in(formula: &str) -> Vec<String> {
-        let mut out = HashSet::new();
-        qualifiers(formula, &mut out);
-        let mut out: Vec<String> = out.into_iter().collect();
-        out.sort();
-        out
+    fn rule(formula: &str) -> ConditionalFormat {
+        ConditionalFormat {
+            sqref: vec![CellRange {
+                top: 2,
+                left: 1,
+                bottom: 10,
+                right: 2,
+            }],
+            rules: vec![CfRule::Expression {
+                formula: formula.into(),
+                dxf_id: None,
+                dxf: None,
+                priority: 1,
+                stop_if_true: false,
+            }],
+            first_match: false,
+        }
+    }
+
+    fn found(formula: &str, sheet: &str, names: &[DefinedName]) -> Vec<[u32; 4]> {
+        named_areas(&[rule(formula)], names, &[sheet.to_lowercase()])
+            .remove(0)
+            .into_iter()
+            .map(|r| [r.top, r.left, r.bottom, r.right])
+            .collect()
     }
 
     #[test]
-    fn finds_the_sheets_a_formula_names() {
-        assert_eq!(names_in("A1>Data!$B$1+Übersicht!A1"), ["data", "übersicht"]);
-        assert_eq!(
-            names_in("COUNTIF('It''s a list'!A:A,A1)+'''q'!A1"),
-            ["'q", "it's a list"]
-        );
-        assert_eq!(names_in(r#"INDIRECT("'My data'!A"&ROW())"#), ["my data"]);
-        assert_eq!(names_in("'a"), Vec::<String>::new());
+    fn finds_the_areas_a_formula_names() {
+        for (formula, sheet, expected) in [
+            ("A1>Data!$B$1+data!$B$1", "Data", vec![[1, 2, 1, 2]]),
+            // A relative reference moves with the cells of the rule.
+            ("Übersicht!C2", "Übersicht", vec![[2, 3, 10, 4]]),
+            (
+                "COUNTIF('It''s a list'!$A:$B,A1)",
+                "It's a list",
+                vec![[1, 1, LAST.0, 2]],
+            ),
+            ("SUM(Data!$3:$2)", "Data", vec![[2, 1, 3, LAST.1]]),
+            // The rest of the address is not known.
+            (r#"INDIRECT("Data!A"&ROW())"#, "Data", vec![]),
+            (
+                r#"INDIRECT("'My data'!$A$1:$B$9")"#,
+                "My data",
+                vec![[1, 1, 9, 2]],
+            ),
+            (
+                "'a+a!+a!Name+#REF!+a!$+a!A1B+a!A99999999999+!A1",
+                "a",
+                vec![],
+            ),
+            ("Other!A1", "Data", vec![]),
+        ] {
+            assert_eq!(found(formula, sheet, &[]), expected, "{formula}");
+        }
+        let many: String = (1..100).map(|row| format!("+Data!$A${row}")).collect();
+        let areas = found(&many, "Data", &[]);
+        assert_eq!(areas.len(), MAX_AREAS);
+        assert!((1..100).all(|row| areas.iter().any(|a| a[0] <= row && row <= a[2])));
     }
 
     #[test]
@@ -234,23 +312,12 @@ mod tests {
         };
         let names = [
             name("List", "OFFSET(Base,0,0)+List"),
-            name("Base", "Data!$A$1"),
-            name("Other", "Unused!$A$1"),
+            name("Base", "Data!$A1"),
+            name("Other", "Data!$C$1"),
         ];
-        let formats = [ConditionalFormat {
-            sqref: Vec::new(),
-            rules: vec![CfRule::Expression {
-                formula: "COUNTIF(list,A1)".into(),
-                dxf_id: None,
-                dxf: None,
-                priority: 1,
-                stop_if_true: false,
-            }],
-            first_match: false,
-        }];
         assert_eq!(
-            named_sheets(&formats, &names),
-            HashSet::from(["data".to_string()])
+            found("COUNTIF(list,A1)", "Data", &names),
+            [[1, 1, LAST.0, 1]]
         );
     }
 }

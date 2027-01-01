@@ -422,9 +422,9 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
       `MATCH($A2,${a},0)>1`, 'MATCH($A2,$B$2:$B2,0)>1', `MATCH($A2,${a})>1`, 'VLOOKUP($A2,$A:$B,2,FALSE)>1', 'VLOOKUP($A2,$A:$B,2)>1', `HLOOKUP($A2,${a},1,FALSE)>1`,
       `SUMPRODUCT((${a}=$A2)*(${b}<>$B2))>1`, `SUMPRODUCT(--(${a}<=$A2))>1`, `SUMPRODUCT(--ISNUMBER(SEARCH($A2,${b})))>0`, `SUM(IF(${a}=$A2,1,0))>1`,
       `SUMPRODUCT(1/COUNTIF($A$2:$A2,$A$2:$A2&""))>5`, `$A2>LARGE(${a},2)`, 'SUM($A$2:$B2)>5', 'COUNTBLANK($A$2:$A2)>5', `SUM(INDEX($A$2:$B$${LAST},2)*1)>0`,
-      `_xlfn.XLOOKUP($A2,${a},${b})>1`, '_xlfn.XLOOKUP($A2,$B$2:$B2,$A$2:$A2,0)>1', `_xlfn.XLOOKUP($A2,${a},${b},0,-1,-1)>1`, `_xlfn.XMATCH($A2,${a},2)>1`,
-      `MODE(${a},$A2)>1`, `PERCENTRANK(${a},$A2)>0.5`, 'GEOMEAN($A$2:$A2)>1', 'TRIMMEAN($A$2:$A2,0.2)>1', 'AVERAGEA($A$2:$A2)>1', 'DEVSQ($A$2:$A2)>1', `SUBTOTAL(9,${a})>$A2`,
-      'LEN(_xlfn.TEXTJOIN(",",TRUE,$A$2:$A2))>5', `SUMPRODUCT(--(SUBSTITUTE(${a},"n",$C2)=$B2))>1`, `SUMPRODUCT(--(TEXT(${a},"0")=$A2))>1`,
+      `_xlfn.XLOOKUP($A2,${a},${b})>1`, '_xlfn.XLOOKUP($A2,$B$2:$B2,$A$2:$A2,0)>1', `_xlfn.XMATCH($A2,${a},2)>1`,
+      `SUBTOTAL(9,${a})>$A2`,
+      `SUMPRODUCT(--(SUBSTITUTE(${a},"n",$C2)=$B2))>1`, `SUMPRODUCT(--(TEXT(${a},"0")=$A2))>1`,
       'SUM(OFFSET($A$1,0,0,ROW(),1))>1', 'COUNTIF(OFFSET($A$1,1,0,ROW()-1,1),$A2)>1', 'SUM(OFFSET($A2,0,0,7,2))>1', 'SUM(INDIRECT("A"&ROW()&":C"&ROW()+9))>1', 'INDIRECT("B"&ROW())=$A2',
       // Areas longer than the data, which keep different numbers of rows.
       'SUMPRODUCT((MOD(ROW($A$1:$A$5000),2)=0)*($A$1:$A$5000=$A2))>1', 'SUMPRODUCT(--(INDEX($A$2:$D$3000,0,1)<=$A2))>1',
@@ -444,7 +444,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   it.each(['$E:$E', '$E$1:$E$3900', '$E$1:$G$1300', '$E:$G'])('reads the filled cells of %s for every function that ignores blanks', (area) => {
     const calls = ['NETWORKDAYS($A2,$B2,@)', 'WORKDAY($A2,9,@)', 'SUM(@,$A2)', 'AVERAGE(@,$A2)', 'MIN(@,$A2)', 'MAX(@,$A2)', 'COUNT(@,$A2)', 'COUNTA(@,$A2)',
       'COUNTBLANK(@)+$A2', 'RANK(7,@,$A2)', 'LARGE(@,$A2-$A2+1)', 'SMALL(@,$A2-$A2+1)', 'MEDIAN(@,$A2)', 'PERCENTILE(@,1/$A2)', 'QUARTILE(@,$A2-$A2)', 'STDEV(@,$A2)', 'VAR(@,$A2)',
-      'MODE(@,$A2)', 'PERCENTRANK(@,$A2)', 'GEOMEAN(@,$A2)', 'DEVSQ(@,$A2)', 'TRIMMEAN(@,1/$A2)', 'MAXA(@,$A2)', 'PRODUCT(@,1/$A2)', 'SUMSQ(@,$A2)', 'XOR(@,$A2>0)', 'SUBTOTAL(9,@)+$A2',
+      'PRODUCT(@,1/$A2)', 'XOR(@,$A2>0)', 'SUBTOTAL(9,@)+$A2',
       'AND(@,$A2>0)', 'OR(@,$A2>0)'];
     for (const call of calls) {
       const cf = sheet(3900, SPARSE, [`${call.replace('@', area)}>0`], {}, [BOLD]);

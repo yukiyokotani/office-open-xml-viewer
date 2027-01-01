@@ -1305,7 +1305,7 @@ fn conditional_formatting_takes_the_cached_values_of_the_sheets_it_names() {
             Some(data),
         ))
     };
-    let model = parse("data!A:A");
+    let model = parse("data!A:D");
     let sheets = &model["formulaSheets"];
     assert_eq!(sheets.as_array().unwrap().len(), 1);
     assert_eq!(sheets[0]["name"], "Data");
@@ -1325,6 +1325,11 @@ fn conditional_formatting_takes_the_cached_values_of_the_sheets_it_names() {
     assert_eq!(cells[2]["value"]["error"], "#N/A");
     assert_eq!(cells[3]["value"]["text"], "x");
     assert_eq!(model["activeFilters"][0]["bottom"], 9);
+    // Only the cells that it names.
+    let model = parse("Data!$B$1:$C$3");
+    let sheet = &model["formulaSheets"][0];
+    assert_eq!(sheet["cells"].as_array().unwrap().len(), 2);
+    assert_eq!(sheet["ranges"][0]["bottom"], 3);
     // The sheet itself and an unknown one are not sent.
     for range in ["Sheet1!A:A", "Missing!A:A", "A:A"] {
         assert!(parse(range).get("formulaSheets").is_none());

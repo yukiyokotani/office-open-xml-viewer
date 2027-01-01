@@ -233,9 +233,9 @@ impl SharedFormulas {
 }
 
 #[derive(Clone, Copy)]
-struct Axis {
-    ordinal: u32,
-    absolute: bool,
+pub(crate) struct Axis {
+    pub(crate) ordinal: u32,
+    pub(crate) absolute: bool,
 }
 
 impl Axis {
@@ -248,13 +248,13 @@ impl Axis {
 }
 
 #[derive(Clone, Copy)]
-struct Reference {
-    col: Option<Axis>,
-    row: Option<Axis>,
+pub(crate) struct Reference {
+    pub(crate) col: Option<Axis>,
+    pub(crate) row: Option<Axis>,
 }
 
 impl Reference {
-    fn parse(token: &str) -> Option<Self> {
+    pub(crate) fn parse(token: &str) -> Option<Self> {
         let (absolute_col, column_start) = strip_dollar(token);
         let column_len = column_start
             .bytes()

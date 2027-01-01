@@ -1170,7 +1170,7 @@ pub(crate) fn parse_projected_worksheet(
         outline_pr,
         tab_color,
         auto_filter,
-        active_filters,
+        active_filters: Some(active_filters),
         formula_sheets: Vec::new(),
         hyperlinks: Vec::new(),
         comment_refs: Vec::new(),

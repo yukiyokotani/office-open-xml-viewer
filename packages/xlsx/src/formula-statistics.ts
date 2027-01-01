@@ -1,5 +1,5 @@
 import {
-  dataOf, EvalArray, evalArray, type EvalScalar, type EvalValue, filled, formulaError, FormulaErrorValue, FormulaFailure,
+  dataOf, EvalArray, evalArray, type EvalScalar, type EvalValue, formulaError, FormulaErrorValue, FormulaFailure,
   type FormulaFunction, MAX_AREA_CELLS, numbersOf, toNum,
 } from './formula-values.js';
 
@@ -95,57 +95,7 @@ function spread(population: boolean, root: boolean): FormulaFunction {
   }];
 }
 
-/** MODE (§18.17.7): of the numbers that occur most often, and more than once,
- *  the one that comes first. */
-const MODE: FormulaFunction = [1, 255, -1, (args, _, isReference) => {
-  const counts = new Map<number, number>();
-  for (const v of dataOf(args, isReference)) counts.set(v, (counts.get(v) ?? 0) + 1);
-  let most = 1;
-  let mode: EvalScalar = formulaError('#N/A');
-  for (const [v, n] of counts) if (n > most) { most = n; mode = v; }
-  return mode;
-}];
-
-/** PERCENTRANK (§18.17.7.249; Microsoft's function pages) and its `.EXC` form:
- *  the inverse of `quantile`, cut off after `digits` digits. */
-function percentRank(exclusive: boolean): FormulaFunction {
-  return [2, 3, 1, (args) => {
-    const values = ascending(numbersOf([args[0]!]));
-    const x = toNum(args[1]!);
-    const digits = args.length > 2 ? Math.trunc(toNum(args[2]!)) : 3;
-    const n = values.length;
-    if (!n || digits < 1) return formulaError('#NUM!');
-    // [MS-OI29500] for §18.17.7.249.
-    if (digits > 308) return formulaError('#DIV/0!');
-    if (!(x >= values[0]! && x <= values[n - 1]!)) return formulaError('#N/A');
-    const i = values.findIndex((v) => v >= x);
-    const position = values[i] === x ? i : i - (values[i]! - x) / (values[i]! - values[i - 1]!);
-    const share = exclusive ? (position + 1) / (n + 1) : n === 1 ? 1 : position / (n - 1);
-    // No number has more digits.
-    const scale = 10 ** Math.min(digits, 15);
-    return Math.floor(Number((share * scale).toPrecision(15))) / scale;
-  }];
-}
-
-/** A mean or a deviation, or #NUM! for a data set it is not defined for. */
-function summary(f: (values: number[], mean: number) => number, positive = false): FormulaFunction {
-  return [1, 255, -1, (args, _, isReference) => {
-    const values = dataOf(args, isReference);
-    if (!values.length || (positive && values.some((v) => v <= 0))) return formulaError('#NUM!');
-    return f(values, sum(values) / values.length);
-  }];
-}
-const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
-
-/** AVERAGEA, MAXA and MINA (§18.17.7.19, §18.17.7.213): a text of an area counts as 0 and
- *  a logical as 0 or 1. */
-function withTexts(f: (values: number[]) => EvalScalar): FormulaFunction {
-  return [1, 255, -1, (args, _, isReference) => f(args.flatMap((a, i) => (isReference(i)
-    ? filled(a).filter((v) => v !== null).map((v) => (typeof v === 'string' ? 0 : toNum(v))) : [toNum(a)])))];
-}
-
 const RANK = rank(false);
-const PERCENTRANK = percentRank(false);
 const PERCENTILE = quantile(false);
 const QUARTILE = quantile(true);
 const STDEV = spread(false, true);
@@ -164,22 +114,5 @@ export const STATISTICAL_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = 
   }],
   PERCENTILE, 'PERCENTILE.INC': PERCENTILE, 'PERCENTILE.EXC': quantile(false, true),
   QUARTILE, 'QUARTILE.INC': QUARTILE, 'QUARTILE.EXC': quantile(true, true),
-  PERCENTRANK, 'PERCENTRANK.INC': PERCENTRANK, 'PERCENTRANK.EXC': percentRank(true),
-  MODE, 'MODE.SNGL': MODE,
-  GEOMEAN: summary((values) => Math.exp(sum(values.map(Math.log)) / values.length), true),
-  HARMEAN: summary((values) => values.length / sum(values.map((v) => 1 / v)), true),
-  AVEDEV: summary((values, mean) => sum(values.map((v) => Math.abs(v - mean))) / values.length),
-  DEVSQ: summary((values, mean) => sum(values.map((v) => (v - mean) ** 2))),
-  // §18.17.7.330: half of the share is left out at each end.
-  TRIMMEAN: [2, 2, 1, (args) => {
-    const values = ascending(numbersOf([args[0]!]));
-    const share = toNum(args[1]!);
-    if (!values.length || share < 0 || share >= 1) return formulaError('#NUM!');
-    const cut = Math.floor(Number((values.length * share).toPrecision(15)) / 2);
-    return sum([...values.subarray(cut, values.length - cut)]) / (values.length - 2 * cut);
-  }],
-  AVERAGEA: withTexts((values) => (values.length ? sum(values) / values.length : formulaError('#DIV/0!'))),
-  MAXA: withTexts((values) => (values.length ? values.reduce((a, b) => Math.max(a, b)) : 0)),
-  MINA: withTexts((values) => (values.length ? values.reduce((a, b) => Math.min(a, b)) : 0)),
   STDEV, 'STDEV.S': STDEV, STDEVP, 'STDEV.P': STDEVP, VAR, 'VAR.S': VAR, VARP, 'VAR.P': VARP,
 };

@@ -194,9 +194,10 @@ pub struct Worksheet {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_filter: Option<CellRange>,
     /// The ranges of the sheet's AutoFilter and of its tables' that hold a filter
-    /// condition: SUBTOTAL leaves out the rows that they hide.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub active_filters: Vec<CellRange>,
+    /// condition: SUBTOTAL leaves out the rows that they hide. None if the source
+    /// does not tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_filters: Option<Vec<CellRange>>,
     /// The cached values of the other sheets that the conditional-formatting
     /// formulas name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -340,7 +341,7 @@ impl Worksheet {
             outline_pr: None,
             tab_color: None,
             auto_filter: None,
-            active_filters: Vec::new(),
+            active_filters: None,
             formula_sheets: Vec::new(),
             hyperlinks: Vec::new(),
             comment_refs: Vec::new(),
@@ -738,12 +739,14 @@ pub struct TableInfo {
     pub columns: Vec<TableColumnInfo>,
 }
 
-/// Another sheet as a formula of this one sees it: its cells with a cached value.
+/// Another sheet as the formulas of this one see it: the cells with a cached value
+/// in the areas that they name.
 #[derive(Debug, Serialize, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FormulaSheet {
     pub name: String,
+    pub ranges: Vec<CellRange>,
     pub cells: Vec<Cell>,
 }
 
@@ -1702,7 +1705,7 @@ pub use ooxml_common::blip::SrcRect;
 /// and xlsx parsers (see `ooxml_common::blip`).
 pub use ooxml_common::blip::{BlipEffect, Duotone};
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CellRange {

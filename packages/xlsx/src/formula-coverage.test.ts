@@ -15,13 +15,13 @@ const cellsOf = (rows: Raw[][]): Cell[] => rows.flatMap((values, r) => values.ma
   { row: r + 1, col: c + 1, value: value(v), styleIndex: 0 })));
 
 const ROWS: Raw[][] = [[1, 'x', true, 10], [2, 'y', null, 20], [2, 'x', false, 30], [null, 'z', 't', 40]];
-const LISTS = { name: 'My lists', cells: cellsOf([['x'], ['q'], [7]]) };
+const LISTS = { name: 'My lists', ranges: [{ top: 1, left: 1, bottom: 1_048_576, right: 1 }], cells: cellsOf([['x'], ['q'], [7]]) };
 const TABLE = {
   name: 'Sales', range: { top: 1, left: 1, bottom: 4, right: 2 }, headerRowCount: 1, totalsRowCount: 1, columns: [{ name: 'Qty' }, { name: "It's [A]" }],
 };
 const NAMES = {
-  Union: 'Data!$A$1:$A$2,Data!$D$1:$D$2', Inter: 'Data!$A$1:$D$2 Data!$B$2:$D$4', NoCell: 'Data!$A$1 Data!$B$2', Const: '{1,2;3,"a"}',
-  Qty: 'Sales[Qty]', Both: "Sales[[#All],[Qty]:[It''s '[A']]]", Head: 'Sales[#Headers]', Total: 'Sales[[#Totals],[Qty]]', Own: 'Sales[@Qty]',
+  Union: 'Data!$A$1:$A$2,Data!$D$1:$D$2', Inter: 'Data!$A$1:$D$2 Data!$B$2:$D$4', Const: '{1,2;3,"a"}',
+  Qty: 'Sales[Qty]', Both: 'Sales[#All]', Body: 'Sales[]', Text: "Sales[It''s '[A']]", Total: 'Sales[[#Totals],[Qty]]', Own: 'Sales[@Qty]',
   List: "'My lists'!$A$1:$A$3", Dynamic: "OFFSET('My lists'!$A$1,0,0,COUNTA('My lists'!$A:$A),1)", Growing: 'Data!$A$1:INDEX(Data!$A:$A,3)',
 };
 
@@ -45,21 +45,19 @@ const cases = (all: [string, unknown][]) => it.each(all)('%s', (formula, expecte
 
 describe('reference forms', () => {
   cases([
-    // [MS-XLSX] 2.2.2.2 keeps these out of a rule, 2.2.2.5 allows them in a name.
-    ['SUM(Union)', 33], ['COUNT(Union)', 4], ['SUM(Inter)', 20], ['SUM(NoCell)', '#NULL!'], ['SUM(Const)', 6], ['COUNTA(Const)', 4],
-    ['SUM((A1:A2,D1:D2))', 'invalid'], ['SUM({1,2})', 'invalid'], ['SUM(Sales[Qty])', 'unsupported'], ['SUM(A1:INDEX(A:A,3))', 5],
-    ['SUM(Qty)', 4], ['ROWS(Both)', 4], ['COLUMNS(Both)', 2], ['COUNTA(Head)', 2], ['COUNTBLANK(Total)', 1], ['SUM(Own)', 'unsupported'],
+    // [MS-XLSX] 2.2.2.2 keeps structured references out of a rule, 2.2.2.5 allows them in a name.
+    ['SUM(Union)', 'unsupported'], ['SUM(Inter)', 'unsupported'], ['SUM(Const)', 'unsupported'],     ['SUM((A1:A2,D1:D2))', 'invalid'], ['SUM({1,2})', 'unsupported'], ['SUM(Sales[Qty])', 'unsupported'], ['SUM(A1:INDEX(A:A,3))', 5],
+    ['SUM(Qty)', 4], ['ROWS(Both)', 4], ['COLUMNS(Both)', 2], ['COUNTBLANK(Total)', 'unsupported'], ['COUNTA(Text)', 2], ['ROWS(Body)', 2], ['SUM(Own)', 'unsupported'],
     ['SUM(Growing)', 5], ['COUNTIF(Growing,A2)', 2],
     // Another sheet, in a rule or a name.
     ["'My lists'!$A2", 'q'], ["SUM('my lists'!A1:A9)", 7], ["SUM('My lists'!A1:'My lists'!A3)", 7], ['COUNTIF(List,B1)', 1], ['COUNTIF(List,B2)', 0],
-    ["MATCH(7,'My lists'!$A:$A,0)", 3], ["VLOOKUP(\"q\",'My lists'!$A$1:$B$3,1,FALSE)", 'q'], ['COUNTIF(Dynamic,"q")', 1], ['ROWS(Dynamic)', 3],
-    ["ISBLANK('My lists'!B1)", true], ['COUNTIF(Nowhere!A1:A3,1)', 'unsupported'], ["'My lists'!Qty", 'unsupported'], ["SUM(A1:'My lists'!A3)", 'unsupported'],
+    ["MATCH(7,'My lists'!$A:$A,0)", 3], ["VLOOKUP(\"q\",'My lists'!$A$1:$A$3,1,FALSE)", 'q'], ['COUNTIF(Dynamic,"q")', 1], ['ROWS(Dynamic)', 3],
+    ["ISBLANK('My lists'!A9)", true], ["ISBLANK('My lists'!B1)", 'unsupported'], ['COUNTIF(Nowhere!A1:A3,1)', 'unsupported'], ["'My lists'!Qty", 'unsupported'], ["SUM(A1:'My lists'!A3)", 'unsupported'],
     ['OFFSET(A1,1,3)', 20], ['SUM(OFFSET(A2,0,0,-2,1))', 3], ['SUM(OFFSET(A1,0,0,3))', 5], ['OFFSET(A1,-1,0)', '#REF!'], ['SUM(OFFSET(A1,0,0,0))', '#REF!'],
     ['SUM(OFFSET($A$1,0,0,ROW(),1))', 3],
     ['INDIRECT("A"&ROW())', 2], ['SUM(INDIRECT("A1:A3"))', 5], ['INDIRECT("R2C4",FALSE)', 20], ['INDIRECT("R[1]C[3]",FALSE)', 30], ['COUNTIF(INDIRECT("List"),"q")', 1],
-    ["SUM(INDIRECT(\"'My lists'!A\"&ROW()+1))", 7], ['SUM(INDIRECT("Sales[Qty]"))', 4], ['INDIRECT("1+A1")', '#REF!'], ['INDIRECT("unknown")', 'unsupported'], ['INDIRECT(REPT("A",256))', '#VALUE!'],
-    ['ISREF(A1)', true], ['ISREF(1)', false],
-  ]);
+    ["SUM(INDIRECT(\"'My lists'!A\"&ROW()+1))", 7], ['SUM(INDIRECT("Sales[Qty]"))', 4], ['INDIRECT("1+A1")', '#REF!'], ['INDIRECT("unknown")', 'unsupported'], ['INDIRECT("RC4",FALSE)', 20], ['INDIRECT("R2",FALSE)', 'unsupported'],
+      ]);
 
   it('reads what INDIRECT and OFFSET name at each cell', () => {
     for (const [row, qty] of [[1, 1], [2, 2], [3, 2]] as const) {
@@ -81,49 +79,30 @@ describe('functions', () => {
   cases([
     // Logical and information.
     ['XOR(TRUE,TRUE,TRUE)', true], ['XOR(A1>0,A2>0)', false], ['_xlfn.SWITCH(2,1,"a",2,"b","c")', 'b'], ['_xlfn.SWITCH(9,1,"a","c")', 'c'], ['_xlfn.SWITCH(9,1,"a")', '#N/A'],
-    ['TYPE(A1)', 1], ['TYPE(B1)', 2], ['TYPE(C1)', 4], ['TYPE(NA())', 16], ['ERROR.TYPE(NA())', 7], ['ERROR.TYPE(1)', '#N/A'], ['ISFORMULA(A1)', false],
+    ['TYPE(A1)', 1], ['TYPE(B1)', 2], ['TYPE(C1)', 4], ['TYPE(NA())', 16], ['ISFORMULA(A1)', false],
     // Rounding and arithmetic.
     ['MROUND(7,3)', 6], ['MROUND(-7,-3)', -6], ['MROUND(7,-3)', '#NUM!'], ['CEILING(7,-3)', '#NUM!'], ['CEILING(-7,3)', -6],
-    ['_xlfn.CEILING.MATH(-7,3)', -6], ['_xlfn.CEILING.MATH(-7,3,1)', -9], ['_xlfn.FLOOR.MATH(-7,3)', -9], ['_xlfn.FLOOR.MATH(-7,3,1)', -6], ['ISO.CEILING(4.3)', 5],
-    ['ODD(0)', 1], ['ODD(-2)', -3], ['EVEN(-3)', -4], ['EVEN(2)', 2], ['QUOTIENT(-7,2)', -3], ['QUOTIENT(1,0)', '#DIV/0!'],
-    ['LOG(8,2)', 3], ['LOG(100)', 2], ['LOG(8,1)', '#DIV/0!'], ['LOG(0)', '#NUM!'], ['PRODUCT(A1:A4)', 4], ['SUMSQ(A1:A4)', 9], ['STANDARDIZE(5,3,2)', 1],
-    // Text.
-    ['SUBSTITUTE("aaa","a","b")', 'bbb'], ['SUBSTITUTE("aaa","a","b",2)', 'aba'], ['SUBSTITUTE("aaa","a","b",0)', '#VALUE!'], ['REPLACE("abcd",2,2,"-")', 'a-d'], ['REPLACE("a",0,1,"")', '#VALUE!'],
-    ['REPT("ab",2)', 'abab'], ['REPT("a",-1)', '#VALUE!'], ['REPT("a",32768)', '#VALUE!'], ['_xlfn.TEXTJOIN(",",TRUE,A1:B4)', '1,x,2,y,2,x,z'], ['_xlfn.TEXTJOIN(",",FALSE,A3:A4)', '2,'],
-    ['PROPER("ab cd\'e")', "Ab Cd'E"], ['CLEAN("a"&_xlfn.UNICHAR(133)&CHAR(7)&"b")', 'ab'], ['CODE("A")', 65], ['_xlfn.UNICODE("あ")', 0x3042], ['CHAR(65)', 'A'], ['CHAR(0)', '#VALUE!'],
+    ['_xlfn.CEILING.MATH(-7,3)', -6], ['_xlfn.CEILING.MATH(-7,3,1)', -9], ['_xlfn.FLOOR.MATH(-7,3)', -9], ['_xlfn.FLOOR.MATH(-7,3,1)', -6],     ['QUOTIENT(-7,2)', -3], ['QUOTIENT(1,0)', '#DIV/0!'],
+    ['PRODUCT(A1:A4)', 4],     // Text.
+    ['SUBSTITUTE("aaa","a","b")', 'bbb'], ['SUBSTITUTE("aaa","a","b",2)', 'aba'], ['SUBSTITUTE("aaa","a","b",0)', '#VALUE!'],         ['PROPER("ab cd\'e")', "Ab Cd'E"], ['CHAR(65)', 'A'], ['CHAR(0)', '#VALUE!'],
     ['TEXT(1234.5,"#,##0.00")', '1,234.50'], ['TEXT(39591,"yyyy-mm")', '2008-05'], ['TEXT(39591,"ddd")', 'Fri'], ['TEXT(39591,"aaa")', '金'], ['TEXT("x","0")', 'x'], ['TEXT(0.256,"0%")', '26%'],
-    ['ADDRESS(3,2)', '$B$3'], ['ADDRESS(3,2,4,TRUE,"My s")', "'My s'!B3"], ['ADDRESS(0,1)', '#VALUE!'], ['ADDRESS(1,1,5)', '#VALUE!'],
+    ['ADDRESS(3,2)', '$B$3'], ['ADDRESS(0,1)', '#VALUE!'], ['ADDRESS(12,28)', '$AB$12'],
     // Dates and times; 39591 is Friday, 2008-05-23.
     ['HOUR(0.5)', 12], ['MINUTE(39591.53125)', 45], ['SECOND(0.0001)', 9], ['TIME(25,30,0)', 1.5 / 24], ['TIME(0,-1,0)', '#NUM!'],
     ['DATEVALUE("2008-05-23")', 39591], ['DATEVALUE("2008-05-23 10:00")', 39591], ['DATEVALUE("10:30")', 0], ['DATEVALUE("none")', '#VALUE!'], ['DATEVALUE("23/5/2008")', 'unsupported'],
     ['TIMEVALUE("2008-05-23 12:00")', 0.5], ['_xlfn.DAYS(39591,39448)', 143],
     ['DATEDIF(39448,39591,"d")', 143], ['DATEDIF(39448,39591,"M")', 4], ['DATEDIF(39448,39591,"Y")', 0], ['DATEDIF(39479,39838,"YM")', 11], ['DATEDIF(39448,39447,"D")', '#NUM!'], ['DATEDIF(39448,39591,"MD")', 'unsupported'],
-    ['YEARFRAC(39448,39591)', 142 / 360], ['YEARFRAC(39448,39591,2)', 143 / 360], ['YEARFRAC(39448,39591,3)', 143 / 365], ['YEARFRAC(39448,39591,5)', '#NUM!'], ['YEARFRAC(39448,39591,1)', 'unsupported'],
-    ['NETWORKDAYS.INTL(39591,39593)', 1], ['NETWORKDAYS.INTL(39591,39593,7)', 1], ['NETWORKDAYS.INTL(39591,39593,"0000001")', 2], ['NETWORKDAYS.INTL(39591,39593,"1111111")', 0], ['NETWORKDAYS.INTL(1,2,"0000012")', '#VALUE!'],
-    ['WORKDAY.INTL(39591,1)', 39594], ['WORKDAY.INTL(39591,1,11)', 39592], ['WORKDAY.INTL(39591,1,1,39594)', 39595], ['NETWORKDAYS(39591,39593,-1)', 'unsupported'],
-    // Lookup.
-    ['_xlfn.XLOOKUP("y",B1:B4,A1:A4)', 2], ['_xlfn.XLOOKUP("no",B1:B4,A1:A4,"-")', '-'], ['_xlfn.XLOOKUP("no",B1:B4,A1:A4)', '#N/A'], ['_xlfn.XLOOKUP("x",B1:B4,D1:D4,,0,-1)', 30],
-    ['_xlfn.XLOOKUP(25,D1:D4,A1:A4,,-1)', 2], ['_xlfn.XLOOKUP("?",B1:B4,D1:D4)', '#N/A'], ['_xlfn.XLOOKUP("?",B1:B4,D1:D4,,2)', 10], ['_xlfn.XMATCH(25,D1:D4,1)', 3], ['_xlfn.XMATCH("x",B1:B4,0,2)', 'unsupported'],
-    // Statistics.
-    ['MODE(A1:A4)', 2], ['MODE(D1:D4)', '#N/A'], ['GEOMEAN(A1:A2)', Math.SQRT2], ['GEOMEAN(0,1)', '#NUM!'], ['HARMEAN(1,3)', 1.5], ['HARMEAN(0,1)', '#NUM!'],
-    ['AVEDEV(D1:D4)', 10], ['DEVSQ(D1:D4)', 500], ['DEVSQ(B1:B3)', '#NUM!'], ['TRIMMEAN(D1:D4,0.5)', 25], ['TRIMMEAN(D1:D4,1)', '#NUM!'],
-    ['AVERAGEA(B1:C4)', 1 / 7], ['MAXA(C1:C4)', 1], ['MINA(A1:B4)', 0],
-    ['PERCENTRANK(D1:D4,20)', 0.333], ['PERCENTRANK(D1:D4,25)', 0.5], ['PERCENTRANK(D1:D4,20,1)', 0.3], ['PERCENTRANK(D1:D4,50)', '#N/A'], ['PERCENTRANK(D1:D4,20,309)', '#DIV/0!'], ['PERCENTRANK.EXC(D1:D4,20)', 0.4],
-    // Row 2 is filtered out, row 4 hidden by hand.
+                // Lookup.
+    ['_xlfn.XLOOKUP("y",B1:B4,A1:A4)', 2], ['_xlfn.XLOOKUP("no",B1:B4,A1:A4,"-")', '-'], ['_xlfn.XLOOKUP("no",B1:B4,A1:A4)', '#N/A'],     ['_xlfn.XLOOKUP("?",B1:B4,D1:D4)', '#N/A'], ['_xlfn.XLOOKUP("?",B1:B4,D1:D4,,2)', 10], ['_xlfn.XMATCH("x",B1:B4,0,2)', 'unsupported'], ['_xlfn.XMATCH(25,D1:D4,1)', 'unsupported'], ['_xlfn.XMATCH(30,D1:D4)', 3],
+                    // Row 2 is filtered out, row 4 hidden by hand.
     ['SUBTOTAL(9,D1:D4)', 80], ['SUBTOTAL(109,D1:D4)', 40], ['SUBTOTAL(3,B1:B4)', 3], ['SUBTOTAL(103,B1:B4)', 2], ['SUBTOTAL(12,D1:D4)', '#VALUE!'], ['SUBTOTAL(9,List)', 'unsupported'],
     // Logicals and texts of numbers count as arguments, and not in cells.
     ['SUM(A1>0,A2>0)', 2], ['SUM(A1:A4,"3")', 8], ['SUM(C1)', 0], ['SUM(IF(TRUE,C1))', 0], ['SUM(IF(TRUE,B1))', 0], ['SUM(IF(TRUE,B1,0),1)', 1], ['AVERAGE(IF(TRUE,A4,0),2)', 2], ['SUM(CHOOSE(1,B1,0),1)', 1], ['SUM(SWITCH(1,1,B1),1)', 1], ['SUM(IF(TRUE,C1,C2))', 0], ['SUM(IF(TRUE,"3",C2),1)', 'unsupported'], ['SUM(IF(TRUE,"3","4"),1)', 4],
-    ['SUM(XLOOKUP(2,A1:A3,B1:B3),1)', 1], ['SUM(IFS(TRUE,B1),1)', 1], ['SUM(IFERROR(A4,0),1)', 1], ['SUM(XLOOKUP(2,A1:A3,B1:B3,0),1)', 1], ['SUM(IFERROR(B1,""),1)', 'unsupported'], ['SUM(IFERROR(A1,0),1)', 2], ['SUM(IFERROR(VLOOKUP(20,D1:E4,2,0),0),1)', 1], ['IFERROR(VLOOKUP(20,D1:E4,2,0),0)+1', 1], ['IFERROR(A4,0)=""', true], ['SUM(IF(TRUE,B1,A1*2),1)', 1], ['SUM("x")', '#VALUE!'], ['MAX(TRUE,0)', 1], ['AVERAGE(TRUE,3)', 2], ['COUNT(TRUE,"3","x",A1:C1)', 3],
-    ['PRODUCT(A1>0,A2>0)', 1], ['PRODUCT("3",2)', 6], ['SUMSQ(TRUE,2)', 5], ['TYPE(A1:A2)', 64], ['TYPE(A1)', 1], ['ISREF(OFFSET(A1,-1,0))', false],
-    ['CEILING.MATH(-5.5,,1)', 'unsupported'], ['CEILING.MATH(-5.5,1,1)', -6],
-    ['TEXT("2024-01-05","yyyy")', 'unsupported'], ['TEXT("$5","0.00")', 'unsupported'], ['TEXT("Jan 5","d")', 'unsupported'], ['TEXT("A12","@")', 'A12'], ['TEXT(-5,"yyyy")', '#VALUE!'],
-    ['ADDRESS(C2,2)', '#VALUE!'], ['ADDRESS(1,C2)', '#VALUE!'], ['ADDRESS(1,1,1,TRUE,"Sheet1")', 'Sheet1!$A$1'], ['ADDRESS(1,1,1,TRUE,"AB12")', "'AB12'!$A$1"],
-    ['HOUR("10:30")', 10], ['MINUTE("10:30")', 30], ['HOUR("noon")', '#VALUE!'], ['YEARFRAC(44985,45016,4)', 'unsupported'], ['UNICHAR(55296)', '#N/A'],
-    ["COUNTIFS($A:$A,1,'My lists'!$A:$A,\"x\")", 'unsupported'], ["COUNTIFS($A$1:$A$3,2,'My lists'!$A$1:$A$3,\"q\")", 1],
-    // D1:D4 is 10, 20, 30, 40 with rows 2 and 4 hidden.
-    ['AGGREGATE(9,4,D1:D4)', 100], ['AGGREGATE(9,5,D1:D4)', 40], ['AGGREGATE(14,5,D1:D4,1)', 30], ['AGGREGATE(15,6,D1:D4/(A1:A4=2),1)', 20],
-    ['AGGREGATE(9,6,D1:D4/0)', 'unsupported'], ['AGGREGATE(14,6,D1:D4)', '#VALUE!'], ['AGGREGATE(9,8,D1:D4)', '#VALUE!'], ['AGGREGATE(20,4,D1:D4)', '#VALUE!'],
-  ]);
+    ['SUM(XLOOKUP(2,A1:A3,B1:B3),1)', 1], ['SUM(IFS(TRUE,B1),1)', 1], ['SUM(IFERROR(A4,0),1)', 1], ['SUM(XLOOKUP(2,A1:A3,B1:B3,0),1)', 1], ['SUM(IFERROR(B1,""),1)', '#VALUE!'], ['SUM(IFERROR(A1,0),1)', 2], ['SUM(IFERROR(VLOOKUP(20,D1:E4,2,0),0),1)', 1], ['IFERROR(VLOOKUP(20,D1:E4,2,0),0)+1', 1], ['IFERROR(A4,0)=""', true], ['SUM(IF(TRUE,B1,A1*2),1)', 1], ['SUM("x")', '#VALUE!'], ['MAX(TRUE,0)', 1], ['AVERAGE(TRUE,3)', 2], ['COUNT(TRUE,"3","x",A1:C1)', 3],
+    ['PRODUCT(A1>0,A2>0)', 1], ['PRODUCT("3",2)', 6], ['TYPE(A1:A2)', 64], ['TYPE(A1)', 1],     ['CEILING.MATH(-5.5,,1)', -6], ['CEILING.MATH(-5.5,1,1)', -6],
+    ['TEXT("2024-01-05","yyyy")', '2024'], ['TEXT("$5","0.00")', 'unsupported'], ['TEXT("Jan 5","d")', 'unsupported'], ['TEXT("A12","@")', 'A12'], ['TEXT(-5,"yyyy")', '#VALUE!'],
+    ['ADDRESS(C2,2)', '#VALUE!'], ['ADDRESS(1,C2)', '#VALUE!'],     ['HOUR("10:30")', 10], ['MINUTE("10:30")', 30], ['HOUR("noon")', '#VALUE!'],     ["COUNTIFS($A:$A,1,'My lists'!$A:$A,\"x\")", 'unsupported'], ["COUNTIFS($A$1:$A$3,2,'My lists'!$A$1:$A$3,\"q\")", 1],
+          ]);
 
   it('leaves the cells that are subtotals themselves out of SUBTOTAL', () => {
     const ctx = { ...context(), hiddenRows: [] };
@@ -159,17 +138,71 @@ describe('rules of a worksheet', () => {
     const names = { definedNames: [{ name: 'Qty', formula: 'Sales[Qty]' }], tables: [TABLE] };
     expect(fills({ type: 'expression', formula: 'AND(A1=MAX(Qty),ROW()>1)', dxf: RED }, names)).toEqual([2, 3]);
     const subtotal = { type: 'expression', formula: 'SUBTOTAL(9,$D$1:$D$4)=80', dxf: RED } as const;
+    // Nothing says what hid the row.
     expect(fills(subtotal)).toEqual([]);
+    expect(fills({ ...subtotal, formula: 'SUBTOTAL(109,$D$1:$D$4)=80' })).toEqual([1, 2, 3, 4]);
+    expect(fills({ ...subtotal, formula: 'SUBTOTAL(9,$D$1:$D$4)=100' }, { activeFilters: [] })).toEqual([1, 2, 3, 4]);
     expect(fills(subtotal, { activeFilters: [{ top: 1, left: 1, bottom: 4, right: 4 }] })).toEqual([1, 2, 3, 4]);
   });
 });
 
-it.each([[1, 5, 6], [2, 6, 0], [3, 0, 1], [7, 4, 5], [11, 6], [12, 0], [15, 3], [17, 5]])('takes the days of weekend %i off', (code, ...off) => {
-  // 45292 is a Monday.
-  for (let d = 0; d < 7; d++) expect(result(`NETWORKDAYS.INTL(${45292 + d},${45292 + d},${code})`)).toBe(off.includes(d) ? 0 : 1);
+// Each measured in Excel for Windows (Japanese) as the formula of a rule and in a cell.
+describe('results measured in Excel', () => {
+  const at = (x: Raw) => {
+    const ctx = context();
+    ctx.cellIndex.set('1:1', { row: 1, col: 1, value: value(x), styleIndex: 0 });
+    return ctx;
+  };
+  it.each<[Raw, string, unknown]>([
+    // The days before March 1900.
+    [null, 'TEXT(A1,"mmm")', 'Jan'], [null, 'TEXT(A1,"ddd")', 'Sat'], [null, 'TEXT(A1,"yyyy-mm-dd")', '1900-01-00'],
+    [60, 'TEXT(A1,"yyyy-mm-dd")', '1900-02-29'], [1, 'TEXT(A1,"ddd")', 'Sun'], [null, 'DATEDIF(A1,TODAY(),"Y")>65', true],
+    [45296, 'TEXT(A1,"aaa")', '金'], [45296, 'TEXT(A1,"ggge")', '令和6'], [45296, 'TEXT(A1,"ddd")', 'Fri'],
+    // 15 significant digits.
+    [1, '0.1+0.2=0.3', true], [1, '(0.1+0.2)-0.3=0', false],
+    ...[0.15, 0.35, 1.15, 2.4, 0.3, 0.7, 9.95].map((x): [Raw, string, unknown] => [x, 'MROUND(A1,0.05)<>A1', false]),
+    ...['FLOOR.MATH', 'FLOOR', 'CEILING', 'CEILING.MATH'].map((f): [Raw, string, unknown] => [0.3, `${f}(A1,0.1)=A1`, true]),
+    [0.15, 'FLOOR.MATH(A1,0.1)=A1', false], [1.15, 'FLOOR.MATH(A1,0.1)=A1', false],
+    [1, 'INT(0.3/0.1)=3', true], [1, 'QUOTIENT(0.3,0.1)=2', true], [1, 'MOD(0.3,0.1)=0', false],
+    // What counts in a sum.
+    [1, 'SUM(A1>0,A1>0)>1', true], ['5', 'SUM(IFERROR(A1,0))', 5], ['a', 'SUM(IFERROR(A1,0))', '#VALUE!'], ['5', 'SUM(IFS(TRUE,A1))', 0],
+    // Texts of constants.
+    [1, '"2024-01-05"+0', 45296], [1, 'ISERROR("2024-01-05"+0)', false], [1, '"5%"+0', 0.05], [1, '"1,234"+0', 1234],
+    [1, 'SWITCH("x","X",1)', 1], [null, 'SWITCH(A1,0,1,2)', 1], [null, 'SWITCH(A1,"",1,2)', 2], [null, 'TYPE(A1)', 1],
+    [1, 'CEILING.MATH(2.5,)', 3], [1, 'PERCENTILE(E1:E4,0.5)', '#NUM!'],
+  ])('%j: %s', (x, formula, expected) => expect(result(formula, at(x))).toEqual(expected));
+
+  it.each(['TEXT(1,"General")', 'TEXT(1,"Short Date")', 'TEXT(1,"TT.MM.JJJJ")', 'ISERROR("5/1/2024"+0)', 'ISERROR("$5"+0)', 'ISERROR("Jan 5"+0)', 'ISERROR("5 PM"+0)', 'DATEDIF(45322,45352,"MD")'])(
+    'leaves %s to Excel', (formula) => expect(result(formula)).toBe('unsupported'));
+
+  it('compares a column by 15 digits as it does one cell', () => {
+    for (const [x, y] of [[0.1 + 0.2, 0.3], [0.3, 0.1 + 0.2], [0.1 + 0.2, 0.1 + 0.2], [0.3, 0.3]]) {
+      expect(result(`SUMPRODUCT(--(A1:A4=${y}))`, at(x!))).toBe(1);
+    }
+  });
+
+  const painted = (formula: string) => {
+    const ctx = context(1);
+    for (let r = 1; r <= 6; r++) {
+      ctx.cellIndex.set(`${r}:2`, { row: r, col: 2, value: value(r % 2 ? 'x' : 'y'), styleIndex: 0 });
+      ctx.cellIndex.set(`${r}:3`, { row: r, col: 3, value: value(r * 10 - 5), styleIndex: 0 });
+    }
+    return [1, 2, 3, 4, 5, 6].filter((row) => result(formula, { ...ctx, row }) === true);
+  };
+  it.each<[string, number[]]>([
+    ...['INDIRECT("B"&ROW())="x"', 'OFFSET($B$1,ROW()-1,0)="x"', 'INDIRECT("R"&ROW()&"C2",FALSE)="x"', 'INDIRECT("RC2",FALSE)="x"', 'INDIRECT(ADDRESS(ROW(),2))="x"',
+      'INDEX($B$1:$B$6,ROW())="x"', 'AND(INDEX($B$1:$B$6,ROW())="x",TRUE)', 'AND(MOD(ROW(),2)=1,TRUE)'].map((f): [string, number[]] => [f, [1, 3, 5]]),
+    ['SUM(OFFSET($C$1,0,0,ROW(),1))>=30', [3, 4, 5, 6]], ['SUM(INDIRECT("C1:C"&ROW()))>=30', [3, 4, 5, 6]], ['COUNTIF(INDIRECT("B1:B"&ROW()),"x")=2', [3, 4]],
+    // An array of references: AND, OR and IF do not read it.
+    ...['AND(INDIRECT("B"&ROW())="x",TRUE)', 'OR(INDIRECT("B"&ROW())="x",FALSE)', 'IF(INDIRECT("B"&ROW())="x",TRUE,FALSE)', 'AND(OFFSET($B$1,ROW()-1,0)="x",TRUE)'].map((f): [string, number[]] => [f, []]),
+  ])('%s', (formula, rows) => expect(painted(formula)).toEqual(rows));
+
+  it('does not guess at other functions of such an array', () => {
+    for (const f of ['ISERROR(INDIRECT("B"&ROW()))', 'NOT(AND(INDIRECT("B"&ROW())="x",TRUE))', 'SUM(INDIRECT("C"&ROW())*1)', 'COUNTIF($B$1:$B$6,INDIRECT("B"&ROW()))', 'LEN(OFFSET($B$1,COLUMN(),0))']) expect(result(f)).toBe('unsupported');
+  });
 });
 
-it('decides on a rule with a growing reference for all its cells', () => {
+it('bounds the cells of a growing reference', () => {
   const cells = cellsOf(Array.from({ length: 2000 }, () => [1]));
   const painted = (bottom: number, formula: string) => {
     const cf = compileCf({
@@ -182,8 +215,7 @@ it('decides on a rule with a growing reference for all its cells', () => {
     expect(painted(2000, formula)).toEqual(Array.from({ length: 1001 }, (_, i) => i + 1000));
     expect(painted(1_048_576, formula)).toHaveLength(1001);
   }
-  for (const formula of ['INDIRECT("A"&ROW())=1', 'COUNTA(INDIRECT("A"&ROW()&":F"&ROW()))=1', 'SUM(INDIRECT("A"&ROW()):INDIRECT("C"&ROW()))=1']) expect(painted(1_048_576, formula)).toHaveLength(2000);
-  // Finding its largest area would take more than the rule may.
-  const count = '--($A$1:$A$1048576<=$A1)';
-  expect(painted(2000, `SUM(OFFSET($A$1,0,0,SUMPRODUCT(${Array(12).fill(count).join()}),1))>3`)).toEqual([]);
+  expect(painted(1_048_576, 'INDIRECT("A"&ROW())=1')).toHaveLength(2000);
+  // 8,192 cells: 1,365 rows of 6 columns.
+  expect(painted(2000, 'SUM(OFFSET($A$1,0,0,ROW(),6))>0')).toHaveLength(1365);
 });

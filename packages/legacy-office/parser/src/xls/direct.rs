@@ -841,7 +841,7 @@ fn empty_worksheet(
         outline_pr: None,
         tab_color: None,
         auto_filter: None,
-        active_filters: Vec::new(),
+        active_filters: None,
         formula_sheets: Vec::new(),
         hyperlinks: Vec::new(),
         comment_refs: Vec::new(),

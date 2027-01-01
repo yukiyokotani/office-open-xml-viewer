@@ -1,7 +1,7 @@
 import {
   below, type Column, type ColumnIndex, compilePattern, criterionNumber, EvalArray, evalArray, type EvalScalar,
   type EvalValue, foldText, formulaError, FormulaErrorValue, FormulaFailure, type FormulaFunction, MAX_AREA_CELLS, operand,
-  type PlainScalar, singleCellValue, textOperandMatch, textOrder, toBool, toNum,
+  type PlainScalar, shown, singleCellValue, textOperandMatch, textOrder, toBool, toNum,
 } from './formula-values.js';
 
 // Lookup functions of the conditional-formatting formula evaluator
@@ -53,6 +53,21 @@ export type Key = number | string | boolean;
 const ERROR = '\ufffe';
 /** Marks the key of a text that spells a number. */
 const SPELLED = '\uffff';
+/** Marks the key of a number with more than 15 significant digits. */
+const LONG = '\ufffd';
+
+/** Adds the rows of the numbers with more than 15 digits under what a comparison
+ *  takes them for. Only a comparison needs them, so the index leaves them out. */
+function addLongNumbers(column: Column): void {
+  const index = columnIndex(column);
+  if (index.long) return;
+  index.long = true;
+  for (const [v, rows] of [...index.equal]) {
+    if (typeof v !== 'number' || Number.isInteger(v) || shown(v) === v) continue;
+    const key = LONG + shown(v);
+    index.equal.set(key, [...index.equal.get(key) ?? [], ...rows].sort((a, b) => a - b));
+  }
+}
 
 /** The index of a column, for the equality tests a rule repeats for every row it
  *  formats. It serves every range that lies in the column. */
@@ -136,8 +151,10 @@ export function areaEquality(area: EvalArray, value: EvalScalar, equal: boolean)
       for (let i = from; i < to; i++) out[(rows[i]! - area.sheet!.top) * area.cols + c] = !equal;
     });
   }
-  for (const i of positions(area, (index) => (value === null ? [0, '', false]
-    : [typeof value === 'string' ? foldText(value) : value]).map((key) => index.equal.get(key)))) out[i] = equal;
+  if (typeof value === 'number') area.eachColumn(addLongNumbers);
+  const keys: Key[] = value === null ? [0, '', false] : typeof value === 'number' ? [shown(value), LONG + shown(value)]
+    : [typeof value === 'string' ? foldText(value) : value];
+  for (const i of positions(area, (index) => keys.map((key) => index.equal.get(key)))) out[i] = equal;
   for (const i of positions(area, (index) => [index.errors])) out[i] = area.at(i);
   return evalArray(out, area.cols, area.more);
 }
@@ -281,38 +298,17 @@ function index(args: EvalValue[]): EvalValue {
   return out.length === 1 ? out[0]! : evalArray(out, part.cols);
 }
 
-/** The position XMATCH and XLOOKUP find (Microsoft's function pages): of an
- * equal element, or with mode -1 or 1 else of the next smaller or larger one,
- * the first or, searching from the end, the last. Without a wildcard mode, `*`
- * and `?` are characters. A blank lookup value, a text over 255 characters and
- * a binary search, whose result for unsorted data is not documented, are
- * unsupported. */
-function extendedPosition(lookup: EvalValue, area: EvalArray, modes: (EvalValue | undefined)[]): number {
-  const [mode, search] = modes.map((v, i) => (v === undefined ? null : operand(singleCellValue(v))) ?? i).map((n) => Math.trunc(toNum(n))) as [number, number];
+/** The position XMATCH and XLOOKUP find (Microsoft's function pages): of the
+ * first equal element. Without the wildcard mode, `*` and `?` are characters.
+ * The next smaller or larger one, another order of the search, a blank value and a
+ * text over 255 characters are unsupported. */
+function extendedPosition(lookup: EvalValue, area: EvalArray, [mode, search]: (EvalValue | undefined)[]): number {
+  const number = (v: EvalValue | undefined, otherwise: number) => toNum(v === undefined ? otherwise : singleCellValue(v) ?? otherwise);
   const value = operand(singleCellValue(lookup));
-  if (![-1, 0, 1, 2].includes(mode) || ![-2, -1, 1, 2].includes(search) || (area.rows > 1 && area.cols > 1)) throw new FormulaFailure('error', '#VALUE!');
-  if (value === null || Math.abs(search) === 2 || (typeof value === 'string' && value.length > 255)) throw new FormulaFailure('unsupported');
-  const v = area.cols > 1 ? row(area, 0) : column(area, 0);
-  if (search === 1) {
-    const i = exactPosition(value, v, mode !== 2);
-    if (i >= 0 || mode === 0 || mode === 2) return i;
-  }
-  const pattern = typeof value !== 'string' || mode !== 2 ? null : compilePattern(value);
-  const folded = typeof value === 'string' ? foldText(value) : value;
-  let best = -1;
-  let exact = false;
-  for (let i = next(v, 0); i < v.n; i = next(v, i + 1)) {
-    const x = at(v, i);
-    if (typeof x !== typeof value) continue;
-    if (pattern !== null ? textOperandMatch(pattern, x as string) : (typeof x === 'string' ? foldText(x) : x) === folded) {
-      best = i;
-      exact = true;
-    } else if (!exact && (mode === 1 || mode === -1) && order(x, value) * mode > 0) {
-      const closer = best < 0 ? 1 : -order(x, at(v, best) as PlainScalar) * mode;
-      if (closer > 0 || (closer === 0 && search < 0)) best = i;
-    }
-  }
-  return best;
+  const kind = number(mode, 0);
+  if ((kind !== 0 && kind !== 2) || number(search, 1) !== 1 || (area.rows > 1 && area.cols > 1)
+    || value === null || (typeof value === 'string' && value.length > 255)) throw new FormulaFailure('unsupported');
+  return exactPosition(value, area.cols > 1 ? row(area, 0) : column(area, 0), !kind);
 }
 
 function extendedMatch(args: EvalValue[]): EvalScalar {
