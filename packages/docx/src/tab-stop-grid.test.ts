@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderDocumentToCanvas } from './renderer.js';
-import { attachBarTabRules } from './layout/paragraph.js';
+import { attachBarTabRules } from './layout/measured-line-plan.js';
 import type { DocParagraph, DocxDocumentModel, SectionProps } from './types.js';
 
 // ECMA-376 §17.3.1.37 (tabs) + §17.15.1.25 (defaultTabStop): a paragraph's

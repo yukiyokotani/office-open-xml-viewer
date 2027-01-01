@@ -8,7 +8,7 @@ import {
   type TableFragmentCursor,
   type TableFragmentLayout,
 } from './layout/table-pagination.js';
-import { layoutParagraph } from './layout/paragraph.js';
+import { layoutParagraph } from './layout/paragraph-slice.js';
 import { layoutTable } from './layout/table.js';
 import type {
   AcquiredParagraphLayoutInput,

@@ -8,7 +8,7 @@ import {
   wordGridLineAdmissionExtentPt,
   wordVerticalRlFinalLineAdmissionExtentPt,
 } from './body-pagination-compatibility.js';
-import { engineContinuation, sliceParagraphLayout } from './paragraph.js';
+import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
 import type { ParagraphLayout, WritingMode } from './types.js';
 
 export interface ParagraphFragmentCursor {

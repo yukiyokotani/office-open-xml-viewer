@@ -19,7 +19,7 @@ import type {
   TableRowLayoutInput,
 } from './types.js';
 import { gapParagraph } from '../test-support/gap-paragraph.test-support.js';
-import { layoutParagraph } from './paragraph.js';
+import { layoutParagraph } from './paragraph-slice.js';
 import { isProcessedPlainDataRoot } from './plain-data.js';
 import { validateFloatingTableRegistryDelta } from './floating-table-transaction.js';
 
