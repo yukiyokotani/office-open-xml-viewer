@@ -112,7 +112,7 @@ describe('functions', () => {
     // Row 2 is filtered out, row 4 hidden by hand.
     ['SUBTOTAL(9,D1:D4)', 80], ['SUBTOTAL(109,D1:D4)', 40], ['SUBTOTAL(3,B1:B4)', 3], ['SUBTOTAL(103,B1:B4)', 2], ['SUBTOTAL(12,D1:D4)', '#VALUE!'], ['SUBTOTAL(9,List)', 'unsupported'],
     // Logicals and texts of numbers count as arguments, and not in cells.
-    ['SUM(A1>0,A2>0)', 2], ['SUM(A1:A4,"3")', 8], ['SUM(C1)', 0], ['SUM(IF(TRUE,C1))', 'unsupported'], ['SUM(IF(TRUE,B1))', 0], ['SUM(IF(TRUE,B1,0),1)', 1], ['AVERAGE(IF(TRUE,A4,0),2)', 2], ['SUM(CHOOSE(1,B1,0),1)', 1], ['SUM(SWITCH(1,1,B1),1)', 1], ['SUM(IF(TRUE,C1,C2))', 0], ['SUM(IF(TRUE,"3",C2),1)', 'unsupported'], ['SUM(IF(TRUE,"3","4"),1)', 4],
+    ['SUM(A1>0,A2>0)', 2], ['SUM(A1:A4,"3")', 8], ['SUM(C1)', 0], ['SUM(IF(TRUE,C1))', 0], ['SUM(IF(TRUE,B1))', 0], ['SUM(IF(TRUE,B1,0),1)', 1], ['AVERAGE(IF(TRUE,A4,0),2)', 2], ['SUM(CHOOSE(1,B1,0),1)', 1], ['SUM(SWITCH(1,1,B1),1)', 1], ['SUM(IF(TRUE,C1,C2))', 0], ['SUM(IF(TRUE,"3",C2),1)', 'unsupported'], ['SUM(IF(TRUE,"3","4"),1)', 4],
     ['SUM(XLOOKUP(2,A1:A3,B1:B3),1)', 1], ['SUM(IFS(TRUE,B1),1)', 1], ['SUM(IFERROR(A4,0),1)', 1], ['SUM(XLOOKUP(2,A1:A3,B1:B3,0),1)', 1], ['SUM(IFERROR(B1,""),1)', 'unsupported'], ['SUM(IFERROR(A1,0),1)', 2], ['SUM("x")', '#VALUE!'], ['MAX(TRUE,0)', 1], ['AVERAGE(TRUE,3)', 2], ['COUNT(TRUE,"3","x",A1:C1)', 3],
     ['PRODUCT(A1>0,A2>0)', 1], ['PRODUCT("3",2)', 6], ['SUMSQ(TRUE,2)', 5], ['TYPE(A1:A2)', 64], ['TYPE(A1)', 1], ['ISREF(OFFSET(A1,-1,0))', false],
     ['CEILING.MATH(-5.5,,1)', 'unsupported'], ['CEILING.MATH(-5.5,1,1)', -6],
