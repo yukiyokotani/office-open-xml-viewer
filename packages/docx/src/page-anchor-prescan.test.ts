@@ -947,7 +947,9 @@ describe('canonical paragraph-owned anchor registry (§20.4.2.3/.20 + §20.4.3.5
       .toBe(drawing.flowBounds.yPt + drawing.flowBounds.heightPt);
     expect(anchored[1]!.flowBounds.heightPt)
       .toBeGreaterThanOrEqual(drawing.flowBounds.heightPt);
-    expect(following).toHaveLength(1);
+    // word-host-anchor-line-deferral: the earlier page is laid out without it.
+    expect(anchored[0]!.lines[0]!.bounds.yPt).toBe(anchored[0]!.flowBounds.yPt);
+    expect(following).toHaveLength(2);
     expect(layout.pages).toHaveLength(3);
   });
 

@@ -63,7 +63,7 @@ function picture(): string {
   return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" '
     + 'simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
     + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>'
-    + `<wp:positionV relativeFrom="paragraph"><wp:posOffset>${-6 * EMU}</wp:posOffset></wp:positionV>`
+    + `<wp:positionV relativeFrom="margin"><wp:posOffset>${300 * EMU}</wp:posOffset></wp:positionV>`
     + `<wp:extent cx="${w}" cy="${h}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>`
     + '<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>'
     + '<wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>'
@@ -98,7 +98,7 @@ function docx(withPicture: boolean, variant: CellVariant = {}): Uint8Array {
     body.push('<w:p><w:pPr><w:widowControl w:val="0"/>'
       + '<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr>'
       + `<w:r><w:t>P${String(p).padStart(3, '0')}</w:t></w:r>${withPicture && p === 9 ? picture() : ''}</w:p>`);
-    // An ordinary table before the carried picture, an adjacent §17.4.37
+    // An ordinary table before the picture, an adjacent §17.4.37
     // pair after it and a table on the second page.
     if (p === 3) body.push(table('single', true, variant));
     if (p === 12) body.push(table('first of pair', true, variant), table('second of pair', false, variant));
@@ -192,11 +192,11 @@ beforeEach(() => {
 });
 
 describe('cross-pass retained table memo', () => {
-  it('serves the host-carry pass from the first pass without changing the layout', () => {
+  it('serves the second anchor pass from the first pass without changing the layout', () => {
     const document = model(true);
     const memoized = layOut(document, true);
     // Single, two adjacent members and the page-two table: each acquired
-    // once by the first pass and served again to the carried-anchor pass.
+    // once by the first pass and served again to the pass that settles the picture.
     expect(memo.stores).toBe(4);
     expect(memo.hits).toBe(4);
     // Both members of the adjacent pair took the logical-table path.
