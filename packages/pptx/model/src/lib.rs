@@ -1554,21 +1554,39 @@ pub struct GroupTransform {
 }
 
 impl GroupTransform {
+    /// This group in its parent's child space, or on the slide without one.
+    /// Nested groups are placed from the outermost inwards.
+    pub fn placed_in(&self, parent: Option<&PlacedGroup>) -> PlacedGroup {
+        let parent = parent.map_or(DrawingGroupTransform::IDENTITY, |group| group.transform);
+        PlacedGroup {
+            transform: parent.compose_group(DrawingGroupSpec {
+                off_x: self.x as f64,
+                off_y: self.y as f64,
+                ext_x: self.cx as f64,
+                ext_y: self.cy as f64,
+                child_off_x: self.ch_x as f64,
+                child_off_y: self.ch_y as f64,
+                child_ext_x: self.ch_cx as f64,
+                child_ext_y: self.ch_cy as f64,
+                rotation_degrees: self.rot,
+                flip_h: self.flip_h,
+                flip_v: self.flip_v,
+            }),
+            child_space: (self.ch_x, self.ch_y, self.ch_cx, self.ch_cy),
+        }
+    }
+}
+
+/// A group with all its ancestors applied.
+#[derive(Clone, Debug)]
+pub struct PlacedGroup {
+    transform: DrawingGroupTransform,
+    child_space: (i64, i64, i64, i64),
+}
+
+impl PlacedGroup {
     pub fn apply_to_transform(&self, t: Transform) -> Transform {
-        let mapped = DrawingGroupTransform::from_group(DrawingGroupSpec {
-            off_x: self.x as f64,
-            off_y: self.y as f64,
-            ext_x: self.cx as f64,
-            ext_y: self.cy as f64,
-            child_off_x: self.ch_x as f64,
-            child_off_y: self.ch_y as f64,
-            child_ext_x: self.ch_cx as f64,
-            child_ext_y: self.ch_cy as f64,
-            rotation_degrees: self.rot,
-            flip_h: self.flip_h,
-            flip_v: self.flip_v,
-        })
-        .apply_rect(DrawingRect {
+        let mapped = self.transform.apply_rect(DrawingRect {
             x: t.x as f64,
             y: t.y as f64,
             width: t.cx as f64,
@@ -1629,14 +1647,10 @@ fn serialize_tagged_shape<S: serde::Serializer>(
     }
 }
 
-pub fn apply_group_transform_to_element(el: &mut SlideElement, gt: &GroupTransform) {
+/// Moves an element from the child space of its group to the slide.
+pub fn apply_group_transform_to_element(el: &mut SlideElement, gt: &PlacedGroup) {
     match el {
         SlideElement::Shape(s) => {
-            if let Some(fallback) = &mut s.math_fallback {
-                for element in &mut fallback.elements {
-                    apply_group_transform_to_element(element, gt);
-                }
-            }
             let t = Transform {
                 x: s.x,
                 y: s.y,
@@ -1703,14 +1717,9 @@ pub fn apply_group_transform_to_element(el: &mut SlideElement, gt: &GroupTransfo
             }
         }
         SlideElement::Table(tbl) => {
-            if let Some(fallback) = &mut tbl.math_fallback {
-                for element in &mut fallback.elements {
-                    apply_group_transform_to_element(element, gt);
-                }
-            }
             // If the table has no xfrm (zero dimensions), it fills the group's child space.
             let (ex, ey, ecx, ecy) = if tbl.width == 0 && tbl.height == 0 {
-                (gt.ch_x, gt.ch_y, gt.ch_cx, gt.ch_cy)
+                gt.child_space
             } else {
                 (tbl.x, tbl.y, tbl.width, tbl.height)
             };
@@ -1735,7 +1744,7 @@ pub fn apply_group_transform_to_element(el: &mut SlideElement, gt: &GroupTransfo
         SlideElement::Chart(chart) => {
             // If the chart graphicFrame has no xfrm (zero dimensions), it fills the group's child space.
             let (ex, ey, ecx, ecy) = if chart.width == 0 && chart.height == 0 {
-                (gt.ch_x, gt.ch_y, gt.ch_cx, gt.ch_cy)
+                gt.child_space
             } else {
                 (chart.x, chart.y, chart.width, chart.height)
             };

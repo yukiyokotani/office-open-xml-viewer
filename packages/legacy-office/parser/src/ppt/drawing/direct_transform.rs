@@ -96,13 +96,16 @@ pub(super) fn group<R, C, S>(
     }))
 }
 
-/// Ancestors are ordered outermost first. Applying in reverse preserves the
-/// same local-to-parent composition as nested DrawingML groups, without XML.
-pub(super) fn flatten(mut leaf: Transform, ancestors: &[GroupTransform]) -> Transform {
-    for group in ancestors.iter().rev() {
-        leaf = group.apply_to_transform(leaf);
+/// Ancestors are ordered outermost first, as nested DrawingML groups are placed.
+pub(super) fn flatten(leaf: Transform, ancestors: &[GroupTransform]) -> Transform {
+    let mut placed = None;
+    for group in ancestors {
+        placed = Some(group.placed_in(placed.as_ref()));
     }
-    leaf
+    match placed {
+        Some(group) => group.apply_to_transform(leaf),
+        None => leaf,
+    }
 }
 
 #[cfg(test)]
