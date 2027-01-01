@@ -458,6 +458,7 @@ fn flush_streamed_rows(
     prev_row_idx: &mut u32,
     shared_strings: &[SharedString],
     theme_colors: &[String],
+    date1904: bool,
 ) -> Result<Vec<ProjectedWorksheetRow>, String> {
     if pending.is_empty() {
         return Ok(Vec::new());
@@ -497,6 +498,7 @@ fn flush_streamed_rows(
             shared_strings,
             theme_colors,
             &mut shared_formulas,
+            date1904,
         )?;
         rows.push(ProjectedWorksheetRow {
             row,
@@ -518,6 +520,7 @@ fn parse_row_node(
     shared_strings: &[SharedString],
     theme_colors: &[String],
     shared_formulas: &mut Vec<SharedFormulaCell>,
+    date1904: bool,
 ) -> Result<Row, String> {
     // ECMA-376 §18.3.1.73 makes `@r` optional; honor an explicit value when
     // present. When omitted, take the running previous row + 1 (implicit
@@ -550,6 +553,7 @@ fn parse_row_node(
         shared_strings,
         theme_colors,
         shared_formulas,
+        date1904,
     )?;
     Ok(Row {
         index: row_idx,
@@ -900,6 +904,7 @@ struct StreamedRowBatch {
 struct RowProjectionInputs<'a> {
     shared_strings: &'a [SharedString],
     theme_colors: &'a [String],
+    date1904: bool,
 }
 
 impl StreamedRowBatch {
@@ -934,6 +939,7 @@ impl StreamedRowBatch {
         &mut self,
         shared_strings: &[SharedString],
         theme_colors: &[String],
+        date1904: bool,
         ready_rows: &mut VecDeque<ProjectedWorksheetRow>,
     ) -> Result<(), WorksheetProjectorError> {
         for row in flush_streamed_rows(
@@ -941,6 +947,7 @@ impl StreamedRowBatch {
             &mut self.previous_index,
             shared_strings,
             theme_colors,
+            date1904,
         )? {
             self.geometry.record(row.row.index, row.row.height);
             ready_rows.push_back(row);
@@ -971,11 +978,21 @@ impl StreamedRowBatch {
         // batch-arena ceiling. A single row may exceed that batching target but
         // has already passed the separate hard row-projection invariant above.
         if self.would_exceed_byte_ceiling(&row) {
-            self.dispatch(inputs.shared_strings, inputs.theme_colors, ready_rows)?;
+            self.dispatch(
+                inputs.shared_strings,
+                inputs.theme_colors,
+                inputs.date1904,
+                ready_rows,
+            )?;
         }
         self.push(row);
         if self.should_dispatch() {
-            self.dispatch(inputs.shared_strings, inputs.theme_colors, ready_rows)?;
+            self.dispatch(
+                inputs.shared_strings,
+                inputs.theme_colors,
+                inputs.date1904,
+                ready_rows,
+            )?;
         }
         Ok(())
     }
@@ -1042,6 +1059,7 @@ where
     /// A limit that is crossed is not reported to the package.
     optional: bool,
     plain_rows: Option<PlainRowReader>,
+    date1904: bool,
     finished_tail: Option<StreamedWorksheetRows>,
     shared_strings: Option<S>,
     theme_colors: Option<T>,
@@ -1127,6 +1145,7 @@ where
             cached_cells_only: false,
             optional: false,
             plain_rows: None,
+            date1904: false,
             finished_tail: None,
             shared_strings: Some(shared_strings),
             theme_colors: Some(theme_colors),
@@ -1184,6 +1203,7 @@ where
                     .as_ref()
                     .expect("active projector owns theme colors")
                     .as_ref(),
+                date1904: self.date1904,
             },
             &mut self.ready_rows,
         )
@@ -1373,7 +1393,8 @@ where
                     let mut scope = String::new();
                     append_wrapped_row(&mut scope, "", &bindings)?;
                     if parse_guarded(&scope).is_ok() {
-                        self.plain_rows = PlainRowReader::new(bindings, max_row_bytes);
+                        self.plain_rows =
+                            PlainRowReader::new(bindings, max_row_bytes, self.date1904);
                     }
                 }
             }
@@ -1617,6 +1638,7 @@ where
                 .as_ref()
                 .expect("active projector owns theme colors")
                 .as_ref(),
+            self.date1904,
             &mut self.ready_rows,
         )?;
         self.reader.take();
@@ -1643,7 +1665,8 @@ where
     /// The next row in document order, unless the projector has to read it.
     fn next_plain_row(&mut self) -> Result<Option<ProjectedWorksheetRow>, WorksheetProjectorError> {
         // Rows the projector batched precede the next one.
-        self.row_batch.dispatch(&[], &[], &mut self.ready_rows)?;
+        self.row_batch
+            .dispatch(&[], &[], self.date1904, &mut self.ready_rows)?;
         if let Some(row) = self.ready_rows.pop_front() {
             return Ok(Some(row));
         }
@@ -1824,6 +1847,7 @@ where
         shared_strings: S,
         theme_colors: T,
         shared_formulas: Option<SharedFormulas>,
+        date1904: bool,
     ) -> Self {
         let mut projector = Self::with_limits_and_reporter(
             source,
@@ -1838,6 +1862,7 @@ where
             Some(reporter),
         );
         projector.shared_formulas = shared_formulas;
+        projector.date1904 = date1904;
         projector
     }
 }
@@ -1848,7 +1873,7 @@ impl WorksheetRowProjector<Box<dyn Read>, Rc<[SharedString]>, Rc<[String]>> {
     /// `style_index`. Rows may omit everything else. The reporter is derived
     /// before the stream moves into the reader, so parser limits and inflation
     /// can never be charged to different operations.
-    pub(super) fn cached_cells(entry: PackageEntryStream) -> Result<Self, String> {
+    pub(super) fn cached_cells(entry: PackageEntryStream, date1904: bool) -> Result<Self, String> {
         let part = entry.part_name().to_string();
         let reporter = entry.limit_reporter()?;
         let mut projector = Self::from_owned_reader(
@@ -1858,6 +1883,7 @@ impl WorksheetRowProjector<Box<dyn Read>, Rc<[SharedString]>, Rc<[String]>> {
             Rc::from([]),
             Rc::from([]),
             None,
+            date1904,
         );
         projector.cached_cells_only = true;
         Ok(projector)
@@ -2052,6 +2078,7 @@ mod worksheet_streaming_tests {
                     shared_strings,
                     theme_colors,
                     &mut Vec::new(),
+                    false,
                 )
                 .expect("reference worksheet row parses");
                 heights.record(row.index, row.height);
@@ -2320,12 +2347,21 @@ mod worksheet_streaming_tests {
         cached_cells_from(xml, cached_cells_only).map(|(rows, shell, _)| (rows, shell))
     }
 
-    /// The same of any source, and a lower bound of the rows the plain row
-    /// reader served: rows with a cell that omits its reference do not count.
     #[allow(clippy::type_complexity)]
     fn cached_cells_from(
         source: impl Read,
         cached_cells_only: bool,
+    ) -> Option<(Vec<(u32, bool, Vec<crate::Cell>)>, String, usize)> {
+        cached_cells_from_with_date1904(source, cached_cells_only, false)
+    }
+
+    /// The same of any source, and a lower bound of the rows the plain row
+    /// reader served: rows with a cell that omits its reference do not count.
+    #[allow(clippy::type_complexity)]
+    fn cached_cells_from_with_date1904(
+        source: impl Read,
+        cached_cells_only: bool,
+        date1904: bool,
     ) -> Option<(Vec<(u32, bool, Vec<crate::Cell>)>, String, usize)> {
         let mut projector = WorksheetRowProjector::with_limits(
             source,
@@ -2338,6 +2374,7 @@ mod worksheet_streaming_tests {
         );
         projector.shared_formulas = None;
         projector.cached_cells_only = cached_cells_only;
+        projector.date1904 = date1904;
         let mut rows = Vec::new();
         let mut plain = 0;
         loop {
@@ -2623,6 +2660,44 @@ mod worksheet_streaming_tests {
     }
 
     #[test]
+    fn plain_rows_and_projector_match_on_iso_date_cells_for_both_date_systems() {
+        let xml = concat!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+            r#"<row r="1">"#,
+            r#"<c r="A1" t="d"><v>2026-11-01T00:00:00.000Z</v></c>"#,
+            r#"<c r="B1" t="d"><v>1900-02-28</v></c>"#,
+            r#"<c r="C1" t="d"><v>1900-03-01</v></c>"#,
+            r#"<c r="D1" t="d"><v>2026-11-01T00:00:00+08:00</v></c>"#,
+            r#"<c r="E1" t="d"><v>12:30:00</v></c>"#,
+            r#"</row>"#,
+            r#"</sheetData></worksheet>"#,
+        );
+        for (date1904, expected_a1) in [(false, 46327.0), (true, 44865.0)] {
+            let (plain_rows, plain_shell, plain_count) =
+                cached_cells_from_with_date1904(xml.as_bytes(), true, date1904)
+                    .expect("plain rows parse");
+            let (proj_rows, proj_shell, _) =
+                cached_cells_from_with_date1904(xml.as_bytes(), false, date1904)
+                    .expect("projector parses");
+            assert_eq!(plain_count, 1, "row must be served by PlainRowReader");
+            assert_eq!(plain_shell, proj_shell);
+            assert_eq!(format!("{plain_rows:?}"), format!("{proj_rows:?}"));
+            match &plain_rows[0].2[0].value {
+                CellValue::Number { number } => assert_eq!(*number, expected_a1),
+                other => panic!("expected Number({expected_a1}), got {other:?}"),
+            }
+            assert!(matches!(
+                &plain_rows[0].2[3].value,
+                CellValue::Text { text, .. } if text == "2026-11-01T00:00:00+08:00"
+            ));
+            assert!(matches!(
+                &plain_rows[0].2[4].value,
+                CellValue::Text { text, .. } if text == "12:30:00"
+            ));
+        }
+    }
+
+    #[test]
     fn package_backed_projector_limit_poisons_sibling_operation() {
         const PART: &str = "xl/worksheets/sheet1.xml";
         let oversized_text = "x".repeat(STREAMED_XML_EVENT_BYTES + 64);
@@ -2655,7 +2730,7 @@ mod worksheet_streaming_tests {
             .expect("sibling operation starts");
         let entry = operation.open_entry(PART).expect("worksheet stream opens");
         let mut projector =
-            WorksheetRowProjector::cached_cells(entry).expect("package projector starts");
+            WorksheetRowProjector::cached_cells(entry, false).expect("package projector starts");
 
         let error = projector
             .next_item()
@@ -2792,6 +2867,7 @@ mod worksheet_streaming_tests {
                 RowProjectionInputs {
                     shared_strings: &[],
                     theme_colors: &[],
+                    date1904: false,
                 },
                 &mut VecDeque::new(),
             )

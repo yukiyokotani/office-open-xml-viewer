@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { utcDateToExcelSerial } from '@silurus/ooxml-core';
 import { cellDisplayTexts, fitGeneralNumber, formatCellValue, formatCellValueWithColor, formatGeneralNumber, indexStyleNumFmts, numberFormatPaintTexts } from './number-format.js';
 import type { Cell, Styles } from './types.js';
 
@@ -866,4 +867,37 @@ it('repeats a long text no further than a cell can hold', () => {
   const cell = { ...numCell(0), value: { type: 'text', text: 'x'.repeat(20_000) } } as Cell;
   expect(formatCellValue(cell, styles('@@'))).toBe('x'.repeat(40_000));
   expect(formatCellValue(cell, styles('@'.repeat(500)))).toBe('x'.repeat(40_000));
+});
+
+describe('ISO 8601 date cells (t="d", ECMA-376 §18.18.11)', () => {
+  // Verifies the TypeScript formatting boundary for the Excel serials emitted
+  // by the Rust `t="d"` parser (`packages/xlsx/parser/src/worksheet.rs`),
+  // contrasting parsed numeric serials with unsupported text-fallback payloads.
+  // True `.xlsx` -> WASM -> TS formatting requires rebuilding WASM via
+  // `pnpm --filter @silurus/ooxml-xlsx wasm` (not loaded in this pure-TS unit
+  // test).
+  it('applies date number formats to serials produced by t="d" in both 1900 and 1904 systems', () => {
+    const serial1900 = utcDateToExcelSerial(new Date('2026-11-01T00:00:00.000Z'), false);
+    const serial1904 = utcDateToExcelSerial(new Date('2026-11-01T00:00:00.000Z'), true);
+    expect(serial1900).toBe(46327);
+    expect(serial1904).toBe(44865);
+
+    // Parsed `t="d"` numeric serials format with `yyyy-mm-dd` instead of leaking
+    // the raw ISO string (`2026-11-01T00:00:00.000Z`).
+    expect(formatCellValue(numCell(serial1900), styles('yyyy-mm-dd'), null, false)).toBe('2026-11-01');
+    expect(formatCellValue(numCell(serial1904), styles('yyyy-mm-dd'), null, true)).toBe('2026-11-01');
+
+    const withTime = utcDateToExcelSerial(new Date('2026-11-01T12:30:45.000Z'), false);
+    expect(formatCellValue(numCell(withTime), styles('yyyy-mm-dd hh:mm:ss'), null, false)).toBe('2026-11-01 12:30:45');
+
+    // Unsupported `t="d"` payloads (e.g. timezone offsets) fall back to text and
+    // pass through date-only formats unchanged.
+    const fallbackText: Cell = {
+      row: 1,
+      col: 1,
+      value: { type: 'text', text: '2026-11-01T00:00:00+08:00' },
+      styleIndex: 0,
+    };
+    expect(formatCellValue(fallbackText, styles('yyyy-mm-dd'), null, false)).toBe('2026-11-01T00:00:00+08:00');
+  });
 });

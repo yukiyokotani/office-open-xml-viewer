@@ -91,6 +91,7 @@ pub(super) struct PlainRowReader {
     /// Attribute prefixes in scope whose namespace carries no MCE meaning.
     prefixes: Vec<String>,
     misses: u32,
+    date1904: bool,
 }
 
 /// Why a row was not read.
@@ -106,6 +107,7 @@ impl PlainRowReader {
     pub(super) fn new(
         bindings: Vec<(Option<String>, String)>,
         max_row_bytes: usize,
+        date1904: bool,
     ) -> Option<Self> {
         if !bindings
             .iter()
@@ -123,6 +125,7 @@ impl PlainRowReader {
             max_row_bytes,
             prefixes,
             misses: 0,
+            date1904,
         })
     }
 
@@ -146,6 +149,7 @@ impl PlainRowReader {
                 attributes: [(b"", ""); MAX_PLAIN_ATTRIBUTES],
                 attribute_count: 0,
                 explicit_cells: true,
+                date1904: self.date1904,
             };
             let mut row_anchor = *previous_row;
             match scan.row(&mut row_anchor) {
@@ -176,6 +180,7 @@ struct Scan<'a> {
     attributes: [(&'a [u8], &'a str); MAX_PLAIN_ATTRIBUTES],
     attribute_count: usize,
     explicit_cells: bool,
+    date1904: bool,
 }
 
 impl<'a> Scan<'a> {
@@ -408,7 +413,7 @@ impl<'a> Scan<'a> {
                 explicit_breaks: false,
             })
         } else {
-            cached_cell_value(cell_type, value.as_deref())
+            cached_cell_value(cell_type, value.as_deref(), self.date1904)
         };
         Ok(Cell {
             col,

@@ -312,7 +312,7 @@ pub(crate) fn finalize_projected_sheet_reusing(
     // The picture, chart and shape loaders share one read and parse of each
     // drawing part. Reused parts may leave no loader that needs them.
     let needs_drawings = reuse.as_ref().is_none_or(|parts| parts.charts.is_none());
-    let mut reference_session = WorksheetReferenceSession::default();
+    let mut reference_session = WorksheetReferenceSession::for_date_system(shared.date1904);
     if let Some(parts) = reuse.as_mut() {
         reference_session.adopt_reusable_sources(std::mem::take(&mut parts.reference_sources));
     }

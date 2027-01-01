@@ -1376,6 +1376,7 @@ pub(crate) fn parse_row_cells(
     _shared_strings: &[SharedString],
     theme_colors: &[String],
     shared_formulas: &mut Vec<SharedFormulaCell>,
+    date1904: bool,
 ) -> Result<Vec<Cell>, String> {
     let mut cells = Vec::new();
     // ECMA-376 §18.3.1.4 (CT_Cell, sml.xsd) makes `@r` on `<c>` optional with no
@@ -1458,7 +1459,7 @@ pub(crate) fn parse_row_cells(
                 None => CellValue::Empty,
             }
         } else {
-            cached_cell_value(cell_type, v_node.map(|n| n.text().unwrap_or("")))
+            cached_cell_value(cell_type, v_node.map(|n| n.text().unwrap_or("")), date1904)
         };
 
         // Furigana display resolves as `cell/@ph ?? row/@ph ?? false`:
@@ -1481,10 +1482,149 @@ pub(crate) fn parse_row_cells(
     Ok(cells)
 }
 
+/// Parse an ISO 8601 date or date-time (`t="d"`, ECMA-376 §18.18.11) into an
+/// Excel serial date-time (§18.17.4.1), matching `utcDateToExcelSerial` for
+/// whole dates and acting as the exact inverse of `excelSerialToUtcDate` in
+/// `packages/core/src/excel-date.ts` (including keeping `1900-02-28` times on
+/// day `59.x` rather than the phantom leap day `60.x`).
+///
+/// Normative ECMA-376 §18.17.4.1 writes timezone-naive `YYYY-MM-DD` and
+/// `YYYY-MM-DDThh:mm[:ss[.frac]]` values (years `0001..=9999`). As a
+/// compatibility policy for JS/ISO-8601 producers (e.g. `Date.toISOString()`),
+/// a single trailing `Z` is also accepted as a literal wall-clock date/time.
+/// Numeric timezone offsets (`+08:00`, `-05:00`), time-only values (`12:30:00`),
+/// invalid calendar dates (`0000-01-01`, `1900-02-29`, `2023-02-29`),
+/// out-of-range clock fields and dates before the workbook's epoch
+/// intentionally return `None` so the cell falls back to literal text without
+/// guessing.
+fn parse_iso_date_to_excel_serial(text: &str, date1904: bool) -> Option<f64> {
+    let parse_digits = |slice: &[u8]| -> Option<u32> {
+        let mut value = 0u32;
+        for &b in slice {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            value = value * 10 + u32::from(b - b'0');
+        }
+        Some(value)
+    };
+
+    // Strip at most one trailing 'Z' (UTC designator). Timezone offsets like
+    // `+08:00` or `-05:00` remain in `bytes` and fail validation below.
+    let bytes = text.as_bytes();
+    let bytes = bytes.strip_suffix(b"Z").unwrap_or(bytes);
+    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+
+    let year = i64::from(parse_digits(&bytes[0..4])?);
+    let month = parse_digits(&bytes[5..7])?;
+    let day = parse_digits(&bytes[8..10])?;
+    if year == 0 || !(1..=12).contains(&month) {
+        return None;
+    }
+    let is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return None,
+    };
+    if day < 1 || day > max_day {
+        return None;
+    }
+
+    let rest = &bytes[10..];
+    let time_fraction = if rest.is_empty() {
+        0.0
+    } else {
+        if rest.len() < 6 || rest[0] != b'T' || rest[3] != b':' {
+            return None;
+        }
+        let hour = parse_digits(&rest[1..3])?;
+        let minute = parse_digits(&rest[4..6])?;
+        if hour >= 24 || minute >= 60 {
+            return None;
+        }
+        let mut second = 0u32;
+        let mut nanos = 0u64;
+        let tail = &rest[6..];
+        if !tail.is_empty() {
+            if tail.len() < 3 || tail[0] != b':' {
+                return None;
+            }
+            second = parse_digits(&tail[1..3])?;
+            if second >= 60 {
+                return None;
+            }
+            let frac = &tail[3..];
+            if !frac.is_empty() {
+                if frac.len() < 2 || frac[0] != b'.' {
+                    return None;
+                }
+                let digits = &frac[1..];
+                if !digits.iter().all(u8::is_ascii_digit) {
+                    return None;
+                }
+                let mut scale = 100_000_000u64;
+                for &b in digits.iter().take(9) {
+                    nanos += u64::from(b - b'0') * scale;
+                    scale /= 10;
+                }
+            }
+        }
+        let total_nanos = (u64::from(hour) * 3600 + u64::from(minute) * 60 + u64::from(second))
+            * 1_000_000_000
+            + nanos;
+        total_nanos as f64 / 86_400_000_000_000.0
+    };
+
+    // Proleptic Gregorian days since 1970-01-01 (Howard Hinnant's algorithm).
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let unix_days = era * 146_097 + doe - 719_468;
+
+    // 1900 base date: 1899-12-30 (-25569). 1904 base date: 1904-01-01 (-24107).
+    const BASE_1900_UNIX_DAYS: i64 = -25_569;
+    const BASE_1904_UNIX_DAYS: i64 = -24_107;
+
+    let serial_day = if date1904 {
+        unix_days - BASE_1904_UNIX_DAYS
+    } else {
+        // Lotus 1-2-3 leap-year bug: serial 60 is the non-existent 1900-02-29.
+        // Dates on or before 1900-02-28 (raw_days <= 60) shift down by 1 so
+        // 1900-01-01 -> 1 and 1900-02-28 -> 59; 1900-03-01 (raw_days == 61)
+        // and later pass through unchanged, skipping serial 60.
+        let raw_days = unix_days - BASE_1900_UNIX_DAYS;
+        if raw_days <= 60 {
+            raw_days - 1
+        } else {
+            raw_days
+        }
+    };
+
+    // Excel has no date before serial 0; keep such a value readable as text
+    // instead of a negative serial that a date format can only fill with `#`.
+    if serial_day < 0 {
+        return None;
+    }
+    Some(serial_day as f64 + time_fraction)
+}
+
 /// The cached value of a cell that is not an inline string. `value` is the
 /// `<v>` text, `None` without a `<v>`. `<v>` is `ST_Xstring` whatever the cell
 /// type; only text is searched for escapes, since no other value holds one.
-pub(crate) fn cached_cell_value(cell_type: &str, value: Option<&str>) -> CellValue {
+pub(crate) fn cached_cell_value(cell_type: &str, value: Option<&str>, date1904: bool) -> CellValue {
     let text = value.unwrap_or("");
     let plain_text = || CellValue::Text {
         text: xstring(text),
@@ -1511,6 +1651,12 @@ pub(crate) fn cached_cell_value(cell_type: &str, value: Option<&str>) -> CellVal
         },
         "e" => CellValue::Error {
             error: text.to_string(),
+        },
+        // ECMA-376 §18.18.11 `ST_CellType` `d`: ISO 8601 date stored as a
+        // serial date-time number so number formats and date formulas apply.
+        "d" => match parse_iso_date_to_excel_serial(text, date1904) {
+            Some(number) => CellValue::Number { number },
+            None => plain_text(),
         },
         _ => match text.parse::<f64>() {
             Ok(number) => CellValue::Number { number },
@@ -1998,5 +2144,241 @@ mod cached_empty_string_regression_tests {
             matches!(&cells[4].value, CellValue::Text { text, .. } if text.is_empty()),
             "shared-formula follower preserves its explicit empty string cache"
         );
+    }
+}
+
+#[cfg(test)]
+mod iso_date_cell_tests {
+    use super::*;
+    use crate::archive::XlsxArchive;
+    use crate::parse_sheet_model_native;
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    fn assert_number_close(value: &CellValue, expected: f64, label: &str) {
+        match value {
+            CellValue::Number { number } => {
+                assert!(
+                    (*number - expected).abs() < 1e-11,
+                    "{label}: expected {expected}, got {number}"
+                );
+            }
+            other => panic!("{label}: expected Number({expected}), got {other:?}"),
+        }
+    }
+
+    fn minimal_workbook_bytes(
+        workbook_pr: &str,
+        sheet1_xml: &str,
+        sheet2_xml: Option<&str>,
+    ) -> Vec<u8> {
+        let mut sheets_xml = r#"<sheet name="Sheet1" sheetId="1" r:id="rId1"/>"#.to_string();
+        let mut rels_xml = r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>"#.to_string();
+        if sheet2_xml.is_some() {
+            sheets_xml.push_str(r#"<sheet name="Data" sheetId="2" r:id="rId2"/>"#);
+            rels_xml.push_str(r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>"#);
+        }
+        let workbook_xml = format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{workbook_pr}<sheets>{sheets_xml}</sheets></workbook>"#
+        );
+        let workbook_rels = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels_xml}</Relationships>"#
+        );
+        let mut buf = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let opts = SimpleFileOptions::default();
+            for (path, body) in [
+                ("xl/workbook.xml", workbook_xml.as_str()),
+                ("xl/_rels/workbook.xml.rels", workbook_rels.as_str()),
+                ("xl/worksheets/sheet1.xml", sheet1_xml),
+            ] {
+                zip.start_file(path, opts).unwrap();
+                zip.write_all(body.as_bytes()).unwrap();
+            }
+            if let Some(sheet2) = sheet2_xml {
+                zip.start_file("xl/worksheets/sheet2.xml", opts).unwrap();
+                zip.write_all(sheet2.as_bytes()).unwrap();
+            }
+            crate::write_test_content_types(&mut zip);
+            zip.finish().unwrap();
+        }
+        buf
+    }
+
+    #[test]
+    fn iso_date_cells_parse_to_excel_serials_in_1900_system() {
+        // ECMA-376 §18.18.11 `t="d"` ISO 8601 dates/datetimes in the 1900 date system.
+        let xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">
+          <c r="A1" t="d"><v>2026-11-01</v></c>
+          <c r="B1" t="d"><v>2026-11-01T00:00:00.000Z</v></c>
+          <c r="C1" t="d"><v>2026-11-01T12:30</v></c>
+          <c r="D1" t="d"><v>2026-11-01T12:30:45</v></c>
+          <c r="E1" t="d"><v>2026-11-01T12:30:45.500Z</v></c>
+          <c r="F1" t="d"><v>2026-11-01T00:00:00.125</v></c>
+          <c r="G1" t="d"><v>2026-11-01Z</v></c>
+          <c r="H1" t="d"><v>1900-01-01</v></c>
+          <c r="I1" t="d"><v>1900-02-28</v></c>
+          <c r="J1" t="d"><v>1900-02-28T12:00:00</v></c>
+          <c r="K1" t="d"><v>1900-03-01</v></c>
+          <c r="L1" t="d"><v>2024-02-29T12:00:00</v></c>
+          <c r="M1" t="d"><v>2000-02-29</v></c>
+          <c r="N1" t="d"><v>1899-12-31</v></c>
+          <c r="O1" t="d"><v>9999-12-31</v></c>
+        </row></sheetData></worksheet>"#;
+        let (ws, _) = parse_worksheet(xml, &[], &[], "Sheet1").unwrap();
+        let cells = &ws.rows[0].cells;
+        assert_number_close(&cells[0].value, 46327.0, "YYYY-MM-DD");
+        assert_number_close(&cells[1].value, 46327.0, "YYYY-MM-DDT00:00:00.000Z");
+        assert_number_close(
+            &cells[2].value,
+            46327.0 + 45_000.0 / 86_400.0,
+            "YYYY-MM-DDThh:mm",
+        );
+        assert_number_close(
+            &cells[3].value,
+            46327.0 + 45_045.0 / 86_400.0,
+            "YYYY-MM-DDThh:mm:ss",
+        );
+        assert_number_close(
+            &cells[4].value,
+            46327.0 + 45_045.5 / 86_400.0,
+            "YYYY-MM-DDThh:mm:ss.fffZ",
+        );
+        assert_number_close(
+            &cells[5].value,
+            46327.0 + 0.125 / 86_400.0,
+            "fractional seconds",
+        );
+        assert_number_close(&cells[6].value, 46327.0, "YYYY-MM-DDZ");
+        assert_number_close(&cells[7].value, 1.0, "1900-01-01");
+        assert_number_close(&cells[8].value, 59.0, "1900-02-28 before Lotus leap gap");
+        assert_number_close(
+            &cells[9].value,
+            59.5,
+            "1900-02-28T12:00:00 before Lotus leap gap",
+        );
+        assert_number_close(&cells[10].value, 61.0, "1900-03-01 after Lotus leap gap");
+        assert_number_close(&cells[11].value, 45351.5, "2024-02-29T12:00:00 leap day");
+        assert_number_close(
+            &cells[12].value,
+            36585.0,
+            "2000-02-29 century leap day (% 400)",
+        );
+        assert_number_close(&cells[13].value, 0.0, "1899-12-31 serial 0");
+        assert_number_close(
+            &cells[14].value,
+            2_958_465.0,
+            "9999-12-31 upper display bound",
+        );
+    }
+
+    #[test]
+    fn iso_date_cells_fall_back_to_text_for_offsets_time_only_and_invalid_values() {
+        let cases = [
+            "2026-11-01T00:00:00+08:00",
+            "2026-11-01T00:00:00-05:00",
+            "2026-11-01T00:00:00.000+08:00",
+            "12:30:00",
+            "0000-01-01",
+            "1850-06-15",
+            "1899-12-30",
+            "1900-02-29",
+            "2023-02-29",
+            "2026-13-01",
+            "2026-04-31",
+            "2026-11-01T24:00:00",
+            "2026-11-01T25:00",
+            "2026-11-01T12:60",
+            "2026-11-01T12:00:60",
+            "2026-11-01T12:00:00.",
+            "2026-11-01 00:00:00",
+            "not-a-date",
+        ];
+        let mut cells_xml = String::new();
+        for (i, value) in cases.iter().enumerate() {
+            let col = (b'A' + i as u8) as char;
+            cells_xml.push_str(&format!(r#"<c r="{col}1" t="d"><v>{value}</v></c>"#));
+        }
+        cells_xml.push_str(r#"<c r="Z1" t="d"><v/></c>"#);
+        let xml = format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">{cells_xml}</row></sheetData></worksheet>"#
+        );
+        let (ws, _) = parse_worksheet(&xml, &[], &[], "Sheet1").unwrap();
+        let cells = &ws.rows[0].cells;
+        for (cell, expected) in cells.iter().zip(cases.iter()) {
+            assert!(
+                matches!(&cell.value, CellValue::Text { text, .. } if text == expected),
+                "expected literal text fallback for {expected:?}, got {:?}",
+                cell.value
+            );
+        }
+        assert!(
+            matches!(cells.last().unwrap().value, CellValue::Empty),
+            "empty <v/> stays Empty"
+        );
+    }
+
+    #[test]
+    fn iso_date_cells_respect_workbook_date1904_across_native_cursor_and_cross_sheet_refs() {
+        let data_sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">
+          <c r="A1" t="d"><v>1904-01-01</v></c>
+          <c r="B1" t="d"><v>2026-11-01T00:00:00.000Z</v></c>
+        </row></sheetData></worksheet>"#;
+        let sparkline_sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><sheetData><row r="1">
+          <c r="A1" t="d"><v>2026-11-01T00:00:00.000Z</v></c>
+        </row></sheetData><extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}"><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Data!A1:B1</xm:f><xm:sqref>C1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>"#;
+
+        for (workbook_pr, expected_a1_data, expected_b1_data) in [
+            ("", 1462.0, 46327.0),
+            (r#"<workbookPr date1904="1"/>"#, 0.0, 44865.0),
+        ] {
+            let bytes = minimal_workbook_bytes(workbook_pr, sparkline_sheet, Some(data_sheet));
+            // 1. Native full parse path (`parse_sheet_model_native`)
+            let ws = parse_sheet_model_native(&bytes, 0, "Sheet1").unwrap();
+            assert_number_close(
+                &ws.rows[0].cells[0].value,
+                expected_b1_data,
+                "native sheet1 A1",
+            );
+            // Cross-sheet sparkline reference exercises `WorksheetReferenceSession` → `PlainRowReader`.
+            assert_eq!(ws.sparkline_groups.len(), 1);
+            assert_eq!(
+                ws.sparkline_groups[0].sparklines[0].values,
+                vec![Some(expected_a1_data), Some(expected_b1_data)],
+                "cross-sheet reference under {workbook_pr:?}"
+            );
+
+            // 2. Resumable cursor path (`XlsxArchive::open_sheet_cursor` / `pull_sheet_cursor_inner`)
+            let mut archive = XlsxArchive::new(bytes, None, None, None).unwrap();
+            archive.open_sheet_cursor(1, "Data").unwrap();
+            let mut pulled_rows = Vec::new();
+            for _ in 0..8 {
+                let chunk = archive.pull_sheet_cursor_inner(128).unwrap();
+                let value: serde_json::Value = serde_json::from_slice(&chunk).unwrap();
+                match value["kind"].as_str() {
+                    Some("rows") => {
+                        if let Some(rows) = value["rows"].as_array() {
+                            pulled_rows.extend(rows.iter().cloned());
+                        }
+                    }
+                    Some("finished") => break,
+                    _ => {}
+                }
+            }
+            assert_eq!(pulled_rows.len(), 1);
+            let a1 = &pulled_rows[0]["cells"][0]["value"];
+            let b1 = &pulled_rows[0]["cells"][1]["value"];
+            assert_eq!(a1["type"].as_str(), Some("number"), "cursor Data A1: {a1}");
+            assert!(
+                (a1["number"].as_f64().unwrap() - expected_a1_data).abs() < 1e-11,
+                "cursor Data A1: {a1}"
+            );
+            assert_eq!(b1["type"].as_str(), Some("number"), "cursor Data B1: {b1}");
+            assert!(
+                (b1["number"].as_f64().unwrap() - expected_b1_data).abs() < 1e-11,
+                "cursor Data B1: {b1}"
+            );
+        }
     }
 }
