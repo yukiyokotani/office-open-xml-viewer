@@ -3061,12 +3061,13 @@ function acquireSelectedNoteSeparatorBand(
 }
 
 /** WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL applies in compatibility mode 15,
- * with or without a document line grid (§17.6.5). */
+ * with or without a document line grid (§17.6.5), and
+ * WORD_HOST_ANCHOR_LINE_DEFERRAL in every mode. */
 function hostFloatDeferralFacts(
-  compat: Readonly<{ hostFloatBottomMarginDeferral: boolean }>,
+  compat: Readonly<{ hostFloatBottomMarginDeferral: boolean; deferredAnchorMovesParagraph: boolean }>,
   layout: ParagraphLayout,
 ): Readonly<{ hostFloatsByLine?: readonly (readonly HostFloatAnchor[])[] }> {
-  if (!compat.hostFloatBottomMarginDeferral) return {};
+  if (!compat.hostFloatBottomMarginDeferral && !compat.deferredAnchorMovesParagraph) return {};
   const byLine = hostWrappingFloatsByLine(layout);
   return byLine.some((floats) => floats.length > 0) ? { hostFloatsByLine: byLine } : {};
 }
@@ -3544,6 +3545,8 @@ function prescanBodyPageAnchors(
       ];
     }
     if (anchor.kind === 'host-drawing') {
+      // The anchor may already stand in an earlier column of the page.
+      if (sessionState.floatRegistry.entries.some((entry) => entry.occurrenceId === anchor.occurrenceId)) return [];
       // WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: register the first-placement
       // geometry at page start; the anchor paragraph keeps the same frame.
       const { carry } = anchor;

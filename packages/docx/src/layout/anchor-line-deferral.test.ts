@@ -888,6 +888,61 @@ describe('WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE', () => {
   });
 });
 
+// Word PDF exports: word-host-anchor-line-deferral, word-wrapping-float-page-top.
+describe('WORD_HOST_ANCHOR_LINE_DEFERRAL', () => {
+  const place = (special: Readonly<Record<number, Paragraph>>, mode: number | undefined, columns = 1) => {
+    const result = layout(docx(columns === 1 ? 32 : 58, special, columns, mode));
+    return { placed: lines(result), tops: pictures(result) };
+  };
+  const at = (anchor: Anchor): Paragraph => ({ anchors: [{ relativeFrom: 'paragraph', ...anchor }] });
+
+  it('moves the anchor with a raised drawing that pushes it off the page, and leaves the page unwrapped', () => {
+    for (const mode of [11, 12, 14, undefined]) {
+      const { placed, tops } = place({ 24: at({ wrap: 'topAndBottom' }) }, mode);
+      expect(placed.get('P023'), String(mode)).toMatchObject({ page: 1, yPt: 624 });
+      expect(tops.get(24), String(mode)).toMatchObject([{ page: 2, yPt: 72 }]);
+      expect(placed.get('P024'), String(mode)).toMatchObject({ page: 2, yPt: 372 });
+    }
+  });
+
+  it('moves the anchor of a drawing with a negative offset alike, at the top of the page or of the text', () => {
+    for (const [mode, top] of [[14, 0], [15, 72]] as const) {
+      const { placed, tops } = place({ 24: at({ wrap: 'topAndBottom', heightPt: 200, yPt: -200 }) }, mode);
+      expect(placed.get('P023'), String(mode)).toMatchObject({ page: 1, yPt: 624 });
+      expect(tops.get(24), String(mode)).toMatchObject([{ page: 2, yPt: top }]);
+      expect(placed.get('P024'), String(mode)).toMatchObject({ page: 2, yPt: top + 200 });
+    }
+  });
+
+  it('moves the whole anchor paragraph before mode 15 and the lines from the anchor on in mode 15', () => {
+    const paragraph = {
+      ...at({ wrap: 'topAndBottom', heightPt: 200, yPt: -200 }), lines: 3, anchorAfterLine: 2, widowControl: false,
+    };
+    expect(place({ 22: paragraph }, 14).placed.get('P022')).toMatchObject({ page: 2 });
+    expect(place({ 22: paragraph }, 15).placed.get('P022')).toMatchObject({ page: 1, yPt: 600 });
+  });
+
+  it('keeps an earlier drawing that fits and moves a later one', () => {
+    const { placed, tops } = place({
+      20: at({ wrap: 'square', widthPt: 60, xPt: 408, heightPt: 300 }), 24: at({ wrap: 'topAndBottom' }),
+    }, 14);
+    expect(tops.get(20)).toMatchObject([{ page: 1, yPt: 492 }]);
+    expect(tops.get(24)).toMatchObject([{ page: 2, yPt: 72 }]);
+    expect(placed.get('P023')).toMatchObject({ page: 1, yPt: 624 });
+  });
+
+  it('wraps the lines of a later column around a raised drawing, and moves its anchor to the next page', () => {
+    // 27 lines a column; line 51 is the 25th of the second column.
+    const beside = place({ 51: at({ wrap: 'square', widthPt: 100, xPt: 246 }) }, 14, 2);
+    expect(beside.tops.get(51)).toMatchObject([{ page: 1, yPt: 492 }]);
+    expect(beside.placed.get('P044')!.xPt).toBe(beside.placed.get('P051')!.xPt);
+    expect(beside.placed.get('P044')!.xPt).toBeGreaterThan(beside.placed.get('P043')!.xPt);
+    const across = place({ 51: at({ wrap: 'topAndBottom', xPt: 246 }) }, 14, 2);
+    expect(across.tops.get(51)).toMatchObject([{ page: 2, yPt: 72 }]);
+    expect(across.placed.get('P050')).toMatchObject({ page: 1, yPt: 624 });
+  });
+});
+
 describe('hostFloatBottomMarginPlan', () => {
   const float = (key: string, topPt: number, bottomPt: number, lineBottomPt: number) =>
     Object.freeze({ key, topPt, bottomPt, lineBottomPt });

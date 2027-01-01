@@ -195,6 +195,7 @@ import {
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
   wordFrameAuthoredWidthPt,
+  wordWrappingFloatMinTopPt,
   wordWrappingFloatPageRisePt,
   wordWrappingFloatsStayOnPage,
 } from './anchor-compatibility.js';
@@ -7005,6 +7006,11 @@ function acquireAnchorOccurrence(
       if (risePt > 0) translateAnchor(axes ? { xPt: -axes.c * risePt, yPt: -axes.d * risePt } : { xPt: 0, yPt: -risePt });
     }
     const wrapped = placedResult.geometry.wrapBounds !== null && placedResult.geometry.wrap.kind !== 'none';
+    if (wrapped && page && anchorFrames?.margin && !physicalPage && options.anchorCellBounds === undefined
+      && options.source.story === 'body' && anchorAxisOwnership(placedResult, 'vertical') === 'host') {
+      const topPt = wordWrappingFloatMinTopPt(compatOf(options.environment), page, anchorFrames.margin);
+      if (placedRect.yPt < topPt) translateAnchor({ xPt: 0, yPt: topPt - placedRect.yPt });
+    }
     const moves = wrapped ? options.anchorReflowMoves : undefined;
     const held = moves?.held.get(occurrenceId);
     // `word-vertical-section-upright-block-table`: a drawing pinned for

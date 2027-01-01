@@ -1419,6 +1419,8 @@ type PageWrapDestination = Readonly<{
   pageIndex: number;
   flowDomainId: string;
   carry: CarriedHostAnchor;
+  /** `pageStartIdentity` of the page whose place the carry holds. */
+  pageStart: string;
 }> | Readonly<{
   kind: 'frame';
   occurrenceId: string;
@@ -1435,6 +1437,14 @@ type PageWrapDestination = Readonly<{
   runKey: string;
   pageIndex: number;
   flowDomainId: string;
+}> | Readonly<{
+  /** WORD_HOST_ANCHOR_LINE_DEFERRAL: the line anchoring this drawing may not
+   * stand on this page. Never prescanned. */
+  kind: 'host-drawing-deferral';
+  occurrenceId: string;
+  paragraphSource: SourceRef;
+  pageIndex: number;
+  pageStart: string;
 }>;
 
 /** Where the anchor paragraph of a frame run started, against its frames. */
@@ -2027,6 +2037,17 @@ function* paginateBodyPassSteps(
     if (anchors.length === 0 && passAnchors.length === 0) return;
     registerPageStartAnchors(at, passAnchors.length === 0 ? anchors : Object.freeze([...anchors, ...passAnchors]));
   };
+  const hostAnchorDeferrals = new Map<string, string[]>();
+  for (const destination of anchorDestinations?.values() ?? []) {
+    if (destination.kind !== 'host-drawing-deferral') continue;
+    const at = `${destination.pageIndex}|${sourceKey(destination.paragraphSource)}`;
+    hostAnchorDeferrals.set(at, [...hostAnchorDeferrals.get(at) ?? [], destination.occurrenceId]);
+  }
+  /** WORD_HOST_ANCHOR_LINE_DEFERRAL: the paragraph's drawings whose anchor
+   * line may not stand on the current page. */
+  const hostAnchorsDeferredHere = (source: SourceRef): readonly string[] => (
+    hostAnchorDeferrals.size === 0 ? []
+      : hostAnchorDeferrals.get(`${state.flow.pageIndex}|${sourceKey(source)}`) ?? []);
   const deferralContext: AnchorLineDeferralContext = Object.freeze({
     reads: serializedAnchorInputs,
   });
@@ -2346,8 +2367,14 @@ function* paginateBodyPassSteps(
       if (opensSamePageColumnRegion) {
         yield* prescanPageAnchors(state, nextEntryIndex);
       } else if (nextLocation.flowDomainId !== previousFlowDomainId) {
-        const pinned = textTableAnchorsAt(nextLocation);
-        if (pinned.length > 0) registerPageStartAnchors(nextLocation, pinned);
+        // A later column takes the carried drawings of its own text. They are
+        // no prescan read: a pass without carries ends at the first page that
+        // needs one (`carryBounded`).
+        const carried = anchorDestinations === null ? []
+          : plannedPageStartAnchors(anchorDestinations, nextLocation.pageIndex, nextLocation.flowDomainId)
+            .filter(({ kind }) => kind === 'host-drawing');
+        const opening = [...textTableAnchorsAt(nextLocation), ...carried];
+        if (opening.length > 0) registerPageStartAnchors(nextLocation, Object.freeze(opening));
       }
       // Only the overflow call sites pass suppressFirstParagraphSpaceBefore,
       // so an authored column break or a same-page section start never opens
@@ -5070,6 +5097,12 @@ function* paginateBodyPassSteps(
             if (keptLines?.some((keys) => anchorLineDeferred(keys))) {
               keepSetBlockedByDeferral = true;
             }
+            const deferredHere = hostAnchorsDeferredHere(nextBlock.source);
+            if (deferredHere.length > 0 && !compat.deferredAnchorMovesParagraph
+              && (continues ? following.hostFloatsByLine : following.hostFloatsByLine?.slice(0, keptLineCount))
+                ?.some((floats) => floats.some(({ key }) => deferredHere.includes(key)))) {
+              keepSetBlockedByDeferral = true;
+            }
             // The successor was acquired at its projected position, so its
             // host float and line bounds are already in page coordinates.
             if (hostFloatDeferralRegion && following.hostFloatsByLine
@@ -5315,12 +5348,18 @@ function* paginateBodyPassSteps(
         // moves on, and the lines left behind are acquired again without the
         // moved floats. A line that starts its region stays, its crossing
         // floats lose their text wrap, and the page ends after it.
+        const movesWholeParagraph = (): boolean => compat.deferredAnchorMovesParagraph
+          && cursor!.boundary === null && pageCanGainSpaceByRelocating();
         let hostFloatLineBreak: number | undefined;
         let hostFloatKeptAtRegionStart = false;
-        if (hostFloatDeferralRegion && acquired.hostFloatsByLine) {
+        // WORD_HOST_ANCHOR_LINE_DEFERRAL ends the page in the same way.
+        const deferredHostAnchors = hostAnchorsDeferredHere(block.source);
+        if (deferredHostAnchors.length > 0 && movesWholeParagraph()) {
+          hostFloatLineBreak = 0;
+        } else if ((hostFloatDeferralRegion || deferredHostAnchors.length > 0) && acquired.hostFloatsByLine) {
           const firstLineMayMove = pageCanGainSpaceByRelocating();
           const initial = acquired;
-          const moving = new Set<string>();
+          const moving = new Set<string>(deferredHostAnchors);
           const stuck = new Set<string>();
           const lifts = new Map<string, number>();
           const reacquire = () => session.measureParagraph(Object.freeze({
@@ -5328,6 +5367,7 @@ function* paginateBodyPassSteps(
             deferredHostAnchorKeys: Object.freeze([...moving, ...stuck].sort()),
             hostAnchorLiftsPt: Object.freeze([...lifts].sort(([left], [right]) => left.localeCompare(right))),
           }));
+          if (moving.size > 0) acquired = reacquire();
           // Each step defers, fixes or lifts at least one more float; the
           // bound only guards against a wrap that keeps re-crossing.
           for (let attempt = 0; attempt < HOST_FLOAT_PLAN_ATTEMPTS; attempt += 1) {
@@ -5346,7 +5386,7 @@ function* paginateBodyPassSteps(
               acquired = reacquire();
               continue;
             }
-            const plan: HostFloatBottomMarginPlan = acquired.hostFloatsByLine
+            const plan: HostFloatBottomMarginPlan = hostFloatDeferralRegion && acquired.hostFloatsByLine
               ? hostFloatBottomMarginPlan(acquired.hostFloatsByLine, unreservedBodyBottomPt!, anchored)
               : Object.freeze({ lifts: Object.freeze([]) });
             let changed = false;
@@ -5484,6 +5524,25 @@ function* paginateBodyPassSteps(
           };
         };
         let { selected, notePlans } = selectFragment(acquired);
+        if (compat.deferredAnchorMovesParagraph && acquired.hostFloatsByLine
+          && (selected.nextCursor || selected.requiresFreshFlowRegion)) {
+          // WORD_HOST_ANCHOR_LINE_DEFERRAL within one paragraph: the lines of
+          // this page do not wrap around a drawing anchored in a later line.
+          // Where its anchor line fits only without it, the paragraph moves.
+          const later = new Set(acquired.hostFloatsByLine.slice(selected.fragment?.lines.length ?? 0).flat()
+            .map(({ key }) => key));
+          const unwrapped = later.size === 0 ? null : session.measureParagraph(Object.freeze({
+            ...acquisitionRequest, deferredHostAnchorKeys: Object.freeze([...later].sort()),
+          }));
+          const anchorLine = unwrapped ? anchorLineIndexOf(unwrapped.layout, later) : undefined;
+          if (unwrapped && anchorLine) {
+            const choice = selectFragment(unwrapped);
+            const pushesItself = (choice.selected.fragment?.lines.length ?? 0) > anchorLine;
+            acquired = unwrapped;
+            ({ selected, notePlans } = !pushesItself ? choice
+              : selectFragment(unwrapped, movesWholeParagraph() ? 0 : anchorLine));
+          }
+        }
         if (keepNextCut && selected.fragment && selected.nextCursor === null) {
           // All of it fits, but not what it is kept with.
           if (compat.keepNextSplit === 'last-lines') {
@@ -8147,8 +8206,10 @@ function plannedPageStartAnchors(
   flowDomainId: string,
 ): PageStartAnchors {
   return Object.freeze([...plan.values()]
-    .filter((destination): destination is Exclude<PageWrapDestination, { kind: 'frame-deferral' }> => (
-      destination.kind !== 'frame-deferral'
+    .filter((destination): destination is Exclude<
+      PageWrapDestination, { kind: 'frame-deferral' | 'host-drawing-deferral' }
+    > => (
+      destination.kind !== 'frame-deferral' && destination.kind !== 'host-drawing-deferral'
       && destination.pageIndex === pageIndex && destination.flowDomainId === flowDomainId
     ))
     .map((destination) => destination.kind === 'drawing'
@@ -8208,6 +8269,7 @@ function hostAnchorCarryPlan(layout: DocumentLayout): Map<string, PageWrapDestin
     // Line bands of the paragraphs already laid out on this page: a carry
     // that meets none of them cannot change the page.
     const earlierBands: Array<Readonly<{ topPt: number; bottomPt: number }>> = [];
+    const pageStart = pageStartIdentity(page);
     for (const node of page.layers.body) {
       if (node.kind !== 'paragraph') continue;
       const bands = node.lines.length > 0
@@ -8302,6 +8364,7 @@ function hostAnchorCarryPlan(layout: DocumentLayout): Map<string, PageWrapDestin
           pageIndex: page.pageIndex,
           flowDomainId: node.flowDomainId,
           carry,
+          pageStart,
         }));
       }
       pending();
@@ -8339,17 +8402,58 @@ function carriedFloatRect(carry: CarriedHostAnchor): FloatRect {
   };
 }
 
-/** The carried drawings of `applied` that stayed on their page with their
- * carried frame: a carried drawing whose anchor paragraph lands elsewhere, or
- * that §20.4.2.3 collision avoidance moved off its carried frame, is dropped
- * for good. */
-function keptHostAnchorCarries(
+/** The content a page starts with: what one page proves holds only while the
+ * pages before it end at the same place. */
+function pageStartIdentity(page: LayoutPage | undefined): string {
+  const node = page?.layers.body[0];
+  if (!node) return '';
+  const part = node.kind === 'paragraph' ? node.lines[0]?.range.start : node.kind === 'table' ? node.rows[0]?.id : '';
+  return `${sourceKey(node.source)}|${part}`;
+}
+
+function startsSamePage(
+  destination: Readonly<{ pageIndex: number; pageStart: string }>,
+  layout: DocumentLayout,
+): boolean {
+  return destination.pageStart === pageStartIdentity(layout.pages[destination.pageIndex]);
+}
+
+function hostDeferralKey(occurrenceId: string, pageIndex: number): string {
+  return `host-deferral|${occurrenceId}|${pageIndex}`;
+}
+
+/**
+ * What a pass that registered the carried drawings of `applied` proves about
+ * them. `trials` are the ones this run tests; the others stayed on their page
+ * in an earlier run. A drawing whose anchor stays on its page with the carried
+ * frame keeps its carry, also where its anchor moved to a later column; one
+ * that §20.4.2.3 collision avoidance moved off that frame loses it for good
+ * (`lost`). WORD_HOST_ANCHOR_LINE_DEFERRAL: where registering them pushed an
+ * anchor off the page, the first pushed trial in flow order is the one that
+ * Word rejects there. It is deferred when no later trial was registered with
+ * it; otherwise the later ones are left out and the next pass tests it again.
+ * Where the page does not start with the content that the carry was resolved
+ * with, the pass proves nothing and the drawing keeps its test.
+ */
+function testedHostAnchorCarries(
   applied: ReadonlyMap<string, PageWrapDestination> | null,
   layout: DocumentLayout,
+  trials: ReadonlySet<string>,
+  lost: Set<string>,
 ): Map<string, PageWrapDestination> {
   const kept = new Map<string, PageWrapDestination>();
-  if (!applied) return kept;
-  const landed = new Map<string, Readonly<{ at: string; bounds: LayoutRect | undefined }>>();
+  const byPage = new Map<number, Array<Extract<PageWrapDestination, { kind: 'host-drawing' }>>>();
+  for (const [key, destination] of applied ?? []) {
+    if (destination.kind === 'host-drawing-deferral') kept.set(key, destination);
+    if (destination.kind !== 'host-drawing') continue;
+    if (!startsSamePage(destination, layout)) {
+      kept.set(key, destination);
+      continue;
+    }
+    byPage.set(destination.pageIndex, [...byPage.get(destination.pageIndex) ?? [], destination]);
+  }
+  if (byPage.size === 0) return kept;
+  const landed = new Map<string, Readonly<{ order: number; pageIndex: number; bounds: LayoutRect | undefined }>>();
   for (const page of layout.pages) {
     for (const node of page.layers.body) {
       if (node.kind !== 'paragraph') continue;
@@ -8359,7 +8463,8 @@ function keptHostAnchorCarries(
         landed.set(
           drawing.anchorLayer.acquisitionOccurrenceId ?? drawing.anchorLayer.occurrenceId,
           Object.freeze({
-            at: `${page.pageIndex}|${node.flowDomainId}`,
+            order: landed.size,
+            pageIndex: page.pageIndex,
             bounds: collisions.get(drawing.anchorLayer.occurrenceId),
           }),
         );
@@ -8369,12 +8474,28 @@ function keptHostAnchorCarries(
   const sameRect = (left: LayoutRect | undefined, right: LayoutRect) => left !== undefined
     && left.xPt === right.xPt && left.yPt === right.yPt
     && left.widthPt === right.widthPt && left.heightPt === right.heightPt;
-  for (const [key, destination] of applied) {
-    if (destination.kind !== 'host-drawing') continue;
-    const observed = landed.get(key);
-    if (observed?.at === `${destination.pageIndex}|${destination.flowDomainId}`
-      && sameRect(observed.bounds, destination.carry.bounds)) {
-      kept.set(key, destination);
+  const orderOf = (key: string): number => landed.get(key)?.order ?? -1;
+  for (const [pageIndex, registered] of byPage) {
+    const pushed = registered.filter(({ occurrenceId }) => (landed.get(occurrenceId)?.pageIndex ?? -1) > pageIndex)
+      .sort((left, right) => orderOf(left.occurrenceId) - orderOf(right.occurrenceId));
+    const first = pushed.find(({ occurrenceId }) => trials.has(occurrenceId)) ?? pushed[0];
+    const later = new Set(first === undefined ? [] : registered
+      .map(({ occurrenceId }) => occurrenceId)
+      .filter((key) => trials.has(key) && orderOf(key) > orderOf(first.occurrenceId)));
+    for (const destination of registered) {
+      const key = destination.occurrenceId;
+      if (later.has(key)) continue;
+      if (destination === first && later.size === 0) {
+        kept.set(hostDeferralKey(key, pageIndex), Object.freeze({
+          kind: 'host-drawing-deferral', occurrenceId: key, paragraphSource: destination.paragraphSource, pageIndex,
+          pageStart: destination.pageStart,
+        }));
+      } else if (pushed.includes(destination)
+        || (landed.get(key)?.pageIndex === pageIndex && sameRect(landed.get(key)!.bounds, destination.carry.bounds))) {
+        kept.set(key, destination);
+      } else {
+        lost.add(key);
+      }
     }
   }
   return kept;
@@ -8981,6 +9102,9 @@ function* paginateBodyWithAnchorConvergenceSteps(
   // the plan its returned pass applied.
   let convergedPlan: ReadonlyMap<string, PageWrapDestination> = new Map();
   let convergedFloors: ReadonlyMap<string, number> = new Map();
+  // The carried drawings that the current run tests, and those without a carry.
+  let hostTrials: ReadonlySet<string> = new Set();
+  const lostHostCarries = new Set<string>();
   const converge = function* (
     // `null` throughout, matching the solver's first-pass `previous`: an
     // unseeded run has no applied plan, which is not an omitted argument.
@@ -9050,7 +9174,9 @@ function* paginateBodyWithAnchorConvergenceSteps(
                   appliedDeferrals.size > 0 ? appliedDeferrals : null,
                 );
             const observed = pageAnchorDestinationPlan(pass.layout, regionTables);
-            for (const [key, destination] of keptHostAnchorCarries(appliedPlan, pass.layout)) {
+            for (const [key, destination] of testedHostAnchorCarries(
+              appliedPlan, pass.layout, hostTrials, lostHostCarries,
+            )) {
               observed.set(key, destination);
             }
             for (const [key, destination] of keptFrameCarries(appliedPlan, pass)) {
@@ -9319,26 +9445,44 @@ function* paginateBodyWithAnchorConvergenceSteps(
   };
   const settled = yield* carryFree();
   if (pageScopedFloorProof) pageScopedFloorProofPasses.add(settled);
-  const settledPlan = convergedPlan;
-  const settledFloors = convergedFloors;
   // WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: carry each qualifying
   // paragraph-relative drawing, with the geometry of its first placement, to
-  // the start of its page so earlier lines wrap around it. A carried drawing
-  // whose paragraph then lands elsewhere is dropped, so the carried set only
-  // shrinks and the run terminates.
-  const hostPlan = hostAnchorCarryPlan(settled.layout);
+  // the start of its page so earlier lines wrap around it. Each run tests the
+  // drawings not tested on their page before (testedHostAnchorCarries): it
+  // keeps a carry, ends it for good, or defers the anchor from that page. The
+  // longer text, or a deferred anchor, can give drawings of this or a later
+  // page a place that needs a carry, and can make a later page start with other
+  // content than its carries and deferrals were found with, which ends them.
+  // So runs repeat until there is neither.
   let carried = settled;
-  if (hostPlan.size > 0) {
-    const carriedPlan = new Map<string, PageWrapDestination>(pageAnchorDestinationPlan(settled.layout, regionTables));
-    for (const [key, destination] of hostPlan) carriedPlan.set(key, destination);
-    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size);
+  let hostCarryCount = 0;
+  for (let round = 0; ; round += 1) {
+    const base = new Map(round === 0 ? pageAnchorDestinationPlan(settled.layout, regionTables) : convergedPlan);
+    let ended = false;
+    for (const [key, destination] of base) {
+      if ((destination.kind !== 'host-drawing' && destination.kind !== 'host-drawing-deferral')
+        || startsSamePage(destination, carried.layout)) continue;
+      base.delete(key);
+      ended = true;
+    }
+    // A frame that ended shaped this layout, so the next run finds the places.
+    const trials = ended ? [] : [...hostAnchorCarryPlan(carried.layout)].filter(([key, { pageIndex }]) => (
+      base.get(key)?.kind !== 'host-drawing' && !lostHostCarries.has(key)
+      && !base.has(hostDeferralKey(key, pageIndex))));
+    if ((trials.length === 0 && !ended) || (round > 0 && round >= anchorPassAllowance(hostCarryCount))) break;
+    hostCarryCount += trials.length;
+    hostTrials = new Set(trials.map(([key]) => key));
+    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostCarryCount);
+    const before = { plan: convergedPlan, floors: convergedFloors };
     try {
-      carried = yield* converge(carriedPlan, false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null);
+      carried = yield* converge(
+        new Map([...base, ...trials]), false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null,
+      );
     } catch (error) {
       if (!(error instanceof ExactConvergenceError)) throw error;
-      convergedPlan = settledPlan;
-      convergedFloors = settledFloors;
-      carried = settled;
+      convergedPlan = before.plan;
+      convergedFloors = before.floors;
+      break;
     }
   }
   // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: frames are carried one pusher per
@@ -9366,7 +9510,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
     }
     const frameEntries = [...next.values()]
       .filter((destination) => destination.kind === 'frame' || destination.kind === 'frame-deferral').length;
-    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size + frameEntries);
+    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostCarryCount + frameEntries);
     try {
       carried = yield* converge(next, false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null);
       applied = convergedPlan;

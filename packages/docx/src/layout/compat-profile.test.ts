@@ -60,8 +60,11 @@ function previousGates(s: DocxCompatSettingsInput) {
     inlinePictureLeastLine: mode === 15 ? 'run' : 'mark',
     gridEdgeBesideFloatKeepsRelief: mode === 15,
     hostFloatBottomMarginDeferral: mode === 15,
+    wrappingFloatsTop: s.__plainTableRowPagination === true ? 'none'
+      : mode === undefined || mode < 15 ? 'page' : 'margin',
     wrappingFloatsStayOnPage: s.__plainTableRowPagination === true ? 'none'
       : mode === undefined || mode < 15 ? 'every-section' : 'vertical-section',
+    deferredAnchorMovesParagraph: s.__plainTableRowPagination !== true && (mode === undefined || mode < 15),
     pageAnchoredTableCut: s.__plainTableRowPagination === true ? (s.__pageTablesPassMargin === true ? 'page' : 'margin') : 'none',
     neverTableSearch: s.__plainTableRowPagination === true ? 'below' : mode === 15 ? 'text-area' : mode === 12 || mode === 14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
