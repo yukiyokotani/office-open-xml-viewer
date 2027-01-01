@@ -1438,7 +1438,10 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
     kind: 'table' as const,
     source,
     ...(positioning?.vertAnchor === 'page' || positioning?.vertAnchor === 'margin'
-      ? { pageOwnedFloatingTable: true }
+      ? {
+          pageOwnedFloatingTable: true,
+          ...(positioning.horzSpecified && positioning.horzAnchor !== 'text' ? { pagePlacedFloatingTable: true } : {}),
+        }
       : positioning ? { textAnchoredFloatingTable: true } : {}),
   });
 }

@@ -85,19 +85,42 @@ describe('table rows over balanced columns', () => {
     expect(runs.find(({ text }) => text === 'n')!.y).toBeCloseTo(82, 5);
   });
 
-  it('counts the lines a page-positioned table narrows beside it in the last column', async () => {
-    // Windows Word PDFs, mode 15: the table stands in the column of its anchor,
-    // beside text that only the balance brings there.
+  /** The text runs of 270 words over two columns, with a six-row table placed
+   * after the first 180 by `anchors`. */
+  async function wordsBesideTable(anchors: string) {
     const words = (from: number, count: number) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>${
       Array.from({ length: count }, (_, index) => `w${String(from + index).padStart(3, '0')}`).join(' ')}</w:t></w:r></w:p>`;
     const row = '<w:tr><w:trPr><w:trHeight w:val="240" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr><w:p/></w:tc></w:tr>';
     const { runs } = await paintedDocument(words(0, 90) + words(90, 90)
-      + '<w:tbl><w:tblPr><w:tblpPr w:leftFromText="100" w:rightFromText="100" w:vertAnchor="page" w:horzAnchor="text" w:tblpX="1" w:tblpY="3000"/><w:tblW w:w="1600" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
+      + `<w:tbl><w:tblPr><w:tblpPr w:leftFromText="100" w:rightFromText="100" ${anchors} w:tblpX="1"/><w:tblW w:w="1600" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>`
       + `<w:tblGrid><w:gridCol w:w="1600"/></w:tblGrid>${row.repeat(6)}</w:tbl>${words(180, 90)}`
       + `<w:p><w:pPr><w:sectPr>${page}<w:cols w:num="2" w:space="300"/></w:sectPr></w:pPr></w:p><w:p><w:r><w:t>n</w:t></w:r></w:p>`,
       { section: '<w:type w:val="continuous"/>' });
-    const lines = [0, 1].map((column) => new Set(runs.filter(({ text, x }) => text.includes('w') && (x > 310) === (column === 1)).map(({ y }) => y)).size);
+    return runs.filter(({ text }) => text.includes('w'));
+  }
+
+  it('counts the lines a page-positioned table narrows beside it in the last column', async () => {
+    // Windows Word PDFs, mode 15: the table stands in the column of its anchor,
+    // beside text that only the balance brings there.
+    const runs = await wordsBesideTable('w:vertAnchor="page" w:horzAnchor="text" w:tblpY="3000"');
+    const lines = [0, 1].map((column) => new Set(runs.filter(({ x }) => (x > 310) === (column === 1)).map(({ y }) => y)).size);
     expect(lines).toEqual([17, 17]);
+  });
+
+  it.each(['margin', 'page'])('wraps the first column around a margin table anchored in the second (%s)', async (vertical) => {
+    // word-page-anchor-region-registration
+    const runs = await wordsBesideTable(`w:vertAnchor="${vertical}" w:horzAnchor="margin" w:tblpY="${vertical === 'page' ? 2940 : 1500}"`);
+    const columnLines = [0, 1].map((column) => {
+      const starts = new Map<number, number>();
+      for (const { x, y } of runs) if ((x > 310) === (column === 1)) starts.set(y, Math.min(x, starts.get(y) ?? x));
+      return [...starts].sort(([a], [b]) => a - b).map(([, x]) => x);
+    });
+    // The word after the table starts the second column.
+    expect(runs.find(({ text }) => text.includes('w180'))!.x).toBeGreaterThan(310);
+    expect(columnLines.map((starts) => starts.length)).toEqual([17, 17]);
+    // Left margin 72, table 80 and 5 beside it.
+    expect(columnLines[0]!.filter((x) => x > 156)).toHaveLength(7);
+    expect(new Set(columnLines[1]).size).toBe(1);
   });
 
   it('divides them alike with thick rules and without rules', async () => {
