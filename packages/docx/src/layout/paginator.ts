@@ -472,9 +472,12 @@ export function beginSection(
   if (startType === 'continuous' && !options.hasFootnoteReferenceOnCurrentPage) {
     // §17.6.4: a section following newspaper columns begins below the deepest
     // column, not merely below the last column visited by source order.
-    const regionTop = state.section.columns.length > 1
+    // Content that fills the page can end past its edge, if only by the
+    // rounding of summed advances: the section then begins at the edge, with
+    // no room left on the page.
+    const regionTop = Math.min(state.pageContentEndBlockPt, state.section.columns.length > 1
       ? Math.max(state.cursorBlockPt, state.deepestColumnBlockPt, state.leadingBreakColumnEdgePt ?? 0)
-      : state.cursorBlockPt;
+      : state.cursorBlockPt);
     return transition(createPageFlowState(section, {
       pageIndex: state.pageIndex,
       pageContentStartBlockPt: state.pageContentStartBlockPt,
