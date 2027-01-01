@@ -1293,6 +1293,45 @@ fn wasm_cursor_current_sheet_sparkline_matches_legacy_drain() {
 }
 
 #[test]
+fn conditional_formatting_takes_the_cached_values_of_the_sheets_it_names() {
+    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>99</v></c></row></sheetData><autoFilter ref="A1:B9"><filterColumn colId="0"><filters><filter val="1"/></filters></filterColumn></autoFilter><conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>COUNTIF(FORMULA,A1)</formula></cfRule></conditionalFormatting><drawing r:id="rDrawing"/></worksheet>"#;
+    let data = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>1+10</f><v>11</v></c><c r="B1" s="0"/></row><row r="3"><c r="B3" t="b"><v>1</v></c><c r="C3" t="e"><v>#N/A</v></c><c r="D3" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>"#;
+    let chart =
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#;
+    let parse = |range: &str| {
+        assert_cursor_parity(build_chart_workbook(
+            &sheet.replace("FORMULA", range),
+            chart,
+            Some(data),
+        ))
+    };
+    let model = parse("data!A:A");
+    let sheets = &model["formulaSheets"];
+    assert_eq!(sheets.as_array().unwrap().len(), 1);
+    assert_eq!(sheets[0]["name"], "Data");
+    let cells = sheets[0]["cells"].as_array().unwrap();
+    let places: Vec<_> = cells
+        .iter()
+        .map(|cell| (cell["row"].as_u64(), cell["col"].as_u64()))
+        .collect();
+    // Without the empty B1.
+    assert_eq!(
+        places,
+        [(1, 1), (3, 2), (3, 3), (3, 4)].map(|(r, c)| (Some(r), Some(c)))
+    );
+    assert_eq!(cells[0]["value"]["number"], 11.0);
+    assert!(cells[0].get("formula").is_none());
+    assert_eq!(cells[1]["value"]["bool"], true);
+    assert_eq!(cells[2]["value"]["error"], "#N/A");
+    assert_eq!(cells[3]["value"]["text"], "x");
+    assert_eq!(model["activeFilters"][0]["bottom"], 9);
+    // The sheet itself and an unknown one are not sent.
+    for range in ["Sheet1!A:A", "Missing!A:A", "A:A"] {
+        assert!(parse(range).get("formulaSheets").is_none());
+    }
+}
+
+#[test]
 fn wasm_cursor_cross_sheet_sparkline_with_nonempty_current_matches_legacy_drain() {
     let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><sheetData><row r="1"><c r="A1"><v>99</v></c></row></sheetData><drawing r:id="rDrawing"/><extLst><ext uri="spark"><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Data!A1:A2</xm:f><xm:sqref>C1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>"#;
     let data = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>11</v></c></row><row r="2"><c r="A2"><v>22</v></c></row></sheetData></worksheet>"#;

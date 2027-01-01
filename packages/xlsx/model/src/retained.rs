@@ -44,22 +44,26 @@ impl RetainedBytes for CfRule {
                 operator,
                 formulas,
                 dxf_id,
+                dxf,
                 priority,
                 stop_if_true,
             } => 0u64
                 .saturating_add(operator.heap_bytes())
                 .saturating_add(formulas.heap_bytes())
                 .saturating_add(dxf_id.heap_bytes())
+                .saturating_add(dxf.heap_bytes())
                 .saturating_add(priority.heap_bytes())
                 .saturating_add(stop_if_true.heap_bytes()),
             Self::Expression {
                 formula,
                 dxf_id,
+                dxf,
                 priority,
                 stop_if_true,
             } => 0u64
                 .saturating_add(formula.heap_bytes())
                 .saturating_add(dxf_id.heap_bytes())
+                .saturating_add(dxf.heap_bytes())
                 .saturating_add(priority.heap_bytes())
                 .saturating_add(stop_if_true.heap_bytes()),
             Self::ColorScale {
@@ -746,12 +750,14 @@ impl RetainedBytes for ShapeTextRun {
 }
 
 retained_struct!(TableColumnInfo {
+    name,
     data_dxf_id,
     header_row_dxf_id,
     totals_row_dxf_id
 });
 
 retained_struct!(TableInfo {
+    name,
     range,
     style_name,
     header_row_count,

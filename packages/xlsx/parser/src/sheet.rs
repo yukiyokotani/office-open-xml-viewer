@@ -6,6 +6,7 @@ use crate::comments::load_sheet_comments;
 use crate::drawing::{
     for_each_sheet_drawing, load_sheet_images, load_sheet_ole_images, load_sheet_shape_groups,
 };
+use crate::formula_sources::load_formula_sheets;
 use crate::package::XlsxZip;
 use crate::pivot::load_sheet_pivots;
 use crate::shared_strings::mark_rows_run_colors;
@@ -244,6 +245,8 @@ pub(crate) struct FinalizedSheetParts {
     pub(crate) comments: Vec<XlsxComment>,
     comment_refs: Vec<String>,
     tables: Vec<TableInfo>,
+    active_filters: Vec<CellRange>,
+    formula_sheets: Vec<FormulaSheet>,
     slicers: Vec<SlicerAnchor>,
     pivot_tables: Vec<PivotTableMetadata>,
     pivot_diagnostics: Vec<PivotDiagnostic>,
@@ -271,6 +274,8 @@ impl FinalizedSheetParts {
             comments: std::mem::take(&mut worksheet.comments),
             comment_refs: std::mem::take(&mut worksheet.comment_refs),
             tables: std::mem::take(&mut worksheet.tables),
+            active_filters: std::mem::take(&mut worksheet.active_filters),
+            formula_sheets: std::mem::take(&mut worksheet.formula_sheets),
             slicers: std::mem::take(&mut worksheet.slicers),
             pivot_tables: std::mem::take(&mut worksheet.pivot_tables),
             pivot_diagnostics: std::mem::take(&mut worksheet.pivot_diagnostics),
@@ -390,6 +395,8 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.comment_refs = parts.comment_refs;
         ws.defined_names = defined_names;
         ws.tables = parts.tables;
+        ws.active_filters = parts.active_filters;
+        ws.formula_sheets = parts.formula_sheets;
         ws.slicers = parts.slicers;
         ws.pivot_tables = parts.pivot_tables;
         ws.pivot_diagnostics = parts.pivot_diagnostics;
@@ -400,8 +407,17 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.hyperlinks = load_hyperlinks(archive, sheet_path, hyperlink_rids);
         ws.comments = load_sheet_comments(archive, sheet_path, &shared.rels_xml);
         ws.comment_refs = ws.comments.iter().map(|c| c.cell_ref.clone()).collect();
+        ws.formula_sheets = load_formula_sheets(
+            archive,
+            &ws.conditional_formats,
+            &defined_names,
+            name,
+            &shared.sheets,
+            &rels_doc,
+            shared.shared_strings.as_ref(),
+        );
         ws.defined_names = defined_names;
-        ws.tables = load_sheet_tables(archive, sheet_path, theme_colors);
+        ws.tables = load_sheet_tables(archive, sheet_path, theme_colors, &mut ws.active_filters);
         ws.slicers = load_sheet_slicers(archive, sheet_path, theme_colors);
         (ws.pivot_tables, ws.pivot_diagnostics) =
             load_sheet_pivots(archive, sheet_path, theme_colors);

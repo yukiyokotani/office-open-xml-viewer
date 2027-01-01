@@ -24,7 +24,7 @@ use crate::worksheet_reference::{
 };
 use crate::worksheet_resource_policy::WorksheetResourcePolicy;
 use ooxml_common::depth::parse_guarded;
-use ooxml_common::json_measurement::{serialize_json, serialize_json_with_limit};
+use ooxml_common::json_measurement::{measure_json, serialize_json, serialize_json_with_limit};
 use ooxml_common::package_session::PackageLimitReporter;
 use ooxml_common::resource::{
     HardResourceLimitKind, ResourceUsage, HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
@@ -186,8 +186,11 @@ fn build_cursor_preview(
         CurrentSheetLookup::Seed(None),
         None,
     )?;
+    // No rule that names another sheet paints in a preview.
+    let formula_sheets = std::mem::take(&mut worksheet.formula_sheets);
     let bytes =
         serialize_cursor_preview(Some(&worksheet), None, max_row, max_col, &reporter, part)?;
+    worksheet.formula_sheets = formula_sheets;
     let parts = FinalizedSheetParts::take_from(
         &mut worksheet,
         hyperlink_rids,
@@ -210,7 +213,7 @@ enum ActiveWorksheetSource {
 }
 
 fn serialize_cursor_finished(
-    worksheet: Worksheet,
+    mut worksheet: Worksheet,
     limit_reporter: Option<&PackageLimitReporter>,
     part: Option<&str>,
 ) -> Result<Vec<u8>, String> {
@@ -218,6 +221,12 @@ fn serialize_cursor_finished(
     struct Finished {
         kind: &'static str,
         worksheet: Worksheet,
+    }
+    let limit = HardResourceLimitKind::WorksheetJsonBytes.limit(HARD_MAX_XLSX_WORKSHEET_JSON_BYTES);
+    // A worksheet never fails for the cells of others that its formulas name;
+    // the envelope takes less than 64 bytes.
+    if !worksheet.formula_sheets.is_empty() && measure_json(&worksheet)?.json_bytes + 64 > limit {
+        worksheet.formula_sheets.clear();
     }
     let finished = Finished {
         kind: "finished",
@@ -228,7 +237,7 @@ fn serialize_cursor_finished(
         limit_reporter,
         HardResourceLimitKind::WorksheetJsonBytes,
         part,
-        HardResourceLimitKind::WorksheetJsonBytes.limit(HARD_MAX_XLSX_WORKSHEET_JSON_BYTES),
+        limit,
         "worksheet JSON exceeds its hard ceiling",
     )
 }

@@ -108,10 +108,19 @@ pub(crate) fn resolve_table_style_accent(style_name: &str, theme_colors: &[Strin
     theme_colors.get(3 + slot).cloned().unwrap_or(fallback)
 }
 
+/// Whether an `autoFilter` holds a condition (§18.3.2.7 `filterColumn`). Without
+/// one it only shows its buttons.
+pub(crate) fn has_condition(filter: roxmltree::Node) -> bool {
+    filter.children().any(|column| {
+        column.tag_name().name() == "filterColumn" && column.children().any(|n| n.is_element())
+    })
+}
+
 pub(crate) fn load_sheet_tables(
     archive: &mut crate::XlsxZip,
     sheet_path: &str,
     theme_colors: &[String],
+    active_filters: &mut Vec<CellRange>,
 ) -> Vec<TableInfo> {
     let custom_styles = parse_table_styles_map(archive);
     let mut workbook_styles: Option<crate::pivot::WorkbookTableStyles> = None;
@@ -171,6 +180,17 @@ pub(crate) fn load_sheet_tables(
                 right: col,
             }
         };
+        if let Some(filter) = root
+            .children()
+            .find(|n| n.tag_name().name() == "autoFilter" && has_condition(*n))
+        {
+            active_filters.extend(
+                filter
+                    .attribute("ref")
+                    .and_then(crate::worksheet_reference::parse_a1_range)
+                    .or_else(|| Some(range.clone())),
+            );
+        }
         let header_row_count: u32 = root
             .attribute("headerRowCount")
             .and_then(|s| s.parse().ok())
@@ -237,12 +257,14 @@ pub(crate) fn load_sheet_tables(
             .descendants()
             .filter(|n| n.is_element() && n.tag_name().name() == "tableColumn")
             .map(|tc| TableColumnInfo {
+                name: xstring_attr(tc, "name"),
                 data_dxf_id: tc.attribute("dataDxfId").and_then(|s| s.parse().ok()),
                 header_row_dxf_id: tc.attribute("headerRowDxfId").and_then(|s| s.parse().ok()),
                 totals_row_dxf_id: tc.attribute("totalsRowDxfId").and_then(|s| s.parse().ok()),
             })
             .collect();
         tables.push(TableInfo {
+            name: xstring_attr(root, "displayName"),
             range,
             style_name,
             header_row_count,
