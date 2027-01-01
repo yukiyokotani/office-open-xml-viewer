@@ -1074,6 +1074,18 @@ impl PackageOperation {
         })
     }
 
+    /// Open an entry that the caller can do without, with the size it declares, or
+    /// `None` if reading it could make this or a later read of another entry cross a
+    /// limit of the package, which would fail all of them.
+    pub fn open_optional_entry(&self, path: &str) -> Option<(PackageEntryStream, u64)> {
+        let size = {
+            let session = self.handle.inner.borrow();
+            let size = session.entries[session.entry_index(path)?].declared_size;
+            resource::can_read_all(&session.governor, size).then_some(size)?
+        };
+        Some((self.open_entry(path).ok()?, size))
+    }
+
     pub fn open_entry_by_index(&self, index: usize) -> Result<PackageEntryStream, String> {
         self.assert_active()?;
         let part = self

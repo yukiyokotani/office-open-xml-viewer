@@ -163,6 +163,7 @@ describe('results measured in Excel', () => {
     ...[0.15, 0.35, 1.15, 2.4, 0.3, 0.7, 9.95].map((x): [Raw, string, unknown] => [x, 'MROUND(A1,0.05)<>A1', false]),
     ...['FLOOR.MATH', 'FLOOR', 'CEILING', 'CEILING.MATH'].map((f): [Raw, string, unknown] => [0.3, `${f}(A1,0.1)=A1`, true]),
     [0.15, 'FLOOR.MATH(A1,0.1)=A1', false], [1.15, 'FLOOR.MATH(A1,0.1)=A1', false],
+    [6.05, 'MROUND(A1,0.1)=6', true], [7.05, 'MROUND(A1,0.1)=7.1', true],
     [1, 'INT(0.3/0.1)=3', true], [1, 'QUOTIENT(0.3,0.1)=2', true], [1, 'MOD(0.3,0.1)=0', false],
     // What counts in a sum.
     [1, 'SUM(A1>0,A1>0)>1', true], ['5', 'SUM(IFERROR(A1,0))', 5], ['a', 'SUM(IFERROR(A1,0))', '#VALUE!'], ['5', 'SUM(IFS(TRUE,A1))', 0],
@@ -187,7 +188,7 @@ describe('results measured in Excel', () => {
       ctx.cellIndex.set(`${r}:2`, { row: r, col: 2, value: value(r % 2 ? 'x' : 'y'), styleIndex: 0 });
       ctx.cellIndex.set(`${r}:3`, { row: r, col: 3, value: value(r * 10 - 5), styleIndex: 0 });
     }
-    return [1, 2, 3, 4, 5, 6].filter((row) => result(formula, { ...ctx, row }) === true);
+    return [1, 2, 3, 4, 5, 6].filter((row) => result(formula, { ...ctx, row, anchorRow: row }) === true);
   };
   it.each<[string, number[]]>([
     ...['INDIRECT("B"&ROW())="x"', 'OFFSET($B$1,ROW()-1,0)="x"', 'INDIRECT("R"&ROW()&"C2",FALSE)="x"', 'INDIRECT("RC2",FALSE)="x"', 'INDIRECT(ADDRESS(ROW(),2))="x"',
@@ -243,20 +244,24 @@ describe('texts and formats from cells', () => {
   });
 });
 
-it('bounds the cells of a growing reference', () => {
-  const cells = cellsOf(Array.from({ length: 2000 }, () => [1]));
-  const painted = (bottom: number, formula: string) => {
+it('applies a rule with a growing reference to all its cells or to none', () => {
+  const painted = (bottom: number, formula: string, rows = 2000, step = 1) => {
+    const cells = cellsOf(Array.from({ length: rows }, () => [1]));
     const cf = compileCf({
       name: 'Data', rows: cells.map((cell) => ({ index: cell.row, height: null, cells: [cell] })),
       conditionalFormats: [{ sqref: [{ top: 1, left: 1, bottom, right: 1 }], rules: [{ type: 'expression', formula, dxfId: null, priority: 1, stopIfTrue: false, dxf: { fill: { patternType: 'solid', fgColor: '#FF0000', bgColor: null } } }] }],
     } as unknown as Worksheet, undefined, []);
-    return cells.filter((cell) => evaluateCf(cell, cell.row, 1, cf, []).fill).map((cell) => cell.row);
+    return cells.filter((cell, i) => i % step === 0 && evaluateCf(cell, cell.row, 1, cf, []).fill).map((cell) => cell.row);
   };
   for (const formula of ['SUM(OFFSET($A$1,0,0,ROW(),1))>=1000', 'SUM(INDIRECT("A1:A"&ROW()))>=1000']) {
     expect(painted(2000, formula)).toEqual(Array.from({ length: 1001 }, (_, i) => i + 1000));
     expect(painted(1_048_576, formula)).toHaveLength(1001);
   }
   expect(painted(1_048_576, 'INDIRECT("A"&ROW())=1')).toHaveLength(2000);
-  // 8,192 cells: 1,365 rows of 6 columns.
-  expect(painted(2000, 'SUM(OFFSET($A$1,0,0,ROW(),6))>0')).toHaveLength(1365);
+  for (const formula of ['SUM(OFFSET($A$1,0,0,ROW(),1))>5', 'SUM($A$1:INDEX($A:$A,ROW()))>5', 'SUM(INDIRECT("A1:A"&ROW()))>5', 'COUNTIF(OFFSET($A$1,0,0,ROW(),1),1)>5']) {
+    expect(painted(10_000, formula, 10_000, 1000)).toEqual([1001, 2001, 3001, 4001, 5001, 6001, 7001, 8001, 9001]);
+  }
+  // Some of these areas have more cells than are compared one by one.
+  expect(painted(2000, 'SUMPRODUCT(--(OFFSET($A$1,0,0,ROW(),300)=1))>5')).toEqual([]);
+  expect(painted(2000, 'SUM(OFFSET($A$1,0,0,ROW(),6))>0')).toHaveLength(2000);
 });

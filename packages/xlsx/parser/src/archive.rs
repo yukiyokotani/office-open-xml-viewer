@@ -1,6 +1,7 @@
 //! `XlsxArchive`, the stateful WASM handle over one opened workbook, and its
 //! worksheet cursor session.
 
+use crate::formula_sources::load_formula_sheets;
 use crate::package::XlsxZip;
 use crate::shared_strings::mark_rows_run_colors;
 use crate::sheet::{
@@ -186,11 +187,8 @@ fn build_cursor_preview(
         CurrentSheetLookup::Seed(None),
         None,
     )?;
-    // A formula rule waits for the whole sheet, so the preview does not need them.
-    let formula_sheets = std::mem::take(&mut worksheet.formula_sheets);
     let bytes =
         serialize_cursor_preview(Some(&worksheet), None, max_row, max_col, &reporter, part)?;
-    worksheet.formula_sheets = formula_sheets;
     let parts = FinalizedSheetParts::take_from(
         &mut worksheet,
         hyperlink_rids,
@@ -695,7 +693,7 @@ impl XlsxArchive {
                         CurrentSheetLookup::Seed(None)
                     };
                     let zip = &mut self.archive;
-                    let (worksheet, _, _) = finalize_projected_sheet_reusing(
+                    let (mut worksheet, _, _) = finalize_projected_sheet_reusing(
                         zip,
                         shared,
                         active.sheet_index,
@@ -705,6 +703,8 @@ impl XlsxArchive {
                         current_index,
                         active.preview_parts.take(),
                     )?;
+                    // A preview paints no formula rule, so only this reads them.
+                    load_formula_sheets(zip, shared, &active.name, &mut worksheet);
                     // Ancillary parsers intentionally degrade malformed parts to
                     // placeholders, but a resource-limit violation is terminal
                     // for the package operation and must never be downgraded.

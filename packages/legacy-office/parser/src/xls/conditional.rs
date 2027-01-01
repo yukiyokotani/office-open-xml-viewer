@@ -1495,6 +1495,7 @@ mod tests {
                 dxf_id,
                 priority,
                 stop_if_true,
+                ..
             } = rule
             else {
                 panic!("expression for template {template:#x}");

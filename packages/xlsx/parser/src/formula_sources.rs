@@ -2,17 +2,18 @@
 
 use crate::shared_formula::{Axis, Reference};
 use crate::types::*;
-use crate::workbook::resolve_sheet_path;
+use crate::workbook::{resolve_sheet_path, WorkbookShared};
 use crate::worksheet_projector::{WorksheetProjectorItem, WorksheetRowProjector};
 use crate::XlsxZip;
+use ooxml_common::depth::parse_guarded;
 use ooxml_common::retained_package::FormatPackage;
 use std::collections::HashMap;
 
 /// Library resource policy: the cells of other sheets, and the bytes of their
 /// texts, that a worksheet takes along: a small part of what its own model may
 /// take. A sheet whose named cells do not fit is left out, which makes the
-/// formulas that name it unsupported; it is no failure of the worksheet.
-/// Exceeding a limit of the package while reading such a sheet is one.
+/// formulas that name it unsupported; neither that nor a limit of the package that
+/// reading it would cross is a failure of the worksheet.
 const MAX_CELLS: usize = 1 << 17;
 const MAX_TEXT_BYTES: usize = 4 << 20;
 /// Every cell is looked up in the areas, so they stay few: another one widens the
@@ -191,11 +192,16 @@ fn cached_values(
     cells: &mut usize,
     bytes: &mut usize,
 ) -> Option<Vec<Cell>> {
-    let entry = archive.operation().ok()?.open_entry(part).ok()?;
-    let mut projector = WorksheetRowProjector::cached_cells(entry).ok()?;
+    let (entry, size) = archive.operation().ok()?.open_optional_entry(part)?;
+    let mut projector = WorksheetRowProjector::optional_cached_cells(entry, size);
+    let bottom = ranges.iter().map(|range| range.bottom).max()?;
     let mut values = Vec::new();
     let mut left = (*cells, *bytes);
     while let WorksheetProjectorItem::Row(row) = projector.next_item().ok()? {
+        // Rows ascend.
+        if row.row.index > bottom {
+            break;
+        }
         for cell in row.row.cells {
             if !ranges.iter().any(|range| {
                 (range.top..=range.bottom).contains(&cell.row)
@@ -235,20 +241,26 @@ fn text(text: String) -> CellValue {
     }
 }
 
-/// The sheets other than `own` that the rules of a worksheet name.
+/// Adds what the rules of the finalized worksheet `own` name of other sheets.
 pub(crate) fn load_formula_sheets(
     archive: &mut XlsxZip,
-    formats: &[ConditionalFormat],
-    names: &[DefinedName],
+    shared: &WorkbookShared,
     own: &str,
-    sheets: &[SheetMeta],
-    workbook_rels: &roxmltree::Document<'_>,
-    shared_strings: &[SharedString],
-) -> Vec<FormulaSheet> {
+    worksheet: &mut Worksheet,
+) {
+    let (formats, names) = (&worksheet.conditional_formats, &worksheet.defined_names);
     if formats.is_empty() {
-        return Vec::new();
+        return;
     }
-    let others: Vec<&SheetMeta> = sheets.iter().filter(|sheet| sheet.name != own).collect();
+    let Ok(workbook_rels) = parse_guarded(&shared.rels_xml) else {
+        return;
+    };
+    let shared_strings = shared.shared_strings.as_ref();
+    let others: Vec<&SheetMeta> = shared
+        .sheets
+        .iter()
+        .filter(|sheet| sheet.name != own)
+        .collect();
     let folded: Vec<String> = others
         .iter()
         .map(|sheet| sheet.name.to_lowercase())
@@ -259,7 +271,7 @@ pub(crate) fn load_formula_sheets(
         if ranges.is_empty() {
             continue;
         }
-        let cells = resolve_sheet_path(workbook_rels, &sheet.r_id).and_then(|path| {
+        let cells = resolve_sheet_path(&workbook_rels, &sheet.r_id).and_then(|path| {
             let part = format!("xl/{path}");
             cached_values(
                 archive,
@@ -278,7 +290,7 @@ pub(crate) fn load_formula_sheets(
             });
         }
     }
-    out
+    worksheet.formula_sheets = out;
 }
 
 #[cfg(test)]

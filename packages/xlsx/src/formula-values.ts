@@ -244,7 +244,7 @@ export function flatten(v: EvalValue, zeros = false): EvalScalar[] {
   return values;
 }
 
-const CLIPPED_AREA_CELLS = 4096;
+export const CLIPPED_AREA_CELLS = 4096;
 
 /** How many rows of an area are kept: of a larger one no more than reach a blank
  * row below the last value of the sheet from wherever the area begins, so that
@@ -406,6 +406,11 @@ export const earlyDate = (serial: number) => ({ y: 1900, m: serial < 32 ? 1 : 2,
 
 /** A number at the 15 significant digits by which Excel compares. */
 export const shown = (n: number): number => Number(n.toPrecision(15));
+/** The same where it makes a whole number of one that is just beside it. */
+export const settled = (n: number): number => {
+  const off = Math.abs(n - Math.round(n));
+  return off && off < 1e-14 * Math.abs(n) ? shown(n) : n;
+};
 
 /** The locale-independent spelling of a number (§18.17.2.1 numeric-constant) with
  * an optional sign and surrounding U+0020 spaces; underflow reads as 0, as the

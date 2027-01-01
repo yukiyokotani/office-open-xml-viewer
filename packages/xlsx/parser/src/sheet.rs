@@ -213,7 +213,7 @@ pub(crate) fn finalize_projected_sheet(
     parsed: (Worksheet, HyperlinkRids, String),
     current_lookup: CurrentSheetLookup,
 ) -> Result<Worksheet, String> {
-    finalize_projected_sheet_reusing(
+    let (mut worksheet, _, _) = finalize_projected_sheet_reusing(
         archive,
         shared,
         sheet_index,
@@ -222,8 +222,9 @@ pub(crate) fn finalize_projected_sheet(
         parsed,
         current_lookup,
         None,
-    )
-    .map(|(worksheet, _, _)| worksheet)
+    )?;
+    load_formula_sheets(archive, shared, name, &mut worksheet);
+    Ok(worksheet)
 }
 
 /// The cell-independent parts of a worksheet that the cursor preview has
@@ -246,7 +247,6 @@ pub(crate) struct FinalizedSheetParts {
     comment_refs: Vec<String>,
     tables: Vec<TableInfo>,
     active_filters: Option<Vec<CellRange>>,
-    formula_sheets: Vec<FormulaSheet>,
     slicers: Vec<SlicerAnchor>,
     pivot_tables: Vec<PivotTableMetadata>,
     pivot_diagnostics: Vec<PivotDiagnostic>,
@@ -275,7 +275,6 @@ impl FinalizedSheetParts {
             comment_refs: std::mem::take(&mut worksheet.comment_refs),
             tables: std::mem::take(&mut worksheet.tables),
             active_filters: std::mem::take(&mut worksheet.active_filters),
-            formula_sheets: std::mem::take(&mut worksheet.formula_sheets),
             slicers: std::mem::take(&mut worksheet.slicers),
             pivot_tables: std::mem::take(&mut worksheet.pivot_tables),
             pivot_diagnostics: std::mem::take(&mut worksheet.pivot_diagnostics),
@@ -396,7 +395,6 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.defined_names = defined_names;
         ws.tables = parts.tables;
         ws.active_filters = parts.active_filters;
-        ws.formula_sheets = parts.formula_sheets;
         ws.slicers = parts.slicers;
         ws.pivot_tables = parts.pivot_tables;
         ws.pivot_diagnostics = parts.pivot_diagnostics;
@@ -407,15 +405,6 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.hyperlinks = load_hyperlinks(archive, sheet_path, hyperlink_rids);
         ws.comments = load_sheet_comments(archive, sheet_path, &shared.rels_xml);
         ws.comment_refs = ws.comments.iter().map(|c| c.cell_ref.clone()).collect();
-        ws.formula_sheets = load_formula_sheets(
-            archive,
-            &ws.conditional_formats,
-            &defined_names,
-            name,
-            &shared.sheets,
-            &rels_doc,
-            shared.shared_strings.as_ref(),
-        );
         ws.defined_names = defined_names;
         let known = ws.active_filters.is_some();
         let mut filters = ws.active_filters.take().unwrap_or_default();

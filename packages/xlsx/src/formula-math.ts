@@ -1,5 +1,5 @@
 import {
-  dataOf, EvalArray, filled, numberOf, shown,
+  dataOf, EvalArray, filled, numberOf, settled,
   type EvalScalar, formulaError, FormulaErrorValue, type FormulaFunction, toNum, toScalar,
 } from './formula-values.js';
 
@@ -14,7 +14,7 @@ const multiple = (round: (n: number) => number): FormulaFunction => [1, 3, 0, (a
   const [n, step = 1, mirrored] = args.map((v, i) => (v === null && !isReference(i) ? undefined : toNum(v))) as [number?, number?, number?];
   const size = Math.abs(step);
   const sign = n! < 0 && mirrored ? -1 : 1;
-  return size && sign * round(shown(sign * (n ?? 0) / size)) * size;
+  return size && sign * round(settled(sign * (n ?? 0) / size)) * size;
 }];
 
 const numbers = (f: (n: number[]) => EvalScalar): FormulaFunction => [1, 255, -1, (args, _, isReference) => f(dataOf(args, isReference, true))];
@@ -23,10 +23,11 @@ const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
 export const MATH_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
   'CEILING.MATH': multiple(Math.ceil),
   'FLOOR.MATH': multiple(Math.floor),
-  // The signs have to agree.
+  // The signs have to agree. Microsoft's page: MROUND(6.05,0.1) is 6.0, for binary
+  // noise in the quotient.
   MROUND: [2, 2, 0, (args) => {
     const [n, step] = args.map(toNum) as [number, number];
-    return n * step < 0 ? formulaError('#NUM!') : step && Math.round(shown(n / step)) * step;
+    return n * step < 0 ? formulaError('#NUM!') : step && Math.round(n / step) * step;
   }],
   // Measured in Excel: 0.3/0.1, which is just under 3, gives 2.
   QUOTIENT: [2, 2, 0, (args) => {
