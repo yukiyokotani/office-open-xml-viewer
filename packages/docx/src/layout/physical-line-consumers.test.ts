@@ -4,7 +4,8 @@ import { gapDocument, gapParagraph } from '../test-support/gap-paragraph.test-su
 import { fragmentLineAdvancesPt } from './flow-fragment.js';
 import { selectParagraphFragment } from './paragraph-pagination.js';
 import { composeCanonicalSectionFlow } from './section-flow-composition.js';
-import { sliceParagraphLayout, translateParagraphLayout } from './paragraph.js';
+import { sliceParagraphLayout } from './paragraph-slice.js';
+import { translateParagraphLayout } from './paragraph.js';
 import { footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
 import { textRunsForPage } from '../text-run-projection.js';
 import { DocxFindController } from '../find.js';

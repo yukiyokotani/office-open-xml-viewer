@@ -8,12 +8,9 @@ import { paragraphAcquisitionInput, numberingMarkerShapeInput } from '../parser-
 import type { DocParagraph, NumberingInfo } from '../types.js';
 import { applyNumberingBodyOffset } from './numbering-marker.js';
 import { projectBodyOccurrence } from './occurrence-projection.js';
-import {
-  acquireParagraphLayout,
-  engineContinuation,
-  sliceParagraphLayout,
-  type ParagraphAcquisitionOptions,
-} from './paragraph.js';
+import { acquireParagraphLayout } from './paragraph.js';
+import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
+import type { ParagraphAcquisitionOptions } from './paragraph-acquisition-options.js';
 import {
   ENGINE_ISSUED_ACQUISITION,
   acquisitionYieldsOwnedPlainData,

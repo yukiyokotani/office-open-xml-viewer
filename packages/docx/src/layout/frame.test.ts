@@ -6,7 +6,7 @@ import {
   effectiveFrameIdentity,
   measureParagraphIntrinsicWidth,
 } from './frame.js';
-import { acquireRetainedFrameGroup } from './paragraph.js';
+import { acquireRetainedFrameGroup } from './retained-frame-group.js';
 import { paragraphAcquisitionInput } from '../parser-model.js';
 import { resolveNumberingMarkerGeometry } from './numbering-marker.js';
 import type { AnchorAcquisitionInput, AnchorEdgesInput } from './anchor-input.js';

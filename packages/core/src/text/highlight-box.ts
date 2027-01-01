@@ -11,7 +11,7 @@
  * pptx renderer: they date from the initial docx renderer and no Office
  * measurement is recorded for them. The DOCX layout has since moved to the
  * font-metric rule (the run's selected face ascent + descent, see
- * layout/paragraph.ts highlightBounds); adopting that rule for DrawingML text
+ * layout/line-plan.ts highlightBounds); adopting that rule for DrawingML text
  * would change PowerPoint rendering and needs PowerPoint controls first.
  *
  * The horizontal extent (x, width) is the glyph advance and is owned by each

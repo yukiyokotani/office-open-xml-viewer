@@ -260,7 +260,7 @@ export interface DrawingLayout extends LayoutNodeBase {
     cellTopVertical?: true;
     /** @internal Present with `cellTopVertical`: the translation to the
      * place this overlay has without the cell box, which it takes in a row
-     * split across pages (paragraph.ts paragraphInSplitRow). */
+     * split across pages (paragraph-slice.ts paragraphInSplitRow). */
     splitRowTranslationPt?: PointPt;
     /** @internal WORD_CELL_CONTENT_CLIP: in an exact row this drawing keeps
      * only the block interval of the cell clip

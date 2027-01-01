@@ -29,7 +29,7 @@ import type { LayoutServices } from './types.js';
  *
  * - `value`: location/section/style facts always included by value.
  * - `page-field`: page-number, total-page and date facts. Like
- *   `paragraphAcquisitionKey` (`paragraph.ts`), a table whose cells contain
+ *   `paragraphAcquisitionKey` (`paragraph-acquisition-key.ts`), a table whose cells contain
  *   only plain text (without note references), break and ptab runs — with no
  *   table positioning or cell paragraph frames — cannot read them, so its key
  *   omits them and reuses acquisitions even when reserve convergence shifts a
@@ -194,7 +194,7 @@ function computeTablePassKeyDependencies(table: TableLayoutSource): TablePassKey
         }
         // A reference field reads the texts that the pass's service view holds.
         if (hasReferenceField(element)) hasField = true;
-        // Same conservative run boundary as paragraphAcquisitionKey (paragraph.ts):
+        // Same conservative run boundary as paragraphAcquisitionKey (paragraph-acquisition-key.ts):
         // only plain text (without noteRef), break and ptab runs are guaranteed
         // not to read page fields, dates, note numbers or nested story/anchor state.
         for (const run of element.runs) {

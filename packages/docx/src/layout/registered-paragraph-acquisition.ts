@@ -1,7 +1,5 @@
-import {
-  acquireParagraphResult,
-  type ParagraphAcquisitionOptions,
-} from './paragraph.js';
+import { acquireParagraphResult } from './paragraph.js';
+import type { ParagraphAcquisitionOptions } from './paragraph-acquisition-options.js';
 import {
   accessParagraphWrapRegistry,
   commitOwnedParagraphWrapRegistry,

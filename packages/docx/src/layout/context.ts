@@ -172,7 +172,7 @@ export function physicalSectionGeometry(
  * inside/outside margin edges follow from these two frames.
  *
  * Column, character, paragraph and line frames are built from the flow
- * geometry by `verticalSectionReferenceFrames` (paragraph.ts).
+ * geometry by `verticalSectionReferenceFrames` (anchor-line-reference.ts).
  */
 export function uprightPhysicalPageFrames<
   T extends { readonly page: AnchorFrameRect | null; readonly margin: AnchorFrameRect | null },
