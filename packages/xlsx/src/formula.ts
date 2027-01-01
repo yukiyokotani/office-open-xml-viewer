@@ -365,7 +365,7 @@ function tokenize(formula: string, scope: Scope): Tok[] {
 /** The sheet a qualifier names, undefined for the rule's own one. */
 function sheetOf(qualifier: string, { sheetName, sheets }: Scope): string | undefined {
   if (sheetName === undefined || textEquals(qualifier, sheetName)) return undefined;
-  const other = sheets?.find(({ name }) => textEquals(qualifier, name));
+  const other = sheets?.[placeOf(sheets, qualifier)];
   if (!other) throw new FormulaFailure('unsupported');
   return other.name;
 }
@@ -1002,13 +1002,26 @@ function literalOf(t: Tok): EvalScalar {
   return t.kind === 'num' ? parseFloat(t.text) : t.kind === 'bool' ? t.text === 'TRUE' : t.kind === 'error' ? formulaError(t.text) : t.text;
 }
 
+/** The place of each folded name in a list of tables or columns. INDIRECT looks
+ *  one up for every cell. */
+const namePlaces = new WeakMap<object, Map<string, number>>();
+function placeOf(list: readonly { name?: string }[], name: string): number {
+  let places = namePlaces.get(list);
+  if (!places) {
+    places = new Map();
+    for (let i = list.length; i--;) if (list[i]!.name !== undefined) places.set(foldText(list[i]!.name!), i);
+    namePlaces.set(list, places);
+  }
+  return places.get(foldText(name)) ?? -1;
+}
+
 /** §18.17.6.2: the area of a table that `Table[...]` names: its data rows in one
  *  column, or with nothing, `#Data` or `#All` in all. Nested brackets, and `@`,
  *  which needs the cell of a formula, are unsupported. */
 function structuredReference({ text, items }: Tok, { tables }: Scope): FormulaNode {
-  const table = tables?.find((t) => t.name !== undefined && textEquals(t.name, text));
+  const table = tables?.[placeOf(tables, text)];
   const name = items!.slice(1, -1).replace(/'([^])/gu, '$1');
-  const column = table ? table.columns.findIndex((c) => c.name !== undefined && textEquals(c.name, name)) : -1;
+  const column = table ? placeOf(table.columns, name) : -1;
   if (!table || (column < 0 && !/^(#All|#Data)?$/iu.test(items!.slice(1, -1)))) throw new FormulaFailure('unsupported');
   const { range, headerRowCount, totalsRowCount } = table;
   const all = column < 0 && /^#All$/iu.test(name);

@@ -208,20 +208,22 @@ describe('texts and formats from cells', () => {
     ctx.cellIndex.set('1:1', { row: 1, col: 1, value: value(x), styleIndex: 0 });
     return ctx;
   };
-  it.each(['12 pcs', 'M12', 'Marketing 2024', '3 apples', '100 Main St.', 'S100', 'T1', 'A1', 'P5', 'Decision 4', 'Maybe 3', 'Mark 1', '03-1234-5678', '100-200', 'Jan', '-'])(
+  it.each(['12 pcs', 'M12', 'Marketing 2024', '3 apples', '100 Main St.', 'S100', 'T1', 'A1', 'P5', 'Decision 4', 'Maybe 3', 'Mark 1', '03-1234-5678', '100-200', '192.168.1.1', '090 1234 5678', 'Jan', '-'])(
     '%s is no number in any locale', (x) => expect(result('ISERROR(A1+0)', at(x))).toBe(true));
-  it.each(['5/1', '1.2.2024', 'Jan 5', '5 January 2024', '5 PM', '5p', '$5', '(5)', '5 €', '1 1/2', 'R6.1.5', '令和6年1月5日', '１月５日', '12:30:15.5', '1-2'])(
+  it.each(['5/1', '1.2.2024', 'Jan 5', '5 January 2024', '5 PM', '5p', '$5', '(5)', '5 €', '1 1/2', 'R6.1.5', '令和6年1月5日', '令和元年5月1日', '１月５日', '12:30:15.5', '1-2'])(
     '%s may be one', (x) => expect(result('ISERROR(A1+0)', at(x))).toBe('unsupported'));
 
   it.each<[number, string, unknown]>([
-    [5, '0" days"', '5 days'], [5, String.raw`0\y`, '5y'], [5, '[Yellow]0', '5'], [5, '0;-0', '5'], [0, 'm"月"', '1月'], [1.5, '[h]:mm', '36:00'], [1.5, 'h:mm', '12:00'],
+    [5, '0" days"', '5 days'], [5, String.raw`0\y`, '5y'], [5, '[Yellow]0', '5'], [5, '0;-0', '5'], [0, 'm"月"', '1月'], [1.5, '[h]:mm', '36:00'], [2, '[m]', '2880'], [2, '[mm]:ss', '2880:00'], [5.75, 'd [h]:mm', 'unsupported'], [5, '[>=3]d', 'unsupported'], [1.5, 'h:mm', '12:00'],
     [40, 'mmm d', 'Feb 9'], [40, 'h:mm m', '0:00 2'], [5, '0;yyyy', 'unsupported'], [70, '0;yyyy', '70'], [5, '[DBNum1]0', 'unsupported'], [1e10, 'yyyy', '#VALUE!'], [1e10, '#', '10000000000'],
   ])('TEXT(%d, %s)', (x, format, expected) => expect(result(`TEXT(A1,"${format.replaceAll('"', '""')}")`, at(x))).toBe(expected));
 
+  it('passes a text through', () => expect(result('TEXT("#","0")')).toBe('#'));
+
   it('tests long texts in linear time', () => {
     const start = performance.now();
-    for (const x of ['y', 'aaa', '\\1', ' ', '1 ', 'm', '%  ']) {
-      const ctx = at(x.repeat(32_000 / x.length) + '~z');
+    for (const x of ['y', 'aaa', '\\1', ' ', '1 ', 'm', '%  ']) for (const before of ['', '1']) {
+      const ctx = at(before + x.repeat(32_000 / x.length) + 'x');
       result('ISERROR(A1+0)', ctx);
       result('TEXT(5,A1)', ctx);
       result(`TEXT(5,"${x.repeat(240 / x.length)}z")`, ctx);

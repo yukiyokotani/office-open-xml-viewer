@@ -81,16 +81,22 @@ fn named_areas(
     folded: &[String],
 ) -> Vec<Vec<CellRange>> {
     let mut out: Vec<Vec<CellRange>> = folded.iter().map(|_| Vec::new()).collect();
-    // Without a qualified name there is nothing to look for. Each is followed once.
-    let mut names: HashMap<String, String> = if names.iter().any(|name| name.formula.contains('!'))
-    {
-        names
-            .iter()
-            .map(|name| (name.name.to_lowercase(), name.formula.to_lowercase()))
-            .collect()
-    } else {
-        HashMap::new()
-    };
+    // Without a qualified name there is nothing to look for. Each is followed
+    // once, and once more if it then may lead anywhere.
+    let mut names: HashMap<String, (String, bool)> =
+        if names.iter().any(|name| name.formula.contains('!')) {
+            names
+                .iter()
+                .map(|name| {
+                    (
+                        name.name.to_lowercase(),
+                        (name.formula.to_lowercase(), false),
+                    )
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
     // With each formula, how many rows and columns its references may move: as far as
     // the cells of the rule reach, or anywhere in a name.
     let mut pending: Vec<(String, (u32, u32))> = Vec::new();
@@ -120,8 +126,11 @@ fn named_areas(
             moves = ANYWHERE;
         }
         for word in formula.split(no_name) {
-            if let Some(formula) = names.remove(word) {
-                pending.push((formula, if moves == ANYWHERE { moves } else { LAST }));
+            if moves == ANYWHERE {
+                pending.extend(names.remove(word).map(|(formula, _)| (formula, moves)));
+            } else if let Some((formula, followed @ false)) = names.get_mut(word) {
+                *followed = true;
+                pending.push((formula.clone(), LAST));
             }
         }
         for (bang, _) in formula.match_indices('!') {
@@ -340,6 +349,18 @@ mod tests {
         let areas = found(&many, "Data", &[]);
         assert_eq!(areas.len(), MAX_AREAS);
         assert!((1..100).all(|row| areas.iter().any(|a| a[0] <= row && row <= a[2])));
+    }
+
+    #[test]
+    fn follows_a_name_again_for_offset() {
+        let names = [DefinedName {
+            name: "Base".into(),
+            formula: "Data!$A$1".into(),
+        }];
+        for rules in [["OFFSET(Base,1,0)", "Base"], ["Base", "OFFSET(Base,1,0)"]] {
+            let areas = named_areas(&rules.map(rule), &names, &["data".into()]);
+            assert!(areas[0].iter().any(|area| area.right == LAST.1));
+        }
     }
 
     #[test]

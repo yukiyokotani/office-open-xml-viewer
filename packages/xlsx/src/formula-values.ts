@@ -369,16 +369,16 @@ export function numberOf(s: EvalScalar): number | FormulaErrorValue {
   if (n !== null) return n;
   const moment = momentOf(s);
   if (moment) return (moment[0] ?? 0) + moment[1];
-  if (CONSTANT.test(s) && !IDENTIFIER.test(s)) throw new FormulaFailure('unsupported');
+  if (s.length < 64 && CONSTANT.test(s) && !IDENTIFIER.test(s)) throw new FormulaFailure('unsupported');
   return formulaError('#VALUE!');
 }
 
 /** Text that may be a date, a time, a fraction or an amount of money to Excel: it
  *  consists of digits, separators and the words of a date. Each character belongs to
- *  one alternative, so the test takes linear time. */
-const CONSTANT = /^(?=.*[\d０-９])(?:[\p{Sc}\d０-９ .,:/()+%年月日時分秒円／：．，－　-]|(?<=\d *)[ap]m?(?![a-z])|[mtshr](?=\d+[-./年])|明治|大正|昭和|平成|令和|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z]))*$/iu;
-/** Of these, what has too many digits for a date: an identifier or a telephone number. */
-const IDENTIFIER = /\d-(?:\d{3}(?!\d)|\d{5})|(?:^|\D)\d{3}-\d|\d{5}-\d|\d{4}-\d{4}/u;
+ *  one alternative. Only short texts are tested, as spaces are passed again. */
+const CONSTANT = /^(?=.*[\d０-９])(?:[\p{Sc}\d０-９ .,:/()+%年月日時分秒円元／：．，－　-]|(?<=\d *)[ap]m?(?![a-z])|[mtshr](?=\d+[-./年])|明治|大正|昭和|平成|令和|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z]))*$/iu;
+/** Of these, what has too many digits for a date: an identifier, an address or a telephone number. */
+const IDENTIFIER = /\d-(?:\d{3}(?!\d)|\d{5})|(?:^|\D)\d{3}-\d|\d{5}-\d|\d{4}[- ]\d{4}|\d([-.])\d+\1\d+\1\d/u;
 
 /** The date system of the sheet whose formula is computed: numbers are read from
  *  texts in places that know no sheet. */
