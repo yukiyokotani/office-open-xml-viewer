@@ -16,23 +16,19 @@
 //!   [225, 315) stores its rotated bounds as its child anchor: Word's DOCX
 //!   gives the same angle with width and height exchanged about the same
 //!   centre (90 degrees, three members). Members at 44.25, 136.16, 224.39 and
-//!   318.31 degrees store their unrotated box unchanged. Mapping the stored
-//!   bounds through the group before the exchange reproduces the scale order
-//!   that the DOCX reader applies to Word's exact quarter turns.
+//!   318.31 degrees store their unrotated box unchanged.
 //! - A top-level group rotated by 180 degrees keeps its unrotated SPA frame
 //!   and member coordinates (Word's DOCX: `rot="10800000"` on the group
 //!   transform with the same extent); members turn about the group centre.
 //!
 //! A turned or flipped group turns and flips its members about the centre of
 //! its own frame, outer groups after inner ones, as nested DrawingML group
-//! transforms do (ECMA-376 Annex L.4.7.4-L.4.7.6). A nested group is a shape
-//! of its parent's coordinate system: its rotated bounds are exchanged and
-//! its members turn in the parent's units, before the ancestors scale the
-//! result (the exchange after mapping above is Word's observed behaviour for
-//! a member that is not a group). Word evidence covers the
-//! cases above only: other group angles, flipped groups, turned nested
-//! groups, turned and flipped members, turned pictures and turned text follow
-//! the same rule without a Word control. Members that are straight
+//! transforms do (ECMA-376 Annex L.4.7.4-L.4.7.6). The stored bounds of a
+//! member or a nested group are mapped through the group first and exchanged
+//! after that, and a nested group maps its members into the box this gives:
+//! the placement rule of `ooxml_common::drawing::DrawingGroupTransform`, whose
+//! control covers turned and flipped members, pictures, text and nested groups
+//! in DOCX; no DOC was exported for it. Members that are straight
 //! connectors keep their static path; endpoint rerouting is not
 //! reconstructed.
 
@@ -59,36 +55,27 @@ pub(in crate::doc) struct Member {
 }
 
 /// A turned or flipped group: its unrotated frame in the top-level frame, its
-/// clockwise rotation in degrees, its flips, and the scale from the
-/// coordinate system the group lies in (its parent's) to the top-level frame.
+/// clockwise rotation in degrees and its flips.
 #[derive(Clone, Copy)]
 struct Turn {
     frame: [f64; 4],
     rotation: f64,
     flip: [bool; 2],
-    scale: [f64; 2],
 }
 
 impl Turn {
     /// `None` for a group that neither turns nor flips its members.
-    fn new(frame: [f64; 4], rotation: f64, flip: [bool; 2], scale: [f64; 2]) -> Option<Self> {
+    fn new(frame: [f64; 4], rotation: f64, flip: [bool; 2]) -> Option<Self> {
         (rotation != 0.0 || flip != [false; 2]).then_some(Self {
             frame,
             rotation,
             flip,
-            scale,
         })
     }
 
     /// Flip, then turn, `member` about the centre of the group frame. A
     /// single flip reverses the direction of the member's own rotation
     /// (F x R(a) = R(-a) x F).
-    ///
-    /// A nested group turns in its parent's coordinate system, before the
-    /// ancestors scale it: with member frames already mapped to the
-    /// top-level frame, the offset from the group centre is taken back to
-    /// the parent's units, turned, and scaled again (S R F S^-1). Sizes
-    /// scale on the authored axes (Annex L.4.7.6).
     fn apply(&self, member: &mut Member) {
         let [x, y, width, height] = member.frame;
         let [left, top, group_width, group_height] = self.frame;
@@ -102,14 +89,7 @@ impl Turn {
             ];
         } else {
             let centre = [left + group_width / 2.0, top + group_height / 2.0];
-            // A degenerate axis has no offset to scale.
-            let scale = self
-                .scale
-                .map(|scale| if scale > 0.0 { scale } else { 1.0 });
-            let mut offset = [
-                (x + width / 2.0 - centre[0]) / scale[0],
-                (y + height / 2.0 - centre[1]) / scale[1],
-            ];
+            let mut offset = [x + width / 2.0 - centre[0], y + height / 2.0 - centre[1]];
             for (offset, flip) in offset.iter_mut().zip(self.flip) {
                 if flip {
                     *offset = -*offset;
@@ -124,8 +104,8 @@ impl Turn {
                 angle => angle.to_radians().sin_cos(),
             };
             member.frame = [
-                centre[0] + (offset[0] * cos - offset[1] * sin) * scale[0] - width / 2.0,
-                centre[1] + (offset[0] * sin + offset[1] * cos) * scale[1] - height / 2.0,
+                centre[0] + offset[0] * cos - offset[1] * sin - width / 2.0,
+                centre[1] + offset[0] * sin + offset[1] * cos - height / 2.0,
                 width,
                 height,
             ];
@@ -165,25 +145,15 @@ impl Map {
     }
 
     fn rect(&self, rect: [i32; 4]) -> Result<[f64; 4], String> {
-        self.frame(Self::local(rect)?)
-    }
-
-    /// A child anchor as x, y, width, height in the units it is stored in.
-    fn local(rect: [i32; 4]) -> Result<[f64; 4], String> {
         let [left, top, right, bottom] = rect.map(f64::from);
         if right < left || bottom < top {
             return Err(unsupported("inverted Word drawing child anchor"));
         }
-        Ok([left, top, right - left, bottom - top])
-    }
-
-    /// Map x, y, width, height of this coordinate system.
-    fn frame(&self, [x, y, width, height]: [f64; 4]) -> Result<[f64; 4], String> {
         let frame = [
-            self.offset[0] + (x - self.origin[0]) * self.scale[0],
-            self.offset[1] + (y - self.origin[1]) * self.scale[1],
-            width * self.scale[0],
-            height * self.scale[1],
+            self.offset[0] + (left - self.origin[0]) * self.scale[0],
+            self.offset[1] + (top - self.origin[1]) * self.scale[1],
+            (right - left) * self.scale[0],
+            (bottom - top) * self.scale[1],
         ];
         if frame.iter().any(|value| !value.is_finite()) {
             return Err(unsupported("Word drawing child anchor exceeds its range"));
@@ -374,9 +344,7 @@ impl Store<'_> {
         let (frame, rotation) =
             oriented([0.0, 0.0, extent[0] as f64, extent[1] as f64], stored, flip);
         let map = Map::new(system, frame)?;
-        let turns: Vec<Turn> = Turn::new(frame, rotation, flip, [1.0; 2])
-            .into_iter()
-            .collect();
+        let turns: Vec<Turn> = Turn::new(frame, rotation, flip).into_iter().collect();
         let align = if pseudo_inline {
             super::pseudo_inline_alignment(anchor, &head.placement, 0.0)?
         } else {
@@ -496,19 +464,15 @@ impl Store<'_> {
                     context.group_ids.push(head.spid);
                     let (stored, _, _) = group_properties(head.record, false, &mut self.budget)?;
                     let flip = [head.flags & 0x40 != 0, head.flags & 0x80 != 0];
-                    // The group is a shape of its parent's coordinate system:
-                    // its rotated bounds are exchanged there, before the
-                    // ancestors scale the unrotated frame.
-                    let (local, rotation) = oriented(
-                        Map::local(head.child_anchor.ok_or_else(|| {
+                    let (frame, rotation) = oriented(
+                        map.rect(head.child_anchor.ok_or_else(|| {
                             unsupported("nested Word drawing group lacks its child anchor")
                         })?)?,
                         stored,
                         flip,
                     );
-                    let frame = map.frame(local)?;
                     let mut inner = turns.to_vec();
-                    inner.extend(Turn::new(frame, rotation, flip, map.scale));
+                    inner.extend(Turn::new(frame, rotation, flip));
                     let system = head.group_system.ok_or_else(|| {
                         unsupported("Word drawing group lacks its coordinate system")
                     })?;
@@ -659,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn a_nested_group_turns_before_its_ancestors_scale_it() {
+    fn a_group_turns_its_members_about_the_centre_of_its_frame() {
         let member = |frame: [f64; 4]| Member {
             content: Content::Picture {
                 image_index: 0,
@@ -671,11 +635,9 @@ mod tests {
             flip: [false; 2],
             spid: 1,
         };
-        // An outer group maps 100 x 100 units to 200 x 100; a nested group
-        // of that whole area turns 30 degrees. A member centred at (75, 50)
-        // in the outer units turns to (71.65, 62.5) there, which is
-        // (143.3, 62.5) in the frame.
-        let turn = Turn::new([0.0, 0.0, 200.0, 100.0], 30.0, [false; 2], [2.0, 1.0]).unwrap();
+        // A 200 x 100 group turns 30 degrees: a member centred 50 right of
+        // its centre (100, 50) turns to (143.3, 75).
+        let turn = Turn::new([0.0, 0.0, 200.0, 100.0], 30.0, [false; 2]).unwrap();
         let mut turned = member([140.0, 45.0, 20.0, 10.0]);
         turn.apply(&mut turned);
         let centre = [
@@ -683,22 +645,22 @@ mod tests {
             turned.frame[1] + turned.frame[3] / 2.0,
         ];
         assert!((centre[0] - (100.0 + 50.0 * 30f64.to_radians().cos())).abs() < 1e-9);
-        assert!((centre[1] - 62.5).abs() < 1e-9);
+        assert!((centre[1] - 75.0).abs() < 1e-9);
         assert_eq!(
             (turned.frame[2], turned.frame[3], turned.rotation),
             (20.0, 10.0, 40.0)
         );
         // A quarter turn with a horizontal flip: the offset (50, 0) flips to
-        // (-25, 0) in the parent's units and turns down to (0, -25).
-        let turn = Turn::new([0.0, 0.0, 200.0, 100.0], 90.0, [true, false], [2.0, 1.0]).unwrap();
+        // (-50, 0) and turns up to (0, -50).
+        let turn = Turn::new([0.0, 0.0, 200.0, 100.0], 90.0, [true, false]).unwrap();
         let mut turned = member([140.0, 45.0, 20.0, 10.0]);
         turn.apply(&mut turned);
-        assert_eq!(turned.frame, [90.0, 20.0, 20.0, 10.0]);
+        assert_eq!(turned.frame, [90.0, -5.0, 20.0, 10.0]);
         assert_eq!((turned.rotation, turned.flip), (80.0, [true, false]));
     }
 
     #[test]
-    fn a_quarter_turned_nested_group_is_unrotated_in_its_parents_units() {
+    fn the_parent_stretches_the_turned_box_of_a_nested_group() {
         fn record(kind: u16, options: u16, body: &[u8]) -> Vec<u8> {
             [
                 options.to_le_bytes().as_slice(),
@@ -752,9 +714,10 @@ mod tests {
             line_connector: false,
             group_ids: vec![],
         };
-        // The parent maps its 100 x 100 units to 200 x 100: the member is
-        // 20 x 10 there, and its centre turns from (75, 50) to (50, 75) of
-        // the parent's units before that scale, which is (100, 75).
+        // The parent maps its 100 x 100 units to 200 x 100, which the turned
+        // nested group fills: unturned it is 100 x 200 about the same centre.
+        // The member is 10 x 20 in it, centred at (125, 50), and turns to
+        // (100, 75).
         let parent = Map::new([0, 0, 100, 100], [0.0, 0.0, 200.0, 100.0]).unwrap();
         let mut members = Vec::new();
         store
@@ -763,7 +726,7 @@ mod tests {
         let [member] = members.as_slice() else {
             panic!("one member")
         };
-        assert_eq!(member.frame, [90.0, 70.0, 20.0, 10.0]);
+        assert_eq!(member.frame, [95.0, 65.0, 10.0, 20.0]);
         assert_eq!((member.rotation, member.flip), (90.0, [false; 2]));
     }
 

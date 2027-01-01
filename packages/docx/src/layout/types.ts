@@ -248,6 +248,9 @@ export interface DrawingLayout extends LayoutNodeBase {
     verticalOwnership: 'page' | 'host';
     /** The resolved frame reads destination-page geometry even on host-owned axes. */
     pageDependent?: true;
+    /** Placed from the page or its margins on both axes, so that it belongs to
+     * the whole page (word-page-anchor-region-registration). */
+    placedFromPage?: true;
     /** Authored §20.4.2.3 cell ownership, independent of row-height containment. */
     layoutInCell?: true;
     /** @internal This occurrence contributes to its owning table-cell extent. */
@@ -1328,6 +1331,9 @@ export interface StoryLayout {
    * footer then takes its band from its layout without them (body-paginator.ts
    * layoutBandStory, WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   readonly pagePlacedFrames?: true;
+  /** @internal The text of this header or footer wraps around a drawing placed
+   * on the page (WORD_HEADER_ANCHOR_WRAP). */
+  readonly pagePlacedDrawings?: true;
 }
 
 /** Page-owned occurrence of one reserved separator story: the separator or

@@ -117,7 +117,9 @@ function anchoredImageLine(heightPt: number): BodyElement {
   }]);
 }
 
-/** A page-positioned floating table of empty exact-height rows. */
+/** A floating table of empty exact-height rows, positioned on the page but in
+ * its column: one placed from the page in both directions is settled on its
+ * own page (word-page-table-page-registration), without further passes. */
 function pageFloatingTable(
   widthPt: number,
   tblpY: number,
@@ -141,7 +143,7 @@ function pageFloatingTable(
     jc: 'left',
     tblpPr: {
       leftFromText: 0, rightFromText: 0, topFromText, bottomFromText: 0,
-      horzAnchor: 'margin', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY,
+      horzAnchor: 'text', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY,
     },
   } as unknown as BodyElement;
 }
@@ -619,12 +621,11 @@ describe('page-table destination cycle settlement', () => {
     expect(tableIndexes.map((index) => tablePages(layout, index).placedPage)).toEqual([1, 3, 5, 7, 9, 11]);
   }, 30_000);
 
-  it('keeps those table floors through the later host-drawing carry', async () => {
+  it('settles those tables with a host drawing that wraps earlier lines', async () => {
     // A paragraph-relative top-and-bottom picture reaching 6 pt above its anchor
-    // line is carried to the start of its page (WORD_LATER_ANCHOR_EARLIER_LINE_WRAP).
-    // That run settles the same tables again, so it starts from their floors:
-    // the picture keeps its carry and the earlier lines wrap around it, exactly
-    // as in the same document without the tables.
+    // line is pinned on its page (WORD_LATER_ANCHOR_EARLIER_LINE_WRAP) in every
+    // pass that settles the tables: the earlier lines wrap around it, exactly as
+    // in the same document without the tables.
     const pictureParagraph = await parsedTightPictureParagraph();
     const withPicture = (model: DocxDocumentModel) => {
       model.body.push(...Array.from({ length: 50 }, () => line()), pictureParagraph,

@@ -388,8 +388,8 @@ function resolveJpEra(date: Date): { abbr: string; short: string; long: string; 
 /**
  * Calendar fields that SpreadsheetML has no token for, written as bracket
  * tokens by the model sources that have them (OpenDocument
- * `number:quarter` and `number:week-of-year`, ODF 1.3 Part 3 §16.29.18 /
- * §16.29.17; a SpreadsheetML parser never produces them, §18.8.30 defines
+ * `number:quarter`, `number:week-of-year` and `number:month`, ODF 1.3 Part 3
+ * §16.29.18 / §16.29.17; a SpreadsheetML parser never produces them, §18.8.30 defines
  * no such bracket):
  *
  *   `[Q]`       the quarter, `Q1` … `Q4`
@@ -401,12 +401,14 @@ function resolveJpEra(date: Date): { abbr: string; short: string; long: string; 
  *   `[WW:d,n]`  the same with weeks starting on day `d` (0 Sunday … 6
  *               Saturday) and week 1 the first week with at least `n` days
  *               in the year (`[WW:1,4]` is ISO 8601)
+ *   `[MONTH]`   the month's number, where `m` would count minutes
+ *   `[MONTH2]`  the same with two digits
  *
  * ODF leaves the week numbering to the application; LibreOffice takes it
  * from the format's locale, so the source resolves the rule and the token
  * carries it.
  */
-const CALENDAR_FIELD = /^(?:(Q{1,2})|WW(?::([0-6]),([1-7]))?)$/;
+const CALENDAR_FIELD = /^(?:(Q{1,2})|WW(?::([0-6]),([1-7]))?|(MONTH2?))$/;
 
 const QUARTER_ORDINALS = ['1st', '2nd', '3rd', '4th'];
 const JP_QUARTERS = ['第１四半期', '第２四半期', '第３四半期', '第４四半期'];
@@ -430,11 +432,14 @@ function weekOfYear(date: Date, firstDay: number, minDays: number): number {
   return Math.floor((day - startOfWeekOne(year)) / (7 * DAY)) + 1;
 }
 
+/** The next field is seconds: only literals, pads, AM/PM and metadata brackets stand before it. */
+const SECONDS_FIELD_NEXT = /^(?:"[^"]*"|[\\_*].|\[(?![hms]+\])[^\]]*\]|am\/pm|a\/p|[^a-z"\\_*[])*s/iu;
+
 /**
  * Format an Excel date serial with one date/time format section (callers
  * select the section; see splitFormatSections / isDateFormatSection).
  * Supports: y/yy/yyy/yyyy, m/mm/mmm/mmmm/mmmmm, d/dd/ddd/dddd,
- *           h/hh, m/mm (minutes when after h), s/ss, AM/PM, A/P,
+ *           h/hh, m/mm (months or minutes), s/ss, AM/PM, A/P,
  *           quoted literals, bracket escapes, _ padding, * fill, and the
  *           calendar-field brackets above ({@link CALENDAR_FIELD}).
  *
@@ -498,7 +503,13 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
 
   let result = '';
   let i = 0;
-  let prevWasHour = false;
+  // §18.8.30: `m` and `mm` count minutes after an hour field or before a
+  // seconds field, otherwise months; longer runs name the month. In Excel,
+  // literals do not separate the two (`h"時"mm"分"`), nor do other fields after
+  // an hour (`h d mm`), a seconds field without its minutes also takes the next
+  // `m` (`ss mm`), and one `m` uses the hour up (`h:mm mm`).
+  let minutesPending = false;
+  let minutesShown = false;
 
   while (i < section.length) {
     const ch = section[i];
@@ -508,7 +519,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       i++;
       while (i < section.length && section[i] !== '"') result += section[i++];
       if (i < section.length) i++;
-      prevWasHour = false;
 
     } else if (ch === '[') {
       // ECMA-376 §18.8.30: `[h]` / `[m]` / `[s]` are elapsed-time tokens that
@@ -540,7 +550,8 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
             + String(Math.floor((absMs % 1000) / 10 ** (3 - digits))).padStart(digits, '0');
           i += fraction[0].length;
         }
-        prevWasHour = kind === 'h';
+        if (kind === 'h') minutesPending = true;
+        else if (kind === 'm') minutesShown = true;
       } else {
         const field = CALENDAR_FIELD.exec(inner);
         if (field) {
@@ -549,10 +560,11 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
             const quarter = Math.floor((mo - 1) / 3);
             result += field[1].length === 1 ? `Q${quarter + 1}`
               : japaneseEra ? JP_QUARTERS[quarter] : `${QUARTER_ORDINALS[quarter]} quarter`;
+          } else if (field[4]) {
+            result += String(mo).padStart(field[4] === 'MONTH2' ? 2 : 1, '0');
           } else {
             result += String(weekOfYear(date, Number(field[2] ?? 0), Number(field[3] ?? 1)));
           }
-          prevWasHour = false;
         }
         while (i < section.length && section[i] !== ']') i++;
         if (i < section.length) i++;
@@ -568,28 +580,20 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       const escaped = section[i + 1];
       if (escaped !== undefined) result += escaped;
       i += 2;
-      // An escaped time separator (`h\:mm`) keeps the hour context, like the
-      // bare separators below.
-      if (escaped !== ':' && escaped !== '/' && escaped !== '-' && escaped !== '.' && escaped !== ' ') {
-        prevWasHour = false;
-      }
 
     } else if (ch === 'y' || ch === 'Y') {
       if (!validCalendar) return '#';
       let n = 0;
       while (i < section.length && section[i].toLowerCase() === 'y') { n++; i++; }
       result += n <= 2 ? String(yr).slice(-2) : String(yr).padStart(4, '0');
-      prevWasHour = false;
 
     } else if (ch === 'm' || ch === 'M') {
       let n = 0;
       while (i < section.length && section[i].toLowerCase() === 'm') { n++; i++; }
-      // Determine month vs minutes:
-      //   minutes when immediately after h/hh, OR immediately before :s/:ss
-      const rest = section.slice(i).replace(/\[[^\]]*\]/g, '');
-      const isMinutes = prevWasHour || /^:s/i.test(rest);
-      if (isMinutes) {
+      if (n <= 2 && (minutesPending || SECONDS_FIELD_NEXT.test(section.slice(i)))) {
         result += n >= 2 ? String(mi).padStart(2, '0') : String(mi);
+        minutesPending = false;
+        minutesShown = true;
       } else {
         if (!validCalendar) return '#';
         if      (n === 1) result += String(mo);
@@ -598,7 +602,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
         else if (n === 4) result += getNames().longMonths[mo - 1];
         else              result += getNames().initialMonths[mo - 1]; // mmmmm = first grapheme
       }
-      prevWasHour = false;
 
     } else if (ch === 'd' || ch === 'D') {
       if (!validCalendar) return '#';
@@ -608,14 +611,13 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       else if (n === 2) result += String(dy).padStart(2, '0');
       else if (n === 3) result += getNames().shortWeekdays[wd];
       else              result += getNames().longWeekdays[wd];
-      prevWasHour = false;
 
     } else if (ch === 'h' || ch === 'H') {
       let n = 0;
       while (i < section.length && section[i].toLowerCase() === 'h') { n++; i++; }
       const h = hasAmPm ? (hr % 12 || 12) : hr;
       result += n >= 2 ? String(h).padStart(2, '0') : String(h);
-      prevWasHour = true;
+      minutesPending = true;
 
     } else if (ch === 's' || ch === 'S') {
       let n = 0;
@@ -629,7 +631,7 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
           + String(Math.floor(milliseconds / 10 ** (3 - digits))).padStart(digits, '0');
         i += fraction[0].length;
       }
-      prevWasHour = false;
+      if (!minutesShown) minutesPending = true;
 
     } else if (ch === 'g' || ch === 'G') {
       // Era name. Under a `[$-411]` (ja-JP) section, as Excel renders it:
@@ -644,7 +646,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
         else if (n === 2) result += e.short;
         else              result += e.long;
       }
-      prevWasHour = false;
 
     } else if (ch === 'e' || ch === 'E') {
       if (!validCalendar) return '#';
@@ -658,7 +659,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       } else {
         result += String(yr).padStart(4, '0');
       }
-      prevWasHour = false;
 
     } else if (ch === 'r' || ch === 'R') {
       if (!validCalendar) return '#';
@@ -672,7 +672,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       } else {
         result += String(yr).padStart(4, '0');
       }
-      prevWasHour = false;
 
     } else if (ch === 'A' || ch === 'a') {
       const upper = section.slice(i).toUpperCase();
@@ -692,15 +691,10 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       } else {
         result += ch; i++;
       }
-      prevWasHour = false;
 
     } else {
       result += ch;
       i++;
-      // Separators (:/-. space) don't reset the hour context for m/mm lookahead
-      if (ch !== ':' && ch !== '/' && ch !== '-' && ch !== '.' && ch !== ' ') {
-        prevWasHour = false;
-      }
     }
   }
 
@@ -980,7 +974,7 @@ function hasElapsedBracket(section: string): boolean {
  *  it holds y / m / d / h / s, AM/PM or A/P, the Japanese weekday code
  *  `aaa+`, the Japanese era `g`, era year `e` and locale codes `r` / `rr`,
  *  an elapsed-time bracket `[h]` / `[mm]` / `[ss]` or a calendar-field
- *  bracket `[Q]` / `[QQ]` / `[WW]`. An `e` after a numeric
+ *  bracket `[Q]` / `[QQ]` / `[WW]` / `[MONTH]`. An `e` after a numeric
  *  placeholder (`0` `#` `?`) or before `+` / `-` / a placeholder is the
  *  scientific exponent, and `General` is the General keyword. */
 export function isDateFormatSection(body: string): boolean {

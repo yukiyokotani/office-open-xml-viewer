@@ -15,6 +15,7 @@ import type {
   BodyLayoutInput,
   BodyParagraphSourceInput,
   BodySectionLayoutInput,
+  TableTextDistances,
 } from './body-layout-input.js';
 import type {
   AcquiredTableBlock,
@@ -27,6 +28,7 @@ import type {
   UprightDrawingPin,
   FrameCarryObservation,
   PageAnchorPrescanInput,
+  StoryLayoutAcquisitionInput,
 } from './body-layout-kernel.js';
 import { NoteCapacityExceededError, noteBandKey } from './body-layout-kernel.js';
 import { FlowCapacityExceededError } from './flow.js';
@@ -46,7 +48,6 @@ import {
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT,
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT,
 } from './table-compatibility.js';
-import { WORD_SQUARE_WRAP_LEAST_GAP_PT } from './compatibility.js';
 import { NoteStack } from './note-stack.js';
 import { PageNoteController, PageNoteReplay } from './page-note-controller.js';
 import { acquireNoteColumnPartition as acquireNoteColumnPartitionBase, destinationOwnedNote,
@@ -197,6 +198,7 @@ import {
   DEFAULT_RESERVE_PASS_LIMIT,
   headerStoryBodyReserveExtentPt,
   headerFooterOverflowReservePt,
+  type PageStoryDrawingExclusion,
   type PageStoryTableExclusion,
   reservedBodyInterval,
   selectedHeaderFooterStory,
@@ -691,6 +693,9 @@ function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocatio
     ?? region.section.columns.map((_, index) => index);
   const column = region.columns[columnIndexes.indexOf(state.flow.columnIndex)];
   if (!column) throw new Error('Missing active body column');
+  const opening = state.pages.at(-1)?.accumulator.sectionRegions[0] ?? region;
+  const anchorMargins = opening !== region && placesDrawingsFromOpening(opening, region)
+    ? sideMarginsUnlike(opening, region) : undefined;
   return Object.freeze({
     pageIndex: state.flow.pageIndex,
     columnIndex: state.flow.columnIndex,
@@ -708,7 +713,26 @@ function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocatio
     }),
     ...(state.flow.cursorBlockPt === state.flow.pageContentStartBlockPt ? { opensPageColumn: true } : {}),
     pageExtentPt: state.flow.pageContentEndBlockPt - state.flow.pageContentStartBlockPt,
+    ...(anchorMargins ? { anchorMargins } : {}),
   });
+}
+
+type RegionSection = Readonly<{ section: DeepReadonly<SectionLayoutContext> }>;
+
+/** word-page-anchor-region-registration: whether a drawing anchored in the
+ * section region `own` belongs to the page as its first region `opening` states
+ * it. Vertical sections and other top or bottom margins are unmeasured. */
+function placesDrawingsFromOpening(opening: RegionSection, own: RegionSection): boolean {
+  const [from, to] = [opening.section, own.section];
+  return sectionWritingMode(from) === 'horizontal-tb' && sectionWritingMode(to) === 'horizontal-tb'
+    && from.geometry.marginTop === to.geometry.marginTop && from.geometry.marginBottom === to.geometry.marginBottom;
+}
+
+/** The side margins of `region`, where they are not those of `other`. */
+function sideMarginsUnlike(region: RegionSection, other: RegionSection) {
+  const { marginLeft, marginRight } = region.section.geometry;
+  return marginLeft === other.section.geometry.marginLeft && marginRight === other.section.geometry.marginRight
+    ? undefined : Object.freeze({ marginLeft, marginRight });
 }
 
 function transitionFactory(
@@ -1224,6 +1248,8 @@ function finalize(state: BodyPaginationState, owners: ReadonlyMap<string, BodySe
 
 /** One completed body-pagination pass. */
 export type BodyPaginationPassResult = Readonly<{
+  /** The balances the pass settled itself, with those it was given. */
+  balances?: BodyBalancePlan;
   layout: DocumentLayout;
   session: BodyLayoutSession;
   /** Finalization resolves these with the same authority used at page opening. */
@@ -1242,6 +1268,8 @@ export type BodyPaginationPassResult = Readonly<{
    * (WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH). */
   frameObservations: readonly PlacedFrameObservation[];
   frameAnchorObservations: readonly FrameAnchorObservation[];
+  /** The header drawings each page was laid out around. */
+  headerDrawingsByPage: ReadonlyMap<number, readonly PageStoryDrawingExclusion[]>;
 }>;
 
 interface BodyPaginationPassObserver {
@@ -1340,6 +1368,7 @@ function paginationPassResult(
   frameObservations: readonly PlacedFrameObservation[] = [],
   frameAnchorObservations: readonly FrameAnchorObservation[] = [],
   endnoteLayoutsByPage: ReadonlyMap<number, readonly NoteLayout[]> = new Map(),
+  headerDrawingsByPage: BodyPaginationPassResult['headerDrawingsByPage'] = new Map(),
 ): BodyPaginationPassResult {
   const { layout, pageStoryContexts } = finalize(state, owners);
   const retainedPageIndexes = new Set(layout.pages.map((page) => page.pageIndex));
@@ -1371,6 +1400,7 @@ function paginationPassResult(
       retainedOccurrenceIds.has(observation.nodeId)
     ))),
     frameAnchorObservations: Object.freeze([...frameAnchorObservations]),
+    headerDrawingsByPage,
   });
 }
 
@@ -1403,6 +1433,7 @@ type PageWrapDestination = Readonly<{
   kind: 'drawing';
   occurrenceId: string;
   paragraphSource: SourceRef;
+  sectionMargins?: BodyAcquisitionLocation['anchorMargins'];
   pageIndex: number;
   flowDomainId: string;
 }> | Readonly<{
@@ -1412,13 +1443,6 @@ type PageWrapDestination = Readonly<{
   bounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>;
   pageIndex: number;
   flowDomainId: string;
-}> | Readonly<{
-  kind: 'host-drawing';
-  occurrenceId: string;
-  paragraphSource: SourceRef;
-  pageIndex: number;
-  flowDomainId: string;
-  carry: CarriedHostAnchor;
 }> | Readonly<{
   kind: 'frame';
   occurrenceId: string;
@@ -1435,6 +1459,15 @@ type PageWrapDestination = Readonly<{
   runKey: string;
   pageIndex: number;
   flowDomainId: string;
+}>;
+
+/** A paragraph-relative drawing that wraps earlier lines of its page
+ * (WORD_LATER_ANCHOR_EARLIER_LINE_WRAP), with its first placement there. */
+type PlacedHostDrawing = Readonly<{
+  occurrenceId: string;
+  paragraphSource: SourceRef;
+  flowDomainId: string;
+  carry: CarriedHostAnchor;
 }>;
 
 /** Where the anchor paragraph of a frame run started, against its frames. */
@@ -1458,7 +1491,13 @@ type PlacedFrameObservation = Readonly<{
   carry: FrameCarryObservation;
 }>;
 
+/** Whether the passes of a run settle drawings over earlier lines
+ * (settleHostDrawingsBeforePageClose), and whether one found any. `balances`:
+ * whether they settle column balances (settleBalanceBeforePageClose). */
+type HostDrawingRun = { readonly settles: boolean; found: boolean; balances?: boolean };
+
 function* paginateBodyPassSteps(
+  hostDrawingRun: HostDrawingRun,
   input: BodyLayoutInput,
   services: LayoutServices,
   options: LayoutOptions,
@@ -1581,6 +1620,8 @@ function* paginateBodyPassSteps(
   const openedReserves = new Map<number, HeaderFooterReserve>();
   // The positioned header and footer tables of each opened page.
   const openedStoryTables = new Map<number, readonly PageStoryTableExclusion[]>();
+  // The wrapped drawings of its header, in the first pass once its story is laid out.
+  const openedStoryDrawings = new Map<number, readonly PageStoryDrawingExclusion[]>();
   const reserveForOpening: typeof measureReserveForOpening = (owner, pageIndex, ...rest) => {
     const reserve = measureReserveForOpening(owner, pageIndex, ...rest);
     const attempt = bodiesAtStoryTables.get(input);
@@ -1589,6 +1630,10 @@ function* paginateBodyPassSteps(
       openedStoryTables.set(pageIndex, reserve.tableExclusions);
       if (!attempt) bodiesAtStoryTables.set(input, 'met');
     } else openedStoryTables.delete(pageIndex);
+    if (reserve.drawingExclusions && attempt !== 'ignored') {
+      openedStoryDrawings.set(pageIndex, reserve.drawingExclusions);
+      if (!attempt) bodiesAtStoryTables.set(input, 'met');
+    } else openedStoryDrawings.delete(pageIndex);
     return reserve;
   };
   const initialReserve = reserveForOpening(input.initialSection, 0);
@@ -1601,8 +1646,10 @@ function* paginateBodyPassSteps(
     initialFlow,
     openDraft(input.initialSection, 0, initialInterval),
   );
+  const balances = new Map(balancePlan);
+  const settlesBalances = hostDrawingRun.balances === true && canRecoverOnPage;
   const balanceTargetFor = (target: BodyPaginationState): number | null => {
-    const planned = balancePlan.get(target.flow.section.sectionOccurrenceId);
+    const planned = balances.get(target.flow.section.sectionOccurrenceId);
     return planned?.pageIndex === target.flow.pageIndex ? planned.targetPt : null;
   };
   state = setBodyBalanceTarget(state, balanceTargetFor(state));
@@ -1690,8 +1737,23 @@ function* paginateBodyPassSteps(
   }
   reserveSession = session;
   const registerPageStoryTables = () => {
-    const tables = openedStoryTables.get(state.flow.pageIndex);
-    if (tables) session.registerPageStoryTables?.(tables);
+    const { pageIndex } = state.flow;
+    // The first pass opens a page without reserves, but all that places the
+    // drawings of its header is known by then, so the body keeps clear of them
+    // at once. A header or footer that also moves the body costs another pass,
+    // and the drawings wait for it.
+    if (reserves.length === 0 && !openedStoryDrawings.has(pageIndex) && previousPageContext?.pageIndex === pageIndex
+      && bodiesAtStoryTables.get(input) !== 'ignored' && headerHasWrappedDrawing(services, previousPageContext)) {
+      const measured = measurePageHeaderFooterReserve(session, previousPageContext,
+        compat.headerFooterDisplayedExtent, undefined, storyReferencesOf(storyReferences, pageIndex));
+      const movesBody = measured.top > 0 || measured.bottom > 0 || measured.tableExclusions !== undefined;
+      const drawings = (movesBody ? undefined : measured.drawingExclusions) ?? [];
+      openedStoryDrawings.set(pageIndex, drawings);
+      if (drawings.length > 0 && !bodiesAtStoryTables.has(input)) bodiesAtStoryTables.set(input, 'met');
+    }
+    const tables = openedStoryTables.get(pageIndex);
+    const drawings = openedStoryDrawings.get(pageIndex);
+    if (tables || drawings) session.registerPageStoryTables?.(tables ?? [], drawings);
   };
   registerPageStoryTables();
   const recoveredFreshReserves = new Map<string, HeaderFooterReserve>();
@@ -1755,15 +1817,18 @@ function* paginateBodyPassSteps(
     pageObjectAnchors.set(object.pageIndex, anchors);
   }
   const pageOpeningDomains = new Map<number, string>();
-  const pageObjectsAt = (target: BodyPaginationState): PageStartAnchors => {
-    if (pageObjectAnchors.size === 0) return Object.freeze([]);
+  /** The anchors that are registered where the page of `target` opens,
+   * whatever the flow: page objects, and the tables pinned on the page. */
+  const pageOpeningAnchorsAt = (target: BodyPaginationState): PageStartAnchors => {
     const location = acquisitionLocation(target);
+    const objects = pageObjectAnchors.get(location.pageIndex) ?? [];
+    const tables = pageTables.page === location.pageIndex ? [...pageTables.pins.values()] : [];
+    if (pageObjectAnchors.size === 0 && tables.length === 0) return Object.freeze([]);
     if (!pageOpeningDomains.has(location.pageIndex)) {
       pageOpeningDomains.set(location.pageIndex, location.flowDomainId);
     }
     return Object.freeze(pageOpeningDomains.get(location.pageIndex) === location.flowDomainId
-      ? pageObjectAnchors.get(location.pageIndex) ?? []
-      : []);
+      ? [...objects, ...tables.map((pin) => pin.anchor)] : []);
   };
   const pageStartAnchors = (
     target: BodyPaginationState,
@@ -1979,6 +2044,103 @@ function* paginateBodyPassSteps(
       releaseLastTextTable(flowDomainId);
     }
   };
+  // `word-page-table-page-registration`: a floating table placed from the page
+  // or its margins is an exclusion of its page.
+  //
+  // It is placed where the flow reaches it. When it meets what the page holds
+  // already, it is pinned and the page is laid out again from its start with
+  // it registered. If the flow reaches it on the page again, it stays; if not,
+  // it is released: the page is laid out without it, and it starts the next
+  // page. The last pinned table in body order gives way first.
+  //
+  // Termination: on a page each table is pinned at most once, given another
+  // place at most once and released at most once, and a released table ends its
+  // page, so a page is laid out at most twice per such table on it, plus
+  // twice. Only the live page is read, so closed pages never change. A layout
+  // that holds pins and fails is repeated without any (dropPageTablePins).
+  const placedTables = pagePlacedTables(input);
+  const pageTables = {
+    page: -1,
+    pins: new Map<string, Readonly<{ sourceIndex: number; anchor: PinnedTextTable['anchor'] }>>(),
+    /** The pinned tables that this layout of the page placed. */
+    reached: new Set<string>(),
+    moved: new Set<string>(),
+    released: null as string | null,
+    dropped: false,
+  };
+  const pageTablesOf = (pageIndex: number): typeof pageTables => {
+    if (pageTables.page !== pageIndex) {
+      pageTables.page = pageIndex;
+      pageTables.pins.clear();
+      pageTables.reached.clear();
+      pageTables.moved.clear();
+      pageTables.released = null;
+      pageTables.dropped = false;
+    }
+    return pageTables;
+  };
+  const dropPageTablePins = (): boolean => {
+    const tables = pageTablesOf(state.flow.pageIndex);
+    if (tables.pins.size === 0 || tables.dropped) return false;
+    tables.pins.clear();
+    tables.dropped = true;
+    return true;
+  };
+  const releasePageTable = (key: string): never => {
+    pageTables.pins.delete(key);
+    pageTables.released = key;
+    throw new PinnedTablePageReplay();
+  };
+  /** The page-placed table that the flow just placed. */
+  const settlePlacedPageTable = (table: SourceRef): void => {
+    const key = sourceKey(table);
+    const distances = placedTables.get(key);
+    if (!distances || !canRecoverOnPage) return;
+    const tables = pageTablesOf(state.flow.pageIndex);
+    const { paint } = state.pages.at(-1)!.accumulator;
+    const node = paint.at(-1)?.node;
+    if (node?.kind !== 'table' || node.ordinaryFlow || node.cellOwnerHost === true) return;
+    const box = node.flowBounds;
+    const pinned = tables.pins.get(key);
+    if (pinned) {
+      tables.reached.add(key);
+      // Another float moved it, or notes cut it elsewhere, since it was pinned.
+      const at = pinned.anchor.bounds;
+      if (box.xPt >= at.xPt - FLOAT_OVERLAP_EPS && box.yPt >= at.yPt - FLOAT_OVERLAP_EPS
+        && box.xPt + box.widthPt <= at.xPt + at.widthPt + FLOAT_OVERLAP_EPS
+        && box.yPt + box.heightPt <= at.yPt + at.heightPt + FLOAT_OVERLAP_EPS
+        && (tables.moved.has(key) || sameRect(at, box))) return;
+      if (tables.moved.has(key)) releasePageTable(key);
+      tables.moved.add(key);
+    } else {
+      if (tables.dropped) return;
+      const meets = ({ xPt, yPt, widthPt, heightPt }: LayoutRect): boolean => (
+        yPt < box.yPt + box.heightPt + distances.bottomPt && yPt + heightPt > box.yPt - distances.topPt
+        && xPt < box.xPt + box.widthPt + distances.rightPt && xPt + widthPt > box.xPt - distances.leftPt
+      );
+      if (!paint.some(({ layer, node: earlier }) => layer === 'body' && earlier !== node
+        && (earlier.kind === 'paragraph' || earlier.kind === 'table') && earlier.ordinaryFlow
+        && meets(earlier.flowBounds))) return;
+    }
+    tables.pins.set(key, Object.freeze({
+      sourceIndex: table.path[0]!,
+      anchor: Object.freeze({
+        kind: 'floating-table' as const,
+        occurrenceId: bodyRootFloatingTablePlacementKey(table, state.flow.pageIndex, 0, 0),
+        tableSource: table,
+        bounds: Object.freeze({ ...box }),
+      }),
+    }));
+    throw new PinnedTablePageReplay();
+  };
+  /** Before the live page closes: releases the last pinned table that the flow
+   * did not reach on it. */
+  const settlePageTablesBeforePageClose = (): void => {
+    if (pageTables.page !== state.flow.pageIndex) return;
+    const last = [...pageTables.pins].filter(([key]) => !pageTables.reached.has(key))
+      .sort(([, left], [, right]) => right.sourceIndex - left.sourceIndex)[0];
+    if (last) releasePageTable(last[0]);
+  };
   /** The tables pinned in the column that `at` is in, as page-start anchors. */
   const textTableAnchorsAt = (at: BodyAcquisitionLocation): PageStartAnchors => (
     textTables.page !== at.pageIndex ? []
@@ -2021,11 +2183,164 @@ function* paginateBodyPassSteps(
       registeredAnchorKeys.clear();
     }
     anchors.forEach((anchor) => registeredAnchorKeys.add(anchor.occurrenceId));
-    // Neither is a read of the convergence carry: page objects depend on the
-    // page alone, and pinned tables on this pass's own layout of the page.
-    const passAnchors = [...pageObjectsAt(target), ...textTableAnchorsAt(at)];
+    // None is a read of the convergence carry: page objects depend on the page
+    // alone, and pinned drawings and tables on this pass's own layout of it.
+    const passAnchors = [...hostDrawingAnchorsAt(at), ...pageOpeningAnchorsAt(target), ...textTableAnchorsAt(at)];
     if (anchors.length === 0 && passAnchors.length === 0) return;
     registerPageStartAnchors(at, passAnchors.length === 0 ? anchors : Object.freeze([...anchors, ...passAnchors]));
+  };
+  // `word-later-anchor-earlier-line-wrap`, `word-host-anchor-line-deferral`:
+  // the paragraph-relative drawings of the live page that also wrap lines
+  // before their anchor, by acquisition occurrence.
+  //
+  // Such a drawing is placed where the flow reaches its anchor, when those
+  // lines are laid out already. Before the page closes, the drawings found
+  // are pinned at the place they have, and the page is laid out again from its
+  // start with them registered. That tests them: one whose anchor stays on the
+  // page stays pinned; one that gets another place there (§20.4.2.3) loses its
+  // pin; and where the lines they moved push an anchor off the page,
+  // the first pushed one in flow order is deferred, and the page is laid out
+  // without it and ends above its anchor. The drawings after that one were
+  // tested with it, so they are taken out first and it is tested alone.
+  //
+  // The decision reads the live page only, so a closed page never changes and
+  // the work of a page does not depend on the length of the document.
+  //
+  // Termination: a drawing of the page is settled once (kept, lost or
+  // deferred) and each test settles at least one or takes out the ones after
+  // the first that failed, which the next test settles. So a page is laid out
+  // at most three times per such drawing on it. A layout that holds pins and
+  // fails is repeated without any, and the page then tests none
+  // (dropHostDrawingsAfterFailure).
+  const hostDrawings = {
+    page: -1,
+    pins: new Map<string, PlacedHostDrawing>(),
+    /** The pins that the live layout of the page tests. */
+    tested: new Set<string>(),
+    deferred: new Map<string, SourceRef>(),
+    lost: new Set<string>(),
+    dropped: false,
+  };
+  /** Off for a run without them, and for the notes after the body. */
+  let settlesHostDrawings = canRecoverOnPage && hostDrawingRun.settles;
+  const resetHostDrawings = (pageIndex: number): void => {
+    hostDrawings.page = pageIndex;
+    hostDrawings.pins.clear();
+    hostDrawings.tested.clear();
+    hostDrawings.deferred.clear();
+    hostDrawings.lost.clear();
+    hostDrawings.dropped = false;
+  };
+  /** WORD_HOST_ANCHOR_LINE_DEFERRAL holds in the live section. Vertical
+   * sections are unmeasured. */
+  const defersHostAnchors = (): boolean => compat.hostAnchorLineDeferral !== 'none'
+    && activeRegion(state).writingMode === 'horizontal-tb';
+  /** The paragraph's drawings whose anchor may not stand on the live page. */
+  const hostAnchorsDeferredHere = (source: SourceRef): readonly string[] => (
+    hostDrawings.page !== state.flow.pageIndex || hostDrawings.deferred.size === 0 ? []
+      : [...hostDrawings.deferred].filter(([, paragraph]) => sourceKey(paragraph) === sourceKey(source)).map(([key]) => key));
+  /** The drawings pinned in the column that `at` is in, as page-start anchors. */
+  const hostDrawingAnchorsAt = (at: BodyAcquisitionLocation): PageStartAnchors => (
+    hostDrawings.page !== at.pageIndex ? []
+      : [...hostDrawings.pins.values()].filter((pin) => pin.flowDomainId === at.flowDomainId)
+        .map(({ occurrenceId, paragraphSource, carry }) => Object.freeze({
+          kind: 'host-drawing' as const, occurrenceId, paragraphSource, carry,
+        }))
+  );
+  const dropHostDrawingsAfterFailure = (): boolean => {
+    if (hostDrawings.page !== state.flow.pageIndex || hostDrawings.dropped
+      || (hostDrawings.pins.size === 0 && hostDrawings.deferred.size === 0)) return false;
+    resetHostDrawings(state.flow.pageIndex);
+    hostDrawings.dropped = true;
+    return true;
+  };
+  /** Before the live page closes: settles the drawings that this layout of it
+   * tested, and lays it out again while a drawing is left to test. */
+  const settleHostDrawingsBeforePageClose = (): void => {
+    if (!settlesHostDrawings) return;
+    const { pageIndex } = state.flow;
+    if (hostDrawings.page !== pageIndex) resetHostDrawings(pageIndex);
+    if (hostDrawings.dropped) return;
+    const { pins, tested, deferred, lost } = hostDrawings;
+    const nodes = state.pages.at(-1)!.accumulator.paint.flatMap(({ layer, node }) => (
+      layer === 'body' && node.kind === 'paragraph' ? [node] : []));
+    const defers = defersHostAnchors();
+    let changed = false;
+    if (pins.size > 0) {
+      const placed = placedHostDrawings(nodes);
+      const pushed = [...pins.keys()].filter((key) => !placed.has(key)).sort((left, right) => compareDrawingSourceOrder(
+        left, pins.get(left)!.paragraphSource, right, pins.get(right)!.paragraphSource,
+      ));
+      const first = defers ? pushed.find((key) => tested.has(key)) ?? pushed[0] : undefined;
+      const after = first === undefined ? [] : [...tested].filter((key) => key !== first && compareDrawingSourceOrder(
+        first, pins.get(first)!.paragraphSource, key, pins.get(key)!.paragraphSource,
+      ) < 0);
+      for (const key of after) pins.delete(key);
+      if (first !== undefined && after.length === 0) {
+        deferred.set(first, pins.get(first)!.paragraphSource);
+        pins.delete(first);
+      }
+      for (const [key, pin] of pins) {
+        const at = placed.get(key);
+        if (at ? sameRect(at.bounds, pin.carry.bounds) && (defers || at.flowDomainId === pin.flowDomainId)
+          : defers) continue;
+        pins.delete(key);
+        lost.add(key);
+        changed = true;
+      }
+      if (first !== undefined) changed = true;
+      tested.clear();
+    }
+    // A pin that ended shaped this layout: the next one finds the places.
+    if (!changed) {
+      for (const drawing of hostDrawingsOverEarlierLines(nodes)) {
+        const key = drawing.occurrenceId;
+        if (pins.has(key) || lost.has(key) || deferred.has(key)) continue;
+        pins.set(key, drawing);
+        tested.add(key);
+        hostDrawingRun.found = true;
+      }
+      if (tested.size === 0) return;
+    }
+    forgetPagePins();
+    throw new PinnedTablePageReplay();
+  };
+  /** Forgets the tables pinned on the live page, and the paragraphs and drop
+   * caps that move whole there: they are found again around other drawings. */
+  const forgetPagePins = (): void => {
+    const { pageIndex } = state.flow;
+    textTables.page = -1;
+    uprightPinPage = -1;
+    uprightPinsDroppedPage = -1;
+    for (const [key, page] of uprightReleasedOnPage) if (page === pageIndex) uprightReleasedOnPage.delete(key);
+    movesWholeWithNext.clear();
+    dropCapsLeaving.clear();
+  };
+  /** Balances the columns of a section that a continuous one follows on the
+   * closing page. Only this page shows where both sections lie, and no earlier
+   * page depends on it, so the page is laid out again from its start with the
+   * target. One boundary is settled per layout, in source order: the sections
+   * after it then lie where the balanced columns leave them. A section is
+   * balanced once, so the page ends after at most one layout per boundary. */
+  const settleBalanceBeforePageClose = (): void => {
+    if (!settlesBalances) return;
+    const { accumulator } = state.pages.at(-1)!;
+    const regions = accumulator.sectionRegions;
+    let page: ReturnType<typeof finalizeLayoutPage> | undefined;
+    for (let index = 0; index + 1 < regions.length; index += 1) {
+      const { sectionOccurrenceId, section } = regions[index]!;
+      const incoming = regions[index + 1]!.sectionOccurrenceId;
+      if (section.columns.length < 2 || balances.has(sectionOccurrenceId)
+        || owners.get(incoming)?.startType !== 'continuous') continue;
+      page ??= finalizeLayoutPage(accumulator, CLOSED_PAGE_NUMBER, false);
+      const target = continuousBalanceTarget(input, { layout: { pages: [page], diagnostics: [] }, allocations },
+        { outgoingSectionOccurrenceId: sectionOccurrenceId, incomingSectionOccurrenceId: incoming });
+      if (target === null) continue;
+      balances.set(sectionOccurrenceId, target);
+      forgetPagePins();
+      resetHostDrawings(-1);
+      throw new PinnedTablePageReplay();
+    }
   };
   const deferralContext: AnchorLineDeferralContext = Object.freeze({
     reads: serializedAnchorInputs,
@@ -2289,8 +2604,11 @@ function* paginateBodyPassSteps(
     }
     if (transition.state.pageIndex !== previousPageIndex) {
       settleUprightPinsBeforePageClose();
+      settlePageTablesBeforePageClose();
       growPageStartBand();
       beforeNotePageClose();
+      settleHostDrawingsBeforePageClose();
+      settleBalanceBeforePageClose();
       flushAnchorInputs();
     }
     const previousFlowDomainId = acquisitionLocation(state).flowDomainId;
@@ -2346,8 +2664,10 @@ function* paginateBodyPassSteps(
       if (opensSamePageColumnRegion) {
         yield* prescanPageAnchors(state, nextEntryIndex);
       } else if (nextLocation.flowDomainId !== previousFlowDomainId) {
-        const pinned = textTableAnchorsAt(nextLocation);
-        if (pinned.length > 0) registerPageStartAnchors(nextLocation, pinned);
+        const opening = [
+          ...(defersHostAnchors() ? hostDrawingAnchorsAt(nextLocation) : []), ...textTableAnchorsAt(nextLocation),
+        ];
+        if (opening.length > 0) registerPageStartAnchors(nextLocation, Object.freeze(opening));
       }
       // Only the overflow call sites pass suppressFirstParagraphSpaceBefore,
       // so an authored column break or a same-page section start never opens
@@ -4112,7 +4432,7 @@ function* paginateBodyPassSteps(
       savedAnchorKeys.forEach(key => registeredAnchorKeys.add(key));
       deferralPage = savedDeferralPage; appliedDeferralKeys.clear();
       savedDeferralKeys.forEach(key => appliedDeferralKeys.add(key));
-      state = savedState;
+      state = setBodyBalanceTarget(savedState, balanceTargetFor(savedState));
       return resume;
     };
   };
@@ -4196,6 +4516,7 @@ function* paginateBodyPassSteps(
     const { flowDomainId } = acquisitionLocation(state);
     const registered = new Set(pins.keys());
     const savedReached = [...reached];
+    const savedPageTables = [...pageTables.reached];
     const restoreFlow = captureLivePage({ kind: 'entry', entryIndex });
     const restoreAcquisition = session.capturePageAcquisition();
     const index = marks.length;
@@ -4208,6 +4529,8 @@ function* paginateBodyPassSteps(
         marks.length = index;
         reached.clear();
         savedReached.forEach((key) => reached.add(key));
+        pageTables.reached.clear();
+        savedPageTables.forEach((key) => pageTables.reached.add(key));
         const location = acquisitionLocation(state);
         session.moveAcquisitionCursor(location);
         const added = [...pins].filter(([key, pin]) => pin.flowDomainId === flowDomainId && !registered.has(key));
@@ -4594,14 +4917,11 @@ function* paginateBodyPassSteps(
         ? (lineApplies && typeof successor === 'number' ? successor : entryIndex + 1)
         : null;
       // WORD_INLINE_BREAK_CONTINUATION: also after a break that ends a
-      // paragraph with text. Where the line applies, this is decided before
-      // the transition commits so the destination page's checkpoint holds it
-      // for a replay of that page. Elsewhere the earlier order stays,
-      // checkpoint included.
-      if (lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
+      // paragraph with text. This is decided before the transition commits so
+      // the destination page's checkpoint holds it for a replay of that page.
+      standaloneHardPageStartEntryIndex = standaloneStart;
       yield* commitTransition(breakTransition, entryIndex + 1);
       keptHostFloatEndsPage = false;
-      if (!lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
       continue;
     }
     if (entry.kind === 'begin-section') {
@@ -5070,6 +5390,12 @@ function* paginateBodyPassSteps(
             if (keptLines?.some((keys) => anchorLineDeferred(keys))) {
               keepSetBlockedByDeferral = true;
             }
+            const deferredHere = hostAnchorsDeferredHere(nextBlock.source);
+            if (deferredHere.length > 0 && compat.hostAnchorLineDeferral === 'line'
+              && (continues ? following.hostFloatsByLine : following.hostFloatsByLine?.slice(0, keptLineCount))
+                ?.some((floats) => floats.some(({ key }) => deferredHere.includes(key)))) {
+              keepSetBlockedByDeferral = true;
+            }
             // The successor was acquired at its projected position, so its
             // host float and line bounds are already in page coordinates.
             if (hostFloatDeferralRegion && following.hostFloatsByLine
@@ -5315,12 +5641,18 @@ function* paginateBodyPassSteps(
         // moves on, and the lines left behind are acquired again without the
         // moved floats. A line that starts its region stays, its crossing
         // floats lose their text wrap, and the page ends after it.
+        const movesWholeParagraph = (): boolean => compat.hostAnchorLineDeferral === 'paragraph'
+          && cursor!.boundary === null && pageCanGainSpaceByRelocating();
         let hostFloatLineBreak: number | undefined;
         let hostFloatKeptAtRegionStart = false;
-        if (hostFloatDeferralRegion && acquired.hostFloatsByLine) {
+        // WORD_HOST_ANCHOR_LINE_DEFERRAL ends the page in the same way.
+        const deferredHostAnchors = hostAnchorsDeferredHere(block.source);
+        if (deferredHostAnchors.length > 0 && movesWholeParagraph()) {
+          hostFloatLineBreak = 0;
+        } else if ((hostFloatDeferralRegion || deferredHostAnchors.length > 0) && acquired.hostFloatsByLine) {
           const firstLineMayMove = pageCanGainSpaceByRelocating();
           const initial = acquired;
-          const moving = new Set<string>();
+          const moving = new Set<string>(deferredHostAnchors);
           const stuck = new Set<string>();
           const lifts = new Map<string, number>();
           const reacquire = () => session.measureParagraph(Object.freeze({
@@ -5328,6 +5660,7 @@ function* paginateBodyPassSteps(
             deferredHostAnchorKeys: Object.freeze([...moving, ...stuck].sort()),
             hostAnchorLiftsPt: Object.freeze([...lifts].sort(([left], [right]) => left.localeCompare(right))),
           }));
+          if (moving.size > 0) acquired = reacquire();
           // Each step defers, fixes or lifts at least one more float; the
           // bound only guards against a wrap that keeps re-crossing.
           for (let attempt = 0; attempt < HOST_FLOAT_PLAN_ATTEMPTS; attempt += 1) {
@@ -5346,7 +5679,7 @@ function* paginateBodyPassSteps(
               acquired = reacquire();
               continue;
             }
-            const plan: HostFloatBottomMarginPlan = acquired.hostFloatsByLine
+            const plan: HostFloatBottomMarginPlan = hostFloatDeferralRegion && acquired.hostFloatsByLine
               ? hostFloatBottomMarginPlan(acquired.hostFloatsByLine, unreservedBodyBottomPt!, anchored)
               : Object.freeze({ lifts: Object.freeze([]) });
             let changed = false;
@@ -5432,7 +5765,13 @@ function* paginateBodyPassSteps(
           const anchorLineBreak = lineBreaks.length === 0 ? undefined : Math.min(...lineBreaks);
           // Same fresh-region rule as framed paragraphs: a page whose band
           // holds carried note lines is not fresh (pageCanGainSpaceByRelocating).
-          const canRelocateParagraph = pageCanGainSpaceByRelocating();
+          // WORD_COVERED_COLUMN_LINE: so does a column whose first line
+          // drawings moved down.
+          const firstLine = measured.layout.lines[0];
+          const canRelocateParagraph = pageCanGainSpaceByRelocating()
+            || (compat.textLeavesCoveredColumn && location.opensPageColumn === true && !inLastColumn(state)
+              && firstLine !== undefined
+              && firstLine.bounds.yPt > location.cursorPt.yPt + measured.layout.spacing.beforePt + FLOAT_OVERLAP_EPS);
           // Continuation mode (the public default) reserves each referenced note
           // at its reference line; later lines are admitted only beside those
           // committed plans. With continuation off every note stays whole.
@@ -5484,6 +5823,25 @@ function* paginateBodyPassSteps(
           };
         };
         let { selected, notePlans } = selectFragment(acquired);
+        if (compat.hostAnchorLineDeferral === 'paragraph' && defersHostAnchors() && acquired.hostFloatsByLine
+          && (selected.nextCursor || selected.requiresFreshFlowRegion)) {
+          // WORD_HOST_ANCHOR_LINE_DEFERRAL within one paragraph: the lines of
+          // this page do not wrap around a drawing anchored in a later line.
+          // Where its anchor line fits only without it, the paragraph moves.
+          const later = new Set(acquired.hostFloatsByLine.slice(selected.fragment?.lines.length ?? 0).flat()
+            .map(({ key }) => key));
+          const unwrapped = later.size === 0 ? null : session.measureParagraph(Object.freeze({
+            ...acquisitionRequest, deferredHostAnchorKeys: Object.freeze([...later].sort()),
+          }));
+          const anchorLine = unwrapped ? anchorLineIndexOf(unwrapped.layout, later) : undefined;
+          if (unwrapped && anchorLine) {
+            const choice = selectFragment(unwrapped);
+            const pushesItself = (choice.selected.fragment?.lines.length ?? 0) > anchorLine;
+            acquired = unwrapped;
+            ({ selected, notePlans } = !pushesItself ? choice
+              : selectFragment(unwrapped, movesWholeParagraph() ? 0 : anchorLine));
+          }
+        }
         if (keepNextCut && selected.fragment && selected.nextCursor === null) {
           // All of it fits, but not what it is kept with.
           if (compat.keepNextSplit === 'last-lines') {
@@ -5745,7 +6103,7 @@ function* paginateBodyPassSteps(
       if (block.kind === 'table' && resumed?.kind !== 'table') {
         const tableKey = `table:${sourceKey(block.source)}`;
         const minimumPage = minimumTablePageBySource?.get(tableKey);
-        if (block.pageOwnedFloatingTable === true || minimumPage !== undefined) {
+        if ((block.pageOwnedFloatingTable === true && !placedTables.has(sourceKey(block.source))) || minimumPage !== undefined) {
           recordAnchorInput(Object.freeze({
             kind: 'page-owned-table',
             pageIndex: state.flow.pageIndex,
@@ -5775,6 +6133,11 @@ function* paginateBodyPassSteps(
           advanceToPage(state.flow, state.flow.section, 'overflow'),
           entryIndex,
         );
+      }
+      // `word-page-table-page-registration`: a released table.
+      if (resumed?.kind !== 'table' && pageTables.page === state.flow.pageIndex
+        && pageTables.released === sourceKey(block.source)) {
+        yield* commitTransition(advanceToPage(state.flow, state.flow.section, 'overflow'), entryIndex);
       }
       // A text-anchored table whose moved lines left it no room starts the
       // next column (releaseLastTextTable).
@@ -6667,7 +7030,10 @@ function* paginateBodyPassSteps(
           const pin = uprightPins.get(uprightPinKey(sourceKey(block.source), fragmentStartKey));
           if (pin) pin.consumed = true;
         }
-        if (fragmentStartKey === tableFragmentStartKey(undefined)) settlePlacedTextTable(block.source, acquired.nextCursor != null);
+        if (fragmentStartKey === tableFragmentStartKey(undefined)) {
+          settlePlacedTextTable(block.source, acquired.nextCursor != null);
+          settlePlacedPageTable(block.source);
+        }
         cursor = acquired.nextCursor ?? undefined;
         unwrappedLocation = undefined;
         complete = cursor === undefined;
@@ -6780,6 +7146,9 @@ function* paginateBodyPassSteps(
       settleUprightPinsBeforePageClose();
       settleTextTablesBeforeColumnClose();
       beforeNotePageClose();
+      settleHostDrawingsBeforePageClose();
+      settleBalanceBeforePageClose();
+      settlesHostDrawings = false;
       break;
     } catch (error) {
       const capacityRecovery = error instanceof NoteOverflowRecoveryRequired
@@ -6787,7 +7156,7 @@ function* paginateBodyPassSteps(
       if (error instanceof OpenedPageReserveObservation) throw error;
       const uprightReplay = error instanceof PinnedTablePageReplay
         || (!capacityRecovery && !(error instanceof PageNoteReplay)
-          && (dropUprightPinsAfterFailure() || dropTextTablePins()));
+          && (dropUprightPinsAfterFailure() || dropTextTablePins() || dropPageTablePins() || dropHostDrawingsAfterFailure()));
       if (!capacityRecovery && !uprightReplay && !(error instanceof PageNoteReplay)) noteProgress.fail(error);
       const mark = error instanceof PinnedTablePageReplay ? error.mark : undefined;
       awaitedCut = null;
@@ -6806,6 +7175,7 @@ function* paginateBodyPassSteps(
       foundDrawingPins = new Map();
       drawingReplayPending = false;
       candidateUprightEnd = null;
+      pageTables.reached.clear();
       textTables.reached.clear();
       textTables.marks.length = 0;
       textTables.pins.forEach((pin, key) => textTables.pins.set(key, { ...pin, mark: undefined }));
@@ -6826,6 +7196,7 @@ function* paginateBodyPassSteps(
   uprightPins = new Map();
   uprightDrawingPins = new Map();
   textTables.page = -1;
+  pageTables.page = -1;
   // ECMA-376 §17.11.22: document-end notes are flow following the main
   // story, not decoration of its terminal page. Paginate them here through
   // the same column/page transitions, before draining footnote tails, so
@@ -7054,7 +7425,7 @@ function* paginateBodyPassSteps(
     }
   }
   flushAnchorInputs();
-  return paginationPassResult(
+  const result = paginationPassResult(
     state,
     owners,
     session,
@@ -7067,7 +7438,9 @@ function* paginateBodyPassSteps(
     frameObservations,
     frameAnchorObservations,
     endnoteLayoutsByPage,
+    openedStoryDrawings,
   );
+  return settlesBalances ? Object.freeze({ ...result, balances }) : result;
 }
 
 type BandTranslation = Readonly<{ xPt: number; yPt: number }>;
@@ -7217,16 +7590,80 @@ function plainStoryBlock(block: PaintNode): boolean {
  * positioned tables depend on the page takes its band in the same way
  * (WORD_HEADER_FOOTER_POSITIONED_TABLE). Every other story's
  * `extentPt` is its own advance.
+ *
+ * A footer whose text wraps around a drawing placed on the page is not solved:
+ * it is laid out from the edge of the bottom margin, where it reaches past the
+ * margin once more from the end that this gives the body, and then in the band
+ * of the last of these (WORD_HEADER_ANCHOR_WRAP). The last layout is left out
+ * where only the body reserve is asked for.
+ *
+ * Only a story laid out with its band knows that a drawing following its text
+ * crosses the page bottom (WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE). Where one
+ * does, the story keeps its band and is laid out once more with it. The body
+ * wraps around the drawings of this layout and the page paints it.
+ *
+ * Likewise the lines before the paragraph that places a drawing over them are
+ * laid out before the drawing (WORD_HEADER_ANCHOR_WRAP). Each layout of such a
+ * story is repeated once with these drawings settled where it placed them.
  */
+type BandStoryRequest = Pick<
+  StoryLayoutAcquisitionInput, 'bandTranslationPt' | 'pagePlacedFrameWrap' | 'settledDrawings'
+> & Partial<Pick<StoryLayoutAcquisitionInput, 'section'>>;
+
+/** Footers found to wrap around such a drawing: their later pages are laid out
+ * from the margin edge at once. */
+const footersAroundDrawings = new WeakSet<SourceRef>();
+
 function layoutBandStory(
-  layoutStory: (band?: BandTranslation, pagePlacedFrameWrap?: false) => StoryLayout,
+  layoutWith: (request: BandStoryRequest) => StoryLayout,
   kind: 'header' | 'footer',
-  geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
+  section: StoryLayoutAcquisitionInput['section'],
+  /** Absent for a page story that is no header or footer. */
+  displayedExtentMode?: HeaderFooterDisplayedExtentMode,
+  /** `reserveOnly`: `story` is asked only for its tables. */
+  footer?: Readonly<{ source: SourceRef; reserveOnly?: true }>,
 ): Readonly<{ story: StoryLayout; translation: BandTranslation; extentPt: number }> {
+  const { geometry } = section;
+  const layoutStory = (
+    bandTranslationPt?: BandTranslation, pagePlacedFrameWrap?: false, marginBottom = geometry.marginBottom,
+  ): StoryLayout => {
+    const request: BandStoryRequest = {
+      ...(marginBottom !== geometry.marginBottom ? { section: { ...section, geometry: { ...geometry, marginBottom } } } : {}),
+      ...(bandTranslationPt ? { bandTranslationPt } : {}),
+      ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
+    };
+    const story = layoutWith(request);
+    const settled = displayedExtentMode !== 'mode15' ? [] : hostDrawingsOverEarlierLines(story.blocks.filter(
+      (block): block is ParagraphLayout => block.kind === 'paragraph' && block.ordinaryFlow,
+    ));
+    return settled.length === 0 ? story : layoutWith({
+      ...request,
+      settledDrawings: settled.map(({ occurrenceId, carry }) => ({
+        ...carriedFloatRect(carry), anchorOccurrenceId: occurrenceId, acquisitionOccurrenceId: occurrenceId,
+      })),
+    });
+  };
   if (kind === 'footer') {
     // A footer without page-placed frames acquires this as its ordinary
     // unbanded layout (production-body-layout.ts acquireBodyStoryLayout).
-    const unwrapped = layoutStory(undefined, false);
+    const from = (heightPt: number): BandTranslation => Object.freeze({
+      xPt: 0, yPt: geometry.pageHeight - heightPt - HEADER_STORY_FLOW_ORIGIN_PT,
+    });
+    const fromMarginEdge = () => layoutStory(from(Math.abs(geometry.marginBottom)), false);
+    const known = footer && footersAroundDrawings.has(footer.source) ? fromMarginEdge() : undefined;
+    const unwrapped = known?.pagePlacedDrawings ? known : layoutStory(undefined, false);
+    if (unwrapped.pagePlacedDrawings) {
+      if (footer) footersAroundDrawings.add(footer.source);
+      const first = known ?? fromMarginEdge();
+      const extentPt = first.advancePt;
+      const reservePt = headerFooterOverflowReservePt(extentPt, geometry.marginBottom, geometry.footerDistance);
+      const marginBottom = geometry.marginBottom + reservePt;
+      const placedPt = reservePt === 0 ? extentPt : layoutStory(from(marginBottom), false, marginBottom).advancePt;
+      const translation = from(geometry.footerDistance + placedPt);
+      const story = footer?.reserveOnly && first.blocks.every((block) => block.kind === 'paragraph')
+        ? first : layoutStory(translation, undefined, marginBottom);
+      return { story, translation, extentPt };
+    }
     if (unwrapped.pagePlacedFrames) {
       const { story: banded, translation } = solveBandStory(
         (band) => (band ? layoutStory(band, false) : unwrapped), kind, geometry,
@@ -7235,26 +7672,50 @@ function layoutBandStory(
     }
   }
   const { story, translation } = solveBandStory(layoutStory, kind, geometry);
-  return { story, translation, extentPt: story.advancePt };
+  const crosses = !story.bandDependent && story.blocks.some((block) => block.kind === 'paragraph'
+    && block.anchorFrames?.some((frame) => frame.status === 'resolved' && frame.geometry.wrap.kind !== 'none'
+      && anchorAxisOwnership(frame, 'vertical') === 'host'
+      && frame.geometry.objectFrame.yPt + frame.geometry.objectFrame.heightPt
+        + frame.geometry.parentEffectExtent.bottomPt + translation.yPt > geometry.pageHeight));
+  return { story: crosses ? layoutStory(translation) : story, translation, extentPt: story.advancePt };
 }
 
-/** WORD_HEADER_ANCHOR_WRAP: where the body starts below the drawings of a
- * header that leave no room for text beside them and reach `startPt`, the page
- * position where it starts without them. One that reaches the end of the body
- * moves nothing: the page would hold no text. */
-function bodyStartBelowHeaderDrawings(
-  story: StoryLayout, bandYPt: number, startPt: number, endPt: number, column: FootnoteInlineSpan,
-): number {
-  const bounds = story.blocks.flatMap((block) => (block.kind !== 'paragraph' ? [] : block.anchorFrames ?? [])
-    .flatMap((frame) => {
-      if (frame.status !== 'resolved' || frame.geometry.wrap.kind === 'none' || !frame.geometry.wrapBounds) return [];
-      const { xPt, yPt, widthPt, heightPt } = frame.geometry.wrapBounds;
-      const least = frame.geometry.wrap.kind === 'topAndBottom' ? column.widthPt : WORD_SQUARE_WRAP_LEAST_GAP_PT;
-      if (xPt - column.xPt >= least || column.xPt + column.widthPt - xPt - widthPt >= least) return [];
-      const topPt = yPt + (anchorAxisOwnership(frame, 'vertical') === 'page' ? 0 : bandYPt);
-      return [{ topPt, bottomPt: topPt + heightPt }];
-    })).sort((a, b) => a.topPt - b.topPt);
-  return bounds.reduce((atPt, { topPt, bottomPt }) => (topPt <= atPt && bottomPt < endPt ? Math.max(atPt, bottomPt) : atPt), startPt);
+function pageStorySource(kind: 'header' | 'footer', { owner, firstPageOfSection, pageNumber }: PageStoryContext): SourceRef | null {
+  return selectedHeaderFooterStory(kind === 'header' ? owner.headers : owner.footers, {
+    titlePage: owner.titlePage,
+    firstPageOfSection,
+    evenAndOddHeaders: owner.evenAndOddHeaders,
+    displayPageNumber: pageNumber.displayNumber,
+  });
+}
+
+/** Whether headerDrawingExclusions can find a drawing in the page's header. */
+function headerHasWrappedDrawing(services: LayoutServices, context: PageStoryContext): boolean {
+  const source = pageStorySource('header', context);
+  return source !== null && layoutSourceStoreOf(services)?.blocks.storyRoot(source).some((block) => (
+    block.type === 'paragraph' && block.runs.some((run) => 'anchorAcquisitionInput' in run
+      && run.anchorAcquisitionInput !== undefined && run.anchorAcquisitionInput.wrap.kind !== 'none'))) === true;
+}
+
+/** WORD_HEADER_ANCHOR_WRAP: the wrapped drawings of a header that reach the
+ * body, `interval` of the page. */
+function headerDrawingExclusions(
+  story: StoryLayout, bandYPt: number, interval: Readonly<{ blockStartPt: number; blockEndPt: number }>,
+): readonly PageStoryDrawingExclusion[] {
+  return story.blocks.flatMap((block) => (block.kind !== 'paragraph' ? [] : block.anchorFrames ?? [])
+    .flatMap((frame): PageStoryDrawingExclusion[] => {
+      if (frame.status !== 'resolved') return [];
+      const { wrap, wrap: { kind }, wrapBounds, objectFrame } = frame.geometry;
+      if (kind === 'none' || !wrapBounds) return [];
+      const yPt = anchorAxisOwnership(frame, 'vertical') === 'page' ? 0 : bandYPt;
+      const exclusionBounds = { ...wrapBounds, yPt: wrapBounds.yPt + yPt };
+      return exclusionBounds.yPt < interval.blockEndPt && exclusionBounds.yPt + exclusionBounds.heightPt > interval.blockStartPt ? [{
+        kind: 'shape', occurrenceId: frame.occurrenceId, exclusionId: frame.occurrenceId,
+        bounds: { ...objectFrame, yPt: objectFrame.yPt + yPt }, exclusionBounds,
+        wrap: kind, wrapSide: wrap.side ?? 'bothSides',
+        ...(wrap.polygon ? { wrapPolygon: wrap.polygon.points.map((point) => ({ ...point, yPt: point.yPt + yPt })) } : {}),
+      }] : [];
+    }));
 }
 
 function solveBandStory(
@@ -7491,7 +7952,7 @@ function measurePageHeaderFooterReserve(
   /** STYLEREF texts of this page (reference-fields.ts). */
   references?: ReferenceResults,
 ): HeaderFooterReserve {
-  const { owner, pageIndex, firstPageOfSection, pageNumber } = context;
+  const { owner, pageIndex, pageNumber } = context;
   // Vertical stories paint in physical page space; their overflow must not
   // charge the logical body interval. Use the resolved frame, including native
   // flow facts, rather than the text-direction token alone.
@@ -7504,15 +7965,7 @@ function measurePageHeaderFooterReserve(
       - Math.abs(section.geometry.marginRight),
   );
   const measure = (kind: 'header' | 'footer') => {
-    const source = selectedHeaderFooterStory(
-      kind === 'header' ? owner.headers : owner.footers,
-      {
-        titlePage: owner.titlePage,
-        firstPageOfSection,
-        evenAndOddHeaders: owner.evenAndOddHeaders,
-        displayPageNumber: pageNumber.displayNumber,
-      },
-    );
+    const source = pageStorySource(kind, context);
     if (source === null) return { extentPt: 0, tables: [], story: null, bandYPt: 0 };
     const layoutStory = session.layoutStory;
     if (!layoutStory) {
@@ -7525,7 +7978,7 @@ function measurePageHeaderFooterReserve(
     const displayedExtentPt = headerFooterReservesDisplayedPart(displayedExtentMode)
       ? headerFooterDisplayedExtentPt(section.geometry.pageHeight, displayedExtentMode)
       : Number.POSITIVE_INFINITY;
-    const { story, translation, extentPt } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(layoutStory({
+    const { story, translation, extentPt } = layoutBandStory((request) => truncateStoryToDisplayedExtent(layoutStory({
       source,
       pageStoryOwner: owner.sectionOccurrenceId,
       pageIndex,
@@ -7555,10 +8008,9 @@ function measurePageHeaderFooterReserve(
           heightPt: section.geometry.pageHeight,
         },
       },
-      ...(band ? { bandTranslationPt: band } : {}),
-      ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
+      ...request,
       ...(references ? { references } : {}),
-    }), displayedExtentPt), kind, section.geometry);
+    }), displayedExtentPt), kind, section, displayedExtentMode, { source, reserveOnly: true });
     return {
       extentPt: kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt,
       story,
@@ -7589,14 +8041,9 @@ function measurePageHeaderFooterReserve(
       section.geometry.footerDistance,
     ),
   };
-  if (header.story) {
-    const startPt = Math.abs(section.geometry.marginTop) + reserve.top;
-    reserve.top += bodyStartBelowHeaderDrawings(header.story, header.bandYPt, startPt,
-      section.geometry.pageHeight - Math.abs(section.geometry.marginBottom) - reserve.bottom,
-      { xPt: Math.abs(section.geometry.marginLeft), widthPt: inlineExtentPt }) - startPt;
-  }
   // Only a table that reaches the body interval costs the body another pass.
   const interval = reservedBodyInterval(section.geometry, reserve);
+  const drawingExclusions = header.story ? headerDrawingExclusions(header.story, header.bandYPt, interval) : [];
   const tableExclusions = [...header.tables, ...footer.tables].filter(({ exclusionBounds }) => (
     exclusionBounds.yPt < interval.blockEndPt
     && exclusionBounds.yPt + exclusionBounds.heightPt > interval.blockStartPt
@@ -7623,6 +8070,7 @@ function measurePageHeaderFooterReserve(
     bottom: reserve.bottom + (noteLift === 'apply' ? interval.blockEndPt - endPt : 0),
     ...(endPt < interval.blockEndPt ? { noteLift: { extentPt: interval.blockEndPt - endPt, applied: noteLift === 'apply' } } : {}),
     ...(tableExclusions.length === 0 ? {} : { tableExclusions: Object.freeze(tableExclusions) }),
+    ...(drawingExclusions.length === 0 ? {} : { drawingExclusions: Object.freeze(drawingExclusions) }),
   });
 }
 
@@ -7749,7 +8197,7 @@ function composePageStories(
       // extent of the document's compatibility mode; a footer is placed by
       // those lines.
       const displayedExtentPt = headerFooterDisplayedExtentPt(geometry.pageHeight, headerFooterDisplayedExtent);
-      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(session.layoutStory!({
+      const { story, translation } = layoutBandStory((request) => truncateStoryToDisplayedExtent(session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -7767,10 +8215,9 @@ function composePageStories(
             heightPt: geometry.pageHeight,
           },
         },
-        ...(band ? { bandTranslationPt: band } : {}),
-        ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
+        ...request,
         ...(references ? { references: storyReferencesOf(references, pageIndex)! } : {}),
-      }), displayedExtentPt), kind, geometry);
+      }), displayedExtentPt), kind, pageStorySection, headerFooterDisplayedExtent, { source });
       return translateStoryLayout(story, translation);
     };
     const header = page.parityBlank ? null : acquire('header');
@@ -7784,7 +8231,7 @@ function composePageStories(
       xPt: 0, yPt: HEADER_STORY_FLOW_ORIGIN_PT, widthPt: geometry.pageWidth, heightPt: geometry.pageHeight,
     });
     const background = backgroundStory === null ? null : (() => {
-      const { story, translation } = layoutBandStory((band) => session.layoutStory!({
+      const { story, translation } = layoutBandStory((request) => session.layoutStory!({
         source: backgroundStory,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -7798,8 +8245,8 @@ function composePageStories(
           capacity: 'unbounded',
           bounds: backgroundBounds,
         },
-        ...(band ? { bandTranslationPt: band } : {}),
-      }), 'header', geometry);
+        ...request,
+      }), 'header', pageStorySection);
       return translateStoryLayout(story, translation);
     })();
     // The page's producer page objects: a header-class page story whose
@@ -7830,7 +8277,7 @@ function composePageStories(
       heightPt: bodyGeometry.pageHeight,
     });
     const pageObjectLayouts = (pageObjectSources.get(page.pageIndex) ?? []).map((source) => {
-      const { story, translation } = layoutBandStory((band) => session.layoutStory!({
+      const { story, translation } = layoutBandStory((request) => session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -7844,8 +8291,8 @@ function composePageStories(
           capacity: 'unbounded',
           bounds: pageObjectBounds,
         },
-        ...(band ? { bandTranslationPt: band } : {}),
-      }), 'header', bodyGeometry);
+        ...request,
+      }), 'header', blankPageObjects ? pageStorySection : page.section);
       return Object.freeze({ id: `story:${source.storyInstance}`, story: translateStoryLayout(story, translation) });
     });
     const pageObjectNodes = pageObjectLayouts.flatMap(({ story }) => story.blocks);
@@ -8061,6 +8508,38 @@ function regionFlowDomainOpening(page: LayoutPage, flowDomainId: string): string
     ?.flowDomainIds[0] ?? flowDomainId;
 }
 
+/** Where the page opens, for a drawing of it anchored in `flowDomainId`. */
+function pageOpeningRegistration(page: LayoutPage, flowDomainId: string) {
+  const opening = page.sectionRegions[0];
+  const own = page.sectionRegions.find((region) => region.flowDomainIds.includes(flowDomainId));
+  const openingDomainId = opening?.flowDomainIds[0];
+  if (!own || !openingDomainId || !placesDrawingsFromOpening(opening, own)) return undefined;
+  const sectionMargins = sideMarginsUnlike(own, opening);
+  return { flowDomainId: openingDomainId, ...(sectionMargins ? { sectionMargins } : {}) };
+}
+
+const placedTablesByInput = new WeakMap<BodyLayoutInput, ReadonlyMap<string, TableTextDistances>>();
+/** The body tables whose place is the same in every column of a page, with
+ * their distances from text. Each is settled on its own page
+ * (word-page-table-page-registration), so no anchor plan holds them. Those of
+ * vertical sections are unmeasured and stay in the plan. */
+function pagePlacedTables(input: BodyLayoutInput): ReadonlyMap<string, TableTextDistances> {
+  let tables = placedTablesByInput.get(input);
+  if (!tables) {
+    const found = new Map<string, TableTextDistances>();
+    let section = input.initialSection;
+    for (const entry of input.sequence) {
+      if (entry.kind === 'begin-section') section = entry.section;
+      else if (entry.kind === 'body-block' && entry.block.kind === 'table' && entry.block.pagePlacedFloatingTable
+        && sectionWritingMode(section.context) === 'horizontal-tb') {
+        found.set(sourceKey(entry.block.source), entry.block.pagePlacedFloatingTable);
+      }
+    }
+    placedTablesByInput.set(input, tables = found);
+  }
+  return tables;
+}
+
 /** Flow order and anchor line of each page-owned drawing in a pass. */
 function pageOwnedDrawingFlowPositions(layout: DocumentLayout) {
   const positions = new Map<string, Readonly<{ order: number; lineKey: string }>>();
@@ -8079,13 +8558,19 @@ function pageOwnedDrawingFlowPositions(layout: DocumentLayout) {
   return positions;
 }
 
-/** `regionTables`: tables registered where their section region opens. */
-function pageAnchorDestinationPlan(layout: DocumentLayout, regionTables?: ReadonlySet<string>) {
+/** `placedTables`: tables settled on their own page (pagePlacedTables);
+ * `regionTables`: tables registered where their section region opens. */
+function pageAnchorDestinationPlan(
+  layout: DocumentLayout,
+  placedTables: ReadonlyMap<string, TableTextDistances>,
+  regionTables?: ReadonlySet<string>,
+) {
   const destinations = new Map<string, PageWrapDestination>();
   for (const page of layout.pages) {
     for (const node of page.layers.body) {
       if (node.kind === 'table' && !node.ordinaryFlow
         && node.sectionFlowOwnership === 'page' && node.cellOwnerHost !== true) {
+        if (placedTables.has(sourceKey(node.source))) continue;
         // §17.4.57 permits a page-positioned table to exclude text that
         // precedes it in source order. The first pass owns its actual page and
         // fragment extent; the next pass reserves exactly that page-local box.
@@ -8123,9 +8608,10 @@ function pageAnchorDestinationPlan(layout: DocumentLayout, regionTables?: Readon
           paragraphSource: node.source,
           pageIndex: page.pageIndex,
           // word-page-anchor-region-registration: register the drawing where
-          // its section region opens on the page, so earlier columns of the
-          // region wrap around it too.
-          flowDomainId: regionFlowDomainOpening(page, node.flowDomainId),
+          // its page opens, so every column and section of it wraps, or else
+          // where its section region opens.
+          ...((anchor.placedFromPage && pageOpeningRegistration(page, node.flowDomainId))
+            || { flowDomainId: regionFlowDomainOpening(page, node.flowDomainId) }),
         }));
       }
     }
@@ -8149,15 +8635,9 @@ function plannedPageStartAnchors(
           kind: 'drawing' as const,
           occurrenceId: destination.occurrenceId,
           paragraphSource: destination.paragraphSource,
+          ...(destination.sectionMargins ? { sectionMargins: destination.sectionMargins } : {}),
         })
-      : destination.kind === 'host-drawing'
-        ? Object.freeze({
-            kind: 'host-drawing' as const,
-            occurrenceId: destination.occurrenceId,
-            paragraphSource: destination.paragraphSource,
-            carry: destination.carry,
-          })
-        : destination.kind === 'frame'
+      : destination.kind === 'frame'
         ? Object.freeze({
             kind: 'frame' as const,
             occurrenceId: destination.occurrenceId,
@@ -8185,123 +8665,116 @@ function pageStartAnchorsIdentity(anchors: PageStartAnchors): string {
 
 /**
  * WORD_LATER_ANCHOR_EARLIER_LINE_WRAP / WORD_MODE14_TIGHT_ANCHOR_TOP_TOUCH:
- * the paragraph-relative wrapping drawings of a pass that must also wrap
- * earlier lines of their page. A drawing qualifies when its exclusion starts
+ * the paragraph-relative wrapping drawings of a page that must also wrap
+ * earlier lines of it. A drawing qualifies when its exclusion starts
  * above its anchor paragraph, or, for a compatibility-mode-14 wrapTight
  * drawing, when it starts exactly at the paragraph top and the paragraph's
  * first line could not be placed there. Each carries the geometry resolved in
- * this pass (its first placement).
+ * this layout of the page (its first placement).
  */
-function hostAnchorCarryPlan(layout: DocumentLayout): Map<string, PageWrapDestination> {
-  const plan = new Map<string, PageWrapDestination>();
-  for (const page of layout.pages) {
-    // Exclusions of drawings anchored in earlier paragraphs of this page, with
-    // the top of their anchor paragraph.
-    const earlier: Array<Readonly<{ paragraphTopPt: number; bounds: LayoutRect }>> = [];
-    // Line bands of the paragraphs already laid out on this page: a carry
-    // that meets none of them cannot change the page.
-    const earlierBands: Array<Readonly<{ topPt: number; bottomPt: number }>> = [];
-    for (const node of page.layers.body) {
-      if (node.kind !== 'paragraph') continue;
-      const bands = node.lines.length > 0
-        ? node.lines.map((line) => Object.freeze({
-          topPt: line.bounds.yPt,
-          bottomPt: line.bounds.yPt + line.bounds.heightPt,
-        }))
-        : [Object.freeze({
-          topPt: node.flowBounds.yPt,
-          bottomPt: node.flowBounds.yPt + node.flowBounds.heightPt,
-        })];
-      if (node.drawings.length === 0) {
-        earlierBands.push(...bands);
-        continue;
-      }
-      const owned = new Set((node.anchorCollisions ?? []).map((entry) => entry.occurrenceId));
-      const ownedExclusions = node.exclusions.filter((exclusion) => (
-        exclusion.anchorOccurrenceId !== undefined && owned.has(exclusion.anchorOccurrenceId)
-      ));
-      const pending = () => ownedExclusions.forEach((exclusion) => earlier.push(Object.freeze({
-        paragraphTopPt: node.flowBounds.yPt,
-        bounds: exclusion.bounds,
-      })));
-      if (node.continuation?.continuesFromPrevious) {
-        pending();
-        earlierBands.push(...bands);
-        continue;
-      }
-      const exclusions = new Map(node.exclusions.flatMap((exclusion) => (
-        exclusion.anchorOccurrenceId ? [[exclusion.anchorOccurrenceId, exclusion] as const] : []
-      )));
-      // Retained ids are projected; acquisition and the page registry use the
-      // acquisition occurrence id.
-      const acquisitionIds = new Map(node.drawings.flatMap((drawing) => (
-        drawing.anchorLayer
-          ? [[drawing.anchorLayer.occurrenceId,
-            drawing.anchorLayer.acquisitionOccurrenceId ?? drawing.anchorLayer.occurrenceId] as const]
-          : []
-      )));
-      const frames = new Map((node.anchorFrames ?? []).flatMap((frame) => (
-        frame.status === 'resolved' ? [[frame.occurrenceId, frame] as const] : []
-      )));
-      const paragraphTopPt = node.flowBounds.yPt;
-      const firstLine = node.lines[0];
-      const firstLinePushed = firstLine !== undefined
-        && firstLine.bounds.yPt > paragraphTopPt + node.spacing.beforePt;
-      for (const collision of node.anchorCollisions ?? []) {
-        if (collision.verticalOwnership !== 'host') continue;
-        const frame = frames.get(collision.occurrenceId);
-        const exclusion = exclusions.get(collision.occurrenceId);
-        if (!frame || !exclusion || frame.geometry.wrap.kind === 'none') continue;
-        const topPt = exclusion.bounds.yPt;
-        const contentTopPt = paragraphTopPt + node.spacing.beforePt;
-        // The touch reaches back to the anchor paragraph of the earliest other
-        // drawing that also meets the first-line band where the line started.
-        const touchFromPt = exclusion.wordMode14TightAnchor === true
-          && firstLinePushed
-          && topPt === contentTopPt
-          && firstLine !== undefined
-          ? earlier.find((entry) => (
-            entry.bounds.yPt < contentTopPt + firstLine.bounds.heightPt
-              && entry.bounds.yPt + entry.bounds.heightPt > contentTopPt
-          ))?.paragraphTopPt
-          : undefined;
-        const touch = touchFromPt !== undefined;
-        if (!(topPt < paragraphTopPt) && !touch) continue;
-        const carry: CarriedHostAnchor = Object.freeze({
-          bounds: Object.freeze({ ...collision.bounds }),
-          exclusionBounds: Object.freeze({ ...exclusion.bounds }),
-          horizontalOwnership: collision.horizontalOwnership,
-          verticalOwnership: collision.verticalOwnership,
-          wrap: exclusion.wrap,
-          wrapSide: frame.geometry.wrap.side,
-          wrapDistances: Object.freeze({ ...frame.geometry.wrap.distances }),
-          ...(frame.geometry.wrap.polygon
-            ? { wrapPolygon: Object.freeze([...frame.geometry.wrap.polygon.points]) }
-            : {}),
-          ...(touch ? { topEdgeInclusiveFromYPt: touchFromPt } : {}),
-          ...(exclusion.anchorLineExemptTopPt === undefined
-            ? {} : { anchorLineExemptTopPt: exclusion.anchorLineExemptTopPt }),
-        });
-        // The line check's own predicate, so a carry is kept exactly when it
-        // can change an earlier line.
-        const meets = createFloatLineBandPredicate(carriedFloatRect(carry));
-        if (!earlierBands.some((band) => meets(band.topPt, band.bottomPt - band.topPt))) continue;
-        const occurrenceId = acquisitionIds.get(collision.occurrenceId);
-        if (occurrenceId === undefined) continue;
-        plan.set(occurrenceId, Object.freeze({
-          kind: 'host-drawing',
-          occurrenceId,
-          paragraphSource: node.source,
-          pageIndex: page.pageIndex,
-          flowDomainId: node.flowDomainId,
-          carry,
-        }));
-      }
+function hostDrawingsOverEarlierLines(nodes: readonly ParagraphLayout[]): PlacedHostDrawing[] {
+  const found: PlacedHostDrawing[] = [];
+  if (!nodes.some((node) => node.drawings.length > 0)) return found;
+  // Exclusions of drawings anchored in earlier paragraphs of this page, with
+  // the top of their anchor paragraph.
+  const earlier: Array<Readonly<{ paragraphTopPt: number; bounds: LayoutRect }>> = [];
+  // Line bands of the paragraphs already laid out on this page: a carry
+  // that meets none of them cannot change the page.
+  const earlierBands: Array<Readonly<{ topPt: number; bottomPt: number }>> = [];
+  for (const node of nodes) {
+    const bands = node.lines.length > 0
+      ? node.lines.map((line) => Object.freeze({
+        topPt: line.bounds.yPt,
+        bottomPt: line.bounds.yPt + line.bounds.heightPt,
+      }))
+      : [Object.freeze({
+        topPt: node.flowBounds.yPt,
+        bottomPt: node.flowBounds.yPt + node.flowBounds.heightPt,
+      })];
+    if (node.drawings.length === 0) {
+      earlierBands.push(...bands);
+      continue;
+    }
+    const owned = new Set((node.anchorCollisions ?? []).map((entry) => entry.occurrenceId));
+    const ownedExclusions = node.exclusions.filter((exclusion) => (
+      exclusion.anchorOccurrenceId !== undefined && owned.has(exclusion.anchorOccurrenceId)
+    ));
+    const pending = () => ownedExclusions.forEach((exclusion) => earlier.push(Object.freeze({
+      paragraphTopPt: node.flowBounds.yPt,
+      bounds: exclusion.bounds,
+    })));
+    if (node.continuation?.continuesFromPrevious) {
       pending();
       earlierBands.push(...bands);
+      continue;
     }
+    const exclusions = new Map(node.exclusions.flatMap((exclusion) => (
+      exclusion.anchorOccurrenceId ? [[exclusion.anchorOccurrenceId, exclusion] as const] : []
+    )));
+    // Retained ids are projected; acquisition and the page registry use the
+    // acquisition occurrence id.
+    const acquisitionIds = new Map(node.drawings.flatMap((drawing) => (
+      drawing.anchorLayer
+        ? [[drawing.anchorLayer.occurrenceId,
+          drawing.anchorLayer.acquisitionOccurrenceId ?? drawing.anchorLayer.occurrenceId] as const]
+        : []
+    )));
+    const frames = new Map((node.anchorFrames ?? []).flatMap((frame) => (
+      frame.status === 'resolved' ? [[frame.occurrenceId, frame] as const] : []
+    )));
+    const paragraphTopPt = node.flowBounds.yPt;
+    const firstLine = node.lines[0];
+    const firstLinePushed = firstLine !== undefined
+      && firstLine.bounds.yPt > paragraphTopPt + node.spacing.beforePt;
+    for (const collision of node.anchorCollisions ?? []) {
+      if (collision.verticalOwnership !== 'host') continue;
+      const frame = frames.get(collision.occurrenceId);
+      const exclusion = exclusions.get(collision.occurrenceId);
+      if (!frame || !exclusion || frame.geometry.wrap.kind === 'none') continue;
+      const topPt = exclusion.bounds.yPt;
+      const contentTopPt = paragraphTopPt + node.spacing.beforePt;
+      // The touch reaches back to the anchor paragraph of the earliest other
+      // drawing that also meets the first-line band where the line started.
+      const touchFromPt = exclusion.wordMode14TightAnchor === true
+        && firstLinePushed
+        && topPt === contentTopPt
+        && firstLine !== undefined
+        ? earlier.find((entry) => (
+          entry.bounds.yPt < contentTopPt + firstLine.bounds.heightPt
+            && entry.bounds.yPt + entry.bounds.heightPt > contentTopPt
+        ))?.paragraphTopPt
+        : undefined;
+      const touch = touchFromPt !== undefined;
+      if (!(topPt < paragraphTopPt) && !touch) continue;
+      const carry: CarriedHostAnchor = Object.freeze({
+        bounds: Object.freeze({ ...collision.bounds }),
+        exclusionBounds: Object.freeze({ ...exclusion.bounds }),
+        horizontalOwnership: collision.horizontalOwnership,
+        verticalOwnership: collision.verticalOwnership,
+        wrap: exclusion.wrap,
+        wrapSide: frame.geometry.wrap.side,
+        wrapDistances: Object.freeze({ ...frame.geometry.wrap.distances }),
+        ...(frame.geometry.wrap.polygon
+          ? { wrapPolygon: Object.freeze([...frame.geometry.wrap.polygon.points]) }
+          : {}),
+        ...(touch ? { topEdgeInclusiveFromYPt: touchFromPt } : {}),
+        ...(exclusion.anchorLineExemptTopPt === undefined
+          ? {} : { anchorLineExemptTopPt: exclusion.anchorLineExemptTopPt }),
+      });
+      // The line check's own predicate, so a carry is kept exactly when it
+      // can change an earlier line.
+      const meets = createFloatLineBandPredicate(carriedFloatRect(carry));
+      if (!earlierBands.some((band) => meets(band.topPt, band.bottomPt - band.topPt))) continue;
+      const occurrenceId = acquisitionIds.get(collision.occurrenceId);
+      if (occurrenceId === undefined) continue;
+      found.push(Object.freeze({
+        occurrenceId, paragraphSource: node.source, flowDomainId: node.flowDomainId, carry,
+      }));
+    }
+    pending();
+    earlierBands.push(...bands);
   }
-  return plan;
+  return found;
 }
 
 /** The wrap geometry the page registry derives from a carried drawing (see
@@ -8332,55 +8805,27 @@ function carriedFloatRect(carry: CarriedHostAnchor): FloatRect {
   };
 }
 
-/** The carried drawings of `applied` that stayed on their page with their
- * carried frame: a carried drawing whose anchor paragraph lands elsewhere, or
- * that §20.4.2.3 collision avoidance moved off its carried frame, is dropped
- * for good. */
-function keptHostAnchorCarries(
-  applied: ReadonlyMap<string, PageWrapDestination> | null,
-  layout: DocumentLayout,
-): Map<string, PageWrapDestination> {
-  const kept = new Map<string, PageWrapDestination>();
-  if (!applied) return kept;
-  const landed = new Map<string, Readonly<{ at: string; bounds: LayoutRect | undefined }>>();
-  for (const page of layout.pages) {
-    for (const node of page.layers.body) {
-      if (node.kind !== 'paragraph') continue;
-      const collisions = new Map((node.anchorCollisions ?? []).map((entry) => [entry.occurrenceId, entry.bounds] as const));
-      for (const drawing of node.drawings) {
-        if (!drawing.anchorLayer) continue;
-        landed.set(
-          drawing.anchorLayer.acquisitionOccurrenceId ?? drawing.anchorLayer.occurrenceId,
-          Object.freeze({
-            at: `${page.pageIndex}|${node.flowDomainId}`,
-            bounds: collisions.get(drawing.anchorLayer.occurrenceId),
-          }),
-        );
-      }
+/** Where the drawings of `nodes` stand, by acquisition occurrence. */
+function placedHostDrawings(
+  nodes: readonly ParagraphLayout[],
+): Map<string, Readonly<{ flowDomainId: string; bounds: LayoutRect | undefined }>> {
+  const placed = new Map<string, Readonly<{ flowDomainId: string; bounds: LayoutRect | undefined }>>();
+  for (const node of nodes) {
+    if (node.drawings.length === 0) continue;
+    const collisions = new Map((node.anchorCollisions ?? []).map((entry) => [entry.occurrenceId, entry.bounds] as const));
+    for (const { anchorLayer } of node.drawings) {
+      if (!anchorLayer) continue;
+      placed.set(anchorLayer.acquisitionOccurrenceId ?? anchorLayer.occurrenceId, Object.freeze({
+        flowDomainId: node.flowDomainId, bounds: collisions.get(anchorLayer.occurrenceId),
+      }));
     }
   }
-  const sameRect = (left: LayoutRect | undefined, right: LayoutRect) => left !== undefined
-    && left.xPt === right.xPt && left.yPt === right.yPt
-    && left.widthPt === right.widthPt && left.heightPt === right.heightPt;
-  for (const [key, destination] of applied) {
-    if (destination.kind !== 'host-drawing') continue;
-    const observed = landed.get(key);
-    if (observed?.at === `${destination.pageIndex}|${destination.flowDomainId}`
-      && sameRect(observed.bounds, destination.carry.bounds)) {
-      kept.set(key, destination);
-    }
-  }
-  return kept;
+  return placed;
 }
 
-/** Lowest page index holding a carry candidate, bounding what the carry-free
- * pass may publish. */
-function firstHostCarryPage(layout: DocumentLayout): number {
-  let first = Number.POSITIVE_INFINITY;
-  for (const destination of hostAnchorCarryPlan(layout).values()) {
-    first = Math.min(first, destination.pageIndex);
-  }
-  return first;
+function sameRect(left: LayoutRect | undefined, right: LayoutRect): boolean {
+  return left !== undefined && left.xPt === right.xPt && left.yPt === right.yPt
+    && left.widthPt === right.widthPt && left.heightPt === right.heightPt;
 }
 
 /**
@@ -8439,9 +8884,10 @@ function anchorStablePageLimit(
   events: readonly PageAnchorInputEvent[],
   appliedPlan: ReadonlyMap<string, PageWrapDestination> | null,
   snapshot: BodyPaginationPassResult,
+  placedTables: ReadonlyMap<string, TableTextDistances>,
   appliedPlanComplete = true,
 ): Readonly<{ limit: number; prescanDisagreementPage: number }> {
-  const observed = pageAnchorDestinationPlan(snapshot.layout);
+  const observed = pageAnchorDestinationPlan(snapshot.layout, placedTables);
   let limit = livePageIndex(snapshot);
   // A disagreeing prescan on a closed page stays disagreeing for the rest of
   // this pass, so its page also caps every later snapshot of the pass.
@@ -8746,7 +9192,22 @@ const CLOSED_PAGE_NUMBER = Object.freeze({
   sectionOccurrenceId: '',
 });
 
+/** A run whose page anchors settle only without the drawings over earlier
+ * lines is repeated without those, so they never make a document fail. */
 function* paginateBodyWithAnchorConvergenceSteps(
+  ...run: Parameters<typeof convergeBodyAnchorsSteps> extends [unknown, ...infer Rest] ? Rest : never
+): PaginationSteps<BodyPaginationPassResult> {
+  const hostDrawingRun: HostDrawingRun = { settles: true, found: false };
+  try {
+    return yield* convergeBodyAnchorsSteps(hostDrawingRun, ...run);
+  } catch (error) {
+    if (!hostDrawingRun.found || !(error instanceof LayoutInvariantError) || error.code !== 'NON_CONVERGENCE') throw error;
+    return yield* convergeBodyAnchorsSteps({ settles: false, found: false }, ...run);
+  }
+}
+
+function* convergeBodyAnchorsSteps(
+  hostDrawingRun: HostDrawingRun,
   input: BodyLayoutInput,
   services: LayoutServices,
   options: LayoutOptions,
@@ -8757,8 +9218,17 @@ function* paginateBodyWithAnchorConvergenceSteps(
   pageScoped = false,
 ): PaginationSteps<BodyPaginationPassResult> {
   let pageOwnedAnchorCount = 0;
+  // A page's balance is settled by its own layout unless a later pass changes
+  // what that layout held. A text frame can send the text before it to another
+  // page (frameCarryPlan), and a floating table can wrap text only once the
+  // balance has moved the text beside it. These documents are balanced between
+  // whole passes (paginateBodyWithColumnBalancingSteps).
+  let balancesOnPage = true;
+  const placedTables = pagePlacedTables(input);
   for (const entry of input.sequence) {
-    if (entry.kind !== 'body-block') continue;
+    if (entry.kind !== 'body-block' || (entry.block.kind === 'table' && placedTables.has(sourceKey(entry.block.source)))) continue;
+    if (entry.block.kind === 'paragraph' ? entry.block.framed !== undefined
+      : entry.block.pageOwnedFloatingTable === true) balancesOnPage = false;
     pageOwnedAnchorCount += entry.block.kind === 'paragraph'
       ? entry.block.pageOwnedAnchorOccurrenceIds?.length ?? 0
       : entry.block.pageOwnedFloatingTable === true ? 1 : 0;
@@ -8774,13 +9244,11 @@ function* paginateBodyWithAnchorConvergenceSteps(
     ANCHOR_PASS_BASE_LIMIT + 4 * anchorCount, internalLimitScale,
   );
   let anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount);
-  // A carry-free pass may change from the first page that holds a carried
-  // paragraph-relative drawing (WORD_LATER_ANCHOR_EARLIER_LINE_WRAP).
-  // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH carries likewise change their page.
+  // A carry-free pass may change from the first page that holds a frame which
+  // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH carries.
   const carryBounded = (limit: (pass: BodyPaginationPassResult) => number) =>
     (pass: BodyPaginationPassResult) => Math.min(
       limit(pass),
-      firstHostCarryPage(pass.layout),
       firstFrameCarryPage(pass),
     );
   // Every anchor pass may publish, but only the leading pages
@@ -8796,7 +9264,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
     // A prescan disagreement on a closed page is permanent for this pass.
     let ceiling = Number.POSITIVE_INFINITY;
     return passPublicationObserver(publisher, carryBounded((pass) => {
-      const stable = anchorStablePageLimit(events, appliedPlan, pass, appliedPlanComplete());
+      const stable = anchorStablePageLimit(events, appliedPlan, pass, placedTables, appliedPlanComplete());
       ceiling = Math.min(ceiling, stable.prescanDisagreementPage);
       return stable.limit;
     }), {
@@ -8851,7 +9319,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
     const overlapPermissions = overlapPolicy?.permissionCount ?? 0;
     const permissionsChanged = () => (overlapPolicy?.permissionCount ?? 0) !== overlapPermissions;
     const addDestinations = (pages: readonly LayoutPage[]) => {
-      for (const [key, destination] of pageAnchorDestinationPlan({ pages, diagnostics: [] })) {
+      for (const [key, destination] of pageAnchorDestinationPlan({ pages, diagnostics: [] }, placedTables)) {
         // A destination on a closed page cannot reappear on a later one; if
         // it ever did, the view would not be the plan, so stop overlapping.
         if (view.has(key)) {
@@ -8895,7 +9363,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
       },
     };
     const first = paginateBodyPassSteps(
-      input, services, options, reserves, null, null, balancePlan, firstObserver, null,
+      hostDrawingRun, input, services, options, reserves, null, null, balancePlan, firstObserver, null,
     );
     const secondPublisher = anchorPassObserver(view, () => firstResult !== null)!;
     const secondObserver: BodyPaginationPassObserver = {
@@ -8913,7 +9381,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
       onPageAnchorRollback: (pageIndex) => secondPublisher.onPageAnchorRollback?.(pageIndex),
     };
     const second = paginateBodyPassSteps(
-      input, services, options, reserves, view, new Map(), balancePlan, secondObserver, null,
+      hostDrawingRun, input, services, options, reserves, view, new Map(), balancePlan, secondObserver, null,
     );
     // Both passes advance one suspension at a time, each forwarded to the
     // scheduler, so host turns and cancellation are never starved.
@@ -9032,6 +9500,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
                 && leading.appliesCarry(previous.plan, previous.minimumTablePageBySource, appliedDeferrals)
                 ? yield* leading.finish()
                 : yield* paginateBodyPassSteps(
+                  hostDrawingRun,
                   input,
                   services,
                   options,
@@ -9042,10 +9511,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
                   publish ? anchorPassObserver(appliedPlan) : undefined,
                   appliedDeferrals.size > 0 ? appliedDeferrals : null,
                 );
-            const observed = pageAnchorDestinationPlan(pass.layout, regionTables);
-            for (const [key, destination] of keptHostAnchorCarries(appliedPlan, pass.layout)) {
-              observed.set(key, destination);
-            }
+            const observed = pageAnchorDestinationPlan(pass.layout, placedTables, regionTables);
             for (const [key, destination] of keptFrameCarries(appliedPlan, pass)) {
               observed.set(key, destination);
             }
@@ -9124,9 +9590,9 @@ function* paginateBodyWithAnchorConvergenceSteps(
           limit: remainingPasses,
         })).value.pass;
       } catch (error) {
-        // Keep the existing unseeded retry for a carried plan and the existing
-        // host-drawing fallback. Only an otherwise-fatal source-order cycle
-        // enters recovery, so successful retry paths retain their output.
+        // Keep the existing unseeded retry for a carried plan. Only an
+        // otherwise-fatal source-order cycle enters recovery, so successful
+        // retry paths retain their output.
         leadingSecond = null;
         if ((initialPlan !== null && publish) || !(error instanceof ExactConvergenceError)
           || latest.carry === null) throw error;
@@ -9263,13 +9729,14 @@ function* paginateBodyWithAnchorConvergenceSteps(
   };
   // Whether this document needs the page-scoped floor proof (#2012): set when
   // the carry-free run needed it, or by an earlier run of the same document
-  // (balance and header/footer reserve reruns). The host and frame carry runs
+  // (balance and header/footer reserve reruns). The frame carry runs
   // settle the same tables, so they use it too, seeded with its floors.
   let pageScopedFloorProof = pageScoped;
   const carryFree = function* () {
+    hostDrawingRun.balances = balancesOnPage;
     if (pageOwnedAnchorCount === 0) {
       return yield* paginateBodyPassSteps(
-        input, services, options, reserves, null, null, balancePlan,
+        hostDrawingRun, input, services, options, reserves, null, null, balancePlan,
         publisher ? passPublicationObserver(publisher, carryBounded(livePageIndex)) : undefined,
       );
     }
@@ -9312,28 +9779,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
   };
   const settled = yield* carryFree();
   if (pageScopedFloorProof) pageScopedFloorProofPasses.add(settled);
-  const settledPlan = convergedPlan;
-  const settledFloors = convergedFloors;
-  // WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: carry each qualifying
-  // paragraph-relative drawing, with the geometry of its first placement, to
-  // the start of its page so earlier lines wrap around it. A carried drawing
-  // whose paragraph then lands elsewhere is dropped, so the carried set only
-  // shrinks and the run terminates.
-  const hostPlan = hostAnchorCarryPlan(settled.layout);
   let carried = settled;
-  if (hostPlan.size > 0) {
-    const carriedPlan = new Map<string, PageWrapDestination>(pageAnchorDestinationPlan(settled.layout, regionTables));
-    for (const [key, destination] of hostPlan) carriedPlan.set(key, destination);
-    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size);
-    try {
-      carried = yield* converge(carriedPlan, false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null);
-    } catch (error) {
-      if (!(error instanceof ExactConvergenceError)) throw error;
-      convergedPlan = settledPlan;
-      convergedFloors = settledFloors;
-      carried = settled;
-    }
-  }
   // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: frames are carried one pusher per
   // frame run and pass, in source order, because each push moves the text the
   // later frames of that run are placed from. A frame that once lost its carry
@@ -9359,7 +9805,7 @@ function* paginateBodyWithAnchorConvergenceSteps(
     }
     const frameEntries = [...next.values()]
       .filter((destination) => destination.kind === 'frame' || destination.kind === 'frame-deferral').length;
-    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + hostPlan.size + frameEntries);
+    anchorPassLimit = anchorPassAllowance(pageOwnedAnchorCount + frameEntries);
     try {
       carried = yield* converge(next, false, pageScopedFloorProof, pageScopedFloorProof ? convergedFloors : null);
       applied = convergedPlan;
@@ -9547,8 +9993,9 @@ function* paginateBodyWithColumnBalancingSteps(
     seedPlan,
     pageScoped,
   );
-  for (const boundary of continuousBalanceBoundaries(input)) {
-    const target = continuousBalanceTarget(input, pass, boundary);
+  if (pass.balances) plan = pass.balances;
+  else for (const boundary of continuousBalanceBoundaries(input)) {
+    const target: ReturnType<typeof continuousBalanceTarget> = continuousBalanceTarget(input, pass, boundary);
     if (target === null) continue;
     const nextPlan = new Map(plan);
     nextPlan.set(boundary.outgoingSectionOccurrenceId, target);
@@ -9556,7 +10003,7 @@ function* paginateBodyWithColumnBalancingSteps(
     // The rebalanced pass reads only the balance plan and the accepted anchor
     // plan of this one. Release this pass before the next one builds so two
     // whole layouts are never live at once.
-    const anchorPlan = pageAnchorDestinationPlan(pass.layout);
+    const anchorPlan = pageAnchorDestinationPlan(pass.layout, pagePlacedTables(input));
     const scoped = pageScopedFloorProofPasses.has(pass);
     pass = null;
     pass = yield* paginateBodyWithAnchorConvergenceSteps(
@@ -9578,7 +10025,7 @@ function* paginateBodyWithColumnBalancingSteps(
       nextPlan.set(region.sectionOccurrenceId, Object.freeze({ pageIndex: terminal.pageIndex,
         targetPt: exactRetainedColumnBalanceTarget(input, pass.allocations, terminal, region),
       }));
-      const anchorPlan = pageAnchorDestinationPlan(pass.layout);
+      const anchorPlan = pageAnchorDestinationPlan(pass.layout, pagePlacedTables(input));
       const scoped = pageScopedFloorProofPasses.has(pass);
       pass = null;
       pass = yield* paginateBodyWithAnchorConvergenceSteps(input, services, options, reserves,
@@ -9592,7 +10039,7 @@ function* paginateBodyWithColumnBalancingSteps(
  * or null when the pass leaves nothing to balance there. */
 function continuousBalanceTarget(
   input: BodyLayoutInput,
-  pass: BodyPaginationPassResult,
+  pass: Pick<BodyPaginationPassResult, 'layout' | 'allocations'>,
   boundary: ReturnType<typeof continuousBalanceBoundaries>[number],
 ): Readonly<{ pageIndex: number; targetPt: number }> | null {
   const baseline = sharedContinuousBoundaryPage(
@@ -9821,7 +10268,7 @@ export function* paginateBodySteps(
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
         // when stable; changed ownership still runs exact convergence anew.
-        anchorPlan: pageAnchorDestinationPlan(pass.layout),
+        anchorPlan: pageAnchorDestinationPlan(pass.layout, pagePlacedTables(input)),
         pageScopedFloorProof: pageScopedFloorProofPasses.has(pass),
       }),
       repaginate: function* reserveRepagination(reserves, carried) {
@@ -9884,6 +10331,7 @@ export function* paginateBodySteps(
           ? [fields, footnoteNumbering.observe(pass.layout, pass.session.eachPageFootnoteNumbers, [fields, reserves], passesRemaining)]
           : fields;
       },
+      seedDrawings: seed.headerDrawingsByPage,
       // A document whose PAGEREF results already name our pages needs no
       // other pass.
       requiresConvergence: seed.session.hasPaginationFields || footnoteEachPage || referencesChanged,
@@ -9902,7 +10350,8 @@ export function* paginateBodySteps(
       storyTexts = storyTexts.map((text, index) => {
         const [needed, room] = [own![index], reserved![index]];
         return needed && room && needed.top <= room.top && needed.bottom <= room.bottom
-          && JSON.stringify(needed.tableExclusions) === JSON.stringify(room.tableExclusions) ? ownTexts![index]! : text;
+          && JSON.stringify(needed.tableExclusions) === JSON.stringify(room.tableExclusions)
+          && JSON.stringify(needed.drawingExclusions) === JSON.stringify(room.drawingExclusions) ? ownTexts![index]! : text;
       });
     }
     const layout = composeBodyPaginationResult(converged, input, owners, options, true, storyTexts);

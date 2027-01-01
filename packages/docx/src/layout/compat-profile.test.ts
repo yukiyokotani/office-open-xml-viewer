@@ -37,7 +37,8 @@ function previousGates(s: DocxCompatSettingsInput) {
     storyNarrowedBandRowFirstUnit: s.__wholeHeaderFooterStories !== true && (mode === undefined || mode < 15),
     headerFooterTextWrapsTables: s.__wholeHeaderFooterStories === true || (mode !== undefined && mode >= 15),
     headerTextOverDrawings: s.__wholeHeaderFooterStories === true ? 'every'
-      : mode !== undefined && mode >= 15 ? 'none' : 'topAndBottom',
+      : mode !== undefined && mode >= 15 ? 'none' : 'before-mode15',
+    textLeavesCoveredColumn: mode !== undefined && mode >= 15,
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,
@@ -60,6 +61,12 @@ function previousGates(s: DocxCompatSettingsInput) {
     inlinePictureLeastLine: mode === 15 ? 'run' : 'mark',
     gridEdgeBesideFloatKeepsRelief: mode === 15,
     hostFloatBottomMarginDeferral: mode === 15,
+    wrappingFloatsTop: s.__plainTableRowPagination === true ? 'none'
+      : mode === undefined || mode < 15 ? 'page' : 'margin',
+    wrappingFloatsStayOnPage: s.__plainTableRowPagination === true ? 'none'
+      : mode === undefined || mode < 15 ? 'every-section' : 'vertical-section',
+    hostAnchorLineDeferral: s.__plainTableRowPagination === true ? 'none'
+      : mode === undefined || mode < 15 ? 'paragraph' : 'line',
     pageAnchoredTableCut: s.__plainTableRowPagination === true ? (s.__pageTablesPassMargin === true ? 'page' : 'margin') : 'none',
     neverTableSearch: s.__plainTableRowPagination === true ? 'below' : mode === 15 ? 'text-area' : mode === 12 || mode === 14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,

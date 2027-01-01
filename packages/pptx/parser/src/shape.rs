@@ -2754,6 +2754,35 @@ pub(crate) fn extract_decorative_shapes(
     }
 }
 
+/// What a shape tree node takes from the groups around it.
+pub(crate) struct GroupContext<'a> {
+    fill: Option<&'a Fill>,
+    placed: Option<&'a PlacedGroup>,
+}
+
+fn read_group_transform(grp_sp_pr: roxmltree::Node<'_, '_>) -> Option<GroupTransform> {
+    let xfrm = child(grp_sp_pr, "xfrm")?;
+    let value = |element, name| {
+        child(xfrm, element)
+            .and_then(|n| attr_i64(&n, name))
+            .unwrap_or(0)
+    };
+    let flip = |name| attr(&xfrm, name).is_some_and(|v| v == "1" || v == "true");
+    Some(GroupTransform {
+        x: value("off", "x"),
+        y: value("off", "y"),
+        cx: value("ext", "cx"),
+        cy: value("ext", "cy"),
+        ch_x: value("chOff", "x"),
+        ch_y: value("chOff", "y"),
+        ch_cx: value("chExt", "cx"),
+        ch_cy: value("chExt", "cy"),
+        flip_h: flip("flipH"),
+        flip_v: flip("flipV"),
+        rot: attr_f64(&xfrm, "rot").unwrap_or(0.0) / 60000.0,
+    })
+}
+
 // Recurses the shape tree carrying placeholder/layout context, theme, rels,
 // smartart drawings, the zip, the output buffer and inherited group fill.
 //
@@ -2780,10 +2809,13 @@ pub(crate) fn parse_sp_tree_node(
     theme_source: &(impl PptxThemeSource + ?Sized),
     out: &mut Vec<SlideElement>,
     skip_placeholders: bool,
-    group_fill: Option<&Fill>,
+    group: Option<&GroupContext<'_>>,
     depth: DepthGuard,
 ) {
     let theme = theme_source.colors();
+    let group_fill = group.and_then(|group| group.fill);
+    let parent = group.and_then(|group| group.placed);
+    let start = out.len();
     // §20.1.2.2.8 — a shape/pic/graphicFrame/cxnSp/grpSp whose own
     // `<p:cNvPr hidden="1">` marks it hidden is not rendered. Skip at parse
     // time (no viewer-side "show hidden" mode is meaningful for a shape, unlike
@@ -2806,7 +2838,6 @@ pub(crate) fn parse_sp_tree_node(
         ),
         "pic" => parse_pic_node(node, lph, slide_part, rels, zip, theme_source, out),
         "AlternateContent" => {
-            let before = out.len();
             // ECMA-376 Part 3 §9.3 — select the first Choice whose Requires namespaces
             // are all understood, else the Fallback (replaces the old output-emptiness
             // heuristic that never inspected Requires — issue #787).
@@ -2823,6 +2854,15 @@ pub(crate) fn parse_sp_tree_node(
                         .any(|n| n.is_element() && n.tag_name().name() == "contentPart")
                 });
             let selected_is_fallback = selected.is_some_and(|s| s.tag_name().name() == "Fallback");
+            // The natural size of ink belongs to the group's child space, so the
+            // group is applied after it.
+            let ink_group = group
+                .filter(|_| is_ink && selected_is_fallback)
+                .map(|group| GroupContext {
+                    placed: None,
+                    ..*group
+                });
+            let branch_group = ink_group.as_ref().or(group);
             if let Some(sel) = selected {
                 for child_node in sel.children().filter(|n| n.is_element()) {
                     // `mc:AlternateContent` is a transparent wrapper, not a group level —
@@ -2837,7 +2877,7 @@ pub(crate) fn parse_sp_tree_node(
                         theme_source,
                         out,
                         skip_placeholders,
-                        group_fill,
+                        branch_group,
                         depth,
                     );
                 }
@@ -2856,7 +2896,7 @@ pub(crate) fn parse_sp_tree_node(
                             .any(|run| matches!(run, TextRun::Math { .. }))
                     })
                 };
-                let owner = out[before..].iter().position(|element| match element {
+                let owner = out[start..].iter().position(|element| match element {
                     SlideElement::Shape(shape) => shape.text_body.as_ref().is_some_and(has_math),
                     SlideElement::Table(table) => table.rows.iter().any(|row| {
                         row.cells
@@ -2878,18 +2918,18 @@ pub(crate) fn parse_sp_tree_node(
                             theme_source,
                             &mut elements,
                             skip_placeholders,
-                            group_fill,
+                            group,
                             depth,
                         );
                     }
-                    let after = out.len() - before - owner - 1;
+                    let after = out.len() - start - owner - 1;
                     if !elements.is_empty() {
                         let recovery = EquationBranchFallback {
                             elements,
                             before: owner,
                             after,
                         };
-                        match &mut out[before + owner] {
+                        match &mut out[start + owner] {
                             SlideElement::Shape(shape) => shape.math_fallback = Some(recovery),
                             SlideElement::Table(table) => table.math_fallback = Some(recovery),
                             _ => unreachable!("equation anchor must carry text"),
@@ -2903,7 +2943,7 @@ pub(crate) fn parse_sp_tree_node(
                 // PNG is drawn as a 6×6 px dot rather than stretched into a
                 // blocky cross. Visible strokes whose PNG natural size already
                 // matches the box keep their existing extent.
-                for el in &mut out[before..] {
+                for el in &mut out[start..] {
                     if let SlideElement::Picture(p) = el {
                         if let (Some(nat_w_px), Some(nat_h_px)) =
                             (p.intrinsic_width_px, p.intrinsic_height_px)
@@ -2919,6 +2959,9 @@ pub(crate) fn parse_sp_tree_node(
                         }
                     }
                 }
+            } else {
+                // Every child placed itself.
+                return;
             }
         }
         "graphicFrame" => parse_graphic_frame(
@@ -2933,30 +2976,10 @@ pub(crate) fn parse_sp_tree_node(
         ),
         "grpSp" => {
             let grp_sp_pr = child(node, "grpSpPr");
-            let gt: Option<GroupTransform> =
-                grp_sp_pr.and_then(|pr| child(pr, "xfrm")).map(|xfrm| {
-                    let off = child(xfrm, "off");
-                    let ext = child(xfrm, "ext");
-                    let ch_off = child(xfrm, "chOff");
-                    let ch_ext = child(xfrm, "chExt");
-                    GroupTransform {
-                        x: off.and_then(|n| attr_i64(&n, "x")).unwrap_or(0),
-                        y: off.and_then(|n| attr_i64(&n, "y")).unwrap_or(0),
-                        cx: ext.and_then(|n| attr_i64(&n, "cx")).unwrap_or(0),
-                        cy: ext.and_then(|n| attr_i64(&n, "cy")).unwrap_or(0),
-                        ch_x: ch_off.and_then(|n| attr_i64(&n, "x")).unwrap_or(0),
-                        ch_y: ch_off.and_then(|n| attr_i64(&n, "y")).unwrap_or(0),
-                        ch_cx: ch_ext.and_then(|n| attr_i64(&n, "cx")).unwrap_or(0),
-                        ch_cy: ch_ext.and_then(|n| attr_i64(&n, "cy")).unwrap_or(0),
-                        flip_h: attr(&xfrm, "flipH")
-                            .map(|v| v == "1" || v == "true")
-                            .unwrap_or(false),
-                        flip_v: attr(&xfrm, "flipV")
-                            .map(|v| v == "1" || v == "true")
-                            .unwrap_or(false),
-                        rot: attr_f64(&xfrm, "rot").unwrap_or(0.0) / 60000.0,
-                    }
-                });
+            let placed = grp_sp_pr
+                .and_then(read_group_transform)
+                .map(|gt| gt.placed_in(parent))
+                .or_else(|| parent.cloned());
 
             // Determine the fill to propagate to child shapes that use grpFill.
             // - Group has solidFill/noFill → use that as child group fill
@@ -2974,8 +2997,11 @@ pub(crate) fn parse_sp_tree_node(
 
             // Stop recursion at the existing ceiling. descend() latches a
             // typed resource failure, so the package rejects this projection.
-            let start = out.len();
             if let Some(child_depth) = depth.descend() {
+                let group = GroupContext {
+                    fill: child_group_fill.as_ref(),
+                    placed: placed.as_ref(),
+                };
                 for child_node in node.children().filter(|n| n.is_element()) {
                     parse_sp_tree_node(
                         child_node,
@@ -2987,19 +3013,20 @@ pub(crate) fn parse_sp_tree_node(
                         theme_source,
                         out,
                         skip_placeholders,
-                        child_group_fill.as_ref(),
+                        Some(&group),
                         child_depth,
                     );
                 }
             }
-            if let Some(gt) = gt {
-                for el in &mut out[start..] {
-                    apply_group_transform_to_element(el, &gt);
-                }
-            }
+            return;
         }
         "cxnSp" => parse_connector_node(node, rels, theme_source, out, skip_placeholders),
         _ => {}
+    }
+    if let Some(parent) = parent {
+        for el in &mut out[start..] {
+            apply_group_transform_to_element(el, parent);
+        }
     }
 }
 
@@ -4014,31 +4041,7 @@ fn parse_smartart_drawing(
             "grpSp" => {
                 // Recursively render a group by collecting its children into a temp buffer
                 // and applying the group's xfrm, mirroring the grpSp branch in parse_sp_tree_node.
-                let grp_sp_pr = child(node, "grpSpPr");
-                let gt: Option<GroupTransform> =
-                    grp_sp_pr.and_then(|pr| child(pr, "xfrm")).map(|xfrm| {
-                        let off = child(xfrm, "off");
-                        let ext = child(xfrm, "ext");
-                        let ch_off = child(xfrm, "chOff");
-                        let ch_ext = child(xfrm, "chExt");
-                        GroupTransform {
-                            x: off.and_then(|n| attr_i64(&n, "x")).unwrap_or(0),
-                            y: off.and_then(|n| attr_i64(&n, "y")).unwrap_or(0),
-                            cx: ext.and_then(|n| attr_i64(&n, "cx")).unwrap_or(0),
-                            cy: ext.and_then(|n| attr_i64(&n, "cy")).unwrap_or(0),
-                            ch_x: ch_off.and_then(|n| attr_i64(&n, "x")).unwrap_or(0),
-                            ch_y: ch_off.and_then(|n| attr_i64(&n, "y")).unwrap_or(0),
-                            ch_cx: ch_ext.and_then(|n| attr_i64(&n, "cx")).unwrap_or(0),
-                            ch_cy: ch_ext.and_then(|n| attr_i64(&n, "cy")).unwrap_or(0),
-                            flip_h: attr(&xfrm, "flipH")
-                                .map(|v| v == "1" || v == "true")
-                                .unwrap_or(false),
-                            flip_v: attr(&xfrm, "flipV")
-                                .map(|v| v == "1" || v == "true")
-                                .unwrap_or(false),
-                            rot: attr_f64(&xfrm, "rot").unwrap_or(0.0) / 60000.0,
-                        }
-                    });
+                let gt = child(node, "grpSpPr").and_then(read_group_transform);
                 let group_start = out.len();
                 let _ = (&empty_rels, &empty_smartart); // silence unused warnings when no nested picture
                 for child_node in node.children().filter(|n| n.is_element()) {
@@ -4072,8 +4075,9 @@ fn parse_smartart_drawing(
                     }
                 }
                 if let Some(gt) = gt {
+                    let placed = gt.placed_in(None);
                     for el in &mut out[group_start..] {
-                        apply_group_transform_to_element(el, &gt);
+                        apply_group_transform_to_element(el, &placed);
                     }
                 }
             }
@@ -6080,6 +6084,10 @@ mod ole_tests {
     /// The `unk`/`a14`/`p14` prefixes are declared so `Requires` resolves. Returns
     /// the single emitted picture's `image_path` (or a marker string).
     fn mce_selected_pic_path(requires: &str, choice_inner: &str) -> Vec<SlideElement> {
+        mce_run(&mce_xml(requires, choice_inner))
+    }
+
+    fn mce_run(xml: &str) -> Vec<SlideElement> {
         let mut rels = HashMap::new();
         rels.insert("rIdChoice".to_string(), "../media/choice.png".to_string());
         rels.insert(
@@ -6090,7 +6098,11 @@ mod ole_tests {
             ("ppt/media/choice.png", &tiny_png()),
             ("ppt/media/fallback.png", &tiny_png()),
         ]);
-        let xml = format!(
+        run(xml, &mut zip, &rels)
+    }
+
+    fn mce_xml(requires: &str, choice_inner: &str) -> String {
+        format!(
             r#"<mc:AlternateContent {ns}
                  xmlns:unk="http://example.com/an/extension/we/do/not/understand"
                  xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"
@@ -6103,8 +6115,7 @@ mod ole_tests {
             requires = requires,
             choice_inner = choice_inner,
             fallback = mce_pic("rIdFallback"),
-        );
-        run(&xml, &mut zip, &rels)
+        )
     }
 
     #[test]
@@ -6144,7 +6155,7 @@ mod ole_tests {
             } else {
                 table.to_string()
             };
-            let mut out = mce_selected_pic_path("a14", &choice);
+            let out = mce_selected_pic_path("a14", &choice);
             let owner = usize::from(mixed);
             let SlideElement::Table(table) = &out[owner] else {
                 panic!("equation table")
@@ -6166,28 +6177,53 @@ mod ole_tests {
                 "ppt/media/fallback.png"
             );
             // Recovery content follows its owning group just like the live table.
-            apply_group_transform_to_element(
-                &mut out[owner],
-                &GroupTransform {
-                    x: 100,
-                    y: 200,
-                    cx: 1828800,
-                    cy: 1828800,
-                    ch_x: 0,
-                    ch_y: 0,
-                    ch_cx: 914400,
-                    ch_cy: 914400,
-                    rot: 0.0,
-                    flip_h: false,
-                    flip_v: false,
-                },
-            );
+            let out = mce_run(&format!(
+                r#"<p:grpSp {}><p:grpSpPr><a:xfrm>
+                     <a:off x="100" y="200"/><a:ext cx="1828800" cy="1828800"/>
+                     <a:chOff x="0" y="0"/><a:chExt cx="914400" cy="914400"/>
+                   </a:xfrm></p:grpSpPr>{}</p:grpSp>"#,
+                ns(),
+                mce_xml("a14", &choice),
+            ));
             let transformed = serde_json::to_value(&out[owner]).unwrap();
             let picture = &transformed["mathFallback"]["elements"][0];
             assert_eq!(picture["x"], 100);
             assert_eq!(picture["y"], 200);
             assert_eq!(picture["width"], 1828800);
         }
+    }
+
+    #[test]
+    fn nested_groups_are_placed_from_the_outermost_inwards() {
+        // A group stretched to twice its width holds a group turned 45 degrees
+        // that holds a picture turned 45 degrees. Each is stretched across its
+        // own turned box, so the picture gets the width of the outer stretch.
+        let group = |xfrm: &str, inner: &str| {
+            format!(
+                r#"<p:grpSp {}><p:grpSpPr>{xfrm}</p:grpSpPr>{inner}</p:grpSp>"#,
+                ns()
+            )
+        };
+        let picture = mce_pic("rIdChoice");
+        let (head, tail) = picture.split_once("<a:xfrm>").expect("picture placement");
+        let (_, tail) = tail.split_once("</a:xfrm>").unwrap();
+        let picture = format!(
+            r#"{head}<a:xfrm rot="2700000"><a:off x="6000" y="12000"/><a:ext cx="32000" cy="10000"/></a:xfrm>{tail}"#
+        );
+        let out = mce_run(&group(
+            r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="100000" cy="50000"/><a:chOff x="-25000" y="-25000"/><a:chExt cx="50000" cy="50000"/></a:xfrm>"#,
+            &group(
+                r#"<a:xfrm rot="2700000"><a:off x="-20000" y="-20000"/><a:ext cx="40000" cy="40000"/><a:chOff x="0" y="0"/><a:chExt cx="40000" cy="40000"/></a:xfrm>"#,
+                &picture,
+            ),
+        ));
+        let [SlideElement::Picture(picture)] = out.as_slice() else {
+            panic!("one picture")
+        };
+        assert_eq!((picture.width, picture.height), (64_000, 10_000));
+        // Centre 5657, -2828 from the middle of the outer group.
+        assert_eq!((picture.x, picture.y), (23_657, 17_172));
+        assert_eq!(picture.rotation, 90.0);
     }
 
     fn only_pic_path(out: &[SlideElement]) -> String {

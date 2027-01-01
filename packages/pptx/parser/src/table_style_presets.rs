@@ -10,7 +10,9 @@
 use std::collections::HashMap;
 
 use crate::{Fill, Stroke, TableLineStyle, TableStyleDef, TableTextStyle};
-use ooxml_common::color::{apply_tint_channels, hls_to_rgb, rgb_to_hls, TintMode};
+use ooxml_common::color::{
+    apply_shade_channels, apply_tint_channels, channels_to_hex, hex_to_channels, TintMode,
+};
 
 // ── Color helpers ────────────────────────────────────────────────────────────
 
@@ -20,60 +22,22 @@ pub(crate) fn apply_transforms(hex: &str, transforms: &[(&str, i64)]) -> String 
     if hex.len() < 6 {
         return hex.to_owned();
     }
-    let r = u8::from_str_radix(hex.get(0..2).unwrap_or(""), 16).unwrap_or(0);
-    let g = u8::from_str_radix(hex.get(2..4).unwrap_or(""), 16).unwrap_or(0);
-    let b = u8::from_str_radix(hex.get(4..6).unwrap_or(""), 16).unwrap_or(0);
-    let mut rf = r as f64 / 255.0;
-    let mut gf = g as f64 / 255.0;
-    let mut bf = b as f64 / 255.0;
+    let mut rgb = hex_to_channels(hex);
     let mut alpha = 1.0_f64;
     for (name, val) in transforms {
         let v = *val as f64 / 100_000.0;
         match *name {
-            "lumMod" => {
-                let (h, l, s) = rgb_to_hls(rf, gf, bf);
-                let (nr, ng, nb) = hls_to_rgb(h, (l * v).min(1.0), s);
-                rf = nr;
-                gf = ng;
-                bf = nb;
-            }
-            "lumOff" => {
-                let (h, l, s) = rgb_to_hls(rf, gf, bf);
-                let (nr, ng, nb) = hls_to_rgb(h, (l + v).clamp(0.0, 1.0), s);
-                rf = nr;
-                gf = ng;
-                bf = nb;
-            }
-            "shade" => {
-                // Generated table presets shade the encoded sRGB channels,
-                // unlike `ooxml_common::color::apply_color_transforms`, which
-                // shades PowerPoint colours in linear light. Keep this space
-                // choice local: moving it changes preset table colours.
-                rf *= v;
-                gf *= v;
-                bf *= v;
-            }
-            "tint" => {
-                // ECMA-376 §20.1.2.3.34; PowerPoint applies tint in linear
-                // sRGB, including generated table presets. Tagged PDF controls
-                // for Medium Style 2 distinguish this from encoded-sRGB tint.
-                (rf, gf, bf) = apply_tint_channels((rf, gf, bf), v, TintMode::PowerPointLinear);
-            }
-            "alpha" => {
-                alpha = v;
-            }
+            // ECMA-376 §20.1.2.3.31 and §20.1.2.3.34, in linear light like
+            // every PowerPoint colour read from XML. PowerPoint PDF controls
+            // confirm the tint (Medium Style 2, Dark Style 1) and the shade
+            // (Dark Style 1).
+            "shade" => rgb = apply_shade_channels(rgb, v, TintMode::PowerPointLinear),
+            "tint" => rgb = apply_tint_channels(rgb, v, TintMode::PowerPointLinear),
+            "alpha" => alpha = v,
             _ => {}
         }
     }
-    let ro = (rf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let go = (gf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let bo = (bf.clamp(0.0, 1.0) * 255.0).round() as u8;
-    if (alpha - 1.0).abs() < 0.004 {
-        format!("{:02X}{:02X}{:02X}", ro, go, bo)
-    } else {
-        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!("{:02X}{:02X}{:02X}{:02X}", ro, go, bo, a)
-    }
+    channels_to_hex(rgb, alpha)
 }
 
 // ── Theme color helpers ──────────────────────────────────────────────────────
@@ -171,6 +135,26 @@ macro_rules! set_table_style_field {
     ($style:ident, last_row_border_t, $value:expr) => {
         $style.last_row.borders.top = TableLineStyle::from_stroke($value)
     };
+    ($style:ident, first_col_border_r, $value:expr) => {
+        $style.first_col.borders.right = TableLineStyle::from_stroke($value)
+    };
+    ($style:ident, last_col_border_l, $value:expr) => {
+        $style.last_col.borders.left = TableLineStyle::from_stroke($value)
+    };
+    ($style:ident, first_row_corner_fill, $value:expr) => {{
+        $style.nw_cell.fill = $value;
+        $style.ne_cell.fill = $style.nw_cell.fill.clone();
+    }};
+    ($style:ident, last_row_corner_fill, $value:expr) => {{
+        $style.sw_cell.fill = $value;
+        $style.se_cell.fill = $style.sw_cell.fill.clone();
+    }};
+    ($style:ident, corner_inner_v, $value:expr) => {{
+        $style.nw_cell.borders.right = $value;
+        $style.sw_cell.borders.right = $style.nw_cell.borders.right.clone();
+        $style.ne_cell.borders.left = $style.nw_cell.borders.right.clone();
+        $style.se_cell.borders.left = $style.nw_cell.borders.right.clone();
+    }};
     ($style:ident, whole_text, $value:expr) => {
         $style.whole_tbl.text = $value
     };
@@ -383,37 +367,44 @@ fn medium_style_4(theme: &HashMap<String, String>, accent_idx: Option<u8>) -> Ta
     }
 }
 
+/// Measured in a PowerPoint for Windows PDF export with one table per style, all
+/// five options on and no definition in tableStyles.xml. Fills were read for
+/// Accent 1 and for the variant without an accent; the other accents follow
+/// Accent 1. The light lines are 2 pt wide in all seven styles. The corners keep
+/// the colour of their row, and the vertical lines stop at the header and total
+/// rows; the preset states both because the cascade applies columns after rows.
+/// Vertical bands and text colours were not measured.
 fn dark_style_1(theme: &HashMap<String, String>, accent_idx: Option<u8>) -> TableStyleDef {
-    if let Some(a) = accent(theme, accent_idx) {
-        let lt = lt1(theme).unwrap_or_else(|| "FFFFFF".into());
-        let dk = dk1(theme).unwrap_or_else(|| "000000".into());
-        let whole_color = apply_transforms(&a, &[("shade", 20000)]);
-        let band1h_color = apply_transforms(&a, &[("shade", 40000)]);
-        let col_color = apply_transforms(&a, &[("shade", 60000)]);
-        table_style! {
-            whole_fill: Some(solid(&whole_color)),
-            first_row_fill: Some(solid(&dk)),
-            last_row_fill: Some(solid(&col_color)),
-            first_col_fill: Some(solid(&col_color)),
-            last_col_fill: Some(solid(&col_color)),
-            band1h_fill: Some(solid(&band1h_color)),
-            first_row_border_b: Some(stroke(&lt)),
+    let lt = lt1(theme).unwrap_or_else(|| "FFFFFF".into());
+    let dk = dk1(theme).unwrap_or_else(|| "000000".into());
+    let (whole, band1h, column, last_row) = match accent_idx.and_then(|n| accent(theme, Some(n))) {
+        Some(a) => {
+            let shade = |val| apply_transforms(&a, &[("shade", val)]);
+            (a.clone(), shade(60_000), shade(60_000), shade(40_000))
         }
-    } else {
-        let dk = dk1(theme).unwrap_or_else(|| "000000".into());
-        let lt = lt1(theme).unwrap_or_else(|| "FFFFFF".into());
-        let whole_color = apply_transforms(&dk, &[("tint", 20000)]);
-        let band1h_color = apply_transforms(&dk, &[("tint", 40000)]);
-        let col_color = apply_transforms(&dk, &[("tint", 60000)]);
-        table_style! {
-            whole_fill: Some(solid(&whole_color)),
-            first_row_fill: Some(solid(&dk)),
-            last_row_fill: Some(solid(&col_color)),
-            first_col_fill: Some(solid(&col_color)),
-            last_col_fill: Some(solid(&col_color)),
-            band1h_fill: Some(solid(&band1h_color)),
-            first_row_border_b: Some(stroke(&lt)),
+        None => {
+            let tint = |val| apply_transforms(&dk, &[("tint", val)]);
+            (tint(20_000), tint(40_000), tint(60_000), tint(60_000))
         }
+    };
+    let line = Some(Stroke {
+        width: 25400,
+        ..stroke(&lt)
+    });
+    table_style! {
+        whole_fill: Some(solid(&whole)),
+        band1h_fill: Some(solid(&band1h)),
+        first_col_fill: Some(solid(&column)),
+        last_col_fill: Some(solid(&column)),
+        first_row_fill: Some(solid(&dk)),
+        last_row_fill: Some(solid(&last_row)),
+        first_row_corner_fill: Some(solid(&dk)),
+        last_row_corner_fill: Some(solid(&last_row)),
+        first_row_border_b: line.clone(),
+        last_row_border_t: line.clone(),
+        first_col_border_r: line.clone(),
+        last_col_border_l: line,
+        corner_inner_v: TableLineStyle::NoLine,
     }
 }
 
@@ -1036,6 +1027,106 @@ mod tests {
         assert_eq!(style.last_row.text.bold, Some(true));
         assert_eq!(style.first_col.text.bold, Some(true));
         assert_eq!(style.last_col.text.bold, Some(true));
+    }
+
+    /// Every cell of a 5 x 3 table with header, total, first and last column
+    /// and banded rows on, as in the PowerPoint for Windows PDF control.
+    fn dark_style_1_cells(id: &str, accent_key: &str) -> Vec<[crate::ResolvedTableCellStyle; 3]> {
+        let theme = HashMap::from([
+            ("dk1".to_owned(), "804020".to_owned()),
+            ("lt1".to_owned(), "F9F9F9".to_owned()),
+            (accent_key.to_owned(), "12BFD8".to_owned()),
+        ]);
+        let style = lookup_builtin_table_style(id, &theme).expect("known PowerPoint table style");
+        let flags = crate::TableStyleFlags {
+            first_row: true,
+            last_row: true,
+            first_col: true,
+            last_col: true,
+            band_row: true,
+            ..Default::default()
+        };
+        (0..5)
+            .map(|row| {
+                [0, 1, 2].map(|col| crate::resolve_table_cell_style(&style, flags, row, col, 5, 3))
+            })
+            .collect()
+    }
+
+    const DARK_STYLE_1_ACCENTS: [&str; 6] = [
+        "{125E5076-3810-47DD-B79F-674D7AD40C01}",
+        "{37CE84F3-28C3-443E-9E96-99CF82512B78}",
+        "{D03447BB-5D67-496B-8E87-E561075AD55C}",
+        "{E929F9F4-4A8F-4326-A1B4-22849713DDAB}",
+        "{8FD4443E-F989-4FC4-A0C8-D5A2AF1F390B}",
+        "{AF606853-7671-496A-8E4F-DF71F8EC918B}",
+    ];
+
+    fn assert_row_fills(cells: &[[crate::ResolvedTableCellStyle; 3]], expected: [[&str; 3]; 5]) {
+        for (row, expected) in cells.iter().zip(expected) {
+            assert_eq!(
+                row.each_ref().map(|c| solid_color(&c.fill)),
+                expected.map(Some)
+            );
+        }
+    }
+
+    /// Measured for Accent 1; the other accents use the same definition.
+    #[test]
+    fn dark_style_1_accents_fill_like_the_powerpoint_control() {
+        for (index, id) in DARK_STYLE_1_ACCENTS.iter().enumerate() {
+            assert_row_fills(
+                &dark_style_1_cells(id, &format!("accent{}", index + 1)),
+                [
+                    ["804020", "804020", "804020"],
+                    ["0C98AC", "0C98AC", "0C98AC"],
+                    ["0C98AC", "12BFD8", "0C98AC"],
+                    ["0C98AC", "0C98AC", "0C98AC"],
+                    ["087E8F", "087E8F", "087E8F"],
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn dark_style_1_without_an_accent_fills_like_the_powerpoint_control() {
+        assert_row_fills(
+            &dark_style_1_cells("{E8034E78-7F5D-4C2E-B375-FC64B27BC917}", "accent1"),
+            [
+                ["804020", "804020", "804020"],
+                ["C0AFAB", "D8CECC", "C0AFAB"],
+                ["C0AFAB", "EDE8E7", "C0AFAB"],
+                ["C0AFAB", "D8CECC", "C0AFAB"],
+                ["C0AFAB", "C0AFAB", "C0AFAB"],
+            ],
+        );
+    }
+
+    #[test]
+    fn dark_style_1_draws_light_lines_beside_its_edge_rows_and_columns() {
+        let ids = ["{E8034E78-7F5D-4C2E-B375-FC64B27BC917}"]
+            .into_iter()
+            .chain(DARK_STYLE_1_ACCENTS);
+        for (index, id) in ids.enumerate() {
+            let cells = dark_style_1_cells(id, &format!("accent{index}"));
+            let light = |line: &TableLineStyle| match line {
+                TableLineStyle::Stroke(s) => {
+                    assert_eq!((s.color.as_str(), s.width), ("F9F9F9", 25400));
+                    true
+                }
+                _ => false,
+            };
+            for (row, cells) in cells.iter().enumerate() {
+                for (col, cell) in cells.iter().enumerate() {
+                    assert_eq!(light(&cell.border_b), row == 0, "{id} {row} {col}");
+                    assert_eq!(light(&cell.border_t), row == 4, "{id} {row} {col}");
+                    // The vertical lines run along the body rows only.
+                    let body = (1..=3).contains(&row);
+                    assert_eq!(light(&cell.border_r), body && col == 0, "{id} {row} {col}");
+                    assert_eq!(light(&cell.border_l), body && col == 2, "{id} {row} {col}");
+                }
+            }
+        }
     }
 
     /// Built-in Medium Style 1 is not serialized into tableStyles.xml. An

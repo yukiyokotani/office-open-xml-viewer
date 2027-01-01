@@ -1,5 +1,6 @@
+import type { FloatRect } from './float-wrap.js';
 import type { LayoutParagraphBlock } from './layout-source-store.js';
-import type { PageStoryTableExclusion } from './header-footer-reserve.js';
+import type { PageStoryDrawingExclusion, PageStoryTableExclusion } from './header-footer-reserve.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type { LayoutOptions } from './options.js';
 import type {
@@ -57,6 +58,9 @@ export interface BodyAcquisitionLocation {
   readonly opensPageColumn?: boolean;
   /** Height of the page's body, whatever stands on the page. */
   readonly pageExtentPt?: number;
+  /** The side margins of the section the page opens with, where they are not
+   * those of this one (word-page-anchor-region-registration). */
+  readonly anchorMargins?: Readonly<{ marginLeft: number; marginRight: number }>;
 }
 
 export interface BodyLayoutSessionInput {
@@ -329,6 +333,10 @@ export interface StoryLayoutAcquisitionInput {
    * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND).
    */
   readonly pagePlacedFrameWrap?: false;
+  /** WORD_HEADER_ANCHOR_WRAP: drawings of this header or footer over lines
+   * before their paragraph, in the story's coordinates where an earlier layout
+   * of it placed them. They keep that place and wrap the whole story. */
+  readonly settledDrawings?: readonly FloatRect[];
   /**
    * `word-vertical-section-upright-block-table`: the text exclusions of the
    * destination page's upright block tables, in this story's coordinates
@@ -487,6 +495,9 @@ export interface PageAnchorPrescanInput {
         kind: 'drawing';
         occurrenceId: string;
         paragraphSource: SourceRef;
+        /** The side margins of the anchor's section, which its relative width
+         * counts from, where they are not those of `location`. */
+        sectionMargins?: NonNullable<BodyAcquisitionLocation['anchorMargins']>;
       }>
     | Readonly<{
         kind: 'floating-table';
@@ -496,7 +507,7 @@ export interface PageAnchorPrescanInput {
       }>
     | Readonly<{
         /** WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: a paragraph-relative drawing
-         * carried from a previous pass with its first-placement geometry. */
+         * pinned on this page with its first-placement geometry. */
         kind: 'host-drawing';
         occurrenceId: string;
         paragraphSource: SourceRef;
@@ -564,9 +575,10 @@ export interface BodyLayoutSession {
   prescanPageAnchors?(request: PageAnchorPrescanInput): BodyFlowRegistryDeltaPt | null;
   measureLineNumberGlyph(text: string): LineNumberGlyphMetrics;
   resetPageAcquisition(location: BodyAcquisitionLocation): void;
-  /** Registers the page's positioned header and footer tables before its body
-   * is laid out (WORD_HEADER_FOOTER_POSITIONED_TABLE). */
-  registerPageStoryTables?(tables: readonly PageStoryTableExclusion[]): void;
+  /** Registers the page's positioned header and footer tables
+   * (WORD_HEADER_FOOTER_POSITIONED_TABLE) and the wrapped drawings of its
+   * header (WORD_HEADER_ANCHOR_WRAP) before its body is laid out. */
+  registerPageStoryTables?(tables: readonly PageStoryTableExclusion[], drawings?: readonly PageStoryDrawingExclusion[]): void;
   moveAcquisitionCursor(location: BodyAcquisitionLocation): void;
   /** What takes the page's float registries back to their present content
    * (`word-text-table-earlier-line-push`). */

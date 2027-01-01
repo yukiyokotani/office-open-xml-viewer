@@ -20,7 +20,9 @@
 use super::drawing_anchors::{self, CellCorner, GroupFrame, ShapeSource};
 use super::{styles, u16_at, unsupported, Record, SheetData};
 use crate::officeart::{paint::Paint, record_with_end};
-use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
+use ooxml_common::drawing::{
+    anchor_holds_turned_box, DrawingGroupSpec, DrawingGroupTransform, DrawingRect,
+};
 use std::collections::BTreeMap;
 
 mod alternative;
@@ -106,15 +108,12 @@ struct Placement {
 /// is never swapped.
 fn drawing_rect(rect: [f64; 4], rotation: i32, flip_h: bool, flip_v: bool) -> DrawingRect {
     let [x, y, w, h] = rect;
-    let normalized = i64::from(rotation).rem_euclid(360 * 65_536);
-    let swapped = (45 * 65_536..135 * 65_536).contains(&normalized)
-        || (225 * 65_536..315 * 65_536).contains(&normalized);
-    let (x, y, w, h) = if swapped {
+    let degrees = f64::from(rotation) / 65_536.0;
+    let (x, y, w, h) = if anchor_holds_turned_box(degrees, false, false) {
         (x + (w - h) / 2.0, y + (h - w) / 2.0, h, w)
     } else {
         (x, y, w, h)
     };
-    let degrees = f64::from(rotation) / 65_536.0;
     DrawingRect {
         x,
         y,
@@ -416,24 +415,7 @@ impl Shapes {
                 };
                 let cx = (to.0.round() as i64 + to.2) - (from.0.round() as i64 + from.2);
                 let cy = (to.1.round() as i64 + to.3) - (from.1.round() as i64 + from.3);
-                // Excel draws a shape without a width or a height as the
-                // line its outline collapses to, without its text, and
-                // nothing for one without both (its PDF of three rectangles
-                // with text). That says nothing of the children or rotated
-                // bounds of such a shape.
-                let flat = cx == 0 || cy == 0;
-                let plain = match &shape.leaves[..] {
-                    [leaf] => {
-                        let rect = leaf.placement.resolve(cx as f64, cy as f64);
-                        leaf.placement.groups.is_empty()
-                            && leaf
-                                .preset
-                                .is_none_or(|(_, adjust)| adjust.iter().all(Option::is_none))
-                            && (rect.width, rect.height) == (cx as f64, cy as f64)
-                    }
-                    _ => false,
-                };
-                if cx < 0 || cy < 0 || (flat && !plain) {
+                if cx < 0 || cy < 0 {
                     omitted = true;
                     continue;
                 }
@@ -441,8 +423,18 @@ impl Shapes {
                     crate::rejection::skipped("XLS shape without an extent");
                     continue;
                 }
-                // A flat side has no fractions to divide: its leaf fills it.
-                let (width, height) = (cx.max(1) as f64, cy.max(1) as f64);
+                // Excel draws a shape without a width or a height as the
+                // line its outline collapses to, without its text (its PDF
+                // of three rectangles with text, and of lines turned by 90
+                // and 270 degrees in a flat anchor). A leaf is placed by
+                // fractions of the anchor, and a turned one reaches past the
+                // flat side, so that side is 1 EMU long. What collapses to
+                // it has no extent.
+                let flat = cx == 0 || cy == 0;
+                let to_off = (to.2 + i64::from(cx == 0), to.3 + i64::from(cy == 0));
+                let (cx, cy) = (cx.max(1), cy.max(1));
+                let (width, height) = (cx as f64, cy as f64);
+                let side = |length: f64| if flat && length <= 1.0 { 0.0 } else { length };
                 let shapes = shape
                     .leaves
                     .into_iter()
@@ -465,8 +457,8 @@ impl Shapes {
                         }
                         info.x = rect.x / width;
                         info.y = rect.y / height;
-                        info.w = if cx == 0 { 1.0 } else { rect.width / width };
-                        info.h = if cy == 0 { 1.0 } else { rect.height / height };
+                        info.w = side(rect.width) / width;
+                        info.h = side(rect.height) / height;
                         info.rot = rect.rotation_degrees;
                         info.flip_h = rect.flip_h;
                         info.flip_v = rect.flip_v;
@@ -479,9 +471,9 @@ impl Shapes {
                     from_row: u32::from(shape.from.row),
                     from_row_off: from.3,
                     to_col: u32::from(shape.to.column),
-                    to_col_off: to.2,
+                    to_col_off: to_off.0,
                     to_row: u32::from(shape.to.row),
-                    to_row_off: to.3,
+                    to_row_off: to_off.1,
                     edit_as: Some(edit_as.into()),
                     native_ext_cx: cx,
                     native_ext_cy: cy,
@@ -489,6 +481,8 @@ impl Shapes {
                     anchor_tag: None,
                     anchor_ext_cx: None,
                     anchor_ext_cy: None,
+                    // `drawing_rect` has already turned the box back.
+                    turned_box: false,
                     shapes,
                 });
             }

@@ -1,4 +1,4 @@
-import { wordParagraphFrameGeometry } from './anchor-compatibility.js';
+import { wordParagraphFrameGeometry, wordWrappingFloatPageRisePt, wordWrappingFloatsStayOnPage } from './anchor-compatibility.js';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
@@ -30,7 +30,7 @@ import {
   pushFloatRect,
   registerFrameFloat,
 } from '../frame-geometry.js';
-import type { PageStoryTableExclusion } from './header-footer-reserve.js';
+import type { PageStoryDrawingExclusion, PageStoryTableExclusion } from './header-footer-reserve.js';
 import { translateTableLayout } from './retained-geometry-translation.js';
 import { resolveFloatingTableBoxPt } from '../float-table-geometry.js';
 import { xContainer, yContainer, resolveAnchorX, resolveAnchorY } from '../anchor-geometry.js';
@@ -172,7 +172,7 @@ import {
 } from './table-pagination.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
-import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
+import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, resizeResolvedAnchorGeometry, withSideMargins, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
 import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
@@ -731,6 +731,8 @@ function acquireBodyParagraphAtLocation(
         // The active body/column region's usable end, as the paginator
         // computes it (block end less the footnote reserve).
         clearStopYPt: location.availableBounds.yPt + location.availableBounds.heightPt,
+        ...(location.opensPageColumn && (exclusions.length > 0 || paragraph.runs.some((run) => run.type === 'anchorHost'))
+          ? { columnEndYPt: location.availableBounds.yPt + location.availableBounds.heightPt } : {}),
         suppressSpaceBefore: topBorder.suppressSpaceBefore,
         ...(paragraph.keepLines ? {
           keepsLinesInStrip: location.opensPageColumn ? 'afterFirst' as const : { pageExtentPt: location.pageExtentPt },
@@ -770,6 +772,7 @@ function acquireBodyParagraphAtLocation(
             sourceRangeStart: continuation.sourceRangeStart,
           }),
       anchorFrames: bodyAnchorReferenceFrames(state),
+      ...(location.anchorMargins ? { pageOpeningMargins: location.anchorMargins } : {}),
       ...(hasPagePositionedStoryAnchor(paragraph)
         ? { storyAnchorMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
         : {}),
@@ -1185,15 +1188,16 @@ function layoutBodyStory(
   // content for every later transform, so the band is the identity.
   const storyFramed = request.pageFrames !== undefined;
   const band = request.bandTranslationPt ?? (storyFramed ? Object.freeze({ xPt: 0, yPt: 0 }) : undefined);
-  // WORD_HEADER_ANCHOR_WRAP: how a paragraph states the drawings of a header.
+  // WORD_HEADER_ANCHOR_WRAP: how a paragraph states the drawings of its header or footer.
   const { headerTextOverDrawings } = state.layoutSettings.compat;
-  const headerWrap = request.source.story !== 'header' ? {}
+  const headerWrap = request.source.story !== 'header'
+    && !(request.source.story === 'footer' && headerTextOverDrawings !== 'every') ? {}
     : headerTextOverDrawings !== 'none' ? { headerWrapBand: headerTextOverDrawings }
     : band ? { headerWrapBand: band.yPt } : {};
   const headerFloats = candidate.floats;
   if (typeof headerWrap.headerWrapBand === 'string') {
     candidate.floats = headerFloats.filter(({ mode, kind }) => (
-      headerWrap.headerWrapBand === 'every' ? kind !== 'shape' : mode !== 'topAndBottom'));
+      kind !== 'shape' && (headerWrap.headerWrapBand === 'every' || mode !== 'topAndBottom')));
   } else if (headerWrap.headerWrapBand !== undefined) {
     const shiftPt = headerWrap.headerWrapBand;
     candidate.floats = headerFloats.map((float) => ({
@@ -1204,6 +1208,13 @@ function layoutBodyStory(
   }
   // Drawings avoid each other where they stand on the page.
   const headerFloatCount = candidate.floats.length;
+  const { settledDrawings = [] } = request;
+  candidate.floats = [...candidate.floats, ...settledDrawings];
+  const settledFrames = settledDrawings.length === 0 ? {} : {
+    frozenAnchorFrames: new Map(settledDrawings.map((float) => [float.anchorOccurrenceId!, Object.freeze({
+      xPt: float.imageX, yPt: float.imageY, widthPt: float.imageW, heightPt: float.imageH,
+    })])),
+  };
   const textBoxHostFrames = request.container.kind !== 'textbox'
     ? undefined
     : request.pageFrames ? storyAnchorPageFrames(request.pageFrames) : null;
@@ -1254,6 +1265,7 @@ function layoutBodyStory(
     : Number.NEGATIVE_INFINITY;
   let bandDependent = false;
   let pagePlacedFrames = false;
+  let pagePlacedDrawings = false;
   const blockInputs: StoryBlockInput[] = root.flatMap((element, index): StoryBlockInput[] => {
     if (request.sourceStart && index < request.sourceStart.blockIndex) return [];
     const source: SourceRef = {
@@ -1524,14 +1536,23 @@ function layoutBodyStory(
         // (no page band reaches the story) they get no page frames.
         ...(request.bandTranslationPt ? { hostFlowPageTranslationPt: request.bandTranslationPt } : {}),
         ...headerWrap,
+        ...settledFrames,
         ...textBoxStoryHostOptions(candidate, { xPt: 0, yPt: 0 }),
       }, undefined, continuing ? { boundary: continuation!.boundary! } : undefined);
+      // From its own paragraph on, the paragraph's exclusion stands for it.
+      if (settledDrawings.length > 0) {
+        const owned = new Set(result.layout.drawings.map(({ anchorLayer }) => anchorLayer?.occurrenceId));
+        candidate.floats = candidate.floats.filter(({ anchorOccurrenceId }) => !anchorOccurrenceId || !owned.has(anchorOccurrenceId));
+      }
       // WORD_HEADER_ANCHOR_WRAP: such a drawing wraps the story where the band
       // places it. As beside a page-placed frame, the band of a header does
-      // not depend on what it pushes down.
-      if (request.source.story === 'header' && headerTextOverDrawings === 'none'
+      // not depend on what it pushes down; a footer finds its band in layoutBandStory.
+      if ((request.source.story === 'header' || request.source.story === 'footer') && headerTextOverDrawings === 'none'
         && result.layout.anchorFrames?.some((frame) => frame.status === 'resolved' && frame.geometry.wrapBounds !== null
-          && frame.geometry.wrap.kind !== 'none' && anchorAxisOwnership(frame, 'vertical') === 'page')) bandDependent = true;
+          && frame.geometry.wrap.kind !== 'none' && anchorAxisOwnership(frame, 'vertical') === 'page')) {
+        bandDependent = true;
+        pagePlacedDrawings = true;
+      }
       const retained = request.source.story === 'footnote' || request.source.story === 'endnote'
         ? deepFreezePlainDataWithFrozenAliases({
             ...result.layout,
@@ -1946,6 +1967,7 @@ function layoutBodyStory(
     ...acquired,
     ...(bandDependent || textBoxBandDependent ? { bandDependent: true as const } : {}),
     ...(pagePlacedFrames ? { pagePlacedFrames: true as const } : {}),
+    ...(pagePlacedDrawings ? { pagePlacedDrawings: true as const } : {}),
     blocks: Object.freeze(
       acquired.blocks.map((block, index) => {
         if (block.kind !== 'paragraph' && block.kind !== 'table') {
@@ -2114,6 +2136,7 @@ function measureBodyParagraphEntry(
           acquiredGroup = acquired;
         },
         ...(frozen ? { frozenYPt: frozen.yPt } : {}),
+        ...(request.location.anchorMargins ? { pageOpeningMargins: request.location.anchorMargins } : {}),
       },
     );
     if (!acquiredGroup) throw new Error('Body frame acquisition omitted its retained group');
@@ -3061,12 +3084,13 @@ function acquireSelectedNoteSeparatorBand(
 }
 
 /** WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL applies in compatibility mode 15,
- * with or without a document line grid (§17.6.5). */
+ * with or without a document line grid (§17.6.5), and
+ * WORD_HOST_ANCHOR_LINE_DEFERRAL in every mode. */
 function hostFloatDeferralFacts(
-  compat: Readonly<{ hostFloatBottomMarginDeferral: boolean }>,
+  compat: Readonly<{ hostFloatBottomMarginDeferral: boolean; hostAnchorLineDeferral: string }>,
   layout: ParagraphLayout,
 ): Readonly<{ hostFloatsByLine?: readonly (readonly HostFloatAnchor[])[] }> {
-  if (!compat.hostFloatBottomMarginDeferral) return {};
+  if (!compat.hostFloatBottomMarginDeferral && compat.hostAnchorLineDeferral === 'none') return {};
   const byLine = hostWrappingFloatsByLine(layout);
   return byLine.some((floats) => floats.length > 0) ? { hostFloatsByLine: byLine } : {};
 }
@@ -3544,6 +3568,8 @@ function prescanBodyPageAnchors(
       ];
     }
     if (anchor.kind === 'host-drawing') {
+      // The anchor may already stand in an earlier column of the page.
+      if (sessionState.floatRegistry.entries.some((entry) => entry.occurrenceId === anchor.occurrenceId)) return [];
       // WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: register the first-placement
       // geometry at page start; the anchor paragraph keeps the same frame.
       const { carry } = anchor;
@@ -3748,15 +3774,27 @@ function prescanBodyPageAnchors(
           ),
         )
       : undefined;
-    const result = resolveAnchorFrame({
+    const uprightFrames = verticalSpace
+      ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
+      : request.location.anchorMargins ? withSideMargins(frames, request.location.anchorMargins) : frames;
+    // word-page-anchor-region-registration: the width counts from the margins
+    // of the anchor's section.
+    const authored = resolveAnchorFrame({
       acquisition: payloads[0]!.run.anchorAcquisitionInput,
-      frames: verticalSpace
-        ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
-        : frames,
+      frames: uprightFrames,
+      ...(verticalSpace ? {}
+        : { sizeFrames: anchor.sectionMargins ? withSideMargins(frames, anchor.sectionMargins) : frames }),
     });
     // An anchor without a position or a wrap kind has no place: its paragraph
     // leaves the drawing out and says why.
-    if (result.status !== 'resolved') return [];
+    if (authored.status !== 'resolved') return [];
+    const authoredFrame = authored.geometry.objectFrame;
+    const result = wordWrappingFloatsStayOnPage(state.layoutSettings.compat, verticalSpace !== undefined)
+      ? resizeResolvedAnchorGeometry(authored, {
+          ...authoredFrame,
+          yPt: authoredFrame.yPt - wordWrappingFloatPageRisePt(authored.geometry, uprightFrames.page),
+        })
+      : authored;
     const retainedResult = verticalSpace
       ? projectPhysicalAnchorResult(result, verticalSpace.physicalToLogical)
       : result;
@@ -3896,18 +3934,22 @@ const pageStoryTableEntries = new WeakSet<FloatRegistryEntryPt>();
 function registerBodyPageStoryTables(
   context: BodySessionDependencies,
   tables: readonly PageStoryTableExclusion[],
+  drawings: readonly PageStoryDrawingExclusion[] = [],
 ): void {
   const { sessionState } = context;
   const firstParagraphId = sessionState.floatRegistry.nextParagraphId;
   const { headerFooterTextWrapsTables } = context.state.layoutSettings.compat;
-  const entries = tables.map(({ id, bounds, exclusionBounds, overlap }, index): FloatRegistryEntryPt => Object.freeze({
+  const tableEntries = tables.map(({ id, bounds, exclusionBounds, overlap }, index): FloatRegistryEntryPt => Object.freeze({
     kind: 'table', occurrenceId: id, exclusionId: id, paragraphId: firstParagraphId + index,
     bounds, exclusionBounds,
     // WORD_BODY_TABLE_AT_STORY_TABLE: before mode 15 only the body table's
     // own tblOverlap="never" keeps the two apart.
     overlap: headerFooterTextWrapsTables ? overlap : 'overlap',
   }));
-  for (const entry of entries) pageStoryTableEntries.add(entry);
+  for (const entry of tableEntries) pageStoryTableEntries.add(entry);
+  const entries = [...tableEntries, ...drawings.map((drawing, index): FloatRegistryEntryPt => Object.freeze({
+    ...drawing, paragraphId: firstParagraphId + tables.length + index,
+  }))];
   const { coordinateSpace, flowDomainId, entries: baseEntries } = sessionState.floatRegistry;
   commitBodyFlowRegistryDelta(context, {
     floats: {
@@ -4798,7 +4840,7 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['resetPageAcquisition']>> {
       return resetBodyPageAcquisition(sessionDependencies, next);
     },
-    registerPageStoryTables: (tables) => registerBodyPageStoryTables(sessionDependencies, tables),
+    registerPageStoryTables: (tables, drawings) => registerBodyPageStoryTables(sessionDependencies, tables, drawings),
     capturePageAcquisition: () => captureBodyPageAcquisition(sessionDependencies),
     moveAcquisitionCursor: (next) =>
       setBodyAcquisitionLocation(services, state, sessionState, next),
@@ -5490,6 +5532,8 @@ type FrameBoxAcquisitionOptions = Readonly<{
   /** A footer's page-placed frame: its overflow clamp uses the page
    * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   pageOverflowClamp?: true;
+  /** BodyAcquisitionLocation.anchorMargins, for the drawings of the frame. */
+  pageOpeningMargins?: BodyAcquisitionLocation['anchorMargins'];
 }>;
 
 function resolveFrameBox(
@@ -5576,6 +5620,7 @@ function resolveFrameBox(
       });
     },
     anchorFrames: bodyAnchorReferenceFrames(state),
+    ...(acquisition.pageOpeningMargins ? { pageOpeningMargins: acquisition.pageOpeningMargins } : {}),
   });
   onAcquired?.(acquired);
   const box: FrameBox = {

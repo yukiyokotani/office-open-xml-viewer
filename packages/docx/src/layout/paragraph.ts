@@ -61,7 +61,7 @@ import {
   type ParagraphPlacement as MeasurementPlacement,
   type TextMeasurer,
 } from '../paragraph-measure.js';
-import { createFloatWrapOracle } from './float-wrap-oracle.js';
+import { createFloatWrapOracle, type WrapOracle } from './float-wrap-oracle.js';
 import { firstFreeGapLeftPt, polygonMeetsRect, type FloatRect } from './float-wrap.js';
 import type { AnchorAcquisitionInput } from './anchor-input.js';
 import { retainedAnchorChildFrame } from './retained-anchor-child-frame.js';
@@ -195,6 +195,9 @@ import {
   wordTextBoxVisibleAnchorExtentPt,
   wordGridPictureLineOriginPt,
   wordFrameAuthoredWidthPt,
+  wordWrappingFloatMinTopPt,
+  wordWrappingFloatPageRisePt,
+  wordWrappingFloatsStayOnPage,
 } from './anchor-compatibility.js';
 import {
   wordRunVerticalAlignRaisePt,
@@ -3301,6 +3304,9 @@ export interface ParagraphAcquisitionOptions {
     AnchorReferenceFramesInput,
     'page' | 'margin' | 'column' | 'pageParity' | 'pageBandDistances'
   >>;
+  /** The side margins of the section the page opens with, where they are not
+   * those of `anchorFrames` (word-page-anchor-region-registration). */
+  readonly pageOpeningMargins?: Readonly<{ marginLeft: number; marginRight: number }>;
   /** Real page and enclosing column frames for page-positioned story VML. */
   readonly storyAnchorFrames?: ParagraphAcquisitionOptions['anchorFrames'];
   readonly acquireCompleteStory?: CompleteTextBoxStoryAcquirer;
@@ -3316,11 +3322,11 @@ export interface ParagraphAcquisitionOptions {
    * (DrawingLayout.anchorLayer.cellTopVertical).
    */
   readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
-  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header: the block
+  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header or footer: the block
    * translation its flow still receives, through which the exclusion of a
    * page-placed drawing is stated in the story; or the drawings that the text
    * of the story is laid out over (DocxCompatProfile.headerTextOverDrawings). */
-  readonly headerWrapBand?: number | 'topAndBottom' | 'every';
+  readonly headerWrapBand?: number | 'before-mode15' | 'every';
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -6416,7 +6422,10 @@ export function projectPhysicalAnchorResult(
   };
 }
 
-function resizeResolvedAnchorGeometry(
+/** The stories whose drawings `word-wrapping-float-page-bottom-rise` measures. */
+const PAGE_FLOW_STORIES: ReadonlySet<SourceRef['story']> = new Set(['body', 'header', 'footer']);
+
+export function resizeResolvedAnchorGeometry(
   result: Extract<AnchorFrameResult, { status: 'resolved' }>,
   effectiveObjectFrame: LayoutRect,
 ): Extract<AnchorFrameResult, { status: 'resolved' }> {
@@ -6453,6 +6462,26 @@ function resizeResolvedAnchorGeometry(
   };
 }
 
+
+const TEXT_REFERENCE_FRAMES: ReadonlySet<string> = new Set(['column', 'character', 'paragraph', 'line']);
+
+/** word-page-anchor-region-registration: whether a drawing of a horizontal
+ * page is placed from the page or its margins on both axes. */
+export function isPlacedFromPage(result: AnchorFrameResult): boolean {
+  return result.status === 'resolved' && [result.axes.horizontal, result.axes.vertical].every((axis) =>
+    axis.status === 'resolved' && !TEXT_REFERENCE_FRAMES.has(axis.referenceFrame));
+}
+
+/** `frames` with other side margins (word-page-anchor-region-registration). */
+export function withSideMargins<Frames extends Pick<AnchorReferenceFramesInput, 'page' | 'margin'>>(
+  frames: Frames,
+  { marginLeft, marginRight }: Readonly<{ marginLeft: number; marginRight: number }>,
+): Frames {
+  return frames.page && frames.margin ? {
+    ...frames,
+    margin: { ...frames.margin, xPt: marginLeft, widthPt: Math.max(0, frames.page.widthPt - marginLeft - marginRight) },
+  } : frames;
+}
 
 export function anchorAxisOwnership(
   result: Extract<AnchorFrameResult, { status: 'resolved' }>,
@@ -6805,11 +6834,16 @@ function acquireAnchorOccurrence(
     cellFrames = wordRotatedCellPictureFrames(cellPictureTurn, cellLineLengthPt, options.placement.startYPt,
       resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames)?.heightPt ?? 0);
   }
+  // word-page-anchor-region-registration
+  const bodyAnchor = !coordinateSpace && options.anchorCellBounds === undefined;
+  const pageMargins = bodyAnchor ? options.pageOpeningMargins : undefined;
+  const pageFrames = pageMargins ? withSideMargins(referenceFrames, pageMargins) : null;
   let acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
-    frames: cellFrames ?? referenceFrames,
-    ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
+    frames: cellFrames ?? pageFrames ?? referenceFrames,
+    ...(cellFrames || pageFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  const fromPage = bodyAnchor && isPlacedFromPage(acquiredResult);
   let cutByRotatedCell = false;
   if (cellPictureTurn) {
     cellFrames = null;
@@ -6982,7 +7016,29 @@ function acquireAnchorOccurrence(
     const liftPt = options.hostAnchorLiftsPt?.get(occurrenceId);
     if (liftPt !== undefined && liftPt !== 0) translateAnchor({ xPt: 0, yPt: -liftPt });
     const page = anchorFrames?.page;
+    // A host-following drawing of a header or footer lies on the page through
+    // its story's band, unknown until the story is placed (body-paginator.ts
+    // composePageStories); a page-owned one never receives it.
+    const bandPt = anchorAxisOwnership(placedResult, 'vertical') === 'page' ? 0
+      : options.hostFlowPageTranslationPt?.yPt;
+    if (page && bandPt !== undefined && options.anchorCellBounds === undefined
+      && PAGE_FLOW_STORIES.has(options.source.story)
+      && wordWrappingFloatsStayOnPage(compatOf(options.environment), physicalPage !== undefined)) {
+      // Along the page's upright vertical; `acquiredResult` keeps those axes.
+      const risePt = wordWrappingFloatPageRisePt({
+        ...acquiredResult.geometry,
+        objectFrame: coordinateSpace ? transformRect(coordinateSpace.logicalToPhysical, placedRect) : placedRect,
+      }, physicalPage ? { yPt: 0, heightPt: physicalPage.heightPt }
+        : { yPt: page.yPt - bandPt, heightPt: page.heightPt });
+      const axes = coordinateSpace?.physicalToLogical;
+      if (risePt > 0) translateAnchor(axes ? { xPt: -axes.c * risePt, yPt: -axes.d * risePt } : { xPt: 0, yPt: -risePt });
+    }
     const wrapped = placedResult.geometry.wrapBounds !== null && placedResult.geometry.wrap.kind !== 'none';
+    if (wrapped && page && anchorFrames?.margin && !physicalPage && options.anchorCellBounds === undefined
+      && options.source.story === 'body' && anchorAxisOwnership(placedResult, 'vertical') === 'host') {
+      const topPt = wordWrappingFloatMinTopPt(compatOf(options.environment), page, anchorFrames.margin);
+      if (placedRect.yPt < topPt) translateAnchor({ xPt: 0, yPt: topPt - placedRect.yPt });
+    }
     const moves = wrapped ? options.anchorReflowMoves : undefined;
     const held = moves?.held.get(occurrenceId);
     // `word-vertical-section-upright-block-table`: a drawing pinned for
@@ -7189,6 +7245,7 @@ function acquireAnchorOccurrence(
       relativeHeight: behavior.relativeHeight,
       sourceOrder: outer.runIndex,
       ...(readsPageParity ? { pageDependent: true as const } : {}),
+      ...(fromPage ? { placedFromPage: true as const } : {}),
       horizontalOwnership: anchorAxisOwnership(
         effectiveResult,
         'horizontal',
@@ -7227,7 +7284,7 @@ function acquireAnchorOccurrence(
   const storyShiftPt = typeof headerWrapBand === 'number' && wrapOwnership === 'page' ? -headerWrapBand : 0;
   const wrapPolygon = wrapBounds ? effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds) : [];
   const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none'
-    && headerWrapBand !== 'every' && headerWrapBand !== effectiveResult.geometry.wrap.kind ? {
+    && typeof headerWrapBand !== 'string' ? {
     id: `${options.id}:anchor-exclusion:${occurrenceId}`,
     wrap: effectiveResult.geometry.wrap.kind,
     ...(effectiveResult.geometry.wrap.side
@@ -8759,31 +8816,45 @@ function measurementPlacement(
           stepThroughPolygons: throughWrapStepsLines,
           soleGapHoldsLine: squareWrapGap === 'sole',
         });
+  // WORD_COVERED_COLUMN_LINE
+  const { columnEndYPt } = options.placement;
+  const heldAtEnd = (fromPt: number, toPt: number): number => (
+    columnEndYPt !== undefined && toPt > columnEndYPt ? Math.max(fromPt, columnEndYPt) : toPt);
+  const wrap: WrapOracle = columnEndYPt === undefined ? exclusionOracle : {
+    ...exclusionOracle,
+    lineWindow(input) {
+      const window = exclusionOracle.lineWindow(input);
+      const topYPt = heldAtEnd(input.topYPt, window.topYPt);
+      return topYPt === window.topYPt ? window
+        : { topYPt, xOffsetPt: 0, maximumWidthPt: input.maximumWidthPt };
+    },
+    skipTopAndBottomBands: (input) => heldAtEnd(input.yPt, exclusionOracle.skipTopAndBottomBands(input)),
+  };
   return {
     ...options.placement,
     wrap: observeBand ? {
-      hasExclusions: exclusionOracle.hasExclusions,
-      statesLeastGaps: exclusionOracle.statesLeastGaps,
+      hasExclusions: wrap.hasExclusions,
+      statesLeastGaps: wrap.statesLeastGaps,
       lineWindow(input) {
-        const result = exclusionOracle.lineWindow(input);
+        const result = wrap.lineWindow(input);
         observeBand(Math.max(input.topYPt, result.topYPt), input.probeHeightPt,
           result.topYPt !== input.topYPt);
         return result;
       },
       skipTopAndBottomBands(input) {
-        const result = exclusionOracle.skipTopAndBottomBands(input);
+        const result = wrap.skipTopAndBottomBands(input);
         observeBand(Math.max(input.yPt, result), 0, result !== input.yPt);
         return result;
       },
       clearBreak(query) {
-        const result = exclusionOracle.clearBreak!(query);
+        const result = wrap.clearBreak!(query);
         // The break's line decides; a `nextLine` restart is a later
         // lineWindow query, observed there.
         observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, result === 'sameLine');
         return result;
       },
-      stripEnd: exclusionOracle.stripEnd,
-    } : exclusionOracle,
+      stripEnd: wrap.stripEnd,
+    } : wrap,
   };
 }
 
@@ -8978,6 +9049,7 @@ function paragraphAcquisitionKey(
   const {
     wrap,
     clearStopYPt,
+    columnEndYPt,
     ...plainPlacement
   } = options.placement;
   // The clear stop changes only a paragraph with a clearing break (§17.3.3.1
@@ -9052,6 +9124,7 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
+          ...(columnEndYPt === undefined ? [] : ['end', columnEndYPt]),
           ...(plainPlacement.keepsLinesInStrip === undefined ? []
             : plainPlacement.keepsLinesInStrip === 'afterFirst' ? ['afterFirst']
               : ['all', plainPlacement.keepsLinesInStrip.pageExtentPt ?? null]),
@@ -9206,6 +9279,8 @@ function paragraphAcquisitionKey(
     lineOnly ? null : options.sourceRangeStart ?? null,
     lineOnly ? null : options.storyAnchorMarginBottomPt ?? null,
     lineOnly ? null : options.storyAnchorFrames ?? null,
+    lineOnly ? null : options.pageOpeningMargins
+      ? [options.pageOpeningMargins.marginLeft, options.pageOpeningMargins.marginRight] : null,
     lineOnly ? null : anchorFrames ? [
       anchorFrames.page
         ? [
@@ -9243,7 +9318,7 @@ function paragraphAcquisitionKey(
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
     lineOnly || !hasAnchoredPayload ? null : options.headerWrapBand ?? null,
-    lineOnly || !hasCompleteTextBox || !options.hostFlowPageTranslationPt
+    lineOnly || !hasAnchoredPayload || !options.hostFlowPageTranslationPt
       ? null
       : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt,
         options.hostFlowPageTranslationPt.cellContentTopPt ?? null],
@@ -9938,6 +10013,7 @@ export interface RetainedFrameGroupOptions {
   readonly environment: ParagraphMeasurementEnvironment;
   readonly containerShading?: string | null;
   readonly anchorFrames: NonNullable<ParagraphAcquisitionOptions['anchorFrames']>;
+  readonly pageOpeningMargins?: ParagraphAcquisitionOptions['pageOpeningMargins'];
   /** C1 still owns legacy frame placement in renderer. This point-space seam
    * lets retained acquisition choose final content geometry without depending
    * on display scale or renderer state. */
@@ -10073,6 +10149,7 @@ export function acquireRetainedFrameGroup(
     retainedFrameMemberKey(options),
     options.containerShading ?? null,
     frameFingerprintValue(options.anchorFrames),
+    frameFingerprintValue(options.pageOpeningMargins ?? null),
   ]);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
@@ -10150,6 +10227,7 @@ export function acquireRetainedFrameGroup(
           frameGroupMember: true,
           trailingExtentPt: Math.max(context.spaceAfterPt, borderExtentPt),
           anchorFrames: options.anchorFrames,
+          ...(options.pageOpeningMargins ? { pageOpeningMargins: options.pageOpeningMargins } : {}),
         },
       );
       const { measured, layout: fragment } = acquired;

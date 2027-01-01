@@ -9,7 +9,7 @@ import {
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, drawingMlListLabel, justifyLine, paintDrawingMlLine,
   type DrawingMlInputRun, type DrawingMlListNumbers, type DrawingMlTabStop,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import { graphemeClusterOffsets, justifiedPiecePositions } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, justifiedPiecePositions, measurePaintBounds } from '@silurus/ooxml-core';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import { buildStructuredStyleMap, type StructuredCellFormat } from './pivot-style.js';
 import { buildMergeCoverageIndex } from './merge-coverage-index.js';
@@ -61,9 +61,10 @@ import { GridGeometry, MAX_WORKSHEET_COL } from './internal/grid-geometry.js';
 import { rowResizeRanges, rowResizeContains } from './internal/worksheet-size-context.js';
 import type { GridAxisGeometry } from './internal/grid-axis-geometry.js';
 import { resolveWorksheetAnchorRect } from './internal/initial-anchor-sizes.js';
+import { drawingPanes, type DrawingPane } from './internal/drawing-panes.js';
 import { isOptionalImageUnavailable } from './internal/optional-image-fallback.js';
 import { getWorksheetPolicy, inheritWorksheetPolicy } from './worksheet-policy-context.js';
-import { rotatedImageBounds } from './internal/image-anchor-transform.js';
+import { rotatedImageBounds, type ImageTransformRect } from './internal/image-anchor-transform.js';
 import {
   colWidthToPx,
   pxToColWidth,
@@ -2877,12 +2878,14 @@ export function renderViewport(
   }
 
   // ── Anchored DrawingML objects, in authored z-order ───────────
+  const panes = drawingPanes({
+    startRow, startCol, scrollOffsetX, scrollOffsetY,
+    headerW: hw, headerH: hh, frozenW, frozenH, canvasW, canvasH,
+  });
   drawingPassFaces = shapePaintingFaces();
   try {
     renderAnchoredDrawings(
-      ctx, worksheet, colAxis, rowAxis, opts.loadedImages, cs,
-      startRow, startCol, scrollOffsetX, scrollOffsetY,
-      scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH,
+      ctx, worksheet, colAxis, rowAxis, opts.loadedImages, cs, panes,
       worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback, regionalFormat
     );
   } finally {
@@ -2891,14 +2894,16 @@ export function renderViewport(
 
   // ── Anchored slicers (Office 2010+ pivot/table filter buttons) ──
   if (!chartSheet && worksheet.slicers && worksheet.slicers.length > 0) {
-    renderSlicers(
-      ctx, worksheet, colAxis, rowAxis, cs,
-      startRow, startCol,
-      scrollOffsetX, scrollOffsetY,
-      scrollAreaX, scrollAreaY,
-      scrollAreaW, scrollAreaH,
-      worksheet.rightToLeft === true, canvasW, cjkFallback,
-    );
+    for (const pane of panes) {
+      renderSlicers(
+        ctx, worksheet, colAxis, rowAxis, cs,
+        pane.startRow, pane.startCol,
+        pane.scrollOffsetX, pane.scrollOffsetY,
+        pane.scrollAreaX, pane.scrollAreaY,
+        pane.scrollAreaW, pane.scrollAreaH,
+        worksheet.rightToLeft === true, canvasW, cjkFallback,
+      );
+    }
   }
 
   // ── Row/col headers (drawn last, always on top) ──────────────
@@ -3186,14 +3191,7 @@ function renderAnchoredDrawings(
   rowAxis: GridAxisGeometry,
   loadedImages: Map<string, CanvasImageSource | null> | undefined,
   cs: number,
-  startRow: number,
-  startCol: number,
-  scrollOffsetX: number,
-  scrollOffsetY: number,
-  scrollAreaX: number,
-  scrollAreaY: number,
-  scrollAreaW: number,
-  scrollAreaH: number,
+  panes: readonly DrawingPane[],
   rtl: boolean,
   canvasW: number,
   threeD?: ChartThreeDRenderer,
@@ -3220,33 +3218,39 @@ function renderAnchoredDrawings(
   drawings.sort((a, b) => a.zOrder - b.zOrder || a.fallbackOrder - b.fallbackOrder);
 
   for (const drawing of drawings) {
-    if (drawing.kind === 'image') {
-      renderImages(
-        ctx, ws, colAxis, rowAxis, loadedImages as Map<string, CanvasImageSource | null>, cs,
-        startRow, startCol, scrollOffsetX, scrollOffsetY,
-        scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH, rtl, canvasW,
-        [drawing.anchor],
+    if (drawing.kind === 'shape') {
+      renderShape(
+        ctx, ws, colAxis, rowAxis, cs, panes,
+        loadedImages, rtl, canvasW,
+        drawing.anchor, drawing.shape, cjkFallback,
       );
-    } else if (drawing.kind === 'shape') {
-      renderShapeGroups(
-        ctx, ws, colAxis, rowAxis, cs,
+      continue;
+    }
+    for (const pane of panes) {
+      const {
         startRow, startCol, scrollOffsetX, scrollOffsetY,
         scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH,
-        loadedImages, rtl, canvasW,
-        [drawing.anchor], cjkFallback, drawing.shape,
-      );
-    } else {
-      renderCharts(
-        ctx, ws, colAxis, rowAxis, cs,
-        startRow, startCol, scrollOffsetX, scrollOffsetY,
-        scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH, rtl, canvasW,
-        loadedImages,
-        [drawing.anchor],
-        threeD,
-        regionMap,
-        chartEx,
-        regionalFormat,
-      );
+      } = pane;
+      if (drawing.kind === 'image') {
+        renderImages(
+          ctx, ws, colAxis, rowAxis, loadedImages as Map<string, CanvasImageSource | null>, cs,
+          startRow, startCol, scrollOffsetX, scrollOffsetY,
+          scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH, rtl, canvasW,
+          [drawing.anchor],
+        );
+      } else {
+        renderCharts(
+          ctx, ws, colAxis, rowAxis, cs,
+          startRow, startCol, scrollOffsetX, scrollOffsetY,
+          scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH, rtl, canvasW,
+          loadedImages,
+          [drawing.anchor],
+          threeD,
+          regionMap,
+          chartEx,
+          regionalFormat,
+        );
+      }
     }
   }
 }
@@ -3331,8 +3335,8 @@ function renderImages(
       ? transformedBoundsAbout(outset, canvasX + imgW / 2, canvasY + imgH / 2,
         anchor.rotation ?? 0, anchor.flipH ?? false, anchor.flipV ?? false)
       : rotatedImageBounds({ x: canvasX, y: canvasY, width: imgW, height: imgH }, anchor.rotation);
-    if (bounds.x + bounds.width < clipX || bounds.x > clipX + scrollAreaW) continue;
-    if (bounds.y + bounds.height < scrollAreaY || bounds.y > scrollAreaY + scrollAreaH) continue;
+    if (bounds.x + bounds.width <= clipX || bounds.x >= clipX + scrollAreaW) continue;
+    if (bounds.y + bounds.height <= scrollAreaY || bounds.y >= scrollAreaY + scrollAreaH) continue;
 
     // ECMA-376 §20.1.8.6 `<a:alphaModFix>`: scale the picture's opacity so it
     // composites over the cells beneath it. Saved/restored so it never leaks
@@ -3378,77 +3382,90 @@ function renderImages(
   ctx.restore();
 }
 
-function renderShapeGroups(
+/** Extent of a shape's outline and stroke, from the top left of its box. */
+const shapeInk = new WeakMap<ShapeInfo, { width: number; height: number; cs: number; ink: ImageTransformRect | null }>();
+
+/** The tail of a callout, a bent connector, a line end or a custom path can
+ * leave the box by any distance, so run the painter and take its bounds. They
+ * are kept for the size and zoom, as every frame asks for them. Only the
+ * outline counts, so a plain fill stands in for the shape's own, which may be
+ * a picture that is not loaded. Text is left out: measuring it lays it out once
+ * more. So text that overflows its shape is cut at a freeze line that the shape
+ * itself does not reach. */
+function shapeInkBounds(
+  ctx: CanvasRenderingContext2D, shape: ShapeInfo, width: number, height: number, cs: number,
+): ImageTransformRect | null {
+  const kept = shapeInk.get(shape);
+  if (kept && kept.width === width && kept.height === height && kept.cs === cs) return kept.ink;
+  const bounds = measurePaintBounds(ctx, (target) =>
+    drawShape(target, { ...shape, text: undefined, fill: undefined, fillColor: '#000000', strokeFill: undefined }, 0, 0, width, height, cs));
+  const ink = bounds ? { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h } : null;
+  shapeInk.set(shape, { width, height, cs, ink });
+  return ink;
+}
+
+/** Paint one leaf of a shape anchor in the panes that show part of it. */
+function renderShape(
   ctx: CanvasRenderingContext2D,
   ws: Worksheet,
   colAxis: GridAxisGeometry,
   rowAxis: GridAxisGeometry,
   cs: number,
-  startRow: number,
-  startCol: number,
-  scrollOffsetX: number,
-  scrollOffsetY: number,
-  scrollAreaX: number,
-  scrollAreaY: number,
-  scrollAreaW: number,
-  scrollAreaH: number,
+  panes: readonly DrawingPane[],
   loadedImages: Map<string, CanvasImageSource | null> | undefined,
   rtl: boolean,
   canvasW: number,
-  anchors: readonly ShapeAnchor[] = ws.shapeGroups ?? [],
+  // The worksheet's own object: retained initial sizes are keyed by identity.
+  anchor: ShapeAnchor,
+  shape: ShapeInfo,
   cjkFallback?: CjkLang,
-  // Paint only this leaf of the (single) anchor. The anchor itself must stay
-  // the worksheet's own object: retained initial sizes are keyed by identity.
-  onlyShape?: ShapeInfo,
 ): void {
-  if (scrollAreaW <= 0 || scrollAreaH <= 0) return;
-  if (anchors.length === 0) return;
+  // Same resolver as renderImages. Normalized child transforms below are
+  // raw and only scale into this rectangle.
+  const { x: x1, y: y1, width: w, height: h } = resolveWorksheetAnchorRect(
+    ws, anchor, colAxis, rowAxis, cs,
+  );
+  // A box without area along one edge is a horizontal or vertical line
+  // (its stroke is all there is to draw); one without any extent, or with
+  // a negative one, is nothing.
+  if (!(w >= 0 && h >= 0 && (w > 0 || h > 0))) return;
+  const sw = shape.w * w;
+  const sh = shape.h * h;
+  if (!(sw >= 0 && sh >= 0 && (sw > 0 || sh > 0))) return;
+  // Only a stroked line (preset or custom geometry) is drawn without area.
+  if ((sw === 0 || sh === 0)
+    && !((shape.geom?.type === 'preset' || shape.geom?.type === 'custom') && shape.strokeColor && shape.strokeWidth > 0)) return;
 
-  const scrollOriginSheetX = sheetXForCol(colAxis, startCol);
-  const scrollOriginSheetY = sheetYForRow(rowAxis, startRow);
-
-  ctx.save();
-  ctx.beginPath();
-  const clipX = sheetAnchoredRectX(scrollAreaX, scrollAreaW, canvasW, rtl);
-  ctx.rect(clipX, scrollAreaY, scrollAreaW, scrollAreaH);
-  ctx.clip();
-
-  for (const anchor of anchors) {
-    // Same resolver as renderImages. Normalized child transforms below are
-    // raw and only scale into this rectangle.
-    const { x: x1, y: y1, width: w, height: h } = resolveWorksheetAnchorRect(
-      ws, anchor, colAxis, rowAxis, cs,
-    );
-    // A box without area along one edge is a horizontal or vertical line
-    // (its stroke is all there is to draw); one without any extent, or with
-    // a negative one, is nothing.
-    if (!(w >= 0 && h >= 0 && (w > 0 || h > 0))) continue;
-
-    const logicalCanvasX = scrollAreaX + (x1 - scrollOriginSheetX) - scrollOffsetX;
-    const canvasX = sheetAnchoredRectX(logicalCanvasX, w, canvasW, rtl);
-    const canvasY = scrollAreaY + (y1 - scrollOriginSheetY) - scrollOffsetY;
-
-    // A picture leaf with a CT_Blip chain may paint an effect outset beyond
-    // the group rectangle; such groups are not culled by that rectangle.
-    const shapes = onlyShape ? [onlyShape] : anchor.shapes;
-    const effectLeaf = shapes.some(shape => shape.geom?.type === 'image' && blipEffectsMayExtendCoverage(shape.geom.blipEffects ?? []));
-    if (!effectLeaf && (canvasX + w < clipX || canvasX > clipX + scrollAreaW)) continue;
-    if (!effectLeaf && (canvasY + h < scrollAreaY || canvasY > scrollAreaY + scrollAreaH)) continue;
-
-    for (const shape of shapes) {
-      const sx = canvasX + shape.x * w;
-      const sy = canvasY + shape.y * h;
-      const sw = shape.w * w;
-      const sh = shape.h * h;
-      if (!(sw >= 0 && sh >= 0 && (sw > 0 || sh > 0))) continue;
-      // Only a stroked line (preset or custom geometry) is drawn without area.
-      if ((sw === 0 || sh === 0)
-        && !((shape.geom?.type === 'preset' || shape.geom?.type === 'custom') && shape.strokeColor && shape.strokeWidth > 0)) continue;
-      drawShape(ctx, shape, sx, sy, sw, sh, cs, loadedImages, cjkFallback, anchor);
-    }
+  const placed = panes.map((pane) => {
+    const logicalX = pane.scrollAreaX + (x1 - sheetXForCol(colAxis, pane.startCol)) - pane.scrollOffsetX;
+    const x = sheetAnchoredRectX(logicalX, w, canvasW, rtl);
+    const y = pane.scrollAreaY + (y1 - sheetYForRow(rowAxis, pane.startRow)) - pane.scrollOffsetY;
+    const clipX = sheetAnchoredRectX(pane.scrollAreaX, pane.scrollAreaW, canvasW, rtl);
+    const meets = (rect: ImageTransformRect): boolean =>
+      rect.x + rect.width >= clipX && rect.x <= clipX + pane.scrollAreaW
+      && rect.y + rect.height >= pane.scrollAreaY && rect.y <= pane.scrollAreaY + pane.scrollAreaH;
+    const leaf = { x: x + shape.x * w, y: y + shape.y * h };
+    // The leaf alone is turned, and by any angle: part of it can be in view
+    // while the group rectangle is not.
+    const near = meets({ x, y, width: w, height: h })
+      || meets(rotatedImageBounds({ ...leaf, width: sw, height: sh }, shape.rot));
+    return { pane, clipX, ...leaf, meets, near };
+  });
+  // A picture leaf with a CT_Blip chain may paint an effect outset beyond
+  // these rectangles; such leaves are not culled by them.
+  const effectLeaf = shape.geom?.type === 'image' && blipEffectsMayExtendCoverage(shape.geom.blipEffects ?? []);
+  if (!effectLeaf && !placed.some(({ near }) => near)) return;
+  const ink = panes.length > 1 && shape.geom?.type !== 'image' ? shapeInkBounds(ctx, shape, sw, sh, cs) : null;
+  for (const { pane, clipX, x, y, meets, near } of placed) {
+    if (!effectLeaf && !near
+      && !(ink && meets({ ...ink, x: x + ink.x, y: y + ink.y }))) continue;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(clipX, pane.scrollAreaY, pane.scrollAreaW, pane.scrollAreaH);
+    ctx.clip();
+    drawShape(ctx, shape, x, y, sw, sh, cs, loadedImages, cjkFallback, anchor);
+    ctx.restore();
   }
-
-  ctx.restore();
 }
 
 // XLSX custom coordinates remain path-local until this format boundary.
@@ -5589,8 +5606,10 @@ function renderCharts(
     const cx = sheetAnchoredRectX(logicalCx, cw, canvasW, rtl);
     const cy = scrollAreaY + (shY1 - scrollOriginSheetY) - scrollOffsetY;
 
-    if (cx + cw < clipX || cx > clipX + scrollAreaW) continue;
-    if (cy + ch < scrollAreaY || cy > scrollAreaY + scrollAreaH) continue;
+    // A chart that begins or ends at the freeze line has no part in the pane
+    // beyond it; painting it there would double its cost for nothing.
+    if (cx + cw <= clipX || cx >= clipX + scrollAreaW) continue;
+    if (cy + ch <= scrollAreaY || cy >= scrollAreaY + scrollAreaH) continue;
 
     ctx.save();
     ctx.beginPath();
@@ -5706,8 +5725,8 @@ function renderSlicers(
     const x = sheetAnchoredRectX(logicalX, w, canvasW, rtl);
     const y = scrollAreaY + (shY1 - scrollOriginSheetY) - scrollOffsetY;
 
-    if (x + w < clipX || x > clipX + scrollAreaW) continue;
-    if (y + h < scrollAreaY || y > scrollAreaY + scrollAreaH) continue;
+    if (x + w <= clipX || x >= clipX + scrollAreaW) continue;
+    if (y + h <= scrollAreaY || y >= scrollAreaY + scrollAreaH) continue;
 
     ctx.save();
     ctx.beginPath();

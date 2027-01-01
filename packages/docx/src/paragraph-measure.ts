@@ -128,6 +128,9 @@ export interface ParagraphPlacement {
    *  pagination splits its row). Keyed only for a paragraph with a clearing
    *  break, the only one it can change. */
   readonly clearStopYPt?: number;
+  /** WORD_COVERED_COLUMN_LINE: the end of a page column the paragraph starts.
+   * A line that exclusions would move past it is placed there. */
+  readonly columnEndYPt?: number;
   readonly suppressSpaceBefore: boolean;
   /** A body paragraph with w:keepLines: which of its lines WORD_KEEP_LINES_PICTURE_STRIPS
    * keeps in one strip: `afterFirst` for the first paragraph of a page or column,
@@ -356,6 +359,9 @@ export function measureParagraph(
   const spaceBeforeFollowsFloat = compat.spaceBeforeFollowsFloatPush && placement.wrap !== undefined
     && !continuation && !placement.suppressSpaceBefore && requestedSpaceBeforePt > 0;
   const naturalFirstLineTopPt = placement.startYPt + requestedSpaceBeforePt;
+  const pushedFirstLine = (topYPt: number): boolean => spaceBeforeFollowsFloat
+    && topYPt > naturalFirstLineTopPt + FLOAT_OVERLAP_EPS
+    && !(topYPt + requestedSpaceBeforePt >= (placement.columnEndYPt ?? Number.POSITIVE_INFINITY));
   const restartedAt = (startYPt: number): MeasuredParagraph => ({
     ...measureParagraph(paragraph, context, { ...placement, startYPt }, measurer, environment, continuation),
     placement: recordedPlacement,
@@ -450,7 +456,7 @@ export function measureParagraph(
         ...((paragraph as { readonly __indentsFromFloats?: boolean }).__indentsFromFloats === true
           ? { indentsFromFloats: true } : {}),
       });
-      if (spaceBeforeFollowsFloat && window.topYPt > naturalFirstLineTopPt + FLOAT_OVERLAP_EPS) return restartedAt(window.topYPt);
+      if (pushedFirstLine(window.topYPt)) return restartedAt(window.topYPt);
       markTopPt = window.topYPt;
       const numbering = environment.numberingFirstLine;
       if (numbering && !continuation) {
@@ -1039,8 +1045,7 @@ export function measureParagraph(
     allocations[allocations.length - 1] = { layout: finalLine, advancePt: trailingMark.advancePx };
   }
   const firstLineTopPt = allocations[0]!.layout.wrapAllocation?.topYPt;
-  if (spaceBeforeFollowsFloat && firstLineTopPt !== undefined
-    && firstLineTopPt > naturalFirstLineTopPt + FLOAT_OVERLAP_EPS) {
+  if (firstLineTopPt !== undefined && pushedFirstLine(firstLineTopPt)) {
     return restartedAt(firstLineTopPt);
   }
   const measuredLines: MeasuredLine[] = [];

@@ -15,7 +15,6 @@ mod break_line_source;
 mod chart_compatibility;
 mod chartex_choice;
 mod document_projector;
-mod drawing_compatibility;
 mod final_view;
 mod loose_bookmarks;
 mod math;
