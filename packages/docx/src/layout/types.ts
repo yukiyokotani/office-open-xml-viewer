@@ -1328,6 +1328,9 @@ export interface StoryLayout {
    * footer then takes its band from its layout without them (body-paginator.ts
    * layoutBandStory, WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   readonly pagePlacedFrames?: true;
+  /** @internal The text of this header or footer wraps around a drawing placed
+   * on the page (WORD_HEADER_ANCHOR_WRAP). */
+  readonly pagePlacedDrawings?: true;
 }
 
 /** Page-owned occurrence of one reserved separator story: the separator or

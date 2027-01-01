@@ -1,3 +1,4 @@
+import type { FloatRect } from './float-wrap.js';
 import type { LayoutParagraphBlock } from './layout-source-store.js';
 import type { PageStoryDrawingExclusion, PageStoryTableExclusion } from './header-footer-reserve.js';
 import type { SectionLayoutContext } from '../layout-context.js';
@@ -329,6 +330,10 @@ export interface StoryLayoutAcquisitionInput {
    * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND).
    */
   readonly pagePlacedFrameWrap?: false;
+  /** WORD_HEADER_ANCHOR_WRAP: drawings of this header or footer over lines
+   * before their paragraph, in the story's coordinates where an earlier layout
+   * of it placed them. They keep that place and wrap the whole story. */
+  readonly settledDrawings?: readonly FloatRect[];
   /**
    * `word-vertical-section-upright-block-table`: the text exclusions of the
    * destination page's upright block tables, in this story's coordinates
