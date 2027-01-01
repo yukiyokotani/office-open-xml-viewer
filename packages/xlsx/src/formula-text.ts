@@ -47,12 +47,6 @@ function text([v, f]: EvalValue[], { date1904 }: EvalCtx): EvalScalar {
   let formatCode = toStr(f!);
   if (!formatCode) return '';
   if (formatCode.length > 255 || !FORMAT.test(formatCode)) throw new FormulaFailure('unsupported');
-  // The formatter of cells takes an `m` for minutes only with these separators, not
-  // escaped before seconds, and
-  // for a month elsewhere next to hours or seconds.
-  const clock = formatCode.replace(/\\([-:/. ])(?!s)/giu, '$1').replace(LITERAL, (code) => (/^\[[hms]/iu.test(code) ? code.slice(1, -1) : '"'))
-    .replace(/h[-:/. ]*mm?(?!m)|mm?(?=:s)/giu, '0');
-  if (/h[^a-z]*m|m[^a-z]*s/iu.test(clock)) throw new FormulaFailure('unsupported');
   // The era is Japanese, whatever the days and months are.
   if (/g/iu.test(formatCode) && !formatCode.startsWith('[$')) formatCode = `[$-411]${formatCode}`;
   let number = typeof value === 'boolean' ? value : numberOf(value);

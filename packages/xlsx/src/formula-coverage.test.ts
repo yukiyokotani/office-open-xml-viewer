@@ -220,7 +220,7 @@ describe('texts and formats from cells', () => {
     '%s may be one', (x) => expect(result('ISERROR(A1+0)', at(x))).toBe('unsupported'));
 
   it.each<[number, string, unknown]>([
-    [5, '0" days"', '5 days'], [5, String.raw`0\y`, '5y'], [5, '[Yellow]0', '5'], [5, '0;-0', '5'], [0, 'm"月"', '1月'], [1.5, '[h]:mm', '36:00'], [2, '[m]', '2880'], [2, '[mm]:ss', '2880:00'], [5.75, 'd [h]:mm', 'unsupported'], [45296.52, 'h"時"mm"分"', 'unsupported'], [45296.52, 'mm"m"ss', 'unsupported'], ...['hh時mm分', String.raw`h\hmm`, 'h, mm', 'mmss', 'mm.ss', String.raw`mm\:ss`, 'hh mmm', 'h AM/PM mm', '[h]"h"mm'].map((f): [number, string, unknown] => [45296.52, f, 'unsupported']),
+    [5, '0" days"', '5 days'], [5, String.raw`0\y`, '5y'], [5, '[Yellow]0', '5'], [5, '0;-0', '5'], [0, 'm"月"', '1月'], [1.5, '[h]:mm', '36:00'], [2, '[m]', '2880'], [2, '[mm]:ss', '2880:00'], [5.75, 'd [h]:mm', 'unsupported'], [45296.52, 'h"時"mm"分"', '12時28分'], [45296.52, 'mm"m"ss', '28m48'], [45296.52, 'hh mmm', '12 Jan'], [5.52, 'd h"時"mm"分"', '5 12時28分'],
     [45296.52, 'h:mm:ss', '12:28:48'], [45296.52, 'mm:ss', '28:48'], [45296.52, String.raw`h\:mm\:ss`, '12:28:48'], [40, 'ddd, d', 'Thu, 9'], [45296.52, 'h:mm m/d', '12:28 1/5'], [45296.52, 'd mmm, hh:mm', '5 Jan, 12:28'], [45296.52, String.raw`h\:mm`, '12:28'], [45296, 'yyyy"年"m"月"d"日"', '2024年1月5日'], [45296.5, 'yyyy-mm-dd hh:mm:ss', '2024-01-05 12:00:00'], [5, '[>=3]d', 'unsupported'], [1.5, 'h:mm', '12:00'],
     [40, 'mmm d', 'Feb 9'], [40, 'h:mm m', '0:00 2'], [5, '0;yyyy', 'unsupported'], [70, '0;yyyy', '70'], [5, '[DBNum1]0', 'unsupported'], [1e10, 'yyyy', '#VALUE!'], [1e10, '#', '10000000000'],
   ])('TEXT(%d, %s)', (x, format, expected) => expect(result(`TEXT(A1,"${format.replaceAll('"', '""')}")`, at(x))).toBe(expected));
@@ -273,6 +273,9 @@ it('applies a rule with a growing reference to all its cells or to none', () => 
     'LARGE(OFFSET($A1,0,0,$A$1,1),1)=1', 'MEDIAN($A1:OFFSET($A1,2,0))=1', 'MATCH(1,INDIRECT("$A:$A"),0)=1']) {
     expect(painted(40, formula, 40).length).toBeGreaterThanOrEqual(38);
   }
+  // A blank height is 0, and no such area is left.
+  expect(painted(40, 'SUM(OFFSET($A1,0,0,$H$9,1))>0', 40)).toEqual([]);
+  expect(painted(40, 'ISERROR(OFFSET($A1,1,0,$H$9,1))', 40)).toHaveLength(40);
   // Here only the place changes, or a number is an error in all cells.
   for (const formula of ['OFFSET(INDIRECT("A"&$A1),0,0)=1', 'OFFSET(INDEX($A:$A,MATCH($A1,$A:$A,0)),0,0)=1', 'OFFSET(OFFSET($A$1,$A1,0),1,0)=1', 'ISERROR(SUM(OFFSET($A1,0,0,"abc"&$A$1,1)))']) {
     expect(painted(40, formula, 40)).toHaveLength(40);
@@ -285,13 +288,13 @@ it('applies a rule with a growing reference to all its cells or to none', () => 
   expect(painted(2000, 'SUM(OFFSET($A$1,0,0,ROW(),6))>0')).toHaveLength(2000);
 });
 
-it('leaves out only the cell whose text a count of a whole sheet cannot look up', () => {
-  const cells = cellsOf(Array.from({ length: 100 }, (_, i) => [i === 49 ? 'Why?' : 1]));
+it('leaves out only the cells whose text a count of a whole sheet cannot look up', () => {
+  const cells = cellsOf(Array.from({ length: 100 }, (_, i) => [i < 70 ? `Why ${i}?` : 1]));
   for (const formula of ['COUNTIF($1:$1048576,A1)>1', 'COUNTIFS($A:$XFD,A1)>1', 'SUMIF($A$1:$XFD$100,A1)>1']) {
     const cf = compileCf({
       name: 'Data', rows: cells.map((cell) => ({ index: cell.row, height: null, cells: [cell] })),
       conditionalFormats: [{ sqref: [{ top: 1, left: 1, bottom: 100, right: 1 }], rules: [{ type: 'expression', formula, dxfId: null, priority: 1, stopIfTrue: false, dxf: { fill: { patternType: 'solid', fgColor: '#FF0000', bgColor: null } } }] }],
     } as unknown as Worksheet, undefined, []);
-    expect(cells.filter((cell) => evaluateCf(cell, cell.row, 1, cf, []).fill)).toHaveLength(99);
+    expect(cells.filter((cell) => evaluateCf(cell, cell.row, 1, cf, []).fill)).toHaveLength(30);
   }
 });

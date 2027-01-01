@@ -798,7 +798,8 @@ function selection(
   });
   // Only an index tests so many cells, and no cell of the rule can use one.
   // Where only the text of a cell is such a criterion, that cell alone is left out.
-  if (!lookup && facts.every(([share]) => share >= 1) && criteria.some((c) => sizeOf(areaOf(c)) > MAX_AREA_CELLS)) throw new FormulaFailure('unsupported');
+  const wild = (n: FormulaNode): boolean => (n.t === 'lit' ? readsAll(n.v, true) : operandsOf(n).some(wild));
+  if (!lookup && criteria.every((c) => wild(args[c]!)) && criteria.some((c) => sizeOf(areaOf(c)) > MAX_AREA_CELLS)) throw new FormulaFailure('unsupported');
   /** How many different criteria there are, or of those with a value of this kind. */
   const different = (kind?: number) => (
     facts.reduce((product, [, kinds, values], i) => product * (i === kind ? kinds : values), places));
@@ -874,9 +875,10 @@ function textExtents(pattern: string, any: boolean, mayName: boolean): [Extent, 
 
 const NO_NAMES: SheetCtx['definedNames'] = new Map();
 
+/** A number of OFFSET, or its error. A blank cell is 0 and no argument left out. */
 const constant = (n: FormulaNode, ctx: SheetCtx): FormulaNode => {
   try {
-    return { t: 'lit', v: singleCellValue(evaluate(n, ctx)) };
+    return { t: 'lit', v: singleCellValue(evaluate(n, ctx)) ?? 0 };
   } catch (error) {
     return { t: 'lit', v: errorOf(error) };
   }
@@ -925,7 +927,14 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
   const at = anchored(corner, named);
   if (name === 'OFFSET') parts.forEach((_, i) => { if (i && still(i)) operands[i] = constant(operands[i]!, at); });
   const pattern = name !== 'INDIRECT' ? '' : style && !(style.t === 'lit' && style.v) ? '#' : patternOf(operands[0]!);
-  n.names = !!pattern && reaches(pattern, corner);
+  if (pattern) {
+    // Each name is looked at.
+    const looked = 2 * corner.definedNames.size;
+    estimate.units += looked;
+    estimate.spent += looked;
+    if (estimate.units > estimate.limit) throw new FormulaFailure('unsupported');
+    n.names = reaches(pattern, corner);
+  }
   const [first, second] = parts.map((part, i) => extentsOf(operands[i]!, part, estimate, named));
   const extents = estimate.corners.map((_, k) => ([0, 1] as const).map((axis): Extent => {
     if (name === 'INDIRECT') return textExtents(pattern, place === 'any', n.names!)[axis];
@@ -1011,7 +1020,7 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place: boole
   // The longest text there may be, the same for the mean: these make texts that
   // are not part of their arguments.
   const made = name === 'SUBSTITUTE' ? Math.max(1, parts[2]!.longest) * all.longest
-    : /^(TEXT|CHAR|ADDRESS)$/u.test(name) ? all.longest + 330 : 0;
+    : name === 'TEXT' ? all.longest + 330 : /^(CHAR|ADDRESS)$/u.test(name) ? 20 : 0;
   if (made) {
     all.longest = Math.min(MAX_TEXT, made);
     all.chars = name === 'SUBSTITUTE' ? Math.min(MAX_TEXT, all.chars * Math.max(1, parts[2]!.longest)) : all.longest;
