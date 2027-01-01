@@ -7,13 +7,10 @@ import { paragraphAcquisitionInput } from '../parser-model.js';
 import type { DocParagraph, DocRun, DocxDocumentModel } from '../types.js';
 import type { ParagraphAcquisitionInput } from './text.js';
 import type { LayoutServices, SourceRef, WrapExclusion } from './types.js';
-import {
-  acquireParagraphResult,
-  paragraphAcquisitionCacheKey,
-  engineContinuation,
-  sliceParagraphLayout,
-  type ParagraphAcquisitionOptions,
-} from './paragraph.js';
+import { acquireParagraphResult } from './paragraph.js';
+import { paragraphAcquisitionCacheKey } from './paragraph-acquisition-key.js';
+import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
+import type { ParagraphAcquisitionOptions } from './paragraph-acquisition-options.js';
 import { ENGINE_ISSUED_ACQUISITION, hasEngineProvenance, isProcessedPlainDataRoot } from './plain-data.js';
 import {
   accessParagraphWrapRegistry,

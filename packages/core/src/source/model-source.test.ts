@@ -232,10 +232,32 @@ describe('modelSourceWorker', () => {
     const postMessage = vi.fn();
     const load = { module: descriptor('https://example.test/source.mjs'), transfer: [], release: vi.fn() };
     const worker = modelSourceWorker({ postMessage } as unknown as Worker, {
-      discriminator: 'type', load, parseMessage: (wire) => ({ ...wire, source: load.module }),
+      discriminator: 'type', load, sourceOwnerUrl: 'https://example.test/owner.mjs',
     });
     worker.postMessage({ type: 'init', wasmUrl: 'https://example.test/docx.wasm' });
     worker.postMessage({ type: 'parse', id: 1 });
-    expect(postMessage.mock.calls).toEqual([[{ type: 'parse', id: 1, source: load.module }, []]]);
+    expect(postMessage.mock.calls).toEqual([[{
+      type: 'parse', id: 1, source: load.module, sourceOwnerUrl: 'https://example.test/owner.mjs',
+    }, []]]);
+  });
+
+  it("adds the format's fields and transfers the load's items after the caller's", () => {
+    const postMessage = vi.fn();
+    const item = new ArrayBuffer(4);
+    const bytes = new ArrayBuffer(8);
+    const load = { module: descriptor('https://example.test/source.mjs'), transfer: [item], release: vi.fn() };
+    const worker = modelSourceWorker({ postMessage } as unknown as Worker, {
+      discriminator: 'kind', load, sourceOwnerUrl: 'https://example.test/owner.mjs',
+      parseFields: { tableRowHeightRule: 'fixedUnlessSlack' },
+    });
+    worker.postMessage({ kind: 'parse', bytes }, [bytes]);
+    worker.postMessage({ kind: 'render', page: 2 });
+    expect(postMessage.mock.calls).toEqual([
+      [{
+        kind: 'parse', bytes, source: load.module, sourceOwnerUrl: 'https://example.test/owner.mjs',
+        sourceTransfer: [item], tableRowHeightRule: 'fixedUnlessSlack',
+      }, [bytes, item]],
+      [{ kind: 'render', page: 2 }, []],
+    ]);
   });
 });

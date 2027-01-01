@@ -49,7 +49,7 @@ describe.skipIf(!skia || !xlsxMod || !findMod || !numfmtMod || !haveDemo)(
           sheetName: (s: number) => string,
           collect: (s: number) => Promise<{ row: number; col: number; text: string }[]>,
         ) => {
-          find: (q: string, o?: unknown) => Promise<{ text: string; location: { sheet: number; sheetName: string; ref: string; row: number; col: number } }[]>;
+          find: (q: unknown, o?: unknown) => Promise<{ text: string; term: number; color?: string; location: { sheet: number; sheetName: string; ref: string; row: number; col: number } }[]>;
           next: () => { location: { sheet: number } } | null;
           sheetHighlights: (s: number) => { row: number; col: number; active: boolean }[];
         };
@@ -107,6 +107,21 @@ describe.skipIf(!skia || !xlsxMod || !findMod || !numfmtMod || !haveDemo)(
       const ci = await (await buildController()).find('FOREST');
       const cs = await (await buildController()).find('FOREST', { caseSensitive: true });
       expect(ci.length).toBeGreaterThanOrEqual(cs.length);
+    });
+
+    it('finds several terms at once, each with its own options and colour', async () => {
+      const single = await (await buildController()).find('Northridge', { wholeWord: true });
+      const ctrl = await buildController();
+      const matches = await ctrl.find([
+        { text: 'north', wholeWord: true },
+        { text: 'NORTHRIDGE', caseSensitive: true },
+        { text: 'northridge', wholeWord: true, color: 'teal' },
+      ]);
+      const own = matches.filter((m) => m.term === 2);
+      expect(own.map((m) => m.location)).toEqual(single.map((m) => m.location));
+      expect(own.length).toBeGreaterThanOrEqual(1);
+      expect(own.every((m) => m.color === 'teal')).toBe(true);
+      expect(matches.some((m) => m.term === 1)).toBe(false);
     });
   },
 );

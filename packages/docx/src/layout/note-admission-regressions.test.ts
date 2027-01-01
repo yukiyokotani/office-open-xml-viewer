@@ -597,12 +597,12 @@ describe('reviewed note admission regressions', () => {
     policy.charge('footnote', '7', 1, NOTE_RECOVERY_WORK_MULTIPLIER * 2);
     expect(() => policy.charge('footnote', '7', 1, 1)).toThrow(rejected);
 
-    // A table anchored to the margin settles in a second pagination.
+    // A table on the margin of its column settles in a second pagination.
     const passes = vi.spyOn(NoteOverflowPolicy.prototype, 'openBodyPass');
     try {
       const model = document('footnote', [paragraph('before;'), paragraph('tall;', 120), paragraph('after;')], 15, 2);
       model.body = [{ ...table([model.body[0] as DocParagraph]), tblpPr: {
-        leftFromText: 5, rightFromText: 5, topFromText: 0, bottomFromText: 0, vertAnchor: 'margin', horzAnchor: 'margin',
+        leftFromText: 5, rightFromText: 5, topFromText: 0, bottomFromText: 0, vertAnchor: 'margin', horzAnchor: 'text',
         horzSpecified: true, tblpX: 10, tblpY: 30, tblpXSpec: null, tblpYSpec: null,
       } } as unknown as BodyElement, paragraph('end;')];
       expectConserved(render(model), { '7': 'before;tall;after;' });
@@ -785,7 +785,7 @@ describe('reviewed note admission regressions', () => {
     const { model, expected } = independentOversizedNotes(count);
     const floating = table([paragraph('anchor;')]) as Extract<BodyElement, { type: 'table' }>;
     floating.tblpPr = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
-      horzAnchor: 'margin', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY: 0 };
+      horzAnchor: 'text', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY: 0 };
     model.body.unshift(floating);
     const source = layoutSourceStore(model);
     let yields = 0;
@@ -1126,7 +1126,7 @@ describe('progressive publication around note recovery (#2113)', () => {
     if (anchoredTable) {
       const floating = table([paragraph('anchor;')]);
       floating.tblpPr = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
-        horzAnchor: 'margin', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY: 0 };
+        horzAnchor: 'text', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY: 0 };
       body.splice(40, 0, floating);
     }
     model.body = body;
@@ -1177,7 +1177,7 @@ describe('progressive publication around note recovery (#2113)', () => {
     body.splice(8, 0, reference);
     const floating = table([paragraph('anchor;')]);
     floating.tblpPr = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
-      horzAnchor: 'margin', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY: 0 };
+      horzAnchor: 'text', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY: 0 };
     body.splice(12, 0, floating);
     model.body = body;
     const { previews, layout } = await publications(model);
@@ -1210,7 +1210,7 @@ describe('progressive publication around note recovery (#2113)', () => {
     } as BodyElement, structuredClone(reference), ...filler('t')];
     const floating = table([paragraph('anchor;')]);
     floating.tblpPr = { leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
-      horzAnchor: 'margin', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY: 0 };
+      horzAnchor: 'text', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY: 0 };
     body.splice(25, 0, floating);
     model.body = body;
     model.section = { ...model.section, marginTop: 30, marginBottom: 30 };

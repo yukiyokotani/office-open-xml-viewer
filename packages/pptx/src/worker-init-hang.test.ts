@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 
 /**
  * AR4: a WASM-init failure must not leave `load()` hanging forever. The worker
@@ -14,11 +15,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const initMock = vi.fn();
 const openSourceMock = vi.fn();
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
 const resourcePolicy = {
   maxArchiveEntryBytes: null,
   maxTotalInflatedBytes: null,

@@ -535,7 +535,20 @@ transparent, selectable text layer per page/slide for native copy. It works in
 both `mode: 'main'` and `mode: 'worker'`; worker rendering returns the retained
 text-run geometry beside each bitmap. `findText()`, `findNext()`, `findPrev()`,
 and `clearFind()` search the complete document, including virtualized pages or
-slides outside the mounted window. Set `findHighlightColors: { match, active }`
+slides outside the mounted window. `findText()` also accepts several terms and
+highlights them together, and `{ wholeWord: true }` skips hits inside a longer
+word. A term given as `{ text, color, caseSensitive, wholeWord }` (only `text` is
+required) has its own highlight colour and options, and each match names its
+term by `term`, the index in the list, so one search can show different kinds of
+hit apart. In XLSX, the matches of a cell come from the first of its texts (the
+full number, then the shorter forms a narrow cell can show) that has any match,
+so a term found only in a later form is missed when another term matched.
+`createFindSession()` adds a further search beside these four methods:
+a `FindSession` has its own `find()`, `next()`, `prev()`, `clear()` and
+`dispose()`, so highlights that an application keeps do not disturb the user's
+own search. All sessions are painted together, and the last match that any of
+them moved to is the active one. Loading another document clears every session.
+Set `findHighlightColors: { match, active }`
 on any viewer to override the two overlay backgrounds with CSS colors; use an
 alpha color when the canvas text should remain visible through the highlight.
 

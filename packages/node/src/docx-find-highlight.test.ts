@@ -12,6 +12,7 @@ import {
   loadDocxRendererForTests,
   loadSkiaForTests,
 } from './test-imports';
+import { storedZip } from './test-ooxml-package.ts';
 
 /**
  * IX2 findText END-TO-END on the real (committed) demo docx: parse → retain →
@@ -265,6 +266,94 @@ describe.skipIf(!skia || !docxMod || !rendererMod || !findMod || !highlightMod |
       expect(top + height).toBeLessThanOrEqual(run.y + run.h + 0.5);
       // The box background is the (translucent) highlight fill, not empty.
       expect(box.style.background).toMatch(/rgba/);
+    });
+
+    it('finds several terms at once and keeps whole words at run seams', async () => {
+      const pages = collectedPages!;
+      const { DocxFindController } = findMod as {
+        DocxFindController: new (count: () => number, collect: (u: number) => Promise<Run[]>) => {
+          find: (q: unknown, o?: unknown) => Promise<
+            { text: string; term: number; color?: string; location: { page: number } }[]
+          >;
+        };
+      };
+      const controller = () =>
+        new DocxFindController(
+          () => pages.length,
+          (u) => Promise.resolve(pages[u] ?? []),
+        );
+      // Words that fill a run to its last letter; the next run of the page is
+      // usually another paragraph, cell or line.
+      const words = new Set(
+        pages.flat().flatMap((r) => /(?:^|[^\p{L}\p{N}_])(\p{L}{4,})$/u.exec(r.text)?.[1] ?? []),
+      );
+      expect(words.size).toBeGreaterThan(0);
+      const [first, second] = [...words];
+      const alone = await controller().find(first, { caseSensitive: true, wholeWord: true });
+      expect(alone.length).toBeGreaterThanOrEqual(1);
+
+      const both = await controller().find(
+        [{ text: 'zzzz-not-there' }, { text: first, color: 'teal' }, ...(second ? [second] : [])],
+        { caseSensitive: true, wholeWord: true },
+      );
+      const own = both.filter((m) => m.term === 1);
+      expect(own.map((m) => m.location)).toEqual(alone.map((m) => m.location));
+      expect(own.every((m) => m.color === 'teal' && m.text === first)).toBe(true);
+      expect(both.some((m) => m.term === 0)).toBe(false);
+    });
+
+    const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    /** The runs of the first page of a document with this body, as a viewer gets them. */
+    async function runsOf(body: string): Promise<Run[]> {
+      const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+      const PKG = 'http://schemas.openxmlformats.org/package/2006';
+      const TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
+      const level = (id: number, text: string, suff: string) =>
+        `<w:abstractNum w:abstractNumId="${id}"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>${suff}<w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>`;
+      const doc = await docxMod!.openDocxDocument(storedZip({
+        '[Content_Types].xml': `<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="${TYPE}.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="${TYPE}.footnotes+xml"/><Override PartName="/word/numbering.xml" ContentType="${TYPE}.numbering+xml"/></Types>`,
+        '_rels/.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`,
+        'word/_rels/document.xml.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/footnotes" Target="footnotes.xml"/><Relationship Id="rId2" Type="${R}/numbering" Target="numbering.xml"/></Relationships>`,
+        'word/document.xml': `<w:document xmlns:w="${W}"><w:body>${body}</w:body></w:document>`,
+        'word/footnotes.xml': `<w:footnotes xmlns:w="${W}"><w:footnote w:id="1"><w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+        'word/numbering.xml': `<w:numbering xmlns:w="${W}">${level(0, '1.%1', '')}${level(1, 'Article %1', '<w:suff w:val="space"/>')}${level(2, '%1', '<w:suff w:val="nothing"/>')}${[0, 1, 2].map((id) => `<w:num w:numId="${id + 1}"><w:abstractNumId w:val="${id}"/></w:num>`).join('')}</w:numbering>`,
+      }), { factory, currentDate: 0 });
+      try {
+        const runs: Run[] = [];
+        await doc.renderPage(0, { onTextRun: (run) => runs.push(run as Run) });
+        return runs;
+      } finally {
+        await doc.close();
+      }
+    }
+    const r = (text: string, properties = '') =>
+      `<w:r><w:rPr>${properties}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+    const p = (content: string, properties = '') => `<w:p><w:pPr>${properties}</w:pPr>${content}</w:p>`;
+    const num = (id: number) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr>`;
+    const RTL = '<w:rtl/>';
+    const BIDI = '<w:bidi/>';
+
+    it.each([
+      ['a note number and a tab, not at a formatting change',
+        p(`${r('Policy')}<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r><w:r><w:tab/><w:t>Co</w:t></w:r>${r('st', '<w:b/>')}`),
+        ['Policy', 'Cost'], ['Co', 'st']],
+      ['automatic numbers', p(r('Scope'), num(1)) + p(r('Intro'), num(2)) + p(r('Third'), num(3)) + p(r('שלום', RTL), BIDI + num(1)),
+        ['Scope', 'Intro', 'Third', 'שלום'], []],
+      ['the words of a right-to-left line', p(r('שלום עולם טוב', RTL), BIDI), ['שלום', 'עולם', 'טוב'], []],
+      ['Latin words in a right-to-left line', p(r('שלום ', RTL) + r('alpha beta') + r(' עולם', RTL), BIDI) + p(r('טוב abc יפה', RTL), BIDI),
+        ['שלום', 'alpha', 'beta', 'עולם', 'טוב', 'abc', 'יפה'], []],
+      ['a right-to-left run that starts with a space', p(r('שלום ', RTL) + r('עו', RTL) + r('לם', `<w:b/>${RTL}`) + r(' טוב', RTL), BIDI),
+        ['שלום', 'טוב'], []],
+    ])('ends a whole word at %s', async (_where, body, words, parts) => {
+      const runs = await runsOf(body);
+      const { DocxFindController } = findMod as {
+        DocxFindController: new (count: () => number, collect: () => Promise<Run[]>) => {
+          find: (q: unknown, o?: unknown) => Promise<{ text: string }[]>;
+        };
+      };
+      const matches = await new DocxFindController(() => 1, async () => runs)
+        .find([...words, ...parts], { wholeWord: true });
+      expect(matches.map((m) => m.text).sort()).toEqual([...words].sort());
     });
   },
 );

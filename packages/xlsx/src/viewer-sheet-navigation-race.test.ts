@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { XlsxSheetViewer, XlsxViewer } from './viewer.js';
 import { XlsxWorkbook, xlsxCellDisplayTexts } from './workbook.js';
 import { WorksheetPreview } from './internal/worksheet-preview.js';
@@ -26,12 +27,6 @@ function worksheet(name: string): Worksheet {
     images: [],
     shapeGroups: [],
   } as unknown as Worksheet;
-}
-
-function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((accept) => { resolve = accept; });
-  return { promise, resolve };
 }
 
 function buildViewer(onSheetChange = vi.fn(), names = ['A', 'B'], onError = vi.fn()) {
@@ -261,6 +256,42 @@ describe('XlsxViewer pending search activation', () => {
       } finally { viewer.destroy(); }
       expect(held).toEqual([0, 0, 0]);
     });
+
+  it('retires the pending activation of a session with that session or a later move, not with another search', async () => {
+    const { viewer, requests, sheets } = await buildFindViewer();
+    try {
+      const session = viewer.createFindSession();
+      await session.find('hello');
+      const pending = session.next();
+      viewer.clearFind();
+      await viewer.findText('hello');
+      requests[1].resolve(sheets[1]);
+      expect(await pending).toMatchObject({ location: { sheet: 1 } });
+      expect(viewer.sheetIndex).toBe(1);
+
+      const overtaken = session.next();
+      await Promise.resolve();
+      expect(await viewer.findNext()).toMatchObject({ location: { sheet: 1 } });
+      requests[2].resolve(sheets[2]);
+      expect(await overtaken).toBeNull();
+
+      const disposed = session.prev();
+      session.dispose();
+      expect(await disposed).toBeNull();
+    } finally { viewer.destroy(); }
+  });
+
+  it('keeps a pending activation when a session without matches moves', async () => {
+    const { viewer, requests, sheets } = await buildFindViewer();
+    try {
+      const empty = viewer.createFindSession();
+      await empty.find('missing');
+      const pending = viewer.findNext();
+      expect(await empty.next()).toBeNull();
+      requests[1].resolve(sheets[1]);
+      expect(await pending).toMatchObject({ location: { sheet: 1 } });
+    } finally { viewer.destroy(); }
+  });
 
   it('keeps the previous results and cursor while a new search runs or fails', async () => {
     const { viewer, requests, sheets, search } = await buildFindViewer();

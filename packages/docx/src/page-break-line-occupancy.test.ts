@@ -703,9 +703,10 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     // The page the break opens is laid out again for the note of the
     // paragraph with 30pt space before. Where the line applies (one column)
     // the break is standalone on every pass, so the space is dropped at the
-    // top. In two columns, where the page-wide note area replays the page
-    // twice, the line is declined, and so it is for a hidden mark or a field
-    // result: the earlier checkpoint order stays there.
+    // top. In two columns the line is declined, and so it is for a hidden
+    // mark or a field result, while the page-wide note area replays the page
+    // twice: the replays keep the decision, so the space is dropped there
+    // too, as it is without the note.
     const note = '<w:footnote w:id="1"><w:p><w:r><w:t>N</w:t></w:r></w:p></w:footnote>';
     const text = '<w:p><w:pPr><w:spacing w:before="600"/></w:pPr><w:r><w:t>TEXT</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>';
     expect(geometry(`${lines('L', 9)}${BREAK}${text}`, { mode: 15, footnotes: note })[1]).toMatch(/^TEXT1@20( |$)/);
@@ -715,9 +716,9 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     for (const declined of [BREAK, breakPara('<w:rPr><w:vanish/></w:rPr>'), fielded]) {
       const body = `${lines('L', 9)}${declined}${text}`;
       same(body, options);
-      // The earlier result: the replay restores the decision from before
-      // the break, so the space before stays (30pt below the band top).
-      expect(geometry(body, options)[1]).toMatch(/^TEXT1@50( |$)/);
+      expect(geometry(body, options)[1]).toMatch(/^TEXT1@20( |$)/);
+      const plain = body.replace('<w:r><w:footnoteReference w:id="1"/></w:r>', '');
+      expect(geometry(plain, { ...options, footnotes: '' })[1]).toMatch(/^TEXT@20( |$)/);
     }
   });
 

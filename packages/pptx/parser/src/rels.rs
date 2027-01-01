@@ -2,6 +2,8 @@
 
 use crate::package::parse_preflighted_pptx_xml;
 use ooxml_common::ns::is_r_ns;
+pub(crate) use ooxml_common::rels::resolve_part_lookup_key as resolve_path;
+use ooxml_common::rels::{parse_rels_document, raw_targets};
 use ooxml_common::xml_node::attr;
 use std::collections::HashMap;
 
@@ -25,10 +27,7 @@ pub(crate) fn parse_rels(xml: &str) -> HashMap<String, String> {
     let Ok(doc) = parse_preflighted_pptx_xml(xml) else {
         return HashMap::new();
     };
-    ooxml_common::rels::parse_rels_document(&doc)
-        .into_iter()
-        .map(|(id, relationship)| (id, relationship.target))
-        .collect()
+    raw_targets(parse_rels_document(&doc))
 }
 
 /// Find the Target of the first relationship whose Type ends with `type_suffix`.
@@ -56,13 +55,4 @@ pub(crate) fn find_internal_rel_target_by_types(
 ) -> Option<String> {
     let doc = parse_preflighted_pptx_xml(rels_xml).ok()?;
     ooxml_common::rels::find_internal_rel_target_by_types(&doc, relationship_types)
-}
-
-/// Resolve an internal relationship target against its source part.
-///
-/// ECMA-376 Part 2 §6.4.1 applies RFC 3986 resolution before validating and
-/// normalizing the result as an OPC part name. An invalid target becomes the
-/// empty lookup key, so callers follow their existing missing-part path.
-pub(crate) fn resolve_path(source_part: &str, target: &str) -> String {
-    ooxml_common::rels::resolve_part_name(source_part, target).unwrap_or_default()
 }

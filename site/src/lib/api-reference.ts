@@ -296,13 +296,16 @@ const scrollZoomMethods = (unit: 'page' | 'slide'): ApiMethod[] => [
   { sig: 'fitPage(): void', desc: `Zoom so a whole ${unit} fits inside the container.` },
 ];
 
+const XLSX_FIND_NOTE = ' With several terms, the matches of a cell come from the first of its texts (the full number, then the shorter forms a narrow cell can show) that has any match: for 0.6666666666 shown as 0.67, `["0.67", "0.6"]` finds only 0.6.';
+
 // Shared find methods (IX2) — identical shape across all three viewers; only the
 // match location type differs (docx page / pptx slide / xlsx sheet+cell).
-const findMethods = (loc: string): ApiMethod[] => [
-  { sig: `findText(query: string, opts?: { caseSensitive?: boolean }): Promise<FindMatch<${loc}>[]>`, desc: 'Full-text search across the whole document; highlights every hit and returns them in document order. Each match carries `matchIndex`, the matched `text`, and its `location`. Case-insensitive by default.' },
+const findMethods = (loc: string, note = ''): ApiMethod[] => [
+  { sig: `findText(query: string | readonly (string | { text: string; color?: string; caseSensitive?: boolean; wholeWord?: boolean })[], opts?: { caseSensitive?: boolean; wholeWord?: boolean }): Promise<FindMatch<${loc}>[]>`, desc: `Full-text search across the whole document; highlights every hit and returns them in document order. Each match carries \`matchIndex\`, the matched \`text\`, its \`location\`, and \`term\`, the index of its term in the query array (0 for a string). Pass several terms to highlight them all at once (where two overlap, the longer match wins, then the earlier one, then the earlier term); a term with a \`color\` is highlighted in it, and its matches carry that \`color\`. Case-insensitive by default; \`wholeWord\` skips hits inside a longer word. The \`opts\` are the defaults for terms that do not set their own.${note}` },
   { sig: `findNext(): Promise<FindMatch<${loc}> | null>`, desc: 'Move to the next match (wrap-around), navigate to it if needed, and draw it in the active-match colour. Returns the now-active match, or null when there are none. Call findText first.' },
   { sig: `findPrev(): Promise<FindMatch<${loc}> | null>`, desc: 'Move to the previous match (wrap-around from first to last).' },
-  { sig: 'clearFind(): void', desc: 'Clear all highlights and reset the find state.' },
+  { sig: 'clearFind(): void', desc: 'Clear the highlights and the position of this search. Searches made with createFindSession stay.' },
+  { sig: `createFindSession(): FindSession<${loc}>`, desc: 'Create a further search beside findText, with its own query, matches, highlights and position: `find(query, opts?)`, `next()`, `prev()`, `clear()` and `dispose()`. All sessions are painted together, created ones in the order of their creation and the findText one above them; only the last match that any session moved to is drawn as the active one. A new document, a new layout, a change of the tracked-changes view or of skipping hidden slides clears every session, and the handle stays usable; destroying the viewer disposes it.' },
 ];
 
 const FIND_HIGHLIGHT_COLORS: ApiOption = {
@@ -759,7 +762,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'zoomOut(): void', desc: 'Step down to the next lower rung of the shared zoom ladder, clamped to zoomMin.' },
         { sig: 'fitWidth(): void', desc: 'Fit the used data range WIDTH (row header + used columns) to the canvas area (routes through setScale). Defers when unloaded / unlaid-out.' },
         { sig: 'fitPage(): void', desc: 'Fit the used data range WIDTH and HEIGHT inside the canvas area so the whole used range is visible without scrolling — takes the tighter of the two fits. Defers when unloaded / unlaid-out.' },
-        ...findMethods('XlsxMatchLocation'),
+        ...findMethods('XlsxMatchLocation', XLSX_FIND_NOTE),
         { sig: 'setSelectionColor(color: string): void', desc: 'Change the selection accent color at runtime (any CSS color).' },
         { sig: 'get hiddenSheetMode(): "show" | "skip" | "dim"', desc: 'The current hidden-sheet mode.' },
         { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime: restyle the tabs and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet.' },
@@ -837,7 +840,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'getCellViewportRect(cell: CellAddress | string): XlsxCellViewportRect | null', desc: 'Return one cell’s CSS-pixel bounds relative to the worksheet viewport. Use it to anchor application-owned comments or annotations. In worker mode the bounds follow the last painted frame; refresh overlays from onViewportChange.' },
         { sig: 'relayout(): Promise<void>', desc: 'Re-read the canvas CSS box and repaint the current viewport.' },
         ...zoomMethods(false),
-        ...findMethods('XlsxMatchLocation'),
+        ...findMethods('XlsxMatchLocation', XLSX_FIND_NOTE),
         { sig: 'setSelectionColor(color: string): void', desc: 'Change the selection accent color at runtime (any CSS color); the current selection repaints immediately.' },
         { sig: 'get hiddenSheetMode(): "show" | "skip" | "dim"', desc: 'The current hidden-sheet mode.' },
         { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet.' },

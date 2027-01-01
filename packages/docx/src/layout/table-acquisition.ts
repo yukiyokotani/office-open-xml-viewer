@@ -18,7 +18,7 @@ import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { wordAtLeastRowMinimumPt, wordRowCellMargins, wordTableBorderBand } from './table-compatibility.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import { snapshotPlainData } from './plain-data.js';
-import { paragraphInSplitRow } from './paragraph.js';
+import { paragraphInSplitRow } from './paragraph-slice.js';
 import { sourceKey } from './source-key.js';
 import {
   leadingCellOwnerCarrier,
@@ -183,7 +183,7 @@ export function markWithoutNestedPageOrigins(table: RetainedTableAcquisition): v
 }
 
 /** A cell paragraph whose text boxes hold page-placed content: their stories'
- * page frames need the paragraph's page position (paragraph.ts
+ * page frames need the paragraph's page position (paragraph-acquisition-options.ts
  * hostFlowPageTranslationPt), which only the table's pagination knows in a
  * cell. */
 export function paragraphHasBandDependentTextBoxes(layout: ParagraphLayout, chargeWork?: (units: number) => void): boolean {

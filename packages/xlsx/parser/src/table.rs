@@ -3,6 +3,7 @@ use crate::types::*;
 use crate::{parse_cell_ref, resolve_zip_path};
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
+use ooxml_common::xml_node::attr_flag;
 use ooxml_common::xstring::xstring_attr;
 
 /// Parse `xl/tables/tableN.xml` files referenced from the sheet rels and
@@ -188,11 +189,7 @@ pub(crate) fn load_sheet_tables(
         let style_name = style_info
             .and_then(|n| xstring_attr(n, "name"))
             .unwrap_or_default();
-        let bool_attr = |n: &roxmltree::Node, key: &str| {
-            n.attribute(key)
-                .map(|v| v == "1" || v == "true")
-                .unwrap_or(false)
-        };
+        let bool_attr = |n: &roxmltree::Node, key: &str| attr_flag(n, key).unwrap_or(false);
         let (show_row_stripes, show_column_stripes, show_first_column, show_last_column) =
             match style_info {
                 Some(n) => (

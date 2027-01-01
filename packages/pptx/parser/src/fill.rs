@@ -12,6 +12,7 @@ use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, parse_preflighted_pptx_xml};
 use ooxml_common::blip::{mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect};
 use ooxml_common::color::ThemeResolver;
+use ooxml_common::xml_node::attr_flag;
 use std::collections::HashMap;
 
 pub(crate) use ooxml_common::fill::{parse_fill_rect, parse_tile};
@@ -775,12 +776,8 @@ pub(crate) fn parse_cust_geom_with_paint(
 
 pub(crate) fn parse_xfrm(xfrm: roxmltree::Node<'_, '_>) -> Transform {
     let rot = attr_f64(&xfrm, "rot").unwrap_or(0.0) / 60000.0;
-    let flip_h = attr(&xfrm, "flipH")
-        .map(|v| v == "1" || v == "true")
-        .unwrap_or(false);
-    let flip_v = attr(&xfrm, "flipV")
-        .map(|v| v == "1" || v == "true")
-        .unwrap_or(false);
+    let flip_h = attr_flag(&xfrm, "flipH").unwrap_or(false);
+    let flip_v = attr_flag(&xfrm, "flipV").unwrap_or(false);
     let off = child(xfrm, "off");
     let ext = child(xfrm, "ext");
     Transform {

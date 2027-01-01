@@ -108,7 +108,8 @@ function projectTextRun(
     placement.fontWeight,
     placement.fontStyle,
   )) ? referenceTextFont(font) : null;
-  const run: DocxTextRunInfo = {
+  const run: DocxTextRunInfo & { readonly __noteReference?: true } = { // read by find.ts
+    ...(placement.noteReference ? { __noteReference: true as const } : {}),
     ...(geometry.source ? { source: { ...geometry.source, path: [...geometry.source.path] } } : {}),
     ...(geometry.paragraphId !== undefined
       ? { paragraphId: geometry.paragraphId }

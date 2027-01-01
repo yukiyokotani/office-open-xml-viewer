@@ -7,7 +7,8 @@ import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources
 import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
-import { PptxFindController, type PptxMatchLocation } from './find';
+import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
+import { PptxFindController, type PptxFindSession, type PptxMatchLocation } from './find';
 import { elementContextAtRender, PptxPresentation, viewerRenders, type LoadOptions } from './presentation';
 import { renderExtentsOf, type TableExtents } from './table-hit-extents';
 import type { PresentationHandle } from './presentation-handle';
@@ -18,6 +19,9 @@ import {
   type FindHighlightColors,
   type FindMatch,
   type FindMatchesOptions,
+  type FindQuery, type FindSession,
+  copyFindQuery,
+  normalizeFindQuery,
   type OoxmlResourceMetrics,
   type ViewerContextMenuEvent,
   type ZoomableViewer,
@@ -212,7 +216,6 @@ export class PptxViewer implements ZoomableViewer {
   private elementLayer: HTMLDivElement | null = null;
   /** IX2 — find state (per-slide runs, matches, active cursor). */
   private _find: PptxFindController;
-  private _findGeneration = 0;
   /** Private 2d context for measuring highlight text (own 1×1 canvas). */
   private _measureCtx: CanvasRenderingContext2D | null = null;
   private readonly presentationOwner: TerminalResourceOwner<PptxPresentation>;
@@ -407,7 +410,7 @@ export class PptxViewer implements ZoomableViewer {
         selectionInvalidated = true;
         this.renderDispatcher.begin();
         invalidatePptxRenderTarget(this.canvas);
-        this._invalidateFind();
+        this._find.invalidate(true);
         this.handle?.destroy();
         this.handle = null;
         this._unbindLayoutPresentation();
@@ -429,7 +432,7 @@ export class PptxViewer implements ZoomableViewer {
       this._renderedTableExtents = undefined;
       this._lastReportedSlide = -1;
       // A new presentation invalidates any prior find state.
-      this._invalidateFind();
+      this._find.invalidate(true);
       await this.renderCurrentSlide();
     } catch (err) {
       if (this.destroyed) throw new Error('PptxViewer is destroyed');
@@ -566,7 +569,7 @@ export class PptxViewer implements ZoomableViewer {
     const generation = this._beginNavigation();
     // Entering or leaving 'skip' changes which slides find may match, so the
     // current find (and its highlights) is cleared; call findText again.
-    if ((this._hiddenMode === 'skip') !== (mode === 'skip')) this._invalidateFind();
+    if ((this._hiddenMode === 'skip') !== (mode === 'skip')) this._find.invalidate(true);
     this._hiddenMode = mode;
     let next = this.currentSlide;
     if (mode === 'skip' && this.engine) {
@@ -1010,26 +1013,36 @@ export class PptxViewer implements ZoomableViewer {
    * code path. An empty query clears the find.
    */
   async findText(
-    query: string,
+    query: FindQuery,
     opts: FindMatchesOptions = {},
+  ): Promise<FindMatch<PptxMatchLocation>[]> {
+    return this._findIn(this._find, query, opts);
+  }
+
+  private async _findIn(
+    session: PptxFindSession,
+    query: FindQuery,
+    opts: FindMatchesOptions,
   ): Promise<FindMatch<PptxMatchLocation>[]> {
     const engine = this.engine;
     if (!engine) return [];
-    const generation = ++this._findGeneration;
-    if (query.length === 0) {
-      this._find.invalidate();
+    const request = session.begin();
+    query = copyFindQuery(query);
+    opts = { ...opts };
+    if (normalizeFindQuery(query).length === 0) {
+      session.clear();
       this._redrawHighlights();
       return [];
     }
     if (!engine.layoutComplete) {
       await this.errorRouter.ownBackgroundLifecycle(
-        () => engine.waitUntilLayoutComplete(),
+        () => session.orDisposed(engine.waitUntilLayoutComplete()),
       );
     }
-    if (this.destroyed || generation !== this._findGeneration || engine !== this.engine) return [];
+    if (this.destroyed || !session.isCurrent(request) || engine !== this.engine) return [];
     this._findSkipsHidden = this._hiddenMode === 'skip' && this.visibleSlideCount > 0;
-    const matches = await this.errorRouter.ownAwaitable(() => this._find.find(query, opts));
-    if (this.destroyed || generation !== this._findGeneration || engine !== this.engine) return [];
+    const matches = await this.errorRouter.ownAwaitable(() => session.find(query, opts));
+    if (this.destroyed || !session.isCurrent(request) || engine !== this.engine) return [];
     this._redrawHighlights();
     return matches;
   }
@@ -1048,15 +1061,21 @@ export class PptxViewer implements ZoomableViewer {
     return this._activateMatch(this._find.prev());
   }
 
-  /** IX2 — clear all highlights and reset the find state. */
+  /** Clear the query, highlights and position of {@link findText}. */
   clearFind(): void {
-    this._invalidateFind();
+    this._find.clear();
     this._redrawHighlights();
   }
 
-  private _invalidateFind(): void {
-    this._findGeneration++;
-    this._find.invalidate();
+  /** Create a further search beside {@link findText}, with its own query,
+   *  matches, highlights and position (see {@link FindSession}). */
+  createFindSession(): FindSession<PptxMatchLocation> {
+    return findSessionHandle(this._find.fork(), {
+      find: (session, query, opts) => this._findIn(session, query, opts),
+      activate: (match) => this._activateMatch(match),
+      repaint: () => this._redrawHighlights(),
+      report: (error) => this.errorRouter.reportUndelivered(error),
+    });
   }
 
   private async _activateMatch(
@@ -1317,7 +1336,7 @@ export class PptxViewer implements ZoomableViewer {
     // IX2 — drop the find state (matches + cached runs) so a stale
     // findNext()/findPrev() after teardown returns null instead of a match
     // pointing into a dead viewer.
-    this._invalidateFind();
+    this._find.dispose();
     if (this.selectionChangeListener) {
       this.wrapper.ownerDocument.removeEventListener('selectionchange', this.selectionChangeListener);
       this.selectionChangeListener = null;

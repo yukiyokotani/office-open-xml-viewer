@@ -199,7 +199,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
 });
 
 // A segment the rule leaves unadjusted, or adjusts by one spacing throughout,
-// paints exactly as without the rule (paragraph.ts balancedPaintSpacing):
+// paints exactly as without the rule (measured-text-segment.ts balancedPaintSpacing):
 // main's grouping, bidi handling and neutrality checks. The cases are the
 // review repros that once split such a segment.
 describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing', () => {

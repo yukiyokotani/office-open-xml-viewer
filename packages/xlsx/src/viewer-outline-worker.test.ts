@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { XlsxViewer } from './viewer.js';
 import { installDom, makeContainer, type FakeEl } from './viewer-destroy-test-dom.js';
 import {
@@ -117,12 +118,6 @@ function buildWorker(onError?: (error: Error) => void) {
   priv.canvasArea.clientHeight = 600;
   priv.buildOutline(priv.currentWorksheet);
   return { v, priv, renderViewportToBitmap, completeRender: renderGate.resolve };
-}
-
-function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
-  let resolvePromise: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((resolve) => { resolvePromise = resolve; });
-  return { promise, resolve: resolvePromise };
 }
 
 async function settleRenders(): Promise<void> {

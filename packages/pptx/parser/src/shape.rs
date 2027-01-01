@@ -33,8 +33,10 @@ use ooxml_common::line::{
     parse_line_properties, LineDash, LineEnd, LineJoin, LinePaint, LineProperties,
 };
 use ooxml_common::ns::{is_diagram_uri, is_pml_ole_uri};
+use ooxml_common::preset_geometry::{adjust_guides, guide_operand};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::units::EMU_PER_PX_96DPI;
+use ooxml_common::xml_node::attr_flag;
 use std::collections::HashMap;
 
 /// ECMA-376 Part 3 §9.3 "given application configuration" for the pptx parser:
@@ -1334,17 +1336,12 @@ pub(crate) fn parse_pic_prst_geom(
         Some(p) if p != "rect" => p,
         _ => return (None, None),
     };
-    let adjust: Vec<i64> = child(pg, "avLst")
-        .map(|av| {
-            av.children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "gd")
-                .filter_map(|gd| {
-                    attr(&gd, "fmla")
-                        .and_then(|f| f.strip_prefix("val ").and_then(|v| v.parse::<i64>().ok()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // A picture reads its guides by position, whatever their names, without
+    // trimming the operand. A guide that is not `val <integer>` is skipped, so
+    // later ones move up.
+    let adjust: Vec<i64> = adjust_guides(pg)
+        .filter_map(|gd| guide_operand(gd)?.parse().ok())
+        .collect();
     let adjust = if adjust.is_empty() {
         None
     } else {
@@ -2336,8 +2333,7 @@ pub(crate) fn parse_table(
         .map(|s| s.to_string());
     let flag = |attr_name: &str| -> bool {
         tbl_pr
-            .and_then(|n| attr(&n, attr_name))
-            .map(|v| v == "1" || v == "true")
+            .and_then(|n| attr_flag(&n, attr_name))
             .unwrap_or(false)
     };
     let first_row = flag("firstRow");
@@ -2661,12 +2657,8 @@ fn parse_table_cell_with_chain(
     let row_span: u32 = attr(&tc, "rowSpan")
         .and_then(|v| v.parse().ok())
         .unwrap_or(1);
-    let h_merge = attr(&tc, "hMerge")
-        .map(|v| v == "1" || v == "true")
-        .unwrap_or(false);
-    let v_merge = attr(&tc, "vMerge")
-        .map(|v| v == "1" || v == "true")
-        .unwrap_or(false);
+    let h_merge = attr_flag(&tc, "hMerge").unwrap_or(false);
+    let v_merge = attr_flag(&tc, "vMerge").unwrap_or(false);
 
     TableCell {
         text_body,
@@ -2767,7 +2759,7 @@ fn read_group_transform(grp_sp_pr: roxmltree::Node<'_, '_>) -> Option<GroupTrans
             .and_then(|n| attr_i64(&n, name))
             .unwrap_or(0)
     };
-    let flip = |name| attr(&xfrm, name).is_some_and(|v| v == "1" || v == "true");
+    let flip = |name| attr_flag(&xfrm, name) == Some(true);
     Some(GroupTransform {
         x: value("off", "x"),
         y: value("off", "y"),
@@ -4189,14 +4181,7 @@ pub(crate) fn parse_connector(
         .unwrap_or_else(|| "line".to_owned());
 
     // Pull connector adjust values from avLst (e.g. bentConnector3 adj1 = bend %).
-    let av_node = prst_geom_node.and_then(|n| child(n, "avLst"));
-    let gd_nodes: Vec<_> = av_node
-        .map(|av| {
-            av.children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "gd")
-                .collect()
-        })
-        .unwrap_or_default();
+    let gd_nodes: Vec<_> = prst_geom_node.into_iter().flat_map(adjust_guides).collect();
     let [adj, adj2, adj3, adj4] =
         std::array::from_fn(|index| crate::master::preset_adjustment(&gd_nodes, index));
 
@@ -5415,7 +5400,7 @@ mod picture_property_resolution_tests {
             &PptxTheme::default(),
             &mut zip,
         );
-        let mut out = crate::markdown::MarkdownWriter::new(u64::MAX);
+        let mut out = ooxml_common::markdown::MarkdownWriter::new(u64::MAX);
         crate::markdown::render_element_md(&SlideElement::Picture(picture), &mut out);
         assert!(out.into_string().contains("Caption"));
     }
@@ -5540,7 +5525,7 @@ mod picture_property_resolution_tests {
                 Some("Picture title"),
                 "{ph}"
             );
-            let mut out = crate::markdown::MarkdownWriter::new(u64::MAX);
+            let mut out = ooxml_common::markdown::MarkdownWriter::new(u64::MAX);
             crate::markdown::render_element_md(&elements[0], &mut out);
             assert!(!out.into_string().contains("Picture title"), "{ph}");
         }

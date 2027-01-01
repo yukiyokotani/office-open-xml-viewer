@@ -4,6 +4,7 @@ use crate::types::*;
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
 use ooxml_common::retained_package::FormatPackage;
+use ooxml_common::xml_node::attr_flag;
 use ooxml_common::xstring::xstring_attr;
 
 /// Resolve the workbook's default font (family, point size, and style): the
@@ -259,7 +260,7 @@ pub(crate) fn parse_dxf(dxf_node: roxmltree::Node, theme_colors: &[String]) -> D
                         }
                         "color" => {
                             f.color = parse_color(&fc, theme_colors);
-                            if matches!(fc.attribute("auto"), Some("1" | "true")) {
+                            if attr_flag(&fc, "auto") == Some(true) {
                                 toggles.automatic_color = Some(true);
                             }
                         }
@@ -497,14 +498,8 @@ pub(crate) fn parse_borders(doc: &roxmltree::Document, theme_colors: &[String]) 
                 if border_node.tag_name().name() != "border" {
                     continue;
                 }
-                let has_diag_up = border_node
-                    .attribute("diagonalUp")
-                    .map(|v| v == "1" || v == "true")
-                    .unwrap_or(false);
-                let has_diag_down = border_node
-                    .attribute("diagonalDown")
-                    .map(|v| v == "1" || v == "true")
-                    .unwrap_or(false);
+                let has_diag_up = attr_flag(&border_node, "diagonalUp").unwrap_or(false);
+                let has_diag_down = attr_flag(&border_node, "diagonalDown").unwrap_or(false);
                 let mut b = Border::default();
                 let mut diag_edge: Option<BorderEdge> = None;
                 for edge_node in border_node.children() {
@@ -768,10 +763,7 @@ pub(crate) fn parse_cell_xfs(doc: &roxmltree::Document) -> Vec<CellXf> {
                             .filter(|value| *value != "general")
                             .map(|s| s.to_string());
                         align_v = child.attribute("vertical").map(|s| s.to_string());
-                        wrap_text = child
-                            .attribute("wrapText")
-                            .map(|v| v == "1" || v == "true")
-                            .unwrap_or(false);
+                        wrap_text = attr_flag(&child, "wrapText").unwrap_or(false);
                         indent = child
                             .attribute("indent")
                             .and_then(|s| s.parse::<u32>().ok())
@@ -780,10 +772,7 @@ pub(crate) fn parse_cell_xfs(doc: &roxmltree::Document) -> Vec<CellXf> {
                             .attribute("textRotation")
                             .and_then(|s| s.parse::<u32>().ok())
                             .filter(|&v| v > 0);
-                        shrink_to_fit = child
-                            .attribute("shrinkToFit")
-                            .map(|v| v == "1" || v == "true")
-                            .unwrap_or(false);
+                        shrink_to_fit = attr_flag(&child, "shrinkToFit").unwrap_or(false);
                         reading_order = child
                             .attribute("readingOrder")
                             .and_then(|s| s.parse::<u32>().ok())

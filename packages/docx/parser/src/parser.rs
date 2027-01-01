@@ -8,7 +8,8 @@ use ooxml_common::fill::{parse_fill_rect, parse_tile};
 use ooxml_common::ns::{attr_ns, is_w_ns, is_wp_ns, math, relationships, wordprocessingml};
 use ooxml_common::package_session::PackageEntryStream;
 use ooxml_common::rels::{
-    parse_rels as parse_opc_rels, relationship_part_path, resolve_part_name, RelTarget, TargetMode,
+    parse_raw_targets as parse_rels, parse_rels as parse_opc_rels, relationship_part_path,
+    resolve_part_name, RelTarget, TargetMode,
 };
 use ooxml_common::resource::OoxmlFormat;
 use ooxml_common::retained_package::{
@@ -5654,11 +5655,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
             .and_then(|node| attr_w(node, "val"))
     };
     let enable_open_type_features =
-        word_compat_setting("enableOpenTypeFeatures").and_then(|value| match value.as_str() {
-            "1" | "true" | "on" => Some(true),
-            "0" | "false" | "off" => Some(false),
-            _ => None,
-        });
+        word_compat_setting("enableOpenTypeFeatures").and_then(|value| parse_on_off(&value));
     // [MS-DOCX] `compatibilityMode` names the Word version whose layout rules
     // apply. Absence is surfaced as None; the renderer owns that default.
     let compatibility_mode =
@@ -13488,8 +13485,8 @@ fn picture_orientation(picture: Option<roxmltree::Node>) -> (f64, bool, bool) {
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(0) as f64
         / 60000.0;
-    let flip_h = xfrm.is_some_and(|n| matches!(n.attribute("flipH"), Some("1" | "true")));
-    let flip_v = xfrm.is_some_and(|n| matches!(n.attribute("flipV"), Some("1" | "true")));
+    let flip_h = xfrm.is_some_and(|n| attr_flag(&n, "flipH") == Some(true));
+    let flip_v = xfrm.is_some_and(|n| attr_flag(&n, "flipV") == Some(true));
     (rotation, flip_h, flip_v)
 }
 
@@ -14053,10 +14050,7 @@ fn parse_drawing_container(
         .unwrap_or(0);
 
     // behindDoc="1" flag — renderer uses this to draw shapes before text
-    let behind_doc = container
-        .attribute("behindDoc")
-        .map(|v| v == "1" || v == "true")
-        .unwrap_or(false);
+    let behind_doc = attr_flag(&container, "behindDoc").unwrap_or(false);
 
     let apply_pos_meta = |shp: &mut ShapeRun| {
         shp.anchor_x_align = x_align.clone();
@@ -14393,7 +14387,7 @@ fn collect_drawing_extent_diagnostic(
     }
 }
 
-use ooxml_common::xml_node::parse_st_on_off as parse_on_off;
+use ooxml_common::xml_node::{attr_flag, parse_st_on_off as parse_on_off};
 
 fn anchor_emu_pt(value: Option<&str>) -> Option<f64> {
     value
@@ -15001,10 +14995,7 @@ fn parse_anchor_wrap(container: &roxmltree::Node) -> AnchorMeta {
     // ECMA-376 §20.4.2.3 `wp:anchor/@allowOverlap`: "1"/"true" ⇒ true,
     // "0"/"false" ⇒ false. Missing is malformed CT_Anchor; this old adapter
     // retains its prior true fallback while the private wire records missing.
-    let allow_overlap = container
-        .attribute("allowOverlap")
-        .map(|v| v == "1" || v == "true")
-        .unwrap_or(true);
+    let allow_overlap = attr_flag(container, "allowOverlap").unwrap_or(true);
 
     let mut wrap_mode: Option<String> = None;
     let mut wrap_side: Option<String> = None;
@@ -15374,8 +15365,8 @@ fn parse_group_pic(
         .and_then(|value| value.parse::<f64>().ok())
         .unwrap_or(0.0)
         / 60000.0;
-    let leaf_flip_h = matches!(xfrm.attribute("flipH"), Some("1") | Some("true"));
-    let leaf_flip_v = matches!(xfrm.attribute("flipV"), Some("1") | Some("true"));
+    let leaf_flip_h = attr_flag(&xfrm, "flipH") == Some(true);
+    let leaf_flip_v = attr_flag(&xfrm, "flipV") == Some(true);
     let mapped = xform.apply_rect(DrawingRect {
         x: ox,
         y: oy,
@@ -15525,8 +15516,8 @@ fn read_group_xfrm(xfrm: roxmltree::Node) -> DrawingGroupSpec {
             .and_then(|value| value.parse::<f64>().ok())
             .unwrap_or(0.0)
             / 60000.0,
-        flip_h: matches!(xfrm.attribute("flipH"), Some("1") | Some("true")),
-        flip_v: matches!(xfrm.attribute("flipV"), Some("1") | Some("true")),
+        flip_h: attr_flag(&xfrm, "flipH") == Some(true),
+        flip_v: attr_flag(&xfrm, "flipV") == Some(true),
     }
 }
 
@@ -15837,8 +15828,8 @@ fn parse_wsp_shape(
         .map(|r| r / 60000.0) // OOXML rotation: 60000ths of a degree
         .unwrap_or(0.0);
     // §20.1.7.6 a:xfrm flipH/flipV — "1"/"true" mirror the shape.
-    let flip_h = matches!(xfrm.attribute("flipH"), Some("1") | Some("true"));
-    let flip_v = matches!(xfrm.attribute("flipV"), Some("1") | Some("true"));
+    let flip_h = attr_flag(&xfrm, "flipH") == Some(true);
+    let flip_v = attr_flag(&xfrm, "flipV") == Some(true);
 
     // Annex L §L.4.7.4–§L.4.7.6: the group hierarchy gives the child its size,
     // rotation and flips, and maps its centre.
@@ -21610,18 +21601,6 @@ fn apply_character_style(fmt: &mut RunFmt, style: &RunFmt, style_map: &StyleMap)
     apply_run(fmt, style);
     style_map.apply_character_style_effects(&mut effects, &style.effects);
     fmt.effects = effects;
-}
-
-/// id → target map for a `.rels` part. Thin adapter over
-/// [`ooxml_common::rels::parse_rels`] that flattens each `RelTarget` to its raw
-/// target string (both Internal part names and External hyperlink URLs are kept
-/// verbatim; part-name resolution happens later in [`load_media_map`]),
-/// preserving this parser's `HashMap<rId, Target>` shape.
-fn parse_rels(xml: &str) -> HashMap<String, String> {
-    ooxml_common::rels::parse_rels(xml)
-        .into_iter()
-        .map(|(id, rel)| (id, rel.target))
-        .collect()
 }
 
 #[cfg(test)]

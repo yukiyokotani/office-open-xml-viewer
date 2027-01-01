@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { describe, expect, it, vi } from 'vitest';
 import { WasmTrapError } from '@silurus/ooxml-core/worker';
 import {
@@ -175,11 +176,3 @@ describe('WasmRuntimeGenerationHost', () => {
   });
 });
 
-function deferred<T>(): { promise: Promise<T>; resolve(value?: T): void } {
-  let resolvePromise: (value: T | PromiseLike<T>) => void = () => undefined;
-  const promise = new Promise<T>((resolve) => { resolvePromise = resolve; });
-  return {
-    promise,
-    resolve: (value?: T) => resolvePromise(value as T),
-  };
-}

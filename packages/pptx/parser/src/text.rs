@@ -12,9 +12,11 @@ use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, child, children_vec, resolve_path, PptxZip};
 pub(crate) use ooxml_common::bullet::{BuMarker, BulletProps};
 use ooxml_common::math::{display_equations, parse_styled_omath, MathLook, MathSettings};
+use ooxml_common::preset_geometry::{adjust_guides, guide_operand};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
 use ooxml_common::units::{coordinate32_to_emu, text_point_to_pt};
+use ooxml_common::xml_node::attr_flag;
 use roxmltree::NodeId;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -139,8 +141,8 @@ impl LevelParagraphs {
             out.after[lvl] = paragraph_spacing(lp, "spcAft");
             out.line[lvl] = child(lp, "lnSpc").and_then(parse_lnspc);
             out.alignment[lvl] = attr(&lp, "algn");
-            out.rtl[lvl] = attr_bool(&lp, "rtl");
-            out.ea_ln_brk[lvl] = attr_bool(&lp, "eaLnBrk");
+            out.rtl[lvl] = attr_flag(&lp, "rtl");
+            out.ea_ln_brk[lvl] = attr_flag(&lp, "eaLnBrk");
             out.font_algn[lvl] = attr(&lp, "fontAlgn").filter(|v| is_font_algn(v));
         }
         out
@@ -173,11 +175,6 @@ impl LevelParagraphs {
     pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
     }
-}
-
-/// An `xsd:boolean` attribute.
-fn attr_bool(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    attr(node, name).map(|v| v == "1" || v == "true")
 }
 
 /// marL (EMU) of each level of PowerPoint's default presentation
@@ -697,20 +694,12 @@ fn parse_text_warp(body_pr: roxmltree::Node<'_, '_>) -> Option<Option<TextWarp>>
     if preset.is_empty() || preset == "textNoShape" {
         return Some(None);
     }
-    let adj = child(warp, "avLst")
-        .map(|av| {
-            av.children()
-                .filter(|c| c.is_element() && c.tag_name().name() == "gd")
-                .filter_map(|gd| {
-                    // fmla is "val <n>" for avLst adjust guides.
-                    attr(&gd, "fmla").and_then(|f| {
-                        f.strip_prefix("val ")
-                            .and_then(|v| v.trim().parse::<i64>().ok())
-                    })
-                })
-                .collect::<Vec<i64>>()
-        })
-        .unwrap_or_default();
+    // `prstTxWarp` reads its guides by position, whatever their names, and
+    // trims the operand. A guide that is not `val <integer>` is skipped, so
+    // later ones move up.
+    let adj = adjust_guides(warp)
+        .filter_map(|gd| guide_operand(gd)?.trim().parse().ok())
+        .collect();
     Some(Some(TextWarp { preset, adj }))
 }
 
@@ -792,7 +781,7 @@ pub(crate) struct InheritedBodyPr {
 
 impl InheritedBodyPr {
     pub(crate) fn from_body_pr(body_pr: roxmltree::Node<'_, '_>) -> Self {
-        let flag = |name: &str| attr(&body_pr, name).map(|v| v == "1" || v == "true");
+        let flag = |name: &str| attr_flag(&body_pr, name);
         Self {
             insets: [
                 attr_i64(&body_pr, "lIns"),
@@ -977,8 +966,8 @@ impl RunProperties {
         Self {
             attributes: Arc::new(xml_attributes(node)),
             child_attributes: Arc::new(child_attributes),
-            bold: attr(&node, "b").map(|v| v == "1" || v == "true"),
-            italic: attr(&node, "i").map(|v| v == "1" || v == "true"),
+            bold: attr_flag(&node, "b"),
+            italic: attr_flag(&node, "i"),
             underline: attr(&node, "u"),
             underline_fill: underline_choice.map(|n| {
                 if n.tag_name().name() == "uFill" {
@@ -1660,7 +1649,7 @@ fn math_look(node: roxmltree::Node<'_, '_>, theme: &HashMap<String, String>) -> 
     let toggle = |name: &str| {
         node.children()
             .filter(properties)
-            .any(|rpr| matches!(attr(&rpr, name).as_deref(), Some("1" | "true")))
+            .any(|rpr| attr_flag(&rpr, name) == Some(true))
     };
     MathLook {
         size: node
@@ -1870,11 +1859,11 @@ pub(crate) fn parse_paragraph(
     // ECMA-376 §21.1.2.2.7: the paragraph's own rtl, eaLnBrk, algn and
     // fontAlgn, else those of its list level, else the schema defaults.
     let rtl = p_pr
-        .and_then(|n| attr_bool(&n, "rtl"))
+        .and_then(|n| attr_flag(&n, "rtl"))
         .or(level_paragraphs.rtl[level])
         .unwrap_or(false);
     let ea_ln_brk = p_pr
-        .and_then(|n| attr_bool(&n, "eaLnBrk"))
+        .and_then(|n| attr_flag(&n, "eaLnBrk"))
         .or(level_paragraphs.ea_ln_brk[level])
         .unwrap_or(true);
     let font_algn = effective_font_algn(

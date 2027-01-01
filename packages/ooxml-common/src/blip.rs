@@ -10,6 +10,7 @@
 //! the three formats' blip handling identical.
 
 use crate::ns::relationships;
+use crate::xml_node::attr_flag;
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
@@ -774,9 +775,7 @@ fn parse_leaf_effect(
                     from_alpha,
                     to,
                     to_alpha,
-                    use_alpha: node
-                        .attribute("useA")
-                        .is_some_and(|v| v == "1" || v == "true"),
+                    use_alpha: attr_flag(&node, "useA") == Some(true),
                 }),
                 _ => None,
             }
@@ -1338,9 +1337,7 @@ fn parse_effect_fill(
                     tile: tile.map(crate::fill::parse_tile),
                     dpi: node.attribute("dpi").and_then(|v| v.parse().ok()),
                     stretch: stretch.is_some(),
-                    rot_with_shape: node
-                        .attribute("rotWithShape")
-                        .map(|v| matches!(v, "true" | "1")),
+                    rot_with_shape: attr_flag(&node, "rotWithShape"),
                     blip_effects,
                 })
             }

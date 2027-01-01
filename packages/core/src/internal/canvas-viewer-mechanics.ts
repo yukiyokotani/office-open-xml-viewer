@@ -597,6 +597,12 @@ export class CanvasViewerErrorRouter {
     this.handled.add(error);
   }
 
+  /** Report an Error that was claimed for a Promise whose caller gave it up. */
+  reportUndelivered(error: unknown): void {
+    if (error instanceof Error) this.handled.delete(error);
+    this.report(error);
+  }
+
   /** Keep a terminal background failure on the Promise channel while an
    * explicit awaitable Viewer operation is waiting for that same lifecycle.
    * Mark the exact Error identity before rethrowing; unrelated background

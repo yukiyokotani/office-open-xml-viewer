@@ -4,7 +4,7 @@ import type {
   AcquiredParagraphLayoutInput,
   PaintResourceDescriptor,
 } from '../layout/types.js';
-import { layoutParagraph } from '../layout/paragraph.js';
+import { layoutParagraph } from '../layout/paragraph-slice.js';
 import { stableFingerprint } from '../layout/fingerprint.js';
 import {
   createPaintResourceSession,

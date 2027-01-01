@@ -117,7 +117,9 @@ function anchoredImageLine(heightPt: number): BodyElement {
   }]);
 }
 
-/** A page-positioned floating table of empty exact-height rows. */
+/** A floating table of empty exact-height rows, positioned on the page but in
+ * its column: one placed from the page in both directions is settled on its
+ * own page (word-page-table-page-registration), without further passes. */
 function pageFloatingTable(
   widthPt: number,
   tblpY: number,
@@ -141,7 +143,7 @@ function pageFloatingTable(
     jc: 'left',
     tblpPr: {
       leftFromText: 0, rightFromText: 0, topFromText, bottomFromText: 0,
-      horzAnchor: 'margin', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY,
+      horzAnchor: 'text', horzSpecified: true, vertAnchor: 'page', tblpX: 0, tblpY,
     },
   } as unknown as BodyElement;
 }
