@@ -43,6 +43,7 @@ export interface RetainedFrameGroupOptions {
   readonly environment: ParagraphMeasurementEnvironment;
   readonly containerShading?: string | null;
   readonly anchorFrames: NonNullable<ParagraphAcquisitionOptions['anchorFrames']>;
+  readonly pageOpeningMargins?: ParagraphAcquisitionOptions['pageOpeningMargins'];
   /** C1 still owns legacy frame placement in renderer. This point-space seam
    * lets retained acquisition choose final content geometry without depending
    * on display scale or renderer state. */
@@ -178,6 +179,7 @@ export function acquireRetainedFrameGroup(
     retainedFrameMemberKey(options),
     options.containerShading ?? null,
     frameFingerprintValue(options.anchorFrames),
+    frameFingerprintValue(options.pageOpeningMargins ?? null),
   ]);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
@@ -255,6 +257,7 @@ export function acquireRetainedFrameGroup(
           frameGroupMember: true,
           trailingExtentPt: Math.max(context.spaceAfterPt, borderExtentPt),
           anchorFrames: options.anchorFrames,
+          ...(options.pageOpeningMargins ? { pageOpeningMargins: options.pageOpeningMargins } : {}),
         },
       );
       const { measured, layout: fragment } = acquired;

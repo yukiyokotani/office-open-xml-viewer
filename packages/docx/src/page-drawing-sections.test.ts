@@ -21,10 +21,10 @@ const halfMargin = '<wp14:sizeRelH xmlns:wp14="http://schemas.microsoft.com/offi
 
 /** The left edges of each text line, by baseline. */
 async function lines(body: string) {
-  const { runs } = await paintedDocument(`${body}<w:p><w:r><w:t>n</w:t></w:r></w:p>`, { section: '<w:type w:val="continuous"/>' });
+  const { runs, layout } = await paintedDocument(`${body}<w:p><w:r><w:t>n</w:t></w:r></w:p>`, { section: '<w:type w:val="continuous"/>' });
   const starts = new Map<number, number[]>();
   for (const { text, x, y } of runs) if (text.includes('w')) starts.set(y, [...starts.get(y) ?? [], Math.round(x)]);
-  return { runs, starts: [...starts].sort(([a], [b]) => a - b).map(([, xs]) => xs.sort((a, b) => a - b)) };
+  return { runs, layout, starts: [...starts].sort(([a], [b]) => a - b).map(([, xs]) => xs.sort((a, b) => a - b)) };
 }
 
 describe('a page drawing anchored in a section that starts on the page', () => {
@@ -67,6 +67,15 @@ describe('a page drawing anchored in a section that starts on the page', () => {
     const { starts } = await lines(words(0, 180) + ended(section(1440))
       + words(200, 40, drawing('margin', 24, 'margin', halfMargin)) + ended(section(3400)));
     expect(starts.slice(2, 8).map(([x]) => x)).toEqual([262, 262, 262, 262, 262, 262]);
+  });
+
+  it('lies where the text wraps when its anchor is in a frame', async () => {
+    const frame = '<w:framePr w:w="2000" w:wrap="around" w:vAnchor="margin" w:hAnchor="margin" w:x="5000" w:y="9000"/>';
+    const { starts, layout } = await lines(words(0, 20) + ended(section(3400)) + words(100, 90)
+      + words(190, 5, drawing('margin', 72)).replace('<w:pPr>', `<w:pPr>${frame}`) + words(200, 90) + ended(section(1440)));
+    const drawings = layout.pages[0]!.layers.body.flatMap((node) => node.kind === 'paragraph' ? node.drawings : []);
+    expect(drawings.map(({ flowBounds }) => flowBounds.xPt)).toEqual([170]);
+    expect(beside(starts, 255)).toEqual([[72, 255], [72, 255], [72, 255]]);
   });
 
   it('takes the column of its own section', async () => {

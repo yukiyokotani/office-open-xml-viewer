@@ -2151,6 +2151,7 @@ function measureBodyParagraphEntry(
           acquiredGroup = acquired;
         },
         ...(frozen ? { frozenYPt: frozen.yPt } : {}),
+        ...(request.location.anchorMargins ? { pageOpeningMargins: request.location.anchorMargins } : {}),
       },
     );
     if (!acquiredGroup) throw new Error('Body frame acquisition omitted its retained group');
@@ -5546,6 +5547,8 @@ type FrameBoxAcquisitionOptions = Readonly<{
   /** A footer's page-placed frame: its overflow clamp uses the page
    * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   pageOverflowClamp?: true;
+  /** BodyAcquisitionLocation.anchorMargins, for the drawings of the frame. */
+  pageOpeningMargins?: BodyAcquisitionLocation['anchorMargins'];
 }>;
 
 function resolveFrameBox(
@@ -5632,6 +5635,7 @@ function resolveFrameBox(
       });
     },
     anchorFrames: bodyAnchorReferenceFrames(state),
+    ...(acquisition.pageOpeningMargins ? { pageOpeningMargins: acquisition.pageOpeningMargins } : {}),
   });
   onAcquired?.(acquired);
   const box: FrameBox = {
