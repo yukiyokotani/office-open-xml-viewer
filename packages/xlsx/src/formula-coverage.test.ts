@@ -290,7 +290,7 @@ it('applies a rule with a growing reference to all its cells or to none', () => 
 
 it('leaves out only the cells whose text a count of a whole sheet cannot look up', () => {
   const cells = cellsOf(Array.from({ length: 100 }, (_, i) => [i < 70 ? `Why ${i}?` : 1]));
-  for (const formula of ['COUNTIF($1:$1048576,A1)>1', 'COUNTIFS($A:$XFD,A1)>1', 'SUMIF($A$1:$XFD$100,A1)>1']) {
+  for (const formula of ['COUNTIF($1:$1048576,A1)>1', 'COUNTIFS($A:$XFD,A1)>1', 'SUMIF($A$1:$XFD$100,A1)>1', 'COUNTIF($A:$XFD,A1&"")>1', 'COUNTIF($A:$XFD,IF(A1="","-",A1))>1', 'SUMIF($A:$XFD,A1&"")>1']) {
     const cf = compileCf({
       name: 'Data', rows: cells.map((cell) => ({ index: cell.row, height: null, cells: [cell] })),
       conditionalFormats: [{ sqref: [{ top: 1, left: 1, bottom: 100, right: 1 }], rules: [{ type: 'expression', formula, dxfId: null, priority: 1, stopIfTrue: false, dxf: { fill: { patternType: 'solid', fgColor: '#FF0000', bgColor: null } } }] }],

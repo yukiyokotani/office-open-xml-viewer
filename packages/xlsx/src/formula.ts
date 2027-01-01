@@ -797,9 +797,9 @@ function selection(
     return [share, share, 1];
   });
   // Only an index tests so many cells, and no cell of the rule can use one.
-  // Where only the text of a cell is such a criterion, that cell alone is left out.
-  const wild = (n: FormulaNode): boolean => (n.t === 'lit' ? readsAll(n.v, true) : operandsOf(n).some(wild));
-  if (!lookup && criteria.every((c) => wild(args[c]!)) && criteria.some((c) => sizeOf(areaOf(c)) > MAX_AREA_CELLS)) throw new FormulaFailure('unsupported');
+  // A criterion that is no literal leaves out only the cells where it is such a text,
+  // unless the size of the area differs between them too.
+  if (!lookup && facts.every(([share], i) => share && (args[criteria[i]!]!.t === 'lit' || !areaOf(criteria[i]!).swept)) && criteria.some((c) => sizeOf(areaOf(c)) > MAX_AREA_CELLS)) throw new FormulaFailure('unsupported');
   /** How many different criteria there are, or of those with a value of this kind. */
   const different = (kind?: number) => (
     facts.reduce((product, [, kinds, values], i) => product * (i === kind ? kinds : values), places));
