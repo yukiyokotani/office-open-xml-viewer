@@ -1560,6 +1560,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     findNext(): Promise<FindMatch<DocxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<DocxMatchLocation> | null>;
     clearFind(): void;
+    createFindSession(): FindSession<DocxMatchLocation>;
     get topVisiblePage(): number;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     getSelectionContext(options?: DocxSelectionContextOptions): DocxSelectionContext | null;
@@ -1742,6 +1743,7 @@ export class DocxViewer implements ZoomableViewer {
     findNext(): Promise<FindMatch<DocxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<DocxMatchLocation> | null>;
     clearFind(): void;
+    createFindSession(): FindSession<DocxMatchLocation>;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     getSelectionContext(options?: DocxSelectionContextOptions): DocxSelectionContext | null;
     destroy(): void;
@@ -1831,6 +1833,13 @@ export interface FindMatchesOptions {
     wholeWord?: boolean;
 }
 export type FindQuery = string | readonly (string | FindTerm)[];
+export interface FindSession<Loc = unknown> {
+    find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc>[]>;
+    next(): Promise<FindMatch<Loc> | null>;
+    prev(): Promise<FindMatch<Loc> | null>;
+    clear(): void;
+    dispose(): void;
+}
 export interface FindTerm {
     text: string;
     color?: string;

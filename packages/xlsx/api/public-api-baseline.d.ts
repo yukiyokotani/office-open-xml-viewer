@@ -1356,6 +1356,13 @@ export interface FindMatchesOptions {
     wholeWord?: boolean;
 }
 export type FindQuery = string | readonly (string | FindTerm)[];
+export interface FindSession<Loc = unknown> {
+    find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc>[]>;
+    next(): Promise<FindMatch<Loc> | null>;
+    prev(): Promise<FindMatch<Loc> | null>;
+    clear(): void;
+    dispose(): void;
+}
 export interface FindTerm {
     text: string;
     color?: string;
@@ -2800,6 +2807,7 @@ export class XlsxSheetViewer implements ZoomableViewer {
     findNext(): Promise<FindMatch<XlsxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<XlsxMatchLocation> | null>;
     clearFind(): void;
+    createFindSession(): FindSession<XlsxMatchLocation>;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     destroy(): void;
     private __privatePresence;
@@ -2878,6 +2886,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     findNext(): Promise<FindMatch<XlsxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<XlsxMatchLocation> | null>;
     clearFind(): void;
+    createFindSession(): FindSession<XlsxMatchLocation>;
     setScale(scale: number): void;
     getScale(): number;
     zoomIn(): void;

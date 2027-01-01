@@ -12,20 +12,18 @@
  * The core string math is still shared: each cell's text is a one-run
  * {@link buildTextIndex}, and {@link findAcceptedMatches} counts every occurrence within
  * the cell (so "the the" registers two matches, like a browser find bar). The
- * active-match cursor is core `nextActive`/`prevActive`. A match's location is
- * `{ sheet, sheetName, ref, row, col }`.
+ * position and the sessions of a viewer are core {@link FindCursor}. A match's
+ * location is `{ sheet, sheetName, ref, row, col }`.
  */
 import {
   buildTextIndex,
-  nextActive,
   normalizeFindQuery,
-  prevActive,
   withFindColor,
   type FindMatch,
   type FindMatchesOptions,
   type FindQuery,
 } from '@silurus/ooxml-core';
-import { findAcceptedMatches } from '@silurus/ooxml-core/internal/find-controller';
+import { FindCursor, findAcceptedMatches } from '@silurus/ooxml-core/internal/find-controller';
 import { formatA1 } from './a1.js';
 
 /** One cell's searchable content (1-based row/col + its rendered text). */
@@ -119,40 +117,37 @@ export interface XlsxCellHighlight {
   color?: string;
 }
 
-export class XlsxFindController {
-  private _matches: XlsxResolvedMatch[] = [];
-  private _active = -1;
-  private _generation = 0;
-
+export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchLocation> {
   constructor(
     private readonly _sheetCount: () => number,
     private readonly _sheetName: (sheet: number) => string,
     /** Return every non-empty cell of a sheet, with its rendered display text. */
     private readonly _collectSheetCells: (sheet: number) => Promise<FindSheetCells>,
     private readonly _schedule: FindSchedule = hostSchedule,
-  ) {}
+    root?: XlsxFindController,
+  ) { super(root); }
 
-  /** Drop matches + cursor (call on reload). */
-  invalidate(): void {
-    this._generation++;
-    this._matches = [];
-    this._active = -1;
+  /** A further session over the same workbook. */
+  fork(): XlsxFindController {
+    return new XlsxFindController(
+      this._sheetCount, this._sheetName, this._collectSheetCells, this._schedule, this);
   }
 
-  /** Matched cells on a sheet — the highlight overlay input. However many
-   *  matches a cell holds it has one box, in the colour of its first match and
-   *  active when one of them is. */
+  /** Matched cells on a sheet, for all sessions from bottom to top — the
+   *  highlight overlay input. However many matches of one session a cell holds
+   *  it has one box for them, in the colour of the first and active when one
+   *  of them is. */
   sheetHighlights(sheet: number): XlsxCellHighlight[] {
-    const out: XlsxCellHighlight[] = [];
-    for (let i = 0; i < this._matches.length; i++) {
-      const { sheet: on, row, col, color } = this._matches[i];
-      if (on !== sheet) continue;
-      // A cell's matches are consecutive.
-      const last = out.at(-1);
-      if (last?.row === row && last.col === col) last.active ||= i === this._active;
-      else out.push(withFindColor({ row, col, active: i === this._active }, color));
-    }
-    return out;
+    return this._paintOrder((matches, active, out) => {
+      let last: XlsxCellHighlight | undefined;
+      for (let i = 0; i < matches.length; i++) {
+        const { sheet: on, row, col, color } = matches[i];
+        if (on !== sheet) continue;
+        // A cell's matches are consecutive.
+        if (last?.row === row && last.col === col) last.active ||= i === active;
+        else out.push(last = withFindColor({ row, col, active: i === active }, color));
+      }
+    });
   }
 
   /** The active match's location, or null. */
@@ -172,22 +167,16 @@ export class XlsxFindController {
     };
   }
 
-  /** The public match list for the current query. */
-  matches(): FindMatch<XlsxMatchLocation>[] {
-    return this._matches.map((_, i) => this._publicAt(i) as FindMatch<XlsxMatchLocation>);
-  }
-
   /** Run a fresh query across every sheet, resetting the cursor. Matches are in
    *  document order: sheet ascending, then a sheet's cells in the order
    *  `collectSheetCells` returns them (row-major from the parser). Reading
    *  and matching a large sheet gives the host a turn every few milliseconds,
    *  after which a search that a newer one or `invalidate` replaced stops. */
   async find(query: FindQuery, opts: FindMatchesOptions = {}): Promise<FindMatch<XlsxMatchLocation>[]> {
-    const generation = ++this._generation;
+    const scan = ++this._scan;
     const terms = normalizeFindQuery(query, opts);
-    if (terms.length === 0) {
-      this._matches = [];
-      this._active = -1;
+    if (terms.length === 0 || this.disposed) {
+      this.clear();
       return [];
     }
 
@@ -206,11 +195,11 @@ export class XlsxFindController {
       try {
         cells = await this._collectSheetCells(sheet);
       } catch (error) {
-        if (generation !== this._generation) return [];
+        if (scan !== this._scan) return [];
         throw error;
       }
       try {
-        if (generation !== this._generation) return [];
+        if (scan !== this._scan) return [];
         const sheetName = this._sheetName(sheet);
         // Each occurrence within the cell is one match (browser find-count
         // semantics); the located text is the matched substring in original case.
@@ -255,7 +244,7 @@ export class XlsxFindController {
             }
             if (++read % FIND_CLOCK_INTERVAL === 0 && this._schedule.now() - sliceStart >= FIND_SLICE_MS) {
               await this._schedule.pause();
-              if (generation !== this._generation) return [];
+              if (scan !== this._scan) return [];
               sliceStart = this._schedule.now();
             }
           }
@@ -266,27 +255,13 @@ export class XlsxFindController {
         cells.release?.();
       }
     }
-    if (generation !== this._generation) return [];
+    if (scan !== this._scan) return [];
     this._matches = matches;
     this._active = -1;
     return this.matches();
   }
 
-  next(): FindMatch<XlsxMatchLocation> | null {
-    this._active = nextActive(this._active, this._matches.length);
-    return this._activePublic();
-  }
-
-  prev(): FindMatch<XlsxMatchLocation> | null {
-    this._active = prevActive(this._active, this._matches.length);
-    return this._activePublic();
-  }
-
-  private _activePublic(): FindMatch<XlsxMatchLocation> | null {
-    return this._publicAt(this._active);
-  }
-
-  private _publicAt(matchIndex: number): FindMatch<XlsxMatchLocation> | null {
+  protected override _publicAt(matchIndex: number): FindMatch<XlsxMatchLocation> | null {
     const location = this._locationAt(matchIndex);
     if (!location) return null;
     const { text, term, color } = this._matches[matchIndex];

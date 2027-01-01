@@ -1,5 +1,5 @@
 import { buildTextIndex, findAcceptedMatches, normalizeFindQuery, withFindColor } from '../search/text-index';
-import { nextActive, prevActive } from '../search/find-cursor';
+import { FindCursor } from './find-sessions';
 import type { FindMatchesOptions, FindQuery, SearchRun, TextMatch } from '../search/text-index';
 import type { FindMatch } from '../search/find-match';
 
@@ -19,102 +19,102 @@ export interface UnitHighlight {
   color?: string;
 }
 
+type CollectRuns<Run> = (unit: number) => Promise<Run[]>;
+type AcceptMatch<Run> = (runs: Run[], slices: TextMatch['slices']) => boolean;
+type RunsAdjoin<Run> = (runs: Run[], left: number, right: number) => boolean;
+
 /** Search state for a sequence of rendered units. The adapter names the unit in
- * public locations and may reject matches spanning separate text containers. */
-export class UnitFindController<Run extends SearchRun, Location> {
+ * public locations and may reject matches spanning separate text containers.
+ * All sessions of a viewer read one cache of the units' runs. */
+export class UnitFindController<Run extends SearchRun, Location> extends FindCursor<ResolvedMatch, Location> {
+  private readonly _cache: UnitFindController<Run, Location>;
+  /** Read and written on `_cache` only. */
   private _runs = new Map<number, Run[]>();
-  private _matches: ResolvedMatch[] = [];
-  private _active = -1;
-  private _generation = 0;
-  private _runsRevision = 0;
+  /** Runs asked for since the last committed scan, for scans that overlap it. */
+  private _collecting?: Map<number, Promise<Run[]>>;
 
   constructor(
     private readonly _count: () => number,
-    private readonly _collectRuns: (unit: number) => Promise<Run[]>,
+    private readonly _collectRuns: CollectRuns<Run>,
     private readonly _location: (unit: number) => Location,
-    private readonly _acceptMatch: (runs: Run[], slices: TextMatch['slices']) => boolean = () => true,
+    private readonly _acceptMatch: AcceptMatch<Run> = () => true,
     /** Units excluded from the search (e.g. hidden slides the viewer never
      *  draws) are neither collected nor matched. Evaluated per `find`. */
     private readonly _includeUnit: (unit: number) => boolean = () => true,
     /** Whether the texts of two consecutive non-empty runs are continuous, so
      *  that a word may run across the seam (`wholeWord`). */
-    private readonly _runsAdjoin: (runs: Run[], left: number, right: number) => boolean = () => true,
-  ) {}
+    private readonly _runsAdjoin: RunsAdjoin<Run> = () => true,
+    root?: UnitFindController<Run, Location>,
+  ) {
+    super(root);
+    this._cache = root ?? this;
+  }
 
-  invalidate(): void {
-    this._generation++;
-    this._runsRevision++;
+  /** A further session over the same units and the same runs. */
+  fork(): UnitFindController<Run, Location> {
+    return new UnitFindController(this._count, this._collectRuns, this._location,
+      this._acceptMatch, this._includeUnit, this._runsAdjoin, this._cache);
+  }
+
+  protected override _release(): void {
     this._runs.clear();
-    this._matches = [];
-    this._active = -1;
+    this._collecting = undefined;
   }
 
-  unitRuns(unit: number): Run[] | undefined { return this._runs.get(unit); }
+  unitRuns(unit: number): Run[] | undefined { return this._cache._runs.get(unit); }
 
-  setUnitRuns(unit: number, runs: Run[]): void {
-    this._runsRevision++;
-    this._runs.set(unit, runs);
-  }
+  setUnitRuns(unit: number, runs: Run[]): void { this._cache._runs.set(unit, runs); }
 
+  /** What every session has to paint over a unit, bottom to top. */
   unitHighlights(unit: number): UnitHighlight[] {
-    const out: UnitHighlight[] = [];
-    for (let i = 0; i < this._matches.length; i++) {
-      const match = this._matches[i];
-      if (match.unit === unit) {
-        out.push(withFindColor({ slices: match.slices, active: i === this._active }, match.color));
+    return this._paintOrder((matches, active, out) => {
+      for (let i = 0; i < matches.length; i++) {
+        const match = matches[i];
+        if (match.unit === unit) {
+          out.push(withFindColor({ slices: match.slices, active: i === active }, match.color));
+        }
       }
-    }
-    return out;
+    });
   }
 
   activeUnit(): number | null { return this._matches[this._active]?.unit ?? null; }
 
-  matches(): FindMatch<Location>[] {
-    return this._matches.map((match, index) => this._public(match, index));
-  }
-
   async find(query: FindQuery, opts: FindMatchesOptions = {}): Promise<FindMatch<Location>[]> {
-    const generation = ++this._generation;
-    // Empty search is a full clear, including cached geometry, in both formats.
+    const scan = ++this._scan;
     const terms = normalizeFindQuery(query, opts);
-    if (terms.length === 0) {
-      this._runsRevision++;
-      this._runs.clear();
-      this._matches = [];
-      this._active = -1;
+    if (terms.length === 0 || this.disposed) {
+      this.clear();
       return [];
     }
+    this.engage();
 
-    const runsRevision = this._runsRevision;
-    const unitRuns = new Map(this._runs);
+    const collected = new Map<number, Run[]>();
     const units = this._count();
     const included: boolean[] = [];
     for (let unit = 0; unit < units; unit++) included.push(this._includeUnit(unit));
     for (let unit = 0; unit < units; unit++) {
-      if (!included[unit]) continue;
-      let runs = unitRuns.get(unit);
-      if (!runs) {
-        try {
-          runs = await this._collectRuns(unit);
-        } catch (error) {
-          if (generation !== this._generation) return [];
-          throw error;
-        }
-        if (generation !== this._generation) return [];
-        unitRuns.set(unit, runs);
+      if (!included[unit] || this.unitRuns(unit)) continue;
+      let runs: Run[];
+      try {
+        runs = await this._cache._collect(unit);
+      } catch (error) {
+        if (scan !== this._scan) return [];
+        throw error;
       }
+      if (scan !== this._scan) return [];
+      collected.set(unit, runs);
     }
-    if (generation !== this._generation) return [];
 
     // Visible renders can publish fresher geometry while an offscreen scan is
-    // awaiting a unit. Resolve slices against the committed run lists.
-    const committedRuns = runsRevision === this._runsRevision
-      ? unitRuns
-      : new Map([...unitRuns, ...this._runs]);
+    // awaiting a unit: those runs stay, and slices are resolved against them.
+    for (const [unit, runs] of collected) {
+      if (!this.unitRuns(unit)) this.setUnitRuns(unit, runs);
+    }
+    this._cache._collecting = undefined;
     const matches: ResolvedMatch[] = [];
     for (let unit = 0; unit < units; unit++) {
       if (!included[unit]) continue;
-      const runs = committedRuns.get(unit) ?? [];
+      const runs = this.unitRuns(unit) ?? [];
       // Acceptance is part of the scan: an occurrence that is not accepted
       // must not take the place of an accepted one that overlaps it.
       for (const match of findAcceptedMatches(buildTextIndex(runs), terms,
@@ -125,29 +125,26 @@ export class UnitFindController<Run extends SearchRun, Location> {
         matches.push(withFindColor({ unit, text, slices: match.slices, term: match.term }, match.color));
       }
     }
-    this._runsRevision++;
-    this._runs = committedRuns;
     this._matches = matches;
     this._active = -1;
     return this.matches();
   }
 
-  next(): FindMatch<Location> | null {
-    this._active = nextActive(this._active, this._matches.length);
-    return this._activePublic();
+  private _collect(unit: number): Promise<Run[]> {
+    const collecting = this._collecting ??= new Map();
+    let runs = collecting.get(unit);
+    if (!runs) {
+      runs = this._collectRuns(unit);
+      collecting.set(unit, runs);
+      // A failure is not kept: the next search asks again.
+      runs.catch(() => collecting.delete(unit));
+    }
+    return runs;
   }
 
-  prev(): FindMatch<Location> | null {
-    this._active = prevActive(this._active, this._matches.length);
-    return this._activePublic();
-  }
-
-  private _activePublic(): FindMatch<Location> | null {
-    const match = this._matches[this._active];
-    return match ? this._public(match, this._active) : null;
-  }
-
-  private _public(match: ResolvedMatch, matchIndex: number): FindMatch<Location> {
+  protected override _publicAt(matchIndex: number): FindMatch<Location> | null {
+    const match = this._matches[matchIndex];
+    if (!match) return null;
     const { text, term, color } = match;
     return withFindColor({ matchIndex, text, location: this._location(match.unit), term }, color);
   }

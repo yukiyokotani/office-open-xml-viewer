@@ -11,7 +11,7 @@ import {
 } from './workbook.js';
 import type { LoadOptions } from './workbook.js';
 import type { ViewportRange, Worksheet, XlsxChromeColors, XlsxComment } from './types.js';
-import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
 import { nextVisibleIndex, resolveVisibleIndex, countVisible, anchoredZoomOffset, openExternalHyperlink, nextZoomStep, prevZoomStep, fitScale } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
@@ -2219,9 +2219,15 @@ class XlsxViewerEngine implements ZoomableViewer {
     return this.finder.prev();
   }
 
-  /** IX2 — clear all highlights and reset the find state. */
+  /** Clear the query, highlights and position of {@link findText}. */
   clearFind(): void {
     this.finder.clear();
+  }
+
+  /** Create a further search beside {@link findText}, with its own query,
+   *  matches, highlights and position (see {@link FindSession}). */
+  createFindSession(): FindSession<XlsxMatchLocation> {
+    return this.finder.createSession();
   }
 
   /**
@@ -3065,6 +3071,25 @@ export class XlsxSheetViewer implements ZoomableViewer {
   }
 
   clearFind(): void { this.assertOpen(); this.engine.clearFind(); }
+
+  /** Create a further search beside {@link findText}, with its own query,
+   *  matches, highlights and position (see {@link FindSession}). */
+  createFindSession(): FindSession<XlsxMatchLocation> {
+    this.assertOpen();
+    const session = this.engine.createFindSession();
+    const moved = async (
+      move: Promise<FindMatch<XlsxMatchLocation> | null>,
+    ): Promise<FindMatch<XlsxMatchLocation> | null> => {
+      const match = await move;
+      if (!this.destroyed) this.captureSnapshot();
+      return match;
+    };
+    return {
+      ...session,
+      next: () => moved(session.next()),
+      prev: () => moved(session.prev()),
+    };
+  }
 
   async getResourceMetrics(): Promise<OoxmlResourceMetrics> {
     if (this.destroyed) {

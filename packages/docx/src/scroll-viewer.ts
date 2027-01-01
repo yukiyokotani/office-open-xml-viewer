@@ -1,6 +1,6 @@
 import { openExternalHyperlink, PT_TO_PX, normalizeFindQuery } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
-import type { FindMatch, FindMatchesOptions, FindQuery, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindMatch, FindMatchesOptions, FindQuery, FindSession, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   computeVisibleWindow,
   createVirtualScrollGeometry,
@@ -44,7 +44,8 @@ import {
 import type { DocxTextRunInfo } from './renderer';
 import type { DocxScrollSlot as PageSlot } from './scroll-slot';
 import { buildDocxTextLayer } from './text-layer';
-import { DocxFindController, type DocxMatchLocation } from './find';
+import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
+import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
 import { buildDocxHighlightLayer } from './find-highlight-layer';
 import {
   createDocxCommentSelectionContext,
@@ -192,7 +193,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     token: () => 0,
     nextToken: () => 0,
     wantRuns: (slot) => !!(this._opts.enableTextSelection && slot.textLayer) ||
-      this._findActive || !!slot.commentTintLayer,
+      this._find.anyEngaged || !!slot.commentTintLayer,
     reportError: (error) => this._reportRenderError(error),
   } satisfies Pick<BitmapSlotHooks<PageSlot, DocxTextRunInfo>,
     'slots' | 'epoch' | 'scale' | 'slotIndex' | 'token' | 'nextToken' | 'wantRuns' | 'reportError'>;
@@ -397,9 +398,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     },
     beforeReplace: (previous) => {
       this._selection.invalidateElementContext(false);
-      this._findRequestGeneration++;
-      this._find.invalidate();
-      this._findActive = false;
+      this._find.invalidate(true);
       this._activeCommentId = null;
       this._activeCommentPage = null;
       this._commentNavigation.reset();
@@ -420,8 +419,7 @@ export class DocxScrollViewer implements ZoomableViewer {
       }
       this._layout.bind(doc);
       this._partFailureDelivery.attach(syncedDocxPartFailureLog(doc));
-      this._find.invalidate();
-      this._findActive = false;
+      this._find.invalidate(true);
       this._activeCommentId = null;
       this._activeCommentPage = null;
       this._commentNavigation.reset();
@@ -529,10 +527,9 @@ export class DocxScrollViewer implements ZoomableViewer {
     () => this.pageCount,
     (page) => this._collectPageRuns(page),
   );
-  private _findActive = false;
   private readonly _highlights = new HighlightLayerController<PageSlot, DocxTextRunInfo, DocxMatchLocation>({
     slots: () => this._slots,
-    active: () => this._findActive,
+    active: () => this._find.anyEngaged,
     runs: (unit) => this._find.pageRuns(unit),
     setRuns: (unit, runs) => this._find.setPageRuns(unit, runs),
     paint: (unit, slot, runs, measure) => buildDocxHighlightLayer(
@@ -543,9 +540,6 @@ export class DocxScrollViewer implements ZoomableViewer {
     reveal: (unit) => this.scrollToPage(unit),
     unitOf: (location) => location.page,
   });
-  /** Covers the pre-search progressive wait before DocxFindController.find()
-   * can establish its own cancellation generation. */
-  private _findRequestGeneration = 0;
   /** ECMA-376 §17.13.5 — current tracked-change view. A LAYOUT axis (deletions
    *  change line breaking and pagination), so it selects which retained layout
    *  variant the viewer reads geometry from; toggle it with
@@ -1191,8 +1185,16 @@ export class DocxScrollViewer implements ZoomableViewer {
     query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<DocxMatchLocation>[]> {
+    return this._findIn(this._find, query, opts);
+  }
+
+  private async _findIn(
+    session: DocxFindSession,
+    query: FindQuery,
+    opts: FindMatchesOptions,
+  ): Promise<FindMatch<DocxMatchLocation>[]> {
     if (!this._doc) return [];
-    const generation = ++this._findRequestGeneration;
+    const request = session.begin();
     // Search spans every page, so a progressively-loaded document has to finish
     // laying out first — otherwise the search silently covers only the pages
     // that happen to exist yet. Guarded on the document actually being
@@ -1204,13 +1206,12 @@ export class DocxScrollViewer implements ZoomableViewer {
       await this._errorRouter.ownBackgroundLifecycle(
         () => doc.waitUntilLayoutComplete(),
       );
-      if (this._destroyed || this._doc !== doc || generation !== this._findRequestGeneration) {
+      if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) {
         return [];
       }
     }
-    this._findActive = normalizeFindQuery(query).length > 0;
     const matches = await this._errorRouter.ownAwaitable(
-      () => this._find.find(query, opts),
+      () => session.find(query, opts),
     );
     this._highlights.redrawAll();
     return matches;
@@ -1226,12 +1227,20 @@ export class DocxScrollViewer implements ZoomableViewer {
     return this._highlights.activate(this._find.prev());
   }
 
-  /** Clear the current query and every mounted highlight. */
+  /** Clear the query, highlights and position of {@link findText}. */
   clearFind(): void {
-    this._findRequestGeneration++;
-    this._findActive = false;
-    this._find.invalidate();
+    this._find.clear();
     this._highlights.redrawAll();
+  }
+
+  /** Create a further search beside {@link findText}, with its own query,
+   *  matches, highlights and position (see {@link FindSession}). */
+  createFindSession(): FindSession<DocxMatchLocation> {
+    return findSessionHandle(this._find.fork(), {
+      find: (session, query, opts) => this._findIn(session, query, opts),
+      activate: (match) => this._highlights.activate(match),
+      repaint: () => this._highlights.redrawAll(),
+    });
   }
 
   private async _collectPageRuns(page: number): Promise<DocxTextRunInfo[]> {
@@ -1354,14 +1363,12 @@ export class DocxScrollViewer implements ZoomableViewer {
     // Superseded loads were aborted already; whatever is left is released here.
     for (const cleanup of [...this._outgoingLayoutHolds.values()]) cleanup();
     this._pendingViewChanged = null;
-    this._findRequestGeneration++;
     this._errorRouter.close();
     this._partFailureDelivery.close();
     this._layout.unbind();
     this._layoutViewGeneration++;
     this._commentNavigation.reset();
-    this._find.invalidate();
-    this._findActive = false;
+    this._find.dispose();
     this._selection.destroy();
     this._highlights.destroy();
     this._commentOverlay.destroy();

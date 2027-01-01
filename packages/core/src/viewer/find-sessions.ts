@@ -1,0 +1,152 @@
+import { nextActive, prevActive } from '../search/find-cursor';
+import type { FindMatch } from '../search/find-match';
+import type { FindSession } from '../search/find-session';
+import type { FindMatchesOptions, FindQuery } from '../search/text-index';
+
+/**
+ * The matches and the position of one find session, and its place among the
+ * sessions of its viewer. The viewer's default session is the root: it lists
+ * the sessions made from it and knows which one moved last, whose active match
+ * is the one painted. What concerns all sessions is asked of the root.
+ */
+export abstract class FindCursor<Match, Location> {
+  protected _matches: Match[] = [];
+  protected _active = -1;
+  /** Bumped by everything that replaces the running scan. */
+  protected _scan = 0;
+  private _request = 0;
+  private _engaged = false;
+  private _disposed = false;
+  private _created?: FindCursor<Match, Location>[];
+  private _painted?: FindCursor<Match, Location>;
+  private readonly _root: FindCursor<Match, Location>;
+
+  constructor(root?: FindCursor<Match, Location>) {
+    this._root = root ?? this;
+    if (!root) return;
+    this._disposed = root._disposed;
+    if (!root._disposed) (root._created ??= []).push(this);
+  }
+
+  abstract find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Location>[]>;
+  protected abstract _publicAt(index: number): FindMatch<Location> | null;
+  /** Called on the root when no session needs what a search collected. */
+  protected _release(): void {}
+
+  get disposed(): boolean { return this._disposed; }
+
+  /** Whether any session has a query, so that rendered units must keep the
+   *  geometry of their text. */
+  get anyEngaged(): boolean { return this._root._sessions().some((session) => session._engaged); }
+
+  /** Start a request on this session, replacing the one that is pending. */
+  begin(): number { return ++this._request; }
+
+  isCurrent(request: number): boolean { return !this._disposed && request === this._request; }
+
+  engage(): void { this._engaged = !this._disposed; }
+
+  matches(): FindMatch<Location>[] {
+    return this._matches.map((_, index) => this._publicAt(index) as FindMatch<Location>);
+  }
+
+  next(): FindMatch<Location> | null { return this._move(nextActive); }
+
+  prev(): FindMatch<Location> | null { return this._move(prevActive); }
+
+  /** Drop this session's matches, position and pending request. */
+  clear(): void {
+    this._drop(true);
+    if (!this.anyEngaged) this._root._release();
+  }
+
+  /** Drop the matches and the position of every session. A request that is
+   *  still waiting to search stays, unless `cancel` is set. */
+  invalidate(cancel = false): void {
+    for (const session of this._root._sessions()) session._drop(cancel);
+    this._root._release();
+  }
+
+  /** Dispose this session; the root disposes all of them. */
+  dispose(): void {
+    if (this._disposed) return;
+    const root = this._root;
+    for (const session of this === root ? root._sessions() : [this]) {
+      session._disposed = true;
+      session.clear();
+    }
+    root._created = this === root ? undefined : root._created?.filter((session) => session !== this);
+    if (this === root || root._painted === this) root._painted = undefined;
+  }
+
+  /** Bottom to top: created sessions in the order of their creation, then the
+   *  default one. */
+  protected _sessions(): FindCursor<Match, Location>[] {
+    return this._created ? [...this._created, this] : [this];
+  }
+
+  /** What to paint for a unit, bottom to top: the highlights `collect` adds
+   *  for each session, with the active one moved above all others. */
+  protected _paintOrder<Highlight extends { active: boolean }>(
+    collect: (matches: readonly Match[], active: number, out: Highlight[]) => void,
+  ): Highlight[] {
+    const root = this._root;
+    const out: Highlight[] = [];
+    for (const session of root._sessions()) {
+      collect(session._matches, session === root._painted ? session._active : -1, out);
+    }
+    const active = root._created ? out.findIndex((highlight) => highlight.active) : -1;
+    if (active >= 0) out.push(...out.splice(active, 1));
+    return out;
+  }
+
+  private _move(step: (active: number, count: number) => number): FindMatch<Location> | null {
+    this._active = step(this._active, this._matches.length);
+    const match = this._publicAt(this._active);
+    if (match) this._root._painted = this;
+    return match;
+  }
+
+  private _drop(cancel: boolean): void {
+    this._scan++;
+    this._matches = [];
+    this._active = -1;
+    if (!cancel) return;
+    this._request++;
+    this._engaged = false;
+  }
+}
+
+/** The public handle of a session a viewer created. A disposed session
+ *  resolves with nothing and keeps the failures of a closed viewer to itself. */
+export function findSessionHandle<Match, Location, Cursor extends FindCursor<Match, Location>>(
+  cursor: Cursor,
+  viewer: {
+    find(cursor: Cursor, query: FindQuery, options: FindMatchesOptions): Promise<FindMatch<Location>[]>;
+    activate(match: FindMatch<Location> | null, cursor: Cursor): Promise<FindMatch<Location> | null>;
+    repaint(cursor: Cursor): void;
+  },
+): FindSession<Location> {
+  const unlessDisposed = async <T>(run: () => Promise<T>, nothing: T): Promise<T> => {
+    if (cursor.disposed) return nothing;
+    try {
+      const result = await run();
+      return cursor.disposed ? nothing : result;
+    } catch (error) {
+      if (cursor.disposed) return nothing;
+      throw error;
+    }
+  };
+  const drop = (how: 'clear' | 'dispose') => (): void => {
+    if (cursor.disposed) return;
+    cursor[how]();
+    viewer.repaint(cursor);
+  };
+  return {
+    find: (query, options = {}) => unlessDisposed(() => viewer.find(cursor, query, options), []),
+    next: () => unlessDisposed(() => viewer.activate(cursor.next(), cursor), null),
+    prev: () => unlessDisposed(() => viewer.activate(cursor.prev(), cursor), null),
+    clear: drop('clear'),
+    dispose: drop('dispose'),
+  };
+}
