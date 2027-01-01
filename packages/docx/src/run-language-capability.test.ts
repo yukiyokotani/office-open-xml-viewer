@@ -40,14 +40,45 @@ describe('run-language capability', () => {
     expect(documentCarriesRunLanguage(model({ body }))).toBe(true);
   });
 
-  it('ignores x-none and ruby guide tags (guides are shaped untagged)', () => {
+  it('ignores x-none and tags shaping does not admit', () => {
     expect(documentCarriesRunLanguage(model({ body: [{ runs: [{ type: 'text', lang: 'x-none' }] }] }))).toBe(false);
-    // A tag shaping would not admit (extlang, ill-formed) names no language here either.
-    expect(documentCarriesRunLanguage(model({ body: [{ runs: [{ type: 'text', lang: 'zh-cmn-Hans-CN' }, { type: 'text', langEastAsia: 'en-a' }] }] })))
+    // A tag shaping would not admit (unmapped extlang, ill-formed) names no language here either.
+    expect(documentCarriesRunLanguage(model({ body: [{ runs: [{ type: 'text', lang: 'ar-arz' }, { type: 'text', langEastAsia: 'en-a' }] }] })))
       .toBe(false);
-    expect(documentCarriesRunLanguage(model({ body: [{ runs: [{ type: 'text', text: '漢',
-      typographyInput: { ruby: { language: { status: 'valid', value: 'ja-JP' }, guideRuns: [{ language: 'ja-jp' }] } },
-    }] }] }))).toBe(false);
+  });
+
+  it('takes the language of a ruby guide, in every realm', () => {
+    const paragraph = (guide: Record<string, unknown>) => ({
+      type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      defaultFontSize: 10, defaultFontFamily: 'Times New Roman', widowControl: false,
+      runs: [{ type: 'text', text: '漢', bold: false, italic: false, underline: false, strikethrough: false,
+        fontSize: 10, color: null, fontFamily: 'Times New Roman', isLink: false,
+        background: null, vertAlign: null, hyperlink: null, ruby: { text: 'a', fontSizePt: 5 },
+        // §17.3.3.14 w:lid is the guide's language too; this library does not apply it.
+        __typographyAcquisition: { ruby: { language: { status: 'valid', value: 'ja-jp' }, guideRuns: [{ text: 'a', ...guide }] } } }],
+    });
+    const document = (guide: Record<string, unknown>, vertical: boolean) => model({
+      section: { pageWidth: 600, pageHeight: 600, marginTop: 0, marginRight: 0, marginBottom: 0,
+        marginLeft: 0, headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
+      body: [paragraph(guide), ...(vertical ? [{ type: 'sectionBreak', kind: 'nextPage', textDirection: 'tbRl' }] : [])],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+    });
+    // A later guide run's language draws nothing (WORD_RUBY_GUIDE_LANGUAGE).
+    const later = document({}, false) as unknown as { body: [{ runs: [{ __typographyAcquisition: { ruby: { guideRuns: unknown[] } } }] }] };
+    later.body[0].runs[0].__typographyAcquisition.ruby.guideRuns.push({ text: 'b', lang: 'sr-rs' });
+    expect(documentCarriesRunLanguage(later as unknown as DocxDocumentModel)).toBe(false);
+    for (const [guide, expected] of [
+      [{ lang: 'sr-rs' }, true], [{}, false], [{ langEastAsia: 'ja-jp', langEastAsiaAutomatic: true }, false],
+    ] as const) {
+      // Worker: the wire model walk. Main: the model walk or, after the
+      // vertical early exit, acquisition.
+      expect(documentCarriesRunLanguage(document(guide, false))).toBe(expected);
+      for (const vertical of [false, true]) {
+        expect(layoutSourceModelAdapter(document(guide, vertical)).source.carriesRunLanguage).toBe(expected);
+      }
+    }
   });
 
   it('does not read a property named lang outside a run as a run language', () => {
@@ -67,7 +98,7 @@ describe('run-language capability', () => {
     expect(only({ langEastAsia: 'ja-jp', langEastAsiaAutomatic: true })).toBe(false);
     expect(only({ langBidi: 'ar-sa', langBidiAutomatic: true })).toBe(false);
     expect(only({ langEastAsia: 'ja-jp', langEastAsiaAutomatic: true, lang: 'en-us' })).toBe(true);
-    expect(only({ langEastAsia: 'x-none', langBidi: 'zh-cmn-hans' })).toBe(false);
+    expect(only({ langEastAsia: 'x-none', langBidi: 'ar-arz' })).toBe(false);
     const facts = (value: Record<string, unknown>) =>
       documentCarriesRunLanguage(model({ body: [{ runs: [], paragraphMarkFontFacts: value }] }));
     expect(facts({ langScriptClass: '', langEastAsia: 'ja-jp' })).toBe(false);

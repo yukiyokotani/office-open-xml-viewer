@@ -26,7 +26,7 @@ export function rubyAscentReservePx(
       clusterGeometry: false,
     });
     const guide = segment.textLayoutService.shape({
-      ...rubyGuideShapeRequest(segment.textShapeRequest, segment.ruby.text),
+      ...rubyGuideShapeRequest(segment.textShapeRequest, segment.ruby.text, segment.ruby.guideLanguages),
       fontSizePt: segment.ruby.fontSizePt * scale,
       measure: true,
       clusterGeometry: false,

@@ -25,7 +25,19 @@ const GRANDFATHERED_TAGS = new Set([
 const PRIVATE_USE_TAG = /^x(?:-[a-z0-9]{1,8})+$/u;
 /** The RFC 5646 §2.1 alphabet: ASCII ALPHA, DIGIT and "-". */
 const ASCII_TAG_CHARS = /^[A-Za-z0-9-]+$/u;
-
+/** A tag with an extended language subtag (RFC 5646 §2.2.2) after its prefix
+ * `zh`. The IANA Language Subtag Registry (File-Date 2025-08-25) gives each
+ * of these extlangs the Prefix `zh` and itself as Preferred-Value, so §4.5
+ * canonicalizes the tag by dropping the prefix: `zh-yue-HK` is `yue-hk`.
+ *
+ * Only these are listed because only they change what Canvas draws: a shaper
+ * takes each for a Chinese language system, so a face with Simplified,
+ * Traditional or Hong Kong `locl` forms leaves its default ones (measured in
+ * Chromium 159 for all nineteen). The registry's other extlang
+ * prefixes (ar, kok, lv, ms, sgn, sw, uz) have no language system in the Noto
+ * Sans faces this repository tests with, so mapping them would draw nothing
+ * else; those tags name no language and shape as untagged text. */
+const CHINESE_EXTLANG_TAG = /^zh-(?=(?:c(?:do|jy|mn|np|px|sp|zh|zo)|gan|h(?:ak|nm|sn)|l(?:uh|zh)|mnp|nan|sjc|wuu|yue)(?:-|$))/u;
 
 /** Results by the tag as written: a document spells few tags, and every shape
  * key and request asks for them, so a repeated tag is one lookup. */
@@ -65,10 +77,9 @@ function canonicalCanvasLanguageTag(tag: string): string | undefined {
         return null;
       }
     };
-    canonical = canonicalize(lower);
-    // ECMA-402's grammar has no extlang (RFC 5646 §2.2.2): confirming one
-    // needs the IANA registry's prefix pairs, so such a tag names no language
-    // here and shapes as untagged text.
+    // ECMA-402's grammar has no extlang, so it is mapped first and any other
+    // extlang tag is rejected.
+    canonical = canonicalize(lower.replace(CHINESE_EXTLANG_TAG, ''));
     if (canonicalTags.size >= 256) canonicalTags.clear();
     canonicalTags.set(lower, canonical);
   }

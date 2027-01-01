@@ -1025,8 +1025,8 @@ impl<'a> Reader<'a> {
         Ok(tag)
     }
 
-    /// The class language of an item's own visible text (a ruby base, a
-    /// custom note label) where it is not that of `position`, the class of
+    /// The class language of an item's own visible text (a ruby base, a note
+    /// citation) where it is not that of `position`, the class of
     /// the character before it, whose language `properties` carry: `None`
     /// where the text's class is `position`'s, else the tag (empty: none).
     /// §20.358 classes characters, and an item's visible text is its own:
@@ -1229,19 +1229,19 @@ impl<'a> Reader<'a> {
                             item_class,
                             &mut languages,
                         )?,
-                        // A custom citation shows its label (§19.762
-                        // text:label), classified in the citation's own
+                        // A citation shows its label (§19.762 text:label)
+                        // or its number, classified in the citation's own
                         // style context.
-                        Item::NoteReference {
-                            label: Some(label), ..
-                        } => self.own_text_language(
+                        Item::NoteReference { kind, label, .. } => self.own_text_language(
                             contexts,
                             context,
-                            label,
+                            label
+                                .as_deref()
+                                .unwrap_or_else(|| self.notes_config.number_sample(kind)),
                             item_class,
                             &mut languages,
                         )?,
-                        Item::Run(_) | Item::NoteReference { .. } => None,
+                        Item::Run(_) => None,
                     };
                     let properties = &cache[&key];
                     let mut run = self.item_run(
@@ -1382,8 +1382,8 @@ impl<'a> Reader<'a> {
         item: &mut Item,
         properties: &RunProperties,
         // The class language of the item's own text where it differs from
-        // `properties`' (empty: none), for a field, ruby base or custom
-        // note label (`own_text_language`).
+        // `properties`' (empty: none), for a field, ruby base or note
+        // citation (`own_text_language`).
         language: Option<String>,
         contexts: &[TextContext<'a>],
         context: u32,
@@ -1454,24 +1454,28 @@ impl<'a> Reader<'a> {
                 }))]
             }
             Item::NoteReference { kind, id, label } => {
-                let mut run = properties.text_run();
-                run.text = label.clone().unwrap_or_else(|| id.clone());
-                run.note_ref = Some(NoteRef {
+                // The run that shows the citation: its custom label, else its
+                // number.
+                let mut shown = properties.text_run();
+                if let Some(tag) = language {
+                    shown.lang_script_class = properties
+                        .class_language_fact(Some(tag.as_str()).filter(|tag| !tag.is_empty()));
+                }
+                let note_ref = Some(NoteRef {
                     kind: (*kind).into(),
                     id: id.clone(),
                     custom_mark_follows: label.is_some(),
                 });
-                if label.is_some() {
-                    let mut custom = properties.text_run();
-                    custom.text = label.clone().unwrap_or_default();
-                    if let Some(tag) = language {
-                        custom.lang_script_class = properties
-                            .class_language_fact(Some(tag.as_str()).filter(|tag| !tag.is_empty()));
-                    }
-                    run.text = String::new();
-                    vec![DocRun::Text(Box::new(run)), DocRun::Text(Box::new(custom))]
+                if let Some(label) = label {
+                    shown.text = label.clone();
+                    let mut mark = properties.text_run();
+                    mark.text = String::new();
+                    mark.note_ref = note_ref;
+                    vec![DocRun::Text(Box::new(mark)), DocRun::Text(Box::new(shown))]
                 } else {
-                    vec![DocRun::Text(Box::new(run))]
+                    shown.text = id.clone();
+                    shown.note_ref = note_ref;
+                    vec![DocRun::Text(Box::new(shown))]
                 }
             }
             Item::Ruby {

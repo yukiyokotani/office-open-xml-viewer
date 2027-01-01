@@ -63,7 +63,7 @@ const runWire: InternalRunTypographyWire = {
       bold: true,
       italic: false,
       color: '112233',
-      language: 'ja-jp',
+      lang: 'ja-jp',
     }],
   },
   revision: {
