@@ -1440,7 +1440,12 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
     ...(positioning?.vertAnchor === 'page' || positioning?.vertAnchor === 'margin'
       ? {
           pageOwnedFloatingTable: true,
-          ...(positioning.horzSpecified && positioning.horzAnchor !== 'text' ? { pagePlacedFloatingTable: true } : {}),
+          ...(positioning.horzSpecified && positioning.horzAnchor !== 'text' ? {
+            pagePlacedFloatingTable: Object.freeze({
+              leftPt: positioning.leftFromText, rightPt: positioning.rightFromText,
+              topPt: positioning.topFromText, bottomPt: positioning.bottomFromText,
+            }),
+          } : {}),
         }
       : positioning ? { textAnchoredFloatingTable: true } : {}),
   });
