@@ -12,6 +12,7 @@ import {
   loadDocxRendererForTests,
   loadSkiaForTests,
 } from './test-imports';
+import { storedZip } from './test-ooxml-package.ts';
 
 /**
  * IX2 findText END-TO-END on the real (committed) demo docx: parse → retain →
@@ -299,6 +300,32 @@ describe.skipIf(!skia || !docxMod || !rendererMod || !findMod || !highlightMod |
       expect(own.map((m) => m.location)).toEqual(alone.map((m) => m.location));
       expect(own.every((m) => m.color === 'teal' && m.text === first)).toBe(true);
       expect(both.some((m) => m.term === 0)).toBe(false);
+    });
+
+    it('ends a whole word at a note number, a tab and the words of a right-to-left line', async () => {
+      const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+      const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+      const PKG = 'http://schemas.openxmlformats.org/package/2006';
+      const TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
+      const doc = await docxMod!.openDocxDocument(storedZip({
+        '[Content_Types].xml': `<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="${TYPE}.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="${TYPE}.footnotes+xml"/></Types>`,
+        '_rels/.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`,
+        'word/_rels/document.xml.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/footnotes" Target="footnotes.xml"/></Relationships>`,
+        'word/document.xml': `<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>Policy</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r><w:r><w:tab/><w:t>Co</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>st</w:t></w:r></w:p><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd \u05d8\u05d5\u05d1</w:t></w:r></w:p></w:body></w:document>`,
+        'word/footnotes.xml': `<w:footnotes xmlns:w="${W}"><w:footnote w:id="1"><w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+      }), { factory, currentDate: 0 });
+      const runs: Run[] = [];
+      await doc.renderPage(0, { onTextRun: (run) => runs.push(run as Run) });
+      const { DocxFindController } = findMod as {
+        DocxFindController: new (count: () => number, collect: () => Promise<Run[]>) => {
+          find: (q: unknown, o?: unknown) => Promise<{ text: string; term: number }[]>;
+        };
+      };
+      const ctrl = new DocxFindController(() => 1, () => Promise.resolve(runs));
+      const query = ['Policy', 'Cost', '\u05e9\u05dc\u05d5\u05dd', '\u05e2\u05d5\u05dc\u05dd', '\u05d8\u05d5\u05d1', 'Co', 'st'];
+      const matches = await ctrl.find(query, { wholeWord: true });
+      expect(matches.map((m) => m.term).sort()).toEqual([0, 1, 2, 3, 4]);
+      await doc.close();
     });
   },
 );

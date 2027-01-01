@@ -172,8 +172,9 @@ export interface PptxTextRunInfo {
 /** `__upright`: digits side by side across a line of turned text, which take
  *  `w` along it whatever their widths. Only the overlays read it.
  *  `__stacked`: one character of a line that runs down a column
- *  (`wordArtVert`). Only find reads it. */
-export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true; __stacked?: true }>;
+ *  (`wordArtVert`). `__afterGap`: a tab or an equation stands between the run
+ *  before it on the line and this one. Only find reads these two. */
+export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true; __stacked?: true; __afterGap?: true }>;
 
 export type TextRunCallback = (run: PptxTextRunInfo) => void;
 

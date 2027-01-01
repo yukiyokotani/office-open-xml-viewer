@@ -31,14 +31,15 @@ function matchStaysWithinSearchContainer(runs: PptxTextRunInfo[], slices: TextMa
 }
 
 /** Whether a word may run from one run into the next. The index joins a slide's
- * runs without a separator, so the end of a shape's text, of a cell and of a
- * line each end a word here. Wrapping keeps the space it breaks at, so only a
+ * runs without a separator, so a tab, an equation and the end of a shape's
+ * text, of a cell and of a line each end a word here. Wrapping keeps the space it breaks at, so only a
  * word too long for its line is taken as two. */
 function runsAdjoin(runs: InternalTextRunInfo[], left: number, right: number): boolean {
   const before = runs[left];
   const after = runs[right];
   return before.renderElementIndex === after.renderElementIndex
     && sameSearchContainer(before, after)
+    && !after.__afterGap
     // Stacked characters follow each other down one column; the next line
     // starts again at the top of another.
     && (after.__stacked ? before.inShapeY < after.inShapeY : before.inShapeY === after.inShapeY);

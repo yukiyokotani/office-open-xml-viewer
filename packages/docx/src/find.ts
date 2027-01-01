@@ -1,6 +1,7 @@
 import { UnitFindController } from '@silurus/ooxml-core/internal/find-controller';
 import { runGlyphRects, runRectVisible } from './overlay-geometry.js';
 import type { DocxTextRunInfo } from './renderer';
+import type { InternalDocxTextRunInfo } from './text-run-projection';
 
 export interface DocxMatchLocation { page: number; }
 
@@ -12,20 +13,32 @@ function sameParagraph(left: DocxTextRunInfo['source'], right: DocxTextRunInfo['
     && left.path.every((step, index) => step === right.path[index]));
 }
 
+/** Whether two runs stand on one line, which advances along their own axis. */
+function sameLine(before: DocxTextRunInfo, after: DocxTextRunInfo): boolean {
+  const matrix = /^matrix\(([^,]+), ([^,]+)/.exec(before.transform ?? '');
+  const [alongX, alongY] = matrix ? [Number(matrix[1]), Number(matrix[2])]
+    : before.transform === undefined ? [1, 0] : [0, 1]; // a quarter turn
+  return Math.abs(alongX * (after.y - before.y) - alongY * (after.x - before.x)) < 0.01;
+}
+
 /** Whether a word may run from one run into the next. The index joins a page's
- * runs without a separator, so a paragraph end, a tab, an inline object and a
- * manual line break between them each end a word here. A word that layout
- * wrapped or hyphenated goes on: both of its parts come from one source run. */
-function runsAdjoin(runs: DocxTextRunInfo[], left: number, right: number): boolean {
+ * runs without a separator, so a paragraph end, a tab, an inline object, a
+ * note's number and a manual line break between them each end a word here. A
+ * word that layout wrapped or hyphenated goes on: both of its parts come from
+ * one source run. */
+function runsAdjoin(runs: InternalDocxTextRunInfo[], left: number, right: number): boolean {
   const before = runs[left];
   const after = runs[right];
-  if (!sameParagraph(before.source, after.source)) return false;
+  if (before.__noteReference || after.__noteReference || !sameParagraph(before.source, after.source)) return false;
   for (let between = left + 1; between < right; between++) {
     if (runs[between].inlineContent !== undefined) return false;
   }
-  // The lines of a turned (vertical) page advance along x.
-  return before.sourceRunIndex === after.sourceRunIndex
-    || (before.transform === undefined ? before.y === after.y : before.x === after.x);
+  // A line's runs are listed from left to right, so of two right-to-left ones
+  // the end of the later meets the start of the earlier.
+  if (before.direction === 'rtl' && after.direction === 'rtl') {
+    return sameLine(before, after) && !/\s$/u.test(after.text) && !/^\s/u.test(before.text);
+  }
+  return before.sourceRunIndex === after.sourceRunIndex || sameLine(before, after);
 }
 
 /** DOCX names each unit as a page; search state and cancellation live in core. */

@@ -45,6 +45,8 @@ it.each([
   ['a formatting change', [{}, { sourceRunIndex: 1 }], false],
   ['a wrap inside the word', [{}, { y: 20 }], false],
   ['a formatting change on a turned page', [{ transform: 'rotate(90deg)' }, { sourceRunIndex: 1, y: 20, transform: 'rotate(90deg)' }], false],
+  ['a formatting change in a turned text box', [{ transform: 'matrix(0.6, 0.8, -0.8, 0.6, 0, 0)' }, { sourceRunIndex: 1, x: 6, y: 8, transform: 'matrix(0.6, 0.8, -0.8, 0.6, 0, 0)' }], false],
+  ['a line break in a turned text box', [{ transform: 'matrix(-1, 0, 0, -1, 0, 0)' }, { sourceRunIndex: 1, y: 20, transform: 'matrix(-1, 0, 0, -1, 0, 0)' }], true],
 ] as const)('ends a whole word at %s: %#', async (_seam, seams, ends) => {
   const runs = seams.map((seam, index) => {
     const { source = 0, ...rest } = seam as { source?: number } & Partial<DocxTextRunInfo>;

@@ -1656,6 +1656,7 @@ export function renderTextBody(
     }
 
     const segCount = segs.length;
+    let afterGap = false;
     for (let vi = 0; vi < segCount; vi++) {
       const li = visual ? visual.order[vi] : vi;
       const seg = segs[li];
@@ -1667,6 +1668,7 @@ export function renderTextBody(
       }
       if (seg.isTab) {
         penX += seg.tabWidthPx ?? 0;
+        afterGap = true;
         continue;
       }
       // Justification advance after this piece (0 when not justifying). Added to
@@ -1686,6 +1688,7 @@ export function renderTextBody(
         paintEquation(ctx, seg, penX, baseline - seg.math.ascent);
         penX += w;
         penX += jext;
+        afterGap = true;
         continue;
       }
       ctx.font = seg.font;
@@ -1978,7 +1981,7 @@ export function renderTextBody(
       }
 
       if (onTextRun && seg.text) {
-        onTextRun({
+        const info: InternalTextRunInfo = {
           text: seg.text,
           inShapeX: penX - bx,
           inShapeY: lineTop - by,
@@ -1993,7 +1996,10 @@ export function renderTextBody(
           rotation: shapeRotation,
           hyperlink: seg.hyperlink,
           ...(seg.uprightDigits ? { __upright: true } : {}),
-        });
+          ...(afterGap ? { __afterGap: true } : {}),
+        };
+        onTextRun(info);
+        afterGap = false;
       }
 
       paintRunDecorations(ctx, seg, penX, segBaseline, segW + jext, glyphPaint, scale, rc.dpr);

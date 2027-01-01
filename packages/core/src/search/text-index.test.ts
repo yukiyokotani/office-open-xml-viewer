@@ -349,3 +349,8 @@ describe('normalizeFindQuery', () => {
       .toEqual([{ text: 'a', term: 0, caseSensitive: false, wholeWord: false, color: 'red' }]);
   });
 });
+
+it('does not take the variation selector of a symbol for a letter', () => {
+  const index = buildTextIndex([{ text: '\u26a0\ufe0fWarning \u2714\ufe0fdone' }]);
+  expect(findMatches(index, ['warning', 'done'], { wholeWord: true })).toHaveLength(2);
+});

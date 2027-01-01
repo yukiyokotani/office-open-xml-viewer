@@ -179,10 +179,12 @@ export function normalizeFindQuery(query: FindQuery, opts: FindMatchesOptions = 
  * before terms could carry colours.
  */
 export function withFindColor<T extends object>(value: T, color: string | undefined): T & { color?: string } {
-  return color === undefined ? value : { ...value, color };
+  return color ? { ...value, color } : value;
 }
 
-const WORD_CHARACTER = /[\p{L}\p{M}\p{N}_]/u;
+// A variation selector (\uFE00-\uFE0F) is a mark too, but picks the look of a
+// symbol as often as that of a letter.
+const WORD_CHARACTER = /(?![\uFE00-\uFE0F])[\p{L}\p{M}\p{N}_]/u;
 
 function isWordCodePoint(codePoint: number | undefined): boolean {
   return codePoint !== undefined && WORD_CHARACTER.test(String.fromCodePoint(codePoint));
