@@ -759,20 +759,30 @@ function measureReference(n: FormulaNode, estimate: Estimate, named: boolean, co
  * area. `places`: how many areas they are tested on, if equal criteria have one
  * result on each. */
 function selection(
-  { args, name }: FormulaNode & { t: 'call' }, parts: Cost[], criteria: number[], times: number, places: number, sheet: SheetCtx,
+  { args, name }: FormulaNode & { t: 'call' }, parts: Cost[], criteria: number[], times: number, places: number, estimate: Estimate, named: boolean,
 ): number {
+  const [sheet] = estimate.corners;
   const lookup = !/IFS?$/u.test(name);
   // The range of a criterion stands before it, and that of a lookup value behind.
   const areaOf = (c: number) => parts[c ? c - 1 : 1]!;
+  /** Whether it is one area for all cells of the rule. */
+  const same = (c: number) => {
+    const extents = extentsOf(args[c ? c - 1 : 1]!, areaOf(c), estimate, named);
+    return !!extents && [0, 1].every((axis) => {
+      const [a, b] = extents.map((both) => both[axis]!) as [Extent, Extent];
+      return a.fixed && a.from === b.from && a.to === b.to;
+    });
+  };
   /** Of a scan. A lookup reads one row, or the filled cells of the first column
    *  of its area and those 20 halvings of it meet; the others are unsupported
    *  for a larger area. */
   const all = criteria.reduce((sum, c) => {
     const { rows, cols, chars, swept } = areaOf(c);
     const line = lookup && swept ? factsOf(swept.first, sheet) : undefined;
-    const size = lookup ? Math.max(Math.min(rows, line ? line.tallest + 20 : rows), cols) : rows * cols;
+    const size = lookup ? Math.max(Math.min(rows, line ? line.tallest + 20 : rows), cols) : Math.min(rows * cols, MAX_AREA_CELLS);
     const text = { ...areaOf(c), chars: Math.max(chars, line?.tallest ? line.fullest / line.tallest : 0) };
-    if (!lookup && size > MAX_AREA_CELLS) return sum;
+    // More cells are unsupported.
+    if (!lookup && rows * cols > size && same(c)) return sum;
     return sum + scan(size, 8, text) + size * text.chars * Math.min(MAX_CRITERIA_TEXT, parts[c]!.wild) / 8;
   }, 0);
   // Only an exact match in a column uses its index.
@@ -797,9 +807,11 @@ function selection(
     return [share, share, 1];
   });
   // Only an index tests so many cells, and no cell of the rule can use one.
-  // A criterion that is no literal leaves out only the cells where it is such a text,
-  // unless the size of the area differs between them too.
-  if (!lookup && facts.every(([share], i) => share && (args[criteria[i]!]!.t === 'lit' || !areaOf(criteria[i]!).swept)) && criteria.some((c) => sizeOf(areaOf(c)) > MAX_AREA_CELLS)) throw new FormulaFailure('unsupported');
+  // One that depends on the text of a cell leaves out that cell alone.
+  if (!lookup && facts.every(([share], i) => {
+    const e = unnamed(args[criteria[i]!]!);
+    return share && (e.t === 'lit' || (share >= 1 && e.t !== 'ref' && !same(criteria[i]!)));
+  }) && criteria.some((c) => sizeOf(areaOf(c)) > MAX_AREA_CELLS)) throw new FormulaFailure('unsupported');
   /** How many different criteria there are, or of those with a value of this kind. */
   const different = (kind?: number) => (
     facts.reduce((product, [, kinds, values], i) => product * (i === kind ? kinds : values), places));
@@ -1066,7 +1078,7 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place: boole
       const moves = (axis: 'row' | 'col') => areas.inputs.some((input) => dependsOn(input.n, axis));
       estimate.units += hashing(all);
       const places = elements === 1 && criteria.every((c) => /^(lit|ref)$/u.test(unnamed(args[c]!).t)) ? estimate.times(moves('row'), moves('col')) : Infinity;
-      all.units += selection(n, parts, criteria, elements * times, places, sheet) / times;
+      all.units += selection(n, parts, criteria, elements * times, places, estimate, named) / times;
     } else {
       // The others read only the cells there are.
       all.units += elements * parts.reduce((sum, a, i) => sum + (!isArea(i) ? 0
