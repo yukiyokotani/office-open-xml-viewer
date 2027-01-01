@@ -7,7 +7,7 @@ use crate::comments::{
 use crate::embedded_fonts::parse_embedded_font_refs;
 use crate::fill::parse_background;
 use crate::limits::{note_layout_master_parse, pptx_internal_limits, pptx_slide_json_limit};
-use crate::markdown::{render_review_comments_md, render_slide_md, MarkdownWriter};
+use crate::markdown::{render_review_comments_md, render_slide_md};
 use crate::master::{
     build_master_bundle, default_text_level_bullets, default_text_level_colors,
     default_text_level_run_properties, parse_layout, parse_master_level_bullets,
@@ -27,6 +27,7 @@ use crate::theme::{
 };
 use crate::types::*;
 use ooxml_common::json_measurement::{measure_json, serialize_json_with_limit};
+use ooxml_common::markdown::MarkdownWriter;
 use ooxml_common::package_session::PackageLimitReporter;
 use ooxml_common::rels::relationship_part_path;
 use ooxml_common::resource::HardResourceLimitKind;
@@ -98,7 +99,8 @@ pub(crate) fn render_markdown_from_shared(
         HardResourceLimitKind::PptxMarkdownBytes,
         pptx_internal_limits().markdown_bytes,
     );
-    let (mut output, mut review_comments) = MarkdownWriter::shared(limit);
+    let mut output = MarkdownWriter::new(limit);
+    let mut review_comments = output.sharing_budget();
     let mut has_comments = false;
     for index in 0..shared.slide_descriptors.len() {
         if index > 0 {

@@ -9,28 +9,22 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-use ooxml_common::markdown::{escape_text, split_lines, TextContext};
+use ooxml_common::markdown::{escape_text, MarkdownWriter, TextContext, REVIEW_COMMENTS_HEADING};
 use serde_json::Value;
 
 use crate::types::SharedString;
 
-/// Append one sheet's table to `out`. `Err(projected)` reports that the
-/// projected output would exceed `limit` bytes; the caller then fails the
-/// whole projection, so the partial `out` is discarded.
+/// Append one sheet's table to `out`. The caller reports a crossing of the
+/// writer's ceiling and discards the partial output.
 pub(crate) fn render_sheet(
     sheet: &Value,
     shared_strings: &[SharedString],
-    out: &mut String,
-    limit: u64,
-) -> Result<(), u64> {
+    out: &mut MarkdownWriter,
+) {
     let name = sheet["name"].as_str().unwrap_or("(unnamed)");
     let _ = writeln!(out, "## {}\n", escape_text(name, TextContext::Heading));
-    if out.len() as u64 > limit {
-        return Err(out.len() as u64);
-    }
-
     let Some(rows) = sheet["rows"].as_array() else {
-        return Ok(());
+        return;
     };
 
     // Find the populated bounding box. Rows are stored sparsely keyed by
@@ -64,13 +58,13 @@ pub(crate) fn render_sheet(
     }
     if max_row == 0 || max_col == 0 {
         // Empty sheet — emit the heading only.
-        return Ok(());
+        return;
     }
 
     // Sparse grid of display strings keyed by (row, col) inside the bbox.
     // Display strings borrow from the sheet JSON and the shared-string table,
     // so repeated references to one long string cost nothing until a row is
-    // written, which happens only after the size admission below.
+    // written.
     let mut grid: BTreeMap<(u32, u32), Cow<'_, str>> = BTreeMap::new();
     for row in rows {
         let row_idx = row["index"].as_u64().unwrap_or(0) as u32;
@@ -94,30 +88,10 @@ pub(crate) fn render_sheet(
     // a value living at the top-left of a merge survives and the rest clear.
     clear_merge_continuation_cells(&sheet["mergeCells"], &mut grid);
 
-    // Every emitted row carries all `n_cols` cells, so bound the projected
-    // output before writing it: a few far-apart cells can otherwise expand
-    // into gigabytes of empty `|  |` columns. A row costs at most 6 bytes per
-    // column (the `--- | ` separator) plus its delimiters and newline.
-    let n_cols = u64::from(max_col - min_col + 1);
-    let mut emitted_rows = 2u64; // header + separator
-    let mut content = 0u64;
-    let mut previous_row = None;
-    for (&(row_idx, _), value) in &grid {
-        content = content.saturating_add(value.len() as u64 * 4);
-        if row_idx != min_row && !value.is_empty() && previous_row != Some(row_idx) {
-            emitted_rows += 1;
-            previous_row = Some(row_idx);
-        }
-    }
-    let projected = (out.len() as u64)
-        .saturating_add(emitted_rows.saturating_mul(n_cols.saturating_mul(6).saturating_add(4)))
-        .saturating_add(content)
-        .saturating_add(1);
-    if projected > limit {
-        return Err(projected);
-    }
-
-    let n_cols = n_cols as usize;
+    // Every emitted row carries all `n_cols` cells, so a few far-apart cells
+    // can expand into gigabytes of empty `|  |` columns. The writer stops
+    // drawing cells at its ceiling, and the row loop ends with it.
+    let n_cols = (max_col - min_col + 1) as usize;
     let row_cells = |row_idx: u32| -> Vec<&str> {
         let mut cells = vec![""; n_cols];
         for ((_, col), value) in grid.range((row_idx, min_col)..=(row_idx, max_col)) {
@@ -128,9 +102,9 @@ pub(crate) fn render_sheet(
     // Header row: use the first row of the bbox. Markdown tables require a
     // header — if the first row is blank we still emit empty headers so
     // downstream renderers parse the rest correctly.
-    write_table_row(out, &row_cells(min_row), n_cols);
-    let sep: Vec<&str> = (0..n_cols).map(|_| "---").collect();
-    let _ = writeln!(out, "| {} |", sep.join(" | "));
+    let escaped = |cell: &str| escape_text(cell, TextContext::TableCell);
+    out.table_row(row_cells(min_row).into_iter().map(escaped));
+    out.table_delimiter(n_cols);
     let mut written_row = min_row;
     for (&(row_idx, _), value) in &grid {
         // Skip fully-empty middle rows to keep output tight.
@@ -138,21 +112,12 @@ pub(crate) fn render_sheet(
             continue;
         }
         written_row = row_idx;
-        write_table_row(out, &row_cells(row_idx), n_cols);
+        out.table_row(row_cells(row_idx).into_iter().map(escaped));
+        if out.exceeded() {
+            return;
+        }
     }
     out.push('\n');
-    Ok(())
-}
-
-fn write_table_row(out: &mut String, row: &[&str], n_cols: usize) {
-    let cells: Vec<String> = (0..n_cols)
-        .map(|i| {
-            row.get(i)
-                .map(|s| escape_text(s, TextContext::TableCell))
-                .unwrap_or_default()
-        })
-        .collect();
-    let _ = writeln!(out, "| {} |", cells.join(" | "));
 }
 
 fn cell_display<'a>(cell: &'a Value, shared_strings: &'a [SharedString]) -> Cow<'a, str> {
@@ -281,25 +246,21 @@ fn clear_merge_continuation_cells(
     }
 }
 
-/// Append one sheet's review comments to `out`. `Err(len)` reports that `out`
-/// grew past `limit` bytes; it is checked after every comment and reply, so
-/// repeated per-comment headings (each carrying the sheet name) cannot grow
-/// the buffer by more than one entry beyond the budget.
+/// Append one sheet's review comments to `out`, which shares the tables'
+/// ceiling. The caller reports a crossing.
 pub(crate) fn render_sheet_comments(
     sheet: &Value,
-    out: &mut String,
+    out: &mut MarkdownWriter,
     has_comments: &mut bool,
-    limit: u64,
-) -> Result<(), u64> {
-    let over = |out: &String| (out.len() as u64 > limit).then_some(out.len() as u64);
+) {
     let Some(comments) = sheet["comments"].as_array() else {
-        return Ok(());
+        return;
     };
     if comments.is_empty() {
-        return Ok(());
+        return;
     }
     if !*has_comments {
-        out.push_str("\n## Review comments\n\n");
+        out.push_str(REVIEW_COMMENTS_HEADING);
         *has_comments = true;
     }
     let sheet_name = sheet["name"].as_str().unwrap_or("(unnamed)");
@@ -310,31 +271,6 @@ pub(crate) fn render_sheet_comments(
         } else {
             ""
         };
-        // Admit the whole entry (heading, root and replies) from an upper
-        // bound of its escaped size before allocating any of it, so a single
-        // oversized author or text cannot be expanded past the budget first.
-        let mut bound = 2 * (sheet_name.len() + cell.len()) as u64 + 32;
-        bound += quoted_comment_bound(
-            comment["author"].as_str().unwrap_or("(unknown)"),
-            comment["rootText"]
-                .as_str()
-                .or_else(|| comment["text"].as_str())
-                .unwrap_or(""),
-            ">",
-        );
-        if let Some(replies) = comment["replies"].as_array() {
-            for reply in replies {
-                bound = bound.saturating_add(quoted_comment_bound(
-                    reply["author"].as_str().unwrap_or("(unknown)"),
-                    reply["text"].as_str().unwrap_or(""),
-                    ">>",
-                ));
-            }
-        }
-        let admitted = (out.len() as u64).saturating_add(bound);
-        if admitted > limit {
-            return Err(admitted);
-        }
         let _ = writeln!(
             out,
             "### {} — {}{}\n",
@@ -346,12 +282,11 @@ pub(crate) fn render_sheet_comments(
             .as_str()
             .or_else(|| comment["text"].as_str())
             .unwrap_or("");
-        write_quoted_comment(
+        out.quoted_comment(
+            1,
             comment["author"].as_str().unwrap_or("(unknown)"),
             text,
-            ">",
             "",
-            out,
         );
         if let Some(replies) = comment["replies"].as_array() {
             for reply in replies {
@@ -360,46 +295,17 @@ pub(crate) fn render_sheet_comments(
                 } else {
                     ""
                 };
-                write_quoted_comment(
+                out.quoted_comment(
+                    2,
                     reply["author"].as_str().unwrap_or("(unknown)"),
                     reply["text"].as_str().unwrap_or(""),
-                    ">>",
                     status,
-                    out,
                 );
-                if let Some(observed) = over(out) {
-                    return Err(observed);
-                }
             }
         }
         out.push('\n');
-        if let Some(observed) = over(out) {
-            return Err(observed);
-        }
-    }
-    Ok(())
-}
-
-/// Upper bound of what [`write_quoted_comment`] appends: escaping at most
-/// doubles the author and the text, and every text line gains the prefix, a
-/// space and a newline.
-fn quoted_comment_bound(author: &str, text: &str, prefix: &str) -> u64 {
-    let lines = ooxml_common::markdown::line_count_bound(text);
-    (2 * author.len() as u64)
-        .saturating_add(2 * text.len() as u64)
-        .saturating_add(lines.saturating_mul(prefix.len() as u64 + 2))
-        .saturating_add(3 * prefix.len() as u64 + 32)
-}
-
-fn write_quoted_comment(author: &str, text: &str, prefix: &str, status: &str, out: &mut String) {
-    let author = escape_text(&author.replace(['\r', '\n'], " "), TextContext::Inline);
-    let _ = writeln!(out, "{prefix} **{author}**{status}");
-    let _ = writeln!(out, "{prefix}");
-    if text.is_empty() {
-        let _ = writeln!(out, "{prefix}");
-    } else {
-        for line in split_lines(text) {
-            let _ = writeln!(out, "{prefix} {}", escape_text(line, TextContext::Inline));
+        if out.exceeded() {
+            return;
         }
     }
 }
@@ -408,6 +314,12 @@ fn write_quoted_comment(author: &str, text: &str, prefix: &str, status: &str, ou
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn rendered(sheet: &Value, shared: &[SharedString]) -> String {
+        let mut out = MarkdownWriter::new(u64::MAX);
+        render_sheet(sheet, shared, &mut out);
+        out.into_string()
+    }
 
     /// A `{"type":"shared","si":N}` cell must resolve to the sharedStrings
     /// table's text — the wire ships only the index, so markdown has to look
@@ -438,8 +350,7 @@ mod tests {
                 }
             ]
         });
-        let mut out = String::new();
-        render_sheet(&sheet, &shared, &mut out, u64::MAX).unwrap();
+        let out = rendered(&sheet, &shared);
         assert!(
             out.contains("Beta"),
             "si=1 must resolve to shared[1] text, got:\n{out}"
@@ -462,8 +373,7 @@ mod tests {
                 }
             ]
         });
-        let mut out = String::new();
-        render_sheet(&sheet, &shared, &mut out, u64::MAX).unwrap();
+        let out = rendered(&sheet, &shared);
         // No populated cells → only the heading is emitted (no table body).
         assert!(!out.contains('|'), "empty sheet must have no table: {out}");
     }
@@ -481,10 +391,9 @@ mod tests {
                 "replies": [{ "author": "Editor", "text": "Updated." }]
             }]
         });
-        let mut out = String::new();
-        let mut has_comments = false;
-
-        render_sheet_comments(&sheet, &mut out, &mut has_comments, u64::MAX).unwrap();
+        let mut out = MarkdownWriter::new(u64::MAX);
+        render_sheet_comments(&sheet, &mut out, &mut false);
+        let out = out.into_string();
 
         assert!(out.starts_with("\n## Review comments\n"), "{out}");
         assert!(out.contains("### Review — B4 (resolved)"), "{out}");
@@ -496,85 +405,45 @@ mod tests {
     }
 
     /// Many comments on one sheet repeat its (possibly long) name in every
-    /// heading; the budget is enforced while they are written.
+    /// heading; the ceiling they share with the tables holds while they are
+    /// written.
     #[test]
-    fn comments_stop_at_the_budget_while_rendering() {
+    fn comments_stop_at_the_ceiling_shared_with_the_tables() {
         let comments: Vec<Value> = (1..=6000)
             .map(|row| json!({ "cellRef": format!("A{row}"), "author": "a", "text": "c" }))
             .collect();
         let sheet = json!({ "name": "n".repeat(16_384), "comments": comments });
-        let mut out = String::new();
-        let mut has_comments = false;
-        let observed = render_sheet_comments(&sheet, &mut out, &mut has_comments, 1 << 20)
-            .expect_err("over budget");
-        assert!(observed > 1 << 20);
-        assert!(out.len() < (1 << 20) + 64 * 1024, "{}", out.len());
+        let limit = 1 << 20;
+        let mut tables = MarkdownWriter::new(limit);
+        let mut out = tables.sharing_budget();
+        render_sheet(&sheet, &[], &mut tables);
+        render_sheet_comments(&sheet, &mut out, &mut false);
+        assert!(tables.exceeded());
+        let retained = tables.into_string().len() + out.into_string().len();
+        assert!(retained as u64 <= limit, "{retained}");
     }
 
-    /// The admission bound covers the worst-case expansion: every lone CR
-    /// starts a prefixed line and every character is escaped.
+    /// Many cells sharing one long shared string, in one row or in many, stop
+    /// at the ceiling instead of being expanded first.
     #[test]
-    fn comment_bound_covers_lone_cr_lines_and_escaping() {
-        for text in ["\r".repeat(512), "#\r".repeat(256), "&~".repeat(256)] {
-            let mut out = String::new();
-            write_quoted_comment("*_", &text, ">>", " (resolved)", &mut out);
-            let bound = quoted_comment_bound("*_", &text, ">>");
-            assert!(out.len() as u64 <= bound, "{} > {bound}", out.len());
-        }
-    }
-
-    /// One oversized comment is rejected from its size bound before any of
-    /// it is escaped or written.
-    #[test]
-    fn a_single_oversized_comment_is_admitted_before_writing() {
-        let sheet = json!({
-            "name": "S",
-            "comments": [{ "cellRef": "A1", "author": "*".repeat(1 << 20), "text": "c" }],
-        });
-        let mut out = String::new();
-        let mut has_comments = false;
-        let observed = render_sheet_comments(&sheet, &mut out, &mut has_comments, 1 << 20)
-            .expect_err("over budget");
-        assert!(observed > 1 << 20);
-        assert!(out.len() < 1024, "{}", out.len());
-    }
-
-    /// Many cells sharing one long shared string are admitted against the
-    /// budget from borrowed display strings; nothing is copied per cell.
-    #[test]
-    fn repeated_shared_strings_are_admitted_before_expansion() {
+    fn repeated_shared_strings_stop_at_the_ceiling() {
         let shared = vec![SharedString {
             text: "s".repeat(32_767),
             runs: None,
             ..Default::default()
         }];
-        let cells: Vec<Value> = (1..=8192)
-            .map(|row| json!({ "col": 1, "row": row, "value": { "type": "shared", "si": 0 } }))
+        let cell = |row: u32, col: u32| json!({ "col": col, "row": row, "value": { "type": "shared", "si": 0 } });
+        let down: Vec<Value> = (1..=8192)
+            .map(|row| json!({ "index": row, "cells": [cell(row, 1)] }))
             .collect();
-        let rows: Vec<Value> = cells
-            .into_iter()
-            .enumerate()
-            .map(|(i, cell)| json!({ "index": i + 1, "cells": [cell] }))
-            .collect();
-        let sheet = json!({ "name": "S", "rows": rows });
-        let mut out = String::new();
-        let projected = render_sheet(&sheet, &shared, &mut out, 64 << 20).expect_err("over budget");
-        assert!(projected > 64 << 20);
-        assert!(out.len() < 1024, "{}", out.len());
-    }
-
-    /// A long sheet name on an otherwise empty sheet is charged before the
-    /// empty-sheet early return.
-    #[test]
-    fn empty_sheet_headings_are_charged_to_the_budget() {
-        let sheet = json!({ "name": "n".repeat(4096) });
-        let mut out = String::new();
-        assert_eq!(
-            render_sheet(&sheet, &[], &mut out, 1024),
-            Err(out.len() as u64)
-        );
-        let mut out = String::new();
-        assert_eq!(render_sheet(&sheet, &[], &mut out, u64::MAX), Ok(()));
+        let across: Vec<Value> = (1..=8192).map(|col| cell(1, col)).collect();
+        for rows in [json!(down), json!([{ "index": 1, "cells": across }])] {
+            let mut out = MarkdownWriter::new(1 << 20);
+            render_sheet(&json!({ "name": "S", "rows": rows }), &shared, &mut out);
+            assert!(out.exceeded());
+            assert!(out.observed() < (1 << 20) + 32_768, "{}", out.observed());
+            assert!(out.into_string().len() <= 1 << 20);
+        }
     }
 
     fn text_cell(row: u32, col: u32, text: &str) -> Value {
@@ -614,8 +483,7 @@ mod tests {
                 { "top": 5, "left": 1, "bottom": 1048576, "right": 16384 }
             ]),
         );
-        let mut out = String::new();
-        render_sheet(&sheet, &[], &mut out, u64::MAX).unwrap();
+        let out = rendered(&sheet, &[]);
         assert_eq!(
             out,
             "## S\n\n| a |  |  |\n| --- | --- | --- |\n|  |  | e |\n\n"
@@ -633,8 +501,7 @@ mod tests {
                 1000
             ]),
         );
-        let mut out = String::new();
-        render_sheet(&sheet, &[], &mut out, u64::MAX).unwrap();
+        let out = rendered(&sheet, &[]);
         assert_eq!(
             out.lines().count(),
             5,
@@ -649,24 +516,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             Value::Null,
         );
-        let mut out = String::new();
-        let projected = render_sheet(&sheet, &[], &mut out, 1 << 20).expect_err("over budget");
-        assert!(projected > 1 << 20);
+        let mut out = MarkdownWriter::new(1 << 20);
+        render_sheet(&sheet, &[], &mut out);
+        assert!(out.exceeded());
 
-        // The projection is an upper bound of the written table: with the
-        // limit at the projected size the table fits, one byte less fails.
+        // The ceiling counts the written bytes, not an estimate of them: a
+        // table of exactly that size fits, one byte less fails.
         let sheet = sheet_of(&[(1, 1, "a"), (1, 16_384, "z")], Value::Null);
-        let mut probe = String::new();
-        render_sheet(&sheet, &[], &mut probe, u64::MAX).unwrap();
-        let mut out = String::new();
-        let heading = "## S\n\n".len() as u64;
-        let projected = render_sheet(&sheet, &[], &mut out, heading).expect_err("over budget");
-        assert!(
-            projected >= probe.len() as u64,
-            "{projected} < {}",
-            probe.len()
-        );
-        let mut out = String::new();
-        render_sheet(&sheet, &[], &mut out, projected).expect("fits its projection");
+        let exact = rendered(&sheet, &[]).len() as u64;
+        for (limit, exceeded) in [(exact, false), (exact - 1, true)] {
+            let mut out = MarkdownWriter::new(limit);
+            render_sheet(&sheet, &[], &mut out);
+            assert_eq!(out.exceeded(), exceeded, "{limit}");
+        }
     }
 }
