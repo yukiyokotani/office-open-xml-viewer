@@ -925,6 +925,12 @@ pub struct ShapeAnchor {
     pub anchor_ext_cx: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_ext_cy: Option<i64>,
+    /// The anchor holds the box after a quarter turn (see
+    /// `ooxml_common::drawing::anchor_holds_turned_box`); the object's own box
+    /// has the same centre with width and height exchanged. Internal channel
+    /// to the renderer's anchor resolver, not part of the public model type.
+    #[serde(rename = "__turnedBox", skip_serializing_if = "std::ops::Not::not")]
+    pub turned_box: bool,
     pub shapes: Vec<ShapeInfo>,
 }
 
@@ -1600,6 +1606,12 @@ pub struct ImageAnchor {
     pub anchor_ext_cx: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_ext_cy: Option<i64>,
+    /// The anchor holds the box after a quarter turn (see
+    /// `ooxml_common::drawing::anchor_holds_turned_box`); the object's own box
+    /// has the same centre with width and height exchanged. Internal channel
+    /// to the renderer's anchor resolver, not part of the public model type.
+    #[serde(rename = "__turnedBox", skip_serializing_if = "std::ops::Not::not")]
+    pub turned_box: bool,
     /// `<xdr:pic><xdr:spPr><a:xfrm><a:ext cx cy>` in EMU: the raw child
     /// transform extent (normative fact). Library policy: only untagged models
     /// with `editAs == "oneCell"` size from it. A tagged `twoCellAnchor` takes
