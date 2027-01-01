@@ -5,6 +5,40 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.92.2 — 2027-01-02
+
+Compatible patch release. No migration is required.
+
+- **Excel: drawings over frozen rows and columns:** the part of a picture, shape,
+  chart or slicer over the frozen cells was not drawn, so a logo in a frozen
+  header was missing. It now shows, and can be clicked (#3200, thanks to
+  @hannnnn-l).
+- **Excel and charts: minutes in date formats:** `m` and `mm` showed the month in
+  formats with text between hours and minutes, such as `h"時"mm"分"`. They now show
+  the minutes wherever Excel does.
+- **Excel: turned objects:** shapes, pictures, connectors and groups turned by about a
+  quarter turn were drawn with width and height exchanged and outside their cells.
+- **XLS:** a workbook with a turned or grouped line without width or height now opens.
+- **PowerPoint, Word and Excel:** a turned shape in a group that is stretched more in
+  one direction now keeps the proportions that Office gives it.
+- **PowerPoint:** tables in the seven Dark Style 1 styles now have the fills and rules
+  that PowerPoint draws.
+- **Word: documents that did not open:** a section that ends exactly at the page edge,
+  and about 80 or more continuous sections with columns, no longer stop a document
+  from opening. Documents with many such sections also open faster.
+- **Word: text around drawings and tables:** text no longer runs over
+  - a drawing of the header that body text is to wrap around,
+  - a drawing of the same header or footer,
+  - a table placed from the page or its margins in a section with columns,
+  - a drawing on the same page that is anchored in a later section.
+- **Word: drawings that cross the bottom of the page** were cut, and a text box could
+  lose all its text. In documents of Word 2010 and earlier, and in vertical text,
+  they are now raised as in Word.
+- **Word: a table that may not overlap a text frame** stays on the page when neither the
+  room above nor below the frame is large enough.
+- **Word and ODT: ruby text and note numbers** now use the letter forms of their own
+  language, for example Chinese forms in a Japanese document.
+
 ## 0.92.1 — 2027-01-01
 
 Compatible patch release. No migration is required.
