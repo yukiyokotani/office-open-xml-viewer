@@ -1060,6 +1060,23 @@ mod tests {
         assert_eq!(channels_to_hex(shaded, 1.0), "00BC00");
     }
 
+    /// Rectangles with `<a:shade>` read from a PowerPoint for Windows PDF.
+    #[test]
+    fn linear_shade_matches_powerpoint_rectangles() {
+        for (hex, val, expected) in [
+            ("12BFD8", 0.2, "045B68"),
+            ("12BFD8", 0.4, "087E8F"),
+            ("12BFD8", 0.6, "0C98AC"),
+            ("804020", 0.2, "3B1A0A"),
+            ("804020", 0.4, "532711"),
+            ("804020", 0.6, "653117"),
+        ] {
+            let shaded =
+                apply_shade_channels(hex_to_channels(hex), val, TintMode::PowerPointLinear);
+            assert_eq!(channels_to_hex(shaded, 1.0), expected, "{hex} {val}");
+        }
+    }
+
     /// PowerPoint applies `shade` in linear sRGB before subsequent HSL
     /// transforms. Word's encoded-channel interpretation remains unchanged.
     #[test]
