@@ -198,9 +198,8 @@ function sourceWorker(
   return modelSourceWorker(worker, {
     discriminator: 'kind',
     load,
-    parseMessage: (wire) => ({ ...wire, source: load.module, sourceOwnerUrl,
-      ...(tableRowHeightRule ? { tableRowHeightRule } : {}),
-      ...(load.transfer.length ? { sourceTransfer: load.transfer } : {}) }),
+    sourceOwnerUrl,
+    parseFields: tableRowHeightRule ? { tableRowHeightRule } : {},
   });
 }
 

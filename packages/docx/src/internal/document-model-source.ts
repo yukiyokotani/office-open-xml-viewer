@@ -42,20 +42,6 @@ import { selectModelSource, beginModelSourceLoad, effectiveModelSources, modelSo
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { disposeOnAbort } from '@silurus/ooxml-core/internal/abort';
 import { documentVertAliasOpener } from '../vert-feature-alias-load.js';
-/** Parse-request fields for an application-selected model source. */
-function modelSourceFields(
-  load: AdmittedModelSourceLoad,
-): { source: AdmittedModelSourceLoad['module']; sourceTransfer?: readonly Transferable[]; sourceOwnerUrl: string } {
-  // The source owner is an opt-in ESM sidecar. An inline OOXML worker contains
-  // only this URL and imports the sidecar after a source is selected.
-  const sourceOwnerUrl = resolveBundledAssetUrl(new URL(
-    import.meta.env.DEV ? './worker-document-source.ts' : './docx-source-worker.mjs',
-    import.meta.url,
-  ).href, import.meta.url);
-  return load.transfer.length > 0
-    ? { source: load.module, sourceTransfer: load.transfer, sourceOwnerUrl }
-    : { source: load.module, sourceOwnerUrl };
-}
 
 type SourceDocxFriend = Pick<DocxDocument, keyof DocxDocument> & Record<
   '_metrics' | '_cjkFallback' | '_regionalFormat' | '_parse' | '_mode' | '_threeD' | '_regionMap' |
@@ -609,12 +595,16 @@ function sourceWorker(
   opts: LoadOptions,
   adoptView: (value: boolean | undefined) => void,
 ): Worker {
+  const sourceOwnerUrl = resolveBundledAssetUrl(new URL(
+    import.meta.env.DEV ? './worker-document-source.ts' : './docx-source-worker.mjs',
+    import.meta.url,
+  ).href, import.meta.url);
   const listeners = new Map<EventListenerOrEventListenerObject, EventListener>();
   return modelSourceWorker(worker, {
     discriminator: 'type',
     load,
-    parseMessage: (wire) => ({ ...wire, ...modelSourceFields(load),
-      ...(opts.showTrackedChanges === undefined ? {} : { showTrackedChanges: opts.showTrackedChanges }) }),
+    sourceOwnerUrl,
+    parseFields: opts.showTrackedChanges === undefined ? {} : { showTrackedChanges: opts.showTrackedChanges },
     member: (target, key) => {
       if (key === 'addEventListener') return (
         type: string, listener: EventListenerOrEventListenerObject, options?: AddEventListenerOptions,

@@ -1,11 +1,27 @@
 //! Shared `<a:prstGeom>` helpers (ECMA-376 Part 1 §20.1.9.18
 //! `CT_PresetGeometry2D`).
 
+use crate::xml_node::child;
 use roxmltree::Node;
 
 /// Most adjust handles any preset shape declares (`adj1`..`adj8`,
 /// presetShapeDefinitions.xml).
 pub const MAX_PRESET_ADJUST_HANDLES: usize = 8;
+
+/// The `<a:gd>` guides of a preset geometry or text warp's `<a:avLst>`, in
+/// document order (ECMA-376 Part 1 §20.1.9.5 `avLst`, §20.1.9.11 `gd`).
+pub fn adjust_guides<'a, 'i: 'a>(preset: Node<'a, 'i>) -> impl Iterator<Item = Node<'a, 'i>> {
+    child(preset, "avLst")
+        .into_iter()
+        .flat_map(|list| list.children())
+        .filter(|node| node.is_element() && node.tag_name().name() == "gd")
+}
+
+/// The text after `val ` in a guide's `fmla`, untrimmed. `None` for a guide
+/// without a formula or with any other one.
+pub fn guide_operand<'a>(guide: Node<'a, '_>) -> Option<&'a str> {
+    guide.attribute("fmla")?.strip_prefix("val ")
+}
 
 /// Parse the adjust handles from a `<a:prstGeom>`'s `<a:avLst>` into an
 /// `adj1..adj8`-ordered vector for the shared preset engine.
@@ -18,25 +34,12 @@ pub const MAX_PRESET_ADJUST_HANDLES: usize = 8;
 /// A `fmla` that is not `val <number>` reads as `None`. Trailing `None`s are
 /// trimmed, so a plain rect/ellipse yields an empty vector.
 pub fn parse_preset_adj(prst_geom: Node) -> Vec<Option<f64>> {
-    let Some(av) = prst_geom
-        .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "avLst")
-    else {
-        return Vec::new();
-    };
-    let gd_nodes: Vec<Node> = av
-        .children()
-        .filter(|n| n.is_element() && n.tag_name().name() == "gd")
-        .collect();
+    let gd_nodes: Vec<Node> = adjust_guides(prst_geom).collect();
     if gd_nodes.is_empty() {
         return Vec::new();
     }
 
-    let parse_val = |gd: &Node| -> Option<f64> {
-        gd.attribute("fmla")
-            .and_then(|f| f.strip_prefix("val "))
-            .and_then(|s| s.trim().parse::<f64>().ok())
-    };
+    let parse_val = |gd: &Node| -> Option<f64> { guide_operand(*gd)?.trim().parse().ok() };
 
     let named = gd_nodes.iter().any(|n| n.attribute("name").is_some());
     let mut out: Vec<Option<f64>> = (1..=MAX_PRESET_ADJUST_HANDLES)

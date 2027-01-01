@@ -158,8 +158,7 @@ function sourceWorker(
   return modelSourceWorker(worker, {
     discriminator: 'type',
     load,
-    parseMessage: (wire) => ({ ...wire, source: load.module, sourceOwnerUrl,
-      ...(load.transfer.length ? { sourceTransfer: load.transfer } : {}) }),
+    sourceOwnerUrl,
     member: (target, key) => {
       if (key === 'addEventListener') return (type: string, listener: EventListener) => {
         if (type !== 'message') return target.addEventListener(type, listener);

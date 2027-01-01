@@ -1,18 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { deferred } from './deferred.js';
 import { BoundedRawPartCache } from './bounded-raw-part-cache.js';
 
 function blob(bytes: number, type = ''): Blob {
   return new Blob([new Uint8Array(bytes)], { type });
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
 }
 
 describe('BoundedRawPartCache', () => {

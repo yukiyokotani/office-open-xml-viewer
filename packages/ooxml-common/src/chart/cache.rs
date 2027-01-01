@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) use crate::xml_node::{attr, child};
+pub(super) use crate::xml_node::{attr, attr_flag, child};
 
 /// Retain one custom of-pie split atomically. The limit bounds the owned wire
 /// vector before allocation/serialization; an oversized list is unresolved,

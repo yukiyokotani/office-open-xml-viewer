@@ -21,7 +21,7 @@
 //
 // `distribute` also fills the paragraph's last line and adds pitch between the
 // letters of a word. The RENDERER owns both: it decides which lines to justify,
-// counts the openings between letters itself (paragraph.ts
+// counts the openings between letters itself (line-slack.ts
 // distributeCharacterSlack) and asks this module whether the line has a word gap
 // at all. How much of the slack each opening takes is
 // `word-justified-stretch-order`.

@@ -5,7 +5,7 @@ import { syntheticDocxModel } from '../testing/synthetic-document.js';
 import { documentLayoutValidationEnabled } from './validation-policy.js';
 import type { DocParagraph, DocTable } from '../types.js';
 import { tableColumnLayoutInput } from '../parser-model.js';
-import { layoutParagraph } from './paragraph.js';
+import { layoutParagraph } from './paragraph-slice.js';
 import { isProcessedPlainDataRoot, sealPlainData } from './plain-data.js';
 import { acquireRetainedTable } from './table-acquisition.js';
 import type {

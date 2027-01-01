@@ -1,14 +1,9 @@
 import { OoxmlResourceLimitError } from '@silurus/ooxml-core';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { describe, expect, it, vi } from 'vitest';
 import { PptxPresentation } from './presentation.js';
 import type { Slide } from './types.js';
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
 
 function slide(): Slide {
   return {

@@ -8,7 +8,7 @@ import {
   wordGridLineAdmissionExtentPt,
   wordVerticalRlFinalLineAdmissionExtentPt,
 } from './body-pagination-compatibility.js';
-import { engineContinuation, sliceParagraphLayout } from './paragraph.js';
+import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
 import type { ParagraphLayout, WritingMode } from './types.js';
 
 export interface ParagraphFragmentCursor {
@@ -322,7 +322,10 @@ export function selectParagraphFragment(
     fragment,
     nextCursor: nextBoundary === null ? null : Object.freeze({
       boundary: nextBoundary,
-      sourceRangeStart: fragment.lines.at(-1)!.range.end,
+      // A line's range excludes the explicit break that ends it. The next
+      // retained line owns the source start after that gap; the end of this
+      // fragment's last line would lose the break when the rest is remeasured.
+      sourceRangeStart: acquired.lines[end]!.range.start,
       wholeParagraphHasPlacements,
     }),
     requiresFreshFlowRegion: false,

@@ -18,6 +18,8 @@ import {
   imageEffectFrame,
   imageEffectOutsetPeriods,
   imageNaturalSize,
+  hexRgb,
+  EMU_PER_INCH,
   dropCachedDerivedBitmapNamespace,
   getCachedBitmapByPath,
   getCachedDerivedBitmap,
@@ -289,9 +291,7 @@ async function drawingMLTileCell(
 }
 
 function applyExactColorReplacement(data: ImageData, colorHex: string): void {
-  const red = parseInt(colorHex.slice(0, 2), 16);
-  const green = parseInt(colorHex.slice(2, 4), 16);
-  const blue = parseInt(colorHex.slice(4, 6), 16);
+  const [red, green, blue] = hexRgb(colorHex);
   for (let index = 0; index < data.data.length; index += 4) {
     if (data.data[index] === red
       && data.data[index + 1] === green
@@ -320,11 +320,10 @@ async function applyColorEffects(
     if (vmlStrokePattern) {
       // Part 4 §19.1.2.21 color2 is a black/coloured predicate, not a
       // luminance transfer. Preserve source alpha and the exact native grid.
-      const rgb = (hex: string) => [0,2,4].map(i => parseInt(hex.slice(i,i+2),16));
-      const black=rgb(vmlStrokePattern.clr1), colored=rgb(vmlStrokePattern.clr2);
+      const black=hexRgb(vmlStrokePattern.clr1), colored=hexRgb(vmlStrokePattern.clr2);
       for(let i=0;i<data.data.length;i+=4) {
         const value=data.data[i]===0 && data.data[i+1]===0 && data.data[i+2]===0 ? black : colored;
-        data.data[i]=value[0]!; data.data[i+1]=value[1]!; data.data[i+2]=value[2]!;
+        data.data[i]=value[0]; data.data[i+1]=value[1]; data.data[i+2]=value[2];
       }
     }
   }, {
@@ -514,7 +513,7 @@ function imageDecodeRequests(
           ...(image.effectHost
             ? { hostRotation: image.effectHost.rotation, hostFlipH: image.effectHost.flipH, hostFlipV: image.effectHost.flipV }
             : { hostRotation: image.rotation, hostFlipH: image.flipH, hostFlipV: image.flipV }),
-          ...(sampledDpi === undefined ? {} : { emuPerPixelX: 914400 / sampledDpi.x, emuPerPixelY: 914400 / sampledDpi.y }),
+          ...(sampledDpi === undefined ? {} : { emuPerPixelX: EMU_PER_INCH / sampledDpi.x, emuPerPixelY: EMU_PER_INCH / sampledDpi.y }),
         } } : {}),
       ...(image.vmlStrokePattern === undefined ? {} : { vmlStrokePattern: image.vmlStrokePattern as Duotone }),
       widthPt: raster.widthPt,

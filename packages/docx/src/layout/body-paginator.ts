@@ -134,7 +134,12 @@ import {
   type HostFloatBottomMarginPlan,
   type PageAnchorInputEvent,
 } from './anchor-line-deferral.js';
-import { anchorAxisOwnership, engineContinuation, paragraphContinuingPrefixAdvancesPt, sliceParagraphLayout } from './paragraph.js';
+import { anchorAxisOwnership } from './anchor-resolved-geometry.js';
+import {
+  engineContinuation,
+  paragraphContinuingPrefixAdvancesPt,
+  sliceParagraphLayout,
+} from './paragraph-slice.js';
 import { unionLayoutRects } from './rect-union.js';
 import { FLOAT_OVERLAP_EPS } from '../float-layout.js';
 import {

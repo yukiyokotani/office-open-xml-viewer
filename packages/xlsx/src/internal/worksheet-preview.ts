@@ -1,3 +1,4 @@
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import type { Row, Worksheet } from '../types.js';
 import type { WorksheetPreviewBlocker } from '../worksheet-pull-codec.js';
 
@@ -8,9 +9,8 @@ type Waiter = { row: number; resolve: () => void; reject: (reason: unknown) => v
  * The row array is shared with the final model, but cache admission remains
  * transactional until terminal ACK. */
 export class WorksheetPreview {
-  readonly ready: Promise<Worksheet>;
-  private resolveReady!: (worksheet: Worksheet) => void;
-  private rejectReady!: (reason: unknown) => void;
+  private readonly readiness = deferred<Worksheet>();
+  readonly ready: Promise<Worksheet> = this.readiness.promise;
   private settledReady = false;
   private waiters: Waiter[] = [];
   worksheet: Worksheet | null = null;
@@ -22,10 +22,6 @@ export class WorksheetPreview {
   failure: unknown;
 
   constructor(readonly rows: Row[]) {
-    this.ready = new Promise<Worksheet>((resolve, reject) => {
-      this.resolveReady = resolve;
-      this.rejectReady = reject;
-    });
     // Ordinary getWorksheet callers never await ready. Its rejection must not
     // become an unhandled promise when a pull fails before a viewer joins it.
     void this.ready.catch(() => undefined);
@@ -60,7 +56,7 @@ export class WorksheetPreview {
     this.failure = reason;
     if (!this.settledReady) {
       this.settledReady = true;
-      this.rejectReady(reason);
+      this.readiness.reject(reason);
     }
     for (const waiter of this.waiters.splice(0)) waiter.reject(reason);
   }
@@ -75,7 +71,7 @@ export class WorksheetPreview {
 
   private resolveFirst(worksheet: Worksheet): void {
     this.settledReady = true;
-    this.resolveReady(worksheet);
+    this.readiness.resolve(worksheet);
   }
 
   private flush(): void {

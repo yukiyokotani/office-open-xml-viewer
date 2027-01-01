@@ -1,3 +1,4 @@
+import { hexRgb } from '../shape/hex-rgb';
 import type { ChartThreeD } from '../types/chart';
 
 /** Effective omitted-view camera isolated by the S1-S5 Office boundary set. */
@@ -13,10 +14,8 @@ export function scaleHexColor(color: string, factor: number): string {
   const value = color.replace(/^#/, '');
   if (!/^[0-9a-f]{6}$/i.test(value) || !Number.isFinite(factor)) return color;
   const bounded = Math.max(0, factor);
-  const channel = (offset: number) => Math.max(0, Math.min(255,
-    Math.round(Number.parseInt(value.slice(offset, offset + 2), 16) * bounded),
-  )).toString(16).padStart(2, '0');
-  return `#${channel(0)}${channel(2)}${channel(4)}`.toUpperCase();
+  return `#${hexRgb(value).map((channel) => Math.max(0, Math.min(255, Math.round(channel * bounded)))
+    .toString(16).padStart(2, '0')).join('')}`.toUpperCase();
 }
 
 /** Surface-only automatic material response.

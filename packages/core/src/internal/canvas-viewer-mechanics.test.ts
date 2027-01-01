@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from './deferred.js';
 import { createSlotHost } from '../viewer/slot-scroller.js';
 import {
   CanvasLoadingIndicator,
@@ -304,12 +305,6 @@ describe('CanvasViewerErrorRouter', () => {
 class Resource {
   destroyed = false;
   destroy(): void { this.destroyed = true; }
-}
-
-function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
-  let resolvePromise: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((resolve) => { resolvePromise = resolve; });
-  return { promise, resolve: resolvePromise };
 }
 
 describe('TerminalResourceOwner', () => {
