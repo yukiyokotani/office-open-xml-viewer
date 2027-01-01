@@ -86,6 +86,9 @@ export interface ParagraphAcquisitionOptions {
     AnchorReferenceFramesInput,
     'page' | 'margin' | 'column' | 'pageParity' | 'pageBandDistances'
   >>;
+  /** The side margins of the section the page opens with, where they are not
+   * those of `anchorFrames` (word-page-anchor-region-registration). */
+  readonly pageOpeningMargins?: Readonly<{ marginLeft: number; marginRight: number }>;
   /** Real page and enclosing column frames for page-positioned story VML. */
   readonly storyAnchorFrames?: ParagraphAcquisitionOptions['anchorFrames'];
   readonly acquireCompleteStory?: CompleteTextBoxStoryAcquirer;

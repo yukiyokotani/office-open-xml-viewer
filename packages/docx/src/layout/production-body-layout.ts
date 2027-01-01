@@ -185,6 +185,7 @@ import {
   anchorObstacleMove,
   projectPhysicalAnchorResult,
   resizeResolvedAnchorGeometry,
+  withSideMargins,
 } from './anchor-resolved-geometry.js';
 import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
@@ -786,6 +787,7 @@ function acquireBodyParagraphAtLocation(
             sourceRangeStart: continuation.sourceRangeStart,
           }),
       anchorFrames: bodyAnchorReferenceFrames(state),
+      ...(location.anchorMargins ? { pageOpeningMargins: location.anchorMargins } : {}),
       ...(hasPagePositionedStoryAnchor(paragraph)
         ? { storyAnchorMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
         : {}),
@@ -2149,6 +2151,7 @@ function measureBodyParagraphEntry(
           acquiredGroup = acquired;
         },
         ...(frozen ? { frozenYPt: frozen.yPt } : {}),
+        ...(request.location.anchorMargins ? { pageOpeningMargins: request.location.anchorMargins } : {}),
       },
     );
     if (!acquiredGroup) throw new Error('Body frame acquisition omitted its retained group');
@@ -3788,10 +3791,14 @@ function prescanBodyPageAnchors(
       : undefined;
     const uprightFrames = verticalSpace
       ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
-      : frames;
+      : request.location.anchorMargins ? withSideMargins(frames, request.location.anchorMargins) : frames;
+    // word-page-anchor-region-registration: the width counts from the margins
+    // of the anchor's section.
     const authored = resolveAnchorFrame({
       acquisition: payloads[0]!.run.anchorAcquisitionInput,
       frames: uprightFrames,
+      ...(verticalSpace ? {}
+        : { sizeFrames: anchor.sectionMargins ? withSideMargins(frames, anchor.sectionMargins) : frames }),
     });
     // An anchor without a position or a wrap kind has no place: its paragraph
     // leaves the drawing out and says why.
@@ -5540,6 +5547,8 @@ type FrameBoxAcquisitionOptions = Readonly<{
   /** A footer's page-placed frame: its overflow clamp uses the page
    * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   pageOverflowClamp?: true;
+  /** BodyAcquisitionLocation.anchorMargins, for the drawings of the frame. */
+  pageOpeningMargins?: BodyAcquisitionLocation['anchorMargins'];
 }>;
 
 function resolveFrameBox(
@@ -5626,6 +5635,7 @@ function resolveFrameBox(
       });
     },
     anchorFrames: bodyAnchorReferenceFrames(state),
+    ...(acquisition.pageOpeningMargins ? { pageOpeningMargins: acquisition.pageOpeningMargins } : {}),
   });
   onAcquired?.(acquired);
   const box: FrameBox = {

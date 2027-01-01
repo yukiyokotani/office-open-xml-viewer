@@ -134,6 +134,7 @@ import {
   wrapExclusionFloatRects,
 } from './anchor-line-reference.js';
 import {
+  isPlacedFromPage,
   anchorAxisOwnership,
   anchorCollisionBlockers,
   anchorObstacleMove,
@@ -144,6 +145,7 @@ import {
   resizeResolvedAnchorGeometry,
   uprightDrawingLocalRectToLogical,
   uprightPhysicalDrawingTransform,
+  withSideMargins,
 } from './anchor-resolved-geometry.js';
 import { linesBlockReflected, underlinesOverSide } from './line-decorations.js';
 import {
@@ -433,11 +435,16 @@ function acquireAnchorOccurrence(
     cellFrames = wordRotatedCellPictureFrames(cellPictureTurn, cellLineLengthPt, options.placement.startYPt,
       resolveAnchorObjectSize(outer.run.anchorAcquisitionInput, referenceFrames)?.heightPt ?? 0);
   }
+  // word-page-anchor-region-registration
+  const bodyAnchor = !coordinateSpace && options.anchorCellBounds === undefined;
+  const pageMargins = bodyAnchor ? options.pageOpeningMargins : undefined;
+  const pageFrames = pageMargins ? withSideMargins(referenceFrames, pageMargins) : null;
   let acquiredResult = resolveAnchorFrame({
     acquisition: outer.run.anchorAcquisitionInput,
-    frames: cellFrames ?? referenceFrames,
-    ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
+    frames: cellFrames ?? pageFrames ?? referenceFrames,
+    ...(cellFrames || pageFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  const fromPage = bodyAnchor && isPlacedFromPage(acquiredResult);
   let cutByRotatedCell = false;
   if (cellPictureTurn) {
     cellFrames = null;
@@ -839,6 +846,7 @@ function acquireAnchorOccurrence(
       relativeHeight: behavior.relativeHeight,
       sourceOrder: outer.runIndex,
       ...(readsPageParity ? { pageDependent: true as const } : {}),
+      ...(fromPage ? { placedFromPage: true as const } : {}),
       horizontalOwnership: anchorAxisOwnership(
         effectiveResult,
         'horizontal',
