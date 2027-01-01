@@ -18,7 +18,7 @@
 //! keeps its own media pipeline and only borrows the resolution logic.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// ECMA-376 Part 2 §9.3.2 `TargetMode`: whether a relationship's `Target`
 /// names a part *inside* the package (`Internal`, the default) or an external
@@ -105,6 +105,21 @@ pub fn parse_rels_document(doc: &roxmltree::Document<'_>) -> BTreeMap<String, Re
         );
     }
     map
+}
+
+/// `rId → Target` of a parsed `.rels` part, for callers that need neither the
+/// type nor the mode. Internal part names and External URLs are both kept
+/// verbatim.
+pub fn raw_targets(relationships: BTreeMap<String, RelTarget>) -> HashMap<String, String> {
+    relationships
+        .into_iter()
+        .map(|(id, relationship)| (id, relationship.target))
+        .collect()
+}
+
+/// [`raw_targets`] of [`parse_rels`].
+pub fn parse_raw_targets(xml: &str) -> HashMap<String, String> {
+    raw_targets(parse_rels(xml))
 }
 
 /// Target of the first relationship, in document order, whose `Type` is one
@@ -278,6 +293,13 @@ pub fn resolve_part_name(source_part: &str, target: &str) -> Option<String> {
         return None;
     }
     Some(name)
+}
+
+/// [`resolve_part_name`] for callers that look the part up by a plain string:
+/// an invalid target becomes the empty key, which names no part, so they
+/// follow their missing-part path.
+pub fn resolve_part_lookup_key(source_part: &str, target: &str) -> String {
+    resolve_part_name(source_part, target).unwrap_or_default()
 }
 
 /// One normalized part-name segment (see [`resolve_part_name`]): non-empty,

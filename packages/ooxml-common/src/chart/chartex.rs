@@ -2780,11 +2780,8 @@ pub(super) fn parse_chartex_boxwhisker(
         let vis = s
             .descendants()
             .find(|n| n.is_element() && n.tag_name().name() == "visibility");
-        let bool_attr = |name: &str, dflt: bool| {
-            vis.and_then(|v| attr(&v, name))
-                .map(|s| s == "1" || s == "true")
-                .unwrap_or(dflt)
-        };
+        let bool_attr =
+            |name: &str, dflt: bool| vis.and_then(|v| attr_flag(&v, name)).unwrap_or(dflt);
         let quartile_method = s
             .descendants()
             .find(|n| n.is_element() && n.tag_name().name() == "statistics")

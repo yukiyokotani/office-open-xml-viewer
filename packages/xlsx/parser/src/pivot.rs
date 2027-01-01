@@ -3,6 +3,7 @@ use ooxml_common::{
     depth::parse_guarded,
     ns::{is_x_ns, relationships},
     retained_package::FormatPackage,
+    xml_node::attr_flag,
     xstring::{xstring, xstring_attr},
 };
 
@@ -467,7 +468,7 @@ fn parse_pivot_table(
                 return None;
             }
         };
-        let flag = |key: &str| matches!(info.attribute(key), Some("1" | "true"));
+        let flag = |key: &str| attr_flag(&info, key) == Some(true);
         Some(PivotTableStyle {
             name: name.to_string(),
             show_row_headers: flag("showRowHeaders"),

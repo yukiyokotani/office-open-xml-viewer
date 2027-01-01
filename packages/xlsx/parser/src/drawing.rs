@@ -20,7 +20,7 @@ use ooxml_common::ns::{attr_ns, is_a_ns, is_xdr_ns, relationships};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::theme::ThemeFormatScheme;
 use ooxml_common::units::EMU_PER_PX_96DPI;
-use ooxml_common::xml_node::child as xml_child;
+use ooxml_common::xml_node::{attr_flag, child as xml_child};
 use roxmltree::NodeId;
 use std::collections::{HashMap, HashSet};
 // `Cursor` is only used to build in-memory archives in this module's tests; the
@@ -345,10 +345,8 @@ fn parse_drawing_doc_anchors(
                                 .and_then(|value| value.parse::<i32>().ok())
                                 .filter(|value| *value != 0)
                                 .map(|value| value as f64 / 60000.0);
-                            flip_h = matches!(xfrm_n.attribute("flipH"), Some("1") | Some("true"))
-                                .then_some(true);
-                            flip_v = matches!(xfrm_n.attribute("flipV"), Some("1") | Some("true"))
-                                .then_some(true);
+                            flip_h = (attr_flag(&xfrm_n, "flipH") == Some(true)).then_some(true);
+                            flip_v = (attr_flag(&xfrm_n, "flipV") == Some(true)).then_some(true);
                             if let Some(xfrm) = parse_xfrm(&xfrm_n) {
                                 native_ext_cx = xfrm.ext_x as i64;
                                 native_ext_cy = xfrm.ext_y as i64;
@@ -518,8 +516,8 @@ pub(crate) fn parse_xfrm(xfrm_node: &roxmltree::Node) -> Option<Xfrm> {
             .and_then(|value| value.parse::<f64>().ok())
             .unwrap_or(0.0)
             / 60000.0,
-        flip_h: matches!(xfrm_node.attribute("flipH"), Some("1") | Some("true")),
-        flip_v: matches!(xfrm_node.attribute("flipV"), Some("1") | Some("true")),
+        flip_h: attr_flag(xfrm_node, "flipH") == Some(true),
+        flip_v: attr_flag(xfrm_node, "flipV") == Some(true),
     })
 }
 
@@ -918,7 +916,7 @@ fn math_look_shape(node: roxmltree::Node, theme_colors: &[String]) -> MathLook {
     let toggle = |name: &str| {
         node.children()
             .filter(properties)
-            .any(|rpr| matches!(rpr.attribute(name), Some("1" | "true")))
+            .any(|rpr| attr_flag(&rpr, name) == Some(true))
     };
     MathLook {
         size: node
@@ -1117,11 +1115,7 @@ pub(crate) fn parse_tx_body(
     let body_pr = tx_body
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "bodyPr");
-    let body_bool = |name| {
-        body_pr
-            .and_then(|bp| bp.attribute(name))
-            .is_some_and(|v| v == "1" || v == "true")
-    };
+    let body_bool = |name| body_pr.and_then(|bp| attr_flag(&bp, name)).unwrap_or(false);
     let anchor_ctr = body_bool("anchorCtr");
     let spc_first_last_para = body_bool("spcFirstLastPara");
     // ST_TextVertOverflowType (§20.1.10.84) and ST_TextHorzOverflowType
