@@ -1221,25 +1221,72 @@ fn a_shape_without_a_width_or_height_is_the_line_of_its_outline() {
             .map(|a| {
                 let leaf = &a.shapes[0];
                 assert!(leaf.text.is_none());
-                (
-                    a.native_ext_cx > 0,
-                    a.native_ext_cy > 0,
-                    [leaf.x, leaf.y, leaf.w, leaf.h],
-                )
+                let (cx, cy) = (a.native_ext_cx as f64, a.native_ext_cy as f64);
+                // The leaf in EMU from the anchor's corner, and its turn.
+                let (x, y) = (leaf.x * cx, leaf.y * cy);
+                let size = [x, y, leaf.w * cx, leaf.h * cy].map(f64::round);
+                (size, leaf.rot, leaf.flip_h)
             })
             .collect();
         (boxes, warnings.is_empty())
     };
-    let whole = [0.0, 0.0, 1.0, 1.0];
-    let line = |x, y| (vec![(x, y, whole)], true);
+    // Two columns are WIDTH wide, two rows HEIGHT high.
+    const WIDTH: f64 = 2.0 * 666_750.0;
+    const HEIGHT: f64 = 2.0 * 190_500.0;
+    let line = |rect: [f64; 4], rot| (vec![(rect, rot, false)], true);
+    let upright = line([0.0, 0.0, 0.0, HEIGHT], 0.0);
+    let level = line([0.0, 0.0, WIDTH, 0.0], 0.0);
     assert!(resolved((1, 3), |leaf| assert!(leaf.info.text.is_some())).1);
-    assert_eq!(resolved((1, 3), |_| ()), line(false, true));
-    assert_eq!(resolved((3, 1), |_| ()), line(true, false));
+    assert_eq!(resolved((1, 3), |_| ()), upright);
+    assert_eq!(resolved((3, 1), |_| ()), level);
     assert_eq!(resolved((1, 1), |_| ()), (vec![], true));
-    // What Excel draws for these is not known.
+    // A turned line still covers its anchor, as in Excel's PDF: its own box
+    // lies across the anchor, about the same centre.
+    let quarter: fn(&mut PreparedLeaf) = |leaf| leaf.placement.rotation = 90 * 65_536;
+    let middle = |length: f64| (length / 2.0).round();
+    assert_eq!(
+        resolved((1, 3), quarter),
+        line([-middle(HEIGHT), middle(HEIGHT), HEIGHT, 0.0], 90.0)
+    );
+    assert_eq!(
+        resolved((3, 1), quarter),
+        line([middle(WIDTH), -middle(WIDTH), 0.0, WIDTH], 90.0)
+    );
+    // The second half of a group without a height, and of a turned one.
+    fn grouped(leaf: &mut PreparedLeaf, rect: [i32; 4], rotation: i32, member: [i32; 4]) {
+        leaf.placement.groups = vec![GroupFrame {
+            anchor: None,
+            rect,
+            rotation,
+            flip_h: false,
+            flip_v: false,
+        }];
+        leaf.placement.anchor = Some(member);
+    }
+    assert_eq!(
+        resolved((3, 1), |leaf| grouped(
+            leaf,
+            [0, 0, 20, 0],
+            0,
+            [10, 0, 20, 0]
+        )),
+        line([middle(WIDTH), 0.0, middle(WIDTH), 0.0], 0.0)
+    );
+    let (boxes, accepted) = resolved((3, 1), |leaf| {
+        grouped(leaf, [0, 0, 0, 20], 90 * 65_536, [0, 10, 0, 20])
+    });
+    // The lower half is on the left once it is turned.
+    assert!(accepted);
+    assert_eq!(boxes[0].0[2..], [0.0, middle(WIDTH)]);
+    assert_eq!(boxes[0].0[0], (WIDTH / 4.0).round());
+    assert_eq!(boxes[0].1, 90.0);
+    // An adjusted outline collapses to the same line.
+    assert_eq!(
+        resolved((1, 3), |leaf| leaf.preset = Some((13, [Some(1); 10]))),
+        upright
+    );
+    // The end before the start is not a box.
     assert!(!resolved((0, 3), |_| ()).1);
-    assert!(!resolved((1, 3), |leaf| leaf.placement.rotation = 90 * 65_536).1);
-    assert!(!resolved((1, 3), |leaf| leaf.preset = Some((13, [Some(1); 10]))).1);
 }
 
 #[test]
