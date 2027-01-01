@@ -523,6 +523,22 @@ fn outline_pr_summary_flags() {
     assert!(!pr2.summary_right);
 }
 
+/// §18.3.1.82: an advanced filter leaves only `filterMode`, so what hid the rows is
+/// not known.
+#[test]
+fn filter_mode_without_a_condition_leaves_the_filters_unknown() {
+    let filters = |mode: &str, filter: &str| {
+        let xml =
+            format!(r#"<worksheet xmlns="{NS}"><sheetPr{mode}/><sheetData/>{filter}</worksheet>"#);
+        let (ws, _) = parse_worksheet(&xml, &[], &[], "Sheet1").expect("parses");
+        ws.active_filters.map(|filters| filters.len())
+    };
+    let condition = r#"<autoFilter ref="A1:B9"><filterColumn colId="0"><filters><filter val="1"/></filters></filterColumn></autoFilter>"#;
+    assert_eq!(filters("", ""), Some(0));
+    assert_eq!(filters(r#" filterMode="1""#, ""), None);
+    assert_eq!(filters(r#" filterMode="1""#, condition), Some(1));
+}
+
 /// A sheet with no outlining (no `<outlinePr>`, all `outlineLevel="0"`, as
 /// LibreOffice emits) serializes byte-for-byte as before: no `outlinePr`,
 /// `colOutlineLevels`, `colCollapsed`, `colHidden`, and no per-row

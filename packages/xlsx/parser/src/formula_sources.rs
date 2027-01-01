@@ -20,10 +20,20 @@ const MAX_TEXT_BYTES: usize = 4 << 20;
 const MAX_AREAS: usize = 32;
 /// The last row and column of a sheet.
 const LAST: (u32, u32) = (1_048_576, 16_384);
+/// In place of how far the references move: to any cell of their sheet.
+const ANYWHERE: (u32, u32) = (u32::MAX, 0);
 
 /// The area that the beginning of `text` names. Its relative references stand for
 /// all rows and columns from there on that `moves` reaches.
 fn area(text: &str, moves: (u32, u32)) -> Option<CellRange> {
+    if moves == ANYWHERE {
+        return Some(CellRange {
+            top: 1,
+            left: 1,
+            bottom: LAST.0,
+            right: LAST.1,
+        });
+    }
     let end = text
         .find(|c: char| !c.is_ascii_alphanumeric() && c != '$' && c != ':')
         .unwrap_or(text.len());
@@ -103,39 +113,62 @@ fn named_areas(
             }
         }
     }
-    while let Some((formula, moves)) = pending.pop() {
-        for word in formula
-            .split(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_' && c != '.')
-        {
+    let sheets: HashMap<&str, usize> = folded.iter().map(String::as_str).zip(0..).collect();
+    while let Some((formula, mut moves)) = pending.pop() {
+        // OFFSET may lead anywhere.
+        if formula.contains("offset(") {
+            moves = ANYWHERE;
+        }
+        for word in formula.split(no_name) {
             if let Some(formula) = names.remove(word) {
-                pending.push((formula, LAST));
+                pending.push((formula, if moves == ANYWHERE { moves } else { LAST }));
             }
         }
         for (bang, _) in formula.match_indices('!') {
-            let Some(area) = area(&formula[bang + 1..], moves) else {
+            let sheet = sheet_before(&formula[..bang]);
+            let (Some(&sheet), Some(area)) = (
+                sheets.get(sheet.as_str()),
+                area(&formula[bang + 1..], moves),
+            ) else {
                 continue;
             };
-            let before = &formula[..bang];
-            // `''` is an apostrophe of a quoted name.
-            let quoted = before.ends_with('\'');
-            for (name, areas) in folded.iter().zip(&mut out) {
-                let named = if quoted {
-                    before[..bang - 1].ends_with(&name.replace('\'', "''"))
-                } else {
-                    before.ends_with(name.as_str())
-                };
-                if !named || areas.contains(&area) {
-                    continue;
-                }
-                if areas.len() < MAX_AREAS {
-                    areas.push(area.clone());
-                } else {
-                    widen(&mut areas[MAX_AREAS - 1], &area);
-                }
+            let areas = &mut out[sheet];
+            if areas.contains(&area) {
+                continue;
+            }
+            if areas.len() < MAX_AREAS {
+                areas.push(area);
+            } else {
+                widen(&mut areas[MAX_AREAS - 1], &area);
             }
         }
     }
     out
+}
+
+/// Whether a character ends a name.
+fn no_name(c: char) -> bool {
+    c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_' && c != '.'
+}
+
+/// The sheet name at the end of `text`, which stands before a `!`.
+fn sheet_before(text: &str) -> String {
+    let Some(mut rest) = text.strip_suffix('\'') else {
+        return text[text.rfind(no_name).map_or(0, |at| at + 1)..].into();
+    };
+    let end = rest.len();
+    // `''` is an apostrophe of the name, which has at most 31 characters.
+    for _ in 0..32 {
+        let Some(quote) = rest.rfind('\'') else {
+            break;
+        };
+        rest = &rest[..quote];
+        match rest.strip_suffix('\'') {
+            Some(before) => rest = before,
+            None => return text[quote + 1..end].replace("''", "'"),
+        }
+    }
+    String::new()
 }
 
 /// The cells with a cached value in some areas of a worksheet part, or None for a
@@ -295,6 +328,11 @@ mod tests {
                 vec![],
             ),
             ("Other!A1", "Data", vec![]),
+            (
+                "OFFSET(Data!$A$1,1,0)",
+                "Data",
+                vec![[1, 1, LAST.0, LAST.1]],
+            ),
         ] {
             assert_eq!(found(formula, sheet, &[]), expected, "{formula}");
         }
@@ -302,6 +340,16 @@ mod tests {
         let areas = found(&many, "Data", &[]);
         assert_eq!(areas.len(), MAX_AREAS);
         assert!((1..100).all(|row| areas.iter().any(|a| a[0] <= row && row <= a[2])));
+    }
+
+    #[test]
+    fn many_sheets_do_not_multiply_the_work() {
+        let sheets: Vec<String> = (0..20_000).map(|i| format!("sheet{i}")).collect();
+        let formula = "+'x'!$A$1+!$A$1".repeat(20_000);
+        let start = std::time::Instant::now();
+        let areas = named_areas(&[rule(&formula)], &[], &sheets);
+        assert!(areas.iter().all(Vec::is_empty));
+        assert!(start.elapsed().as_secs() < 5);
     }
 
     #[test]
@@ -317,7 +365,7 @@ mod tests {
         ];
         assert_eq!(
             found("COUNTIF(list,A1)", "Data", &names),
-            [[1, 1, LAST.0, 1]]
+            [[1, 1, LAST.0, LAST.1]]
         );
     }
 }

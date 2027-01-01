@@ -203,6 +203,7 @@ pub(crate) fn parse_projected_worksheet(
     let mut tab_color: Option<String> = None;
     let mut auto_filter: Option<CellRange> = None;
     let mut active_filters: Vec<CellRange> = Vec::new();
+    let mut filter_mode = false;
     let mut hyperlink_rids: HyperlinkRids = Vec::new();
     // ECMA-376 §18.3.1.73 (CT_Row, sml.xsd) makes `@r` on `<row>` optional with
     // no default; the spec does not spell out how an omitted value is resolved.
@@ -614,6 +615,10 @@ pub(crate) fn parse_projected_worksheet(
                     summary_below: attr_bool(&node, "summaryBelow").unwrap_or(true),
                     summary_right: attr_bool(&node, "summaryRight").unwrap_or(true),
                 });
+            }
+            // §18.3.1.82: a filter is on. An advanced one leaves no other trace.
+            "sheetPr" if is_x_ns(node.tag_name().namespace()) => {
+                filter_mode = attr_bool(&node, "filterMode").unwrap_or(false);
             }
             "tabColor" if is_x_ns(node.tag_name().namespace()) => {
                 tab_color = parse_color(&node, theme_colors);
@@ -1170,7 +1175,7 @@ pub(crate) fn parse_projected_worksheet(
         outline_pr,
         tab_color,
         auto_filter,
-        active_filters: Some(active_filters),
+        active_filters: (!filter_mode || !active_filters.is_empty()).then_some(active_filters),
         formula_sheets: Vec::new(),
         hyperlinks: Vec::new(),
         comment_refs: Vec::new(),

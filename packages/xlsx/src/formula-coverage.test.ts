@@ -202,6 +202,44 @@ describe('results measured in Excel', () => {
   });
 });
 
+describe('texts and formats from cells', () => {
+  const at = (x: Raw) => {
+    const ctx = context();
+    ctx.cellIndex.set('1:1', { row: 1, col: 1, value: value(x), styleIndex: 0 });
+    return ctx;
+  };
+  it.each(['12 pcs', 'M12', 'Marketing 2024', '3 apples', '100 Main St.', 'S100', 'T1', 'A1', 'P5', 'Decision 4', 'Maybe 3', 'Mark 1', '03-1234-5678', '100-200', 'Jan', '-'])(
+    '%s is no number in any locale', (x) => expect(result('ISERROR(A1+0)', at(x))).toBe(true));
+  it.each(['5/1', '1.2.2024', 'Jan 5', '5 January 2024', '5 PM', '5p', '$5', '(5)', '5 €', '1 1/2', 'R6.1.5', '令和6年1月5日', '１月５日', '12:30:15.5', '1-2'])(
+    '%s may be one', (x) => expect(result('ISERROR(A1+0)', at(x))).toBe('unsupported'));
+
+  it.each<[number, string, unknown]>([
+    [5, '0" days"', '5 days'], [5, String.raw`0\y`, '5y'], [5, '[Yellow]0', '5'], [5, '0;-0', '5'], [0, 'm"月"', '1月'], [1.5, '[h]:mm', '36:00'], [1.5, 'h:mm', '12:00'],
+    [40, 'mmm d', 'Feb 9'], [40, 'h:mm m', '0:00 2'], [5, '0;yyyy', 'unsupported'], [70, '0;yyyy', '70'], [5, '[DBNum1]0', 'unsupported'], [1e10, 'yyyy', '#VALUE!'], [1e10, '#', '10000000000'],
+  ])('TEXT(%d, %s)', (x, format, expected) => expect(result(`TEXT(A1,"${format.replaceAll('"', '""')}")`, at(x))).toBe(expected));
+
+  it('tests long texts in linear time', () => {
+    const start = performance.now();
+    for (const x of ['y', 'aaa', '\\1', ' ', '1 ', 'm', '%  ']) {
+      const ctx = at(x.repeat(32_000 / x.length) + '~z');
+      result('ISERROR(A1+0)', ctx);
+      result('TEXT(5,A1)', ctx);
+      result(`TEXT(5,"${x.repeat(240 / x.length)}z")`, ctx);
+    }
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it('finds whole numbers of more than 15 digits in a column', () => {
+    for (const x of [1234567890123456, 2 ** 53]) expect(result('SUMPRODUCT(--(A1:A4=A1))', at(x))).toBe(1);
+  });
+
+  it('does not read a long name for each text of INDIRECT', () => {
+    const ctx = context();
+    ctx.definedNames.set('Big', { name: 'Big', formula: '+1'.repeat(200) } as never);
+    expect(result('INDIRECT("Big"&IF(ROW()>0,"",""))=1', ctx)).toBe('unsupported');
+  });
+});
+
 it('bounds the cells of a growing reference', () => {
   const cells = cellsOf(Array.from({ length: 2000 }, () => [1]));
   const painted = (bottom: number, formula: string) => {

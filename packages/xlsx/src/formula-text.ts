@@ -31,10 +31,13 @@ function substitute(args: EvalValue[]): EvalScalar {
 
 const STYLES = { fonts: [], fills: [], borders: [], cellXfs: [], numFmts: [], dxfs: [] } as unknown as Parameters<typeof formatCellValue>[1];
 
-/** What a format may consist of: a quoted or escaped text, a color or a locale
- * in brackets, and the codes of digits, dates and times. Another letter is a code
- * of some language or a name as `General`, which Excel localizes. */
-const FORMAT = /^(?:"[^"]*"|[\\_*].|\[[^\]]*\]|AM\/PM|A\/P|E[-+]|y+|m+|d+|h+|s+|a{3,4}|g{1,3}e{1,2}|[^a-z"[\]])*$/iu;
+/** What a format may consist of: a quoted or escaped text, a color, a condition, a
+ * locale or elapsed time in brackets, and the codes of digits, dates and times.
+ * Another letter is a code of some language or a name as `General`, which Excel
+ * localizes. Each character belongs to one alternative: a cell may hold the format. */
+const FORMAT = /^(?:"[^"]*"|[\\_*].|\[(?:[$<>=][^\]]*|black|blue|cyan|green|magenta|red|white|yellow|color *\d+|h+|m+|s+)\]|AM\/PM|A\/P|E[-+]|[ymdhs]|a{3,4}(?!a)|g{1,3}e{1,2}|[^a-z"[\]\\_*])*$/iu;
+/** The parts of a format that are no code of a digit, a day, a month or a year. */
+const LITERAL = /"[^"]*"|[\\_*].|\[(?!h|m+\]|s)[^\]]*\]|AM\/PM|A\/P|E[-+]/giu;
 
 /** TEXT (§18.17.7), by the number formats of cells. The names of days and
  * months, and the separators, are always the English ones: a rule compares the
@@ -43,26 +46,28 @@ function text([v, f]: EvalValue[], { date1904 }: EvalCtx): EvalScalar {
   const value = operand(v!);
   let formatCode = toStr(f!);
   if (!formatCode) return '';
-  if (!FORMAT.test(formatCode)) throw new FormulaFailure('unsupported');
+  if (formatCode.length > 255 || !FORMAT.test(formatCode)) throw new FormulaFailure('unsupported');
   // The era is Japanese, whatever the days and months are.
   if (/g/iu.test(formatCode) && !formatCode.startsWith('[$')) formatCode = `[$-411]${formatCode}`;
   let number = typeof value === 'boolean' ? value : numberOf(value);
   if (typeof number === 'number' && !date1904 && number >= 0 && number < 61) {
-    // Measured in Excel: 0 is 1900-01-00, a Saturday, and 60 is 1900-02-29. The
-    // day is written into the format, which then gets the first of the month.
-    const serial = Math.floor(number);
-    const { m, d } = earlyDate(serial);
-    const early = formatCode.replace(/"[^"]*"|\\.|\[[^\]]*\]|AM\/PM|A\/P|d+|a{3,4}/giu, (code) => (
-      // The days of the week run on from there without a break.
-      /^(ddd|a{3})/iu.test(code) ? `"${shownAs(serial + 70, code, date1904)}"` : /^d/iu.test(code) ? `"${String(d).padStart(code.length, '0')}"` : code));
-    if (early !== formatCode || /y|m{3}|^m+$/iu.test(formatCode)) {
+    // An `m` next to hours or seconds stands for minutes.
+    const codes = formatCode.replace(LITERAL, ' ').replace(/h[^a-z]*mm?(?!m)|mm?(?=[^a-z]*s)/giu, ' ');
+    if (/[ymdae]/iu.test(codes)) {
+      // Measured in Excel: 0 is 1900-01-00, a Saturday, and 60 is 1900-02-29. The
+      // day is written into the format, which then gets the first of the month.
+      if (codes.includes(';')) throw new FormulaFailure('unsupported');
+      const serial = Math.floor(number);
+      const { m, d } = earlyDate(serial);
+      formatCode = formatCode.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]|AM\/PM|A\/P|d+|a{3,4}/giu, (code) => (
+        // The days of the week run on from there without a break.
+        /^(ddd|a{3})/iu.test(code) ? `"${shownAs(serial + 70, code, date1904)}"` : /^d/iu.test(code) ? `"${String(d).padStart(code.length, '0')}"` : code));
       number += (m - 1) * 31 + 1 - serial;
-      formatCode = early;
     }
   }
   const out = shownAs(typeof number === 'number' ? number : toStr(value), formatCode, date1904);
-  // A cell shows a date before the first one as a row of `#`.
-  return out === '#' && typeof number === 'number' && number < 0 ? VALUE() : limited(out);
+  // A cell shows a date out of the calendar as a row of `#`.
+  return out === '#' && !formatCode.includes('#') ? VALUE() : limited(out);
 }
 
 const shownAs = (v: number | string, formatCode: string, date1904: boolean | undefined): string => formatCellValue(

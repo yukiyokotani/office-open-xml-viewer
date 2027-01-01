@@ -63,7 +63,7 @@ function addLongNumbers(column: Column): void {
   if (index.long) return;
   index.long = true;
   for (const [v, rows] of [...index.equal]) {
-    if (typeof v !== 'number' || Number.isInteger(v) || shown(v) === v) continue;
+    if (typeof v !== 'number' || (Number.isInteger(v) && Math.abs(v) < 1e15) || shown(v) === v) continue;
     const key = LONG + shown(v);
     index.equal.set(key, [...index.equal.get(key) ?? [], ...rows].sort((a, b) => a - b));
   }

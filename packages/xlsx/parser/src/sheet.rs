@@ -417,12 +417,10 @@ pub(crate) fn finalize_projected_sheet_reusing(
             shared.shared_strings.as_ref(),
         );
         ws.defined_names = defined_names;
-        ws.tables = load_sheet_tables(
-            archive,
-            sheet_path,
-            theme_colors,
-            ws.active_filters.get_or_insert_default(),
-        );
+        let known = ws.active_filters.is_some();
+        let mut filters = ws.active_filters.take().unwrap_or_default();
+        ws.tables = load_sheet_tables(archive, sheet_path, theme_colors, &mut filters);
+        ws.active_filters = (known || !filters.is_empty()).then_some(filters);
         ws.slicers = load_sheet_slicers(archive, sheet_path, theme_colors);
         (ws.pivot_tables, ws.pivot_diagnostics) =
             load_sheet_pivots(archive, sheet_path, theme_colors);

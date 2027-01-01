@@ -369,12 +369,16 @@ export function numberOf(s: EvalScalar): number | FormulaErrorValue {
   if (n !== null) return n;
   const moment = momentOf(s);
   if (moment) return (moment[0] ?? 0) + moment[1];
-  if (CONSTANT.test(s)) throw new FormulaFailure('unsupported');
+  if (CONSTANT.test(s) && !IDENTIFIER.test(s)) throw new FormulaFailure('unsupported');
   return formulaError('#VALUE!');
 }
 
-/** Text that may be a date, a time, a fraction or an amount of money to Excel. */
-const CONSTANT = /^[ (+-]*(?:[$€£¥￥]|[\d\uff10-\uff19].*(?:[-/:.,% 年月日時]|\d *[ap]m?\b)|[mtshr]\d|明治|大正|昭和|平成|令和|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-. ]*\d)/iu;
+/** Text that may be a date, a time, a fraction or an amount of money to Excel: it
+ *  consists of digits, separators and the words of a date. Each character belongs to
+ *  one alternative, so the test takes linear time. */
+const CONSTANT = /^(?=.*[\d０-９])(?:[\p{Sc}\d０-９ .,:/()+%年月日時分秒円／：．，－　-]|(?<=\d *)[ap]m?(?![a-z])|[mtshr](?=\d+[-./年])|明治|大正|昭和|平成|令和|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z]))*$/iu;
+/** Of these, what has too many digits for a date: an identifier or a telephone number. */
+const IDENTIFIER = /\d-(?:\d{3}(?!\d)|\d{5})|(?:^|\D)\d{3}-\d|\d{5}-\d|\d{4}-\d{4}/u;
 
 /** The date system of the sheet whose formula is computed: numbers are read from
  *  texts in places that know no sheet. */
@@ -384,7 +388,8 @@ export function useDateSystem(date1904: boolean | undefined): void { dates1904 =
 /** The day, if there is one, and the time of a text in the spelling that no locale
  *  reads differently: year first, and hours first. */
 export function momentOf(s: string): [day: number | undefined, time: number] | null {
-  const m = /^ *(?:(\d{4})([-/])(\d{1,2})\2(\d{1,2}))?(?:(?:^| +)(\d{1,2}):(\d{2})(?::(\d{2}))?)? *$/u.exec(s);
+  // The spaces could be divided in many ways.
+  const m = s.length < 64 && /^ *(?:(\d{4})([-/])(\d{1,2})\2(\d{1,2}))?(?:(?:^| +)(\d{1,2}):(\d{2})(?::(\d{2}))?)? *$/u.exec(s);
   if (!m || (!m[1] && !m[5])) return null;
   const [year, month, day, hour, minute, second] = [m[1], m[3], m[4], m[5], m[6], m[7]].map((part) => Number(part ?? 0)) as [number, number, number, number, number, number];
   const time = (hour * 3600 + minute * 60 + second) / 86_400;

@@ -836,7 +836,7 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
   const [height, cols] = known ? extents : [place ? MOVING_CELLS : 1, 1];
   const rows = known ? keptRows(height, cols, lastRowOf(corner)) : height;
   n.most = rows * cols;
-  return { ...all, rows, cols, height, units: all.units + 200 + all.longest, chars: longest, longest, special: Math.min(1, special), wild, long: Math.min(long, rows * cols) };
+  return { ...all, rows, cols, height, units: all.units + 500 + all.longest, chars: longest, longest, special: Math.min(1, special), wild, long: Math.min(long, rows * cols) };
 }
 
 /** Refuses an OFFSET or INDIRECT that contains ROW() or COLUMN(), except where
@@ -1453,7 +1453,8 @@ function onSheet(rect: CellRect): CellRect {
 
 /** The area that the text of INDIRECT names (§18.17.7.167): an address, whose
  * relative references are as good as absolute ones, a defined name or part of a
- * table. Any other text is #REF!, except a name that is not known here. */
+ * table. Any other text is #REF!, except a name that is not known here. Each new
+ * text is parsed again, with the names it uses, so those have to be short. */
 function textReference(text: string, a1: boolean, ctx: SheetCtx): CellRect {
   // [MS-OI29500] 2.1.974 limits the text.
   if (text.length > 255) throw new FormulaFailure('error', '#VALUE!');
@@ -1461,7 +1462,7 @@ function textReference(text: string, a1: boolean, ctx: SheetCtx): CellRect {
   let node: FormulaNode;
   try {
     // A formula is no address.
-    node = text.trimStart().startsWith('=') ? EMPTY_ARGUMENT : parseFormula(text, ctx, 1, newBudget());
+    node = text.trimStart().startsWith('=') ? EMPTY_ARGUMENT : parseFormula(text, ctx, 1, { ...newBudget(), remainingNameSourceUnits: MAX_KEY_TEXT });
   } catch (error) {
     if (error instanceof FormulaFailure && error.kind === 'invalid') node = EMPTY_ARGUMENT;
     else throw error;
