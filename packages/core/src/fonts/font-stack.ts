@@ -8,6 +8,23 @@
  * data every order draws from — CSS quoting, the Arabic-run test and Arabic
  * fallback faces, and the Office-face aliases derived from the vendor-neutral
  * substitution policy (`substitutions.ts`).
+ *
+ * The three builders return different lists for the same face and text, so do
+ * not merge them without deciding each of these points:
+ * - Latin Noto face of a proportional non-CJK face: DOCX and PPTX put it before
+ *   Arial/Times New Roman, XLSX after the generic unless the text is Greek or
+ *   Cyrillic.
+ * - CJK chain: DOCX always has it, PPTX and XLSX only for CJK text or a CJK
+ *   face.
+ * - Arabic faces of a proportional face: DOCX always has both, PPTX and XLSX
+ *   only for Arabic text. An Arabic charset puts them first in DOCX for any
+ *   text, drops the other script groups of a PPTX Arabic run, and is not read
+ *   by XLSX.
+ * - Fixed-pitch face: DOCX and XLSX go straight to Courier New, PPTX tries the
+ *   Latin Noto face first and keeps the Hebrew, Thai and Devanagari groups.
+ *   Arabic text adds its faces in PPTX and XLSX, not in DOCX. A fixed-pitch CJK
+ *   face takes `monospace` in DOCX and PPTX and `sans-serif` in XLSX.
+ * - Sans generic: DOCX adds `system-ui`.
  */
 import { quoteCssFontFamily } from '../internal/css-font-family.js';
 import { ownValue } from '../internal/own-key.js';

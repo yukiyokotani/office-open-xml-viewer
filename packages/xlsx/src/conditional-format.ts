@@ -1,5 +1,5 @@
 import type { Worksheet, Cell, WorksheetCellRange, CfStop, CfValue, Dxf, CfRule, CellFill, Border, DefinedName } from './types.js';
-import { formatSectionLocales } from '@silurus/ooxml-core';
+import { formatSectionLocales, hexRgb } from '@silurus/ooxml-core';
 import { DXF_FONT_TOGGLES, dxfFontToggle } from './dxf-font.js';
 import { decodeCfLiteral } from './cf-operand.js';
 import {
@@ -488,10 +488,8 @@ function cellIsTextMatch(text: string, operator: string, args: string[]): boolea
 }
 
 export function interpolateHex(a: string, b: string, t: number): string {
-  const pa = a.replace('#', '');
-  const pb = b.replace('#', '');
-  const ar = parseInt(pa.slice(0, 2), 16), ag = parseInt(pa.slice(2, 4), 16), ab = parseInt(pa.slice(4, 6), 16);
-  const br = parseInt(pb.slice(0, 2), 16), bg = parseInt(pb.slice(2, 4), 16), bb = parseInt(pb.slice(4, 6), 16);
+  const [ar, ag, ab] = hexRgb(a.replace('#', ''));
+  const [br, bg, bb] = hexRgb(b.replace('#', ''));
   const r = Math.round(ar + (br - ar) * t);
   const g = Math.round(ag + (bg - ag) * t);
   const bl = Math.round(ab + (bb - ab) * t);

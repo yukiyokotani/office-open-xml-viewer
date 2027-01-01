@@ -18,6 +18,7 @@ import { CHARTEX_DEFAULT_PALETTE } from './palette.js';
 import { dashPatternForLine } from './geometry.js';
 import { emptyChartExLegendSeries } from '../chart-ex-legend-series.js';
 import { canvasLineJoin } from '../../draw/line-join';
+import { hexRgb } from '../../shape/hex-rgb.js';
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -698,11 +699,10 @@ export function resolveChartExBoxLine(
   if (!/^[0-9A-F]{6}$/.test(lineHex) || lineHex !== normalize(roleFill.color)) {
     return { line, darkened: false };
   }
-  const channel = (offset: number): string => Math.round(
-    parseInt(lineHex.slice(offset, offset + 2), 16) * CHARTEX_BOX_SELF_LINE_DARKEN,
-  ).toString(16).padStart(2, '0');
+  const color = hexRgb(lineHex).map((channel) => Math.round(channel * CHARTEX_BOX_SELF_LINE_DARKEN)
+    .toString(16).padStart(2, '0')).join('');
   return {
-    line: { ...line, color: `#${channel(0)}${channel(2)}${channel(4)}`.toUpperCase() },
+    line: { ...line, color: `#${color}`.toUpperCase() },
     darkened: true,
   };
 }

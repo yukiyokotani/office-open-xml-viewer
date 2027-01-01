@@ -313,8 +313,13 @@ export interface ModelSourceWorkerOptions {
   /** The format worker protocol's message discriminator field. */
   readonly discriminator: 'type' | 'kind';
   readonly load: AdmittedModelSourceLoad;
-  /** The selected-source `parse` message that replaces the ordinary one. */
-  parseMessage(wire: Record<string, unknown>): unknown;
+  /** URL of the format's source-owner ESM sidecar. An inline OOXML worker holds
+   *  only this URL and imports the sidecar after a source is selected. The
+   *  format resolves it, because bundlers only see a literal
+   *  `new URL('./x.mjs', import.meta.url)`. */
+  readonly sourceOwnerUrl: string;
+  /** Format-owned fields added to the `parse` message. */
+  readonly parseFields?: Readonly<Record<string, unknown>>;
   /** Format-owned member overrides (for example message listeners). An
    *  `undefined` result falls through to the worker's own member. */
   member?(target: Worker, key: string | symbol): unknown;
@@ -323,8 +328,8 @@ export interface ModelSourceWorkerOptions {
 /**
  * Decorate only the selected-source worker; the ordinary bridge stays
  * unchanged. The source owner initializes itself, so `init` is dropped, and
- * `parse` is replaced by the format's source parse message, transferring the
- * load's transferables after the caller's.
+ * `parse` also names the source module, its owner sidecar and its transferables,
+ * which are transferred after the caller's.
  */
 export function modelSourceWorker(worker: Worker, options: ModelSourceWorkerOptions): Worker {
   return new Proxy(worker, {
@@ -335,7 +340,14 @@ export function modelSourceWorker(worker: Worker, options: ModelSourceWorkerOpti
           const kind = wire[options.discriminator];
           if (kind === 'init') return;
           if (kind === 'parse') {
-            target.postMessage(options.parseMessage(wire), [...(transfer ?? []), ...options.load.transfer]);
+            const { load, sourceOwnerUrl, parseFields } = options;
+            target.postMessage({
+              ...wire,
+              source: load.module,
+              sourceOwnerUrl,
+              ...(load.transfer.length > 0 ? { sourceTransfer: load.transfer } : {}),
+              ...parseFields,
+            }, [...(transfer ?? []), ...load.transfer]);
             return;
           }
         }
