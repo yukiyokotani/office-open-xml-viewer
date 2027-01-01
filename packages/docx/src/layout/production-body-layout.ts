@@ -1,4 +1,4 @@
-import { wordParagraphFrameGeometry } from './anchor-compatibility.js';
+import { wordParagraphFrameGeometry, wordWrappingFloatPageRisePt, wordWrappingFloatsStayOnPage } from './anchor-compatibility.js';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
   attachNoteRecoveryOwner, noteRecoveryOwnerOf } from './note-overflow-policy.js';
@@ -172,7 +172,7 @@ import {
 } from './table-pagination.js';
 import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
-import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
+import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, resizeResolvedAnchorGeometry, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
 import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
@@ -3064,12 +3064,13 @@ function acquireSelectedNoteSeparatorBand(
 }
 
 /** WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL applies in compatibility mode 15,
- * with or without a document line grid (§17.6.5). */
+ * with or without a document line grid (§17.6.5), and
+ * WORD_HOST_ANCHOR_LINE_DEFERRAL in every mode. */
 function hostFloatDeferralFacts(
-  compat: Readonly<{ hostFloatBottomMarginDeferral: boolean }>,
+  compat: Readonly<{ hostFloatBottomMarginDeferral: boolean; hostAnchorLineDeferral: string }>,
   layout: ParagraphLayout,
 ): Readonly<{ hostFloatsByLine?: readonly (readonly HostFloatAnchor[])[] }> {
-  if (!compat.hostFloatBottomMarginDeferral) return {};
+  if (!compat.hostFloatBottomMarginDeferral && compat.hostAnchorLineDeferral === 'none') return {};
   const byLine = hostWrappingFloatsByLine(layout);
   return byLine.some((floats) => floats.length > 0) ? { hostFloatsByLine: byLine } : {};
 }
@@ -3547,6 +3548,8 @@ function prescanBodyPageAnchors(
       ];
     }
     if (anchor.kind === 'host-drawing') {
+      // The anchor may already stand in an earlier column of the page.
+      if (sessionState.floatRegistry.entries.some((entry) => entry.occurrenceId === anchor.occurrenceId)) return [];
       // WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: register the first-placement
       // geometry at page start; the anchor paragraph keeps the same frame.
       const { carry } = anchor;
@@ -3751,15 +3754,23 @@ function prescanBodyPageAnchors(
           ),
         )
       : undefined;
-    const result = resolveAnchorFrame({
+    const uprightFrames = verticalSpace
+      ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
+      : frames;
+    const authored = resolveAnchorFrame({
       acquisition: payloads[0]!.run.anchorAcquisitionInput,
-      frames: verticalSpace
-        ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
-        : frames,
+      frames: uprightFrames,
     });
     // An anchor without a position or a wrap kind has no place: its paragraph
     // leaves the drawing out and says why.
-    if (result.status !== 'resolved') return [];
+    if (authored.status !== 'resolved') return [];
+    const authoredFrame = authored.geometry.objectFrame;
+    const result = wordWrappingFloatsStayOnPage(state.layoutSettings.compat, verticalSpace !== undefined)
+      ? resizeResolvedAnchorGeometry(authored, {
+          ...authoredFrame,
+          yPt: authoredFrame.yPt - wordWrappingFloatPageRisePt(authored.geometry, uprightFrames.page),
+        })
+      : authored;
     const retainedResult = verticalSpace
       ? projectPhysicalAnchorResult(result, verticalSpace.physicalToLogical)
       : result;

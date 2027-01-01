@@ -336,6 +336,27 @@ export interface DocxCompatProfile {
    */
   readonly hostFloatBottomMarginDeferral: boolean;
   /**
+   * The highest place of a wrapping body drawing positioned from its
+   * paragraph: the page top before compatibility mode 15, the top margin from
+   * mode 15 on.
+   * @compatRule word-wrapping-float-page-top
+   */
+  readonly wrappingFloatsTop: 'margin' | 'page' | 'none';
+  /**
+   * Where a wrapping drawing that would cross the page bottom rises to end
+   * there: in every section before compatibility mode 15, in vertical
+   * sections only from mode 15 on.
+   * @compatRule word-wrapping-float-page-bottom-rise
+   */
+  readonly wrappingFloatsStayOnPage: 'every-section' | 'vertical-section' | 'none';
+  /**
+   * What moves to the next page with a drawing that pushes its own anchor line
+   * off its page: the whole anchor paragraph before compatibility mode 15, the
+   * lines from the anchor line on in mode 15, and nothing outside Word.
+   * @compatRule word-host-anchor-line-deferral
+   */
+  readonly hostAnchorLineDeferral: 'paragraph' | 'line' | 'none';
+  /**
    * How a floating table of the body that must not overlap finds a place:
    * inside the text area, clear of text frames and wrapped drawings too
    * (`text-area`, compatibility mode 15), only beside the tables it meets
@@ -695,6 +716,10 @@ export function buildDocxCompatProfile(
     inlinePictureLeastLine: mode15 ? 'run' : 'mark',
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
+    wrappingFloatsTop: settings?.__plainTableRowPagination === true ? 'none' : preMode15 ? 'page' : 'margin',
+    wrappingFloatsStayOnPage: settings?.__plainTableRowPagination === true ? 'none'
+      : preMode15 ? 'every-section' : 'vertical-section',
+    hostAnchorLineDeferral: settings?.__plainTableRowPagination === true ? 'none' : preMode15 ? 'paragraph' : 'line',
     neverTableSearch: settings?.__plainTableRowPagination === true ? 'below' : mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
     spaceBeforeFollowsFloatPush: measuredMode || (omitted && settings?.__plainTableRowPagination !== true),
