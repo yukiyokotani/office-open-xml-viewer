@@ -1,5 +1,5 @@
 import {
-  dataOf, EvalArray, filled, numberOf, settled,
+  dataOf, EvalArray, filled, numberOf, settled, shown,
   type EvalScalar, formulaError, FormulaErrorValue, type FormulaFunction, toNum, toScalar,
 } from './formula-values.js';
 
@@ -23,11 +23,14 @@ const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
 export const MATH_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
   'CEILING.MATH': multiple(Math.ceil),
   'FLOOR.MATH': multiple(Math.floor),
-  // The signs have to agree. Microsoft's page: MROUND(6.05,0.1) is 6.0, for binary
-  // noise in the quotient.
+  // The signs have to agree. Microsoft's page: MROUND(6.05,0.1) is 6.0. Measured in
+  // Excel too, where 0.35 gives 0.4: the quotients are just under 60.5 and 3.5, and
+  // only the fraction of the second is a half at 15 digits.
   MROUND: [2, 2, 0, (args) => {
     const [n, step] = args.map(toNum) as [number, number];
-    return n * step < 0 ? formulaError('#NUM!') : step && Math.round(n / step) * step;
+    const quotient = step && n / step;
+    const whole = Math.floor(quotient);
+    return n * step < 0 ? formulaError('#NUM!') : (whole + Number(shown(quotient - whole) >= 0.5)) * step;
   }],
   // Measured in Excel: 0.3/0.1, which is just under 3, gives 2.
   QUOTIENT: [2, 2, 0, (args) => {

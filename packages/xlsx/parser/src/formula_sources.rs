@@ -198,7 +198,8 @@ fn cached_values(
     let mut values = Vec::new();
     let mut left = (*cells, *bytes);
     while let WorksheetProjectorItem::Row(row) = projector.next_item().ok()? {
-        // Rows ascend.
+        // Rows are expected to ascend, as Excel writes them. Finding a later one
+        // that does not would take reading the whole sheet.
         if row.row.index > bottom {
             break;
         }

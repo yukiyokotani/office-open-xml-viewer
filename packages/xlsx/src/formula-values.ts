@@ -244,7 +244,7 @@ export function flatten(v: EvalValue, zeros = false): EvalScalar[] {
   return values;
 }
 
-export const CLIPPED_AREA_CELLS = 4096;
+const CLIPPED_AREA_CELLS = 4096;
 
 /** How many rows of an area are kept: of a larger one no more than reach a blank
  * row below the last value of the sheet from wherever the area begins, so that

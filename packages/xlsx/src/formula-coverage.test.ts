@@ -163,7 +163,12 @@ describe('results measured in Excel', () => {
     ...[0.15, 0.35, 1.15, 2.4, 0.3, 0.7, 9.95].map((x): [Raw, string, unknown] => [x, 'MROUND(A1,0.05)<>A1', false]),
     ...['FLOOR.MATH', 'FLOOR', 'CEILING', 'CEILING.MATH'].map((f): [Raw, string, unknown] => [0.3, `${f}(A1,0.1)=A1`, true]),
     [0.15, 'FLOOR.MATH(A1,0.1)=A1', false], [1.15, 'FLOOR.MATH(A1,0.1)=A1', false],
-    [6.05, 'MROUND(A1,0.1)=6', true], [7.05, 'MROUND(A1,0.1)=7.1', true],
+    ...([[6.05, 6], [7.05, 7.1], [1.05, 1.1], [2.25, 2.3], [0.25, 0.3], [0.35, 0.4], [8.15, 8.2]] as const)
+      .map(([x, y]): [Raw, string, unknown] => [x, `MROUND(A1,0.1)=${y}`, true]),
+    ...([['0.3/0.1', 3, 3, 3], ['1.15*100', 115, 115, 115], ['0.29*100', 29, 29, 29], ['0.7*10', 7, 7, 7], ['1.2-0.2', 1, 1, 1], ['1.1*3', 3, 4, 3]] as const)
+      .flatMap(([x, down, up, near]) => [`TRUNC(${x})=${down}`, `ROUNDDOWN(${x},0)=${down}`, `INT(${x})=${down}`, `ROUNDUP(${x},0)=${up}`, `ROUND(${x},0)=${near}`])
+      .concat('TRUNC(0.3,1)=0.3', 'ROUNDDOWN(0.3-0.1,1)=0.2', 'ROUNDUP(1.1,1)=1.1', 'ROUNDUP(0.1+0.2,1)=0.3', 'ISERROR(CEILING(2.5,-1))')
+      .map((formula): [Raw, string, unknown] => [1, formula, true]),
     [1, 'INT(0.3/0.1)=3', true], [1, 'QUOTIENT(0.3,0.1)=2', true], [1, 'MOD(0.3,0.1)=0', false],
     // What counts in a sum.
     [1, 'SUM(A1>0,A1>0)>1', true], ['5', 'SUM(IFERROR(A1,0))', 5], ['a', 'SUM(IFERROR(A1,0))', '#VALUE!'], ['5', 'SUM(IFS(TRUE,A1))', 0],
@@ -261,7 +266,13 @@ it('applies a rule with a growing reference to all its cells or to none', () => 
   for (const formula of ['SUM(OFFSET($A$1,0,0,ROW(),1))>5', 'SUM($A$1:INDEX($A:$A,ROW()))>5', 'SUM(INDIRECT("A1:A"&ROW()))>5', 'COUNTIF(OFFSET($A$1,0,0,ROW(),1),1)>5']) {
     expect(painted(10_000, formula, 10_000, 1000)).toEqual([1001, 2001, 3001, 4001, 5001, 6001, 7001, 8001, 9001]);
   }
-  // Some of these areas have more cells than are compared one by one.
-  expect(painted(2000, 'SUMPRODUCT(--(OFFSET($A$1,0,0,ROW(),300)=1))>5')).toEqual([]);
+  for (const area of ['OFFSET($A$1,0,0,ROW(),1)', 'INDIRECT("A1:A"&ROW())', '$A$1:INDEX($A:$A,ROW())']) {
+    expect(painted(200, `COUNTIF(${area},$A1)>=1`, 100)).toHaveLength(100);
+  }
+  // Only functions that take an area of any size get one: here it is refused, also
+  // in the cells where it is small.
+  for (const formula of ['SUMPRODUCT(--(OFFSET($A$1,0,0,$A1,300)=1))>0', 'ISEVEN(OFFSET($A$1,0,0,$A1,1))=FALSE', 'MATCH(1,$A$1:INDEX($A:$A,ROW()),0)=1']) {
+    expect(painted(2000, formula)).toEqual([]);
+  }
   expect(painted(2000, 'SUM(OFFSET($A$1,0,0,ROW(),6))>0')).toHaveLength(2000);
 });

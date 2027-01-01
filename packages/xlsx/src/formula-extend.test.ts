@@ -46,8 +46,6 @@ const baseline = [
   ['ROUNDUP(-1.21,1)', -1.3],
   ['ROUND(-1.475,2)', -1.48],
   ['INT(-2.8)', -3],
-  // The binary quotient, just under 3, as no control of Excel says otherwise.
-  ['TRUNC(0.3/0.1)', 2], ['ROUNDDOWN(0.3/0.1,0)', 2],
   ['TRUNC(-2.89)', -2],
   ['TRUNC(-2.89,1)', -2.8],
   ['CEILING(4.2,1)', 5],
