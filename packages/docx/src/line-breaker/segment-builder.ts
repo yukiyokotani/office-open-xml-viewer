@@ -58,6 +58,7 @@ import {
   wordInlinePictureClipsToLine,
   wordInlinePictureLineFitWidthPt,
   WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
+  wordRubyGuideLanguageRun,
 } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
 import { charScaleFactor, retainHorizontalPunctuationInkClearance } from './advance.js';
@@ -382,13 +383,16 @@ export function appendTextPiece(
         complexScript: guideRun.rtl === true || guideRun.cs === true,
         ...(guideRun.fontHint === 'eastAsia' || guideRun.fontHint === 'cs' || guideRun.fontHint === 'default'
           ? { fontHint: guideRun.fontHint as 'eastAsia' | 'cs' | 'default' } : {}),
-        ...(guideRun.lang !== undefined || guideRun.langEastAsia !== undefined || guideRun.langBidi !== undefined
-          ? { languages: {
-              ...(guideRun.lang !== undefined ? { language: guideRun.lang } : {}),
-              ...(guideRun.langEastAsia !== undefined ? { canvasEastAsiaLanguage: guideRun.langEastAsia } : {}),
-              ...canvasLanguageAxes(guideRun),
-            } } : {}),
       }))
+    : undefined;
+  const languageRun = authoredGuideRuns && wordRubyGuideLanguageRun(authoredGuideRuns);
+  const guideLanguages = languageRun && (languageRun.lang !== undefined
+    || languageRun.langEastAsia !== undefined || languageRun.langBidi !== undefined)
+    ? {
+        ...(languageRun.lang !== undefined ? { language: languageRun.lang } : {}),
+        ...(languageRun.langEastAsia !== undefined ? { canvasEastAsiaLanguage: languageRun.langEastAsia } : {}),
+        ...canvasLanguageAxes(languageRun),
+      }
     : undefined;
   const ruby = baseRuby
     ? {
@@ -398,6 +402,7 @@ export function appendTextPiece(
         ...(rubyAlign ? { align: rubyAlign } : {}),
         ...(runFontSizePt === undefined ? {} : { runFontSizePt }),
         ...(guideRuns ? { guideRuns } : {}),
+        ...(guideLanguages ? { guideLanguages } : {}),
       }
     : undefined;
   // WORD_RUBY_ALIGN_PLACEMENT: every piece emitted from a ruby base shares
@@ -1559,7 +1564,8 @@ interface SegmentEmissionState {
   readonly effectiveKerningThreshold: number | undefined;
   readonly effectiveSnapToGrid: boolean | undefined;
   readonly ruby: { hpsRaisePt?: number | undefined; text: string; fontSizePt: number; align?: string;
-    guideRuns?: readonly import('./model.js').RubyGuideRunFace[] } | undefined;
+    guideRuns?: readonly import('./model.js').RubyGuideRunFace[];
+    guideLanguages?: import('../layout/text.js').RubyGuideLanguages } | undefined;
   readonly rubyGroup: RubyGroup | undefined;
   readonly revision:
     | {

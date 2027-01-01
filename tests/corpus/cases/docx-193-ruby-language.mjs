@@ -11,8 +11,9 @@ import { p, r, spacing } from '../lib/wml.mjs';
 // alike in every language there, so they could not show whose language a
 // guide takes.
 //   Row 1: guide Urdu over an Arabic base, and the reverse.
-//   Row 2: a guide of two runs, Urdu then Arabic, and the reverse. Each run
-//   starts with the letter ص, so the first run stands on the right.
+//   Row 2: a guide of two runs, Urdu then Arabic, and the reverse. Word draws
+//   the whole guide in the language of its first run. Each run starts with
+//   the letter ص, so the first run stands on the right.
 // w:rubyPr/w:lid (17.3.3.14) is ar-SA throughout: a guide that took its
 // language from there would show no Urdu form.
 const { LINE, colStart, span } = DOCX;
@@ -32,8 +33,8 @@ const row = (left, leftLabel, right, rightLabel) => ({ lines: 5, left: cell(left
 const GUIDES = [
   row(ruby([['ص ۴ ۶ ۷', UR]], AR), 'guide ur-PK, base ar-SA',
     ruby([['ص ۴ ۶ ۷', AR]], UR), 'guide ar-SA, base ur-PK'),
-  row(ruby([['ص ۴ ', UR], ['ص ۴', AR]], AR), 'guide: right ur-PK, left ar-SA; base ar-SA',
-    ruby([['ص ۴ ', AR], ['ص ۴', UR]], AR), 'guide: right ar-SA, left ur-PK; base ar-SA'),
+  row(ruby([['ص ۴ ', UR], ['ص ۴', AR]], AR), 'first run ur-PK, second ar-SA: all ur-PK',
+    ruby([['ص ۴ ', AR], ['ص ۴', UR]], AR), 'first run ar-SA, second ur-PK: all ar-SA'),
 ];
 
 export default {
@@ -53,9 +54,9 @@ export default {
       id: 'docx-193',
       title: 'Ruby language',
       verify: [
-        'Verify: the digits have their Urdu forms only where',
-        'the label says ur-PK; a guide takes the w:bidi of its',
-        'own runs, not that of its base.',
+        'Verify: a guide has the digits of its own w:bidi, not',
+        'of its base; a guide of two runs takes the language',
+        'of its first run.',
       ],
     }),
     { kind: 'p', style: 'caption', bold: true, lines: ['w:lang on the runs of w:rt'], at: DOCX.rowLine(2), before: 0, height: NaN },

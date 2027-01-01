@@ -47,7 +47,7 @@ describe('run-language capability', () => {
       .toBe(false);
   });
 
-  it('takes the language of a ruby guide run, in every realm', () => {
+  it('takes the language of a ruby guide, in every realm', () => {
     const paragraph = (guide: Record<string, unknown>) => ({
       type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
       spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
@@ -65,6 +65,10 @@ describe('run-language capability', () => {
       headers: { default: null, first: null, even: null },
       footers: { default: null, first: null, even: null },
     });
+    // A later guide run's language draws nothing (WORD_RUBY_GUIDE_LANGUAGE).
+    const later = document({}, false) as unknown as { body: [{ runs: [{ __typographyAcquisition: { ruby: { guideRuns: unknown[] } } }] }] };
+    later.body[0].runs[0].__typographyAcquisition.ruby.guideRuns.push({ text: 'b', lang: 'sr-rs' });
+    expect(documentCarriesRunLanguage(later as unknown as DocxDocumentModel)).toBe(false);
     for (const [guide, expected] of [
       [{ lang: 'sr-rs' }, true], [{}, false], [{ langEastAsia: 'ja-jp', langEastAsiaAutomatic: true }, false],
     ] as const) {

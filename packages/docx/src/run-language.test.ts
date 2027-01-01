@@ -239,13 +239,13 @@ describe('text service: §17.3.2.20 language per font slot', () => {
     expect('canvasEastAsiaLanguage' in untagged).toBe(false);
   });
 
-  it('shapes a ruby guide in the languages of its own run', () => {
+  it('shapes a ruby guide in its own languages', () => {
     const base = { text: '漢', fontSizePt: 10, fonts, language: 'en-us', eastAsiaLanguage: 'zh-cn',
       clusterGeometry: false as const };
     const languages = (own: Parameters<typeof rubyGuideShapeRequest>[2]) =>
       service.shape(rubyGuideShapeRequest(base, 'かж', own)).spans.map(span => span.fontRoute.lang);
     expect(languages({ language: 'sr-rs', canvasEastAsiaLanguage: 'ja-jp' })).toEqual(['ja-jp', 'sr-rs']);
-    // An axis the guide run leaves out takes nothing from the base.
+    // An axis the guide leaves out takes nothing from the base.
     expect(languages({ language: 'sr-rs' })).toEqual([undefined, 'sr-rs']);
     expect(languages({ canvasEastAsiaLanguage: null })).toEqual([undefined, undefined]);
     // Regional font selection stays the base's.
@@ -2252,7 +2252,7 @@ describe('Canvas lang at measure and paint', () => {
     expect([...new Set(draws.filter(draw => /[гд]/u.test(draw.text)).map(draw => draw.lang))]).toEqual(['inherit']);
   });
 
-  it('measures and draws each ruby guide run in its own language', async () => {
+  it('measures and draws a ruby guide whole in the language of its first run', async () => {
     const guideRun = (text: string, extra: Record<string, unknown> = {}) => ({
       text, fontFamily: null, fontSizePt: FONT_PX / 2, bold: false, italic: true, color: null, ...extra,
     });
@@ -2265,20 +2265,17 @@ describe('Canvas lang at measure and paint', () => {
         ruby: { text: 'гдлп', fontSizePt: FONT_PX / 2 },
         __typographyAcquisition: { ruby: {
           align: absent, baseFontSizePt: absent, raisePt: raise, language: absent,
-          guideRuns: [guideRun('гд', { lang: 'sr-rs' }), guideRun('лп')],
+          guideRuns: [guideRun(''), guideRun('гд', { lang: 'sr-rs' }), guideRun('лп', { lang: 'mk-mk' })],
         } },
       })]), canvas, 0, { dpr: 1, width: 600 });
       const languagesOf = (records: Array<{ text: string; lang: string }>, letters: RegExp) =>
         [...new Set(records.filter(record => letters.test(record.text)).map(record => record.lang))];
       for (const records of [draws, measures]) {
-        expect(languagesOf(records, /[гд]/u)).toEqual(['sr-rs']);
-        expect(languagesOf(records, /[лп]/u)).toEqual(['inherit']);
+        expect(languagesOf(records, /[гдлп]/u)).toEqual(['sr-rs']);
         expect(languagesOf(records, /^ab$/u)).toEqual(['ru-ru']);
       }
-      // The untagged run starts where the Serbian-measured run ends: two
-      // glyphs of 0.4 em instead of 0.5 em at half size.
-      const at = (letter: string) => draws.find(draw => draw.text.includes(letter))!.x;
-      expect(at('л') - at('г')).toBeCloseTo(2 * 0.4 * (FONT_PX / 2), 6);
+      // One language, one face: shaped as one string across the run boundary.
+      expect(measures.map(measure => measure.text)).toContain('гдлп');
     }
   });
 

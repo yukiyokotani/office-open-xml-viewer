@@ -477,7 +477,7 @@ export interface TextShapeRequest {
   readonly verticalForms?: true;
   /** Canvas language of East Asian text when it differs from the regional
    * font-selection input {@link eastAsiaLanguage}; null names none (a ruby
-   * guide takes its own run's language, never its base run's). */
+   * guide takes its own language, never its base run's). */
   readonly canvasEastAsiaLanguage?: string | null;
   /** fontTable w:charset for the selected eastAsia face (hex byte). */
   readonly eastAsiaFontCharset?: string;
@@ -629,13 +629,13 @@ export function independentTextShapeRequest(
     substituteContext: { text, offset: 0 } };
 }
 
-/** The §17.3.2.20 Canvas languages of one ruby guide run: w:val, w:bidi and
+/** The §17.3.2.20 Canvas languages of a ruby guide: w:val, w:bidi and
  * w:eastAsia (null: named empty, so automatic). */
 export type RubyGuideLanguages = Pick<TextShapeRequest, 'language' | 'complexScriptLanguage' | 'canvasEastAsiaLanguage'>;
 
 /** The shape request of a ruby guide over `base`: independent text, whose
- * Canvas language is that of its own run (`languages`, the run's resolved
- * w:lang) and never the base run's. A guide without one (its run names none,
+ * Canvas language is its own (`languages`, WORD_RUBY_GUIDE_LANGUAGE) and
+ * never the base run's. A guide without one (its run names none,
  * or the source carries no guide runs, as ODF) shapes as untagged text.
  * Limit: §17.3.3.14 w:rubyPr/w:lid specifies the language used for the
  * phonetic guide, and this library does not apply it. Regional font selection

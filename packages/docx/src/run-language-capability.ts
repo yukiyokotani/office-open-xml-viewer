@@ -1,4 +1,5 @@
 import { canvasLanguageAxes, scriptSlotLanguage, type FontScriptSlot } from './layout/text.js';
+import { wordRubyGuideLanguageRun } from './layout/line-compatibility.js';
 import type { InternalRunTypographyWire } from './layout/typography-input.js';
 
 /** Run kinds whose objects carry §17.3.2.20 language facts directly. */
@@ -79,14 +80,15 @@ export function paragraphFactsNameRunLanguage(source: object): boolean {
     && factsName((numbering as Record<string, unknown>).fontFacts);
 }
 
-/** Whether a run of the guide of a ruby base (§17.3.3.25; `run` carries
+/** Whether the guide of a ruby base (§17.3.3.25; `run` carries
  * `ruby`) names such a language: guide runs hold theirs on the base run's
  * acquisition record, as parsed or as retained (typographyInput). */
 export function rubyGuideNamesLanguage(run: Readonly<Record<string, unknown>>): boolean {
   const { __typographyAcquisition, typographyInput } = run as {
     __typographyAcquisition?: InternalRunTypographyWire; typographyInput?: InternalRunTypographyWire };
   const guides = (__typographyAcquisition ?? typographyInput)?.ruby?.guideRuns;
-  return guides !== undefined && guides.some((guide) => recordNamesRunLanguage(guide));
+  const languageRun = guides && wordRubyGuideLanguageRun(guides);
+  return languageRun !== undefined && recordNamesRunLanguage(languageRun);
 }
 
 /** Whether one run of a paragraph names such a language: a text or field

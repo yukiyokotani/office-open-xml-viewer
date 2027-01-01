@@ -1,28 +1,7 @@
 import type { MeasurementTextContext } from '../layout/measurement-capabilities.js';
-import { calcEffectiveFontPx, rubyGuideShapeRequest, type TextShapeRequest } from '../layout/text.js';
+import { calcEffectiveFontPx, rubyGuideShapeRequest } from '../layout/text.js';
 import { type LayoutTextSeg } from './model.js';
 import { buildFont } from './font-routes.js';
-
-/** The whole guide as one text in the base run's faces and script controls,
- * each w:rt run's stretch in that run's own languages. */
-function wholeGuideShapeRequest(
-  base: Readonly<TextShapeRequest>,
-  ruby: NonNullable<LayoutTextSeg['ruby']>,
-): TextShapeRequest {
-  const runs = ruby.guideRuns;
-  const request = rubyGuideShapeRequest(base, ruby.text, runs?.[0]?.languages);
-  if (!runs || runs.length < 2 || !runs.some((run) => run.languages)) return request;
-  let end = 0;
-  return {
-    ...request,
-    languageRanges: runs.map((run) => ({
-      end: end += run.text.length,
-      eastAsiaLanguage: base.eastAsiaLanguage,
-      canvasEastAsiaLanguage: null,
-      ...run.languages,
-    })),
-  };
-}
 
 /** ECMA-376 §17.3.3.12 defines `hpsRaise` as the “distance [...] between the
  * phonetic guide base text and the phonetic guide text.” The absent case needs
@@ -47,7 +26,7 @@ export function rubyAscentReservePx(
       clusterGeometry: false,
     });
     const guide = segment.textLayoutService.shape({
-      ...wholeGuideShapeRequest(segment.textShapeRequest, segment.ruby),
+      ...rubyGuideShapeRequest(segment.textShapeRequest, segment.ruby.text, segment.ruby.guideLanguages),
       fontSizePt: segment.ruby.fontSizePt * scale,
       measure: true,
       clusterGeometry: false,

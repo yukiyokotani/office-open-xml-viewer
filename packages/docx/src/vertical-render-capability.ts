@@ -109,7 +109,7 @@ export function documentRenderCapabilities(
     const record = value as Record<string, unknown>;
     // Only run objects carry a run language; a property merely named `lang`
     // elsewhere (a font-table key) must not route the document.
-    // A ruby guide is shaped in its own runs' languages. The non-content glyph
+    // A ruby guide is shaped in its own language. The non-content glyph
     // facts are read from the records that own them (paragraph mark, numbering
     // level, inline object host), not by testing every enumerated property
     // name.
