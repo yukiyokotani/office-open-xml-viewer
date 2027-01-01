@@ -10,7 +10,7 @@ import {
   applyCmp, asciiFold, broadcast, type Column, compilePattern, criterionNumber, EvalArray, errorOf, evalArray, type EvalCtx,
   type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
-  keptRows, MAX_AREA_CELLS, MAX_TEXT, numberOf, operand, settled, singleCellValue, type Texts, textEquals, textLogical, textOperandMatch, textOrder, toBool, toNum,
+  CLIPPED_AREA_CELLS, keptRows, MAX_AREA_CELLS, MAX_TEXT, numberOf, operand, settled, singleCellValue, type Texts, textEquals, textLogical, textOperandMatch, textOrder, toBool, toNum,
   toScalar, toStr, useDateSystem,
 } from './formula-values.js';
 export type { FormulaEvaluation } from './formula-values.js';
@@ -443,8 +443,8 @@ function wholeRange(from: string, to: string | undefined, sheet: string | undefi
 type FormulaNode = {
   /** The result is kept by the values of these; see `measure`. */
   kept?: { inputs: Input[]; results: Results };
-  /** The cells that `measureComputed` counted with for a moving reference. */
-  most?: number;
+  /** The rows and columns that `measureComputed` counted with for a moving reference. */
+  most?: [rows: number, cols: number];
 } & (
   | { t: 'lit'; v: EvalScalar }
   | { t: 'ref'; ref: CellRef }
@@ -802,10 +802,72 @@ function selection(
   }));
 }
 
-/** Whether the text of an INDIRECT may name an area. */
-const namesArea = (n: FormulaNode): boolean => (n.t === 'lit' ? typeof n.v === 'string' && n.v.includes(':') : operandsOf(n).some(namesArea));
-
 const absent = (n: FormulaNode | undefined): boolean => !n || (n.t === 'lit' && n.v === null);
+
+/** Whether an expression has one value in all cells of a rule. */
+const still = (n: FormulaNode): boolean => !dependsOn(n, 'row') && !dependsOn(n, 'col')
+  && !(n.t === 'call' && /^(TODAY|NOW|INDIRECT)$/u.test(n.name)) && operandsOf(n).every(still);
+
+/** A number, or NaN for an error. */
+function numberAt(n: FormulaNode, ctx: SheetCtx): number {
+  const v = toScalar(evaluate(n, ctx));
+  return v instanceof FormulaErrorValue ? NaN : toNum(v);
+}
+
+/** The first and the last row or column of a reference, and whether these are
+ * exact: it stays within them. */
+type Extent = [from: number, to: number, exact: boolean];
+function extentOf(n: FormulaNode, axis: 0 | 1, ctx: SheetCtx): Extent | undefined {
+  if (n.t === 'name') return extentOf(n.body, axis, { ...ctx, anchorRow: 1, anchorCol: 1 });
+  const [base, ...rest] = operandsOf(n);
+  if (n.t === 'ref' || n.t === 'range' || (n.t === 'call' && n.name === 'INDEX' && rest.every(still))) {
+    const rect = referenceRect(n, ctx);
+    return rect ? axis ? [rect.c1, rect.c2, true] : [rect.r1, rect.r2, true] : undefined;
+  }
+  const area = base && extentOf(base, axis, ctx);
+  if (!area) return undefined;
+  const [from, to, exact] = area;
+  if (n.t === 'span') {
+    const other = extentOf(rest[0]!, axis, ctx);
+    return other && [Math.min(from, other[0]), Math.max(to, other[1]), exact && other[2]];
+  }
+  if (n.t !== 'call') return undefined;
+  if (n.name === 'INDEX') return [from, to, false];
+  const [move, size] = [rest[axis]!, rest[2 + axis]];
+  if (n.name !== 'OFFSET' || !still(move) || !(absent(size) || still(size!))) return undefined;
+  const start = from + Math.trunc(numberAt(move, ctx));
+  const count = absent(size) ? to - from + 1 : Math.trunc(numberAt(size!, ctx));
+  return Number.isNaN(start + count) ? undefined : count < 0 ? [start + count + 1, start, exact] : [start, start + count - 1, exact];
+}
+
+/** The text of an INDIRECT behind its sheet, with `#` for what is not literal. */
+const addressOf = (n: FormulaNode): string => {
+  const text = (e: FormulaNode): string => (e.t === 'lit' ? String(e.v) : e.t === 'chain' && e.rest[0]!.op === '&' ? operandsOf(e).map(text).join('') : '#');
+  return `!${text(n)}`.replace(/^.*!/u, '') || '#';
+};
+
+/** The rows and columns that such a text names, and whether they are always as many.
+ * What is not literal is taken for a part of a number, so that a text without `:` is a
+ * cell, unless an area of any size may stand there. */
+function sizesOf(text: string, place: boolean | 'any'): [[number, boolean], [number, boolean]] {
+  const m = /^\$?([A-Z]{0,3})\$?([\d#]*)(?::\$?([A-Z]{1,3})\$?([\d#]*))?$/iu.exec(text);
+  if (!m || !m[1]) return !text.includes(':') && place !== 'any' ? [[1, true], [1, true]] : [[MAX_WORKSHEET_ROW, false], [MAX_WORKSHEET_COL, false]];
+  const [, a, top, b = a, bottom = top] = m as unknown as [string, string, string, string, string];
+  const column = (letters: string) => tryParseCellRef(`${letters.toUpperCase()}1`)?.col ?? 1;
+  const exact = !(top + bottom).includes('#') || !m[3];
+  return [
+    [!m[3] ? 1 : exact && top && bottom ? Math.abs(Number(bottom) - Number(top)) + 1 : MAX_WORKSHEET_ROW, exact],
+    [Math.abs(column(a) - column(b)) + 1, true],
+  ];
+}
+
+/** The most characters of defined names that one text of INDIRECT has parsed: of a
+ * name that is no plain area, perhaps those of others. */
+const namesLength = ({ definedNames }: SheetCtx): number => {
+  let most = 0;
+  for (const { formula } of definedNames.values()) most = Math.max(most, /^[^!]*![$A-Z\d:]*$/iu.test(formula) ? formula.length : MAX_KEY_TEXT);
+  return most;
+};
 
 /** Estimates OFFSET, INDIRECT or a span. One that is the same for all cells, as
  * the usual dynamic name `OFFSET($A$1,0,0,COUNTA($A:$A),1)` is, is computed here
@@ -833,21 +895,25 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
     return { ...together([]), ...factsOf({ r1: 1, c1: 1, r2: lastRow, c2: lastCol, sheet }, corner) };
   });
   const { longest, special, wild, long } = together(sheets);
-  // An area whose size may change is taken for as large as a sheet, so that the
-  // rule is decided on as a whole. An INDIRECT without a literal `:` names a cell.
-  const sizes = name === 'OFFSET' ? [3, 4].map((i) => {
-    const e = operands[i];
-    return absent(e) ? parts[0]!.filled === undefined ? (i === 3 ? parts[0]!.height : parts[0]!.cols) : 0
-      : e!.t === 'lit' && typeof e!.v === 'number' ? Math.abs(Math.trunc(e!.v)) || 1 : 0;
-  }) : name && place !== 'any' && !operands.some(namesArea) ? [1, 1] : [0, 0];
-  const grows = !sizes[0] || !sizes[1];
+  // An area whose size may change is taken for as large as it can be, so that the
+  // rule is decided on as a whole.
+  estimate.units += all.units;
+  if (estimate.units > estimate.limit) throw new FormulaFailure('unsupported');
+  const at = estimate.corners.map((ctx) => (named ? { ...ctx, anchorRow: 1, anchorCol: 1 } : ctx));
+  const text = name === 'INDIRECT' ? addressOf(operands[0]!) : '';
+  const [[height, tall], [cols, wide]] = text ? sizesOf(text, place) : ([0, 1] as const).map((axis) => {
+    const e = operands[3 + axis];
+    if (name && !absent(e)) return still(e!) ? [Math.abs(Math.trunc(numberAt(e!, at[0]!))) || 1, true] : [[MAX_WORKSHEET_ROW, MAX_WORKSHEET_COL][axis]!, false];
+    const [a, b] = at.map((ctx) => extentOf(name ? operands[0]! : n, axis, ctx));
+    const size = (x: Extent | undefined) => (x ? x[1] - x[0] + 1 : [MAX_WORKSHEET_ROW, MAX_WORKSHEET_COL][axis]!);
+    return [Math.max(size(a), size(b)), !!a && !!b && a[2] && b[2] && size(a) === size(b)];
+  }) as [[number, boolean], [number, boolean]];
+  const grows = !tall || !wide;
   if (grows && place !== 'any') throw new FormulaFailure('unsupported');
-  const height = sizes[0] || MAX_WORKSHEET_ROW;
-  const cols = sizes[1] || MAX_WORKSHEET_COL;
-  const rows = keptRows(height, cols, lastRowOf(corner));
-  n.most = grows ? Infinity : rows * cols;
-  // The text of INDIRECT is parsed.
-  const units = all.units + 500 + (name === 'INDIRECT' ? 64 * Math.min(all.longest, 255) : all.longest);
+  const rows = Math.max(keptRows(height, cols, lastRowOf(corner)), grows ? Math.min(height, Math.ceil(CLIPPED_AREA_CELLS / cols)) : 1);
+  n.most = [height, cols];
+  // The text of INDIRECT is parsed, with the names it uses.
+  const units = all.units + 500 + (name === 'INDIRECT' ? 64 * Math.min(all.longest + namesLength(corner), 2 * MAX_KEY_TEXT) : all.longest);
   return { ...all, rows, cols, height, units, ...(grows && { filled: Math.max(...sheets.map((sheet) => sheet.filled)) }), chars: longest, longest, special: Math.min(1, special), wild, long: Math.min(long, rows * cols) };
 }
 
@@ -952,7 +1018,7 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place: boole
       all.units += elements * parts.reduce((sum, a, i) => sum + (!isArea(i) ? 0
         // The factors of SUMPRODUCT all keep the rows that one of them keeps.
         : /^(SUMPRODUCT|CONCAT)$/u.test(name) ? scan((name === 'SUMPRODUCT' ? areas.rows : a.rows) * a.cols, 4, a)
-        : (/^(SUBTOTAL|(NETWORK|WORK)DAYS?)$/u.test(name) ? 24 : 6) * Math.min(sizeOf(a), a.swept ? factsOf(a.swept.rect, sheet).filled : a.filled ?? Infinity)
+        : (/^(SUBTOTAL|(NETWORK|WORK)DAYS?)$/u.test(name) ? 24 : 6) * Math.min(a.rows * Math.min(a.cols, lastColOf(sheet)), a.swept ? factsOf(a.swept.rect, sheet).filled : a.filled ?? Infinity)
           // Finding them takes a look at each column.
           + ((a.swept || a.filled) && sizeOf(a) > 1 ? 4 * Math.min(a.cols, gridOf(sheet).columns.size) : 0)), 0);
     }
@@ -1466,8 +1532,8 @@ function computedRect(n: FormulaNode, ctx: SheetCtx): CellRect {
       rect = onSheet({ ...base, r1, c1, r2, c2 });
     }
   }
-  // More than the estimate counted with, as with another time of day.
-  if (n.most !== undefined && keptRows(rect.r2 - rect.r1 + 1, rect.c2 - rect.c1 + 1, gridOf(ctx, rect.sheet).lastRow) * (rect.c2 - rect.c1 + 1) > n.most) {
+  // More than the estimate counted with, by the text of an INDIRECT.
+  if (n.most && (rect.r2 - rect.r1 >= n.most[0] || rect.c2 - rect.c1 >= n.most[1])) {
     throw new FormulaFailure('unsupported');
   }
   return rect;

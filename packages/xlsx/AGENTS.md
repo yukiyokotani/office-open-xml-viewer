@@ -39,8 +39,9 @@ This file records only XLSX-specific facts.
   evaluation path gets a new cost, add it there. Scale thresholds are evaluated
   once, when the rules are compiled. What a single cell holds can still make the
   formula unsupported there: a text that depends on a locale, or that INDIRECT
-  takes for an area or for a name that the library does not know; and so can a
-  branch of IF that is not taken in all cells. Each sheet is parsed on its own,
+  takes for an area or for a name that the library does not know, a computed
+  position of 0, or a blank where a date is needed; and so can a branch of IF
+  that is not taken in all cells. Each sheet is parsed on its own,
   so the parser sends the cached cells of the areas of other sheets that the rules
   name (`parser/src/formula_sources.rs`); a formula that reads anything else
   there is unsupported.

@@ -269,6 +269,10 @@ it('applies a rule with a growing reference to all its cells or to none', () => 
   for (const area of ['OFFSET($A$1,0,0,ROW(),1)', 'INDIRECT("A1:A"&ROW())', '$A$1:INDEX($A:$A,ROW())']) {
     expect(painted(200, `COUNTIF(${area},$A1)>=1`, 100)).toHaveLength(100);
   }
+  for (const formula of ['COUNTIF($A$1:INDEX($A:$A,ROW()),">0")>0', 'COUNTIF(INDIRECT("A1:A"&ROW()),"<>3")>0', 'MEDIAN(OFFSET($A3,0,0,-3,1))=1',
+    'LARGE(OFFSET($A1,0,0,$A$1,1),1)=1', 'MEDIAN($A1:OFFSET($A1,2,0))=1', 'MATCH(1,INDIRECT("$A:$A"),0)=1']) {
+    expect(painted(40, formula, 40).length).toBeGreaterThanOrEqual(38);
+  }
   // Only functions that take an area of any size get one: here it is refused, also
   // in the cells where it is small.
   for (const formula of ['SUMPRODUCT(--(OFFSET($A$1,0,0,$A1,300)=1))>0', 'ISEVEN(OFFSET($A$1,0,0,$A1,1))=FALSE', 'MATCH(1,$A$1:INDEX($A:$A,ROW()),0)=1']) {
