@@ -31,10 +31,6 @@ export interface SelectedTextRunsForPageOptions {
   readonly textAdvances?: TextAdvanceLookup;
 }
 
-/** `__noteReference`: the number of a footnote or endnote, which Word generates
- *  after the word it stands at. Only find reads it. */
-export type InternalDocxTextRunInfo = DocxTextRunInfo & Readonly<{ __noteReference?: true }>;
-
 function projectTextRun(
   // A text run, or a tab or inline object of its line (text-index.ts).
   geometry: TextRunGeometry | ReturnType<typeof textRunGeometryForPage>[number],
@@ -112,7 +108,7 @@ function projectTextRun(
     placement.fontWeight,
     placement.fontStyle,
   )) ? referenceTextFont(font) : null;
-  const run: InternalDocxTextRunInfo = {
+  const run: DocxTextRunInfo & { readonly __noteReference?: true } = { // read by find.ts
     ...(placement.noteReference ? { __noteReference: true as const } : {}),
     ...(geometry.source ? { source: { ...geometry.source, path: [...geometry.source.path] } } : {}),
     ...(geometry.paragraphId !== undefined

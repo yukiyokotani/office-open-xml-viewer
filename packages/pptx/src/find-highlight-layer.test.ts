@@ -134,6 +134,16 @@ describe('buildPptxHighlightLayer', () => {
     expect(boxes.map((box) => box.style.background)).toEqual(['rgba(255, 0, 0, 0.4)', DEFAULT_FIND_ACTIVE_HIGHLIGHT]);
   });
 
+  it('takes no further declarations from a colour', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const color = 'red;position:fixed;inset:0';
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, [run({ text: 'abc' })],
+      [false, true].map((active) => ({ slices: [{ runIndex: 0, start: 0, end: 3 }], active, color })),
+      100, 100, measureForFont, { active: color });
+    for (const box of layer.children[0].children) expect([box.style.position, box.style.inset]).toEqual(['absolute', undefined]);
+  });
+
   it('composes frame flips with shape and text-body rotation', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
     const layer = makeEl('div');

@@ -20,7 +20,7 @@ import { buildDocxTextLayer } from './text-layer';
 import { buildDocxHighlightLayer, type DocxHighlightMatch } from './find-highlight-layer';
 import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
 import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
-import { openExternalHyperlink, PT_TO_PX, nextZoomStep, prevZoomStep, clampScale, fitScale, defaultDpr, normalizeFindQuery } from '@silurus/ooxml-core';
+import { openExternalHyperlink, PT_TO_PX, nextZoomStep, prevZoomStep, clampScale, fitScale, defaultDpr, copyFindQuery, normalizeFindQuery } from '@silurus/ooxml-core';
 import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
@@ -610,6 +610,8 @@ export class DocxViewer implements ZoomableViewer {
     const doc = this._doc;
     if (!doc) return [];
     const request = session.begin();
+    query = copyFindQuery(query);
+    opts = { ...opts };
     // Preserve the established synchronous empty-query cancellation contract.
     // A real full-document search must wait for authoritative pagination or its
     // result would silently describe only the opening prefix.

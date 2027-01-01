@@ -540,7 +540,10 @@ highlights them together, and `{ wholeWord: true }` skips hits inside a longer
 word. A term given as `{ text, color, caseSensitive, wholeWord }` (only `text` is
 required) has its own highlight colour and options, and each match names its
 term by `term`, the index in the list, so one search can show different kinds of
-hit apart. `createFindSession()` adds a further search beside these four methods:
+hit apart. In XLSX, the matches of a cell come from the first of its texts (the
+full number, then the shorter forms a narrow cell can show) that has any match,
+so a term found only in a later form is missed when another term matched.
+`createFindSession()` adds a further search beside these four methods:
 a `FindSession` has its own `find()`, `next()`, `prev()`, `clear()` and
 `dispose()`, so highlights that an application keeps do not disturb the user's
 own search. All sessions are painted together, and the last match that any of

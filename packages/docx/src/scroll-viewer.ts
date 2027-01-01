@@ -1,4 +1,4 @@
-import { openExternalHyperlink, PT_TO_PX, normalizeFindQuery } from '@silurus/ooxml-core';
+import { openExternalHyperlink, PT_TO_PX, copyFindQuery, normalizeFindQuery } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import type { FindMatch, FindMatchesOptions, FindQuery, FindSession, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
 import {
@@ -1195,6 +1195,8 @@ export class DocxScrollViewer implements ZoomableViewer {
   ): Promise<FindMatch<DocxMatchLocation>[]> {
     if (!this._doc) return [];
     const request = session.begin();
+    query = copyFindQuery(query);
+    opts = { ...opts };
     // Search spans every page, so a progressively-loaded document has to finish
     // laying out first — otherwise the search silently covers only the pages
     // that happen to exist yet. Guarded on the document actually being

@@ -1,9 +1,12 @@
 import { UnitFindController } from '@silurus/ooxml-core/internal/find-controller';
 import { runGlyphRects, runRectVisible } from './overlay-geometry.js';
 import type { DocxTextRunInfo } from './renderer';
-import type { InternalDocxTextRunInfo } from './text-run-projection';
 
 export interface DocxMatchLocation { page: number; }
+
+/** `__noteReference`: the number of a footnote or endnote, which Word generates
+ *  after the word it stands at (set by text-run-projection.ts). */
+type InternalDocxTextRunInfo = DocxTextRunInfo & { readonly __noteReference?: true };
 
 function sameParagraph(left: DocxTextRunInfo['source'], right: DocxTextRunInfo['source']): boolean {
   return left === right || (left !== undefined && right !== undefined
