@@ -28,12 +28,15 @@ describe('a horizontal section is laid out as before the upright table rule', ()
       '</w:p>', `${anchoredRectangle(-44, 39, 200, 50, 'paragraph', 'character')}</w:p>`,
     ) + paragraph('あ'.repeat(40));
     expect(() => layOutPages('lrTb', [unsettled])).toThrow(/NON_CONVERGENCE/);
-    expect(() => layOutPages('lrTb', [P], 1, 360, undefined, undefined, { footer: unsettled }))
-      .toThrow(/NON_CONVERGENCE/);
-    // A footer of a vertical section is not a vertical body either.
-    for (const direction of ['tbRl', 'tbLrV'] as const) {
-      expect(() => layOutPages(direction, [P], 1, 360, undefined, undefined, { footer: unsettled }))
-        .toThrow(/NON_CONVERGENCE/);
+    // A header or footer, in mode 15: an earlier one leaves its text over the drawing.
+    // That of a vertical section is not a vertical body either.
+    for (const direction of ['lrTb', 'tbRl', 'tbLrV'] as const) {
+      for (const story of ['header', 'footer'] as const) {
+        const lay = (compatibilityMode: number) => () => layOutPages(
+          direction, [P], 1, 360, undefined, undefined, { [story]: unsettled, compatibilityMode });
+        expect(lay(15)).toThrow(/NON_CONVERGENCE/);
+        expect(lay(14)).not.toThrow();
+      }
     }
   });
 

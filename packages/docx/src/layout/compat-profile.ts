@@ -87,7 +87,7 @@ export interface DocxCompatProfile {
   readonly headerFooterTextWrapsTables: boolean;
   /** The drawings of a header that its own text is laid out over, as if they
    * were not there: none from compatibility mode 15 on, and all before it
-   * (`before-mode15`) and for a producer that shows stories whole (`every`,
+   * (`before-mode15`, which holds for a footer too) and for a producer that shows stories whole (`every`,
    * `__wholeHeaderFooterStories`). `before-mode15` keeps what it does with
    * other full-width exclusions of the header.
    * @compatRule word-header-anchor-wrap */

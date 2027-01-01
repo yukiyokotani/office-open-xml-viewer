@@ -1187,9 +1187,10 @@ function layoutBodyStory(
   // content for every later transform, so the band is the identity.
   const storyFramed = request.pageFrames !== undefined;
   const band = request.bandTranslationPt ?? (storyFramed ? Object.freeze({ xPt: 0, yPt: 0 }) : undefined);
-  // WORD_HEADER_ANCHOR_WRAP: how a paragraph states the drawings of a header.
+  // WORD_HEADER_ANCHOR_WRAP: how a paragraph states the drawings of its header or footer.
   const { headerTextOverDrawings } = state.layoutSettings.compat;
-  const headerWrap = request.source.story !== 'header' ? {}
+  const headerWrap = request.source.story !== 'header'
+    && !(request.source.story === 'footer' && headerTextOverDrawings === 'before-mode15') ? {}
     : headerTextOverDrawings !== 'none' ? { headerWrapBand: headerTextOverDrawings }
     : band ? { headerWrapBand: band.yPt } : {};
   const headerFloats = candidate.floats;

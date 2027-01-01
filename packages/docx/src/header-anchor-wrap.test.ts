@@ -183,6 +183,40 @@ describe('a topAndBottom drawing of a header', () => {
     expect(tops(header, 15)).toEqual({ header: [80], body: [90] });
   });
 
+  // A logo at the left margin, x 40 to 90, in the second of three paragraphs.
+  const storyLines = (story: 'header' | 'footer', mode: number, drawing: Run) => {
+    const blocks = [paragraph('pp'), paragraph('ss', drawing), paragraph('nn')];
+    const model = modelOf(story === 'header' ? blocks : [], mode, 60, ['body']);
+    if (story === 'footer') Object.assign(model.footers, { default: { body: blocks } });
+    const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+    return pages[0]!.layers[story].flatMap((node) => (node.kind === 'paragraph' ? node.lines.map((line) => [
+      Math.round(line.placements?.find(({ kind }) => kind === 'text')?.bounds?.xPt ?? line.bounds.xPt), Math.round(line.bounds.yPt)]) : []));
+  };
+
+  it.each(['square', 'topAndBottom'] as const)('does so wherever a %s logo is placed from', (kind) => {
+    for (const mode of [12, 14]) {
+      for (const drawing of [logo('paragraph', 20, 40, 0, 50, kind), logo('paragraph', 20, 40, -5, 50, kind),
+        logo('page', 20, 40, 20, 50, kind), logo('page', 30, 40, 0, 50, kind)]) {
+        expect(storyLines('header', mode, drawing)).toEqual([[40, 10], [40, 20], [40, 30]]);
+      }
+    }
+  });
+
+  it('wraps the header text around the same logo from mode 15 on', () => {
+    expect(storyLines('header', 15, logo('paragraph', 20, 40, 0, 50, 'square'))).toEqual([[40, 10], [90, 20], [90, 30]]);
+    expect(storyLines('header', 15, logo('page', 20, 40, 20, 50, 'square'))).toEqual([[40, 10], [90, 20], [90, 30]]);
+    expect(storyLines('header', 15, logo('page', 25, 40, 0, 50, 'square'))).toEqual([[90, 10], [90, 20], [40, 30]]);
+  });
+
+  it('leaves the footer text over a logo before mode 15', () => {
+    for (const mode of [12, 14]) {
+      for (const kind of ['square', 'topAndBottom'] as const) {
+        expect(storyLines('footer', mode, logo('paragraph', 20, 40, 0, 50, kind))).toEqual([[40, 260], [40, 270], [40, 280]]);
+      }
+    }
+    expect(storyLines('footer', 15, logo('paragraph', 20, 40, 0, 50, 'square'))).toEqual([[40, 260], [90, 270], [90, 280]]);
+  });
+
   // WORD_COVERED_COLUMN_LINE. Two columns from 40 and 210, 150 wide; the body ends at 260.
   const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
   const covered = (mode: number, drawings: Run[], texts: string[], columns: object | null = null, first: object = {}) => {

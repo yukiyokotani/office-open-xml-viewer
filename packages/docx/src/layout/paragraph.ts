@@ -3316,7 +3316,7 @@ export interface ParagraphAcquisitionOptions {
    * (DrawingLayout.anchorLayer.cellTopVertical).
    */
   readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
-  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header: the block
+  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header or footer: the block
    * translation its flow still receives, through which the exclusion of a
    * page-placed drawing is stated in the story; or the drawings that the text
    * of the story is laid out over (DocxCompatProfile.headerTextOverDrawings). */
