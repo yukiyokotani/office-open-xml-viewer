@@ -305,6 +305,8 @@ export function paragraphAcquisitionKey(
     lineOnly ? null : options.sourceRangeStart ?? null,
     lineOnly ? null : options.storyAnchorMarginBottomPt ?? null,
     lineOnly ? null : options.storyAnchorFrames ?? null,
+    lineOnly ? null : options.pageOpeningMargins
+      ? [options.pageOpeningMargins.marginLeft, options.pageOpeningMargins.marginRight] : null,
     lineOnly ? null : anchorFrames ? [
       anchorFrames.page
         ? [

@@ -202,6 +202,19 @@ export function resizeResolvedAnchorGeometry(
 }
 
 
+const TEXT_REFERENCE_FRAMES: ReadonlySet<string> = new Set(['column', 'character', 'paragraph', 'line']);
+
+/** word-page-anchor-region-registration: whether a drawing of a horizontal
+ * page is placed from the page or its margins on both axes.
+ * `marginWidths`: also one whose width is relative to the margins. */
+export function isPlacedFromPage(result: AnchorFrameResult, marginWidths: boolean): boolean {
+  if (result.status !== 'resolved') return false;
+  const width = result.geometry.size.horizontal;
+  return [result.axes.horizontal, result.axes.vertical].every((axis) =>
+    axis.status === 'resolved' && !TEXT_REFERENCE_FRAMES.has(axis.referenceFrame))
+    && (marginWidths || width.source !== 'relative' || width.relativeFrom === 'page');
+}
+
 export function anchorAxisOwnership(
   result: Extract<AnchorFrameResult, { status: 'resolved' }>,
   axis: 'horizontal' | 'vertical',

@@ -12,8 +12,8 @@ const section = (left: number, columns = 1) => '<w:type w:val="continuous"/><w:p
 const ended = (properties: string) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/><w:sectPr>${properties}</w:sectPr></w:pPr></w:p>`;
 const ns = 'http://schemas.openxmlformats.org/drawingml/2006';
 /** An 80 by 72pt shape at the left of `from`, `topPt` below the top margin. */
-const drawing = (from: string, topPt: number) => `<w:r><w:drawing><wp:anchor xmlns:wp="${ns}/wordprocessingDrawing" distT="0" distB="0" distL="63500" distR="63500" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
-  + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="${from}"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="margin"><wp:posOffset>${topPt * 12700}</wp:posOffset></wp:positionV>`
+const drawing = (from: string, topPt: number, vertical = 'margin') => `<w:r><w:drawing><wp:anchor xmlns:wp="${ns}/wordprocessingDrawing" distT="0" distB="0" distL="63500" distR="63500" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
+  + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="${from}"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="${vertical}"><wp:posOffset>${topPt * 12700}</wp:posOffset></wp:positionV>`
   + `<wp:extent cx="1016000" cy="914400"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="9" name="s"/><a:graphic xmlns:a="${ns}/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">`
   + '<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1016000" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>'
   + '</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
@@ -47,6 +47,13 @@ describe('a page drawing anchored in a section that starts on the page', () => {
       + words(100, 90) + words(190, 90, drawing('margin', 72)) + ended(section(below)));
     const beside = starts.slice(8, 11).map((xs) => xs.filter((x, index) => index === 0 || x === 255));
     expect(beside).toEqual([expected, expected, expected]);
+  });
+
+  // Not measured in Word.
+  it.each(['paragraph', 'line'])('keeps the margins of its own section when placed from a %s', async (vertical) => {
+    const { starts } = await lines(words(0, 20) + ended(section(1440))
+      + words(100, 90) + words(190, 90, drawing('margin', 12, vertical)) + ended(section(3400)));
+    expect(starts.filter(([x]) => x === 255).length).toBeGreaterThan(3);
   });
 
   it('takes the column of its own section', async () => {

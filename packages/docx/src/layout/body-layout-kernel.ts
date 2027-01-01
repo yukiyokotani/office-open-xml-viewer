@@ -58,8 +58,8 @@ export interface BodyAcquisitionLocation {
   readonly opensPageColumn?: boolean;
   /** Height of the page's body, whatever stands on the page. */
   readonly pageExtentPt?: number;
-  /** The side margins that drawings are placed from, where the page opens with
-   * a section that has others (word-page-anchor-region-registration). */
+  /** The side margins of the section the page opens with, where they are not
+   * those of this one (word-page-anchor-region-registration). */
   readonly anchorMargins?: Readonly<{ marginLeft: number; marginRight: number }>;
 }
 

@@ -134,6 +134,7 @@ import {
   wrapExclusionFloatRects,
 } from './anchor-line-reference.js';
 import {
+  isPlacedFromPage,
   anchorAxisOwnership,
   anchorCollisionBlockers,
   anchorObstacleMove,
@@ -438,6 +439,23 @@ function acquireAnchorOccurrence(
     frames: cellFrames ?? referenceFrames,
     ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  // word-page-anchor-region-registration
+  const opening = options.pageOpeningMargins;
+  const fromPage = !coordinateSpace && options.anchorCellBounds === undefined
+    && isPlacedFromPage(acquiredResult, opening === undefined);
+  if (fromPage && opening && referenceFrames.page && referenceFrames.margin) {
+    acquiredResult = resolveAnchorFrame({
+      acquisition: outer.run.anchorAcquisitionInput,
+      frames: {
+        ...referenceFrames,
+        margin: {
+          ...referenceFrames.margin,
+          xPt: opening.marginLeft,
+          widthPt: Math.max(0, referenceFrames.page.widthPt - opening.marginLeft - opening.marginRight),
+        },
+      },
+    });
+  }
   let cutByRotatedCell = false;
   if (cellPictureTurn) {
     cellFrames = null;
@@ -839,7 +857,7 @@ function acquireAnchorOccurrence(
       relativeHeight: behavior.relativeHeight,
       sourceOrder: outer.runIndex,
       ...(readsPageParity ? { pageDependent: true as const } : {}),
-      ...(effectiveResult.axes.horizontal.relativeFrom === 'column' ? { columnHorizontal: true as const } : {}),
+      ...(fromPage ? { placedFromPage: true as const } : {}),
       horizontalOwnership: anchorAxisOwnership(
         effectiveResult,
         'horizontal',

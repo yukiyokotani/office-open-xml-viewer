@@ -126,7 +126,6 @@ const BODY_ACQUISITION_STATE_FIELDS: Readonly<Record<keyof BodyAcquisitionState,
   verticalCJK: 'value',
   verticalAllRotated: 'value',
   verticalPhys: 'value',
-  anchorMargins: 'value',
 };
 
 const FIELD_NAMES = Object.freeze(

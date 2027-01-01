@@ -786,6 +786,7 @@ function acquireBodyParagraphAtLocation(
             sourceRangeStart: continuation.sourceRangeStart,
           }),
       anchorFrames: bodyAnchorReferenceFrames(state),
+      ...(location.anchorMargins ? { pageOpeningMargins: location.anchorMargins } : {}),
       ...(hasPagePositionedStoryAnchor(paragraph)
         ? { storyAnchorMarginBottomPt: location.availableBounds.yPt + location.availableBounds.heightPt }
         : {}),
@@ -2039,7 +2040,6 @@ function applyBodyAcquisitionLocationTo(
   target.pageH = geometry.pageHeight;
   target.marginLeft = geometry.marginLeft;
   target.marginRight = geometry.marginRight;
-  target.anchorMargins = next.anchorMargins;
   target.marginTop = bodyMarginInsetPt(geometry.marginTop);
   target.marginBottom = bodyMarginInsetPt(geometry.marginBottom);
   target.contentX = next.availableBounds.xPt;

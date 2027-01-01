@@ -756,7 +756,7 @@ const DRAWING_CAPABILITIES = new Set(['uprightTables', 'anchorReflowMoves', 'acq
  * result may repeat them, so its key has them all. */
 const PLACEMENT_ONLY = new Set(['id', 'source', 'flowDomainId', 'startYPt', 'maximumYPt', 'suppressSpaceBefore',
   'containerShading', 'paragraphBorderEdges', 'trailingExtentPt', 'sourceRangeStart',
-  'anchorFrames', 'storyAnchorFrames', 'storyAnchorMarginBottomPt', 'anchorCellBounds', 'anchorCellContentHeightPt',
+  'anchorFrames', 'pageOpeningMargins', 'storyAnchorFrames', 'storyAnchorMarginBottomPt', 'anchorCellBounds', 'anchorCellContentHeightPt',
   'anchorCellSplitRow', 'anchorCollisions', 'carriedNoteMarginBottomPt', 'hostFlowPageTranslationPt',
   'headerWrapBand',
   'hostPageFrames', 'anchorLineExemptions', 'frozenAnchorFrames', 'pinnedAnchorFrames',

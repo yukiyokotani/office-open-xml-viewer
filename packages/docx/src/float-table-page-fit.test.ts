@@ -742,8 +742,8 @@ describe('canonical layout — floating-table page-fit / row-split (§17.4.57, W
       measureContext: makeCtx(), allowFootnoteContinuation: true,
     }), { currentDateMs: 0 });
     const tables = pages.map((page) => page.layers.body.filter(isFloatTable).length);
-    // Cut once more: its place on the page is that of the part before.
-    expect(tables).toEqual([0, 1, 1]);
+    // The text before it ends on the first page beside its first part.
+    expect(tables).toEqual([1, 1]);
     expect(pages.flatMap((page) => page.layers.notes).filter((node) => node.kind === 'note')
       .map((node) => node.source.storyInstance)).toEqual(['2', '3']);
   });
@@ -859,23 +859,54 @@ describe('canonical layout — floating-table page-fit / row-split (§17.4.57, W
     }
   });
 
-  it('leaves a full first column its text when the anchor of the table over it stands in the second', () => {
-    // Taken out of the first column, the table would send the five lines to the
-    // second, its anchor would open the next page, this page would be free of
-    // the table again, and so on. Registered in the column that reaches it, it
-    // settles at once.
+  it('registers a table that alternates between columns where its region opens', () => {
+    // As above, with a table that stands in the column of its anchor.
     const twoColumns = section({
       columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] },
     });
     const pages = layoutPages([
-      ...['a', 'b', 'c', 'd', 'e', 'f'].map((text) => para({ text })),
-      floatTableRows(tblp({ vertAnchor: 'margin', horzAnchor: 'margin' }), 3, 30),
+      para({ text: 'a' }),
+      para({ text: 'b' }),
+      floatTableRows(tblp({ vertAnchor: 'margin', horzAnchor: 'text' }), 3, 30),
       para({ text: 'x' }),
     ], twoColumns, makeCtx());
     expect(pages).toHaveLength(1);
     expect(floatRowsOn(pages[0]!)).toEqual(['r1', 'r2', 'r3']);
-    const columnOf = (text: string) => colOf(pages[0]!.layers.body.find((node) => textOf(node) === text));
-    expect(['a', 'b', 'c', 'd', 'e', 'f', 'x'].map(columnOf)).toEqual([0, 0, 0, 0, 0, 1, 1]);
+  });
+
+  describe('a margin table over the first column with its anchor in the second (word-page-table-page-registration)', () => {
+    const twoColumns = section({
+      columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] },
+    });
+    const marginTable = (tblpY: number, rows: number, rowHeight: number) =>
+      floatTableRows(tblp({ vertAnchor: 'margin', horzAnchor: 'margin', tblpY }), rows, rowHeight);
+    const lines = (text: string) => [...text].map((letter) => para({ text: letter }));
+    /** The page and column of each line, and the floating tables of each page. */
+    const placed = (body: BodyElement[]) => {
+      const pages = layoutPages(body, twoColumns, makeCtx());
+      return {
+        lines: pages.map((page) => [0, 1].map((column) => page.layers.body
+          .filter((node) => node.kind === 'paragraph' && colOf(node) === column).map(textOf).join(''))),
+        tables: pages.map((page) => page.layers.body.filter(isFloatTable).length),
+      };
+    };
+
+    it('stays where the text before it still ends on the page, also when what follows does not', () => {
+      // A column holds five lines, and one below the table.
+      expect(placed([...lines('abcdef'), marginTable(0, 3, 30), para({ text: 'x' })]))
+        .toEqual({ lines: [['a', 'bcdef'], ['x', '']], tables: [1, 0] });
+    });
+
+    it('goes to the next page where that text would not, and leaves this page as it was', () => {
+      expect(placed([...lines('abcdefg'), marginTable(0, 3, 30), para({ text: 'x' })]))
+        .toEqual({ lines: [['abcde', 'fg'], ['', 'x']], tables: [0, 1] });
+    });
+
+    it('is settled after the tables before it', () => {
+      // The first table leaves the first column three lines, both leave it one.
+      expect(placed([...lines('abcdef'), marginTable(0, 1, 40), para({ text: 'g' }), marginTable(60, 1, 40), para({ text: 'x' })]))
+        .toEqual({ lines: [['abc', 'defg'], ['x', '']], tables: [1, 1] });
+    });
   });
 
   it('keeps an overlap-permitted page-anchored table on its page beside another table float', () => {

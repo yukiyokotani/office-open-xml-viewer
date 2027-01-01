@@ -248,8 +248,9 @@ export interface DrawingLayout extends LayoutNodeBase {
     verticalOwnership: 'page' | 'host';
     /** The resolved frame reads destination-page geometry even on host-owned axes. */
     pageDependent?: true;
-    /** Its horizontal place is stated from a column, not from the page. */
-    columnHorizontal?: true;
+    /** Placed from the page or its margins on both axes, so that it belongs to
+     * the whole page (word-page-anchor-region-registration). */
+    placedFromPage?: true;
     /** Authored §20.4.2.3 cell ownership, independent of row-height containment. */
     layoutInCell?: true;
     /** @internal This occurrence contributes to its owning table-cell extent. */
