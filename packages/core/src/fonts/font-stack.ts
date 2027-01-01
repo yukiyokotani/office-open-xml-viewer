@@ -16,12 +16,14 @@
  *   Cyrillic.
  * - CJK chain: DOCX always has it, PPTX and XLSX only for CJK text or a CJK
  *   face.
- * - Arabic faces: DOCX has both for every proportional face, PPTX and XLSX only
- *   for Arabic text. An Arabic charset leads the DOCX tail for any text, drops
- *   the other script groups of a PPTX Arabic run, and is not read by XLSX.
+ * - Arabic faces of a proportional face: DOCX always has both, PPTX and XLSX
+ *   only for Arabic text. An Arabic charset puts them first in DOCX for any
+ *   text, drops the other script groups of a PPTX Arabic run, and is not read
+ *   by XLSX.
  * - Fixed-pitch face: DOCX and XLSX go straight to Courier New, PPTX tries the
- *   Latin Noto face first. A fixed-pitch CJK face takes `monospace` in DOCX
- *   and PPTX and `sans-serif` in XLSX.
+ *   Latin Noto face first and keeps the Hebrew, Thai and Devanagari groups.
+ *   Arabic text adds its faces in PPTX and XLSX, not in DOCX. A fixed-pitch CJK
+ *   face takes `monospace` in DOCX and PPTX and `sans-serif` in XLSX.
  * - Sans generic: DOCX adds `system-ui`.
  */
 import { quoteCssFontFamily } from '../internal/css-font-family.js';
