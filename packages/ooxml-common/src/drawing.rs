@@ -104,11 +104,11 @@ fn compose_rotation(
 /// same centre, with width and height exchanged.
 ///
 /// ECMA-376 Part 1 does not say which box an anchor describes (20.5.2.1,
-/// 20.5.2.24, 20.5.2.33), and MS-ODRAW 2.3.18.5 defines only the angle.
+/// 20.5.2.24, 20.5.2.33).
 /// Observed in Excel for Windows with 375 objects at 0 to 360 degrees, past a
 /// full turn and negative: the range is [45, 135) and [225, 315), to 1/60000
-/// degree. The angle counts in the binary format's sense, which is reversed
-/// when exactly one flip is set, so 45 degrees with one flip is outside and
+/// degree. The angle counts reversed when exactly one
+/// flip is set, so 45 degrees with one flip is outside and
 /// 135 inside. It holds for shapes, pictures, connectors and groups, in all
 /// three kinds of anchor and every `editAs`, and for shapes, pictures and
 /// connectors saved as XLS. The size and place in `a:xfrm` have no influence.

@@ -91,7 +91,7 @@ describe('an anchor that holds the box after a quarter turn', () => {
     ]);
   });
 
-  it('leaves an anchor without the flag (ODS, XLS shapes) the box before the turn', () => {
+  it('leaves an anchor without the flag the box before the turn', () => {
     expect(painted(sheet(shape(ANCHOR)))).toEqual({ x: AREA.x + 90, y: AREA.y - 90, width: 20, height: 200 });
   });
 
