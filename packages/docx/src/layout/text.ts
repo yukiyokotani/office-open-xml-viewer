@@ -637,10 +637,10 @@ export type RubyGuideLanguages = Pick<TextShapeRequest, 'language' | 'complexScr
  * Canvas language is that of its own run (`languages`, the run's resolved
  * w:lang) and never the base run's. A guide without one (its run names none,
  * or the source carries no guide runs, as ODF) shapes as untagged text.
- * w:rubyPr/w:lid is a property of the whole phonetic guide, not of its text
- * runs, and selects nothing here. Regional font selection keeps the base's
- * w:eastAsia input, as before languages. Line metrics and paint both use this
- * request. */
+ * Limit: §17.3.3.14 w:rubyPr/w:lid specifies the language used for the
+ * phonetic guide, and this library does not apply it. Regional font selection
+ * keeps the base's w:eastAsia input, as before languages. Line metrics and
+ * paint both use this request. */
 export function rubyGuideShapeRequest(
   base: Readonly<TextShapeRequest>,
   text: string,

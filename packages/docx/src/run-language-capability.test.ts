@@ -55,7 +55,7 @@ describe('run-language capability', () => {
       runs: [{ type: 'text', text: '漢', bold: false, italic: false, underline: false, strikethrough: false,
         fontSize: 10, color: null, fontFamily: 'Times New Roman', isLink: false,
         background: null, vertAlign: null, hyperlink: null, ruby: { text: 'a', fontSizePt: 5 },
-        // w:rubyPr/w:lid names the guide object's language, not its text's.
+        // §17.3.3.14 w:lid is the guide's language too; this library does not apply it.
         __typographyAcquisition: { ruby: { language: { status: 'valid', value: 'ja-jp' }, guideRuns: [{ text: 'a', ...guide }] } } }],
     });
     const document = (guide: Record<string, unknown>, vertical: boolean) => model({
