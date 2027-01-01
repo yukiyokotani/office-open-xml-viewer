@@ -1,4 +1,4 @@
-import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
+import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type FindQuery, copyFindQuery, normalizeFindQuery, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { isBackwardSlideJump } from './slide-nav';
 import {
@@ -1324,14 +1324,16 @@ export class PptxScrollViewer implements ZoomableViewer {
   /** Search the complete presentation, including slides outside the
    * virtualized mounted window. Matching is case-insensitive by default. */
   async findText(
-    query: string,
+    query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<PptxMatchLocation>[]> {
     const presentation = this._pres;
     if (!presentation) return [];
     const generation = ++this._findGeneration;
-    this._findActive = query.length > 0;
-    if (query.length === 0) {
+    query = copyFindQuery(query);
+    opts = { ...opts };
+    this._findActive = normalizeFindQuery(query).length > 0;
+    if (!this._findActive) {
       // A progressive deck must clear existing highlights without waiting for
       // slides that have not finished preparing. DOCX retains its layout wait.
       this._find.invalidate();

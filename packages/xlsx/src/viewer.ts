@@ -11,7 +11,7 @@ import {
 } from './workbook.js';
 import type { LoadOptions } from './workbook.js';
 import type { ViewportRange, Worksheet, XlsxChromeColors, XlsxComment } from './types.js';
-import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
 import { nextVisibleIndex, resolveVisibleIndex, countVisible, anchoredZoomOffset, openExternalHyperlink, nextZoomStep, prevZoomStep, fitScale } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
@@ -2191,9 +2191,13 @@ class XlsxViewerEngine implements ZoomableViewer {
    * text flattened), so a query matches what the grid shows. Case-insensitive by
    * default; pass `{ caseSensitive: true }` for an exact match. An empty query
    * clears the find.
+   * With several terms, a cell whose display has shorter number forms is
+   * searched in its full text first, and its matches come from the first of
+   * those texts that has any match: with 0.6666666666 shown as 0.67,
+   * `['0.67', '0.6']` finds only 0.6.
    */
   async findText(
-    query: string,
+    query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<XlsxMatchLocation>[]> {
     return this.finder.find(query, opts);
@@ -3039,7 +3043,7 @@ export class XlsxSheetViewer implements ZoomableViewer {
   }
 
   async findText(
-    query: string,
+    query: FindQuery,
     options?: FindMatchesOptions,
   ): Promise<FindMatch<XlsxMatchLocation>[]> {
     this.assertOpen();

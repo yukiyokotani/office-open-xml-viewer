@@ -1,12 +1,22 @@
-import { buildTextIndex, findAcceptedMatches } from '../search/text-index';
+import { buildTextIndex, findAcceptedMatches, normalizeFindQuery, withFindColor } from '../search/text-index';
 import { nextActive, prevActive } from '../search/find-cursor';
-import type { FindMatchesOptions, SearchRun, TextMatch } from '../search/text-index';
+import type { FindMatchesOptions, FindQuery, SearchRun, TextMatch } from '../search/text-index';
 import type { FindMatch } from '../search/find-match';
 
 interface ResolvedMatch {
   unit: number;
   text: string;
   slices: TextMatch['slices'];
+  term: number;
+  color?: string;
+}
+
+/** One match to paint over a unit's runs. */
+export interface UnitHighlight {
+  slices: TextMatch['slices'];
+  active: boolean;
+  /** The colour of the term that found it, when that term set one. */
+  color?: string;
 }
 
 /** Search state for a sequence of rendered units. The adapter names the unit in
@@ -26,6 +36,9 @@ export class UnitFindController<Run extends SearchRun, Location> {
     /** Units excluded from the search (e.g. hidden slides the viewer never
      *  draws) are neither collected nor matched. Evaluated per `find`. */
     private readonly _includeUnit: (unit: number) => boolean = () => true,
+    /** Whether the texts of two consecutive non-empty runs are continuous, so
+     *  that a word may run across the seam (`wholeWord`). */
+    private readonly _runsAdjoin: (runs: Run[], left: number, right: number) => boolean = () => true,
   ) {}
 
   invalidate(): void {
@@ -43,11 +56,13 @@ export class UnitFindController<Run extends SearchRun, Location> {
     this._runs.set(unit, runs);
   }
 
-  unitHighlights(unit: number): { slices: TextMatch['slices']; active: boolean }[] {
-    const out: { slices: TextMatch['slices']; active: boolean }[] = [];
+  unitHighlights(unit: number): UnitHighlight[] {
+    const out: UnitHighlight[] = [];
     for (let i = 0; i < this._matches.length; i++) {
       const match = this._matches[i];
-      if (match.unit === unit) out.push({ slices: match.slices, active: i === this._active });
+      if (match.unit === unit) {
+        out.push(withFindColor({ slices: match.slices, active: i === this._active }, match.color));
+      }
     }
     return out;
   }
@@ -55,15 +70,14 @@ export class UnitFindController<Run extends SearchRun, Location> {
   activeUnit(): number | null { return this._matches[this._active]?.unit ?? null; }
 
   matches(): FindMatch<Location>[] {
-    return this._matches.map((match, matchIndex) => ({
-      matchIndex, text: match.text, location: this._location(match.unit),
-    }));
+    return this._matches.map((match, index) => this._public(match, index));
   }
 
-  async find(query: string, opts: FindMatchesOptions = {}): Promise<FindMatch<Location>[]> {
+  async find(query: FindQuery, opts: FindMatchesOptions = {}): Promise<FindMatch<Location>[]> {
     const generation = ++this._generation;
     // Empty search is a full clear, including cached geometry, in both formats.
-    if (query.length === 0) {
+    const terms = normalizeFindQuery(query, opts);
+    if (terms.length === 0) {
       this._runsRevision++;
       this._runs.clear();
       this._matches = [];
@@ -103,11 +117,12 @@ export class UnitFindController<Run extends SearchRun, Location> {
       const runs = committedRuns.get(unit) ?? [];
       // Acceptance is part of the scan: an occurrence that is not accepted
       // must not take the place of an accepted one that overlaps it.
-      for (const match of findAcceptedMatches(buildTextIndex(runs), query, opts,
-        (slices) => this._acceptMatch(runs, slices))) {
+      for (const match of findAcceptedMatches(buildTextIndex(runs), terms,
+        (slices) => this._acceptMatch(runs, slices),
+        (left, right) => this._runsAdjoin(runs, left, right))) {
         const text = match.slices.map((slice) =>
           runs[slice.runIndex].text.slice(slice.start, slice.end)).join('');
-        matches.push({ unit, text, slices: match.slices });
+        matches.push(withFindColor({ unit, text, slices: match.slices, term: match.term }, match.color));
       }
     }
     this._runsRevision++;
@@ -129,6 +144,11 @@ export class UnitFindController<Run extends SearchRun, Location> {
 
   private _activePublic(): FindMatch<Location> | null {
     const match = this._matches[this._active];
-    return match ? { matchIndex: this._active, text: match.text, location: this._location(match.unit) } : null;
+    return match ? this._public(match, this._active) : null;
+  }
+
+  private _public(match: ResolvedMatch, matchIndex: number): FindMatch<Location> {
+    const { text, term, color } = match;
+    return withFindColor({ matchIndex, text, location: this._location(match.unit), term }, color);
   }
 }

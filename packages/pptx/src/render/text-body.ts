@@ -27,7 +27,7 @@ import {
   drawingMlBlockTop, drawingMlListLabel, drawingMlTextRect, justifyLine, type DrawingMlLineSpacing, type DrawingMlListNumbers, type Justified,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import {
-  type RenderContext, type TextRunCallback, emuToPx, hexToRgba, type FetchImage,
+  type RenderContext, type TextRunCallback, type InternalTextRunInfo, emuToPx, hexToRgba, type FetchImage,
 } from './context.js';
 import { transformedEffectBounds } from './effects.js';
 import type { LayoutSegment, LayoutLine } from './text-model.js';
@@ -448,12 +448,14 @@ function renderStackedTextBody(
   });
   if (!onTextRun) return;
   for (const run of runs) {
-    onTextRun({
+    const info: InternalTextRunInfo = {
+      __stacked: true,
       text: run.text, inShapeX: run.x - bx, inShapeY: run.y - by, w: run.w, h: run.h,
       fontSize: run.fontSize, font: run.font, shapeX: bx, shapeY: by, shapeW: bw, shapeH: bh,
       rotation: shapeRotation,
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
-    });
+    };
+    onTextRun(info);
   }
 }
 
@@ -1654,6 +1656,7 @@ export function renderTextBody(
     }
 
     const segCount = segs.length;
+    let afterGap = false;
     for (let vi = 0; vi < segCount; vi++) {
       const li = visual ? visual.order[vi] : vi;
       const seg = segs[li];
@@ -1665,6 +1668,7 @@ export function renderTextBody(
       }
       if (seg.isTab) {
         penX += seg.tabWidthPx ?? 0;
+        afterGap = true;
         continue;
       }
       // Justification advance after this piece (0 when not justifying). Added to
@@ -1684,6 +1688,7 @@ export function renderTextBody(
         paintEquation(ctx, seg, penX, baseline - seg.math.ascent);
         penX += w;
         penX += jext;
+        afterGap = true;
         continue;
       }
       ctx.font = seg.font;
@@ -1976,7 +1981,7 @@ export function renderTextBody(
       }
 
       if (onTextRun && seg.text) {
-        onTextRun({
+        const info: InternalTextRunInfo = {
           text: seg.text,
           inShapeX: penX - bx,
           inShapeY: lineTop - by,
@@ -1991,7 +1996,10 @@ export function renderTextBody(
           rotation: shapeRotation,
           hyperlink: seg.hyperlink,
           ...(seg.uprightDigits ? { __upright: true } : {}),
-        });
+          ...(afterGap ? { __afterGap: true } : {}),
+        };
+        onTextRun(info);
+        afterGap = false;
       }
 
       paintRunDecorations(ctx, seg, penX, segBaseline, segW + jext, glyphPaint, scale, rc.dpr);

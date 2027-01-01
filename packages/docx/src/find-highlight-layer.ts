@@ -38,6 +38,8 @@ import { runOverlayMeasure } from './run-overlay-measure';
 export interface DocxHighlightMatch {
   slices: MatchRunSlice[];
   active: boolean;
+  /** The colour its term asked for, if any. */
+  color?: string;
 }
 
 /** Default highlight colours (browser find-bar palette): a soft yellow for
@@ -84,7 +86,7 @@ export function buildDocxHighlightLayer(
   const clipFrames = new OverlayClipFrames(layer, cssWidth, cssHeight);
 
   for (const match of matches) {
-    const fill = match.active ? activeColor : matchColor;
+    const fill = match.active ? activeColor : match.color ?? matchColor;
     // The glyphs of every slice of the match where they are painted inside
     // their runs' clips (overlay-geometry.ts), joined across the slices: one
     // match is one marking, so where its runs touch it is one box, and where
@@ -120,7 +122,9 @@ export function buildDocxHighlightLayer(
         frame.position(0, 0) +
         `width:${frame.width(placed.width)};height:${frame.height(placed.height)};` +
         transform +
-        `background:${fill};pointer-events:none;`;
+        `pointer-events:none;`;
+      // Set as a property: a colour cannot add further declarations.
+      box.style.background = fill;
       frame.parent.appendChild(box);
     }
   }

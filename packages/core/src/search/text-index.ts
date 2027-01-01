@@ -86,16 +86,150 @@ export interface MatchRunSlice {
  */
 export interface TextMatch {
   matchIndex: number;
+  /** Index of the term that produced this match in the caller's query array
+   *  (0 for a string query). */
+  term: number;
   slices: MatchRunSlice[];
+  /** The {@link FindTerm.color} of the term that produced this match, when it
+   *  set one. */
+  color?: string;
 }
 
-/** Options for {@link findMatches}. */
+/**
+ * One search term with its own highlight colour or its own matching options.
+ * Its matches are drawn in `color` instead of the viewer's
+ * `findHighlightColors.match`, so one query can show several kinds of hit apart
+ * (say, search terms and flagged phrases). The active match always uses
+ * `findHighlightColors.active`.
+ */
+export interface FindTerm {
+  /** The text to find. */
+  text: string;
+  /** CSS background for this term's matches. Omit to use the match colour. */
+  color?: string;
+  /** Match case exactly for this term. Omit to use the query's option. */
+  caseSensitive?: boolean;
+  /** Match only whole words for this term. Omit to use the query's option. */
+  wholeWord?: boolean;
+}
+
+/**
+ * What to search for: one term, or several searched together and highlighted
+ * at once. A term may be a {@link FindTerm} to give it its own colour or
+ * options.
+ */
+export type FindQuery = string | readonly (string | FindTerm)[];
+
+/** A {@link FindTerm} as the matcher reads it: options resolved, and `term`
+ *  its index in the caller's query. */
+export interface SearchTerm {
+  text: string;
+  term: number;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  color?: string;
+}
+
+/** How a query matches. Each option is the default for the terms that do not
+ *  set their own. */
 export interface FindMatchesOptions {
   /**
    * Match case exactly. Default `false` (case-insensitive, like a browser's
    * find-in-page). IX2 default — an integrator can pass `true`.
    */
   caseSensitive?: boolean;
+  /**
+   * Only match whole words. Default `false`. A match is rejected when a word
+   * character sits on either side of it AND the match's own edge character on
+   * that side is also a word character — the same boundary a regex `\b`
+   * draws, so `"cat"` does not match inside `"concatenate"` while `"C++"` still
+   * matches in `"C++,"`. Word characters are Unicode letters, combining marks,
+   * numbers and `_`. Scripts written without spaces between words (CJK, Thai)
+   * have no such boundary inside a run of text, so this option finds nothing
+   * mid-sentence there; it is meant for space-delimited scripts.
+   */
+  wholeWord?: boolean;
+}
+
+/**
+ * Reduce a {@link FindQuery} to the distinct non-empty terms to search for.
+ * Only a truly empty term is dropped (no trimming — the same contract as the
+ * single-string query), so a query with no terms left is the "clear the find"
+ * case. When the same text is given twice with the same options, the first one
+ * (and its colour) wins. Viewers use this to decide emptiness, because `['']`
+ * has a non-zero `length` but searches for nothing.
+ */
+export function normalizeFindQuery(query: FindQuery, opts: FindMatchesOptions = {}): SearchTerm[] {
+  const terms: SearchTerm[] = [];
+  const seen = new Set<string>();
+  (typeof query === 'string' ? [query] : query).forEach((entry, term) => {
+    const given: FindTerm = typeof entry === 'string' ? { text: entry } : entry;
+    const { text, color } = given;
+    const caseSensitive = given.caseSensitive ?? opts.caseSensitive ?? false;
+    const wholeWord = given.wholeWord ?? opts.wholeWord ?? false;
+    const key = `${caseSensitive} ${wholeWord} ${text}`;
+    if (text.length === 0 || seen.has(key)) return;
+    seen.add(key);
+    terms.push(withFindColor({ text, term, caseSensitive, wholeWord }, color));
+  });
+  return terms;
+}
+
+/** The query as it is now, for a search that waits before it reads the query:
+ *  the caller may change its array or terms meanwhile. */
+export function copyFindQuery(query: FindQuery): FindQuery {
+  return typeof query === 'string' ? query
+    : query.map((entry) => typeof entry === 'string' ? entry : { ...entry });
+}
+
+/**
+ * `value` with `color` set when there is one, and no `color` key at all when
+ * there is not — so a match found by a plain term looks exactly as it did
+ * before terms could carry colours.
+ */
+export function withFindColor<T extends object>(value: T, color: string | undefined): T & { color?: string } {
+  return color ? { ...value, color } : value;
+}
+
+// A variation selector (\uFE00-\uFE0F) is a mark too, but picks the look of a
+// symbol as often as that of a letter.
+const WORD_CHARACTER = /(?![\uFE00-\uFE0F])[\p{L}\p{M}\p{N}_]/u;
+
+function isWordCodePoint(codePoint: number | undefined): boolean {
+  return codePoint !== undefined && WORD_CHARACTER.test(String.fromCodePoint(codePoint));
+}
+
+/** The code point ending just before UTF-16 offset `at`, stepping back over a
+ *  surrogate pair as one character. */
+function codePointBefore(s: string, at: number): number | undefined {
+  if (at <= 0) return undefined;
+  const low = s.charCodeAt(at - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && at >= 2) {
+    const high = s.charCodeAt(at - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return s.codePointAt(at - 2);
+  }
+  return low;
+}
+
+/** Whether the text of two consecutive non-empty runs is continuous. The index
+ *  joins runs without a separator, so only the format knows that one ends a
+ *  paragraph, a line or a cell. */
+export type RunAdjacency = (leftRun: number, rightRun: number) => boolean;
+
+/** Whether a word runs across offset `at`: a word character on both sides, and
+ *  no seam between runs whose text is not continuous. */
+function isInsideWord(index: TextIndex, at: number, adjoins: RunAdjacency | undefined): boolean {
+  const { text, runStart } = index;
+  if (!isWordCodePoint(codePointBefore(text, at)) || !isWordCodePoint(text.codePointAt(at))) return false;
+  const run = runAtOffset(index, at);
+  if (!adjoins || runStart[run] !== at) return true;
+  return adjoins(runAtOffset(index, at - 1), run);
+}
+
+/** Whether `[start, end)` of the indexed text stands as a whole word (see
+ *  {@link FindMatchesOptions.wholeWord}). */
+function isWholeWord(index: TextIndex, start: number, end: number, adjoins: RunAdjacency | undefined): boolean {
+  return !isInsideWord(index, start, adjoins) && !isInsideWord(index, end, adjoins);
 }
 
 /**
@@ -207,6 +341,27 @@ function sliceRange(index: TextIndex, matchStart: number, matchEnd: number): Mat
   return slices;
 }
 
+/** Offer `term`'s occurrences to `take` from left to right. One that is taken
+ *  keeps its characters; one that is not must not hide an occurrence that
+ *  starts inside it, so the scan then resumes one character after its start. */
+function scanTerm(
+  index: TextIndex,
+  term: SearchTerm,
+  adjoins: RunAdjacency | undefined,
+  take: (start: number, end: number) => boolean,
+): void {
+  const haystack = term.caseSensitive ? index.text : index.folded;
+  // The needle must be folded with the SAME length-preserving fold as the
+  // haystack: a plain toLowerCase() would expand e.g. "İ" to "i" + U+0307 and
+  // never match the haystack, where "İ" was deliberately kept unfolded.
+  const needle = term.caseSensitive ? term.text : foldPreservingLength(term.text);
+  for (let at = haystack.indexOf(needle); at !== -1;) {
+    const end = at + needle.length;
+    const matched = (!term.wholeWord || isWholeWord(index, at, end, adjoins)) && take(at, end);
+    at = haystack.indexOf(needle, matched ? end : at + 1);
+  }
+}
+
 /**
  * Find every occurrence of `query` in the indexed text and return each as a
  * {@link TextMatch} carrying the run-slices it covers. Matches are
@@ -215,51 +370,62 @@ function sliceRange(index: TextIndex, matchStart: number, matchEnd: number): Mat
  * browser's find-in-page). An empty (or whitespace-trimmed-to-empty is NOT
  * applied — only truly empty) query returns `[]`.
  *
+ * `query` may be several terms. Their occurrences are merged into one
+ * document-ordered list in which every character belongs to at most one match:
+ * where occurrences overlap, the longer one is kept (a phrase over one of its
+ * own words), then the one that starts earlier, then the earlier term.
+ *
  * Pure: no DOM, no geometry. The viewer turns `slices` into pixel rectangles
  * using each run's font.
  */
 export function findMatches(
   index: TextIndex,
-  query: string,
+  query: FindQuery,
   opts: FindMatchesOptions = {},
 ): TextMatch[] {
-  return findAcceptedMatches(index, query, opts, () => true);
+  return findAcceptedMatches(index, normalizeFindQuery(query, opts), () => true);
 }
 
 /** {@link findMatches} among the occurrences that `accept` takes (for
  * example those a reader can see). An occurrence that is not accepted takes
- * no place: scanning resumes one character after its start, so an accepted
- * occurrence that overlaps it is still found. Not part of the package
- * entrypoint. */
+ * no place: an accepted occurrence that overlaps it, of the same term or of
+ * another one, is still found. Not part of the package entrypoint. */
 export function findAcceptedMatches(
   index: TextIndex,
-  query: string,
-  opts: FindMatchesOptions,
+  terms: readonly SearchTerm[],
   accept: (slices: MatchRunSlice[]) => boolean,
+  adjoins?: RunAdjacency,
 ): TextMatch[] {
-  if (query.length === 0) return [];
-  const caseSensitive = opts.caseSensitive ?? false;
-  const haystack = caseSensitive ? index.text : index.folded;
-  // The needle must be folded with the SAME length-preserving fold as the
-  // haystack: a plain toLowerCase() would expand e.g. "İ" to "i" + U+0307 and
-  // never match the haystack, where "İ" was deliberately kept unfolded.
-  const needle = caseSensitive ? query : foldPreservingLength(query);
-
-  const matches: TextMatch[] = [];
-  let from = 0;
-  let matchIndex = 0;
-  for (;;) {
-    const at = haystack.indexOf(needle, from);
-    if (at === -1) break;
-    const slices = sliceRange(index, at, at + needle.length);
-    if (!accept(slices)) {
-      from = at + 1;
-      continue;
+  const found: { start: number; match: TextMatch }[] = [];
+  const keep = (start: number, end: number, { term, color }: SearchTerm): boolean => {
+    const slices = sliceRange(index, start, end);
+    if (!accept(slices)) return false;
+    found.push({ start, match: withFindColor({ matchIndex: found.length, term, slices }, color) });
+    return true;
+  };
+  if (terms.length === 1) {
+    scanTerm(index, terms[0], adjoins, (start, end) => keep(start, end, terms[0]));
+  } else if (terms.length > 1) {
+    // Every occurrence of every term competes, also those that overlap one of
+    // the same term: that one may lose its place to a longer match.
+    const candidates: { start: number; end: number; term: SearchTerm }[] = [];
+    for (const term of terms) {
+      scanTerm(index, term, adjoins, (start, end) => {
+        candidates.push({ start, end, term });
+        return false;
+      });
     }
-    matches.push({ matchIndex, slices });
-    matchIndex++;
-    // Advance past this match so occurrences never overlap.
-    from = at + needle.length;
+    candidates.sort((a, b) => (b.end - b.start) - (a.end - a.start)
+      || a.start - b.start || a.term.term - b.term.term);
+    const covered = new Uint8Array(candidates.length > 0 ? index.text.length : 0);
+    for (const { start, end, term } of candidates) {
+      // What is kept already is at least as long as this candidate, so it
+      // cannot lie strictly inside it: an overlap covers one of its ends.
+      if (covered[start] || covered[end - 1]) continue;
+      if (keep(start, end, term)) covered.fill(1, start, end);
+    }
+    found.sort((a, b) => a.start - b.start);
+    found.forEach(({ match }, matchIndex) => { match.matchIndex = matchIndex; });
   }
-  return matches;
+  return found.map(({ match }) => match);
 }

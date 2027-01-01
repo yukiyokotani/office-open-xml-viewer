@@ -1,6 +1,6 @@
-import { openExternalHyperlink, PT_TO_PX } from '@silurus/ooxml-core';
+import { openExternalHyperlink, PT_TO_PX, copyFindQuery, normalizeFindQuery } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
-import type { FindMatch, FindMatchesOptions, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindMatch, FindMatchesOptions, FindQuery, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   computeVisibleWindow,
   createVirtualScrollGeometry,
@@ -1188,11 +1188,13 @@ export class DocxScrollViewer implements ZoomableViewer {
   /** Search the complete document, including pages outside the virtualized
    * mounted window. Matching is case-insensitive by default. */
   async findText(
-    query: string,
+    query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<DocxMatchLocation>[]> {
     if (!this._doc) return [];
     const generation = ++this._findRequestGeneration;
+    query = copyFindQuery(query);
+    opts = { ...opts };
     // Search spans every page, so a progressively-loaded document has to finish
     // laying out first — otherwise the search silently covers only the pages
     // that happen to exist yet. Guarded on the document actually being
@@ -1208,7 +1210,7 @@ export class DocxScrollViewer implements ZoomableViewer {
         return [];
       }
     }
-    this._findActive = query.length > 0;
+    this._findActive = normalizeFindQuery(query).length > 0;
     const matches = await this._errorRouter.ownAwaitable(
       () => this._find.find(query, opts),
     );

@@ -127,6 +127,28 @@ describe('buildDocxHighlightLayer', () => {
     expect(layer.children[0].style.background).toBe(DEFAULT_FIND_ACTIVE_HIGHLIGHT);
   });
 
+  it("paints a match in its term's colour, but the active match in the active colour", () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const runs = [run({ text: 'abc def' })];
+    const matches: DocxHighlightMatch[] = [
+      { slices: [{ runIndex: 0, start: 0, end: 3 }], active: false, color: 'rgba(255, 0, 0, 0.4)' },
+      { slices: [{ runIndex: 0, start: 4, end: 7 }], active: true, color: 'rgba(255, 0, 0, 0.4)' },
+    ];
+    buildDocxHighlightLayer(layer as unknown as HTMLDivElement, runs, matches, 1, 1, measureForFont);
+    expect(layer.children.map((box) => box.style.background)).toEqual(['rgba(255, 0, 0, 0.4)', DEFAULT_FIND_ACTIVE_HIGHLIGHT]);
+  });
+
+  it('takes no further declarations from a colour', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const color = 'red;position:fixed;inset:0';
+    buildDocxHighlightLayer(layer as unknown as HTMLDivElement, [run({ text: 'abc' })],
+      [false, true].map((active) => ({ slices: [{ runIndex: 0, start: 0, end: 3 }], active, color })),
+      1, 1, measureForFont, { active: color });
+    for (const box of layer.children) expect([box.style.position, box.style.inset]).toEqual(['absolute', undefined]);
+  });
+
   it('draws one box over the touching runs of a cross-run match, and a box per run across a gap', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
     const matches: DocxHighlightMatch[] = [

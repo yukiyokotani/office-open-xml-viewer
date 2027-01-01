@@ -29,6 +29,8 @@ import { createPptxRunFrame, type PptxRunFrame } from './run-frame-dom.js';
 export interface PptxHighlightMatch {
   slices: MatchRunSlice[];
   active: boolean;
+  /** The colour the match's term asked for, if any. */
+  color?: string;
 }
 
 /** Browser find-bar palette (translucent so glyphs stay legible). */
@@ -91,7 +93,7 @@ export function buildPptxHighlightLayer(
   };
 
   for (const match of matches) {
-    const fill = match.active ? activeColor : matchColor;
+    const fill = match.active ? activeColor : match.color ?? matchColor;
     for (const slice of match.slices) {
       const run = runs[slice.runIndex];
       if (!run) continue;
@@ -112,7 +114,9 @@ export function buildPptxHighlightLayer(
         `position:absolute;` +
         `left:${overlayPercent(run.inShapeX + rect.x + shape.x, shape.w)};top:${overlayPercent(run.inShapeY + rect.y + shape.y, shape.h)};` +
         `width:${overlayPercent(rect.w, shape.w)};height:${overlayPercent(rect.h, shape.h)};` +
-        `background:${fill};pointer-events:none;`;
+        `pointer-events:none;`;
+      // Set as a property: a colour cannot add further declarations.
+      box.style.background = fill;
       shape.div.appendChild(box);
     }
   }

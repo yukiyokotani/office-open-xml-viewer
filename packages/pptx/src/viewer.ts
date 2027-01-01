@@ -18,6 +18,9 @@ import {
   type FindHighlightColors,
   type FindMatch,
   type FindMatchesOptions,
+  type FindQuery,
+  copyFindQuery,
+  normalizeFindQuery,
   type OoxmlResourceMetrics,
   type ViewerContextMenuEvent,
   type ZoomableViewer,
@@ -1010,13 +1013,15 @@ export class PptxViewer implements ZoomableViewer {
    * code path. An empty query clears the find.
    */
   async findText(
-    query: string,
+    query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<PptxMatchLocation>[]> {
     const engine = this.engine;
     if (!engine) return [];
     const generation = ++this._findGeneration;
-    if (query.length === 0) {
+    query = copyFindQuery(query);
+    opts = { ...opts };
+    if (normalizeFindQuery(query).length === 0) {
       this._find.invalidate();
       this._redrawHighlights();
       return [];

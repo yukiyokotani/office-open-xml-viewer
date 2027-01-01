@@ -29,6 +29,53 @@ function controllerFor(sheets: { name: string; cells: FindCell[] }[]): XlsxFindC
 const cell = (row: number, col: number, text: string): FindCell => ({ row, col, text });
 
 describe('XlsxFindController.find', () => {
+  it('searches several terms at once, and treats an all-empty list as a clear', async () => {
+    const c = controllerFor([{ name: 'S', cells: [cell(1, 1, 'cat'), cell(1, 2, 'concatenate'), cell(2, 1, 'dog')] }]);
+    const matches = await c.find(['dog', 'cat'], { wholeWord: true });
+    expect(matches.map((m) => m.location.ref)).toEqual(['A1', 'A2']);
+    expect(await c.find([''])).toEqual([]);
+    expect(c.matches()).toEqual([]);
+  });
+
+  it("carries each term's colour into the matches and the highlights", async () => {
+    const c = controllerFor([{ name: 'S', cells: [cell(1, 1, 'cat'), cell(2, 1, 'dog')] }]);
+    const matches = await c.find([{ text: 'dog', color: 'red' }, 'cat']);
+    expect(matches.map((m) => [m.location.ref, m.color])).toEqual([['A1', undefined], ['A2', 'red']]);
+    expect(c.sheetHighlights(0).map((h) => h.color)).toEqual([undefined, 'red']);
+    c.next();
+    expect(c.next()?.color).toBe('red');
+  });
+
+  it('boxes a cell once, in the colour of its first match, active if any of its matches is', async () => {
+    const c = controllerFor([{ name: 'S', cells: [cell(1, 1, 'cat, dog, cat'), cell(1, 2, 'dog')] }]);
+    expect(await c.find([{ text: 'dog', color: 'red' }, { text: 'cat', color: 'blue' }])).toHaveLength(4);
+    expect(c.sheetHighlights(0)).toEqual([
+      { row: 1, col: 1, active: false, color: 'blue' }, { row: 1, col: 2, active: false, color: 'red' },
+    ]);
+    c.next(); c.next();
+    expect(c.sheetHighlights(0).map((h) => h.active)).toEqual([true, false]);
+  });
+
+  it('asks for the other texts of a cell with each term until one can contain it', async () => {
+    const asked: (string | undefined)[] = [];
+    const shortened: FindCell = { ...cell(1, 1, '0.33333'), alternates: (query) => {
+      asked.push(query);
+      return query === '0.3' ? [] : ['0.333', '0.33'];
+    } };
+    const c = controllerFor([{ name: 'S', cells: [shortened] }]);
+    const wholeCell = { wholeWord: true };
+    const matches = await c.find(['0.3', '0.33', 'x'], wholeCell);
+    expect(matches.map((m) => [m.text, m.term])).toEqual([['0.33', 1]]);
+    expect(asked).toEqual(['0.3', '0.33']);
+  });
+
+  it("takes a cell's matches from the first of its texts that has any", async () => {
+    const shown: FindCell = { ...cell(1, 1, '0.6666666666'), alternates: () => ['0.67'] };
+    const c = controllerFor([{ name: 'S', cells: [shown] }]);
+    expect((await c.find(['0.67', '0.6'])).map((m) => m.text)).toEqual(['0.6']);
+    expect((await c.find('0.67')).map((m) => m.text)).toEqual(['0.67']);
+  });
+
   it('commits only the latest overlapping search', async () => {
     const pending: Array<(cells: FindCell[]) => void> = [];
     const c = new XlsxFindController(

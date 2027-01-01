@@ -20,6 +20,6 @@ it('clears mounted search paint and reveals an activated offscreen unit', async 
   active = false;
   layer.redrawAll();
   expect(slot.highlightLayer.innerHTML).toBe('');
-  await layer.activate({ matchIndex: 0, text: 'found', location: { page: 7 } });
+  await layer.activate({ matchIndex: 0, text: 'found', location: { page: 7 }, term: 0 });
   expect(revealed).toBe(7);
 });
