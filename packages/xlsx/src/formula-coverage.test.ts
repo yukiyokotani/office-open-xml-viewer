@@ -214,7 +214,7 @@ describe('texts and formats from cells', () => {
     '%s may be one', (x) => expect(result('ISERROR(A1+0)', at(x))).toBe('unsupported'));
 
   it.each<[number, string, unknown]>([
-    [5, '0" days"', '5 days'], [5, String.raw`0\y`, '5y'], [5, '[Yellow]0', '5'], [5, '0;-0', '5'], [0, 'm"月"', '1月'], [1.5, '[h]:mm', '36:00'], [2, '[m]', '2880'], [2, '[mm]:ss', '2880:00'], [5.75, 'd [h]:mm', 'unsupported'], [5, '[>=3]d', 'unsupported'], [1.5, 'h:mm', '12:00'],
+    [5, '0" days"', '5 days'], [5, String.raw`0\y`, '5y'], [5, '[Yellow]0', '5'], [5, '0;-0', '5'], [0, 'm"月"', '1月'], [1.5, '[h]:mm', '36:00'], [2, '[m]', '2880'], [2, '[mm]:ss', '2880:00'], [5.75, 'd [h]:mm', 'unsupported'], [45296.52, 'h"時"mm"分"', 'unsupported'], [45296.52, 'mm"m"ss', 'unsupported'], [45296.52, String.raw`h\:mm`, '12:28'], [45296, 'yyyy"年"m"月"d"日"', '2024年1月5日'], [45296.5, 'yyyy-mm-dd hh:mm:ss', '2024-01-05 12:00:00'], [5, '[>=3]d', 'unsupported'], [1.5, 'h:mm', '12:00'],
     [40, 'mmm d', 'Feb 9'], [40, 'h:mm m', '0:00 2'], [5, '0;yyyy', 'unsupported'], [70, '0;yyyy', '70'], [5, '[DBNum1]0', 'unsupported'], [1e10, 'yyyy', '#VALUE!'], [1e10, '#', '10000000000'],
   ])('TEXT(%d, %s)', (x, format, expected) => expect(result(`TEXT(A1,"${format.replaceAll('"', '""')}")`, at(x))).toBe(expected));
 
