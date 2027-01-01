@@ -18,9 +18,10 @@ import type { RenderPageOptions } from './types';
 import type { DocxTextRunInfo } from './renderer';
 import { buildDocxTextLayer } from './text-layer';
 import { buildDocxHighlightLayer, type DocxHighlightMatch } from './find-highlight-layer';
-import { DocxFindController, type DocxMatchLocation } from './find';
+import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
+import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
 import { openExternalHyperlink, PT_TO_PX, nextZoomStep, prevZoomStep, clampScale, fitScale, defaultDpr, copyFindQuery, normalizeFindQuery } from '@silurus/ooxml-core';
-import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
   CanvasLoadingIndicator,
@@ -161,9 +162,6 @@ export class DocxViewer implements ZoomableViewer {
   private _elementLayer: HTMLDivElement | null = null;
   /** IX2 — find state (per-page runs, matches, active cursor). */
   private _find: DocxFindController;
-  /** Covers the pre-search progressive wait that the controller's own
-   * generation cannot see until find() starts. */
-  private _findRequestGeneration = 0;
   /** A 2d context used only to measure text for highlight geometry (its own
    *  1×1 offscreen canvas, so measuring never touches the visible canvas). */
   private _measureCtx: CanvasRenderingContext2D | null = null;
@@ -391,8 +389,7 @@ export class DocxViewer implements ZoomableViewer {
         this._invalidateElementContext(false);
         elementInvalidated = true;
         this._renderDispatcher.begin();
-        this._findRequestGeneration++;
-        this._find.invalidate();
+        this._find.invalidate(true);
         this._unbindLayoutDocument();
       });
       if (!doc) return;
@@ -602,22 +599,30 @@ export class DocxViewer implements ZoomableViewer {
     query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<DocxMatchLocation>[]> {
+    return this._findIn(this._find, query, opts);
+  }
+
+  private async _findIn(
+    session: DocxFindSession,
+    query: FindQuery,
+    opts: FindMatchesOptions,
+  ): Promise<FindMatch<DocxMatchLocation>[]> {
     const doc = this._doc;
     if (!doc) return [];
-    const generation = ++this._findRequestGeneration;
+    const request = session.begin();
     query = copyFindQuery(query);
     opts = { ...opts };
     // Preserve the established synchronous empty-query cancellation contract.
     // A real full-document search must wait for authoritative pagination or its
     // result would silently describe only the opening prefix.
     if (normalizeFindQuery(query).length > 0 && !doc.layoutComplete) {
-      await this._errorRouter.ownBackgroundLifecycle(() => doc.waitUntilLayoutComplete());
-      if (this._destroyed || this._doc !== doc || generation !== this._findRequestGeneration) {
+      await this._errorRouter.ownBackgroundLifecycle(() => session.orDisposed(doc.waitUntilLayoutComplete()));
+      if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) {
         return [];
       }
     }
     const matches = await this._errorRouter.ownAwaitable(
-      () => this._find.find(query, opts),
+      () => session.find(query, opts),
     );
     // Redraw the current page's highlights (matches on it become visible without
     // navigating). Cheap DOM geometry — no page re-render.
@@ -640,11 +645,21 @@ export class DocxViewer implements ZoomableViewer {
     return this._activateMatch(this._find.prev());
   }
 
-  /** IX2 — clear all highlights and reset the find state. */
+  /** Clear the query, highlights and position of {@link findText}. */
   clearFind(): void {
-    this._findRequestGeneration++;
-    this._find.invalidate();
+    this._find.clear();
     this._redrawHighlights();
+  }
+
+  /** Create a further search beside {@link findText}, with its own query,
+   *  matches, highlights and position (see {@link FindSession}). */
+  createFindSession(): FindSession<DocxMatchLocation> {
+    return findSessionHandle(this._find.fork(), {
+      find: (session, query, opts) => this._findIn(session, query, opts),
+      activate: (match) => this._activateMatch(match),
+      repaint: () => this._redrawHighlights(),
+      report: (error) => this._errorRouter.reportUndelivered(error),
+    });
   }
 
   /** Navigate to the active match's page (if not already there) and redraw the
@@ -809,7 +824,6 @@ export class DocxViewer implements ZoomableViewer {
     this._pendingLoadAbort?.abort();
     this._pendingLoadAbort = null;
     this._pendingViewChanged = null;
-    this._findRequestGeneration++;
     this._layoutViewGeneration++;
     this._partFailureDelivery.close();
     this._unbindLayoutDocument();
@@ -824,7 +838,7 @@ export class DocxViewer implements ZoomableViewer {
     // IX2 — drop the find state (matches + cached runs) so a stale
     // findNext()/findPrev() after teardown returns null instead of a match
     // pointing into a dead viewer.
-    this._find.invalidate();
+    this._find.dispose();
     if (this._selectionChangeListener) {
       this._wrapper.ownerDocument.removeEventListener('selectionchange', this._selectionChangeListener);
       this._selectionChangeListener = null;

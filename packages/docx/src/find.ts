@@ -52,6 +52,9 @@ function runsAdjoin(runs: InternalDocxTextRunInfo[], left: number, right: number
   return before.sourceRunIndex === after.sourceRunIndex || sameLine;
 }
 
+/** The default session of a viewer, or one forked from it. */
+export type DocxFindSession = UnitFindController<DocxTextRunInfo, DocxMatchLocation>;
+
 /** DOCX names each unit as a page; search state and cancellation live in core. */
 export class DocxFindController extends UnitFindController<DocxTextRunInfo, DocxMatchLocation> {
   constructor(count: () => number, collectRuns: (page: number) => Promise<DocxTextRunInfo[]>) {

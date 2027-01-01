@@ -1,4 +1,5 @@
-import type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery } from '@silurus/ooxml-core';
+import type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery, FindSession } from '@silurus/ooxml-core';
+import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
 import type { Worksheet } from '../../types.js';
 import type { XlsxWorkbook } from '../../workbook.js';
 import { acquireXlsxWorksheet, xlsxCellDisplayTexts } from '../../workbook.js';
@@ -43,6 +44,8 @@ export interface FindAdapterHost {
   cellRect(row: number, col: number): CellRect | null;
   screenX(logicalX: number, width: number): number;
   goToSheet(index: number, signal?: AbortSignal): Promise<void>;
+  /** Deliver a failure no caller awaits. */
+  reportError(error: unknown): void;
   /** Scroll so a cell is in view (Excel's find behaviour: in-view cells stay). */
   scrollCellIntoView(row: number, col: number): void;
 }
@@ -54,13 +57,12 @@ export interface FindAdapterHost {
  */
 export class FindAdapter {
   private activationController?: AbortController;
+  /** The session whose match the pending activation reveals. */
+  private activatingCursor?: XlsxFindController;
   /** Workbook the latest find() searched (null before any search). */
   private searchedWorkbook: XlsxWorkbook | null = null;
-  /** Bumped by every find() and invalidate(); still equal after a find's await
-   *  means that find (not a newer one or a clear) installed the results. */
-  private findRequest = 0;
 
-  /** Find state (matches + active cursor); survives sheet switches. */
+  /** The default session, and through it all others; survives sheet switches. */
   readonly controller: XlsxFindController;
 
   constructor(private readonly host: FindAdapterHost) {
@@ -104,12 +106,11 @@ export class FindAdapter {
     };
   }
 
-  /** Drop matches and cursor (new workbook, clearFind, teardown). */
+  /** Drop the matches and position of every session (new workbook). */
   invalidate(): void {
-    this.findRequest++;
     this.searchedWorkbook = null;
     this.retireActivation();
-    this.controller.invalidate();
+    this.controller.invalidate(true);
   }
 
   /** Drop find state unless it was produced by a search of `workbook`. */
@@ -122,11 +123,17 @@ export class FindAdapter {
     if (this.activationController?.signal === signal) return;
     this.activationController?.abort();
     this.activationController = undefined;
+    this.activatingCursor = undefined;
+  }
+
+  /** Cancel the pending activation if it reveals a match of `cursor`. */
+  private retireActivationOf(cursor: XlsxFindController): void {
+    if (this.activatingCursor === cursor) this.retireActivation();
   }
 
   /**
-   * Redraw the find-highlight overlay: one translucent box per matched cell on
-   * the current sheet, the active match in a stronger colour. Uses the SAME
+   * Redraw the find-highlight overlay: one translucent box per session and
+   * matched cell on the current sheet, the active match in a stronger colour. Uses the SAME
    * cell rect + screenX + header/frozen clamp the selection overlay uses, so a
    * box lands exactly on the drawn cell at any scroll offset / zoom / RTL.
    * Rebuilt on every render and scroll (cheap DOM geometry, no canvas paint).
@@ -186,47 +193,65 @@ export class FindAdapter {
   async find(
     query: FindQuery,
     opts: FindMatchesOptions = {},
+    cursor: XlsxFindController = this.controller,
   ): Promise<FindMatch<XlsxMatchLocation>[]> {
     const workbook = this.host.workbook();
     if (!workbook) return [];
     // The previous results and cursor stay usable until this search commits
     // (and stay if it fails); only an activation started before it is retired.
-    const request = ++this.findRequest;
+    const request = cursor.begin();
     this.searchedWorkbook = workbook;
-    this.retireActivation();
-    const matches = await this.controller.find(query, opts);
+    this.retireActivationOf(cursor);
+    const matches = await cursor.find(query, opts);
     // The committed results replace those an activation started meanwhile used.
-    if (request === this.findRequest) this.retireActivation();
+    if (cursor.isCurrent(request)) this.retireActivationOf(cursor);
     this.updateOverlay();
     return matches;
   }
 
   /** Move to the next match (wrap-around). */
   async next(): Promise<FindMatch<XlsxMatchLocation> | null> {
-    return this.activateMatch(this.controller.next());
+    return this.activateMatch(this.controller, this.controller.next());
   }
 
   /** Move to the previous match (wrap-around). */
   async prev(): Promise<FindMatch<XlsxMatchLocation> | null> {
-    return this.activateMatch(this.controller.prev());
+    return this.activateMatch(this.controller, this.controller.prev());
   }
 
-  /** Clear all highlights and reset the find state. */
+  /** Clear the default session. */
   clear(): void {
-    this.invalidate();
+    this.retireActivationOf(this.controller);
+    this.controller.clear();
     this.updateOverlay();
   }
 
+  /** A further session (see XlsxViewer.createFindSession). */
+  createSession(): FindSession<XlsxMatchLocation> {
+    return findSessionHandle(this.controller.fork(), {
+      find: (cursor, query, options) => this.find(query, options, cursor),
+      activate: (match, cursor) => this.activateMatch(cursor, match),
+      repaint: (cursor) => {
+        this.retireActivationOf(cursor);
+        this.updateOverlay();
+      },
+      report: (error) => this.host.reportError(error),
+    });
+  }
+
   private async activateMatch(
+    cursor: XlsxFindController,
     match: FindMatch<XlsxMatchLocation> | null,
   ): Promise<FindMatch<XlsxMatchLocation> | null> {
-    this.retireActivation();
     if (!match) {
+      this.retireActivationOf(cursor);
       this.updateOverlay();
       return null;
     }
+    this.retireActivation();
     const controller = new AbortController();
     this.activationController = controller;
+    this.activatingCursor = cursor;
     const { sheet, row, col } = match.location;
     if (sheet !== this.host.currentSheet()) {
       // showSheet resets scroll/selection and re-renders; the find state (and so
@@ -242,9 +267,10 @@ export class FindAdapter {
     return match;
   }
 
-  /** Teardown: drop the find state so a stale findNext()/findPrev() after
+  /** Teardown: dispose every session so a stale findNext()/findPrev() after
    *  teardown returns null instead of a match pointing into a dead viewer. */
   destroy(): void {
-    this.invalidate();
+    this.retireActivation();
+    this.controller.dispose();
   }
 }

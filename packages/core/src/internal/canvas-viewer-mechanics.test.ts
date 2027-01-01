@@ -286,6 +286,19 @@ describe('CanvasViewerErrorRouter', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  it('reports a claimed failure once its caller gave it up', async () => {
+    const onError = vi.fn();
+    const router = new CanvasViewerErrorRouter('TestViewer', onError);
+    const failure = new Error('render failed');
+    await expect(router.ownAwaitable(() => Promise.reject(failure))).rejects.toBe(failure);
+    router.reportUndelivered(failure);
+    router.report(failure);
+    expect(onError.mock.calls).toEqual([[failure]]);
+    router.close();
+    router.reportUndelivered(failure);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
   it('does not hide an unrelated background failure while a Promise is pending', async () => {
     const onError = vi.fn();
     const router = new CanvasViewerErrorRouter('TestViewer', onError);

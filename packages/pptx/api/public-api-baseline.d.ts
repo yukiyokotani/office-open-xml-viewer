@@ -1197,6 +1197,13 @@ export interface FindMatchesOptions {
     wholeWord?: boolean;
 }
 export type FindQuery = string | readonly (string | FindTerm)[];
+export interface FindSession<Loc = unknown> {
+    find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc>[]>;
+    next(): Promise<FindMatch<Loc> | null>;
+    prev(): Promise<FindMatch<Loc> | null>;
+    clear(): void;
+    dispose(): void;
+}
 export interface FindTerm {
     text: string;
     color?: string;
@@ -1953,6 +1960,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     findNext(): Promise<FindMatch<PptxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<PptxMatchLocation> | null>;
     clearFind(): void;
+    createFindSession(): FindSession<PptxMatchLocation>;
     get topVisibleSlide(): number;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     getSelectionContext(options?: PptxSelectionContextOptions): PptxSelectionContext | null;
@@ -2073,6 +2081,7 @@ export class PptxViewer implements ZoomableViewer {
     findNext(): Promise<FindMatch<PptxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<PptxMatchLocation> | null>;
     clearFind(): void;
+    createFindSession(): FindSession<PptxMatchLocation>;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     getSelectionContext(options?: PptxSelectionContextOptions): PptxSelectionContext | null;
     destroy(): void;

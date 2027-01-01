@@ -45,6 +45,9 @@ function runsAdjoin(runs: InternalTextRunInfo[], left: number, right: number): b
     && (after.__stacked ? before.inShapeY < after.inShapeY : before.inShapeY === after.inShapeY);
 }
 
+/** The default session of a viewer, or one forked from it. */
+export type PptxFindSession = UnitFindController<PptxTextRunInfo, PptxMatchLocation>;
+
 export class PptxFindController extends UnitFindController<PptxTextRunInfo, PptxMatchLocation> {
   constructor(
     count: () => number,

@@ -2,7 +2,7 @@
 // Checks the DOCX/PPTX/XLSX public declaration baselines against one role
 // matrix (owned engine, Canvas-mounted Viewer, container-mounted Viewer,
 // borrowed-engine factory, and the engine's direct/bitmap render methods),
-// plus the comment APIs and the ownership section of the site's production
+// plus the find and comment APIs and the ownership section of the site's production
 // guide.
 //
 // The matrix aligns host integration and lifecycle only. A DOCX page, PPTX
@@ -261,6 +261,16 @@ function checkViewer(api, className, targetType, navigation) {
   for (const method of navigation) requireMethod(api, className, method);
 }
 
+/** The default find session's methods and the factory of further ones. */
+function checkFind(api, className, location) {
+  const match = `FindMatch<${location}>`;
+  requireMethodParameters(api, className, 'findText', ['FindQuery', 'FindMatchesOptions']);
+  requireMethod(api, className, 'findText', `Promise<${match}[]>`);
+  for (const method of ['findNext', 'findPrev']) requireMethod(api, className, method, `Promise<${match} | null>`);
+  requireMethod(api, className, 'clearFind', 'void');
+  requireMethod(api, className, 'createFindSession', `FindSession<${location}>`);
+}
+
 for (const format of formats) {
   const api = loadApi(format.baseline);
   requireStaticLoad(api, format.engine);
@@ -272,6 +282,9 @@ for (const format of formats) {
 
   checkViewer(api, format.canvasViewer, 'HTMLCanvasElement', format.canvasNavigation);
   checkViewer(api, format.containerViewer, 'HTMLElement', format.containerNavigation);
+  for (const viewer of [format.canvasViewer, format.containerViewer]) {
+    checkFind(api, viewer, `${format.label[0]}${format.label.slice(1).toLowerCase()}MatchLocation`);
+  }
   requireProperty(api, format.canvasViewer, format.count);
   requireProperty(api, format.containerViewer, format.count);
   requireBorrowedFactory(

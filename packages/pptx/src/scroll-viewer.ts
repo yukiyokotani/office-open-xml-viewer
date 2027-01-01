@@ -1,4 +1,4 @@
-import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type FindQuery, copyFindQuery, normalizeFindQuery, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
+import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type FindQuery, type FindSession, copyFindQuery, normalizeFindQuery, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { isBackwardSlideJump } from './slide-nav';
 import {
@@ -31,7 +31,8 @@ import { renderExtentsOf } from './table-hit-extents';
 import type { PptxScrollSlot as SlideSlot } from './scroll-slot';
 import { invalidatePptxRenderTarget, type PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
-import { PptxFindController, type PptxMatchLocation } from './find';
+import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
+import { PptxFindController, type PptxFindSession, type PptxMatchLocation } from './find';
 import { buildPptxHighlightLayer } from './find-highlight-layer';
 import {
   createPptxCommentSelectionContext,
@@ -190,7 +191,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     slotIndex: (slot) => slot.renderedSlide,
     token: (slot) => slot.renderGeneration,
     nextToken: (slot) => ++slot.renderGeneration,
-    wantRuns: (slot) => !!(this._opts.enableTextSelection && slot.textLayer) || this._findActive,
+    wantRuns: (slot) => !!(this._opts.enableTextSelection && slot.textLayer) || this._find.anyEngaged,
     reportError: (error) => this._reportRenderError(error),
   } satisfies Pick<BitmapSlotHooks<SlideSlot, PptxTextRunInfo>,
     'slots' | 'epoch' | 'scale' | 'slotIndex' | 'token' | 'nextToken' | 'wantRuns' | 'reportError'>;
@@ -249,7 +250,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     imageResources: () => this._opts.imageResources,
     errorPlaceholder: () => this._opts.errorPlaceholder,
     textSelection: () => this._opts.enableTextSelection === true,
-    findActive: () => this._findActive,
+    findActive: () => this._find.anyEngaged,
     mediaEnabled: () => this._opts.enableMediaPlayback === true,
     renderStatic: (slide, slot) => {
       slot.renderedSlide = -1;
@@ -382,8 +383,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     }),
     beforeReplace: (previous) => {
       this._selection.invalidateElementContext(false);
-      this._invalidateFind();
-      this._findActive = false;
+      this._find.invalidate(true);
       this._activeCommentId = null;
       this._activeCommentSlide = null;
       this._hasComments = false;
@@ -400,8 +400,7 @@ export class PptxScrollViewer implements ZoomableViewer {
       }
     },
     afterReplace: (pres) => {
-      this._invalidateFind();
-      this._findActive = false;
+      this._find.invalidate(true);
       this._activeCommentId = null;
       this._activeCommentSlide = null;
       this._hasComments = false;
@@ -505,11 +504,9 @@ export class PptxScrollViewer implements ZoomableViewer {
    *  positions equal deck indices (`'show'`, `'dim'`, no hidden slide, or every
    *  slide hidden). */
   private _skipActive = false;
-  private _findGeneration = 0;
-  private _findActive = false;
   private readonly _highlights = new HighlightLayerController<SlideSlot, PptxTextRunInfo, PptxMatchLocation>({
     slots: () => this._slots,
-    active: () => this._findActive,
+    active: () => this._find.anyEngaged,
     runs: (unit) => this._find.slideRuns(unit),
     setRuns: (unit, runs) => this._find.setSlideRuns(unit, runs),
     paint: (unit, slot, runs, measure) => buildPptxHighlightLayer(
@@ -1274,7 +1271,10 @@ export class PptxScrollViewer implements ZoomableViewer {
     this._hiddenMode = mode;
     // A comment navigation in flight may target a slide this mode leaves out.
     this._commentNavigation.begin();
-    if ((previous === 'skip') !== (mode === 'skip')) this.clearFind();
+    if ((previous === 'skip') !== (mode === 'skip')) {
+      this._find.invalidate(true);
+      this._highlights.redrawAll();
+    }
     const pres = this._pres;
     if (!pres) return;
     const layoutChanged = this._updateShownSlides();
@@ -1327,29 +1327,37 @@ export class PptxScrollViewer implements ZoomableViewer {
     query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<PptxMatchLocation>[]> {
+    return this._findIn(this._find, query, opts);
+  }
+
+  private async _findIn(
+    session: PptxFindSession,
+    query: FindQuery,
+    opts: FindMatchesOptions,
+  ): Promise<FindMatch<PptxMatchLocation>[]> {
     const presentation = this._pres;
     if (!presentation) return [];
-    const generation = ++this._findGeneration;
+    const request = session.begin();
     query = copyFindQuery(query);
     opts = { ...opts };
-    this._findActive = normalizeFindQuery(query).length > 0;
-    if (!this._findActive) {
+    if (normalizeFindQuery(query).length === 0) {
       // A progressive deck must clear existing highlights without waiting for
       // slides that have not finished preparing. DOCX retains its layout wait.
-      this._find.invalidate();
+      session.clear();
       this._highlights.redrawAll();
       return [];
     }
+    session.engage();
     if (!presentation.layoutComplete) {
       await this._errorRouter.ownBackgroundLifecycle(
-        () => presentation.waitUntilLayoutComplete(),
+        () => session.orDisposed(presentation.waitUntilLayoutComplete()),
       );
     }
-    if (this._destroyed || generation !== this._findGeneration || presentation !== this._pres) return [];
+    if (this._destroyed || !session.isCurrent(request) || presentation !== this._pres) return [];
     // The complete deck's hidden flags decide which slides find may match.
     this._refreshShownSlides();
-    const matches = await this._errorRouter.ownAwaitable(() => this._find.find(query, opts));
-    if (this._destroyed || generation !== this._findGeneration || presentation !== this._pres) return [];
+    const matches = await this._errorRouter.ownAwaitable(() => session.find(query, opts));
+    if (this._destroyed || !session.isCurrent(request) || presentation !== this._pres) return [];
     this._highlights.redrawAll();
     return matches;
   }
@@ -1364,16 +1372,21 @@ export class PptxScrollViewer implements ZoomableViewer {
     return this._highlights.activate(this._find.prev());
   }
 
-  /** Clear the current query and every mounted highlight. */
+  /** Clear the query, highlights and position of {@link findText}. */
   clearFind(): void {
-    this._findActive = false;
-    this._invalidateFind();
+    this._find.clear();
     this._highlights.redrawAll();
   }
 
-  private _invalidateFind(): void {
-    this._findGeneration++;
-    this._find.invalidate();
+  /** Create a further search beside {@link findText}, with its own query,
+   *  matches, highlights and position (see {@link FindSession}). */
+  createFindSession(): FindSession<PptxMatchLocation> {
+    return findSessionHandle(this._find.fork(), {
+      find: (session, query, opts) => this._findIn(session, query, opts),
+      activate: (match) => this._highlights.activate(match),
+      repaint: () => this._highlights.redrawAll(),
+      report: (error) => this._errorRouter.reportUndelivered(error),
+    });
   }
 
   private async _collectSlideRuns(slide: number): Promise<PptxTextRunInfo[]> {
@@ -1570,8 +1583,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     this._commentNavigation.begin();
     this._errorRouter.close();
     this._partFailureDelivery.close();
-    this._invalidateFind();
-    this._findActive = false;
+    this._find.dispose();
     this._layout.unbind();
     this._selection.destroy();
     this._media.destroy();

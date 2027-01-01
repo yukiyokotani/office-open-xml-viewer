@@ -178,6 +178,78 @@ export const ScrollViewer: LayoutStory = {
   },
 };
 
+let findSessionsViewerInstance: DocxScrollViewer | null = null;
+
+/** Two searches at once: terms the page keeps highlighted, each in its own
+ *  colour, and a search box whose query changes without touching them. */
+export const FindSessions: LayoutStory = {
+  name: 'Find sessions — two independent searches',
+  render() {
+    findSessionsViewerInstance?.destroy();
+
+    const root = document.createElement('div');
+    root.style.cssText = 'font-family:sans-serif;padding:16px;';
+    const status = makeStatus(root);
+    const container = document.createElement('div');
+    container.style.cssText = 'height:720px;border:1px solid #ccc;background:#f5f5f5;';
+    const viewer = new DocxScrollViewer(container, { background: '#f5f5f5' });
+    findSessionsViewerInstance = viewer;
+    const keywords = viewer.createFindSession();
+    const search = viewer.createFindSession();
+
+    const addRow = (label: string, session: typeof search, field: HTMLElement): void => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:8px;font-size:13px;';
+      row.append(label, field);
+      for (const [text, run] of [
+        ['Previous', () => session.prev()],
+        ['Next', () => session.next()],
+        ['Clear', async () => { session.clear(); return null; }],
+      ] as const) {
+        const button = document.createElement('button');
+        button.textContent = text;
+        button.onclick = async () => {
+          const match = await run();
+          status.textContent = match
+            ? `${label} ${match.matchIndex + 1}: “${match.text}” on page ${match.location.page + 1}`
+            : `${label} no match`;
+        };
+        row.append(button);
+      }
+      root.append(row);
+    };
+    const terms = document.createElement('span');
+    terms.textContent = 'forest, network';
+    addRow('Keywords:', keywords, terms);
+    const input = document.createElement('input');
+    input.value = 'the';
+    input.oninput = async () => {
+      const matches = await search.find(input.value, { wholeWord: true });
+      status.textContent = `Search: ${matches.length} matches`;
+    };
+    addRow('Search:', search, input);
+    root.append(container);
+
+    viewer.load(SAMPLE_URL)
+      .then(() => Promise.all([
+        keywords.find([
+          { text: 'forest', color: 'rgba(76, 175, 80, 0.4)' },
+          { text: 'network', color: 'rgba(33, 150, 243, 0.35)' },
+        ]),
+        search.find(input.value, { wholeWord: true }),
+      ]))
+      .then(([kept, found]) => {
+        status.textContent = `Keywords: ${kept.length} matches, search: ${found.length} matches`;
+      })
+      .catch((e: Error) => {
+        status.textContent = `Error: ${e.message}`;
+        status.style.color = 'red';
+      });
+
+    return root;
+  },
+};
+
 let progressiveViewerInstance: DocxScrollViewer | null = null;
 
 export const ProgressiveScrollViewer: LayoutStory = {
