@@ -3345,7 +3345,19 @@ pub struct RubyGuideRunTypographyWire {
     pub bold: bool,
     pub italic: bool,
     pub color: Option<String>,
-    pub language: Option<String>,
+    /// ECMA-376 §17.3.2.20 w:lang of the guide run, resolved through the same
+    /// cascade as its faces and named as on a text run
+    /// (`TextRun::lang`, `TextRun::lang_east_asia_automatic`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang_east_asia: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang_bidi: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_east_asia_automatic: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lang_bidi_automatic: bool,
     /// The guide run's own script controls, which select among its rFonts
     /// slots: §17.3.2.26 rFonts@hint, §17.3.2.30 rtl and §17.3.2.7 cs.
     pub font_hint: Option<String>,

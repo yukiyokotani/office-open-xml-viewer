@@ -4536,6 +4536,48 @@ mod field_revision_tests {
         build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
     }
 
+    #[test]
+    fn phonetic_guide_runs_keep_their_own_languages() {
+        // sprmCRgLid0 (Western) and sprmCRgLid1 (East Asian): German and
+        // Japanese on the guide, French on its base.
+        let source = marked_source(&[
+            ("\u{13}EQ \\* jc2 \\* hps16 \\o\\ad(\\s\\up 14(", &[]),
+            (
+                "\u{3042}",
+                &[0x73, 0x48, 0x07, 0x04, 0x74, 0x48, 0x11, 0x04],
+            ),
+            ("),", &[]),
+            ("\u{4e0a}", &[0x73, 0x48, 0x0c, 0x04]),
+            (")\u{15}\r", &[]),
+        ]);
+        let cfb = CompoundFile::open(&source).unwrap();
+        let result = super::super::direct_model(&cfb, 1024 * 1024).unwrap();
+        let run = paragraphs(&result)[0]
+            .runs
+            .iter()
+            .find_map(|run| match run {
+                docx_model::DocRun::Text(run) if run.ruby.is_some() => Some(run),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(run.lang.as_deref(), Some("fr-fr"));
+        let guides = &run
+            .typography_acquisition
+            .as_ref()
+            .unwrap()
+            .ruby
+            .as_ref()
+            .unwrap()
+            .guide_runs;
+        assert_eq!(
+            guides
+                .iter()
+                .map(|guide| (guide.lang.as_deref(), guide.lang_east_asia.as_deref()))
+                .collect::<Vec<_>>(),
+            [(Some("de-de"), Some("ja-jp"))]
+        );
+    }
+
     /// sprmCFRMarkIns with author 1; sprmCFRMarkDel with author 2, and dated.
     const INSERTED: &[u8] = &[0x01, 0x08, 1, 0x04, 0x48, 1, 0];
     const DELETED: &[u8] = &[
