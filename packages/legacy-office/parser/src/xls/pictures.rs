@@ -5,6 +5,7 @@ use super::{
     drawing_anchors::{self, CellCorner, DrawingAnchor},
     drawing_media, Record, SheetData,
 };
+use ooxml_common::drawing::anchor_holds_turned_box;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -275,6 +276,14 @@ impl ResolvedPictures {
                 let image_path = key(value.store_index, budget)?;
                 let mime = ooxml_common::blip::mime_from_ext(value.extension);
                 charge(budget, mime.len() + value.edit_as.len())?;
+                // As for shapes (`shapes::drawing_rect`): DrawingML has the
+                // stored angle reversed when exactly one flip is set.
+                let stored = value.rotation as f64 / 60000.0;
+                let rotation = if value.flip_h != value.flip_v {
+                    -stored
+                } else {
+                    stored
+                };
                 anchors.push(xlsx_model::ImageAnchor {
                     // OfficeArt document order, shared with charts and
                     // shapes, not an artificial XML byte offset.
@@ -292,9 +301,10 @@ impl ResolvedPictures {
                     anchor_tag: None,
                     anchor_ext_cx: None,
                     anchor_ext_cy: None,
+                    turned_box: anchor_holds_turned_box(rotation, value.flip_h, value.flip_v),
                     native_ext_cx: value.cx,
                     native_ext_cy: value.cy,
-                    rotation: (value.rotation != 0).then_some(value.rotation as f64 / 60000.0),
+                    rotation: (rotation != 0.0).then_some(rotation),
                     flip_h: value.flip_h.then_some(true),
                     flip_v: value.flip_v.then_some(true),
                     image_path,
@@ -548,6 +558,34 @@ mod tests {
         assert!(resolve().into_models(&mut exact).is_ok());
         assert_eq!(exact, 0);
         assert!(resolve().into_models(&mut (required - 1)).is_err());
+    }
+
+    /// The stored angle counts for the turned anchor box, and DrawingML has it
+    /// reversed when exactly one flip is set.
+    #[test]
+    fn a_turned_picture_marks_its_anchor_and_one_flip_reverses_the_angle() {
+        for (degrees, flips, rotation, turned) in [
+            (30, 0, 30.0, false),
+            (90, 0, 90.0, true),
+            (90, 64, -90.0, true),
+            (45, 128, -45.0, true),
+            (135, 64, -135.0, false),
+            (135, 192, 135.0, false),
+        ] {
+            let mut anchor = anchor();
+            anchor.shape_flags = flips;
+            anchor.picture.as_mut().unwrap().rotation = degrees * 65536;
+            let native = pictures(vec![anchor])
+                .resolve(&[("S".into(), sheet())], 7.0, &mut Vec::new())
+                .into_models(&mut usize::MAX.clone())
+                .unwrap();
+            let image = &native.sheets[&0][0];
+            assert_eq!(
+                (image.rotation, image.turned_box),
+                (Some(rotation), turned),
+                "{degrees} {flips}"
+            );
+        }
     }
 
     #[test]

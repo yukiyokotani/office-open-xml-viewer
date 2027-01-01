@@ -323,8 +323,8 @@ fn place(
     if let Some(map) = node.attribute((NS_DRAW, "transform")).and_then(transform) {
         // The drawing model holds a box, its rotation and its flips: the
         // map's rotation and scale are applied about the box's mapped
-        // centre (SpreadsheetML anchors the unrotated box around it). A
-        // shear has no place in the model.
+        // centre, so the anchor holds the box before the turn (`turned_box`
+        // stays false). A shear has no place in the model.
         let (cx, cy) = map.apply(x + w / 2.0, y + h / 2.0);
         let sx = map.a.hypot(map.b);
         let sy = if sx > 0.0 {
@@ -1505,6 +1505,7 @@ fn push_shape_checked(
         anchor_tag: Some(DrawingAnchorTag::TwoCellAnchor),
         anchor_ext_cx: None,
         anchor_ext_cy: None,
+        turned_box: false,
         shapes: vec![shape],
     });
     Ok(())
@@ -1591,6 +1592,7 @@ fn push_image(
         anchor_tag: Some(DrawingAnchorTag::TwoCellAnchor),
         anchor_ext_cx: None,
         anchor_ext_cy: None,
+        turned_box: false,
         native_ext_cx: rect.width_emu,
         native_ext_cy: rect.height_emu,
         rotation: (rotation != 0.0).then_some(rotation),
