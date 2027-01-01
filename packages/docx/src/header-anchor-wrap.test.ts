@@ -177,8 +177,53 @@ describe('a topAndBottom drawing of a header', () => {
       .toEqual([[[40, 40], [40, 80], [40, 90], [40, 100], [40, 110]]]);
   });
 
-  it('leaves out a drawing that covers the body to its end', () => {
-    expect(bodyLines([paragraph('', logo('page', 280, 0, 20, 400, 'square'))], 15, ['aa', 'bb'])).toEqual([[[40, 40], [40, 50]]]);
+  it('leaves the header text over a square drawing before mode 15', () => {
+    const header = [paragraph('h', logo('page', 80, 0, 0, 400, 'square'))];
+    expect(tops(header, 14)).toEqual({ header: [10], body: [80] });
+    expect(tops(header, 15)).toEqual({ header: [80], body: [90] });
+  });
+
+  // WORD_COVERED_COLUMN_LINE. Two columns from 40 and 210, 150 wide; the body ends at 260.
+  const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+  const covered = (mode: number, drawings: Run[], texts: string[], columns: object | null = null, first: object = {}) => {
+    const model = modelOf([paragraph('', ...drawings)], mode, 40, texts);
+    Object.assign(model.body[0]!, first);
+    return bodyLinesOf({ ...model, section: { ...model.section, columns } } as DocxDocumentModel);
+  };
+  const cover = (kind: 'square' | 'topAndBottom', yPt = 20, endPt = 300) => logo('page', endPt - yPt, 0, yPt, 400, kind);
+  const bar = (endPt: number) => logo('page', endPt - 20, 30, 20, 165, 'square');
+
+  it.each([[14, 'square'], [15, 'square'], [14, 'topAndBottom'], [15, 'topAndBottom']] as const)(
+    'places one line at the end of a body that a drawing covers (mode %i, %s)', (mode, kind) => {
+      expect(covered(mode, [cover(kind)], ['aa', 'bb'])).toEqual([[[40, 260]], [[40, 260]]]);
+      // Less than a line is left above it or below it.
+      expect(covered(mode, [cover(kind, 45)], ['aa', 'bb'])).toEqual([[[40, 260]], [[40, 260]]]);
+      expect(covered(mode, [cover(kind, 20, 255)], ['aa', 'bb'])).toEqual([[[40, 255]], [[40, 255]]]);
+      expect(covered(mode, [cover(kind, 20, 250)], ['aa', 'bb'])).toEqual([[[40, 250]], [[40, 250]]]);
+      // With an empty paragraph, and space before the first line.
+      expect(covered(mode, [cover(kind)], ['', 'bb'])).toHaveLength(2);
+      expect(covered(mode, [cover(kind)], ['aa', 'bb'], null, { spaceBefore: 30 })).toEqual([[[40, 260]], [[40, 260]]]);
+    });
+
+  it.each([14, 15])('does so for a drawing of the body (mode %i)', (mode) => {
+    const model = modelOf([], mode, 40, ['', 'bb', 'cc']);
+    model.body[0] = paragraph('aa', cover('square'));
+    expect(bodyLinesOf(model)).toEqual([[[40, 260]], [[40, 40], [40, 50]]]);
+  });
+
+  it('goes on beside a covered column', () => {
+    const texts = ['aa', 'bb', 'cc'];
+    for (const endPt of [300, 255]) {
+      expect(covered(14, [bar(endPt)], texts, twoColumns)).toEqual([[[40, Math.min(endPt, 260)], [210, 40], [210, 50]]]);
+      expect(covered(15, [bar(endPt)], texts, twoColumns)).toEqual([[[210, 40], [210, 50], [210, 60]]]);
+      // An empty paragraph may stand past the end, as at any page end.
+      expect(covered(15, [bar(endPt)], ['', 'bb'], twoColumns)).toEqual([[[210, 40]]]);
+    }
+    for (const mode of [14, 15]) {
+      expect(covered(mode, [bar(250)], texts, twoColumns)).toEqual([[[40, 250], [210, 40], [210, 50]]]);
+    }
+    // No column is left: the last one takes the line.
+    expect(covered(15, [cover('square')], ['aa', 'bb'], twoColumns)).toEqual([[[210, 260]], [[210, 260]]]);
   });
 
   it('follows the header that each page shows', () => {

@@ -64,7 +64,6 @@ describe('anchor reflow of a paragraph whose drawing keeps moving its own text',
 
   const failing: ReadonlyArray<readonly [string, readonly string[], Stories | undefined]> = [
     ['a table cell', [P, cellTable(unsettled(59, 61))], undefined],
-    ['a header', [P], { header: unsettled(-44, 39) }],
     ['a footer', [P], { footer: unsettled(-44, 39) }],
     ['a table cell of a header', [P], { header: cellTable(unsettled(59, 61)) }],
   ];
@@ -86,6 +85,10 @@ describe('anchor reflow of a paragraph whose drawing keeps moving its own text',
       const pages = layOutPages(direction, body);
       expect(pages.length).toBeGreaterThan(0);
       expect(layOutPages(direction, body)).toEqual(pages);
+    });
+    // WORD_HEADER_ANCHOR_WRAP: before mode 15 the text stays over its drawing.
+    it(`lays out in a ${direction} section, in a header`, () => {
+      expect(layOutPages(direction, [P], 1, 360, undefined, undefined, { header: unsettled(-44, 39) })).toHaveLength(1);
     });
   }
 });

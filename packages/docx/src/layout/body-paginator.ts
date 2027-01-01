@@ -46,7 +46,6 @@ import {
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT,
   WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT,
 } from './table-compatibility.js';
-import { WORD_SQUARE_WRAP_LEAST_GAP_PT } from './compatibility.js';
 import { NoteStack } from './note-stack.js';
 import { PageNoteController, PageNoteReplay } from './page-note-controller.js';
 import { acquireNoteColumnPartition as acquireNoteColumnPartitionBase, destinationOwnedNote,
@@ -5458,7 +5457,13 @@ function* paginateBodyPassSteps(
           const anchorLineBreak = lineBreaks.length === 0 ? undefined : Math.min(...lineBreaks);
           // Same fresh-region rule as framed paragraphs: a page whose band
           // holds carried note lines is not fresh (pageCanGainSpaceByRelocating).
-          const canRelocateParagraph = pageCanGainSpaceByRelocating();
+          // WORD_COVERED_COLUMN_LINE: so does a column whose first line
+          // drawings moved down.
+          const firstLine = measured.layout.lines[0];
+          const canRelocateParagraph = pageCanGainSpaceByRelocating()
+            || (compat.textLeavesCoveredColumn && location.opensPageColumn === true && !inLastColumn(state)
+              && firstLine !== undefined
+              && firstLine.bounds.yPt > location.cursorPt.yPt + measured.layout.spacing.beforePt + FLOAT_OVERLAP_EPS);
           // Continuation mode (the public default) reserves each referenced note
           // at its reference line; later lines are admitted only beside those
           // committed plans. With continuation off every note stays whole.
@@ -7283,12 +7288,11 @@ function headerHasWrappedDrawing(services: LayoutServices, context: PageStoryCon
 }
 
 /** WORD_HEADER_ANCHOR_WRAP: the wrapped drawings of a header that reach the
- * body, `interval` of the page. Those that leave no text beside them from the
- * start of the body to its end are left out: no page could hold a line. */
+ * body, `interval` of the page. */
 function headerDrawingExclusions(
-  story: StoryLayout, bandYPt: number, interval: Readonly<{ blockStartPt: number; blockEndPt: number }>, column: FootnoteInlineSpan,
+  story: StoryLayout, bandYPt: number, interval: Readonly<{ blockStartPt: number; blockEndPt: number }>,
 ): readonly PageStoryDrawingExclusion[] {
-  const exclusions = story.blocks.flatMap((block) => (block.kind !== 'paragraph' ? [] : block.anchorFrames ?? [])
+  return story.blocks.flatMap((block) => (block.kind !== 'paragraph' ? [] : block.anchorFrames ?? [])
     .flatMap((frame): PageStoryDrawingExclusion[] => {
       if (frame.status !== 'resolved') return [];
       const { wrap, wrap: { kind }, wrapBounds, objectFrame } = frame.geometry;
@@ -7302,13 +7306,6 @@ function headerDrawingExclusions(
         ...(wrap.polygon ? { wrapPolygon: wrap.polygon.points.map((point) => ({ ...point, yPt: point.yPt + yPt })) } : {}),
       }] : [];
     }));
-  const wide = exclusions.filter(({ wrap, exclusionBounds: { xPt, widthPt } }) => {
-    const least = wrap === 'topAndBottom' ? column.widthPt : WORD_SQUARE_WRAP_LEAST_GAP_PT;
-    return xPt - column.xPt < least && column.xPt + column.widthPt - xPt - widthPt < least;
-  }).sort((a, b) => a.exclusionBounds.yPt - b.exclusionBounds.yPt);
-  const coveredPt = wide.reduce((atPt, { exclusionBounds: { yPt, heightPt } }) => (
-    yPt <= atPt ? Math.max(atPt, yPt + heightPt) : atPt), interval.blockStartPt);
-  return coveredPt < interval.blockEndPt ? exclusions : exclusions.filter((exclusion) => !wide.includes(exclusion));
 }
 
 function solveBandStory(
@@ -7637,8 +7634,7 @@ function measurePageHeaderFooterReserve(
   };
   // Only a table that reaches the body interval costs the body another pass.
   const interval = reservedBodyInterval(section.geometry, reserve);
-  const drawingExclusions = header.story ? headerDrawingExclusions(header.story, header.bandYPt, interval,
-    { xPt: Math.abs(section.geometry.marginLeft), widthPt: inlineExtentPt }) : [];
+  const drawingExclusions = header.story ? headerDrawingExclusions(header.story, header.bandYPt, interval) : [];
   const tableExclusions = [...header.tables, ...footer.tables].filter(({ exclusionBounds }) => (
     exclusionBounds.yPt < interval.blockEndPt
     && exclusionBounds.yPt + exclusionBounds.heightPt > interval.blockStartPt
@@ -9946,7 +9942,8 @@ export function* paginateBodySteps(
       storyTexts = storyTexts.map((text, index) => {
         const [needed, room] = [own![index], reserved![index]];
         return needed && room && needed.top <= room.top && needed.bottom <= room.bottom
-          && JSON.stringify(needed.tableExclusions) === JSON.stringify(room.tableExclusions) ? ownTexts![index]! : text;
+          && JSON.stringify(needed.tableExclusions) === JSON.stringify(room.tableExclusions)
+          && JSON.stringify(needed.drawingExclusions) === JSON.stringify(room.drawingExclusions) ? ownTexts![index]! : text;
       });
     }
     const layout = composeBodyPaginationResult(converged, input, owners, options, true, storyTexts);

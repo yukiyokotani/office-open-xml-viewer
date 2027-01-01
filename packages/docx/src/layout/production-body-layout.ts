@@ -731,6 +731,8 @@ function acquireBodyParagraphAtLocation(
         // The active body/column region's usable end, as the paginator
         // computes it (block end less the footnote reserve).
         clearStopYPt: location.availableBounds.yPt + location.availableBounds.heightPt,
+        ...(location.opensPageColumn && (exclusions.length > 0 || paragraph.runs.some((run) => run.type === 'anchorHost'))
+          ? { columnEndYPt: location.availableBounds.yPt + location.availableBounds.heightPt } : {}),
         suppressSpaceBefore: topBorder.suppressSpaceBefore,
         ...(paragraph.keepLines ? {
           keepsLinesInStrip: location.opensPageColumn ? 'afterFirst' as const : { pageExtentPt: location.pageExtentPt },
@@ -1193,7 +1195,7 @@ function layoutBodyStory(
   const headerFloats = candidate.floats;
   if (typeof headerWrap.headerWrapBand === 'string') {
     candidate.floats = headerFloats.filter(({ mode, kind }) => (
-      headerWrap.headerWrapBand === 'every' ? kind !== 'shape' : mode !== 'topAndBottom'));
+      kind !== 'shape' && (headerWrap.headerWrapBand === 'every' || mode !== 'topAndBottom')));
   } else if (headerWrap.headerWrapBand !== undefined) {
     const shiftPt = headerWrap.headerWrapBand;
     candidate.floats = headerFloats.map((float) => ({
