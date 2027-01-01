@@ -362,11 +362,13 @@ fn medium_style_4(theme: &HashMap<String, String>, accent_idx: Option<u8>) -> Ta
 }
 
 /// Measured in a PowerPoint for Windows PDF export with one table per style, all
-/// five options on and no definition in tableStyles.xml. The accent variants
-/// fill the body with the accent itself and shade the other parts; the variant
-/// without an accent tints dk1. The corners keep the colour of their row, which
-/// the preset states because the cascade applies columns after rows. The lines
-/// are about 2 pt wide in the export; 25400 EMU is that nominal width.
+/// five options on and no definition in tableStyles.xml. Fills were read for
+/// Accent 1 and for the variant without an accent; the other accents follow
+/// Accent 1. The corners keep the colour of their row, which the preset states
+/// because the cascade applies columns after rows. The light lines stand in all
+/// seven styles, about 2 pt wide; 25400 EMU is that nominal width. Not measured:
+/// whether the vertical lines pass through the header and total rows (they do
+/// here), vertical bands and text colours.
 fn dark_style_1(theme: &HashMap<String, String>, accent_idx: Option<u8>) -> TableStyleDef {
     let lt = lt1(theme).unwrap_or_else(|| "FFFFFF".into());
     let dk = dk1(theme).unwrap_or_else(|| "000000".into());
@@ -1026,7 +1028,7 @@ mod tests {
     fn dark_style_1_cells(id: &str, accent_key: &str) -> Vec<[crate::ResolvedTableCellStyle; 3]> {
         let theme = HashMap::from([
             ("dk1".to_owned(), "804020".to_owned()),
-            ("lt1".to_owned(), "FFFFFF".to_owned()),
+            ("lt1".to_owned(), "F9F9F9".to_owned()),
             (accent_key.to_owned(), "12BFD8".to_owned()),
         ]);
         let style = lookup_builtin_table_style(id, &theme).expect("known PowerPoint table style");
@@ -1063,6 +1065,7 @@ mod tests {
         }
     }
 
+    /// Measured for Accent 1; the other accents use the same definition.
     #[test]
     fn dark_style_1_accents_fill_like_the_powerpoint_control() {
         for (index, id) in DARK_STYLE_1_ACCENTS.iter().enumerate() {
@@ -1095,25 +1098,27 @@ mod tests {
 
     #[test]
     fn dark_style_1_draws_light_lines_beside_its_edge_rows_and_columns() {
-        let ids = DARK_STYLE_1_ACCENTS
+        let ids = ["{E8034E78-7F5D-4C2E-B375-FC64B27BC917}"]
             .into_iter()
-            .chain(["{E8034E78-7F5D-4C2E-B375-FC64B27BC917}"]);
-        for id in ids {
-            let cells = dark_style_1_cells(id, "accent1");
+            .chain(DARK_STYLE_1_ACCENTS);
+        for (index, id) in ids.enumerate() {
+            let cells = dark_style_1_cells(id, &format!("accent{index}"));
             let light = |line: &TableLineStyle| match line {
                 TableLineStyle::Stroke(s) => {
-                    assert_eq!((s.color.as_str(), s.width), ("FFFFFF", 25400));
+                    assert_eq!((s.color.as_str(), s.width), ("F9F9F9", 25400));
                     true
                 }
                 _ => false,
             };
-            for row in 0..5 {
-                for col in 0..3 {
-                    let cell = &cells[row][col];
+            for (row, cells) in cells.iter().enumerate() {
+                for (col, cell) in cells.iter().enumerate() {
                     assert_eq!(light(&cell.border_b), row == 0, "{id} {row} {col}");
                     assert_eq!(light(&cell.border_t), row == 4, "{id} {row} {col}");
-                    assert_eq!(light(&cell.border_r), col == 0, "{id} {row} {col}");
-                    assert_eq!(light(&cell.border_l), col == 2, "{id} {row} {col}");
+                    // The control does not say what the corners show.
+                    if (1..=3).contains(&row) {
+                        assert_eq!(light(&cell.border_r), col == 0, "{id} {row} {col}");
+                        assert_eq!(light(&cell.border_l), col == 2, "{id} {row} {col}");
+                    }
                 }
             }
         }
