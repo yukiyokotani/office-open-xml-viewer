@@ -11,82 +11,17 @@
 // paragraphs, not Markdown lists.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 
 use ooxml_common::markdown::{
-    escape_fragment, escape_text, line_start_after_markup, split_lines, TextContext,
+    escape_fragment, escape_inline, escape_text, line_start_after_markup, MarkdownWriter,
+    TextContext, REVIEW_COMMENTS_HEADING,
 };
 
 use crate::{
     BodyElement, CellElement, DocParagraph, DocRun, DocTable, DocTableCell, Document, HeadingPart,
     TextRun,
 };
-
-/// UTF-8 markdown sink that stops retaining bytes at the configured ceiling.
-/// Public conversion paths report the crossing through the package resource
-/// governor; this writer prevents the oversized projection from being
-/// materialized before that report can be produced.
-pub struct MarkdownWriter {
-    value: String,
-    limit: u64,
-    observed: u64,
-    exceeded: bool,
-}
-
-impl MarkdownWriter {
-    pub fn new(limit: u64) -> Self {
-        Self {
-            value: String::new(),
-            limit,
-            observed: 0,
-            exceeded: false,
-        }
-    }
-
-    pub fn observed(&self) -> u64 {
-        self.observed
-    }
-
-    /// Whether the ceiling was crossed: retained output stops at the crossing
-    /// while `observed` keeps counting the full projection size.
-    pub fn exceeded(&self) -> bool {
-        self.exceeded
-    }
-
-    pub fn into_string(self) -> String {
-        self.value
-    }
-
-    fn push_str(&mut self, value: &str) {
-        if self.exceeded {
-            return;
-        }
-        self.observed = self
-            .observed
-            .saturating_add(u64::try_from(value.len()).unwrap_or(u64::MAX));
-        if self.observed > self.limit {
-            self.exceeded = true;
-            return;
-        }
-        self.value.push_str(value);
-    }
-
-    fn push(&mut self, value: char) {
-        let mut encoded = [0; 4];
-        self.push_str(value.encode_utf8(&mut encoded));
-    }
-}
-
-impl fmt::Write for MarkdownWriter {
-    fn write_str(&mut self, value: &str) -> fmt::Result {
-        self.push_str(value);
-        if self.exceeded {
-            Err(fmt::Error)
-        } else {
-            Ok(())
-        }
-    }
-}
 
 /// Unbounded projection for tests and internal callers that already hold a
 /// bounded model. Production conversion paths must use
@@ -107,7 +42,7 @@ pub fn render_document_with_limit(doc: &Document, limit: u64) -> MarkdownWriter 
             if text.is_empty() {
                 continue;
             }
-            let _ = writeln!(out, "[^{}]: {}", escape_inline_md(&note.id), text);
+            let _ = writeln!(out, "[^{}]: {}", escape_inline(&note.id), text);
         }
     }
     if !doc.endnotes.is_empty() {
@@ -117,7 +52,7 @@ pub fn render_document_with_limit(doc: &Document, limit: u64) -> MarkdownWriter 
             if text.is_empty() {
                 continue;
             }
-            let _ = writeln!(out, "[^en{}]: {}", escape_inline_md(&note.id), text);
+            let _ = writeln!(out, "[^en{}]: {}", escape_inline(&note.id), text);
         }
     }
     if !doc.comments.is_empty() {
@@ -130,7 +65,7 @@ fn render_review_comments(comments: &[crate::DocxComment], out: &mut MarkdownWri
     if comments.is_empty() {
         return;
     }
-    out.push_str("\n## Review comments\n\n");
+    out.push_str(REVIEW_COMMENTS_HEADING);
 
     let mut children = HashMap::<&str, Vec<usize>>::new();
     for (index, comment) in comments.iter().enumerate() {
@@ -182,12 +117,11 @@ fn render_comment_thread(
         escape_text(&comment.id, TextContext::Heading),
         status
     );
-    write_quoted_comment(
+    out.quoted_comment(
+        1,
         comment.author.as_deref().unwrap_or("(unknown)"),
         comment.text.trim(),
-        1,
         "",
-        out,
     );
 
     let mut pending: Vec<(usize, usize)> = children
@@ -207,12 +141,11 @@ fn render_comment_thread(
         } else {
             ""
         };
-        write_quoted_comment(
+        out.quoted_comment(
+            depth,
             reply.author.as_deref().unwrap_or("(unknown)"),
             reply.text.trim(),
-            depth,
             status,
-            out,
         );
         if out.exceeded() {
             break;
@@ -227,37 +160,6 @@ fn render_comment_thread(
         }
     }
     out.push('\n');
-}
-
-fn write_quote_prefix(depth: usize, out: &mut MarkdownWriter) -> fmt::Result {
-    for _ in 0..depth {
-        out.write_char('>')?;
-    }
-    Ok(())
-}
-
-fn write_quoted_comment(
-    author: &str,
-    text: &str,
-    depth: usize,
-    status: &str,
-    out: &mut MarkdownWriter,
-) {
-    let author = escape_inline_md(&author.replace(['\r', '\n'], " "));
-    let _ = write_quote_prefix(depth, out).and_then(|()| writeln!(out, " **{author}**{status}"));
-    let _ = write_quote_prefix(depth, out).and_then(|()| writeln!(out));
-    if text.is_empty() {
-        let _ = write_quote_prefix(depth, out).and_then(|()| writeln!(out));
-    } else {
-        for line in split_lines(text) {
-            if write_quote_prefix(depth, out)
-                .and_then(|()| writeln!(out, " {}", escape_inline_md(line)))
-                .is_err()
-            {
-                break;
-            }
-        }
-    }
 }
 
 fn render_body(body: &[BodyElement], out: &mut MarkdownWriter) {
@@ -562,12 +464,6 @@ fn push_text_run(t: &TextRun, context: TextContext, pieces: &mut Vec<Piece>) {
     }
 }
 
-/// Document text in running Markdown; see
-/// [`ooxml_common::markdown::escape_text`].
-fn escape_inline_md(s: &str) -> String {
-    escape_text(s, TextContext::Inline)
-}
-
 fn render_table(t: &DocTable, out: &mut MarkdownWriter) {
     if t.rows.is_empty() {
         return;
@@ -576,13 +472,10 @@ fn render_table(t: &DocTable, out: &mut MarkdownWriter) {
     if cols == 0 {
         return;
     }
-    let header_cells: Vec<String> = t.rows[0].cells.iter().map(render_table_cell).collect();
-    let _ = writeln!(out, "| {} |", header_cells.join(" | "));
-    let sep: Vec<&str> = (0..cols).map(|_| "---").collect();
-    let _ = writeln!(out, "| {} |", sep.join(" | "));
+    out.table_row(t.rows[0].cells.iter().map(render_table_cell));
+    out.table_delimiter(cols);
     for row in t.rows.iter().skip(1) {
-        let cells: Vec<String> = row.cells.iter().map(render_table_cell).collect();
-        let _ = writeln!(out, "| {} |", cells.join(" | "));
+        out.table_row(row.cells.iter().map(render_table_cell));
     }
     out.push('\n');
 }
@@ -682,17 +575,6 @@ mod tests {
         );
 
         assert!(output.observed() > limit);
-        assert!(output.value.len() as u64 <= limit);
-    }
-
-    #[test]
-    fn writer_counts_utf8_bytes_and_stops_at_the_first_crossing() {
-        let mut output = MarkdownWriter::new(3);
-        output.push_str("é");
-        output.push_str("é");
-        output.push_str("ignored after crossing");
-
-        assert_eq!(output.observed(), 4);
-        assert_eq!(output.into_string(), "é");
+        assert!(output.into_string().len() as u64 <= limit);
     }
 }

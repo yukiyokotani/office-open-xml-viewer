@@ -2,12 +2,13 @@ use super::*;
 use crate::archive::*;
 use crate::chart::{parse_chartex, parse_legacy_chart};
 use crate::comments::*;
-use crate::markdown::{render_presentation_md, render_runs_md, MarkdownWriter};
+use crate::markdown::{render_presentation_md, render_runs_md};
 use crate::slide::*;
 use crate::text::*;
 use ooxml_common::bullet::{parse_bu_sz_pct, parse_bu_sz_pts, BuColor, BuFont, BuSize};
 use ooxml_common::depth::xml_dom_complexity_exceeds;
 use ooxml_common::json_measurement::measure_json;
+use ooxml_common::markdown::MarkdownWriter;
 use ooxml_common::math::{display_equations, nodes_to_text};
 use ooxml_common::resource::{
     HardResourceLimitKind, HARD_MAX_PPTX_SLIDE_JSON_BYTES, HARD_MAX_PPTX_SLIDE_XML_BYTES,

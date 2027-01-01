@@ -3,98 +3,10 @@
 
 use crate::types::*;
 use ooxml_common::markdown::{
-    escape_fragment, escape_text, line_start_after_markup, split_lines, TextContext,
+    escape_fragment, escape_inline, escape_text, line_start_after_markup, MarkdownWriter,
+    TextContext, REVIEW_COMMENTS_HEADING,
 };
 use ooxml_common::math::nodes_to_text;
-use std::cell::Cell;
-use std::fmt;
-use std::rc::Rc;
-
-struct MarkdownBudget {
-    limit: u64,
-    observed: Cell<u64>,
-    exceeded: Cell<bool>,
-}
-
-/// UTF-8 markdown sink that stops retaining bytes at the configured ceiling.
-/// The parser reports the crossing through its package-scoped limit reporter;
-/// this type's single responsibility is preventing an oversized projection from
-/// first becoming an oversized allocation.
-pub(crate) struct MarkdownWriter {
-    value: String,
-    budget: Rc<MarkdownBudget>,
-}
-
-impl MarkdownWriter {
-    #[cfg(test)]
-    pub(crate) fn new(limit: u64) -> Self {
-        Self::with_budget(Rc::new(MarkdownBudget {
-            limit,
-            observed: Cell::new(0),
-            exceeded: Cell::new(false),
-        }))
-    }
-
-    pub(crate) fn shared(limit: u64) -> (Self, Self) {
-        let budget = Rc::new(MarkdownBudget {
-            limit,
-            observed: Cell::new(0),
-            exceeded: Cell::new(false),
-        });
-        (
-            Self::with_budget(Rc::clone(&budget)),
-            Self::with_budget(budget),
-        )
-    }
-
-    fn with_budget(budget: Rc<MarkdownBudget>) -> Self {
-        Self {
-            value: String::new(),
-            budget,
-        }
-    }
-
-    pub(crate) fn observed(&self) -> u64 {
-        self.budget.observed.get()
-    }
-
-    pub(crate) fn into_string(self) -> String {
-        self.value
-    }
-
-    pub(crate) fn push_str(&mut self, value: &str) {
-        if self.budget.exceeded.get() {
-            return;
-        }
-        let observed = self
-            .budget
-            .observed
-            .get()
-            .saturating_add(u64::try_from(value.len()).unwrap_or(u64::MAX));
-        self.budget.observed.set(observed);
-        if observed > self.budget.limit {
-            self.budget.exceeded.set(true);
-            return;
-        }
-        self.value.push_str(value);
-    }
-
-    pub(crate) fn push(&mut self, value: char) {
-        let mut encoded = [0; 4];
-        self.push_str(value.encode_utf8(&mut encoded));
-    }
-}
-
-impl fmt::Write for MarkdownWriter {
-    fn write_str(&mut self, value: &str) -> fmt::Result {
-        self.push_str(value);
-        if self.budget.exceeded.get() {
-            Err(fmt::Error)
-        } else {
-            Ok(())
-        }
-    }
-}
 
 pub(crate) fn render_slide_md(slide: &Slide, out: &mut MarkdownWriter) {
     use std::fmt::Write as _;
@@ -359,15 +271,7 @@ pub(crate) fn render_runs_md(runs: &[TextRun], out: &mut MarkdownWriter) {
     }
 }
 
-/// Write document text into running Markdown
-/// ([`ooxml_common::markdown::escape_text`]). Pipe is handled in
-/// `render_table_cell_md` since it only matters inside tables.
-fn write_escaped_inline_md(value: &str, out: &mut MarkdownWriter) {
-    out.push_str(&escape_text(value, TextContext::Inline));
-}
-
 pub(crate) fn render_table_md(t: &TableElement, out: &mut MarkdownWriter) {
-    use std::fmt::Write as _;
     if t.rows.is_empty() {
         return;
     }
@@ -375,13 +279,10 @@ pub(crate) fn render_table_md(t: &TableElement, out: &mut MarkdownWriter) {
     if cols == 0 {
         return;
     }
-    let header_cells: Vec<String> = t.rows[0].cells.iter().map(render_table_cell_md).collect();
-    let _ = writeln!(out, "| {} |", header_cells.join(" | "));
-    let sep: Vec<&str> = (0..cols).map(|_| "---").collect();
-    let _ = writeln!(out, "| {} |", sep.join(" | "));
+    out.table_row(t.rows[0].cells.iter().map(render_table_cell_md));
+    out.table_delimiter(cols);
     for row in t.rows.iter().skip(1) {
-        let cells: Vec<String> = row.cells.iter().map(render_table_cell_md).collect();
-        let _ = writeln!(out, "| {} |", cells.join(" | "));
+        out.table_row(row.cells.iter().map(render_table_cell_md));
     }
     out.push('\n');
 }
@@ -454,10 +355,6 @@ pub(crate) fn render_chart_md(c: &ChartElement, out: &mut MarkdownWriter) {
     out.push('\n');
 }
 
-fn escape_inline(value: &str) -> String {
-    escape_text(value, TextContext::Inline)
-}
-
 /// Append slide review metadata to one presentation-level section. Comments
 /// stay out of the slide narrative, and the label uses only the authored slide
 /// number plus a local ordinal—never a geometry-derived target.
@@ -472,7 +369,7 @@ pub(crate) fn render_review_comments_md(
         return;
     }
     if !*has_comments {
-        out.push_str("\n## Review comments\n\n");
+        out.push_str(REVIEW_COMMENTS_HEADING);
         *has_comments = true;
     }
     for (index, comment) in comments.iter().enumerate() {
@@ -484,21 +381,19 @@ pub(crate) fn render_review_comments_md(
             index + 1,
             status
         );
-        write_quoted_comment_md(
+        out.quoted_comment(
+            1,
             comment.author.as_deref().unwrap_or("(unknown)"),
             comment.text.trim(),
-            ">",
             "",
-            out,
         );
         for reply in &comment.replies {
             let status = review_status(reply.status.as_deref());
-            write_quoted_comment_md(
+            out.quoted_comment(
+                2,
                 reply.author.as_deref().unwrap_or("(unknown)"),
                 reply.text.trim(),
-                ">>",
                 &status,
-                out,
             );
         }
         out.push('\n');
@@ -512,35 +407,11 @@ fn review_status(status: Option<&str>) -> String {
     }
 }
 
-fn write_quoted_comment_md(
-    author: &str,
-    text: &str,
-    prefix: &str,
-    status: &str,
-    out: &mut MarkdownWriter,
-) {
-    use std::fmt::Write as _;
-    out.push_str(prefix);
-    out.push_str(" **");
-    write_escaped_inline_md(&author.replace(['\r', '\n'], " "), out);
-    let _ = writeln!(out, "**{status}");
-    let _ = writeln!(out, "{prefix}");
-    if text.is_empty() {
-        let _ = writeln!(out, "{prefix}");
-    } else {
-        for line in split_lines(text) {
-            out.push_str(prefix);
-            out.push(' ');
-            write_escaped_inline_md(line, out);
-            let _ = writeln!(out);
-        }
-    }
-}
-
 /// Materialized-model oracle for sequential-output equivalence tests.
 #[cfg(test)]
 pub(crate) fn render_presentation_md(pres: &Presentation) -> String {
-    let (mut out, mut review_comments) = MarkdownWriter::shared(u64::MAX);
+    let mut out = MarkdownWriter::new(u64::MAX);
+    let mut review_comments = out.sharing_budget();
     let mut has_comments = false;
     for (i, slide) in pres.slides.iter().enumerate() {
         if i > 0 {
@@ -564,30 +435,6 @@ mod tests {
     use super::*;
     use crate::types::{PptxComment, PptxCommentReply};
     use ooxml_common::chart::ChartSeries;
-
-    #[test]
-    fn writer_counts_utf8_bytes_and_stops_retaining_at_the_first_crossing() {
-        let mut output = MarkdownWriter::new(3);
-        output.push_str("é");
-        output.push_str("é");
-        output.push_str("ignored after crossing");
-
-        assert_eq!(output.observed(), 4);
-        assert_eq!(output.into_string(), "é");
-    }
-
-    #[test]
-    fn shared_writers_enforce_one_combined_budget() {
-        let (mut body, mut comments) = MarkdownWriter::shared(6);
-        body.push_str("body");
-        comments.push_str("ok");
-        comments.push_str("x");
-        body.push_str("ignored");
-
-        assert_eq!(body.observed(), 7);
-        assert_eq!(body.into_string(), "body");
-        assert_eq!(comments.into_string(), "ok");
-    }
 
     #[test]
     fn chart_summaries_escape_document_text() {

@@ -6,6 +6,9 @@
 //! `sanitizeHyperlinkUrl` in `packages/core/src/interaction/hyperlink.ts`),
 //! and inline text cannot open a link, image or raw-HTML construct.
 
+mod writer;
+pub use writer::{MarkdownWriter, REVIEW_COMMENTS_HEADING};
+
 /// Schemes a projected link may carry; mirrors the viewer's
 /// `DEFAULT_ALLOWED_HYPERLINK_SCHEMES`.
 const ALLOWED_LINK_SCHEMES: [&str; 4] = ["http", "https", "mailto", "tel"];
@@ -140,6 +143,11 @@ fn is_indentation(c: char) -> bool {
 /// rely on.
 pub fn escape_text(text: &str, context: TextContext) -> String {
     escape_fragment(text, context, &mut true)
+}
+
+/// [`escape_text`] in running Markdown ([`TextContext::Inline`]).
+pub fn escape_inline(text: &str) -> String {
+    escape_text(text, TextContext::Inline)
 }
 
 /// [`escape_text`] for one fragment of a line that the caller assembles from
@@ -307,11 +315,6 @@ pub fn split_lines(text: &str) -> impl Iterator<Item = &str> {
             }
         }
     })
-}
-
-/// Upper bound on the lines [`split_lines`] yields for `text`.
-pub fn line_count_bound(text: &str) -> u64 {
-    text.bytes().filter(|&b| b == b'\r' || b == b'\n').count() as u64 + 1
 }
 
 /// Test support: a GFM structure summary of projected Markdown, parsed with
@@ -550,7 +553,6 @@ mod tests {
             split_lines(text).collect::<Vec<_>>(),
             ["a", "", "b", "c", "d"]
         );
-        assert!(split_lines(text).count() as u64 <= line_count_bound(text));
         assert_eq!(split_lines("").collect::<Vec<_>>(), [""]);
     }
 
