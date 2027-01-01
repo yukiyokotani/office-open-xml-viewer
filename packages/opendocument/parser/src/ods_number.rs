@@ -748,7 +748,11 @@ fn section_code(
     }
     let mut general = false;
     let mut first_time_field = true;
-    for child in children.iter() {
+    // Whether the formatter would read the next `m` as minutes: after hours,
+    // or after seconds that had no minutes before them.
+    let mut minutes_next = false;
+    let mut minutes_seen = false;
+    for (index, child) in children.iter().enumerate() {
         let child = *child;
         match child.tag_name().name() {
             "number" => {
@@ -889,6 +893,19 @@ fn section_code(
             "day" => code.push_str(if long(child) { "dd" } else { "d" }),
             "month" => {
                 let textual = attr(child, "textual") == Some("true");
+                let before_seconds = || {
+                    children[index + 1..]
+                        .iter()
+                        .map(|next| next.tag_name().name())
+                        .find(|name| !matches!(*name, "text" | "fill-character" | "am-pm"))
+                        == Some("seconds")
+                };
+                // The element names the month whatever stands beside it; `m`
+                // would count minutes here.
+                if !textual && (minutes_next || before_seconds()) {
+                    code.push_str(if long(child) { "[MONTH2]" } else { "[MONTH]" });
+                    continue;
+                }
                 code.push_str(match (textual, long(child)) {
                     (true, true) => "mmmm",
                     (true, false) => "mmm",
@@ -918,6 +935,7 @@ fn section_code(
                 }
             },
             "hours" => {
+                minutes_next = true;
                 let token = if long(child) { "hh" } else { "h" };
                 if duration && first_time_field {
                     code.push('[');
@@ -929,6 +947,8 @@ fn section_code(
                 first_time_field = false;
             }
             "minutes" => {
+                minutes_next = false;
+                minutes_seen = true;
                 let token = if long(child) { "mm" } else { "m" };
                 // A minutes field that is the style's largest component and
                 // does not truncate (§19.369) counts all minutes: `[mm]`.
@@ -948,6 +968,7 @@ fn section_code(
                 first_time_field = false;
             }
             "seconds" => {
+                minutes_next |= !minutes_seen;
                 let token = if long(child) { "ss" } else { "s" };
                 if duration && first_time_field {
                     code.push('[');
@@ -1111,6 +1132,21 @@ mod tests {
         // listed alone.
         assert_eq!(week("WDEX"), "[WW]");
         assert_eq!(week("WZH"), "[WW:1,4]");
+    }
+
+    #[test]
+    fn a_month_beside_clock_fields_stays_a_month() {
+        let mut data = codes(concat!(
+            r##"<number:date-style style:name="A"><number:hours/><number:text> h </number:text><number:day/><number:text>.</number:text><number:month number:style="long"/></number:date-style>"##,
+            r##"<number:date-style style:name="B"><number:hours/><number:text>:</number:text><number:minutes number:style="long"/><number:text> </number:text><number:month/></number:date-style>"##,
+            r##"<number:date-style style:name="C"><number:month/><number:text> </number:text><number:seconds/></number:date-style>"##,
+            r##"<number:date-style style:name="D"><number:month/><number:text> </number:text><number:hours/></number:date-style>"##,
+        ));
+        let mut code = |name: &str| data.code(name).unwrap().0.code;
+        assert_eq!(code("A"), "h\" h \"d\".\"[MONTH2]");
+        assert_eq!(code("B"), "h:mm m");
+        assert_eq!(code("C"), "[MONTH] s");
+        assert_eq!(code("D"), "m h");
     }
 
     #[test]
