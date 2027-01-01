@@ -430,14 +430,14 @@ function weekOfYear(date: Date, firstDay: number, minDays: number): number {
   return Math.floor((day - startOfWeekOne(year)) / (7 * DAY)) + 1;
 }
 
-/** Only literals, pads and metadata brackets stand before a seconds field. */
-const SECONDS_FIELD_NEXT = /^(?:"[^"]*"|[\\_*].|\[(?!s+\])[^\]]*\]|[^a-z"\\_*[])*\[?s/iu;
+/** The next field is seconds: only literals, pads, AM/PM and metadata brackets stand before it. */
+const SECONDS_FIELD_NEXT = /^(?:"[^"]*"|[\\_*].|\[(?![hms]+\])[^\]]*\]|am\/pm|a\/p|[^a-z"\\_*[])*s/iu;
 
 /**
  * Format an Excel date serial with one date/time format section (callers
  * select the section; see splitFormatSections / isDateFormatSection).
  * Supports: y/yy/yyy/yyyy, m/mm/mmm/mmmm/mmmmm, d/dd/ddd/dddd,
- *           h/hh, m/mm (minutes when after h), s/ss, AM/PM, A/P,
+ *           h/hh, m/mm (months or minutes), s/ss, AM/PM, A/P,
  *           quoted literals, bracket escapes, _ padding, * fill, and the
  *           calendar-field brackets above ({@link CALENDAR_FIELD}).
  *
@@ -501,9 +501,13 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
 
   let result = '';
   let i = 0;
-  // §18.8.30: `m` counts minutes after an hour field or before a seconds field.
-  // Literals between the fields (`h"時"mm"分"`, built-in 32) do not separate them.
-  let prevWasHour = false;
+  // §18.8.30: `m` and `mm` count minutes after an hour field or before a
+  // seconds field, otherwise months; longer runs name the month. In Excel,
+  // literals and other fields do not separate the two (`h"時"mm"分"`, `h d mm`),
+  // a seconds field without its minutes also takes the next `m` (`ss mm`), and
+  // one `m` uses the hour up (`h:mm mm`).
+  let minutesPending = false;
+  let minutesShown = false;
 
   while (i < section.length) {
     const ch = section[i];
@@ -544,7 +548,8 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
             + String(Math.floor((absMs % 1000) / 10 ** (3 - digits))).padStart(digits, '0');
           i += fraction[0].length;
         }
-        prevWasHour = kind === 'h';
+        if (kind === 'h') minutesPending = true;
+        else if (kind === 'm') minutesShown = true;
       } else {
         const field = CALENDAR_FIELD.exec(inner);
         if (field) {
@@ -556,7 +561,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
           } else {
             result += String(weekOfYear(date, Number(field[2] ?? 0), Number(field[3] ?? 1)));
           }
-          prevWasHour = false;
         }
         while (i < section.length && section[i] !== ']') i++;
         if (i < section.length) i++;
@@ -578,14 +582,14 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       let n = 0;
       while (i < section.length && section[i].toLowerCase() === 'y') { n++; i++; }
       result += n <= 2 ? String(yr).slice(-2) : String(yr).padStart(4, '0');
-      prevWasHour = false;
 
     } else if (ch === 'm' || ch === 'M') {
       let n = 0;
       while (i < section.length && section[i].toLowerCase() === 'm') { n++; i++; }
-      const isMinutes = prevWasHour || SECONDS_FIELD_NEXT.test(section.slice(i));
-      if (isMinutes) {
+      if (n <= 2 && (minutesPending || SECONDS_FIELD_NEXT.test(section.slice(i)))) {
         result += n >= 2 ? String(mi).padStart(2, '0') : String(mi);
+        minutesPending = false;
+        minutesShown = true;
       } else {
         if (!validCalendar) return '#';
         if      (n === 1) result += String(mo);
@@ -594,7 +598,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
         else if (n === 4) result += getNames().longMonths[mo - 1];
         else              result += getNames().initialMonths[mo - 1]; // mmmmm = first grapheme
       }
-      prevWasHour = false;
 
     } else if (ch === 'd' || ch === 'D') {
       if (!validCalendar) return '#';
@@ -604,14 +607,13 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       else if (n === 2) result += String(dy).padStart(2, '0');
       else if (n === 3) result += getNames().shortWeekdays[wd];
       else              result += getNames().longWeekdays[wd];
-      prevWasHour = false;
 
     } else if (ch === 'h' || ch === 'H') {
       let n = 0;
       while (i < section.length && section[i].toLowerCase() === 'h') { n++; i++; }
       const h = hasAmPm ? (hr % 12 || 12) : hr;
       result += n >= 2 ? String(h).padStart(2, '0') : String(h);
-      prevWasHour = true;
+      minutesPending = true;
 
     } else if (ch === 's' || ch === 'S') {
       let n = 0;
@@ -625,7 +627,7 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
           + String(Math.floor(milliseconds / 10 ** (3 - digits))).padStart(digits, '0');
         i += fraction[0].length;
       }
-      prevWasHour = false;
+      if (!minutesShown) minutesPending = true;
 
     } else if (ch === 'g' || ch === 'G') {
       // Era name. Under a `[$-411]` (ja-JP) section, as Excel renders it:
@@ -640,7 +642,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
         else if (n === 2) result += e.short;
         else              result += e.long;
       }
-      prevWasHour = false;
 
     } else if (ch === 'e' || ch === 'E') {
       if (!validCalendar) return '#';
@@ -654,7 +655,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       } else {
         result += String(yr).padStart(4, '0');
       }
-      prevWasHour = false;
 
     } else if (ch === 'r' || ch === 'R') {
       if (!validCalendar) return '#';
@@ -668,7 +668,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       } else {
         result += String(yr).padStart(4, '0');
       }
-      prevWasHour = false;
 
     } else if (ch === 'A' || ch === 'a') {
       const upper = section.slice(i).toUpperCase();
@@ -688,7 +687,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       } else {
         result += ch; i++;
       }
-      prevWasHour = false;
 
     } else {
       result += ch;

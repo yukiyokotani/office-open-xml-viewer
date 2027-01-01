@@ -13,7 +13,31 @@ describe('m as minutes (§18.8.30)', () => {
     ['yyyy"年"m"月"d"日" h"時"mm"分"', '2026年8月24日 12時29分'],
     ['m"月"d"日"', '8月24日'],
     ['yyyy"s"mm"s"', '2026s08s'],
+    // As Excel for Windows prints them.
+    ['h d mm', '12 24 29'],
+    ['h yyyy mm', '12 2026 29'],
+    ['h AM/PM mm', '12 PM 29'],
+    ['mm AM/PM ss', '29 PM 12'],
+    ['ss:mm', '12:29'],
+    ['h ss mm', '12 12 29'],
+    ['h:mm mm', '12:29 08'],
+    ['h mm ss mm', '12 29 12 08'],
+    ['mm ss mm', '29 12 08'],
+    ['m h:m', '8 12:29'],
+    ['mm h', '08 12'],
+    ['mm dd ss', '08 24 12'],
+    ['mm yyyy ss', '08 2026 12'],
+    ['[mm] mm', '66612269 08'],
   ])('%s', (section, text) => {
     expect(formatExcelDateTime(serial, section, false, 'ja-JP')).toBe(text);
+  });
+
+  it.each([
+    ['h:mmm', '12:Aug'],
+    ['h:mmmm', '12:August'],
+    ['mmm:ss', 'Aug:12'],
+    ['mmmm ss', 'August 12'],
+  ])('a longer run names the month: %s', (section, text) => {
+    expect(formatExcelDateTime(serial, section, false, 'en-US')).toBe(text);
   });
 });
