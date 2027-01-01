@@ -1699,7 +1699,10 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
       const v = arg(0);
       if (isMulti(v)) return broadcast([v, arg(1)], ([x, y]) => (replaced(x!) ? y : x) ?? '');
       const s = toScalar(v);
-      return (replaced(s) ? arg(1) : s) ?? '';
+      const chosen = Number(replaced(s));
+      const result = chosen ? arg(1) : s;
+      // A blank that a lookup found is the value of VLOOKUP, not a cell.
+      return result === null && refersTo(argNodes[chosen]!, null) ? '' : result;
     }
     case 'ROWS':
     case 'COLUMNS':    return extent(argNodes[0]!, ctx, name === 'ROWS');
@@ -1801,7 +1804,8 @@ function refersTo(n: FormulaNode, value: EvalValue): boolean {
   const others = from.filter((arg) => !refersTo(arg, value));
   if (others.length === from.length) return false;
   // An IF without its third argument may be FALSE.
-  const numeric = (arg: FormulaNode) => (arg.t === 'lit' ? typeof arg.v === 'number' || arg.v === null : /^(neg|pos|pct)$/u.test(arg.t));
+  const numeric = (arg: FormulaNode) => (arg.t === 'lit' ? typeof arg.v === 'number' || arg.v === null : /^(neg|pos|pct)$/u.test(arg.t)
+    || (arg.t === 'bin' && /^[-+*/^]$/u.test(arg.op)) || (arg.t === 'chain' && /^[-+*/^]$/u.test(arg.rest[0]!.op)));
   if (value === null || (others.every(numeric) && !(value === false && name === 'IF' && args.length < 3))) return true;
   if (typeof value === 'number' || value instanceof FormulaErrorValue) return false;
   throw new FormulaFailure('unsupported');
