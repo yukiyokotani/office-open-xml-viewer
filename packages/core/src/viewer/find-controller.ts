@@ -30,8 +30,9 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
   private readonly _cache: UnitFindController<Run, Location>;
   /** Read and written on `_cache` only. */
   private _runs = new Map<number, Run[]>();
-  /** Runs asked for since the last committed scan, for scans that overlap it. */
-  private _collecting?: Map<number, Promise<Run[]>>;
+  /** Runs that a scan asked for and has not committed. Other sessions' scans
+   *  take them while that scan is `live`; one that replaces it asks again. */
+  private readonly _collecting = new Map<number, { runs: Promise<Run[]>; live: () => boolean }>();
 
   constructor(
     private readonly _count: () => number,
@@ -56,10 +57,7 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
       this._acceptMatch, this._includeUnit, this._runsAdjoin, this._cache);
   }
 
-  protected override _release(): void {
-    this._runs.clear();
-    this._collecting = undefined;
-  }
+  protected override _release(): void { this._runs.clear(); }
 
   unitRuns(unit: number): Run[] | undefined { return this._cache._runs.get(unit); }
 
@@ -92,17 +90,22 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
     const units = this._count();
     const included: boolean[] = [];
     for (let unit = 0; unit < units; unit++) included.push(this._includeUnit(unit));
-    for (let unit = 0; unit < units; unit++) {
-      if (!included[unit] || this.unitRuns(unit)) continue;
-      let runs: Run[];
-      try {
-        runs = await this._cache._collect(unit);
-      } catch (error) {
-        if (scan !== this._scan) return [];
-        throw error;
+    const live = () => scan === this._scan;
+    const collecting = this._cache._collecting;
+    try {
+      for (let unit = 0; unit < units; unit++) {
+        if (!included[unit] || this.unitRuns(unit)) continue;
+        let entry = collecting.get(unit);
+        if (!entry?.live()) collecting.set(unit, entry = { runs: this._collectRuns(unit), live });
+        const runs = await entry.runs;
+        if (!live()) return [];
+        collected.set(unit, runs);
       }
-      if (scan !== this._scan) return [];
-      collected.set(unit, runs);
+    } catch (error) {
+      if (!live()) return [];
+      throw error;
+    } finally {
+      for (const [unit, entry] of collecting) if (entry.live === live) collecting.delete(unit);
     }
 
     // Visible renders can publish fresher geometry while an offscreen scan is
@@ -110,7 +113,6 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
     for (const [unit, runs] of collected) {
       if (!this.unitRuns(unit)) this.setUnitRuns(unit, runs);
     }
-    this._cache._collecting = undefined;
     const matches: ResolvedMatch[] = [];
     for (let unit = 0; unit < units; unit++) {
       if (!included[unit]) continue;
@@ -128,18 +130,6 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
     this._matches = matches;
     this._active = -1;
     return this.matches();
-  }
-
-  private _collect(unit: number): Promise<Run[]> {
-    const collecting = this._collecting ??= new Map();
-    let runs = collecting.get(unit);
-    if (!runs) {
-      runs = this._collectRuns(unit);
-      collecting.set(unit, runs);
-      // A failure is not kept: the next search asks again.
-      runs.catch(() => collecting.delete(unit));
-    }
-    return runs;
   }
 
   protected override _publicAt(matchIndex: number): FindMatch<Location> | null {

@@ -44,6 +44,8 @@ export interface FindAdapterHost {
   cellRect(row: number, col: number): CellRect | null;
   screenX(logicalX: number, width: number): number;
   goToSheet(index: number, signal?: AbortSignal): Promise<void>;
+  /** Deliver a failure no caller awaits. */
+  reportError(error: unknown): void;
   /** Scroll so a cell is in view (Excel's find behaviour: in-view cells stay). */
   scrollCellIntoView(row: number, col: number): void;
 }
@@ -230,6 +232,7 @@ export class FindAdapter {
         this.retireActivationOf(cursor);
         this.updateOverlay();
       },
+      report: (error) => this.host.reportError(error),
     });
   }
 
@@ -237,11 +240,12 @@ export class FindAdapter {
     cursor: XlsxFindController,
     match: FindMatch<XlsxMatchLocation> | null,
   ): Promise<FindMatch<XlsxMatchLocation> | null> {
-    this.retireActivation();
     if (!match) {
+      this.retireActivationOf(cursor);
       this.updateOverlay();
       return null;
     }
+    this.retireActivation();
     const controller = new AbortController();
     this.activationController = controller;
     this.activatingCursor = cursor;

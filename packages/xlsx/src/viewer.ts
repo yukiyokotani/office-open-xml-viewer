@@ -961,6 +961,7 @@ class XlsxViewerEngine implements ZoomableViewer {
       cellRect: (row, col) => this._cellRect(row, col),
       screenX: (x, w) => this.screenX(x, w),
       goToSheet: (index, signal) => this.navigateToSheet(index, signal),
+      reportError: (error) => this._reportRenderError(error),
       scrollCellIntoView: (row, col) => this._scrollCellIntoView(row, col),
     });
 

@@ -28,6 +28,8 @@ function installFindDom(): void {
 }
 
 const findHighlightColors = { match: 'plain', active: 'active' };
+let errors: unknown[] = [];
+const onError = (error: unknown): void => { errors.push(error); };
 
 function engine(mode: 'main' | 'worker'): FakeDocxEngine {
   const fake = new FakeDocxEngine(1, [{ widthPt: 100, heightPt: 100 }], mode);
@@ -43,6 +45,7 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
     viewer: DocxViewer | DocxScrollViewer,
     layer: () => FakeEl | undefined,
   ): Promise<FindSessionFixture> {
+    errors = [];
     let fake = engine(mode);
     const load = async () => {
       fake = engine(mode);
@@ -62,6 +65,11 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
         'a layout publication': publish,
         'the tracked-changes view': () => viewer.setShowTrackedChanges(true),
       },
+      errors,
+      failLayout: (error) => {
+        fake.setLayoutFailure(error);
+        publishDocxLayout(fake.asDoc(), { pageCount: 1, exact: false, complete: false, error });
+      },
       incomplete: () => {
         fake.setLayoutComplete(false);
         return () => {
@@ -75,14 +83,14 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
   describe('DocxViewer', () => findSessionContract(async () => {
     installFindDom();
     const canvas = makeEl('canvas');
-    const viewer = new DocxViewer(canvas as unknown as HTMLCanvasElement, { mode, findHighlightColors });
+    const viewer = new DocxViewer(canvas as unknown as HTMLCanvasElement, { mode, findHighlightColors, onError });
     return fixture(viewer, () => (viewer as unknown as { _highlightLayer: FakeEl })._highlightLayer);
   }));
 
   describe('DocxScrollViewer', () => findSessionContract(async () => {
     installFindDom();
     const viewer = new DocxScrollViewer(
-      makeContainer(200, 300) as unknown as HTMLElement, { mode, findHighlightColors });
+      makeContainer(200, 300) as unknown as HTMLElement, { mode, findHighlightColors, onError });
     return fixture(viewer, () => (viewer as unknown as {
       _slots: Map<number, { highlightLayer: FakeEl }>;
     })._slots.get(0)?.highlightLayer);

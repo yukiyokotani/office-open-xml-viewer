@@ -24,6 +24,10 @@ export interface FindSessionFixture {
   /** Make the document one that is still being laid out; the returned function
    *  completes it. Absent where a document is always complete. */
   incomplete?(): () => void;
+  /** Make such a document fail instead, as its loader reports it. */
+  failLayout?(error: Error): void;
+  /** What the viewer's `onError` received. */
+  errors?: unknown[];
   /** Whether `createFindSession` rejects a destroyed viewer, as the viewer's
    *  other methods do. */
   closedAfterDestroy?: boolean;
@@ -123,6 +127,25 @@ export function findSessionContract(open: () => Promise<FindSessionFixture>): vo
     expect(await late.find('alpha')).toEqual([]);
     expect(await late.next()).toBeNull();
   });
+
+  it.each(['none', 'clear', 'dispose'] as const)(
+    'delivers a layout failure once while a session waits: %s', async (action) => {
+      const { viewer, incomplete, failLayout, errors = [] } = await open();
+      if (incomplete && failLayout) {
+        const failure = new Error('layout failed');
+        incomplete();
+        const session = viewer.createFindSession();
+        const pending = session.find('alpha').catch((error: unknown) => error);
+        if (action !== 'none') session[action]();
+        // Ownership of the failure ends with the promise jobs of the disposal.
+        await new Promise((resolve) => setTimeout(resolve));
+        failLayout(failure);
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(await pending).toEqual(action === 'dispose' ? [] : failure);
+        expect(errors).toEqual(action === 'dispose' ? [failure] : []);
+      }
+      viewer.destroy();
+    });
 
   it('lets each session wait for the complete layout by itself', async () => {
     const { viewer, boxes, incomplete } = await open();

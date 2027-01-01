@@ -1204,7 +1204,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     if (this._doc.layoutComplete === false) {
       const doc = this._doc;
       await this._errorRouter.ownBackgroundLifecycle(
-        () => doc.waitUntilLayoutComplete(),
+        () => session.orDisposed(doc.waitUntilLayoutComplete()),
       );
       if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) {
         return [];
@@ -1240,6 +1240,7 @@ export class DocxScrollViewer implements ZoomableViewer {
       find: (session, query, opts) => this._findIn(session, query, opts),
       activate: (match) => this._highlights.activate(match),
       repaint: () => this._highlights.redrawAll(),
+      report: (error) => this._errorRouter.reportUndelivered(error),
     });
   }
 

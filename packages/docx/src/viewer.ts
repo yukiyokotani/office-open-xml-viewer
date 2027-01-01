@@ -162,8 +162,6 @@ export class DocxViewer implements ZoomableViewer {
   private _elementLayer: HTMLDivElement | null = null;
   /** IX2 — find state (per-page runs, matches, active cursor). */
   private _find: DocxFindController;
-  /** Covers the pre-search progressive wait that the controller's own
-   * generation cannot see until find() starts. */
   /** A 2d context used only to measure text for highlight geometry (its own
    *  1×1 offscreen canvas, so measuring never touches the visible canvas). */
   private _measureCtx: CanvasRenderingContext2D | null = null;
@@ -616,7 +614,7 @@ export class DocxViewer implements ZoomableViewer {
     // A real full-document search must wait for authoritative pagination or its
     // result would silently describe only the opening prefix.
     if (normalizeFindQuery(query).length > 0 && !doc.layoutComplete) {
-      await this._errorRouter.ownBackgroundLifecycle(() => doc.waitUntilLayoutComplete());
+      await this._errorRouter.ownBackgroundLifecycle(() => session.orDisposed(doc.waitUntilLayoutComplete()));
       if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) {
         return [];
       }
@@ -658,6 +656,7 @@ export class DocxViewer implements ZoomableViewer {
       find: (session, query, opts) => this._findIn(session, query, opts),
       activate: (match) => this._activateMatch(match),
       repaint: () => this._redrawHighlights(),
+      report: (error) => this._errorRouter.reportUndelivered(error),
     });
   }
 

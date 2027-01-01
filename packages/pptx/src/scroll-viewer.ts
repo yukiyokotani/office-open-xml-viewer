@@ -1348,7 +1348,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     session.engage();
     if (!presentation.layoutComplete) {
       await this._errorRouter.ownBackgroundLifecycle(
-        () => presentation.waitUntilLayoutComplete(),
+        () => session.orDisposed(presentation.waitUntilLayoutComplete()),
       );
     }
     if (this._destroyed || !session.isCurrent(request) || presentation !== this._pres) return [];
@@ -1383,6 +1383,7 @@ export class PptxScrollViewer implements ZoomableViewer {
       find: (session, query, opts) => this._findIn(session, query, opts),
       activate: (match) => this._highlights.activate(match),
       repaint: () => this._highlights.redrawAll(),
+      report: (error) => this._errorRouter.reportUndelivered(error),
     });
   }
 

@@ -20,6 +20,9 @@ export abstract class FindCursor<Match, Location> {
   private _created?: FindCursor<Match, Location>[];
   private _painted?: FindCursor<Match, Location>;
   private readonly _root: FindCursor<Match, Location>;
+  /** Settles when a created session is disposed. */
+  private _ended?: Promise<void>;
+  private _end?: () => void;
 
   constructor(root?: FindCursor<Match, Location>) {
     this._root = root ?? this;
@@ -43,6 +46,14 @@ export abstract class FindCursor<Match, Location> {
   begin(): number { return ++this._request; }
 
   isCurrent(request: number): boolean { return !this._disposed && request === this._request; }
+
+  /** `wait`, or the disposal of this created session if that comes first: it
+   *  then no longer waits, and a failure of `wait` is not its to deliver. */
+  orDisposed(wait: Promise<void>): Promise<void> {
+    if (this._root === this || this._disposed) return wait;
+    this._ended ??= new Promise((resolve) => { this._end = resolve; });
+    return Promise.race([wait, this._ended]);
+  }
 
   engage(): void { this._engaged = !this._disposed; }
 
@@ -74,6 +85,7 @@ export abstract class FindCursor<Match, Location> {
     for (const session of this === root ? root._sessions() : [this]) {
       session._disposed = true;
       session.clear();
+      session._end?.();
     }
     root._created = this === root ? undefined : root._created?.filter((session) => session !== this);
     if (this === root || root._painted === this) root._painted = undefined;
@@ -118,13 +130,17 @@ export abstract class FindCursor<Match, Location> {
 }
 
 /** The public handle of a session a viewer created. A disposed session
- *  resolves with nothing and keeps the failures of a closed viewer to itself. */
+ *  resolves with nothing; a failure that its caller can no longer receive goes
+ *  to `report`. */
 export function findSessionHandle<Match, Location, Cursor extends FindCursor<Match, Location>>(
   cursor: Cursor,
   viewer: {
     find(cursor: Cursor, query: FindQuery, options: FindMatchesOptions): Promise<FindMatch<Location>[]>;
     activate(match: FindMatch<Location> | null, cursor: Cursor): Promise<FindMatch<Location> | null>;
     repaint(cursor: Cursor): void;
+    /** Deliver a failure the way the viewer does without an awaiting caller,
+     *  which for a destroyed viewer is not at all. */
+    report(error: unknown): void;
   },
 ): FindSession<Location> {
   const unlessDisposed = async <T>(run: () => Promise<T>, nothing: T): Promise<T> => {
@@ -133,8 +149,9 @@ export function findSessionHandle<Match, Location, Cursor extends FindCursor<Mat
       const result = await run();
       return cursor.disposed ? nothing : result;
     } catch (error) {
-      if (cursor.disposed) return nothing;
-      throw error;
+      if (!cursor.disposed) throw error;
+      viewer.report(error);
+      return nothing;
     }
   };
   const drop = (how: 'clear' | 'dispose') => (): void => {

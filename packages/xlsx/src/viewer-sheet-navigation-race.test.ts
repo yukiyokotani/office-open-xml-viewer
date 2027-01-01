@@ -286,6 +286,18 @@ describe('XlsxViewer pending search activation', () => {
     } finally { viewer.destroy(); }
   });
 
+  it('keeps a pending activation when a session without matches moves', async () => {
+    const { viewer, requests, sheets } = await buildFindViewer();
+    try {
+      const empty = viewer.createFindSession();
+      await empty.find('missing');
+      const pending = viewer.findNext();
+      expect(await empty.next()).toBeNull();
+      requests[1].resolve(sheets[1]);
+      expect(await pending).toMatchObject({ location: { sheet: 1 } });
+    } finally { viewer.destroy(); }
+  });
+
   it('keeps the previous results and cursor while a new search runs or fails', async () => {
     const { viewer, requests, sheets, search } = await buildFindViewer();
     try {

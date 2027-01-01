@@ -20,6 +20,20 @@ describe('find sessions over one document', () => {
     expect(created.unitRuns(0)).toBe(root.unitRuns(0));
   });
 
+  it('searches again on its own after replacing a scan, whose failure is not its own', async () => {
+    const failures: ((reason: Error) => void)[] = [];
+    const collect = vi.fn((unit: number) => unit === 1 && failures.length === 0
+      ? new Promise<{ text: string }[]>((_resolve, reject) => { failures.push(reject); })
+      : Promise.resolve([{ text: TEXT }]));
+    const root = over(collect, 2);
+    const first = root.find('beta');
+    await new Promise((resolve) => setTimeout(resolve));
+    const second = root.find('beta');
+    const created = root.fork().find('beta');
+    failures[0](new Error('superseded'));
+    expect((await Promise.all([first, second, created])).map((matches) => matches.length)).toEqual([0, 2, 2]);
+  });
+
   it('asks again for a unit that could not be collected', async () => {
     const collect = collected().mockRejectedValueOnce(new Error('offline'));
     const root = over(collect, 1);
@@ -76,11 +90,33 @@ describe('find sessions over one document', () => {
     expect(root.unitHighlights(0)).toMatchObject([{ active: true }]);
   });
 
+  it('hands the failure of a navigation to the viewer when its session is gone', async () => {
+    const root = over(collected(), 1);
+    let fail!: (reason: Error) => void;
+    const report = vi.fn();
+    const session = findSessionHandle(root.fork(), {
+      find: (cursor, query, options) => cursor.find(query, options),
+      activate: () => new Promise<never>((_resolve, reject) => { fail = reject; }),
+      repaint: vi.fn(),
+      report,
+    });
+    await session.find('beta');
+    const failure = new Error('paint failed');
+    const kept = session.next();
+    fail(failure);
+    await expect(kept).rejects.toBe(failure);
+    const given = session.next();
+    session.dispose();
+    fail(failure);
+    await expect(given).resolves.toBeNull();
+    expect(report.mock.calls).toEqual([[failure]]);
+  });
+
   it('keeps the failure of a disposed session to itself', async () => {
     let fail!: (reason: Error) => void;
     const root = over(() => new Promise((_resolve, reject) => { fail = reject; }), 1);
     const viewer = { find: vi.fn((session, query, options) => session.find(query, options)),
-      activate: vi.fn(async (match) => match), repaint: vi.fn() };
+      activate: vi.fn(async (match) => match), repaint: vi.fn(), report: vi.fn() };
     const session = findSessionHandle(root.fork(), viewer);
     const pending = session.find('beta');
     root.dispose();

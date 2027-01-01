@@ -27,6 +27,8 @@ function installFindDom(): void {
 }
 
 const findHighlightColors = { match: 'plain', active: 'active' };
+let errors: unknown[] = [];
+const onError = (error: unknown): void => { errors.push(error); };
 
 function engine(mode: 'main' | 'worker'): FakePptxEngine {
   const fake = new FakePptxEngine(1, 9525 * 200, 9525 * 120, mode);
@@ -43,6 +45,7 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
     viewer: PptxViewer | PptxScrollViewer,
     layer: () => FakeEl | undefined,
   ): Promise<FindSessionFixture> {
+    errors = [];
     let fake = engine(mode);
     const load = async () => {
       fake = engine(mode);
@@ -58,6 +61,8 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
         'entering skip': () => viewer.setHiddenSlideMode('skip'),
         'leaving skip': () => viewer.setHiddenSlideMode('show'),
       },
+      errors,
+      failLayout: (error) => fake.setLayoutProgress(1, false, error),
       incomplete: () => {
         fake.setLayoutProgress(1, false);
         return () => fake.setLayoutProgress(1, true);
@@ -68,14 +73,14 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
   describe('PptxViewer', () => findSessionContract(async () => {
     installFindDom();
     const canvas = makeEl('canvas');
-    const viewer = new PptxViewer(canvas as unknown as HTMLCanvasElement, { mode, findHighlightColors });
+    const viewer = new PptxViewer(canvas as unknown as HTMLCanvasElement, { mode, findHighlightColors, onError });
     return fixture(viewer, () => (viewer as unknown as { highlightLayer: FakeEl }).highlightLayer);
   }));
 
   describe('PptxScrollViewer', () => findSessionContract(async () => {
     installFindDom();
     const viewer = new PptxScrollViewer(
-      makeContainer(200, 300) as unknown as HTMLElement, { mode, findHighlightColors });
+      makeContainer(200, 300) as unknown as HTMLElement, { mode, findHighlightColors, onError });
     return fixture(viewer, () => (viewer as unknown as {
       _slots: Map<number, { highlightLayer: FakeEl }>;
     })._slots.get(0)?.highlightLayer);
