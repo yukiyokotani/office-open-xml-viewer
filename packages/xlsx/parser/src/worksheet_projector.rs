@@ -2289,8 +2289,18 @@ mod worksheet_streaming_tests {
         xml: &[u8],
         cached_cells_only: bool,
     ) -> Option<(Vec<(u32, bool, Vec<crate::Cell>)>, String)> {
+        cached_cells_from(xml, cached_cells_only).map(|(rows, shell, _)| (rows, shell))
+    }
+
+    /// The same of any source, and a lower bound of the rows the plain row
+    /// reader served: rows with a cell that omits its reference do not count.
+    #[allow(clippy::type_complexity)]
+    fn cached_cells_from(
+        source: impl Read,
+        cached_cells_only: bool,
+    ) -> Option<(Vec<(u32, bool, Vec<crate::Cell>)>, String, usize)> {
         let mut projector = WorksheetRowProjector::with_limits(
-            xml,
+            source,
             &[] as &[SharedString],
             &[] as &[String],
             STREAMED_XML_EVENT_BYTES,
@@ -2301,9 +2311,11 @@ mod worksheet_streaming_tests {
         projector.shared_formulas = None;
         projector.cached_cells_only = cached_cells_only;
         let mut rows = Vec::new();
+        let mut plain = 0;
         loop {
             match projector.next_item().ok()? {
                 WorksheetProjectorItem::Row(row) => {
+                    plain += usize::from(row.explicit_cells);
                     let mut cells = row.row.cells;
                     for cell in &mut cells {
                         cell.formula = None;
@@ -2322,7 +2334,9 @@ mod worksheet_streaming_tests {
                     }
                     rows.push((row.row.index, row.row.hidden, cells));
                 }
-                WorksheetProjectorItem::Finished(tail) => return Some((rows, tail.shell_xml)),
+                WorksheetProjectorItem::Finished(tail) => {
+                    return Some((rows, tail.shell_xml, plain))
+                }
             }
         }
     }
@@ -2385,6 +2399,199 @@ mod worksheet_streaming_tests {
                 assert_plain_rows_match_projector(&edited);
             }
         }
+    }
+
+    /// A source that returns at most `chunk` bytes per read, as inflation does.
+    struct ShortReads<'a>(&'a [u8], usize);
+
+    impl Read for ShortReads<'_> {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            let count = output.len().min(self.1);
+            self.0.read(&mut output[..count])
+        }
+    }
+
+    /// Returns the rows both readers agree on and the lower bound above.
+    fn assert_same_cached_cells(xml: &[u8], chunk: usize, name: &str) -> (usize, usize) {
+        let (plain_rows, plain_shell, plain) =
+            cached_cells_from(ShortReads(xml, chunk), true).unwrap_or_else(|| panic!("{name}"));
+        let (rows, shell, _) =
+            cached_cells_from(ShortReads(xml, chunk), false).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(plain_rows.len(), rows.len(), "{name}");
+        for (actual, expected) in plain_rows.iter().zip(&rows) {
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "{name}");
+        }
+        assert_eq!(plain_shell, shell, "{name}");
+        (rows.len(), plain)
+    }
+
+    /// A reproducible worksheet of many read windows. One cell and
+    /// one row in `unplain_every` has a shape only the projector reads, 0 for
+    /// none.
+    fn generated_worksheet(seed: u32, unplain_every: u32) -> String {
+        const PLAIN: &[(&str, &str)] = &[
+            ("", "<v>42</v>"),
+            (r#" t="n""#, "<v>-1.25E-3</v>"),
+            ("", "<f>A1*2</f><v>44927.5</v>"),
+            ("", "<v>1e999</v>"),
+            ("", "<v>NaN</v>"),
+            ("", "<v> 7 </v>"),
+            ("", "<f>A1</f>"),
+            ("", ""),
+            (r#" t="s""#, "<v>3</v>"),
+            (r#" t="s""#, "<v>x</v>"),
+            (r#" t="b""#, "<v>1</v>"),
+            (r#" t="b""#, "<v>false</v>"),
+            (r#" t="e""#, "<v>#DIV/0!</v>"),
+            (r#" t="d""#, "<v>2024-02-29T12:00:00</v>"),
+            (r#" t="str""#, "<f>\"a\"&amp;B1</f><v>a&lt;b _x0041_</v>"),
+            (r#" t="str""#, "<v></v>"),
+            (r#" t="inlineStr""#, "<is><t>é 日本</t></is>"),
+            (
+                r#" t="inlineStr""#,
+                r#"<is><t xml:space="preserve"> a&amp;b </t></is>"#,
+            ),
+            (r#" t="inlineStr""#, "<v>4</v>"),
+            (r#" t="future""#, "<v>5</v>"),
+        ];
+        const UNPLAIN: &[(&str, &str)] = &[
+            (r#" t="inlineStr""#, "<is><r><rPr><b/></rPr><t>bold</t></r><r><t xml:space=\"preserve\"> x</t></r></is>"),
+            (r#" t="inlineStr""#, r#"<is><t>base</t><rPh sb="0" eb="1"><t>reading</t></rPh></is>"#),
+            (r#" t="str""#, "<v><![CDATA[<x>]]>y</v>"),
+            (r#" t="str""#, "<v>&#x41;\r\nb</v>"),
+            ("", "<v>1<!-- note -->2</v>"),
+            ("", "<v>1</v><v>2</v>"),
+            ("", "<mc:AlternateContent><mc:Choice Requires=\"d\"><v>1</v></mc:Choice><mc:Fallback><v>2</v></mc:Fallback></mc:AlternateContent>"),
+            ("", "<v>6</v><extLst><ext uri=\"u\"><d:x/></ext></extLst>"),
+        ];
+        let mut state = seed.wrapping_mul(0x9E37_79B9) | 1;
+        let mut below = |limit: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % limit
+        };
+        let mut xml = String::from(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:d="urn:d" mc:Ignorable="d"><cols><col min="2" max="3" hidden="1"/></cols><sheetData>"#,
+        );
+        let mut row = 0;
+        for _ in 0..200 {
+            let mut tag = String::from("<row");
+            match below(8) {
+                // No `r`: the row after the previous one (§18.3.1.73).
+                0 => row += 1,
+                // The previous row again.
+                1 if row > 0 => write!(tag, r#" r="{row}""#).unwrap(),
+                // An earlier row.
+                2 if row > 5 => {
+                    row -= 3;
+                    write!(tag, r#" r="{row}""#).unwrap();
+                }
+                _ => {
+                    row += 1 + below(3);
+                    write!(tag, r#" r="{row}""#).unwrap();
+                }
+            }
+            tag += [
+                "",
+                r#" hidden="true""#,
+                r#" hidden="false""#,
+                r#" spans="1:9" d:dyDescent="0.25""#,
+            ][below(4) as usize];
+            let mut cells = String::new();
+            let mut column = 0;
+            for _ in 0..below(16) {
+                let reference = match below(8) {
+                    // No `r`: the column after the previous cell.
+                    0 => {
+                        column += 1;
+                        None
+                    }
+                    // The previous cell again.
+                    1 if column > 0 => Some(row),
+                    // A cell that states another row.
+                    2 => {
+                        column += 1;
+                        Some(row + 1)
+                    }
+                    _ => {
+                        column += 1 + below(30);
+                        Some(row)
+                    }
+                };
+                cells += "<c";
+                if let Some(cell_row) = reference {
+                    write!(cells, r#" r="{}{cell_row}""#, column_name(column)).unwrap();
+                }
+                if below(2) == 0 {
+                    write!(cells, r#" s="{}""#, below(5)).unwrap();
+                }
+                let shapes = if unplain_every > 0 && below(unplain_every) == 0 {
+                    UNPLAIN
+                } else {
+                    PLAIN
+                };
+                let (cell_type, content) = shapes[below(shapes.len() as u32) as usize];
+                write!(cells, "{cell_type}>{content}</c>").unwrap();
+            }
+            let authored = format!("{tag}>{cells}</row>");
+            if unplain_every > 0 && below(unplain_every) == 0 {
+                write!(
+                    xml,
+                    r#"<mc:AlternateContent><mc:Choice Requires="d"><row/></mc:Choice><mc:Fallback>{authored}</mc:Fallback></mc:AlternateContent>"#
+                )
+                .unwrap();
+            } else {
+                xml += &authored;
+            }
+        }
+        xml += r#"</sheetData><pageMargins left="1" right="1" top="1" bottom="1" header="0" footer="0"/></worksheet>"#;
+        xml
+    }
+
+    /// The plain row reader and the projector alternate over one window, so a
+    /// row may start, end or be refused at any offset of a read.
+    #[test]
+    fn plain_rows_match_the_projector_across_read_windows() {
+        for seed in 0..12 {
+            let unplain_every = [0, 400, 25][seed as usize % 3];
+            let xml = generated_worksheet(seed, unplain_every);
+            let chunk = [usize::MAX, 4093, 211, 7][seed as usize % 4];
+            let name = format!("seed {seed}");
+            let (rows, plain) = assert_same_cached_cells(xml.as_bytes(), chunk, &name);
+            assert_eq!(rows, 200, "{name}");
+            assert!(plain > 50, "{name}: {plain}");
+        }
+    }
+
+    #[test]
+    fn plain_rows_match_the_projector_on_the_public_workbooks() {
+        let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
+        let (mut rows, mut plain) = (0, 0);
+        for directory in ["corpus", "demo"] {
+            for entry in std::fs::read_dir(public.join(directory)).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_none_or(|extension| extension != "xlsx") {
+                    continue;
+                }
+                let mut archive =
+                    zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+                for index in 0..archive.len() {
+                    let mut part = archive.by_index(index).unwrap();
+                    let part_name = part.name().unwrap().into_owned();
+                    if !part_name.starts_with("xl/worksheets/") || !part_name.ends_with(".xml") {
+                        continue;
+                    }
+                    let name = format!("{}: {part_name}", path.display());
+                    let mut xml = Vec::new();
+                    part.read_to_end(&mut xml).unwrap();
+                    let counts = assert_same_cached_cells(&xml, usize::MAX, &name);
+                    rows += counts.0;
+                    plain += counts.1;
+                }
+            }
+        }
+        assert!(plain * 2 > rows, "{plain} of {rows} rows read plainly");
     }
 
     #[test]
