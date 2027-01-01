@@ -1230,6 +1230,8 @@ function finalize(state: BodyPaginationState, owners: ReadonlyMap<string, BodySe
 
 /** One completed body-pagination pass. */
 export type BodyPaginationPassResult = Readonly<{
+  /** The balances the pass settled itself, with those it was given. */
+  balances?: BodyBalancePlan;
   layout: DocumentLayout;
   session: BodyLayoutSession;
   /** Finalization resolves these with the same authority used at page opening. */
@@ -1471,8 +1473,9 @@ type PlacedFrameObservation = Readonly<{
 }>;
 
 /** Whether the passes of a run settle drawings over earlier lines
- * (settleHostDrawingsBeforePageClose), and whether one found any. */
-type HostDrawingRun = { readonly settles: boolean; found: boolean };
+ * (settleHostDrawingsBeforePageClose), and whether one found any. `balances`:
+ * whether they settle column balances (settleBalanceBeforePageClose). */
+type HostDrawingRun = { readonly settles: boolean; found: boolean; balances?: boolean };
 
 function* paginateBodyPassSteps(
   hostDrawingRun: HostDrawingRun,
@@ -1624,8 +1627,10 @@ function* paginateBodyPassSteps(
     initialFlow,
     openDraft(input.initialSection, 0, initialInterval),
   );
+  const balances = new Map(balancePlan);
+  const settlesBalances = hostDrawingRun.balances === true && canRecoverOnPage;
   const balanceTargetFor = (target: BodyPaginationState): number | null => {
-    const planned = balancePlan.get(target.flow.section.sectionOccurrenceId);
+    const planned = balances.get(target.flow.section.sectionOccurrenceId);
     return planned?.pageIndex === target.flow.pageIndex ? planned.targetPt : null;
   };
   state = setBodyBalanceTarget(state, balanceTargetFor(state));
@@ -2192,6 +2197,32 @@ function* paginateBodyPassSteps(
     movesWholeWithNext.clear();
     dropCapsLeaving.clear();
   };
+  /** Balances the columns of a section that a continuous one follows on the
+   * closing page. Only this page shows where both sections lie, and no earlier
+   * page depends on it, so the page is laid out again from its start with the
+   * target. One boundary is settled per layout, in source order: the sections
+   * after it then lie where the balanced columns leave them. A section is
+   * balanced once, so the page ends after at most one layout per boundary. */
+  const settleBalanceBeforePageClose = (): void => {
+    if (!settlesBalances) return;
+    const { accumulator } = state.pages.at(-1)!;
+    const regions = accumulator.sectionRegions;
+    let page: ReturnType<typeof finalizeLayoutPage> | undefined;
+    for (let index = 0; index + 1 < regions.length; index += 1) {
+      const { sectionOccurrenceId, section } = regions[index]!;
+      const incoming = regions[index + 1]!.sectionOccurrenceId;
+      if (section.columns.length < 2 || balances.has(sectionOccurrenceId)
+        || owners.get(incoming)?.startType !== 'continuous') continue;
+      page ??= finalizeLayoutPage(accumulator, CLOSED_PAGE_NUMBER, false);
+      const target = continuousBalanceTarget(input, { layout: { pages: [page], diagnostics: [] }, allocations },
+        { outgoingSectionOccurrenceId: sectionOccurrenceId, incomingSectionOccurrenceId: incoming });
+      if (target === null) continue;
+      balances.set(sectionOccurrenceId, target);
+      forgetPagePins();
+      resetHostDrawings(-1);
+      throw new PinnedTablePageReplay();
+    }
+  };
   const deferralContext: AnchorLineDeferralContext = Object.freeze({
     reads: serializedAnchorInputs,
   });
@@ -2457,6 +2488,7 @@ function* paginateBodyPassSteps(
       growPageStartBand();
       beforeNotePageClose();
       settleHostDrawingsBeforePageClose();
+      settleBalanceBeforePageClose();
       flushAnchorInputs();
     }
     const previousFlowDomainId = acquisitionLocation(state).flowDomainId;
@@ -4280,7 +4312,7 @@ function* paginateBodyPassSteps(
       savedAnchorKeys.forEach(key => registeredAnchorKeys.add(key));
       deferralPage = savedDeferralPage; appliedDeferralKeys.clear();
       savedDeferralKeys.forEach(key => appliedDeferralKeys.add(key));
-      state = savedState;
+      state = setBodyBalanceTarget(savedState, balanceTargetFor(savedState));
       return resume;
     };
   };
@@ -4762,14 +4794,11 @@ function* paginateBodyPassSteps(
         ? (lineApplies && typeof successor === 'number' ? successor : entryIndex + 1)
         : null;
       // WORD_INLINE_BREAK_CONTINUATION: also after a break that ends a
-      // paragraph with text. Where the line applies, this is decided before
-      // the transition commits so the destination page's checkpoint holds it
-      // for a replay of that page. Elsewhere the earlier order stays,
-      // checkpoint included.
-      if (lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
+      // paragraph with text. This is decided before the transition commits so
+      // the destination page's checkpoint holds it for a replay of that page.
+      standaloneHardPageStartEntryIndex = standaloneStart;
       yield* commitTransition(breakTransition, entryIndex + 1);
       keptHostFloatEndsPage = false;
-      if (!lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
       continue;
     }
     if (entry.kind === 'begin-section') {
@@ -6987,6 +7016,7 @@ function* paginateBodyPassSteps(
       settleTextTablesBeforeColumnClose();
       beforeNotePageClose();
       settleHostDrawingsBeforePageClose();
+      settleBalanceBeforePageClose();
       settlesHostDrawings = false;
       break;
     } catch (error) {
@@ -7262,7 +7292,7 @@ function* paginateBodyPassSteps(
     }
   }
   flushAnchorInputs();
-  return paginationPassResult(
+  const result = paginationPassResult(
     state,
     owners,
     session,
@@ -7277,6 +7307,7 @@ function* paginateBodyPassSteps(
     endnoteLayoutsByPage,
     openedStoryDrawings,
   );
+  return settlesBalances ? Object.freeze({ ...result, balances }) : result;
 }
 
 type BandTranslation = Readonly<{ xPt: number; yPt: number }>;
@@ -9013,8 +9044,16 @@ function* convergeBodyAnchorsSteps(
   pageScoped = false,
 ): PaginationSteps<BodyPaginationPassResult> {
   let pageOwnedAnchorCount = 0;
+  // A page's balance is settled by its own layout unless a later pass changes
+  // what that layout held. A text frame can send the text before it to another
+  // page (frameCarryPlan), and a floating table can wrap text only once the
+  // balance has moved the text beside it. These documents are balanced between
+  // whole passes (paginateBodyWithColumnBalancingSteps).
+  let balancesOnPage = true;
   for (const entry of input.sequence) {
     if (entry.kind !== 'body-block') continue;
+    if (entry.block.kind === 'paragraph' ? entry.block.framed !== undefined
+      : entry.block.pageOwnedFloatingTable === true) balancesOnPage = false;
     pageOwnedAnchorCount += entry.block.kind === 'paragraph'
       ? entry.block.pageOwnedAnchorOccurrenceIds?.length ?? 0
       : entry.block.pageOwnedFloatingTable === true ? 1 : 0;
@@ -9519,6 +9558,7 @@ function* convergeBodyAnchorsSteps(
   // settle the same tables, so they use it too, seeded with its floors.
   let pageScopedFloorProof = pageScoped;
   const carryFree = function* () {
+    hostDrawingRun.balances = balancesOnPage;
     if (pageOwnedAnchorCount === 0) {
       return yield* paginateBodyPassSteps(
         hostDrawingRun, input, services, options, reserves, null, null, balancePlan,
@@ -9778,8 +9818,9 @@ function* paginateBodyWithColumnBalancingSteps(
     seedPlan,
     pageScoped,
   );
-  for (const boundary of continuousBalanceBoundaries(input)) {
-    const target = continuousBalanceTarget(input, pass, boundary);
+  if (pass.balances) plan = pass.balances;
+  else for (const boundary of continuousBalanceBoundaries(input)) {
+    const target: ReturnType<typeof continuousBalanceTarget> = continuousBalanceTarget(input, pass, boundary);
     if (target === null) continue;
     const nextPlan = new Map(plan);
     nextPlan.set(boundary.outgoingSectionOccurrenceId, target);
@@ -9823,7 +9864,7 @@ function* paginateBodyWithColumnBalancingSteps(
  * or null when the pass leaves nothing to balance there. */
 function continuousBalanceTarget(
   input: BodyLayoutInput,
-  pass: BodyPaginationPassResult,
+  pass: Pick<BodyPaginationPassResult, 'layout' | 'allocations'>,
   boundary: ReturnType<typeof continuousBalanceBoundaries>[number],
 ): Readonly<{ pageIndex: number; targetPt: number }> | null {
   const baseline = sharedContinuousBoundaryPage(

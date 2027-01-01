@@ -3538,7 +3538,7 @@ describe('canonical body producer', () => {
   });
 
   it.each([16, 64, 256])(
-    'uses a constant number of full-document passes for %i balance boundaries',
+    'uses a single full-document pass for %i balanced blocks',
     (boundaryCount) => {
       const contentHeightPt = boundaryCount + 20;
       const balancedSection: SectionLayoutContext = {
@@ -3647,7 +3647,8 @@ describe('canonical body producer', () => {
         ],
       }, services, { currentDateMs: 0 });
 
-      expect(openedSessions).toBe(2);
+      // The page settles the balance itself and repeats nothing before it.
+      expect(openedSessions).toBe(1);
       expect(layout.pages[0]!.layers.body.filter((node) => (
         node.flowDomainId === layout.pages[0]!.sectionRegions[0]!.flowDomainIds[0]
       ))).toHaveLength(Math.ceil(boundaryCount / 2));
