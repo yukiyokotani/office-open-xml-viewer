@@ -1,9 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { AnchorEdgesInput, AnchorAcquisitionInput } from './layout/anchor-input.js';
 import type { PaintNode } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel, ImageRun } from './types.js';
+
+// Each pass over the body opens one kernel session.
+const passes = vi.hoisted(() => ({ opened: 0 }));
+vi.mock('./layout/runtime-state.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/runtime-state.js')>();
+  return {
+    ...actual,
+    bodyLayoutKernelOf: (...args: Parameters<typeof actual.bodyLayoutKernelOf>) => {
+      const kernel = actual.bodyLayoutKernelOf(...args);
+      return kernel && { openBodyLayoutSession: (...input: Parameters<typeof kernel.openBodyLayoutSession>) => {
+        passes.opened += 1;
+        return kernel.openBodyLayoutSession(...input);
+      } };
+    },
+  };
+});
 
 /** Glyphs one em wide, a font box of 0.8 and 0.2 em. */
 function measureContext(): CanvasRenderingContext2D {
@@ -74,9 +90,10 @@ function paragraph(text: string, ...drawings: Run[]): BodyElement {
   } as BodyElement;
 }
 
-function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40, settings: object = {}) {
-  const model: DocxDocumentModel = {
-    body: [paragraph('body')],
+function modelOf(header: BodyElement[], compatibilityMode: number, marginTop: number, texts: readonly string[],
+  settings: object = {}): DocxDocumentModel {
+  return {
+    body: texts.map((text) => paragraph(text)),
     section: {
       pageWidth: 400, pageHeight: 300, marginTop, marginRight: 40, marginBottom: 40, marginLeft: 40,
       headerDistance: 10, footerDistance: 10, titlePage: false, evenAndOddHeaders: false,
@@ -86,11 +103,28 @@ function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40, 
     footers: { default: null, first: null, even: null },
     footnotes: [], endnotes: [], fontFamilyClasses: {},
   };
+}
+
+function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40, settings: object = {}) {
+  const model = modelOf(header, compatibilityMode, marginTop, ['body'], settings);
   const services = createLayoutServices(model, { measureContext: measureContext() });
-  const [page] = layoutDocument(model, services, { currentDateMs: 0 }).pages;
+  const { pages } = layoutDocument(model, services, { currentDateMs: 0 });
+  const page = pages[0];
   const of = (nodes: readonly PaintNode[]) => nodes.flatMap((node) => node.kind === 'paragraph'
     ? node.lines.map((line) => Math.round(line.bounds.yPt)) : []);
   return { header: of(page!.layers.header), body: of(page!.layers.body) };
+}
+
+/** Per page, the left and top edge of each body line. */
+function bodyLines(header: BodyElement[], compatibilityMode: number, texts: string[]) {
+  return bodyLinesOf(modelOf(header, compatibilityMode, 40, texts));
+}
+
+function bodyLinesOf(model: DocxDocumentModel) {
+  const services = createLayoutServices(model, { measureContext: measureContext() });
+  return layoutDocument(model, services, { currentDateMs: 0 }).pages.map((page) => page.layers.body.flatMap((node) => (
+    node.kind === 'paragraph' ? node.lines.map((line) => [
+      Math.round(line.placements?.[0]?.bounds?.xPt ?? line.bounds.xPt), Math.round(line.bounds.yPt)]) : [])));
 }
 
 describe('a topAndBottom drawing of a header', () => {
@@ -128,5 +162,124 @@ describe('a topAndBottom drawing of a header', () => {
 
   it('moves the body below it under an exact top margin', () => {
     expect(tops([paragraph('h', logo('paragraph', 60, 0, -10))], 15, -40).body).toEqual([60]);
+  });
+
+  // As in the Word PDFs of the control header-square, in both modes.
+  it.each([14, 15])('wraps each line of the body around a square drawing (mode %i)', (mode) => {
+    const five = ['aa', 'bb', 'cc', 'dd', 'ee'];
+    // From 60 to 85 and up to x 240: two lines above it, three beside it.
+    expect(bodyLines([paragraph('', logo('page', 25, 40, 60, 200, 'square'))], mode, five))
+      .toEqual([[[40, 40], [40, 50], [240, 60], [240, 70], [240, 80]]]);
+    // Over the column: the lines that meet it stand below it.
+    expect(bodyLines([paragraph('', logo('page', 25, 40, 55, 320, 'square'))], mode, five))
+      .toEqual([[[40, 40], [40, 80], [40, 90], [40, 100], [40, 110]]]);
+    expect(bodyLines([paragraph('', logo('page', 25, 40, 55, 320, 'topAndBottom'))], mode, five))
+      .toEqual([[[40, 40], [40, 80], [40, 90], [40, 100], [40, 110]]]);
+  });
+
+  it('leaves the header text over a square drawing before mode 15', () => {
+    const header = [paragraph('h', logo('page', 80, 0, 0, 400, 'square'))];
+    expect(tops(header, 14)).toEqual({ header: [10], body: [80] });
+    expect(tops(header, 15)).toEqual({ header: [80], body: [90] });
+  });
+
+  // A logo at the left margin, x 40 to 90, in the second of three paragraphs.
+  const storyLines = (story: 'header' | 'footer', mode: number, drawing: Run) => {
+    const blocks = [paragraph('pp'), paragraph('ss', drawing), paragraph('nn')];
+    const model = modelOf(story === 'header' ? blocks : [], mode, 60, ['body']);
+    if (story === 'footer') Object.assign(model.footers, { default: { body: blocks } });
+    const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+    return pages[0]!.layers[story].flatMap((node) => (node.kind === 'paragraph' ? node.lines.map((line) => [
+      Math.round(line.placements?.find(({ kind }) => kind === 'text')?.bounds?.xPt ?? line.bounds.xPt), Math.round(line.bounds.yPt)]) : []));
+  };
+
+  it.each(['square', 'topAndBottom'] as const)('does so wherever a %s logo is placed from', (kind) => {
+    for (const mode of [12, 14]) {
+      for (const drawing of [logo('paragraph', 20, 40, 0, 50, kind), logo('paragraph', 20, 40, -5, 50, kind),
+        logo('page', 20, 40, 20, 50, kind), logo('page', 30, 40, 0, 50, kind)]) {
+        expect(storyLines('header', mode, drawing)).toEqual([[40, 10], [40, 20], [40, 30]]);
+      }
+    }
+  });
+
+  it('wraps the header text around the same logo from mode 15 on', () => {
+    expect(storyLines('header', 15, logo('paragraph', 20, 40, 0, 50, 'square'))).toEqual([[40, 10], [90, 20], [90, 30]]);
+    expect(storyLines('header', 15, logo('page', 20, 40, 20, 50, 'square'))).toEqual([[40, 10], [90, 20], [90, 30]]);
+    expect(storyLines('header', 15, logo('page', 25, 40, 0, 50, 'square'))).toEqual([[90, 10], [90, 20], [40, 30]]);
+  });
+
+  it('leaves the footer text over a logo before mode 15', () => {
+    for (const mode of [12, 14]) {
+      for (const kind of ['square', 'topAndBottom'] as const) {
+        expect(storyLines('footer', mode, logo('paragraph', 20, 40, 0, 50, kind))).toEqual([[40, 260], [40, 270], [40, 280]]);
+      }
+    }
+    expect(storyLines('footer', 15, logo('paragraph', 20, 40, 0, 50, 'square'))).toEqual([[40, 260], [90, 270], [90, 280]]);
+  });
+
+  // WORD_COVERED_COLUMN_LINE. Two columns from 40 and 210, 150 wide; the body ends at 260.
+  const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+  const covered = (mode: number, drawings: Run[], texts: string[], columns: object | null = null, first: object = {}) => {
+    const model = modelOf([paragraph('', ...drawings)], mode, 40, texts);
+    Object.assign(model.body[0]!, first);
+    return bodyLinesOf({ ...model, section: { ...model.section, columns } } as DocxDocumentModel);
+  };
+  const cover = (kind: 'square' | 'topAndBottom', yPt = 20, endPt = 300) => logo('page', endPt - yPt, 0, yPt, 400, kind);
+  const bar = (endPt: number) => logo('page', endPt - 20, 30, 20, 165, 'square');
+
+  it.each([[14, 'square'], [15, 'square'], [14, 'topAndBottom'], [15, 'topAndBottom']] as const)(
+    'places one line at the end of a body that a drawing covers (mode %i, %s)', (mode, kind) => {
+      expect(covered(mode, [cover(kind)], ['aa', 'bb'])).toEqual([[[40, 260]], [[40, 260]]]);
+      // Less than a line is left above it or below it.
+      expect(covered(mode, [cover(kind, 45)], ['aa', 'bb'])).toEqual([[[40, 260]], [[40, 260]]]);
+      expect(covered(mode, [cover(kind, 20, 255)], ['aa', 'bb'])).toEqual([[[40, 255]], [[40, 255]]]);
+      expect(covered(mode, [cover(kind, 20, 250)], ['aa', 'bb'])).toEqual([[[40, 250]], [[40, 250]]]);
+      // With an empty paragraph, and space before the first line.
+      expect(covered(mode, [cover(kind)], ['', 'bb'])).toHaveLength(2);
+      expect(covered(mode, [cover(kind)], ['aa', 'bb'], null, { spaceBefore: 30 })).toEqual([[[40, 260]], [[40, 260]]]);
+    });
+
+  it.each([14, 15])('does so for a drawing of the body (mode %i)', (mode) => {
+    const model = modelOf([], mode, 40, ['', 'bb', 'cc']);
+    model.body[0] = paragraph('aa', cover('square'));
+    expect(bodyLinesOf(model)).toEqual([[[40, 260]], [[40, 40], [40, 50]]]);
+  });
+
+  it('goes on beside a covered column', () => {
+    const texts = ['aa', 'bb', 'cc'];
+    for (const endPt of [300, 255]) {
+      expect(covered(14, [bar(endPt)], texts, twoColumns)).toEqual([[[40, Math.min(endPt, 260)], [210, 40], [210, 50]]]);
+      expect(covered(15, [bar(endPt)], texts, twoColumns)).toEqual([[[210, 40], [210, 50], [210, 60]]]);
+      // An empty paragraph may stand past the end, as at any page end.
+      expect(covered(15, [bar(endPt)], ['', 'bb'], twoColumns)).toEqual([[[210, 40]]]);
+    }
+    for (const mode of [14, 15]) {
+      expect(covered(mode, [bar(250)], texts, twoColumns)).toEqual([[[40, 250], [210, 40], [210, 50]]]);
+    }
+    // No column is left: the last one takes the line.
+    expect(covered(15, [cover('square')], ['aa', 'bb'], twoColumns)).toEqual([[[210, 260]], [[210, 260]]]);
+  });
+
+  it('follows the header that each page shows', () => {
+    const model = modelOf([paragraph('', logo('page', 20, 40, 40, 100, 'square'))], 15, 40, Array.from({ length: 50 }, () => 'aa'));
+    const section = { ...model.section, titlePage: true, evenAndOddHeaders: true };
+    const headers = { ...model.headers, even: { body: [paragraph('', logo('page', 20, 0, 45, 400))] } };
+    const pages = bodyLinesOf({ ...model, section, headers } as DocxDocumentModel);
+    // The first page shows no header, page 2 the even one, page 3 the default.
+    expect(pages.map((lines) => lines.slice(0, 3))).toEqual([
+      [[40, 40], [40, 50], [40, 60]], [[40, 65], [40, 75], [40, 85]], [[140, 40], [140, 50], [40, 60]]]);
+  });
+
+  it('lays the body out once', () => {
+    const count = (header: BodyElement[]) => {
+      passes.opened = 0;
+      const pages = bodyLines(header, 15, Array.from({ length: 50 }, () => 'aa'));
+      return [passes.opened, pages[1]![1]![0]];
+    };
+    expect(count([paragraph('h')])).toEqual([1, 40]);
+    expect(count([paragraph('h', logo('page', 25, 40, 40, 200, 'square'))])).toEqual([1, 240]);
+    expect(count([paragraph('h', logo('paragraph', 25, 40, 30, 200, 'square'))])).toEqual([1, 240]);
+    // Above the body, which starts at 40.
+    expect(count([paragraph('h', logo('page', 20, 40, 15, 200, 'square'))])).toEqual([1, 40]);
   });
 });
