@@ -45,7 +45,7 @@ ${content}</w:pict></w:r></w:p><w:sectPr><w:pgSz w:w="4000" w:h="4000"/><w:pgMar
     width: 200, dpr: 1, fetchImage: async () => new Blob([png], { type: 'image/png' }),
     onDiagnostic: d => diagnostics.push(d),
   });
-  const pixels = canvas.getContext('2d').getImageData(0, 0, 200, 200).data;
+  const pixels = canvas.getContext('2d').getImageData(0, 0, 200, 200).data as Uint8ClampedArray;
   const layout = layoutDocument(model, createLayoutServices(model, {
     measureContext: canvas.getContext('2d') as unknown as CanvasRenderingContext2D,
   }));
@@ -390,7 +390,7 @@ it('paints solid fill opacity independently of stroke and shadow and inherits ea
   expect(counter(hidden.pixels)(0, 255, 0)).toBeGreaterThan(500);
   expect(counter(hidden.pixels)(0, 0, 255)).toBeGreaterThan(500);
   const partial = await renderVml(group(shape('', '<v:fill opacity=".5"/>')));
-  expect(counter(partial.pixels)(255, 128, 128)).toBeGreaterThan(500);
+  expect(counter(partial.pixels)(255, 127, 127)).toBeGreaterThan(500);
   expect(counter(partial.pixels)(0, 255, 0)).toBeGreaterThan(500);
   expect(counter(partial.pixels)(0, 0, 255)).toBeGreaterThan(500);
   expect(counter(partial.pixels)(255, 0, 0)).toBe(0);
@@ -512,7 +512,7 @@ it('applies host fill opacity with per-property shapetype and decoration overrid
   }
   const reset = await renderVml(wrap('<v:shapetype id="alpha" opacity=".5"/>', 'opacity="1"', '<v:fill opacity="0"/>'));
   expect(counter(reset.pixels)(255, 255, 255)).toBe(40000);
-  expect(counter(expected.pixels)(255, 128, 128)).toBeGreaterThan(1000);
+  expect(counter(expected.pixels)(255, 127, 127)).toBeGreaterThan(1000);
   expect([...expected.diagnostics, ...reset.diagnostics]).toEqual([]);
 });
 
@@ -775,8 +775,11 @@ it('preserves image host transforms with identity skew and renders affine text s
     expect(candidate.pixels).toEqual(control.pixels);
     expect(candidate.diagnostics).toEqual([]);
   }
-  const text = (skew: boolean) => `<v:group style="width:180pt;height:150pt" coordsize="180,150"><v:shape style="left:20;top:20;width:100;height:40" fillcolor="red" stroked="f"><v:path textpathok="t"/><v:textpath on="t" fitshape="t" string="Fjp" style="font:20pt Arial"/>${skew ? '<o:skew on="t" matrix="1,0.5,0,1,0,0" offset="0,0" origin="-.5,-.5"/>' : ''}</v:shape></v:group>`;
-  const plain = await renderVml(text(false)), skewed = await renderVml(text(true));
+  const text = (skew: number) => `<v:group style="width:180pt;height:150pt" coordsize="180,150"><v:shape style="left:20;top:20;width:100;height:40" fillcolor="red" stroked="f"><v:path textpathok="t"/><v:textpath on="t" fitshape="t" string="Fjp" style="font:20pt Arial"/><o:skew on="t" matrix="1,${skew},0,1,0,0" offset="0,0" origin="-.5,-.5"/></v:shape></v:group>`;
+  // Skia puts the baseline of upright text on a whole pixel, and of skewed text
+  // where it is. A control with a trace of skew is free of that rounding.
+  const trace = .001;
+  const plain = await renderVml(text(trace)), skewed = await renderVml(text(.5));
   const mass = (pixels: Uint8ClampedArray) => {
     let x = 0, y = 0, n = 0;
     for (let i = 0; i < pixels.length; i += 4) {
@@ -787,7 +790,7 @@ it('preserves image host transforms with identity skew and renders affine text s
   };
   const a = mass(plain.pixels), b = mass(skewed.pixels);
   expect(b.x).toBeCloseTo(a.x, 0);
-  expect(b.y-a.y).toBeCloseTo(.5*(a.x-20), 0);
+  expect(Math.abs(b.y-a.y - (.5-trace)*(a.x-20))).toBeLessThan(.15);
   expect(skewed.diagnostics).toEqual([]);
 });
 
@@ -811,11 +814,13 @@ it('transforms acquired arrow contours with their shafts without retracting twic
 
 it('keeps page-aligned image-text brushes independent of reflected glyph masks', async () => {
   const {pixels, diagnostics} = await renderVml(`<v:group style="width:170pt;height:120pt" coordsize="170,120"><v:shape style="left:20;top:20;width:120;height:60;flip:x" stroked="f"><v:fill type="frame" r:id="pic" alignshape="f"/><v:path textpathok="t"/><v:textpath on="t" fitshape="t" string="MMMM" style="font:24pt Arial"/></v:shape></v:group>`);
+  // The bounds of the glyph ink fall between pixels, so the mask has soft edges:
+  // sort every pixel by the brush colour it holds more of.
   let redLeft = 0, blueRight = 0, wrong = 0;
   for (let i = 0; i < pixels.length; i += 4) {
     const x = (i/4)%200;
-    if (pixels[i] === 255 && pixels[i+1] === 0 && pixels[i+2] === 0) { if (x < 80) redLeft++; else wrong++; }
-    if (pixels[i] === 0 && pixels[i+1] === 0 && pixels[i+2] === 255) { if (x >= 80) blueRight++; else wrong++; }
+    if (pixels[i]! - pixels[i+2]! > 127) { if (x < 80) redLeft++; else wrong++; }
+    if (pixels[i+2]! - pixels[i]! > 127) { if (x >= 80) blueRight++; else wrong++; }
   }
   expect(redLeft).toBeGreaterThan(100); expect(blueRight).toBeGreaterThan(100); expect(wrong).toBe(0);
   expect(diagnostics).toEqual([]);

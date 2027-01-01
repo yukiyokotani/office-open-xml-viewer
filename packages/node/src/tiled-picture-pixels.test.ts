@@ -21,7 +21,7 @@ function paint(source: number, size: number, flip: 'none' | 'xy' = 'none'): Uint
   const scale = size / source / 9525;
   expect(paintTiledBackground(ctx as unknown as CanvasRenderingContext2D, picture as never,
     { algn: 'tl', tx: 0, ty: 0, sx: 1, sy: 1, flip }, 120, 120, scale)).toBe(true);
-  return ctx.getImageData(0, 0, 120, 120).data;
+  return ctx.getImageData(0, 0, 120, 120).data as Uint8ClampedArray;
 }
 
 describe.skipIf(!skia).each(['pattern transform', 'context transform'])('tiled picture pixels (%s)', (route) => {

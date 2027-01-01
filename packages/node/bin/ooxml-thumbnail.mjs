@@ -20,7 +20,7 @@ if (values.help || positionals.length === 0) {
 Usage:
   ooxml-thumbnail <file.pptx|file.docx> [--out thumb.png] [--slide N] [--page N] [--width 960]
 
-Requires the optional peer dependency 'skia-canvas' (\`npm i skia-canvas\`).
+Requires the optional peer dependency 'skia-canvas' (\`npm i skia-canvas@4\`).
 XLSX thumbnail support is not yet implemented in the Node path.
 
 Examples:
@@ -40,7 +40,7 @@ try {
   skia = await import('skia-canvas');
 } catch (err) {
   console.error('skia-canvas is required for thumbnail generation. Install it with:');
-  console.error('  npm install skia-canvas');
+  console.error('  npm install skia-canvas@4');
   console.error('');
   console.error('Original error:', err.message);
   process.exit(1);

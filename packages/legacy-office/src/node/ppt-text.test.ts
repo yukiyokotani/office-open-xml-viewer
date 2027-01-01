@@ -260,7 +260,7 @@ describe('text inheritance and placement', () => {
 async function render(presentation: Presentation): Promise<Uint8ClampedArray> {
   const canvas = new skia!.Canvas(960, 720);
   await renderSlideNode(canvas as never, presentation, 0, { width: 960, dpr: 1 });
-  return canvas.getContext('2d').getImageData(0, 0, 960, 720).data;
+  return canvas.getContext('2d').getImageData(0, 0, 960, 720).data as Uint8ClampedArray;
 }
 
 function count(pixels: Uint8ClampedArray, left: number, top: number, width: number, height: number,

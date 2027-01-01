@@ -106,8 +106,13 @@ describe.skipIf(!skia)('symbol text of metafiles on a Node canvas', () => {
     const drawn = symbolCodeCoverage(context, face, '');
     const font = `64px "${face}"`;
     const undrawn = pixels(font, UNDRAWN);
+    // (A face of the host may draw the private use area; it does so in any family.)
+    const byFace = (text: string) => {
+      const painted = pixels(font, text);
+      return !painted.equals(undrawn) && !painted.equals(pixels('64px "Ooxml Absent Fixture"', text));
+    };
     const codes = Array.from({ length: LAST - FIRST + 1 }, (_, index) => FIRST + index);
-    expect(codes.map(drawn)).toEqual(codes.map((code) => !pixels(font, String.fromCharCode(0xf000 + code)).equals(undrawn)));
+    expect(codes.map(drawn)).toEqual(codes.map((code) => byFace(String.fromCharCode(0xf000 + code))));
   });
 
   it('finds no code in a face that is not installed', () => {

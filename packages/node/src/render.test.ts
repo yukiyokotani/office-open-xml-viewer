@@ -151,19 +151,22 @@ describe.skipIf(!skia)('installOffscreenCanvasShim', () => {
 
   it.each([10, -1, 0])('measures one unit of %s px letter spacing per character, as a browser', async (spacing) => {
     const context = () => factory.createCanvas(200, 40).getContext('2d') as unknown as CanvasRenderingContext2D;
-    const extra = (ctx: CanvasRenderingContext2D, text: string) => {
+    const extra = (ctx: CanvasRenderingContext2D, text: string, unitsBeforeLastInk: number) => {
       ctx.font = '20px sans-serif';
       ctx.letterSpacing = '0px';
       const { width, actualBoundingBoxRight } = ctx.measureText(text);
       ctx.letterSpacing = `${spacing}px`;
       const spaced = ctx.measureText(text);
-      expect(spaced.actualBoundingBoxRight - actualBoundingBoxRight).toBeCloseTo(spaced.width - width, 3);
+      // (The unit after the last inked character is width and no ink.)
+      expect(spaced.actualBoundingBoxRight - actualBoundingBoxRight).toBeCloseTo(unitsBeforeLastInk * spacing, 3);
       expect(spaced.fontBoundingBoxAscent).toBeGreaterThan(0);
       return spaced.width - width;
     };
     await withNodeCanvasRuntime(factory, async () => {
       const ctx = context();
-      for (const text of ['I', 'IN', 'I N', ' ']) expect(extra(ctx, text)).toBeCloseTo(text.length * spacing, 3);
+      for (const [text, units] of [['I', 0], ['IN', 1], ['I N', 2], ['IN ', 1], [' ', 0]] as const) {
+        expect(extra(ctx, text, units)).toBeCloseTo(text.length * spacing, 3);
+      }
       ctx.letterSpacing = `${spacing}px`;
       expect(ctx.measureText('').width).toBe(0);
     });

@@ -30,8 +30,10 @@ export interface NodeTextMetricsLike {
 export interface NodeCanvasContext2D {
   measureText(text: string): NodeTextMetricsLike;
   /** Optional here for lightweight metric-only adapters; required by the
-   * image shim when it must materialize a resized fallback surface. */
-  drawImage?(image: NodeImageLike, dx: number, dy: number, dw: number, dh: number): void;
+   * image shim when it must materialize a resized fallback surface. The canvas
+   * packages draw more than images, some of it without a size of its own
+   * (skia-canvas 4: a context), so the source is typed by none of them. */
+  drawImage?(image: object, dx: number, dy: number, dw: number, dh: number): void;
 }
 
 /** A subset of the Node-canvas API that the renderers actually need. The
@@ -206,8 +208,10 @@ function calibrateBlur(factory: NodeCanvasFactory): BlurCalibration | null {
 
 /**
  * CSS `blur()` takes the standard deviation of its Gaussian (Filter Effects
- * §7.1); skia-canvas takes twice that, which halves every blurred effect. Scale
- * the lengths by what the canvas itself was measured to do.
+ * §7.1). A canvas that takes twice that would halve every blurred effect. Scale
+ * the lengths by what the canvas itself was measured to do. (Measured on
+ * Linux, skia-canvas 2 blurs a shape as CSS does and a drawn image by half, which
+ * no one scale can mend; skia-canvas 4 blurs both as CSS does.)
  */
 function installBlurDeviationShim(factory: NodeCanvasFactory): () => void {
   let calibration = blurCalibrations.get(factory);
@@ -243,9 +247,10 @@ function calibrateLetterSpacing(factory: NodeCanvasFactory): SpacingCalibration 
 }
 
 /**
- * A browser measures one unit of `letterSpacing` per character. skia-canvas
+ * A browser measures one unit of `letterSpacing` per character. skia-canvas 2
  * measures a zero-width character after the text and with it one unit more,
- * which its paint does not have. Take that unit off.
+ * which its paint does not have. Take that unit off. (skia-canvas 4 measures as
+ * a browser.)
  */
 function installLetterSpacingShim(factory: NodeCanvasFactory): () => void {
   let calibration = spacingCalibrations.get(factory);
