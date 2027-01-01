@@ -53,7 +53,7 @@ import {
   type ChartImageFillUsage,
   type ChartImageFillUsageSize,
 } from '@silurus/ooxml-core';
-import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions } from './types.js';
+import type { ParsedWorkbook, ShapeInfo, Worksheet, ViewportRange, RenderViewportOptions } from './types.js';
 import {
   renderViewport,
   bindXlsxCanvasFonts,
@@ -198,6 +198,8 @@ function setImageRef(refs: Map<string, ImageRef>, key: string, ref: ImageRef): v
 
 interface CellAnchorRange extends CellAnchorSizeFacts {
   rotation?: number;
+  /** The leaves of a group; each is turned about its own centre. */
+  shapes?: readonly Pick<ShapeInfo, 'x' | 'y' | 'w' | 'h' | 'rot'>[];
 }
 
 function anchorDisplaySize(
@@ -262,9 +264,9 @@ function anchorMayIntersectViewport(
   const rect = resolveWorksheetAnchorRect(ws, anchor, col, row, scale);
   if (rect.width <= 0 || rect.height <= 0) return false;
   const reachX = rect.width * effectReach.x, reachY = rect.height * effectReach.y;
-  const bounds = rotatedImageBounds(
-    { x: rect.x - reachX, y: rect.y - reachY, width: rect.width + 2 * reachX, height: rect.height + 2 * reachY },
-    anchor.rotation,
+  const boundsOf = (x: number, y: number, width: number, height: number, rotation?: number) => rotatedImageBounds(
+    { x: x - reachX, y: y - reachY, width: width + 2 * reachX, height: height + 2 * reachY },
+    rotation,
   );
   const effectiveFreeze = frame
     ? axes.effectiveFrozenBands({
@@ -289,7 +291,7 @@ function anchorMayIntersectViewport(
     return (low < frozenEnd && high > 0)
       || (low < scrollEnd && high > scrollStart);
   };
-  return intersects(
+  const visible = (bounds: ReturnType<typeof boundsOf>) => intersects(
     bounds.x,
     bounds.x + bounds.width,
     col.offsetOf(effectiveFreeze.cols + 1),
@@ -302,6 +304,11 @@ function anchorMayIntersectViewport(
     row.offsetOf(viewport.row),
     row.offsetOf(viewport.row + viewport.rows),
   );
+  return visible(boundsOf(rect.x, rect.y, rect.width, rect.height, anchor.rotation))
+    || (anchor.shapes?.some((leaf) => leaf.rot !== 0 && visible(boundsOf(
+      rect.x + leaf.x * rect.width, rect.y + leaf.y * rect.height,
+      leaf.w * rect.width, leaf.h * rect.height, leaf.rot,
+    ))) ?? false);
 }
 
 /** Fetch one image's bytes by zip path and resolve them to a drawable
@@ -511,17 +518,20 @@ export async function prefetchImages(
       // CT_Blip spatial effects are evaluated on the authored physical frame
       // (see blipEffectFramePt); plain and duotone pictures keep display sizing.
       const physical = img.blipEffects?.length ? blipEffectFramePt(effectFrame) : null;
+      const usesDisplaySize = img.anchorTag !== undefined || (img as CellAnchorSizeFacts).__turnedBox;
       setImageRef(refs, imageCacheKey(img.imagePath, transform, effectFrame), {
         imagePath: img.imagePath,
         mimeType: img.mimeType,
         svgImagePath: img.svgImagePath,
         // Tagged placement and WMF/EMF raster preparation share the resolved
         // display size, including a retained viewer reference. Untagged models
-        // preserve native sizing; decodeImageSource expands crop once.
-        widthPt: physical ? physical.widthPt : img.anchorTag !== undefined
+        // preserve native sizing, except that their native extent is the
+        // anchor's, not the picture's, when the anchor holds the turned box.
+        // decodeImageSource expands crop once.
+        widthPt: physical ? physical.widthPt : usesDisplaySize
           ? (display?.width ?? 0) * (EMU_PER_PX / EMU_PER_PT)
           : img.nativeExtCx > 0 ? img.nativeExtCx / EMU_PER_PT : 0,
-        heightPt: physical ? physical.heightPt : img.anchorTag !== undefined
+        heightPt: physical ? physical.heightPt : usesDisplaySize
           ? (display?.height ?? 0) * (EMU_PER_PX / EMU_PER_PT)
           : img.nativeExtCy > 0 ? img.nativeExtCy / EMU_PER_PT : 0,
         // An `<a:srcRect>` crop forces the raster decode (native pixel grid)
