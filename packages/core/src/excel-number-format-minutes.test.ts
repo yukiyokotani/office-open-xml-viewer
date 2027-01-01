@@ -28,6 +28,9 @@ describe('m as minutes (§18.8.30)', () => {
     ['mm dd ss', '08 24 12'],
     ['mm yyyy ss', '08 2026 12'],
     ['[mm] mm', '66612269 08'],
+    // The month of a source that names the field.
+    ['h d.[MONTH2]', '12 24.08'],
+    ['[MONTH] s', '8 12'],
   ])('%s', (section, text) => {
     expect(formatExcelDateTime(serial, section, false, 'ja-JP')).toBe(text);
   });

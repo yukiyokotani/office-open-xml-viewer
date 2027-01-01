@@ -388,8 +388,8 @@ function resolveJpEra(date: Date): { abbr: string; short: string; long: string; 
 /**
  * Calendar fields that SpreadsheetML has no token for, written as bracket
  * tokens by the model sources that have them (OpenDocument
- * `number:quarter` and `number:week-of-year`, ODF 1.3 Part 3 §16.29.18 /
- * §16.29.17; a SpreadsheetML parser never produces them, §18.8.30 defines
+ * `number:quarter`, `number:week-of-year` and `number:month`, ODF 1.3 Part 3
+ * §16.29.18 / §16.29.17; a SpreadsheetML parser never produces them, §18.8.30 defines
  * no such bracket):
  *
  *   `[Q]`       the quarter, `Q1` … `Q4`
@@ -401,12 +401,14 @@ function resolveJpEra(date: Date): { abbr: string; short: string; long: string; 
  *   `[WW:d,n]`  the same with weeks starting on day `d` (0 Sunday … 6
  *               Saturday) and week 1 the first week with at least `n` days
  *               in the year (`[WW:1,4]` is ISO 8601)
+ *   `[MONTH]`   the month's number, where `m` would count minutes
+ *   `[MONTH2]`  the same with two digits
  *
  * ODF leaves the week numbering to the application; LibreOffice takes it
  * from the format's locale, so the source resolves the rule and the token
  * carries it.
  */
-const CALENDAR_FIELD = /^(?:(Q{1,2})|WW(?::([0-6]),([1-7]))?)$/;
+const CALENDAR_FIELD = /^(?:(Q{1,2})|WW(?::([0-6]),([1-7]))?|(MONTH2?))$/;
 
 const QUARTER_ORDINALS = ['1st', '2nd', '3rd', '4th'];
 const JP_QUARTERS = ['第１四半期', '第２四半期', '第３四半期', '第４四半期'];
@@ -503,9 +505,9 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
   let i = 0;
   // §18.8.30: `m` and `mm` count minutes after an hour field or before a
   // seconds field, otherwise months; longer runs name the month. In Excel,
-  // literals and other fields do not separate the two (`h"時"mm"分"`, `h d mm`),
-  // a seconds field without its minutes also takes the next `m` (`ss mm`), and
-  // one `m` uses the hour up (`h:mm mm`).
+  // literals do not separate the two (`h"時"mm"分"`), nor do other fields after
+  // an hour (`h d mm`), a seconds field without its minutes also takes the next
+  // `m` (`ss mm`), and one `m` uses the hour up (`h:mm mm`).
   let minutesPending = false;
   let minutesShown = false;
 
@@ -558,6 +560,8 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
             const quarter = Math.floor((mo - 1) / 3);
             result += field[1].length === 1 ? `Q${quarter + 1}`
               : japaneseEra ? JP_QUARTERS[quarter] : `${QUARTER_ORDINALS[quarter]} quarter`;
+          } else if (field[4]) {
+            result += String(mo).padStart(field[4] === 'MONTH2' ? 2 : 1, '0');
           } else {
             result += String(weekOfYear(date, Number(field[2] ?? 0), Number(field[3] ?? 1)));
           }
@@ -970,7 +974,7 @@ function hasElapsedBracket(section: string): boolean {
  *  it holds y / m / d / h / s, AM/PM or A/P, the Japanese weekday code
  *  `aaa+`, the Japanese era `g`, era year `e` and locale codes `r` / `rr`,
  *  an elapsed-time bracket `[h]` / `[mm]` / `[ss]` or a calendar-field
- *  bracket `[Q]` / `[QQ]` / `[WW]`. An `e` after a numeric
+ *  bracket `[Q]` / `[QQ]` / `[WW]` / `[MONTH]`. An `e` after a numeric
  *  placeholder (`0` `#` `?`) or before `+` / `-` / a placeholder is the
  *  scientific exponent, and `General` is the General keyword. */
 export function isDateFormatSection(body: string): boolean {
