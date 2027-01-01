@@ -95,9 +95,9 @@ describe('table rows over balanced columns', () => {
   const sectionEnd = (columns: number, type = 'continuous') => `<w:p><w:pPr><w:sectPr><w:type w:val="${type}"/>${page}<w:cols w:num="${columns}" w:space="300"/></w:sectPr></w:pPr></w:p>`;
   /** The left edge of each text line on the first page, by column. */
   async function lineStarts(body: string, type = 'continuous') {
-    const { runs } = await paintedDocument(`${body}<w:p><w:r><w:t>n</w:t></w:r></w:p>`, { section: `<w:type w:val="${type}"/>` });
+    const { runs, layout } = await paintedDocument(`${body}<w:p><w:r><w:t>n</w:t></w:r></w:p>`, { section: `<w:type w:val="${type}"/>` });
     const text = runs.filter((run) => run.text.includes('w'));
-    return { text, starts: [0, 1].map((column) => {
+    return { text, layout, starts: [0, 1].map((column) => {
       const starts = new Map<number, number>();
       for (const { x, y } of text) if ((x > 310) === (column === 1)) starts.set(y, Math.min(x, starts.get(y) ?? x));
       return [...starts].sort(([a], [b]) => a - b).map(([, x]) => x);
@@ -128,6 +128,21 @@ describe('table rows over balanced columns', () => {
     expect(text.find((run) => run.text.includes(afterTable))!.x).toBeGreaterThan(310);
     expect(starts[0]!.filter((x) => x > 156)).toHaveLength(7);
     expect(new Set(starts[1]).size).toBe(1);
+  });
+
+  // Windows Word PDFs, mode 15: the table keeps the place it has beside the
+  // text that does not wrap yet, also when the anchor then moves down.
+  it.each([1, 600, -1200])('wraps the first column around a margin table placed %d from its anchor in the second', async (offset) => {
+    const { text, layout } = await lineStarts(words(0, 90) + words(90, 90)
+      + floatingTable(`w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="${offset}"`) + words(180, 90) + sectionEnd(2));
+    const box = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds;
+    expect([box.xPt, box.yPt - offset / 20]).toEqual([expect.closeTo(72, 0), expect.closeTo(108, 5)]);
+    expect(text.find((run) => run.text.includes('w180'))!.y).toBeGreaterThan(108);
+    const first = text.filter(({ x }) => x < 310);
+    for (const y of new Set(first.map((run) => run.y))) {
+      const beside = y + 12 > box.yPt + 0.01 && y < box.yPt + box.heightPt - 0.01;
+      expect([y, Math.min(...first.filter((run) => run.y === y).map(({ x }) => x)) > 156]).toEqual([y, beside]);
+    }
   });
 
   // Windows Word PDFs, mode 15: the margins are those of the table's section,

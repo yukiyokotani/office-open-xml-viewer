@@ -1990,6 +1990,7 @@ function* paginateBodyPassSteps(
     const { pageIndex } = state.flow;
     const tables = textTablesOf(pageIndex);
     const key = sourceKey(table);
+    if (pageTables.page === pageIndex && pageTables.pins.has(key)) return;
     const pinned = tables.pins.get(key);
     if (pinned) {
       tables.reached.add(key);
@@ -2125,8 +2126,12 @@ function* paginateBodyPassSteps(
       );
       if (!paint.some(({ layer, node: earlier }) => layer === 'body' && earlier !== node
         && (earlier.kind === 'paragraph' || earlier.kind === 'table') && earlier.ordinaryFlow
+        // `word-text-table-earlier-line-push` settles one placed from its
+        // anchor paragraph with the lines of its own column.
+        && (node.sectionFlowOwnership === 'page' || earlier.flowDomainId !== node.flowDomainId)
         && meets(earlier.flowBounds))) return;
     }
+    if (textTables.page === state.flow.pageIndex) textTables.pins.delete(key);
     tables.pins.set(key, Object.freeze({
       sourceIndex: table.path[0]!,
       anchor: Object.freeze({
@@ -7036,8 +7041,8 @@ function* paginateBodyPassSteps(
           if (pin) pin.consumed = true;
         }
         if (fragmentStartKey === tableFragmentStartKey(undefined)) {
-          settlePlacedTextTable(block.source, acquired.nextCursor != null);
           settlePlacedPageTable(block.source);
+          settlePlacedTextTable(block.source, acquired.nextCursor != null);
         }
         cursor = acquired.nextCursor ?? undefined;
         unwrappedLocation = undefined;
