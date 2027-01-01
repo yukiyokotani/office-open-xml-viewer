@@ -3067,10 +3067,10 @@ function acquireSelectedNoteSeparatorBand(
  * with or without a document line grid (§17.6.5), and
  * WORD_HOST_ANCHOR_LINE_DEFERRAL in every mode. */
 function hostFloatDeferralFacts(
-  compat: Readonly<{ hostFloatBottomMarginDeferral: boolean; deferredAnchorMovesParagraph: boolean }>,
+  compat: Readonly<{ hostFloatBottomMarginDeferral: boolean; hostAnchorLineDeferral: string }>,
   layout: ParagraphLayout,
 ): Readonly<{ hostFloatsByLine?: readonly (readonly HostFloatAnchor[])[] }> {
-  if (!compat.hostFloatBottomMarginDeferral && !compat.deferredAnchorMovesParagraph) return {};
+  if (!compat.hostFloatBottomMarginDeferral && compat.hostAnchorLineDeferral === 'none') return {};
   const byLine = hostWrappingFloatsByLine(layout);
   return byLine.some((floats) => floats.length > 0) ? { hostFloatsByLine: byLine } : {};
 }

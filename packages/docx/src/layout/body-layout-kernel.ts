@@ -496,7 +496,7 @@ export interface PageAnchorPrescanInput {
       }>
     | Readonly<{
         /** WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: a paragraph-relative drawing
-         * carried from a previous pass with its first-placement geometry. */
+         * pinned on this page with its first-placement geometry. */
         kind: 'host-drawing';
         occurrenceId: string;
         paragraphSource: SourceRef;

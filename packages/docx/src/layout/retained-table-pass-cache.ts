@@ -13,7 +13,7 @@ import type { LayoutServices } from './types.js';
  *
  * One pagination execution can run several complete body passes over the same
  * source: anchor-destination convergence, the
- * WORD_LATER_ANCHOR_EARLIER_LINE_WRAP host-carry pass, and header/footer
+ * WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH carry passes, and header/footer
  * reserve or pagination-field convergence passes (each of which wraps the
  * execution's services in a fresh `createFieldAcquisitionServicesView` while
  * inheriting the same {@link ParagraphAcquisitionRuntimeCache}). Each pass

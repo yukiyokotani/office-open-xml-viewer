@@ -22,7 +22,8 @@ import { wordWrappingFloatPageRisePt } from './anchor-compatibility.js';
 import type { DocumentLayout, LayoutPage } from './types.js';
 
 // Every anchor-solver pass, counted at the solver's convergence boundary.
-const solver = vi.hoisted(() => ({ passes: 0 }));
+// The next `failingRuns` solver runs report a cycle.
+const solver = vi.hoisted(() => ({ passes: 0, failingRuns: 0 }));
 vi.mock('./convergence.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./convergence.js')>();
   return {
@@ -31,9 +32,32 @@ vi.mock('./convergence.js', async (importOriginal) => {
       ...options,
       step: function* countedStep(previous, pass) {
         solver.passes += 1;
+        if (solver.failingRuns > 0) {
+          solver.failingRuns -= 1;
+          yield* options.step(previous, pass);
+          throw new actual.ExactConvergenceError('limit', [], 1);
+        }
         return yield* options.step(previous, pass);
       },
     })) as typeof actual.convergeExactStateSteps,
+  };
+});
+
+// Every paragraph acquisition that no cache answered.
+const acquisitions = vi.hoisted(() => ({ misses: 0 }));
+vi.mock('./pagination-work-budget.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./pagination-work-budget.js')>();
+  return {
+    ...actual,
+    createPaginationWorkBudget: ((...args) => {
+      const budget = actual.createPaginationWorkBudget(...args);
+      return Object.freeze({
+        get limit() { return budget.limit; },
+        get misses() { return budget.misses; },
+        noteMiss() { acquisitions.misses += 1; budget.noteMiss(); },
+        admitPageStories: budget.admitPageStories,
+      });
+    }) as typeof actual.createPaginationWorkBudget,
   };
 });
 
@@ -56,6 +80,8 @@ const encoder = new TextEncoder();
 type Anchor = Readonly<{
   wrap?: 'topAndBottom' | 'square' | 'tight';
   relativeFrom?: 'margin' | 'page' | 'paragraph';
+  /** §20.4.3.4 (default: the page for a page-relative picture, else the margin). */
+  horizontalFrom?: 'column';
   xPt?: number;
   yPt?: number;
   widthPt?: number;
@@ -92,7 +118,7 @@ function anchorXml(id: number, anchor: Anchor): string {
   const width = Math.round((anchor.widthPt ?? 200) * EMU);
   const height = Math.round((anchor.heightPt ?? 300) * EMU);
   const vertical = anchor.relativeFrom ?? 'margin';
-  const horizontal = vertical === 'page' ? 'page' : 'margin';
+  const horizontal = anchor.horizontalFrom ?? (vertical === 'page' ? 'page' : 'margin');
   const xPt = anchor.xPt ?? (horizontal === 'page' ? 72 : 0);
   const wrap = anchor.wrap === 'square'
     ? '<wp:wrapSquare wrapText="bothSides"/>'
@@ -248,7 +274,10 @@ function parse(bytes: Uint8Array): DocxDocumentModel {
 }
 
 function layout(bytes: Uint8Array): DocumentLayout {
-  const model = parse(bytes);
+  return layoutModel(parse(bytes));
+}
+
+function layoutModel(model: DocxDocumentModel): DocumentLayout {
   return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), {
     currentDateMs: 0,
   });
@@ -870,6 +899,16 @@ describe('WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE', () => {
     }
   });
 
+  it('wraps the body around the raised place of a header drawing', () => {
+    // The header line tops at 36pt, so the picture would span 536-936pt.
+    const header: Anchor = { wrap: 'square', relativeFrom: 'paragraph', yPt: 500, heightPt: 400 };
+    for (const [mode, topPt] of [[14, 392], [15, 536]] as const) {
+      const placed = lines(layout(docx(27, {}, 1, mode, undefined, { header })));
+      expect(placed.size).toBe(27);
+      for (const { xPt, yPt } of placed.values()) expect(xPt > 72, `${mode} ${yPt}`).toBe(yPt + 24 > topPt);
+    }
+  });
+
   it('leaves page- and margin-relative drawings where they are in mode 15', () => {
     expect(topOf(anchored({ wrap: 'square', relativeFrom: 'page', yPt: 600 }, 15))).toEqual([[1, 600]]);
   });
@@ -940,6 +979,53 @@ describe('WORD_HOST_ANCHOR_LINE_DEFERRAL', () => {
     const across = place({ 51: at({ wrap: 'topAndBottom', xPt: 246 }) }, 14, 2);
     expect(across.tops.get(51)).toMatchObject([{ page: 2, yPt: 72 }]);
     expect(across.placed.get('P050')).toMatchObject({ page: 1, yPt: 624 });
+  });
+
+  it('settles each page on its own, so that the work grows with the document and not faster', () => {
+    // Every page from the second on starts with the 300pt picture the page
+    // before deferred, which leaves 14 lines; the last but two anchors the next.
+    for (const mode of [14, 15]) {
+      const work = (pushed: number) => {
+        solver.passes = acquisitions.misses = 0;
+        const anchors = Array.from({ length: pushed }, (_, index) => 24 + index * 11);
+        const result = layout(docx(anchors.at(-1)! + 12,
+          Object.fromEntries(anchors.map((index) => [index, at({ wrap: 'topAndBottom', yPt: mode === 15 ? -200 : 0 })])),
+          1, mode));
+        const tops = pictures(result);
+        expect(anchors.map((index) => tops.get(index)!.map(({ page }) => page)), String(mode))
+          .toEqual(anchors.map((_, index) => [index + 2]));
+        expect(solver.passes).toBe(0);
+        return acquisitions.misses;
+      };
+      const [few, many] = [work(10), work(40)];
+      expect(many / few, String(mode)).toBeLessThan(4.2);
+    }
+  });
+
+  it('repeats a run that only settles without such drawings without them', () => {
+    const bytes = docx(32, {
+      3: { anchors: [{ wrap: 'square', widthPt: 60, xPt: 408, heightPt: 100 }] },
+      20: at({ wrap: 'topAndBottom', heightPt: 40, yPt: -24 }),
+    }, 1, 14);
+    expect(lines(layout(bytes)).get('P019')).toMatchObject({ page: 1, yPt: 568 });
+    // The run and its page-scoped retry.
+    solver.failingRuns = 2;
+    const result = layout(bytes);
+    expect(solver.failingRuns).toBe(0);
+    expect(lines(result).get('P019')).toMatchObject({ page: 1, yPt: 528 });
+    expect(pictures(result).get(20)).toMatchObject([{ page: 1, yPt: 528 }]);
+  });
+
+  it('does not move the anchor in a vertical section, which is not measured, or outside Word', () => {
+    for (const mode of [14, 15]) {
+      const vertical = layout(docx(24, {
+        15: { anchors: [{ wrap: 'topAndBottom', relativeFrom: 'paragraph', horizontalFrom: 'column', xPt: -60, widthPt: 200, heightPt: 648 }] },
+      }, 1, mode, undefined, { vertical: true }));
+      expect(pictures(vertical).get(15), String(mode)).toMatchObject([{ page: 1 }]);
+    }
+    const model = parse(docx(32, { 24: at({ wrap: 'topAndBottom', heightPt: 200, yPt: -200 }) }, 1, 14));
+    const result = layoutModel({ ...model, settings: { ...model.settings!, __plainTableRowPagination: true } } as DocxDocumentModel);
+    expect(pictures(result).get(24)).toMatchObject([{ page: 1 }]);
   });
 });
 

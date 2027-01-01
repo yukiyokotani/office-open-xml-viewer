@@ -350,12 +350,12 @@ export interface DocxCompatProfile {
    */
   readonly wrappingFloatsStayOnPage: 'every-section' | 'vertical-section' | 'none';
   /**
-   * Whether a drawing that pushes its own anchor line off the page takes the
-   * whole anchor paragraph to the next page, before compatibility mode 15, or
-   * only the lines from the anchor line on.
+   * What moves to the next page with a drawing that pushes its own anchor line
+   * off its page: the whole anchor paragraph before compatibility mode 15, the
+   * lines from the anchor line on in mode 15, and nothing outside Word.
    * @compatRule word-host-anchor-line-deferral
    */
-  readonly deferredAnchorMovesParagraph: boolean;
+  readonly hostAnchorLineDeferral: 'paragraph' | 'line' | 'none';
   /**
    * How a floating table of the body that must not overlap finds a place:
    * inside the text area, clear of text frames and wrapped drawings too
@@ -719,7 +719,7 @@ export function buildDocxCompatProfile(
     wrappingFloatsTop: settings?.__plainTableRowPagination === true ? 'none' : preMode15 ? 'page' : 'margin',
     wrappingFloatsStayOnPage: settings?.__plainTableRowPagination === true ? 'none'
       : preMode15 ? 'every-section' : 'vertical-section',
-    deferredAnchorMovesParagraph: preMode15 && settings?.__plainTableRowPagination !== true,
+    hostAnchorLineDeferral: settings?.__plainTableRowPagination === true ? 'none' : preMode15 ? 'paragraph' : 'line',
     neverTableSearch: settings?.__plainTableRowPagination === true ? 'below' : mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
     spaceBeforeFollowsFloatPush: measuredMode || (omitted && settings?.__plainTableRowPagination !== true),
