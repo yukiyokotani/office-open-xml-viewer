@@ -149,6 +149,12 @@ macro_rules! set_table_style_field {
         $style.sw_cell.fill = $value;
         $style.se_cell.fill = $style.sw_cell.fill.clone();
     }};
+    ($style:ident, corner_inner_v, $value:expr) => {{
+        $style.nw_cell.borders.right = $value;
+        $style.sw_cell.borders.right = $style.nw_cell.borders.right.clone();
+        $style.ne_cell.borders.left = $style.nw_cell.borders.right.clone();
+        $style.se_cell.borders.left = $style.nw_cell.borders.right.clone();
+    }};
     ($style:ident, whole_text, $value:expr) => {
         $style.whole_tbl.text = $value
     };
@@ -364,11 +370,10 @@ fn medium_style_4(theme: &HashMap<String, String>, accent_idx: Option<u8>) -> Ta
 /// Measured in a PowerPoint for Windows PDF export with one table per style, all
 /// five options on and no definition in tableStyles.xml. Fills were read for
 /// Accent 1 and for the variant without an accent; the other accents follow
-/// Accent 1. The corners keep the colour of their row, which the preset states
-/// because the cascade applies columns after rows. The light lines stand in all
-/// seven styles, about 2 pt wide; 25400 EMU is that nominal width. Not measured:
-/// whether the vertical lines pass through the header and total rows (they do
-/// here), vertical bands and text colours.
+/// Accent 1. The light lines are 2 pt wide in all seven styles. The corners keep
+/// the colour of their row, and the vertical lines stop at the header and total
+/// rows; the preset states both because the cascade applies columns after rows.
+/// Vertical bands and text colours were not measured.
 fn dark_style_1(theme: &HashMap<String, String>, accent_idx: Option<u8>) -> TableStyleDef {
     let lt = lt1(theme).unwrap_or_else(|| "FFFFFF".into());
     let dk = dk1(theme).unwrap_or_else(|| "000000".into());
@@ -399,6 +404,7 @@ fn dark_style_1(theme: &HashMap<String, String>, accent_idx: Option<u8>) -> Tabl
         last_row_border_t: line.clone(),
         first_col_border_r: line.clone(),
         last_col_border_l: line,
+        corner_inner_v: TableLineStyle::NoLine,
     }
 }
 
@@ -1114,11 +1120,10 @@ mod tests {
                 for (col, cell) in cells.iter().enumerate() {
                     assert_eq!(light(&cell.border_b), row == 0, "{id} {row} {col}");
                     assert_eq!(light(&cell.border_t), row == 4, "{id} {row} {col}");
-                    // The control does not say what the corners show.
-                    if (1..=3).contains(&row) {
-                        assert_eq!(light(&cell.border_r), col == 0, "{id} {row} {col}");
-                        assert_eq!(light(&cell.border_l), col == 2, "{id} {row} {col}");
-                    }
+                    // The vertical lines run along the body rows only.
+                    let body = (1..=3).contains(&row);
+                    assert_eq!(light(&cell.border_r), body && col == 0, "{id} {row} {col}");
+                    assert_eq!(light(&cell.border_l), body && col == 2, "{id} {row} {col}");
                 }
             }
         }
