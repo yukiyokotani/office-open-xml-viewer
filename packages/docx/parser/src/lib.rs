@@ -17,12 +17,14 @@ mod chartex_choice;
 mod document_projector;
 mod drawing_compatibility;
 mod final_view;
+mod loose_bookmarks;
 mod math;
 mod move_ranges;
 mod numbering;
 mod parser;
 mod picture_bullet;
 mod ref_bookmark_flow;
+mod style_references;
 mod styles;
 mod types;
 mod xml_util;
@@ -221,7 +223,7 @@ fn serialize_optional_document_unit(
 #[wasm_bindgen]
 pub struct DocxArchive {
     /// The admitted OPC package. Construction fails closed when the input is not
-    /// a ZIP, not an OPC package, or lacks `word/document.xml`
+    /// a ZIP, not an OPC package, or lacks a main document part
     /// (`ooxml_common::opc`), so every method operates on a real document.
     archive: parser::Zip,
     document_cursor: Option<DocumentCursorState>,

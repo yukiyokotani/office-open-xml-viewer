@@ -4,7 +4,7 @@ import { resolveNativeFill as resolveFill } from '../shape/paint.js';
 import { axisLineWidthPx } from './axis-style.js';
 import { strokeChartFrameRect } from './compound-frame.js';
 import { paintChartStyleEffects } from './style-effects.js';
-import { rawLinkedChartStyleRole } from './effective-style.js';
+import { chartFrameLineJoin, rawLinkedChartStyleRole } from './effective-style.js';
 import {
   chartStyleDirectNoFillDecision,
   chartStyleFillCascade,
@@ -85,10 +85,9 @@ export function paintLegendFrame(
           target.strokeStyle = stroke;
           target.lineCap = chart.legendLineCap === 'rnd'
             ? 'round' : chart.legendLineCap === 'sq' ? 'square' : 'butt';
-          target.lineJoin = chart.legendLineJoin === 'round' || chart.legendLineJoin === 'bevel'
-            ? chart.legendLineJoin : 'miter';
+          target.lineJoin = chartFrameLineJoin(chart, chart.legendLineJoin);
           target.setLineDash(drawingmlLineDashArray(
-            chart.legendLineCustomDash, chart.legendLineDash, width,
+            chart.legendLineCustomDash, chart.legendLineDash, width, chart.legendLineCap,
           ));
           strokeChartFrameRect(
             target, bounds.x, bounds.y, bounds.w, bounds.h, width, chart.legendLineCompound,

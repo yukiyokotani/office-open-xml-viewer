@@ -458,6 +458,40 @@ export interface FieldAcquisitionContext {
   ) => PageFieldAcquisitionContext | undefined;
   /** §17.11.19 eachPage: observed reference pages and cycle recovery labels. */
   readonly footnoteNumbering?: FootnoteNumberingFeedback;
+  /** Computed texts of the PAGEREF fields (reference-fields.ts). */
+  readonly references?: ReferenceResults;
+  /** STYLEREF texts of the page stories, by physical page of the pass before. */
+  readonly pageStoryReferences?: readonly ReferenceResults[];
+}
+
+/** Computed results of reference fields by field instruction or, for a result
+ * that depends on the place of the field, by field occurrence. */
+export type ReferenceResults = Readonly<Record<string, string>>;
+
+const referenceResults = new WeakMap<object, ReferenceResults>();
+
+export function attachReferenceResults(owner: object, results: ReferenceResults): void {
+  referenceResults.set(owner, results);
+}
+
+const joinedReferenceResults = new WeakMap<ReferenceResults, WeakMap<ReferenceResults, ReferenceResults>>();
+
+/** The results of a pass with those of one page before them. Caches tell
+ * results apart by identity, so the same two give the same object. */
+export function joinReferenceResults(
+  pass: ReferenceResults | undefined,
+  page: ReferenceResults,
+): ReferenceResults {
+  if (!pass || pass === page) return page;
+  let byPage = joinedReferenceResults.get(pass);
+  if (!byPage) joinedReferenceResults.set(pass, byPage = new WeakMap());
+  let joined = byPage.get(page);
+  if (!joined) byPage.set(page, joined = Object.freeze({ ...pass, ...page }));
+  return joined;
+}
+
+export function referenceResultsOf(owner: object): ReferenceResults | undefined {
+  return referenceResults.get(owner);
 }
 
 export interface PageFieldAcquisitionContext {
@@ -490,6 +524,8 @@ export function createLayoutServicesRuntimeView(
   if (paragraphCache) paragraphAcquisitionCaches.set(view, paragraphCache);
   const storyCache = headerFooterLayoutCaches.get(services);
   if (storyCache) headerFooterLayoutCaches.set(view, storyCache);
+  const references = referenceResults.get(services);
+  if (references) referenceResults.set(view, references);
   const footnoteBudget = footnoteAcquisitionWorkBudgets.get(services);
   if (footnoteBudget) footnoteAcquisitionWorkBudgets.set(view, footnoteBudget);
   return view;
@@ -528,6 +564,7 @@ export function createFieldAcquisitionServicesView(
   }
   const view = createLayoutServicesRuntimeView(services);
   fieldAcquisitionContexts.set(view, Object.freeze({ ...context }));
+  if (context.references) referenceResults.set(view, context.references);
   return view;
 }
 

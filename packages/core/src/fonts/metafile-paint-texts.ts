@@ -35,7 +35,7 @@
 import { isSymbolFontFamily } from './symbol-font.js';
 import { isEmf, isWmf } from '../image/wmf.js';
 import { decodeWmfTextBytes, defaultCharsetIsSymbol, parseWmfFont, type WmfFont } from '../image/wmf-text.js';
-import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES } from './metafile-symbol-encoding.js';
+import { decodeMetafileSymbolText, METAFILE_SYMBOL_FACES, metafileSymbolRepertoireFace } from './metafile-symbol-encoding.js';
 
 /** The players' fixed probe and joiner texts: GDI text-metric probes
  * (`faceMetrics` measures `Hg`; the average width weighs `a`–`z` and space)
@@ -127,9 +127,9 @@ function visitWmfPaintTexts(bytes: Uint8Array, visit: (text: string) => boolean)
     const symbol = font.charset === SYMBOL_CHARSET
       || (font.charset === DEFAULT_CHARSET && resolveDefault && defaultCharsetIsSymbol(font.face));
     if (symbol && !visit(Array.from(string, (byte) => String.fromCharCode(0xf000 + byte)).join(''))) return false;
-    const shared = symbol && isSymbolFontFamily(font.face);
+    const shared = symbol && isSymbolFontFamily(metafileSymbolRepertoireFace(font.face, font.pitchAndFamily));
     for (const covers of shared ? [false, true] : [symbol]) {
-      const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers, resolveDefault);
+      const decoded = decodeWmfTextBytes(string, font.charset, font.face, () => covers, resolveDefault, font.pitchAndFamily);
       if ('problem' in decoded) continue;
       for (const unit of decoded.units) if (!visit(unit.text)) return false;
       if (!visit(decoded.units.map((unit) => unit.text).join(''))) return false;

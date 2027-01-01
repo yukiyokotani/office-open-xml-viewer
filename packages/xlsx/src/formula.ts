@@ -5,10 +5,10 @@ import { DATE_FUNCTIONS } from './formula-dates.js';
 import { areaEquality, candidates, columnIndex, countBlanks, countCandidates, indexPart, type Key, LOOKUP_FUNCTIONS } from './formula-lookup.js';
 import { STATISTICAL_FUNCTIONS } from './formula-statistics.js';
 import {
-  applyCmp, asciiFold, broadcast, cellTextIsNumberLike, type Column, compilePattern, EvalArray, errorOf, evalArray, type EvalCtx,
+  applyCmp, asciiFold, broadcast, type Column, compilePattern, criterionNumber, EvalArray, errorOf, evalArray, type EvalCtx,
   type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
-  keptRows, MAX_AREA_CELLS, numberOf, numbersOf, operand, orderKey, parseNumericText, singleCellValue, textEquals, textOperandMatch, toBool, toNum,
+  keptRows, MAX_AREA_CELLS, numberOf, numbersOf, operand, singleCellValue, type Texts, textEquals, textLogical, textOperandMatch, textOrder, toBool, toNum,
   toScalar, toStr,
 } from './formula-values.js';
 export type { FormulaEvaluation } from './formula-values.js';
@@ -518,11 +518,6 @@ interface Estimate {
   times(byRow: boolean, byCol: boolean): number;
 }
 
-/** The texts a value may be: the mean length of an element, the longest one,
- *  the part of them with a character that is special in a criterion, the
- *  longest with a `?`, and how many are too long to be hashed. */
-interface Texts { chars: number; longest: number; special: number; wild: number; long: number }
-
 /** The most work a node can take for the data of the sheet: the largest size of
  * its value (`EvalArray.height` is what `rows` stand for), its texts, the units
  * computing it takes apart from kept results, and what it depends on. */
@@ -548,10 +543,10 @@ const slowest = ({ longest, wild }: Texts) => (longest > 250 ? longest : wild);
 const hashing = ({ long, longest }: Texts) => long * long * longest / 128;
 
 /** Whether the index of a column cannot answer a criterion: a pattern or an
- *  order, and if the area has blanks also what a blank may match (`usableKey`). */
-const readsAll = (v: EvalScalar, blanks: boolean, several: boolean) => (
+ *  order, and if the area has blanks also what matches them (`usableKey`). */
+const readsAll = (v: EvalScalar, blanks: boolean) => (
   (typeof v === 'string' && /^[<>]|[*?]/u.test(v))
-    || (blanks && (v === '' || (several && (typeof v === 'string' ? parseNumericText(v) : v || 0) === 0))));
+    || (blanks && (v === '' || v === '=')));
 
 /** A part of the sheet: its cells, how many hold a value, their texts, and the
  *  most values and characters in one column of it. As criteria: how many
@@ -560,42 +555,66 @@ interface Facts extends Texts {
   cells: number; filled: number; tallest: number; fullest: number; read: number; kinds: number; values: number;
 }
 
+function addTexts(all: Texts, { chars, longest, special, wild, long }: Texts): void {
+  all.chars += chars;
+  all.longest = Math.max(all.longest, longest);
+  all.special += special;
+  all.wild = Math.max(all.wild, wild);
+  all.long += long;
+}
+
+const TEXT_BLOCK = 64;
+
+/** Adds the texts among the entries `from` to `to` of a column, block by block:
+ *  a sheet may have one rule per row, each with a longer range than the last. */
+function addTextsOf(all: Texts, column: Column, from: number, to: number): void {
+  const { values } = column;
+  const blocks = column.texts ??= [];
+  for (let i = from; i < to;) {
+    if (i % TEXT_BLOCK || i + TEXT_BLOCK > to) {
+      const v = values[i++]!;
+      if (typeof v === 'string') addTexts(all, literal(v));
+      continue;
+    }
+    let block = blocks[i / TEXT_BLOCK];
+    if (!block) {
+      block = blocks[i / TEXT_BLOCK] = { ...NO_TEXT };
+      for (const v of values.slice(i, i + TEXT_BLOCK)) if (typeof v === 'string') addTexts(block, literal(v));
+    }
+    addTexts(all, block);
+    i += TEXT_BLOCK;
+  }
+}
+
 const partOf = ({ r1, c1, r2, c2 }: CellRect, ctx: SheetCtx): EvalArray => (
   new EvalArray(r2 - r1 + 1, c2 - c1 + 1, 0, undefined, { columns: gridOf(ctx).columns, top: r1, left: c1 }));
 
 /** `criteria`: the arguments of `readsAll` if the values are criteria. */
-function factsOf(rect: CellRect, ctx: SheetCtx, ...criteria: [] | [blanks: boolean, several: boolean]): Facts {
+function factsOf(rect: CellRect, ctx: SheetCtx, ...criteria: [] | [blanks: boolean]): Facts {
   const { grid, facts } = ctx.store;
   const key = [...Object.values(rect), ...criteria].join();
   let all = facts.get(key);
   if (all) return all;
   const cells = Math.max(0, Math.min(rect.r2, grid!.lastRow + 1) - rect.r1 + 1) * (rect.c2 - rect.c1 + 1);
   facts.set(key, all = { ...NO_TEXT, cells, filled: 0, tallest: 0, fullest: 0, read: 0, kinds: 0, values: 0 });
-  const [blanks, several] = criteria;
+  const [blanks] = criteria;
   const different = new Set<EvalScalar>();
   const add = (v: EvalScalar) => {
-    if (blanks === undefined) {
-      const { chars, longest, special, wild, long } = literal(v);
-      all.chars += chars;
-      all.longest = Math.max(all.longest, longest);
-      all.special += special;
-      all.long += long;
-      all.wild = Math.max(all.wild, wild);
-      return;
-    }
-    const reads = Number(readsAll(v, blanks, several!));
+    const reads = Number(readsAll(v, blanks!));
     all.read += reads;
     if (literal(v).long) all.values++;
     else if (different.size === different.add(v).size) return;
     all.kinds += reads;
   };
-  partOf(rect, ctx).eachColumn(({ values }, _, from, to) => {
+  partOf(rect, ctx).eachColumn((column, _, from, to) => {
     const { chars } = all;
     all.filled += to - from;
-    for (let i = from; i < to; i++) add(values[i]!);
+    if (blanks === undefined) addTextsOf(all, column, from, to);
+    else for (let i = from; i < to; i++) add(column.values[i]!);
     all.tallest = Math.max(all.tallest, to - from);
     all.fullest = Math.max(all.fullest, all.chars - chars);
   });
+  if (blanks === undefined) return all;
   // The blanks are a value too.
   const { read } = all;
   add(null);
@@ -674,7 +693,6 @@ function selection(
   { args, name }: FormulaNode & { t: 'call' }, parts: Cost[], criteria: number[], times: number, places: number, sheet: SheetCtx,
 ): number {
   const lookup = !/IFS?$/u.test(name);
-  const several = name.endsWith('IFS');
   // The range of a criterion stands before it, and that of a lookup value behind.
   const areaOf = (c: number) => parts[c ? c - 1 : 1]!;
   /** Of a scan. A lookup reads one row, or the filled cells of the first column
@@ -701,10 +719,10 @@ function selection(
     const e = unnamed(args[c]!);
     const own = parts[c]!.swept;
     if (e.t === 'ref') {
-      const { read, kinds, values } = factsOf(own!.rect, sheet, blanks, several);
+      const { read, kinds, values } = factsOf(own!.rect, sheet, blanks);
       return [Math.min(1, read / own!.times), kinds, values];
     }
-    const share = e.t === 'lit' ? Number(readsAll(e.v, blanks, several)) : blanks ? 1 : parts[c]!.special;
+    const share = e.t === 'lit' ? Number(readsAll(e.v, blanks)) : blanks ? 1 : parts[c]!.special;
     return [share, share, 1];
   });
   /** How many different criteria there are, or of those with a value of this kind. */
@@ -718,8 +736,7 @@ function selection(
     let most = 0;
     if (share < 1 && name !== 'COUNTIF') {
       partOf(swept!.rect, sheet).eachColumn((column) => {
-        const { largest, numberLike, unfoldable } = columnIndex(column);
-        most = Math.max(most, unfoldable.length + (lookup ? 1 : 2 * largest + numberLike.length));
+        most = Math.max(most, lookup ? 1 : 2 * columnIndex(column).largest);
       });
     }
     const scans = share && Math.min(times * share, different(i));
@@ -1037,12 +1054,19 @@ function keptResult(n: FormulaNode, { inputs, results }: NonNullable<FormulaNode
     }
     const held = heldUnits(key, result);
     if ((store.held += held) > MAX_HELD_UNITS) {
-      store.held = held;
+      let alone = 0;
       for (const all of store.results.values()) {
         // A result that is the same for all cells is the only one of its call.
         if (all.size > 1) all.clear();
-        else for (const [kept, value] of all) store.held += heldUnits(kept, value);
+        else for (const [kept, value] of all) alone += heldUnits(kept, value);
       }
+      // As many as there are rules, they may fill the store too. Each eviction
+      // frees half of it, so that not every new result needs one.
+      if (alone > MAX_HELD_UNITS / 2) {
+        for (const all of store.results.values()) all.clear();
+        alone = 0;
+      }
+      store.held = alone + held;
     }
     results.set(key, result);
   }
@@ -1640,16 +1664,18 @@ function roundHalfAwayFromZero(x: number, digits: number): number {
 // logical, or text that is a comparison operator followed by an operand.
 // Text operands match without regard to case (Microsoft COUNTIF: "Criteria
 // aren't case sensitive") and with the wildcards `?` (one character) and `*`
-// (any sequence); `~` before `?`, `*` or `~` makes it literal. Microsoft
-// COUNTIF: "Excel ignores blank and text values" for a numeric criterion, and
-// the function "returns incorrect results ... to match strings longer than 255
-// characters", so a criterion longer than that is unsupported. Where neither source settles a
-// pairing of criterion and cell value, the criterion is unsupported (the rule
-// does not apply), never a guess; the remaining pairings keep the previous
-// evaluator's results. Each pairing is commented below.
+// (any sequence); in a criterion with either, `~` before `?`, `*` or `~` makes it
+// literal. Microsoft COUNTIF: "Excel ignores blank and text values" for a numeric
+// criterion, and the function "returns incorrect results ... to match strings
+// longer than 255 characters", so a criterion longer than that is unsupported, as
+// are a stray `~` in a pattern and the order of an operand that is a number only
+// in some locale. No cell of the range makes a criterion unsupported: one such
+// cell would take the format from the whole range. The pairings of criteria and
+// cells below were measured in control workbooks in Excel for Windows, except
+// errors, which keep the results of the previous evaluator. One of them is not
+// implemented: Excel takes ß and ss for equal here, though not in MATCH.
 
-/** A whole-cell predicate; throws `unsupported` where Excel's result is not
- *  established. */
+/** A whole-cell predicate. */
 interface Criterion {
   (v: EvalScalar): boolean;
   /** What the criterion is an equality with; set only where the index of a
@@ -1670,138 +1696,75 @@ function compareNumbers(op: string, a: number, b: number): boolean {
   }
 }
 
-/** A number criterion with comparison `op`. */
+/** A number criterion with comparison `op`. Only `=` takes a text that spells a
+ * number as that number: `<>` leaves out the equal number cells, and an order
+ * ignores every text. */
 function numberCriterion(op: string, n: number): Criterion {
   return Object.assign((v: EvalScalar) => {
-    if (typeof v === 'number') return compareNumbers(op, v, n);
-    // Numeric text: whether Excel reads it as the number is not documented.
-    if (typeof v === 'string' && cellTextIsNumberLike(v)) throw new FormulaFailure('unsupported');
-    // A logical against an ordered number criterion is not documented.
-    if (typeof v === 'boolean' && op !== '=' && op !== '<>') throw new FormulaFailure('unsupported');
-    // Text, blank, logical and error cells are not that number: only `<>`
-    // matches them (the previous evaluator's result; OpenFormula §4.11.8).
-    return op === '<>';
+    const number = typeof v === 'string' && op === '=' ? criterionNumber(v) : v;
+    return typeof number === 'number' ? compareNumbers(op, number, n) : op === '<>';
   }, op === '=' ? { key: n } : {});
 }
 
-/** A text criterion with `=`/`<>`/no operator: wildcard text equality. */
-function textEqualityCriterion(op: string, operand: string): Criterion {
-  const pattern = compilePattern(operand);
-  const equal = op !== '<>';
-  const logicalSpelling = isLogicalSpelling(operand);
-  const foldedOperand = asciiFold(operand);
-  return Object.assign((v: EvalScalar) => {
-    if (typeof v === 'string') return textOperandMatch(pattern, v) === equal;
-    if (typeof v === 'boolean') {
-      // "TRUE"/"FALSE" as written match the logical (the previous
-      // evaluator's result); another case of those spellings is unsettled.
-      if (operand === 'TRUE' || operand === 'FALSE') return (operand === (v ? 'TRUE' : 'FALSE')) === equal;
-      if (logicalSpelling) throw new FormulaFailure('unsupported');
-      return !equal;
-    }
-    if (v instanceof FormulaErrorValue) {
-      // An error code as written matches the error (previous result).
-      if (operand === v.code) return equal;
-      // Compare lengths first: a cached error string can be long.
-      if (operand.length === v.code.length && foldedOperand === asciiFold(v.code)) {
-        throw new FormulaFailure('unsupported');
-      }
-      return !equal;
-    }
-    // A number or a blank is never equal to non-numeric text.
-    return !equal;
-  }, equal && typeof pattern === 'string' ? { key: pattern } : {});
+/** A logical criterion with `=`/`<>`/no operator, also written as text. It is
+ *  about logical cells only, not about texts such as `TRUE`. */
+function logicalCriterion(equal: boolean, logical: boolean): Criterion {
+  return Object.assign((v: EvalScalar) => (v === logical) === equal, equal ? { key: logical } : {});
 }
 
-/** An empty operand ("", "=" or "<>"): `=` matches a blank cell, `<>` any
- * other value (previous result). A cell holding empty text is not
- * established for either. */
-function emptyOperandCriterion(op: string): Criterion {
-  const equal = op !== '<>';
-  return Object.assign((v: EvalScalar) => {
-    if (v === '') throw new FormulaFailure('unsupported');
-    return (v === null) === equal;
-  }, equal ? { key: '' } : {});
+/** A text criterion with `=`/`<>`/no operator: wildcard text equality. It also
+ *  matches the error it spells. */
+function textEqualityCriterion(equal: boolean, operand: string): Criterion {
+  const pattern = /[*?]/u.test(operand) ? compilePattern(operand) : foldText(operand);
+  const folded = asciiFold(operand);
+  return Object.assign((v: EvalScalar) => (typeof v === 'string' ? textOperandMatch(pattern, v)
+    // Compare lengths first: a cached error string can be long.
+    : v instanceof FormulaErrorValue && v.code.length === operand.length && asciiFold(v.code) === folded) === equal,
+  equal && typeof pattern === 'string' ? { key: pattern } : {});
+}
+
+/** A criterion without an operand. `""` matches a blank cell and one that holds
+ * empty text, such as the result of a formula; `"="` matches only the blank
+ * cell, and `"<>"` every other one, empty text included. */
+function emptyOperandCriterion(op: string | undefined): Criterion {
+  if (op === '<>') return (v) => v !== null;
+  return Object.assign((v: EvalScalar) => v === null || (v === '' && !op), { key: '' });
 }
 
 /** A text criterion with an ordered operator: case-insensitive order of text
- * cells (see textOrder). Other cell types against a text order are not
- * documented. */
+ * cells (see textOrder). It ignores every other cell, as an order of numbers
+ * ignores texts. */
 function textOrderCriterion(op: string, operand: string): Criterion {
-  if (operand.length > MAX_CRITERIA_TEXT) throw new FormulaFailure('unsupported');
-  // The operand is validated and folded once; each cell pays for its own text.
-  const folded = orderKey(operand);
-  return (v) => {
-    if (typeof v !== 'string') throw new FormulaFailure('unsupported');
-    const key = orderKey(v);
-    return compareNumbers(op, key < folded ? -1 : key > folded ? 1 : 0, 0);
-  };
+  return (v) => typeof v === 'string' && compareNumbers(op, textOrder(v, operand), 0);
 }
 
-/**
- * Compiles a criterion argument. `emptyAsZero`: AVERAGEIF (ECMA-376
- * §18.17.7.20) and the *IFS functions (§18.17.7.21/56, Microsoft COUNTIFS and
- * AVERAGEIFS) read a reference to an empty cell as 0; for COUNTIF and SUMIF
- * that is not documented, and the criterion is unsupported.
- */
-function compileCriterion(criteria: EvalValue, emptyAsZero: boolean): Criterion {
+/** Compiles a criterion argument. A reference to an empty cell is read as 0
+ * (ECMA-376 §18.17.7.20/21/56, Microsoft COUNTIFS and AVERAGEIFS), here for
+ * every function. */
+function compileCriterion(criteria: EvalValue): Criterion {
   // A multi-cell criterion needs array evaluation.
   const raw = singleCellValue(criteria);
   // An error-valued criterion is not modeled.
   if (raw instanceof FormulaErrorValue) throw new FormulaFailure('unsupported');
-  if (raw === null) {
-    if (!emptyAsZero) throw new FormulaFailure('unsupported');
-    return numberCriterion('=', 0);
-  }
-  if (typeof raw === 'number') return numberCriterion('=', raw);
-  if (typeof raw === 'boolean') {
-    return Object.assign((v: EvalScalar) => {
-      if (typeof v === 'boolean') return v === raw;
-      if (typeof v === 'string' && isLogicalSpelling(v)) {
-        throw new FormulaFailure('unsupported');
-      }
-      return false;
-    }, { key: raw });
-  }
+  if (typeof raw === 'number' || raw === null) return numberCriterion('=', raw ?? 0);
+  if (typeof raw === 'boolean') return logicalCriterion(true, raw);
   if (raw.length > MAX_CRITERIA_TEXT) throw new FormulaFailure('unsupported');
   const m = /^(<=|>=|<>|<|>|=)?([\s\S]*)$/u.exec(raw)!;
   const op = m[1] ?? '=';
   const operand = m[2]!;
-  if (operand === '') {
-    if (op !== '=' && op !== '<>') throw new FormulaFailure('unsupported');
-    return emptyOperandCriterion(op);
-  }
-  const n = parseNumericText(operand);
+  const equality = op === '=' || op === '<>';
+  // An order without an operand matches nothing.
+  if (operand === '') return equality ? emptyOperandCriterion(m[1]) : () => false;
+  const n = criterionNumber(operand);
   if (n !== null) return numberCriterion(op, n);
+  if (equality) return isLogicalSpelling(operand) ? logicalCriterion(op === '=', textLogical(operand)) : textEqualityCriterion(op === '=', operand);
   if (isNumberLikeText(operand)) throw new FormulaFailure('unsupported');
-  return op === '=' || op === '<>' ? textEqualityCriterion(op, operand) : textOrderCriterion(op, operand);
+  return textOrderCriterion(op, operand);
 }
 
-/** The *IFS functions: Microsoft AVERAGEIFS documents that an empty cell in a
- * criteria range is read as 0 and TRUE/FALSE as 1/0 (ECMA-376 §18.17.7.56 says
- * the same of empty cells), while the single-range functions compare them as
- * blanks and logicals. Where the two readings give different results the
- * match is unsupported; where they agree it stands. */
-function ifsCriterion(criterion: Criterion): Criterion {
-  return Object.assign((v: EvalScalar) => {
-    const result = criterion(v);
-    if (v === null || typeof v === 'boolean') {
-      if (criterion(v === true ? 1 : 0) !== result) throw new FormulaFailure('unsupported');
-    }
-    return result;
-  }, { key: criterion.key });
-}
-
-/** ECMA-376 §18.17.7.20: AVERAGEIF ignores logical and empty cells of its
- * cell range, so they never select a cell to average. */
-function averageIfCriterion(criterion: Criterion): Criterion {
-  return (v) => v !== null && typeof v !== 'boolean' && criterion(v);
-}
-
-/** The key of a criterion, unless blanks of the area, which no index lists, may
- *  match it: `several` functions may read one as 0. */
-const usableKey = ({ key }: Criterion, area: EvalArray, several = false): Key | undefined => (
-  (key === '' || (several && key === 0)) && countBlanks(area) ? undefined : key);
+/** The key of a criterion, unless blanks of the area, which no index lists,
+ *  match it. */
+const usableKey = ({ key }: Criterion, area: EvalArray): Key | undefined => (key === '' && countBlanks(area) ? undefined : key);
 
 /** The positions of the elements that satisfy `pred`. */
 function selected(source: EvalValue, pred: Criterion): number[] {
@@ -1821,7 +1784,7 @@ function elementOf(v: EvalValue): (i: number) => EvalScalar | undefined {
 /** COUNTIF, with the rows a whole-column area leaves out counted as its last
  *  one. */
 function countIf(source: EvalValue, criteria: EvalValue): number {
-  const pred = compileCriterion(criteria, false);
+  const pred = compileCriterion(criteria);
   const area = source instanceof EvalArray ? source : evalArray([source], 1);
   if (pred.key !== undefined && area.sheet) return countCandidates(area, pred.key, pred) + (pred.key === '' ? countBlanks(area) : 0);
   const positions = selected(area, pred);
@@ -1832,7 +1795,7 @@ function countIf(source: EvalValue, criteria: EvalValue): number {
 
 function sumIf(source: EvalValue, criteria: EvalValue, target: (i: number) => EvalScalar | undefined): number {
   let sum = 0;
-  for (const i of selected(source, compileCriterion(criteria, false))) {
+  for (const i of selected(source, compileCriterion(criteria))) {
     const t = target(i);
     if (typeof t === 'number') sum += t;
   }
@@ -1846,18 +1809,16 @@ function sumIf(source: EvalValue, criteria: EvalValue, target: (i: number) => Ev
 // A direct-reference average_range is resized to `source`'s dimensions;
 // computed expressions retain prior index pairing (see `resizedTargetValues`).
 // Unresolved, kept as before without Excel evidence: an index past a shorter
-// computed target is counted instead of treated as a blank. A matched text,
-// logical or error target used to add nothing to the numerator but count in
-// the denominator; Microsoft documents #DIV/0! for text-only cells and
-// ignored logicals, which contradicts that, so such a target is unsupported.
+// computed target is counted instead of treated as a blank. A matched text or
+// logical target is ignored: Microsoft documents #DIV/0! for text-only cells.
+// A matched error is unsupported. Microsoft also documents that logical cells of
+// the range are ignored, but Excel for Windows matches them as COUNTIF does.
 function averageIf(source: EvalValue, criteria: EvalValue, target: (i: number) => EvalScalar | undefined): EvalScalar {
-  const criterion = compileCriterion(criteria, true);
-  const pred = Object.assign(averageIfCriterion(criterion), { key: criterion.key });
   let sum = 0;
   let count = 0;
-  for (const i of selected(source, pred)) {
+  for (const i of selected(source, compileCriterion(criteria))) {
     const t = target(i);
-    if (t === null) continue;
+    if (t === null || typeof t === 'string' || typeof t === 'boolean') continue;
     if (typeof t === 'number') sum += t;
     else if (t !== undefined) throw new FormulaFailure('unsupported');
     count++;
@@ -1885,8 +1846,8 @@ function ifsRect(node: FormulaNode, ctx: SheetCtx): CellRect {
  *   says TRUE/FALSE targets "evaluate to 1/0" but warns of unexpected
  *   results, so a matched logical, like a matched error, is unsupported.
  * - AVERAGEIFS averages the matched numbers, ignoring empty cells; no number
- *   is #DIV/0!. ECMA-376 leaves text targets unspecified: a matched text,
- *   logical or error target is unsupported.
+ *   is #DIV/0!. A matched text is ignored as in AVERAGEIF; a matched logical
+ *   or error target is unsupported.
  * - MAXIFS/MINIFS: no matched number is 0 (Microsoft example). A matched
  *   empty target is unsupported when reading it as 0 would change the result;
  *   matched text, logical or error targets are unsupported.
@@ -1903,7 +1864,7 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
     const rect = ifsRect(argNodes[i]!, ctx);
     if (!shape) shape = rect;
     else if (!sameShape(rect, shape)) return shapeError();
-    const match = ifsCriterion(compileCriterion(evaluate(argNodes[i + 1]!, ctx), true));
+    const match = compileCriterion(evaluate(argNodes[i + 1]!, ctx));
     criteria.push({ values: sheetArea(rect, ctx), match });
   }
   if (!first) return selectIfs(name, criteria, null);
@@ -1925,7 +1886,7 @@ function selectIfs(name: string, criteria: IfsCriterion[], target: EvalArray | n
   let fewest = Infinity;
   let find: (() => number[]) | undefined;
   for (const { values, match } of criteria) {
-    const key = usableKey(match, values, true);
+    const key = usableKey(match, values);
     const count = key === undefined ? Infinity : countCandidates(values, key, () => true);
     if (count < fewest) {
       fewest = count;
@@ -1936,14 +1897,7 @@ function selectIfs(name: string, criteria: IfsCriterion[], target: EvalArray | n
   const n = found?.length ?? length;
   // A scan reads every element, so it writes the areas out first.
   const at = criteria.map(({ values }) => (found ? (i: number) => values.at(i) : ((all) => (i: number) => all[i]!)(values.values)));
-  const matches = (i: number) => {
-    let undecided: unknown;
-    for (const [k, { match }] of criteria.entries()) {
-      try { if (!match(at[k]!(i))) return false; } catch (error) { undecided = error; }
-    }
-    if (undecided) throw undecided;
-    return true;
-  };
+  const matches = (i: number) => criteria.every(({ match }, k) => match(at[k]!(i)));
   for (let j = 0; j < n; j++) {
     const i = found ? found[j]! : j;
     if (!matches(i)) continue;
@@ -1956,7 +1910,7 @@ function selectIfs(name: string, criteria: IfsCriterion[], target: EvalArray | n
       extreme = extreme === null ? t : name === 'MINIFS' ? Math.min(extreme, t) : Math.max(extreme, t);
     } else if (t === null) {
       blank = true;
-    } else if (!(name === 'SUMIFS' && typeof t === 'string')) {
+    } else if (!((name === 'SUMIFS' || name === 'AVERAGEIFS') && typeof t === 'string')) {
       throw new FormulaFailure('unsupported');
     }
   }

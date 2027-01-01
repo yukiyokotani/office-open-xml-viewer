@@ -177,7 +177,7 @@ describe('DOCX page paint atomicity', () => {
     for (let i = 0; i < 5 && decodes.pending.length < 1; i++) await nextTask();
     expect(events).toEqual([]);
     decodes.pending[0]!.reject(
-      new OoxmlDecodedImageLimitError('image-pixels', 1, 2),
+      new OoxmlDecodedImageLimitError('active-decoded-bytes', 1, 2),
     );
     await expect(render).rejects.toBeInstanceOf(OoxmlDecodedImageLimitError);
     expect(events).toEqual(['clear', 'fillRect']);

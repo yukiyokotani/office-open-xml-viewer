@@ -61,6 +61,7 @@ import {
 } from '../chart-ex-column-paint.js';
 import {
   chartDataPointStyleRole,
+  chartLabelFrame,
   chartModelIsChartEx,
   chartSeriesVariesByPoint,
   rawLinkedChartStyleRole,
@@ -111,7 +112,7 @@ import { axisPairPitchPx, axisPairTitlePx, joinedPlotSide, paintHorizontalBarPai
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { drawScatterSeriesLayer, scatterCoordinates } from '../shared/scatter-paint.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { clamp, appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin, dashPatternForPreset } from '../shared/geometry.js';
+import { clamp, appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin, setPresetLineDash } from '../shared/geometry.js';
 
 import { chartExDataPointFill, chartExDataPointPaint, paintClassicDataPointPath, paintClassicDataPointRect, applyChartExSeriesLineStyle, applyResolvedChartExLineStyle, chartExLegendSeries, resolveChartExLineChain, resolveChartExPointFill, resolveChartExPointLine, chartExSolidLineCarrier } from '../shared/chartex-style.js';
 
@@ -1754,7 +1755,9 @@ function* paintBarChart(
   const drawValLine = !chart.valAxisHidden && !chart.valAxisLineHidden && chart.valAxisLineColor != null;
   const valueAxisX = px0 + valueAxis.axis * pw;
   const valueAxisY = py0 + ph - valueAxis.axis * ph + (valueAxis.axis === valueAxis.labels ? valueLabelShift : 0);
-  const primaryCatAxisY = !isH ? valY(primaryCatCrossValue) : py0 + ph;
+  // Areas map their values upwards also beside horizontal bars.
+  const overlayBaseY = valY(primaryCatCrossValue);
+  const primaryCatAxisY = isH ? py0 + ph : overlayBaseY;
   const categoryCrossing = plan.frac(primaryCatCrossValue);
   const primaryCatAxisX = isH
     ? valX(primaryCatCrossValue) + (categoryCrossing === (categoryLabelsRight ? 1 : 0) ? categoryLabelShift : 0) : px0;
@@ -2084,7 +2087,7 @@ function* paintBarChart(
     const { lineScale, lineCount, lineX } = overlayGeometry(series);
     const secondary = sec != null && series.useSecondaryAxis === true;
     const toAxisY = secondary ? toYSecondarySeries : toYPrimaryLine;
-    const axisY = lineScale ? secondaryCatAxisY : secondary ? secondaryBarBaseY : primaryCatAxisY;
+    const axisY = lineScale ? secondaryCatAxisY : secondary ? secondaryBarBaseY : overlayBaseY;
     const onLogAxis = ((secondary ? sec.logBase : chart.valAxisLogBase) ?? 0) >= 2;
     const yOf = (value: number): number => onLogAxis && value <= 0 ? axisY : toAxisY(value);
     // A blank in a stack counts as 0 (PowerPoint control export: gap is ignored).
@@ -2200,7 +2203,7 @@ function* paintBarChart(
       const { lineScale, lineCount, lineX } = overlayGeometry(members[0]);
       paintWithin(ctx, valueRows, () => drawDropLineEnvelopes(
         ctx, members, lineCount, lineX, overlayYMap,
-        series => lineScale ? secondaryCatAxisY : sec && isSecondarySeries(series) ? secondaryBarBaseY : primaryCatAxisY,
+        series => lineScale ? secondaryCatAxisY : sec && isSecondarySeries(series) ? secondaryBarBaseY : overlayBaseY,
         (series, index) => series.values[index] == null ? null : overlayValue(series, index),
       ));
     }
@@ -2530,7 +2533,7 @@ function* paintBarChart(
                 : undefined,
               label.textStyle,
               ptToPx,
-              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              chartLabelFrame(chartModelIsChartEx(chart), mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox)),
               shapeRotationDeg,
               labelSpan,
               isStackedGroup,
@@ -2631,7 +2634,7 @@ function* paintBarChart(
                 : undefined,
               label.textStyle,
               ptToPx,
-              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              chartLabelFrame(chartModelIsChartEx(chart), mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox)),
               shapeRotationDeg,
               labelSpan,
               isStackedGroup,
@@ -3449,7 +3452,7 @@ function drawBarErrorBars(
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
   ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
-  ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
+  setPresetLineDash(ctx, eb.dash, eb.style?.lineCap);
   const capHalf = errorBarCapHalfPx(ptToPx);
   for (let ci = 0; ci < n; ci++) {
     if (s.values[ci] == null) continue;

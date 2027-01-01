@@ -38,6 +38,7 @@
 
 import {
   decodeRasterOrMetafile,
+  assertSourceRasterBudget,
   decodeRasterOrMetafileWithInspection,
   type IncompleteMetafilePolicy,
 } from './raster-or-metafile.js';
@@ -1075,7 +1076,8 @@ export function dropCachedDerivedBitmapNamespace(
  * The cache is bounded by count and decoded RGBA weight. Decodes are also
  * concurrency-limited, and one render-pass lease cannot accumulate more than
  * the shared active decoded-byte ceiling. Quota crossings reject with
- * `OoxmlDecodedImageLimitError`; they are never converted to a silent omission.
+ * `OoxmlDecodedImageLimitError`; `isTerminalImageAcquisitionError` says which of
+ * them a renderer passes on and which leave only the picture out.
  * `owner` defaults to the loader identity. Supplying it explicitly lets a
  * document unite resources obtained through different byte APIs (for example
  * PPTX picture parts and media-poster parts) under one cache, queue and budget.
@@ -1107,6 +1109,7 @@ export function getCachedBitmapByPath(
         const bitmap = await svgDecoder(await fetchImage(imagePath, mimeType), {
           targetWidthPx,
           targetHeightPx,
+          maxPixels: maxRetainedPixels,
         });
         // The host decoder has the ordinary image ceiling; effect callers can
         // require a smaller base because several pixel surfaces coexist. Check
@@ -1114,9 +1117,9 @@ export function getCachedBitmapByPath(
         // Targets are aspect-preserving coverage minimums for SVG (see
         // svg-raster.ts), so the admitted grid is the coverage grid of the
         // SVG's own aspect, not the target box: a square SVG for a 96x87 box is
-        // 96x96 in every realm. The hard quota runs first so malformed
-        // dimensions keep their terminal quota classification; the coverage
-        // check then rejects a surface beyond every requested axis. It trusts
+        // 96x96 in every realm, or 96x87 where the pixel limit holds no more.
+        // The hard quota runs first so malformed dimensions keep their terminal
+        // quota classification; the coverage check then rejects a surface beyond every requested axis. It trusts
         // the returned aspect ratio (the authored SVG's intrinsic size is not
         // visible here), so the hard quota remains the bound for that axis.
         try {
@@ -1208,6 +1211,14 @@ export function getCachedBitmapByPath(
         assertCurrentCacheGeneration(owner, generation);
         return play(withOwnerFontFamilies(normalizedBitmapOptions(opts), owner));
       });
+    }
+    try {
+      // The kept inspection answers every later render of the picture without
+      // reading its bytes, which can be tens of megabytes, once more.
+      assertSourceRasterBudget(profile.inspection.dimensions);
+    } catch (error) {
+      profile.initialBlob = undefined;
+      throw error;
     }
     if (!targetWidthPx && !targetHeightPx) {
       return decode(cachedBitmapVariantKey(imagePath), profile, false);

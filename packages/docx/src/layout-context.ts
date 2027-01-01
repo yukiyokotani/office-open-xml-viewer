@@ -188,6 +188,9 @@ export function withoutClosingMarkHangAdmission(story: StoryContext): StoryConte
 export interface LineGridPolicy {
   readonly active: boolean;
   readonly pitchPt: number | null;
+  /** The cells hold the line's whole box, whatever its script
+   * (LIBREOFFICE_GRID_LINE_CELLS). */
+  readonly countsLineBoxes?: true;
 }
 
 export interface CharacterGridPolicy {
@@ -317,7 +320,7 @@ export function resolveDocumentLayoutSettings(
   };
 }
 
-export function computeSectionColumns(section: SectionProps): ColumnGeom[] {
+function authoredSectionColumns(section: SectionProps): ColumnGeom[] {
   const contentWidthPt = section.pageWidth - section.marginLeft - section.marginRight;
   const columns = section.columns;
   if (!columns || columns.count <= 1) {
@@ -344,6 +347,22 @@ export function computeSectionColumns(section: SectionProps): ColumnGeom[] {
   }));
 }
 
+/** Columns stay ordered and inside the page (page-factory invariant): where
+ * margins, widths or spacing pass its edge, each keeps at least 1pt. */
+export function computeSectionColumns(section: SectionProps): ColumnGeom[] {
+  const columns = authoredSectionColumns(section);
+  let endPt = 0;
+  return columns.map(({ xPt, wPt }, index) => {
+    const limitPt = section.pageWidth - (columns.length - 1 - index);
+    const startPt = Math.max(endPt, Math.min(xPt, limitPt - 1));
+    // Compared as the page factory does: the difference alone can be a rounding
+    // step below a width that fits, and columns of one width must stay equal.
+    const widthPt = startPt + wPt <= limitPt ? wPt : limitPt - startPt;
+    endPt = startPt + widthPt;
+    return { xPt: startPt, wPt: widthPt };
+  });
+}
+
 function normalizeGridKind(type: string | null | undefined): SectionGridContext['kind'] {
   switch (type) {
     case 'lines':
@@ -355,13 +374,8 @@ function normalizeGridKind(type: string | null | undefined): SectionGridContext[
   }
 }
 
-/** `hangMeasured`: a hang is measured without a document grid, and in the
- * bounded Japanese paragraph-OFF class (w2144-kinoff controls) on one too.
- * A policy that hangs nothing holds on a grid. */
-function withCjkClosingMarkHang(
-  policy: CjkClosingMarkHang | undefined, hangMeasured: boolean,
-): { cjkClosingMarkHang?: CjkClosingMarkHang } {
-  return policy === undefined || (policy !== 'none' && !hangMeasured) ? {} : { cjkClosingMarkHang: policy };
+function withCjkClosingMarkHang(policy: CjkClosingMarkHang | undefined): { cjkClosingMarkHang?: CjkClosingMarkHang } {
+  return policy === undefined ? {} : { cjkClosingMarkHang: policy };
 }
 
 /** A paragraph context outside the measured class of
@@ -514,7 +528,9 @@ function resolveParagraphLayoutContextFor(
   // keeps its own line height and its characters' own advances.
   const headerFooterContent = story.story === 'header' || story.story === 'footer'
     || story.headerFooterHosted === true;
-  const lineGridActive = paragraphLineGrid && !headerFooterContent;
+  // LIBREOFFICE_GRID_LINE_CELLS: the grid of the page's body alone.
+  const wholeLineGrid = settings.compat.gridCountsLineBoxes;
+  const lineGridActive = paragraphLineGrid && !headerFooterContent && (!wholeLineGrid || story.mainBodyFlow === true);
   const characterGridActive = isSectionCharacterGrid(section.grid.kind) && !headerFooterContent;
   const baseRtl = paragraph.bidi === true;
   const paragraphOffAdmitted = paragraphOffJapaneseAdmitted(settings, section, story, paragraph);
@@ -563,6 +579,8 @@ function resolveParagraphLayoutContextFor(
     lineGrid: {
       active: lineGridActive,
       pitchPt: lineGridActive ? section.grid.linePitchPt : null,
+      ...(lineGridActive && wholeLineGrid && section.textDirection === 'lrTb'
+        ? { countsLineBoxes: true as const } : {}),
     },
     ...(isSectionLineGrid(section.grid.kind) ? { sectionDocumentGrid: true as const } : {}),
     characterGrid: {
@@ -647,9 +665,7 @@ function resolveParagraphLayoutContextFor(
       paragraphOffAdmitted,
       // Off the grid, a header has no last cell for the mark to stand behind.
       characterGridActive && section.grid.kind === 'snapToChars',
-    ), (!isSectionLineGrid(section.grid.kind) && !characterGridActive)
-      || (characterGridActive && section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
-      || (paragraphOffAdmitted && paragraph.kinsoku === false)),
+    )),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,
       headerFooter: story.headerFooterHosted === true,

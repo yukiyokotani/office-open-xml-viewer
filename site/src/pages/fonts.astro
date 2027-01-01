@@ -397,7 +397,6 @@ const limits = [
             when the text needs it, or when its <code>unicode-range</code> overlaps one that is needed.</li>
           <li>Cookies are never sent to another origin. For an authenticated service on another origin,
             use <code>fontResolver</code> and return <code>data</code> bytes or a signed URL.</li>
-          <li>A hosted source receives the end user's IP address and User-Agent.</li>
         </ul>
         <h3>Content Security Policy</h3>
         <ul>
@@ -422,7 +421,7 @@ const limits = [
             This is coarse: no order, no counts and no text. With finely sliced CJK families it can still
             hint at the content. Ordinary web pages that use CSS <code>unicode-range</code> have the same property.</li>
           <li><code>fontResolver</code> receives family names only, never document text.</li>
-          <li>When some content cannot be demanded precisely (for example metafile pictures or equations),
+          <li>When some content cannot be demanded precisely (for example charts or vertical text boxes in a DOCX),
             or the painted text has more than 65,536 distinct characters, the document requests every subset
             of the families concerned.</li>
         </ul>
@@ -433,7 +432,7 @@ const limits = [
       <section id="limits">
         <p class="section-label">Timing and limits</p>
         <h2>Deadlines and fixed limits</h2>
-        <p>The numbers in this section (deadlines, parallel downloads, size and count limits) are the
+        <p>The numbers in this section (deadlines, size and count limits) are the
           values the current implementation uses. They are documented so that you can size a deployment,
           not as API: a minor release may change them. Do not build logic on the exact values; read
           <code>error.violation</code> for the limit that applied.</p>

@@ -70,7 +70,10 @@ import {
 import type { LayoutOptions } from './options.js';
 import { createStoryLayoutCache, type StoryLayoutCache } from './story-layout-cache.js';
 import {
+  attachReferenceResults,
+  joinReferenceResults,
   createLayoutServicesRuntimeView,
+  referenceResultsOf,
   layoutSourceStoreOf,
   fieldAcquisitionContextOf,
   footnoteAcquisitionWorkBudgetOf,
@@ -141,7 +144,7 @@ import {
 } from './table-owner-runs.js';
 import { solveExactTranslation, storyAnchorPageFrames, type StoryPageFrames } from './story-page-frames.js';
 import { ExactConvergenceError } from './convergence.js';
-import { withoutFloatMoves } from './compat-profile.js';
+import { paragraphBoxSplit, withoutFloatMoves } from './compat-profile.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { measureParagraphIntrinsicWidths, measureTableCellIntrinsicWidths } from './intrinsic-width.js';
 import { measureParagraph } from '../paragraph-measure.js';
@@ -193,6 +196,7 @@ import {
   type UprightTableBoxVersions,
 } from './upright-block-index.js';
 import { ownedParagraphAnchorCollisions, inheritedParagraphAuthorityForReacquisition, TRANSIENT_TABLE_FINAL_FRAME_EXCLUSION_PREFIX } from './paragraph-wrap-registry.js';
+import { cellParagraphAcquisition, derivedCellParagraph, joinCutParagraph, rememberCellParagraphAcquisition } from './cut-cell-paragraph.js';
 import { acquireRegisteredParagraph } from './registered-paragraph-acquisition.js';
 import { floatWrapsText, paragraphAnchorCollisions, paragraphWrapExclusions } from './paragraph-float-authority.js';
 import { applyDrawingMLCollisionRegistryDelta, createDrawingMLCollisionRegistry, drawingMLCollisionRegistryDelta, validateDrawingMLCollisionRegistryDelta } from './drawingml-collision-registry.js';
@@ -338,8 +342,8 @@ function buildMeasureState(
       layoutServices: (state) => state.layoutServices,
       // Measured in the main body only: cells of a header, footer, note or
       // text-box table keep the group.
-      splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
-        && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
+      splitsChangedBorderBox: (state) => paragraphBoxSplit(
+        state.layoutSettings.compat, state.storyContext?.mainBodyFlow === true),
       paragraphGapFold: (state) => paragraphGapFoldOf(state.layoutSettings.compat),
       cellWidowControl: (state) => state.layoutSettings.compat.tableMode15Geometry,
       rotatedTextSizesTable: (state) => state.layoutSettings.compat.rotatedTextSizesTable,
@@ -372,6 +376,7 @@ function buildMeasureState(
         paragraphBorderEdges,
         inheritedAuthority,
         sourceRef,
+        continuation,
       ) => {
         const source = sourceRef ?? {
           story: 'body' as const,
@@ -380,7 +385,7 @@ function buildMeasureState(
         };
         const publicRuns = paragraph.runs.filter((run, runIndex) =>
           publicAnchorBridge(source, runIndex) !== null);
-        if (publicRuns.length > 0) {
+        if (publicRuns.length > 0 && !continuation) {
           // Hand-built compatibility runs have no parser anchor/host acquisition
           // facts, so their paragraph-top projection stays outside the parser
           // fixed point until the public bridge is removed.
@@ -392,13 +397,13 @@ function buildMeasureState(
         }
         const context = resolveStateParagraphLayoutContext(cellState, paragraph);
         const topBorder = paragraphContextWithTopBorder(
-          context, paragraph, paragraphBorderEdges?.top ?? 'top', true,
+          context, paragraph, paragraphBorderEdges?.top ?? 'top', true, continuation !== undefined,
         );
         // Space before is suppressed above, so the context holds the reservation alone.
         const borderBeforePt = topBorder.suppressSpaceBefore ? 0 : topBorder.context.spaceBeforePt;
         const borderAfterPt = paragraphBorderEdges?.bottom === 'none'
           ? 0 : bottomBorderExtentPt(paragraph.borders);
-        const layout = acquireRegisteredParagraph(
+        const { layout, measured } = acquireRegisteredParagraph(
           cellState,
           cellState.acquisitionInputs.paragraphAcquisitionInput(paragraph, source),
           {
@@ -438,7 +443,8 @@ function buildMeasureState(
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
             trailingExtentPt: context.spaceAfterPt + borderAfterPt,
-            continuesFromPrevious: false,
+            continuesFromPrevious: continuation !== undefined,
+            ...(continuation ? { sourceRangeStart: continuation.sourceRangeStart } : {}),
             // WORD_STORY_VML_PAGE_POSITION: a cell's page-positioned story
             // shape takes the real page and the enclosing story's column,
             // not the cell band of a story laid out without a page bottom.
@@ -464,22 +470,27 @@ function buildMeasureState(
             }),
           },
           inheritedAuthority,
-        ).layout;
-        if (paragraph.spaceBefore === 0 && borderBeforePt === 0 && borderAfterPt === 0) return layout;
-        return Object.freeze({
+          continuation,
+        );
+        if (layout.lines.length > 1 || continuation) {
+          rememberCellParagraphAcquisition(layout, paragraphSourceBoundaries(measured), paragraphBorderEdges);
+        }
+        const spaceBeforePt = continuation ? 0 : paragraph.spaceBefore;
+        if (spaceBeforePt === 0 && borderBeforePt === 0 && borderAfterPt === 0) return layout;
+        return derivedCellParagraph({
           ...layout,
           flowBounds: Object.freeze({
             ...layout.flowBounds,
-            heightPt: layout.flowBounds.heightPt + paragraph.spaceBefore,
+            heightPt: layout.flowBounds.heightPt + spaceBeforePt,
           }),
-          advancePt: layout.advancePt + paragraph.spaceBefore,
+          advancePt: layout.advancePt + spaceBeforePt,
           spacing: Object.freeze({
             ...layout.spacing,
-            beforePt: (layout.spacing?.beforePt ?? 0) + paragraph.spaceBefore,
+            beforePt: (layout.spacing?.beforePt ?? 0) + spaceBeforePt,
             ...(borderBeforePt > 0 ? { borderBeforePt } : {}),
             ...(borderAfterPt > 0 ? { borderAfterPt } : {}),
           }),
-        });
+        }, [layout]);
       },
       registerFloatingTable: (state, request) => {
         const usesTextX = !request.positioning.horzSpecified
@@ -686,7 +697,9 @@ function acquireBodyParagraphAtLocation(
   const ownContext = resolveBodyParagraphLayoutContext(state, paragraph);
   const context = foldedSpaceBeforePt > 0
     ? { ...ownContext, spaceBeforePt: Math.max(0, ownContext.spaceBeforePt - foldedSpaceBeforePt) } : ownContext;
-  const exclusions = paragraphWrapExclusions(state.floats, location.flowDomainId);
+  // WORD_DROP_CAP_ANCHOR: a cap in the page margin keeps no text out.
+  const exclusions = paragraphWrapExclusions(state.floats.filter((float) => !float.dropCap
+    || float.xRight > location.availableBounds.xPt + FLOAT_OVERLAP_EPS), location.flowDomainId);
   const sourceStore = state.layoutServices && layoutSourceStoreOf(state.layoutServices);
   const minimumBand = sourceStore && nativeUnitMinimumBodyBand(sourceStore,
     state.sectionLayout, state.storyContext, paragraph, context,
@@ -783,11 +796,6 @@ function acquireBodyParagraphAtLocation(
       ? undefined
       : {
           boundary: continuation.boundary,
-          ...(continuation.uniformRubyAdvancePt === undefined
-            ? {}
-            : {
-                uniformRubyAdvancePt: continuation.uniformRubyAdvancePt,
-              }),
         },
   );
 }
@@ -945,6 +953,10 @@ function acquireBodyStoryLayout(
   const runtime = paragraphAcquisitionCacheOf(services);
   const field = fieldAcquisitionContextOf(services);
   const pageField = field.resolveDestinationPage?.(request.pageIndex);
+  // The texts of a pass are one immutable object with an entry for each
+  // reference of the document: a key names it and does not repeat it.
+  const resultsKey = (results: typeof field.references) =>
+    results && runtime ? runtime.objectIdentity(results) : results ?? null;
   const pageLocalNote = continuedNote && !reusableNote;
   // Each trial height of a page's note area asks again for the same rest of a
   // note in every note column, below its separator or at its top: the latest
@@ -967,6 +979,7 @@ function acquireBodyStoryLayout(
     pageFrames: sharedAcquisition ? null : request.pageFrames ?? null,
     sourceStart: request.sourceStart ?? null,
     upright: request.uprightExclusions?.length ? request.uprightExclusions : null,
+    ...(request.references ? { references: resultsKey(request.references) } : {}),
     fields,
   });
   const pageStoryCache = (request.source.story === 'header' || request.source.story === 'footer')
@@ -1005,6 +1018,8 @@ function acquireBodyStoryLayout(
     // Note numbers/settings are source-fixed in headerFooterContext; a header,
     // footer or text-box root has no numbered-note reference of its own.
     pageField ?? null, dependencies.state.pageNumberFormat ?? null,
+    // PAGEREF texts of this pass (request.references has the page's own).
+    resultsKey(field.references),
   ]) : placement;
   const acquire = (): StoryLayout => {
     // This ledger is shared by all passes/service views of this pagination,
@@ -1020,7 +1035,9 @@ function acquireBodyStoryLayout(
   // the other places move that layout.
   const acquireNote = (): StoryLayout => {
     const { widthPt, xPt, yPt } = request.container.bounds;
-    const key = JSON.stringify(['note', dependencies.headerFooterContext, request.section, widthPt, fields]);
+    // The PAGEREF texts belong to a pass, and this layout outlives it.
+    const key = JSON.stringify(['note', dependencies.headerFooterContext, request.section, widthPt, fields,
+      resultsKey(field.references)]);
     const known = runtime!.get(root, key) as StoryLayout | undefined;
     // The allowance of a recovered note is measured by its source.
     if (overflowingNote) noteOverflowPolicyOf(services)?.registerSource(request.source, workBudget!.sourceUnits(root));
@@ -1156,6 +1173,9 @@ function layoutBodyStory(
     ...(recoveryPolicy ? { text: recoveryPolicy.textServiceFor(request.source, services.text) } : {}),
   });
   if (recoveryPolicy) attachNoteRecoveryOwner(storyServices, request.source);
+  if (request.references) {
+    attachReferenceResults(storyServices, joinReferenceResults(fieldContext.references, request.references));
+  }
   candidate.layoutServices = storyServices;
   // Content only a page position places (header/footer root hosts, the
   // positioned tables of story tables) resolves against the destination
@@ -1437,9 +1457,10 @@ function layoutBodyStory(
       }
       const context = resolveStateParagraphLayoutContext(candidate, paragraph);
       // A detached story (header, footer, note, text box) keeps the
-      // §17.3.1.24 group: the changed-box split is main-body policy.
+      // §17.3.1.24 group: Word's changed-box split is main-body policy.
       const borderEdges = resolveParagraphBorderEdges(
-        previous, paragraph, next, false, false, paragraphGapFoldOf(state.layoutSettings.compat),
+        previous, paragraph, next, false, paragraphBoxSplit(state.layoutSettings.compat, false),
+        paragraphGapFoldOf(state.layoutSettings.compat),
       );
       const topBorder = paragraphContextWithTopBorder(
         context,
@@ -2108,6 +2129,9 @@ function measureBodyParagraphEntry(
       paragraphId: sessionState.floatRegistry.nextParagraphId,
       exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
       ...(frameGroup.framePr.wrap === 'none' ? {} : { avoidedByTablesAfter: request.input.source.path[0]! }),
+      ...(frameGroup.framePr.dropCap === 'drop' || frameGroup.framePr.dropCap === 'margin'
+        // The text stands on its right only (registerFrameFloat).
+        ? { dropCap: true as const, wrapSide: 'right' } : {}),
       bounds: Object.freeze({
         xPt: box.x,
         yPt: box.y,
@@ -2253,9 +2277,6 @@ function measureBodyParagraphEntry(
           ...(measured.markMultipleLeadingPt ? { markMultipleLeadingPt: measured.markMultipleLeadingPt } : {}),
         }
       : {}),
-    ...(measured.uniformRubyAdvancePt == null
-      ? {}
-      : { uniformRubyAdvancePt: measured.uniformRubyAdvancePt }),
     ...hostFloatDeferralFacts(state.layoutSettings.compat, layout),
     ...(floatEntries.length === 0 && collisionEntries.length === 0
       ? {}
@@ -3699,6 +3720,10 @@ function prescanBodyPageAnchors(
         publicParagraphs.add(paragraph);
         return publicEntries;
       }
+      // A drawing of the public model without a wrap has no bridge
+      // (publicAnchorBridge) and excludes nothing: a VML shape that states only
+      // one of its two reference frames.
+      if (/^public-(?:shape|anchor):/.test(anchor.occurrenceId)) return [];
       throw new Error(
         `Page-anchor prescan occurrence acquisition mismatch: ${anchor.occurrenceId}`,
       );
@@ -3729,9 +3754,9 @@ function prescanBodyPageAnchors(
         ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
         : frames,
     });
-    if (result.status !== 'resolved') {
-      throw new Error(`Page-anchor prescan could not resolve occurrence: ${anchor.occurrenceId}`);
-    }
+    // An anchor without a position or a wrap kind has no place: its paragraph
+    // leaves the drawing out and says why.
+    if (result.status !== 'resolved') return [];
     const retainedResult = verticalSpace
       ? projectPhysicalAnchorResult(result, verticalSpace.physicalToLogical)
       : result;
@@ -4012,7 +4037,7 @@ function commitBodyFlowRegistryDelta(
           kind: 'table',
           tableOverlap: entry.overlap,
         }
-      : { ...core, kind: entry.kind };
+      : { ...core, kind: entry.kind, ...(entry.kind === 'frame' && entry.dropCap ? { dropCap: true as const } : {}) };
   });
   if (delta.floats) {
     state.floats.push(...retainedFloats);
@@ -4439,27 +4464,36 @@ function reacquireBodyTableBlock(
     cellParagraphAnchorReferenceDeltaPt: referenceDelta,
     ...fieldPageNumber(state, request.fieldPageIndex),
   };
-  const inheritedAuthority = inheritedParagraphAuthorityForReacquisition(request.acquired);
+  const { cut } = request;
+  // The rest of a cut paragraph opens its page or column: the floats of the
+  // blocks above it stay on an earlier one, and it does not wrap around them.
+  const inheritedAuthority = cut ? undefined : inheritedParagraphAuthorityForReacquisition(request.acquired);
   const tableAcquisition = state.retainedTableAcquisition;
-  return tableAcquisition.acquireParagraph(
+  const boundary = cut && cellParagraphAcquisition(cut.paragraph)?.lineEndBoundaries[cut.lineStart - 1];
+  if (cut && !boundary) return cut.paragraph;
+  const layout = tableAcquisition.acquireParagraph(
     candidate,
     source,
     request.acquired.flowBounds.widthPt,
     request.acquired.source.path,
     request.acquired.flowDomainId,
-    undefined,
+    cut ? cellParagraphAcquisition(request.acquired)?.borderEdges : undefined,
     inheritedAuthority,
     // A story table's paragraph keeps its own story (headers, notes).
     request.acquired.source,
+    cut && boundary ? { boundary, sourceRangeStart: cut.paragraph.lines[cut.lineStart]!.range.start } : undefined,
   );
+  if (!cut) return layout;
+  return layout.lines.length > 0 ? joinCutParagraph(cut, layout) : cut.paragraph;
 }
 
-/** Bound acquirers per session callback, owner section context and page. The
+/** Bound acquirers per session callback, owner section context, page
+ * and results of reference fields. The
  * paragraph acquisition cache keys on the acquirer's identity, so equal
  * authority must yield the identical function. */
 const boundCompleteStoryAcquirers = new WeakMap<
   NonNullable<BodyAcquisitionState['acquireCompleteTextBoxStory']>,
-  WeakMap<SectionLayoutContext, Map<number, CompleteTextBoxStoryAcquirer>>
+  WeakMap<SectionLayoutContext, WeakMap<object, Map<number, CompleteTextBoxStoryAcquirer>>>
 >();
 
 /** Bind nested complete-story acquisition to the section and page of the exact
@@ -4471,6 +4505,7 @@ function completeTextBoxStoryAcquirerFor(
   const acquire = owner.acquireCompleteTextBoxStory;
   if (!acquire) return undefined;
   const { sectionLayout, pageIndex } = owner;
+  const references = owner.layoutServices && referenceResultsOf(owner.layoutServices);
   let bySection = boundCompleteStoryAcquirers.get(acquire);
   if (!bySection) {
     bySection = new WeakMap();
@@ -4478,14 +4513,16 @@ function completeTextBoxStoryAcquirerFor(
   }
   let byPage = bySection.get(sectionLayout);
   if (!byPage) {
-    byPage = new Map();
+    byPage = new WeakMap();
     bySection.set(sectionLayout, byPage);
   }
-  let bound = byPage.get(pageIndex);
+  // By identity: the texts of one pass are one object.
+  let bound = byPage.get(references ?? sectionLayout)?.get(pageIndex);
   if (!bound) {
-    const authority = Object.freeze({ sectionLayout, pageIndex });
+    const authority = Object.freeze({ sectionLayout, pageIndex, ...(references ? { references } : {}) });
     bound = (request) => acquire(authority, request);
-    byPage.set(pageIndex, bound);
+    const pages = byPage.get(references ?? sectionLayout) ?? new Map<number, CompleteTextBoxStoryAcquirer>();
+    byPage.set(references ?? sectionLayout, pages.set(pageIndex, bound));
   }
   return bound;
 }
@@ -4521,12 +4558,14 @@ function acquireCompleteBodyTextBoxStory(
           textDirection: 'lrTb',
         }
       : owner.sectionLayout;
+  const { references } = owner;
   return acquireBodyStoryLayout(storyAcquisitionContext, {
     source: request.source,
     pageIndex: owner.pageIndex,
     section,
     container: request.container,
     ...(request.pageFrames ? { pageFrames: request.pageFrames } : {}),
+    ...(references ? { references } : {}),
   });
 }
 

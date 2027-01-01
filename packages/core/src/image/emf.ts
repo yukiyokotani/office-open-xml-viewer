@@ -74,7 +74,7 @@ import {
 // {@link ./raster-or-metafile.ts}#decodeRasterOrMetafile, which sniffs the bytes and routes
 // true EMF here.
 
-import { metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
+import { metafileSymbolCodeToUnicode, metafileSymbolRepertoireFace } from '../fonts/metafile-symbol-encoding.js';
 import { symbolCodeCoverage } from './wmf-text.js';
 import { cssGenericFamily, genericClassFromPitchFamily } from '../fonts/font-class.js';
 import { decodeDib, blitDibToCtx, type DecodedDib } from './dib.js';
@@ -1930,7 +1930,8 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     // takes one disposition: the authored face draws it as stored when that
     // face draws every one of its codes on this host (an installed or served
     // symbol face keeps its own glyphs); otherwise each code converts through
-    // the face's published repertoire (metafile-symbol-encoding.ts), as for
+    // the repertoire of the face, or of the font mapper's substitute for a
+    // face without a published one (metafileSymbolRepertoireFace), as for
     // every other symbol text. A code neither drawn nor mapped keeps the
     // record as stored with an explicit incompleteness report, enabling
     // strict callers to refuse.
@@ -1955,9 +1956,12 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       }
       if (!allDrawn) {
         let gap = false;
+        // A face that draws some of the codes is on this host: no substitute.
+        const present = pieces.some((char) => { const code = symbolCode(char); return code !== null && drawn(code); });
+        const repertoire = present ? font.face : metafileSymbolRepertoireFace(font.face, font.pitchAndFamily);
         const converted = pieces.map((char) => {
           const code = symbolCode(char);
-          const mapped = code === null ? char : metafileSymbolCodeToUnicode(code, font.face);
+          const mapped = code === null ? char : metafileSymbolCodeToUnicode(code, repertoire);
           if (mapped === undefined) gap = true;
           return mapped ?? char;
         });

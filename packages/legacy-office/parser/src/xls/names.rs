@@ -94,10 +94,16 @@ impl Names {
             }
             let extra = data.get(start + cce..).ok_or_else(truncated)?;
             let (formula, used) = match decompile_name(rgce, extra, externs) {
-                // The name stays undefined, and the workbook opens.
+                // The workbook opens, and the name stays undefined. A name
+                // local to a sheet still hides the workbook name of the same
+                // text there: with an empty formula it has no result, where
+                // leaving it out would give it the workbook name's.
                 Err(error) if without_text(&error) => {
                     crate::rejection::skipped("XLS defined name formula without a projection");
-                    continue;
+                    if itab == 0 {
+                        continue;
+                    }
+                    (String::new(), extra.len())
                 }
                 formula => formula?,
             };
@@ -241,6 +247,37 @@ mod tests {
         let names = names.for_sheet(0, &mut usize::MAX.clone()).unwrap();
         assert_eq!(names.len(), 1);
         assert_eq!(names[0].name, "B");
+    }
+
+    #[test]
+    fn a_local_name_whose_formula_has_no_text_hides_the_workbook_name() {
+        // "A" = 5 in the workbook, and local to sheet 1 a call of a name the
+        // workbook lacks.
+        let lbl = |itab: u8, rgce: &[u8]| {
+            let mut data = vec![0; 15];
+            data[3] = 1;
+            data[4] = rgce.len() as u8;
+            data[8] = itab;
+            data.push(b'A');
+            data.extend(rgce);
+            data
+        };
+        let data = [lbl(0, &[0x1e, 5, 0]), lbl(1, &[0x43, 9, 0, 0, 0])];
+        let records: Vec<_> = data
+            .iter()
+            .map(|data| Record {
+                kind: 0x0018,
+                offset: 0,
+                data,
+            })
+            .collect();
+        let names = Names::parse(&records, &Externs::default()).unwrap();
+        let formulas = |sheet| -> Vec<_> {
+            let names = names.for_sheet(sheet, &mut usize::MAX.clone()).unwrap();
+            names.into_iter().map(|name| name.formula).collect()
+        };
+        assert_eq!(formulas(0), ["5", ""]);
+        assert_eq!(formulas(1), ["5"]);
     }
 
     #[test]

@@ -497,13 +497,15 @@ values; read `error.violation` for the limit that applied.
      the faces to load (`FontFace.load()`). Faces not loaded when it expires
      keep their host fallback for that step.
 
-  A step can therefore take up to about 30 s, for example 14 s of resolution
-  followed by 14 s of face loading. In DOCX, measuring a face whose tables
+  A step therefore normally takes at most about 30 s, for example 14 s of
+  resolution followed by 14 s of face loading. In DOCX, measuring a face whose tables
   cannot be read (see [Content Security Policy](#content-security-policy))
   waits at most another 15 s; a face not measured by then keeps the Canvas
   font box. Destroying the document ends that wait.
 - In worker mode the page owns the deadline of a resolver call. The worker
-  sends the time left of its resolution deadline with each request.
+  sends the time left of its resolution deadline with each request, and uses
+  the page's answer even when it arrives after that deadline; the faces it
+  delivers then have the full face-loading deadline.
 - A face file the library fetches itself (see
   [Network, CORS and cookies](#network-cors-and-cookies)) is
   fetched in the face-loading phase,

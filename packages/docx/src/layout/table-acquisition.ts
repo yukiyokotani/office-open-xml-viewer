@@ -1,3 +1,5 @@
+import type { LineBoundary } from '../line-layout.js';
+import type { ParagraphBoxSplit } from './compat-profile.js';
 import type {
   BorderSpec,
   CellBorders,
@@ -56,7 +58,7 @@ export interface RetainedTableAcquisitionDependencies<State> {
   ): LogicalTableDecision;
   layoutServices(state: State): LayoutServices | undefined;
   /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
-  splitsChangedBorderBox(state: State): boolean;
+  splitsChangedBorderBox(state: State): ParagraphBoxSplit;
   /** The document's paragraph gap fold. Absent: `maximum`. */
   paragraphGapFold?(state: State): ParagraphGapFold;
   /** WORD_CELL_WIDOW_CONTROL. */
@@ -92,6 +94,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
       collisions: readonly DrawingMLCollisionEntryPt[];
     }>,
     source?: SourceRef,
+    /** Lays out only the text after this place (CellParagraphCut). */
+    continuation?: Readonly<{ boundary: LineBoundary; sourceRangeStart: number }>,
   ): ParagraphLayout;
   registerFloatingTable(
     state: State,
@@ -1072,6 +1076,7 @@ export function acquireRetainedTable<State>(
           requiredLineLengthPt: Math.max(cell.verticalText.requiredLineLengthPt, rotatedCellHeightRequirementPt(cells)),
         },
       } : cell),
+      ...(!wordRows && heightRule === 'atLeast' ? { minimumOfWholeRow: true as const } : {}),
       // `word-nested-table-header-rows-once`: the header rows of a table in
       // a table cell are ordinary rows of it.
       ...(leading?.type === 'paragraph' && leading.keepNext === true ? { keepNext: true as const } : {}),

@@ -6,7 +6,7 @@ import { acquireVmlConcentricFill } from './vml-concentric-fill.js';
 import { planVmlPathText } from './vml-text-path.js';
 import { planVmlShadows } from './vml-shadow.js';
 import { resolveDrawingMLGeometry, drawingMLGeometryBounds } from '@silurus/ooxml-core';
-import type { ArrowEnd, DrawingMLShapePaintPlan, Stroke } from '@silurus/ooxml-core';
+import type { ArrowEnd, DrawingMLShapeGeometry, DrawingMLShapePaintPlan, Stroke } from '@silurus/ooxml-core';
 import type { ShapeRun } from '../types.js';
 import type {
   DrawingPaintCommand,
@@ -79,7 +79,30 @@ function strokeFill(fill: DeepReadonly<ShapeRun['strokeFill']>): Stroke['fill'] 
   return { fillType: 'pattern', fg: fill.fg, bg: fill.bg, preset: fill.preset };
 }
 
-function shapeStroke(shape: DeepReadonly<ShapeRun & VmlShapeAcquisitionFacts>): Stroke | null {
+export type ShapeGeometryFacts = DeepReadonly<
+  Pick<ShapeRun, 'presetGeometry' | 'adjValues' | 'subpathPaint'> & Partial<Pick<ShapeRun, 'subpaths'>>>;
+
+export function shapeGeometry(shape: ShapeGeometryFacts): DrawingMLShapeGeometry {
+  if (shape.presetGeometry) {
+    return { kind: 'preset', name: shape.presetGeometry, adjustments: [...(shape.adjValues ?? [])] };
+  }
+  const subpaths = shape.subpaths ?? [];
+  return {
+    kind: 'custom',
+    subpaths: subpaths.map((subpath) => subpath.map((command) => ({ ...command }))),
+    // ECMA-376 §20.1.9.15 per-path fill/stroke, kept only when it lines up
+    // with the subpaths.
+    ...(shape.subpathPaint?.length && shape.subpathPaint.length === subpaths.length
+      ? { paint: shape.subpathPaint.map((paint) => ({ ...paint })) }
+      : {}),
+  };
+}
+
+export type ShapeStrokeFacts = DeepReadonly<Pick<ShapeRun,
+  | 'stroke' | 'strokeWidth' | 'strokeFill' | 'strokeDash' | 'strokeCustomDash' | 'strokeCap' | 'strokeJoin'
+  | 'strokeMiterLimit' | 'strokeAlignment' | 'strokeCompound' | 'headEnd' | 'tailEnd'>>;
+
+export function shapeStroke(shape: ShapeStrokeFacts): Stroke | null {
   if (!shape.stroke || !shape.strokeWidth || shape.strokeWidth <= 0) return null;
   const fill = strokeFill(shape.strokeFill);
   return {
@@ -393,21 +416,7 @@ function planShapeDrawingBase(
   }
   let plan: DrawingMLShapePaintPlan = {
     rect: { x: bounds.xPt, y: bounds.yPt, w: bounds.widthPt, h: bounds.heightPt },
-    geometry: shape.presetGeometry
-      ? {
-          kind: 'preset',
-          name: shape.presetGeometry,
-          adjustments: [...(shape.adjValues ?? [])],
-        }
-      : {
-          kind: 'custom',
-          subpaths: shape.subpaths.map((subpath) => subpath.map((command) => ({ ...command }))),
-          // ECMA-376 §20.1.9.15 per-path fill/stroke, kept only when it
-          // lines up with the subpaths.
-          ...(shape.subpathPaint?.length && shape.subpathPaint.length === shape.subpaths.length
-            ? { paint: shape.subpathPaint.map((paint) => ({ ...paint })) }
-            : {}),
-        },
+    geometry: shapeGeometry(shape),
     fill: shape.fill && shape.fill.fillType !== 'image' ? { ...shape.fill, ...(shape.fill.fillType === 'gradient'
       ? { stops: shape.fill.stops.map((stop) => ({ ...stop })) }
       : {}) } : null,

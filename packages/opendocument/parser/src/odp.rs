@@ -32,6 +32,7 @@ use pptx_model::{
 };
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const MEDIA_TYPES: [&str; 2] = [
     "application/vnd.oasis.opendocument.presentation",
@@ -197,7 +198,7 @@ fn read_documents<'a>(
     let mut marker_paths = HashMap::new();
     // Masters whose theme was already searched (one scan each).
     let mut themes_searched: Vec<roxmltree::NodeId> = Vec::new();
-    let mut charts: HashMap<String, Option<pptx_model::ChartModel>> = HashMap::new();
+    let mut charts: HashMap<String, Option<Arc<pptx_model::ChartModel>>> = HashMap::new();
     let mut slides = Vec::with_capacity(pages.len());
     #[cfg(test)]
     let mut models = Vec::new();
@@ -302,7 +303,7 @@ struct SlideReader<'a, 'r, 'p> {
     master_frames: &'r mut HashMap<roxmltree::NodeId, HashMap<&'a str, Nd<'a>>>,
     /// Chart objects read so far by package path (`None`: not a chart),
     /// so a chart a master shows on every slide is read once.
-    charts: &'r mut HashMap<String, Option<pptx_model::ChartModel>>,
+    charts: &'r mut HashMap<String, Option<Arc<pptx_model::ChartModel>>>,
     /// Model bytes left for this slide (see [`MAX_SLIDE_MODEL_BYTES`]).
     slide_model: usize,
     /// Parsed marker paths by their definition's `svg:d` (address, length).
@@ -381,6 +382,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
         let area = self.page_size;
         let own_fill = page_props.get(NS_DRAW, "fill");
         let mut background = None;
+        let mut background_color = None;
         if matches!(own_fill, Some(kind) if kind != "none") {
             let mut ctx = PaintContext {
                 sheet,
@@ -389,6 +391,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                 slide_background: None,
             };
             background = paint::page_fill(&page_props, &mut ctx, area);
+            background_color = paint::text_ground(&page_props, sheet);
         }
         if background.is_none() && flag("background-visible") {
             let mut ctx = PaintContext {
@@ -398,14 +401,8 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                 slide_background: None,
             };
             background = paint::page_fill(&master_props, &mut ctx, area);
+            background_color = paint::text_ground(&master_props, sheet);
         }
-        let background_color = match &background {
-            Some(Fill::Solid { color }) => Some(color[..6.min(color.len())].to_string()),
-            Some(Fill::Gradient { stops, .. }) => stops
-                .first()
-                .map(|s| s.color[..6.min(s.color.len())].to_string()),
-            _ => None,
-        };
         if let Some(fill) = &background {
             self.slide_model = self
                 .slide_model
@@ -998,6 +995,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
         let mut placed = placed.unwrap_or_else(|| Self::placement(node, w, h));
         placed.x += ctx.offset.0;
         placed.y += ctx.offset.1;
+        placed.rot = crate::odf_props::turned_angle(placed.rot, flip_h, flip_v);
         flip_v ^= placed.flip_v;
         // Line ends: markers drawn as filled shapes; the line is shortened
         // under them (LibreOffice's arrow docking).
@@ -1022,7 +1020,12 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             fill = None;
             stroke = None;
         }
-        let background = solid_color(&fill).or_else(|| ctx.background_color.clone());
+        // The fill of a fontwork is that of its letters, not behind them.
+        let background = warp
+            .is_none()
+            .then_some(&graphic)
+            .and_then(|graphic| paint::text_ground(graphic, self.sheet))
+            .or_else(|| ctx.background_color.clone());
         let mut text_body = self.text(node, ctx, &styles, &graphic, background)?;
         if let (Some(body), Some(preset)) = (&mut text_body, warp) {
             body.text_warp = Some(pptx_model::TextWarp {
@@ -1313,6 +1316,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                 ctx.base,
                 &placed,
                 &styles,
+                ctx.background_color.as_deref(),
                 self.index,
                 self.count,
                 self.page_names,
@@ -1329,7 +1333,8 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             };
             let fill = paint::fill(&graphic, &mut paint_ctx, (placed.w, placed.h));
             let line = paint::line(&graphic, self.sheet);
-            let background = solid_color(&fill).or_else(|| ctx.background_color.clone());
+            let background =
+                paint::text_ground(&graphic, self.sheet).or_else(|| ctx.background_color.clone());
             let text_body = self.text(node, ctx, &styles, &graphic, background)?;
             let mut element = plain_shape(
                 placed.x,
@@ -1396,7 +1401,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
                     // replacement; a resource limit or package failure
                     // rejects the deck.
                     let read = match read {
-                        Ok(read) => read,
+                        Ok(read) => read.map(Arc::new),
                         Err(error) if crate::error::is_invalid(&error) => None,
                         Err(error) => return Err(error),
                     };
@@ -1741,13 +1746,6 @@ fn clip_rect(clip: &str, resource: &Resource) -> Option<SrcRect> {
     })
 }
 
-fn solid_color(fill: &Option<Fill>) -> Option<String> {
-    match fill {
-        Some(Fill::Solid { color }) => Some(color[..6.min(color.len())].to_string()),
-        _ => None,
-    }
-}
-
 fn single(segs: Vec<Seg>, fill: bool) -> Geometry {
     Geometry {
         paths: vec![GeoPath {
@@ -2060,6 +2058,117 @@ mod tests {
             &MEDIA_TYPES,
         )?;
         read(&package)
+    }
+
+    /// The colours of the text runs of a slide with the fill `page`, in order
+    /// of the objects and cells in `body`.
+    fn automatic_colors(page: &str, body: &str) -> Vec<Option<String>> {
+        let named = concat!(
+            r##"<draw:gradient draw:name="G" draw:style="linear" draw:start-color="#000000" draw:end-color="#ffffff"/>"##,
+            r##"<draw:hatch draw:name="H" draw:style="single" draw:color="#000000" draw:distance="0.1cm"/>"##,
+        );
+        let mut automatic = format!(
+            r#"<style:style style:name="dp" style:family="drawing-page"><style:drawing-page-properties {page}/></style:style>"#
+        );
+        for (name, fill) in [
+            ("none", r##"draw:fill="none""##),
+            ("blue", r##"draw:fill="solid" draw:fill-color="#0070c0""##),
+            ("grey", r##"draw:fill="solid" draw:fill-color="#a0a0a0""##),
+            (
+                "thin",
+                r##"draw:fill="solid" draw:fill-color="#000000" draw:opacity="30%""##,
+            ),
+            (
+                "gradient",
+                r##"draw:fill="gradient" draw:fill-gradient-name="G""##,
+            ),
+            ("hatch", r##"draw:fill="hatch" draw:fill-hatch-name="H""##),
+        ] {
+            for (prefix, family) in [("g", "graphic"), ("c", "table-cell")] {
+                automatic.push_str(&format!(
+                    r#"<style:style style:name="{prefix}-{name}" style:family="{family}"><style:graphic-properties {fill}/><style:text-properties style:use-window-font-color="true"/></style:style>"#
+                ));
+            }
+        }
+        automatic.push_str(r##"<style:style style:name="marked" style:family="text"><style:text-properties fo:background-color="#ffffff"/></style:style>"##);
+        let deck = deck(
+            named,
+            "",
+            &automatic,
+            &format!(r#"<draw:page draw:style-name="dp" draw:master-page-name="Default">{body}</draw:page>"#),
+        )
+        .unwrap();
+        fn read(value: &serde_json::Value, colors: &mut Vec<Option<String>>) {
+            if value.get("text").and_then(|text| text.as_str()) == Some("A") {
+                colors.push(value["color"].as_str().map(str::to_string));
+            }
+            match value {
+                serde_json::Value::Array(items) => items.iter().for_each(|item| read(item, colors)),
+                serde_json::Value::Object(map) => map.values().for_each(|item| read(item, colors)),
+                _ => {}
+            }
+        }
+        let mut colors = Vec::new();
+        let slide = serde_json::from_slice(&deck.slides[0].json).unwrap();
+        read(&slide, &mut colors);
+        colors
+    }
+
+    #[test]
+    fn automatic_text_contrasts_with_what_lies_behind_it() {
+        let fills = ["none", "blue", "grey", "thin", "gradient", "hatch"];
+        let place = r#"svg:x="1cm" svg:y="1cm" svg:width="4cm" svg:height="2cm""#;
+        let each = |object: &dyn Fn(&str) -> String| fills.map(object).concat();
+        let shapes = each(&|fill| {
+            format!(
+                r#"<draw:rect draw:style-name="g-{fill}" {place}><text:p>A</text:p></draw:rect>"#
+            )
+        });
+        let boxes = each(&|fill| {
+            format!(
+                r#"<draw:frame draw:style-name="g-{fill}" {place}><draw:text-box><text:p>A</text:p></draw:text-box></draw:frame>"#
+            )
+        });
+        let cells = each(&|fill| {
+            format!(
+                r#"<table:table-cell table:style-name="c-{fill}"><text:p>A</text:p></table:table-cell>"#
+            )
+        });
+        let table = format!(
+            r#"<draw:frame {place}><table:table><table:table-row>{cells}</table:table-row></table:table></draw:frame>"#
+        );
+        let (black, white) = (Some("000000".to_string()), Some("FFFFFF".to_string()));
+        for (page, dark) in [
+            ("", false),
+            (r##"draw:fill="solid" draw:fill-color="#000000""##, true),
+            // The mean of the two colours, not the first.
+            (
+                r##"draw:fill="gradient" draw:fill-gradient-name="G""##,
+                true,
+            ),
+            (r##"draw:fill="solid" draw:fill-color="#a0a0a0""##, false),
+        ] {
+            let expected = [dark, true, false, false, true, true].map(|dark| {
+                if dark {
+                    white.clone()
+                } else {
+                    black.clone()
+                }
+            });
+            for body in [&shapes, &boxes, &table] {
+                assert_eq!(automatic_colors(page, body), expected, "{page}: {body}");
+            }
+        }
+        // The text's own background comes first.
+        assert_eq!(
+            automatic_colors(
+                "",
+                &format!(
+                    r#"<draw:rect draw:style-name="g-blue" {place}><text:p><text:span text:style-name="marked">A</text:span></text:p></draw:rect>"#
+                ),
+            ),
+            [black]
+        );
     }
 
     #[test]
@@ -2640,6 +2749,44 @@ mod tests {
     }
 
     #[test]
+    fn a_mirror_reverses_the_turn_of_a_custom_shape() {
+        for (mirror, degrees) in [
+            ("", 30.0),
+            (r#"draw:mirror-horizontal="true""#, -30.0),
+            (r#"draw:mirror-vertical="true""#, -30.0),
+            (
+                r#"draw:mirror-horizontal="true" draw:mirror-vertical="true""#,
+                30.0,
+            ),
+        ] {
+            let body = format!(
+                r#"<draw:custom-shape svg:width="2cm" svg:height="1cm" draw:transform="rotate(-0.5235988) translate(3cm 3cm)"><draw:enhanced-geometry svg:viewBox="0 0 100 100" {mirror} draw:enhanced-path="M 0 0 L 100 50 0 100 Z N"/></draw:custom-shape>"#
+            );
+            let deck = deck("", "", "", &page(&body)).unwrap();
+            let slide = model(&deck, 0);
+            let rotation = shapes(&slide)[0].rotation;
+            let difference = (rotation - degrees).rem_euclid(360.0);
+            assert!(
+                !(0.01..359.99).contains(&difference),
+                "{mirror}: {rotation}"
+            );
+        }
+        // An extruded shape turns with the camera of its scene.
+        let revolution = |angle: &str, mirror: &str| {
+            let body = format!(
+                r#"<draw:custom-shape svg:width="2cm" svg:height="1cm" draw:transform="rotate({angle}) translate(3cm 3cm)"><draw:enhanced-geometry svg:viewBox="0 0 100 100" {mirror} draw:extrusion="true" draw:enhanced-path="M 0 0 L 100 50 0 100 Z N"/></draw:custom-shape>"#
+            );
+            let deck = deck("", "", "", &page(&body)).unwrap();
+            let slide = model(&deck, 0);
+            let scene = shapes(&slide)[0].scene3d.as_ref().unwrap();
+            scene.camera.rot.as_ref().unwrap().rev
+        };
+        let mirrored = revolution("-0.5235988", r#"draw:mirror-horizontal="true""#);
+        assert!((mirrored - revolution("0.5235988", "")).abs() < 0.01);
+        assert!((mirrored - revolution("-0.5235988", "")).abs() > 1.0);
+    }
+
+    #[test]
     fn the_text_limit_covers_every_paragraph_of_an_object() {
         // Each paragraph alone is far below the limit; together they exceed it.
         let spaces = r#"<text:s text:c="1024"/>"#.repeat(2_000);
@@ -2704,6 +2851,22 @@ mod tests {
         assert!(crate::budget::work() > 0);
         assert!(crate::budget::allocated_bytes() > before);
         assert!(scope.finish().is_ok());
+    }
+
+    #[test]
+    fn a_hatch_picture_states_its_area_in_css_pixels() {
+        let styles = r##"<draw:hatch draw:name="h1" draw:style="single" draw:color="#000000" draw:distance="0.1cm" draw:rotation="0"/><style:style style:name="gr1" style:family="graphic"><style:graphic-properties draw:fill="hatch" draw:fill-hatch-name="h1"/></style:style>"##;
+        let body = r#"<draw:rect draw:style-name="gr1" svg:width="2in" svg:height="1in"/>"#;
+        let deck = deck(styles, "", "", &page(body)).unwrap();
+        let svg = deck.converted.values().next().unwrap();
+        let svg = std::str::from_utf8(svg).unwrap();
+        assert!(
+            svg.contains(r#"viewBox="0 0 1828800 914400" width="192.000" height="96.000""#),
+            "{}",
+            &svg[..200.min(svg.len())]
+        );
+        // Under half a CSS pixel, one pixel of a 2x screen.
+        assert!(svg.contains(r#"stroke-width="4700""#));
     }
 
     #[test]

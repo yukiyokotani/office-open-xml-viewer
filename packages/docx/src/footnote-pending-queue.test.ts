@@ -115,16 +115,17 @@ const tableXml = (rows: string[][], cellWidthPt: number) => {
 
 // Note 2 starts beside note 1, whose tail fills the following pages; note 2's
 // tail waits behind it when a later line refers to note 2 again.
-it('prints a waiting footnote tail once when its note is referenced again (#2384)', () => {
-  const body = exactLine(run('A') + ref(1)) + exactLine(run('B') + ref(2))
-    + Array.from({ length: 40 }, (_, i) => exactLine(run(`C${i + 1}`) + (i === 30 ? ref(2) : ''))).join('')
-    + `<w:sectPr>${a4Geometry}</w:sectPr>`;
-  const one = Array.from({ length: 6 }, (_, i) => exactLine(run(`L${i + 1}`), 390)).join('');
-  const layout = render(parse(body, noteXml(1, one) + noteXml(2, exactLine(run('H'), 200) + exactLine(run('T'), 390))));
-  const placements = layout.pages.flatMap(page => notesOnPage(page)
-    .filter(note => note.source.storyInstance === '2').map(note => note.story.blocks.map(text).join('')));
-  expect(placements.join('')).toBe('HT');
-});
+it.each([['', undefined], ['', mode14], ['', mode15], ['<w:cols w:num="2"/>', mode14], ['<w:cols w:num="2"/>', mode15]])(
+  'prints a waiting footnote tail once when its note is referenced again (#2384) (%s %s)', (columns, mode) => {
+    const body = exactLine(run('A') + ref(1)) + exactLine(run('B') + ref(2))
+      + Array.from({ length: 40 }, (_, i) => exactLine(run(`C${i + 1}`) + (i === 30 ? ref(2) : ''))).join('')
+      + `<w:sectPr>${a4Geometry}${columns}</w:sectPr>`;
+    const one = Array.from({ length: 6 }, (_, i) => exactLine(run(`L${i + 1}`), 390)).join('');
+    const layout = render(parse(body, noteXml(1, one) + noteXml(2, exactLine(run('H'), 200) + exactLine(run('T'), 390)), mode));
+    const placements = layout.pages.flatMap(page => notesOnPage(page)
+      .filter(note => note.source.storyInstance === '2').map(note => note.story.blocks.map(text).join('')));
+    expect(placements.join('')).toBe('HT');
+  });
 
 // Each page refers to several notes whose short heads fit on it and whose
 // tall tails wait for later pages, one tail a page, so the queue grows by a

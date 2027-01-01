@@ -339,6 +339,7 @@ function noteIdsInRetainedLines(
 ): readonly string[] {
   return Object.freeze([...new Set(lines.flatMap((line) => line.placements.flatMap((placement) => (
     (placement.kind === 'text' || placement.kind === 'anchor-host') && placement.noteReference?.kind === kind
+      && placement.noteReference.id !== ''
       ? [placement.noteReference.id]
       : []
   ))))]);
@@ -415,6 +416,7 @@ export function footnoteIdsInRetainedSlice(
 interface FootnoteReferenceLineExtent {
   readonly ids: readonly string[];
   readonly aboveRowPt: number;
+  readonly opensRow: boolean;
   readonly abovePt: number;
   readonly belowPt: number;
 }
@@ -422,32 +424,45 @@ interface FootnoteReferenceLineExtent {
 /** Where the lines that refer to footnotes stand in a table fragment, from its
  * top: the least extent that ends the fragment above such a line, and the one
  * that ends it below the line. Both hold the bottom margins of the cells the
- * line is in. `aboveRowPt` ends it above the table row of the line. Rotated cells (§17.4.72) have no such line. */
+ * line is in. `aboveRowPt` ends it above the table row of the line. An
+ * exact row is not cut, so both extents of its lines are those of the row,
+ * or of the outermost exact row around it.
+ * `opensRow`: no line of the row is above. Rotated cells (§17.4.72) have no such line.
+ * `originPt`: where the fragment starts in the extent that is measured. */
 export function footnoteReferenceLineExtents(
   table: TableLayout,
+  originPt = 0,
 ): FootnoteReferenceLineExtent[] {
   const extents: FootnoteReferenceLineExtent[] = [];
-  const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number) => {
+  const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number, outerExactRowPt?: number) => {
     if (!refersToFootnote(current)) return;
-    for (const cell of current.rows.flatMap((row) => 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells)) {
+    for (const row of current.rows) for (const cell of 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells) {
       if (cell.verticalText) continue;
       const cellTopPt = topPt + cell.flowBounds.yPt;
       const bottomPt = marginsPt + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt
         - (cell.contentBounds.yPt + cell.contentBounds.heightPt));
-      const aboveRowPt = outerRowPt ?? topPt + cell.contentBounds.yPt + bottomPt;
+      const ownRowPt = topPt + cell.contentBounds.yPt + bottomPt;
+      const aboveRowPt = outerRowPt ?? ownRowPt;
       for (const { layout, offsetPt } of cell.blocks) {
         const dyPt = cellTopPt + offsetPt;
         if (layout.kind === 'table') {
-          visit(layout, dyPt, bottomPt, aboveRowPt);
+          visit(layout, dyPt, bottomPt, aboveRowPt, outerExactRowPt ?? (cell.clipBounds ? ownRowPt : undefined));
           continue;
         }
         layout.lines.forEach((line, index) => {
           const ids = footnoteIdsInRetainedLines([line]);
           if (ids.length === 0) return;
           const lineTopPt = dyPt + line.bounds.yPt - layout.flowBounds.yPt;
+          const opensRow = lineTopPt + bottomPt <= aboveRowPt + 1e-6;
+          const exactEndPt = cellTopPt + cell.flowBounds.heightPt;
+          if (cell.clipBounds && (cell.verticalMerge === 'none' || lineTopPt >= exactEndPt)) {
+            extents.push(Object.freeze({ ids, aboveRowPt, opensRow, abovePt: outerExactRowPt ?? ownRowPt, belowPt: exactEndPt + marginsPt }));
+            return;
+          }
           extents.push(Object.freeze({
             ids,
             aboveRowPt,
+            opensRow,
             abovePt: lineTopPt + bottomPt,
             // `offsetPt` is below the space before the paragraph.
             belowPt: (index === layout.lines.length - 1 ? dyPt + layout.advancePt - layout.spacing.beforePt
@@ -457,8 +472,19 @@ export function footnoteReferenceLineExtents(
       }
     }
   };
-  visit(table, -table.flowBounds.yPt, 0);
+  visit(table, originPt - table.flowBounds.yPt, 0);
   return extents;
+}
+
+/** The extent from the top of a row that holds the first line of its cells. */
+export function firstLineExtentPt(row: TableLayout['rows'][number]): number {
+  return Math.max(0, ...row.cells.map((cell) => {
+    const first = cell.blocks[0];
+    if (!first) return 0;
+    const linePt = first.layout.kind === 'table' ? first.layout.advancePt : first.layout.lines[0]?.advancePt ?? 0;
+    return cell.flowBounds.yPt - row.flowBounds.yPt + first.offsetPt + linePt
+      + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt - (cell.contentBounds.yPt + cell.contentBounds.heightPt));
+  }));
 }
 
 /** §17.18.22: unreferenced endnotes are not displayed. */

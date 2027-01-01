@@ -8,6 +8,8 @@ import { applyBlipPixelEffects } from './blip-effects.js';
 import { getCachedDuotoneBitmapByPath } from './duotone-bitmap-by-path.js';
 import { dropBitmapCacheByPath } from './bitmap-image-by-path.js';
 import type { OffscreenFactory } from './duotone.js';
+import { isTerminalImageAcquisitionError } from './image-effect-error.js';
+import { deserializeWorkerError, serializeWorkerError } from '../worker/error-wire.js';
 
 const errors = [
   new OoxmlError('unsupported-image-effect', 'Invalid authored chain'),
@@ -59,4 +61,17 @@ it.each(errors)('preserves %s during evaluated fill rasterization', error => {
       fillType: 'image', imagePath: 'nested.png', mimeType: 'image/png', stretch: true,
     } }],
   }, { offscreenFactory: () => { throw error; } })).toThrow(error);
+});
+
+it.each([
+  { metric: 'image-pixels', terminal: false },
+  { metric: 'image-dimension', terminal: false },
+  { metric: 'active-decoded-bytes', terminal: true },
+  { metric: 'image-effect-work', terminal: true },
+  { metric: 'tiff-lzw-work', terminal: true },
+  { metric: 'metafile-path-commands', terminal: true },
+] as const)('a $metric limit fails the whole render: $terminal', ({ metric, terminal }) => {
+  const error = new OoxmlDecodedImageLimitError(metric, 1, 2);
+  expect(isTerminalImageAcquisitionError(error)).toBe(terminal);
+  expect(isTerminalImageAcquisitionError(deserializeWorkerError(serializeWorkerError(error)))).toBe(terminal);
 });

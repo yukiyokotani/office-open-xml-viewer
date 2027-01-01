@@ -76,7 +76,7 @@ function projectMeasuredSegment(
       topYPt: 10, advancePt: 12,
     }],
     markOnly: false, requestedSpaceBeforePt: context.spaceBeforePt, requestedSpaceAfterPt: 0,
-    uniformRubyAdvancePt: 0, contentStartYPt: 10, contentEndYPt: 22,
+    contentStartYPt: 10, contentEndYPt: 22,
     lastLineBelowBaselinePt: 2,
     placement: {
       startYPt: 10 - context.spaceBeforePt, paragraphXPt: 10, availableWidthPt: 100,
@@ -931,7 +931,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
     } as unknown as CanvasRenderingContext2D;
   }
 
-  function measureInlineParagraph(runs: DocParagraph['runs'], multiple: number | null = 1, options: { markFontSize?: number; context?: CanvasRenderingContext2D; documentHasEastAsianText?: boolean; compatibilityMode?: number; admitRunLeading?: boolean; exactPt?: number; atLeastPt?: number; vertical?: boolean | 'lr'; source?: typeof source | { story: 'header'; storyInstance: string; path: readonly number[] } } = {}) {
+  function measureInlineParagraph(runs: DocParagraph['runs'], multiple: number | null = 1, options: { markFontSize?: number; context?: CanvasRenderingContext2D; documentHasEastAsianText?: boolean; compatibilityMode?: number; admitRunLeading?: boolean; exactPt?: number; atLeastPt?: number; vertical?: boolean | 'lr'; libreOffice?: true; source?: typeof source | { story: 'header'; storyInstance: string; path: readonly number[] } } = {}) {
     const selectedContext = options.context ?? measureContext;
     const value = {
       ...paragraph, runs, defaultFontSize: options.markFontSize ?? 10, defaultFontFamily: 'Test Sans',
@@ -956,6 +956,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       },
       body: [], headers: { default: null, first: null, even: null },
       footers: { default: null, first: null, even: null },
+      ...(options.libreOffice ? { settings: { __libreOfficeLineBoxes: true } as never } : {}),
     }, { measureContext: selectedContext });
     const environment = {
       documentHasEastAsianText: options.documentHasEastAsianText ?? false, pageWritingMode: 'horizontal-tb' as const,
@@ -1343,16 +1344,23 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       .toBeCloseTo(natural + markSingle / 2, 10);
   });
 
-  it('keeps the existing East Asian slot policy when acquiring inline-run leading', () => {
-    const context = inlineFontMetricContext(true);
-    const options = { context, documentHasEastAsianText: true };
-    // The East Asian probe box of the context above at the run's 20pt. An empty
-    // paragraph is no reference: WORD_EMPTY_MARK_ASCII_FACE measures its mark
-    // with the ascii face, while object-run leading keeps the slot policy.
-    const runSingle = 20 * (1.4 + 0.2);
+  it('takes the leading of a line of drawings from the Latin face in a document with East Asian text', () => {
+    // WORD_INLINE_PICTURE_AUTO_LEADING: a Word control (picture-min) gives 1.5
+    // times the line of Times New Roman, not of the East Asian face.
+    const options = { context: inlineFontMetricContext(true), documentHasEastAsianText: true };
     const object = { ...inlineShape(40), __inlineObjectFontFacts: { fontSize: 20, fontFamily: 'Test Sans' } };
-    expect(measureInlineParagraph([object], 1.5, options).lines[0]!.advancePt)
-      .toBeCloseTo(40 + runSingle / 2, 10);
+    const latin = measureInlineParagraph([object], 1.5, { context: options.context }).lines[0]!.advancePt;
+    expect(latin).toBeLessThan(40 + 20 * (1.4 + 0.2) / 2);
+    expect(measureInlineParagraph([object], 1.5, options).lines[0]!.advancePt).toBeCloseTo(latin, 10);
+  });
+
+  it.each([{ libreOffice: true as const }, { vertical: true }, { vertical: 'lr' as const }])('leaves the leading of such a line as it was: %j', (scope) => {
+    const context = inlineFontMetricContext(true);
+    const object = { ...inlineShape(40), __inlineObjectFontFacts: { fontSize: 10, fontFamily: 'Test Sans' } };
+    const height = (documentHasEastAsianText: boolean) =>
+      measureInlineParagraph([object], 1.5, { ...scope, context, documentHasEastAsianText }).lines[0]!.advancePt;
+    // Half of the 10pt line: 1.6 em of the East Asian face, 1 em of the Latin one.
+    expect(height(true) - height(false)).toBeCloseTo(3, 10);
   });
 
   it('places an inline shape bottom on the visible text baseline', () => {
@@ -2189,7 +2197,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
         topYPt: 40, advancePt: 12,
       }],
       markOnly: false, requestedSpaceBeforePt: 0, requestedSpaceAfterPt: 0,
-      uniformRubyAdvancePt: 0, contentStartYPt: 40, contentEndYPt: 52,
+      contentStartYPt: 40, contentEndYPt: 52,
       lastLineBelowBaselinePt: 2,
       placement: {
         startYPt: 40, paragraphXPt: 20, availableWidthPt: 160,
@@ -2571,9 +2579,10 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
   });
 
   it.each([
-    ['ruby', { hasRuby: true }],
-    ['docGrid', { lineGrid: { active: true, pitchPt: 12 } }],
-  ] as const)('centers visible ink in the retained %s line advance', (_name, override) => {
+    // Its line has no guide (WORD_RUBY_LINE_HEIGHT): the baseline of a text line.
+    ['ruby paragraph', { hasRuby: true }, 18],
+    ['docGrid', { lineGrid: { active: true, pitchPt: 12 } }, 19],
+  ] as const)('places the baseline in the retained %s line advance', (_name, override, baselinePt) => {
     const segment = {
       text: 'AB', sourceRunIndex: 0, measuredWidth: 10,
       fontSize: 10, fontFamily: 'Test Sans', fontRoute,
@@ -2588,7 +2597,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       ...override,
     });
 
-    expect(node.lines[0]?.baselinePt).toBe(19);
+    expect(node.lines[0]?.baselinePt).toBe(baselinePt);
   });
 
   it('retains the vertical glyph plan instead of reclassifying text at paint time', () => {

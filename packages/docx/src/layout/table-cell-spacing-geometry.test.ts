@@ -10,9 +10,12 @@ import { layoutDocument } from '../document-layout.js';
 import type { TableLayout } from './types.js';
 
 /** The retained glyph advances of text clusters (overlay geometry, not
- * placement) and the font routes (the fake context measures every font alike)
- * are left out, so the digests pin the placement bytes. */
-const placementOnly = (key: string, value: unknown) => key === 'glyphAdvancePt' || key === 'fontRoute' ? undefined : value;
+ * placement), the font routes (the fake context measures every font alike) and
+ * the rule a row would draw at a cut (for the balance of columns) are left
+ * out, so the digests pin the placement bytes. */
+const placementOnly = (key: string, value: unknown) => (
+  key === 'glyphAdvancePt' || key === 'fontRoute' || key === 'closingRulePt'
+    || key === 'openingSpacingPt' ? undefined : value);
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

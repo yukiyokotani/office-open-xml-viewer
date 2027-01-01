@@ -27,18 +27,24 @@ export class FormulaErrorValue {
 
 export type EvalScalar = number | boolean | string | null | FormulaErrorValue;
 /** The cells of one column of the sheet that hold a value, by ascending row. */
-export interface Column { rows: number[]; values: EvalScalar[]; index?: ColumnIndex }
+export interface Column {
+  rows: number[]; values: EvalScalar[]; index?: ColumnIndex;
+  /** What the texts of each full block of `TEXT_BLOCK` values are. */
+  texts?: Texts[];
+}
+
+/** The texts a value may be: the mean length of an element, the longest one,
+ *  the part of them with a character that is special in a criterion, the
+ *  longest with a `?`, and how many are too long to be hashed. Of a part of the
+ *  sheet: the sum of the lengths, and the number of special ones. */
+export interface Texts { chars: number; longest: number; special: number; wild: number; long: number }
 
 /** The sheet rows of a column, ascending, by what they hold. */
 export interface ColumnIndex {
-  /** By number, folded text, logical, or error code. */
+  /** By number, folded text, logical, error code, or the number a text spells. */
   equal: Map<number | string | boolean, number[]>;
   /** The length of the longest list in `equal`. */
   largest: number;
-  /** Text that may be read as a number, or has no established case fold. An
-   *  equality test over such a row decides element by element. */
-  numberLike: number[];
-  unfoldable: number[];
   errors: number[];
 }
 
@@ -347,6 +353,24 @@ export function parseNumericText(s: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** The number a criterion or a cell text spells for COUNTIF and its relatives.
+ *  Measured in Excel for Windows: also with full-width digits, a percent sign or
+ *  thousands separators, and with 15 significant digits, so longer identifiers
+ *  that agree in those are equal. A currency or a date, which Excel reads as its
+ *  locale does, is not read; `,` groups digits, as `.` is the decimal point, but not
+ *  after a leading 0 (`0,005` of a locale with a decimal comma). */
+export function criterionNumber(s: string): number | null {
+  if (!/^ *[+-]?[.\d\uff10-\uff19]/u.test(s)) return null;
+  const text = !/[,%\uff10-\uff19]/u.test(s) ? s : s.replace(/[\uff10-\uff19]/gu, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/^ *[+-]?[1-9]\d{0,2}(?:,\d{3})+(?![\d,])/u, (grouped) => grouped.replace(/,/gu, ''))
+    .replace(/([\d.])%( *)$/u, '$1e-2$2');
+  const n = parseNumericText(text);
+  if (n === null || text.length <= 15) return n;
+  let digits = 0;
+  return parseNumericText(text.replace(/[eE].*|\d/gsu, (c) => (
+    c <= '9' && (digits || c !== '0') && ++digits > 15 ? '0' : c)));
+}
+
 // Excel also accepts a trailing percent for these four functions. Formatted
 // numeric text outside this grammar can depend on the workbook locale.
 export function extendedNumber(value: EvalValue, parity = false): number {
@@ -430,8 +454,7 @@ export function applyCmp(op: string, a: PlainScalar, b: PlainScalar): boolean {
   } else if (typeof a === 'string') {
     const t = b as string;
     if (op === '=' || op === '<>') return textEquals(a, t) === (op === '=');
-    // Empty text precedes any other.
-    order = a && t ? textOrder(a, t) : a.length - t.length;
+    order = textOrder(a, t);
   } else {
     const x = Number(a);
     const y = Number(b);
@@ -455,51 +478,46 @@ const ASCII_TEXT = /^[\u0000-\u007f]*$/u;
 // Final sigma folds contextually in JavaScript (Σ lowers to ς at a word end).
 const CONTEXTUAL_CASE = /[\u03a3\u03c2\u03c3]/u;
 
+const foldsAlone = (s: string, lower: string, upper: string): boolean => (
+  // Both round trips: upper→lower rejects a lowercase letter that is not its
+  // uppercase partner's lowering (long s), lower→upper rejects a compatibility
+  // capital that shares a lowering with another letter (Kelvin sign, Ohm sign).
+  lower.length === s.length && upper.length === s.length && upper.toLowerCase() === lower && lower.toUpperCase() === upper);
+
 /** Text with case differences removed, for case-insensitive equality and
  * wildcard matching. Microsoft documents that text comparisons ignore case
- * but not which Unicode case mapping Excel applies. ASCII folds A–Z. Other
- * text folds only where the mapping is one-to-one and length-preserving (so
+ * but not which Unicode case mapping Excel applies. ASCII folds A–Z. Another
+ * character folds only where the mapping is one-to-one and length-preserving (so
  * character positions are unchanged) and both case round trips are stable;
- * otherwise (ß, dotless ı, final sigma, ligatures, …) it is unsupported.
+ * otherwise (ß, dotless ı, final sigma, ligatures, …) it equals only itself.
  * Width, kana and diacritic differences are not folded, as before; whether
  * Excel folds them is not documented. */
 export function foldText(s: string): string {
   // For ASCII text the native lowering is exactly the A–Z fold.
   if (ASCII_TEXT.test(s)) return s.toLowerCase();
   const lower = s.toLowerCase();
-  const upper = s.toUpperCase();
-  // Both round trips: upper→lower rejects a lowercase letter that is not its
-  // uppercase partner's lowering (long s), lower→upper rejects a compatibility
-  // capital that shares a lowering with another letter (Kelvin sign, Ohm sign).
-  if (lower.length !== s.length || upper.length !== s.length || upper.toLowerCase() !== lower
-    || lower.toUpperCase() !== upper || CONTEXTUAL_CASE.test(s)) {
-    throw new FormulaFailure('unsupported');
+  if (foldsAlone(s, lower, s.toUpperCase()) && !CONTEXTUAL_CASE.test(s)) return lower;
+  let folded = '';
+  for (const c of s) {
+    const l = c.toLowerCase();
+    folded += foldsAlone(c, l, c.toUpperCase()) ? l : c;
   }
-  return lower;
+  return folded;
 }
 
 export function textEquals(a: string, b: string): boolean {
   return a === b || foldText(a) === foldText(b);
 }
 
-const ORDERABLE_TEXT = /^[A-Za-z0-9]*$/u;
+let collator: Intl.Collator | undefined;
 
-/** Case-insensitive text order. Microsoft's sort-order documentation places
- * digits before letters, and space and punctuation between them, which code
- * unit order does not reproduce. Only text of ASCII letters and digits, whose
- * order the documentation and code units agree on once case is folded, is
- * ordered; any other text is unsupported. */
+/** Case-insensitive text order. Excel sorts by the rules of the user's language
+ * (Microsoft's sort-order page: digits before letters, accented letters beside
+ * the plain ones), which code unit order does not reproduce. The order here is
+ * the one common to most languages, whatever the viewer's is. */
 export function textOrder(a: string, b: string): number {
-  const x = orderKey(a);
-  const y = orderKey(b);
-  return x < y ? -1 : x > y ? 1 : 0;
-}
-
-/** The folded key text is ordered by, or unsupported outside [A-Za-z0-9]. */
-export function orderKey(s: string): string {
-  if (!ORDERABLE_TEXT.test(s)) throw new FormulaFailure('unsupported');
-  // Validated ASCII: the native lowering is exactly the A–Z fold.
-  return s.toLowerCase();
+  collator ??= new Intl.Collator('en', { sensitivity: 'accent' });
+  return collator.compare(a, b);
 }
 
 /** A wildcard operand compiled once per criterion: the case-folded texts
@@ -525,8 +543,6 @@ export function compilePattern(operand: string): WildcardPattern | string {
   return wild ? folded.split(STAR) : folded;
 }
 
-const SURROGATE = /[\ud800-\udfff]/;
-
 /** Where `part` first occurs in `text` from `from` on and not after `last`, or
  *  -1. */
 function findPart(part: string, text: string, from: number, last: number): number {
@@ -534,9 +550,8 @@ function findPart(part: string, text: string, from: number, last: number): numbe
     if (last > from) return text.indexOf(part, from);
     return last === from && text.startsWith(part, from) ? from : -1;
   }
-  // `?` is one character; whether a character outside the BMP is one or two
-  // (Compatibility Version 2) is not settled here.
-  if (SURROGATE.test(text)) throw new FormulaFailure('unsupported');
+  // `?` is one UTF-16 unit, as LEN counts them, so a character outside the BMP
+  // is two; a workbook of Compatibility Version 2 counts one.
   for (let at = from; at <= Math.min(last, text.length - part.length); at++) {
     let i = 0;
     while (i < part.length && (part[i] === ANY || part[i] === text[at + i])) i++;
@@ -572,26 +587,12 @@ export function textOperandMatch(pattern: WildcardPattern | string, text: string
 
 // ── Text that may be a number ──────────────────────────────────────────────
 
-// Library policy: text that Excel might read as a number in some locale
-// (separators, currency, percent, dates, times, exponents) is not compared
-// as either a number or a text without Excel evidence.
+// Library policy: a criterion with an order whose text Excel reads as a number in
+// some locale only (currency, dates, times) is not compared as either: Excel with
+// a Japanese locale orders the text 1/2/2024, and reads 2024/1/2 as a date.
 const NUMBER_LIKE_CHARS = /^[\s\d.,:/+\-%$¥€£()eE]*$/u;
 const DIGIT = /\d/u;
 
 export function isNumberLikeText(s: string): boolean {
   return NUMBER_LIKE_CHARS.test(s) && DIGIT.test(s);
-}
-
-// Library resource bound, not an Excel rule: a cell text is classified from
-// at most this many characters at each end. A longer
-// text whose ends could both belong to a number is unsupported: whether Excel
-// reads such text as a number is not documented.
-const NUMBER_LIKE_SCAN = 32;
-
-/** Whether a cell text may be read as a number (see isNumberLikeText). */
-export function cellTextIsNumberLike(s: string): boolean {
-  if (s.length <= 2 * NUMBER_LIKE_SCAN) return isNumberLikeText(s);
-  if (!NUMBER_LIKE_CHARS.test(s.slice(0, NUMBER_LIKE_SCAN))) return false;
-  if (!NUMBER_LIKE_CHARS.test(s.slice(-NUMBER_LIKE_SCAN))) return false;
-  throw new FormulaFailure('unsupported');
 }

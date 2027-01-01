@@ -1,4 +1,5 @@
 import { resolveItemStartScrollTop } from '../layout/virtual-scroll';
+import { unitLeft } from './unit-placement';
 
 export interface ScrollNavigationHooks {
   host(): HTMLDivElement;
@@ -11,6 +12,9 @@ export interface ScrollNavigationHooks {
   totalHeight(): number;
   width(unit: number): number;
   padLeft(): number;
+  padRight(): number;
+  /** Width of a review rail on the right with its gap, 0 when there is none. */
+  rightRail(): number;
   marginOrigin(): number;
   mount(): void;
 }
@@ -36,8 +40,8 @@ export class ScrollNavigationController {
   /** Point coordinates are CSS px relative to the unit's authored left edge. */
   scrollToPoint(unit: number, x: number, y: number, options?: { behavior?: 'auto' | 'smooth' }): void {
     const host = this.hooks.host();
-    const leftEdge = Math.max(this.hooks.padLeft(),
-      (host.clientWidth - this.hooks.width(unit)) / 2) + this.hooks.marginOrigin();
+    const leftEdge = unitLeft(host.clientWidth, this.hooks.width(unit),
+      this.hooks.padLeft(), this.hooks.padRight(), this.hooks.rightRail()) + this.hooks.marginOrigin();
     const maxTop = Math.max(0, this.hooks.totalHeight() - host.clientHeight);
     const spacer = this.hooks.spacer();
     const spacerWidth = spacer.offsetWidth || Number.parseFloat(spacer.style.width) || 0;

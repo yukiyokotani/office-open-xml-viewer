@@ -161,6 +161,7 @@ export function gridForParagraphContext(
       ? characterGrid.type
       : context.lineGrid.active ? state.sectionLayout.grid.kind : null,
     linePitchPt: context.lineGrid.active ? context.lineGrid.pitchPt : null,
+    ...(context.lineGrid.countsLineBoxes ? { countsLineBoxes: true as const } : {}),
     characterPitchPt: characterGrid?.characterPitchPt ?? null,
     charSpacePt: characterGrid?.charSpacePt ?? null,
   };

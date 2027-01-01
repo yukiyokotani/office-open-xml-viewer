@@ -53,10 +53,11 @@ import {
   WORD_NUMBERING_MARKER_OVERFLOW_TAB_ADVANCE,
   WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK,
   WORD_NUMBERING_SUFFIX_COINCIDENT_LIST_TAB,
+  WORD_NUMBERING_SUFFIX_STOP_INSIDE_HANGING_INDENT,
   WORD_NUMERIC_DECIMAL_TAB_INFERENCE,
   WORD_OVERFLOW_PUNCTUATION_LANGUAGE_SETS,
   WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
-  WORD_RUBY_PARAGRAPH_UNIFORM_LINE_ADVANCE,
+  WORD_RUBY_LINE_HEIGHT,
   WORD_RTL_DECIMAL_TAB_PHYSICAL_ALIGNMENT,
   WORD_SNAP_TO_CHARS_EAST_ASIAN_CELL_FIT,
   WORD_SOURCE_RUN_SPACE_SEQUENCE,
@@ -349,7 +350,7 @@ describe('layout compatibility inventory', () => {
       WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
       WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
       WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY,
-      WORD_RUBY_PARAGRAPH_UNIFORM_LINE_ADVANCE,
+      WORD_RUBY_LINE_HEIGHT,
       WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION,
       WORD_CJK_BOTH_INTER_CHARACTER_EXPANSION,
       WORD_THAI_DISTRIBUTE_CLUSTER_POLICY,
@@ -357,6 +358,7 @@ describe('layout compatibility inventory', () => {
       WORD_NUMBERING_MARKER_OVERFLOW_TAB_ADVANCE,
       WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK,
       WORD_NUMBERING_SUFFIX_COINCIDENT_LIST_TAB,
+      WORD_NUMBERING_SUFFIX_STOP_INSIDE_HANGING_INDENT,
       WORD_TAB_STOP_PAGE_EDGE_CLAMP,
       WORD_DICTIONARY_SEA_ATOMIC_CHUNK,
       WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
@@ -641,7 +643,7 @@ describe('layout compatibility inventory', () => {
       pageBottomIsUnreserved: true,
       pageBottomIsFootnoteFree: true,
       physicalRegionBottomIsActive: true,
-      endsPageSection: false,
+      markStaysOnPage: false,
       markExtentPt: 12,
       markOnLineGrid: false,
     };
@@ -649,10 +651,10 @@ describe('layout compatibility inventory', () => {
     expect(wordTrailingEmptyMarkAdmissionAllowancePt(trailingMark)).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...trailingMark,
-      endsPageSection: true,
+      markStaysOnPage: true,
     })).toBe(12);
     // Neither what moved the body edge nor keepNext matters there.
-    const beforePageSection = { ...trailingMark, endsPageSection: true };
+    const beforePageSection = { ...trailingMark, markStaysOnPage: true };
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforePageSection, pageBottomIsUnreserved: false })).toBe(12);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...beforePageSection, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,

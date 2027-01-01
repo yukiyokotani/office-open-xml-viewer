@@ -23,6 +23,7 @@ use roxmltree::Document as XmlDoc;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufReader;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
@@ -769,6 +770,7 @@ mod private_typography_wire_tests {
                 field_type: "ref".to_string(),
                 instruction: "REF DestinationBookmark \\h".to_string(),
                 hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                locked: false,
             }],
         );
         assert_eq!(
@@ -780,6 +782,7 @@ mod private_typography_wire_tests {
                 field_type: "ref".to_string(),
                 instruction: "REF DestinationBookmark \\h".to_string(),
                 hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                locked: false,
             }],
             "the ignored lastRenderedPageBreak must not leave a stale boundary index",
         );
@@ -818,6 +821,7 @@ mod private_typography_wire_tests {
                     field_type: "ref".to_string(),
                     instruction: "REF DestinationBookmark \\h".to_string(),
                     hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                    locked: false,
                 },
                 ComplexFieldBoundaryWire {
                     occurrence_id: 0,
@@ -826,6 +830,7 @@ mod private_typography_wire_tests {
                     field_type: "ref".to_string(),
                     instruction: "REF DestinationBookmark \\h".to_string(),
                     hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                    locked: false,
                 },
             ],
             "dropping the empty leading chunk must not orphan its complex-field start",
@@ -1249,14 +1254,14 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
 /// together prevents header/footer rIds from borrowing body relationships.
 #[derive(Default)]
 struct ChartMap {
-    models: HashMap<String, ooxml_common::chart::ChartModel>,
+    models: HashMap<String, Arc<ooxml_common::chart::ChartModel>>,
     renderable_chartex_rids: Rc<HashSet<String>>,
     source_part: String,
     limit_reporter: Option<ooxml_common::package_session::PackageLimitReporter>,
     drawing_ordinal: std::cell::Cell<usize>,
 }
 impl std::ops::Deref for ChartMap {
-    type Target = HashMap<String, ooxml_common::chart::ChartModel>;
+    type Target = HashMap<String, Arc<ooxml_common::chart::ChartModel>>;
     fn deref(&self) -> &Self::Target {
         &self.models
     }
@@ -1268,10 +1273,11 @@ impl std::ops::DerefMut for ChartMap {
 }
 
 impl ChartMap {
-    fn clone_for_drawing(&self, rid: &str) -> Option<ooxml_common::chart::ChartModel> {
+    fn clone_for_drawing(&self, rid: &str) -> Option<Arc<ooxml_common::chart::ChartModel>> {
         let chart = self.models.get(rid)?;
-        let retained = chart.clone();
         if self.renderable_chartex_rids.contains(rid) {
+            // Each drawing is charged for a copy of its own: the parser holds
+            // one model, but the serialized document repeats it.
             let ordinal = self.drawing_ordinal.get();
             self.drawing_ordinal.set(ordinal.saturating_add(1));
             if let Some(reporter) = self.limit_reporter.as_ref() {
@@ -1282,16 +1288,17 @@ impl ChartMap {
                         &self.source_part,
                         &site,
                         ooxml_common::resource::HARD_MAX_CHARTEX_ALLOCATION_BYTES,
-                        ooxml_common::chart::RetainedBytes::heap_bytes(&retained),
+                        ooxml_common::chart::cloned_heap_bytes(&**chart),
                     )
                     .ok()?;
             }
         }
-        Some(retained)
+        Some(Arc::clone(chart))
     }
 }
 
 struct DocumentParseEnvironment {
+    style_references: Vec<String>,
     rels_xml: String,
     rel_map: HashMap<String, String>,
     /// `word/_rels/document.xml.rels` with TargetMode retained, for resolving
@@ -1363,8 +1370,16 @@ fn is_story_relationship_type(kind: &str) -> bool {
 /// Every referenced story uses the same paragraph number parser. Validate its
 /// selected MC content before any story loader can turn a bad lexical value
 /// into the level-0 fallback. A textbox is nested inside one of those parts.
-fn validate_referenced_story_ilvls(zip: &mut Zip, rels_xml: &str) -> Option<String> {
+///
+/// The same read tells whether a header or footer has a STYLEREF field
+/// (`style_references`).
+fn validate_referenced_story_ilvls(
+    zip: &mut Zip,
+    rels_xml: &str,
+    names_styles: &mut bool,
+) -> Option<String> {
     let mut visited = HashSet::new();
+    let mut error = None;
     for rel in parse_opc_rels(rels_xml).into_values() {
         if rel.mode != TargetMode::Internal
             || !rel
@@ -1383,18 +1398,19 @@ fn validate_referenced_story_ilvls(zip: &mut Zip, rels_xml: &str) -> Option<Stri
         let Ok(xml) = read_zip_string(zip, &path) else {
             continue;
         };
-        if !xml.contains("ilvl") {
+        *names_styles |= rel
+            .relationship_type
+            .as_deref()
+            .is_some_and(|kind| kind.ends_with("/header") || kind.ends_with("/footer"))
+            && crate::style_references::in_story(&xml);
+        if error.is_some() || !xml.contains("ilvl") {
             continue;
         }
-        let Some(error) = parse_guarded(&xml)
+        error = parse_guarded(&xml)
             .ok()
-            .and_then(|document| validate_paragraph_ilvls(document.root_element()).err())
-        else {
-            continue;
-        };
-        return Some(error);
+            .and_then(|document| validate_paragraph_ilvls(document.root_element()).err());
     }
-    None
+    error
 }
 
 /// Load document-wide package dependencies once. Both the compatibility
@@ -1411,9 +1427,15 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
     let styles_path =
         find_rel_part(&rels_xml, "styles").unwrap_or_else(|| Some("word/styles.xml".to_string()));
     let styles_xml = read_part_string(zip, styles_path.as_deref()).unwrap_or_default();
-    let mut word_ilvl_error = parse_guarded(&styles_xml)
-        .ok()
-        .and_then(|document| validate_paragraph_ilvls(document.root_element()).err());
+    let mut names_styles = false;
+    let story_error = validate_referenced_story_ilvls(zip, &rels_xml, &mut names_styles);
+    let mut style_references = Vec::new();
+    let mut word_ilvl_error = parse_guarded(&styles_xml).ok().and_then(|document| {
+        if names_styles {
+            style_references = crate::style_references::styles(document.root_element());
+        }
+        validate_paragraph_ilvls(document.root_element()).err()
+    });
     let mut style_map = StyleMap::parse_part(
         &styles_xml,
         styles_path.as_deref().unwrap_or("word/styles.xml"),
@@ -1437,10 +1459,10 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
                 .err()
         });
     }
-    if word_ilvl_error.is_none() {
-        word_ilvl_error = validate_referenced_story_ilvls(zip, &rels_xml);
-    }
+    word_ilvl_error = word_ilvl_error.or(story_error);
     let mut num_map = NumberingMap::parse(&numbering_xml, &numbering_media_map);
+    style_map.referenced = !style_references.is_empty();
+    num_map.records_references = style_map.referenced;
     // Picture bullets are sized from their picture's natural size
     // (`picture_bullet`); read each distinct media part once.
     let mut natural_sizes: HashMap<String, Option<(f64, f64)>> = HashMap::new();
@@ -1560,6 +1582,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         display_background_shape,
         color_scheme_mapping,
         page_background: None,
+        style_references,
         word_ilvl_error,
         revision_view: Rc::new(RevisionView::markup()),
     }
@@ -2481,6 +2504,7 @@ impl DocxBodyCursor {
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
             semantic.bare_tail = block.bare_tail;
+            semantic.loose_bookmarks.extend(block.loose_bookmarks);
             let diagnostics = &mut self.diagnostics;
             let emitted_body_len = self.emitted_body_len;
             let vml_shape_types = &mut self.vml_shape_types;
@@ -3044,6 +3068,7 @@ fn finish_document_in_final_section(
         // WordprocessingML has no physical-page anchor (a producer-only wire).
         page_objects: Vec::new(),
         page_background: environment.page_background,
+        style_references: environment.style_references,
     })
 }
 
@@ -7151,6 +7176,9 @@ struct BodyParseCursor {
     /// break that only its mark follows. False outside the streamed main body.
     bare_tail: bool,
     after_bare_break: bool,
+    /// Bookmarks between the blocks, for the next paragraph
+    /// (`DocParagraph::bookmarks_before`).
+    loose_bookmarks: Vec<String>,
 }
 
 impl BodyParseCursor {
@@ -7534,8 +7562,10 @@ impl BodyParseCursor {
                 ));
                 self.section_ordinal += 1;
             }
+            "bookmarkStart" => self.loose_bookmarks.extend(attr_w(child, "name")),
             _ => {}
         }
+        crate::loose_bookmarks::attach(&mut self.loose_bookmarks, &mut output);
         Self::commit_block(output, child_diagnostics, source_body_index, diagnostics)
     }
 
@@ -8236,15 +8266,29 @@ fn read_section_break_type(sect_pr: roxmltree::Node) -> Option<String> {
 /// as before (both carriers are `skip_serializing_if = "Option::is_none"`);
 /// any other value (most commonly "tbRl" for vertical Japanese) is carried
 /// through verbatim so the renderer decides which are vertical (see
-/// `isVerticalSection`). The parser does not validate the enum — an unknown
-/// value is carried and the renderer treats it as horizontal, the safe
-/// default. Single extraction source for BOTH the body-level
+/// `isVerticalSection`). A value of neither set is dropped, hence horizontal:
+/// the layout rejects one. Single extraction source for BOTH the body-level
 /// `SectionProps.text_direction` and the per-terminating-section
 /// `SectionBreak.text_direction` (issue #1000).
 fn read_text_direction(sect_pr: roxmltree::Node) -> Option<String> {
     child_w(sect_pr, "textDirection")
         .and_then(|n| attr_w(n, "val"))
-        .filter(|td| td != "lrTb")
+        .filter(|td| {
+            matches!(
+                td.as_str(),
+                "tbRl"
+                    | "btLr"
+                    | "lrTbV"
+                    | "tbLrV"
+                    | "tbRlV"
+                    | "tb"
+                    | "rl"
+                    | "lr"
+                    | "tbV"
+                    | "rlV"
+                    | "lrV"
+            )
+        })
 }
 
 /// ECMA-376 §17.6.12 `<w:pgNumType>` — parse a section's page-numbering settings.
@@ -8310,7 +8354,7 @@ fn parse_page_border_edge(node: roxmltree::Node) -> Option<PageBorderEdge> {
     // when absent). space is a plain point count (0–31) for page borders.
     let width = attr_w(node, "sz")
         .and_then(|v| v.trim().parse::<f64>().ok())
-        .map(|v| v / 8.0)
+        .map(|v| v.max(0.0) / 8.0)
         .unwrap_or(0.5);
     let space = attr_w(node, "space")
         .and_then(|v| v.trim().parse::<f64>().ok())
@@ -8368,6 +8412,14 @@ fn spec_default_geom() -> SectionGeom {
     }
 }
 
+/// A page width or height of `<w:pgSz>` in points. One that is not positive
+/// counts as absent: no page can be laid out on it.
+fn page_extent(pg_sz: roxmltree::Node, name: &str) -> Option<f64> {
+    attr_w(pg_sz, name)
+        .map(|value| twips_to_pt(&value))
+        .filter(|extent| *extent > 0.0)
+}
+
 /// ECMA-376 §17.6.13 `<w:pgSz>` + §17.6.11 `<w:pgMar>` — extract a section's page
 /// geometry from its `<w:sectPr>` into a `SectionGeom`. Returns `None` when the
 /// sectPr declares NEITHER `<w:pgSz>` NOR `<w:pgMar>` (a section that inherits both
@@ -8384,11 +8436,11 @@ fn section_geom(sect_pr: roxmltree::Node) -> Option<SectionGeom> {
     // Spec defaults (identical to parse_section's fallback).
     let mut geom = spec_default_geom();
     if let Some(pg_sz) = pg_sz {
-        if let Some(w) = attr_w(pg_sz, "w") {
-            geom.page_width = twips_to_pt(&w);
+        if let Some(w) = page_extent(pg_sz, "w") {
+            geom.page_width = w;
         }
-        if let Some(h) = attr_w(pg_sz, "h") {
-            geom.page_height = twips_to_pt(&h);
+        if let Some(h) = page_extent(pg_sz, "h") {
+            geom.page_height = h;
         }
     }
     if let Some(pg_mar) = pg_mar {
@@ -8421,12 +8473,8 @@ fn section_page_geometry_wire(sect_pr: roxmltree::Node) -> Option<SectionPageGeo
         return None;
     }
     Some(SectionPageGeometryWire {
-        page_width: page_size
-            .and_then(|node| attr_w(node, "w"))
-            .map(|value| twips_to_pt(&value)),
-        page_height: page_size
-            .and_then(|node| attr_w(node, "h"))
-            .map(|value| twips_to_pt(&value)),
+        page_width: page_size.and_then(|node| page_extent(node, "w")),
+        page_height: page_size.and_then(|node| page_extent(node, "h")),
         margin_top: margins
             .and_then(|node| attr_w(node, "top"))
             .map(|value| twips_to_pt(&value)),
@@ -8721,7 +8769,7 @@ fn load_chart_map(
             &mut exact_chartex_root,
             Some(reporter),
             // ChartMap is a parse-time lookup, not a model retained by the
-            // returned document. Each emitted DocRun clone is charged below.
+            // returned document. `clone_for_drawing` charges each drawing.
             None,
             Some(ooxml_common::chart::omitted_chart_switches(|part| {
                 read_zip_string(zip, part).ok()
@@ -8751,7 +8799,7 @@ fn load_chart_map(
             {
                 Rc::make_mut(&mut chart_map.renderable_chartex_rids).insert(rid.clone());
             }
-            chart_map.insert(rid.clone(), chart);
+            chart_map.insert(rid.clone(), Arc::new(chart));
         }
     }
     chart_map
@@ -9545,6 +9593,11 @@ fn resolve_numbering_marker(
         pic_bullet_height_pt,
         pic_bullet_transform: None,
         abstract_num_id: num_map.abstract_num_id(num_id),
+        reference_numbers: if num_map.records_references {
+            num_map.reference_numbers(num_id, marker_level)
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -9993,6 +10046,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         break_line_spaces: false,
         heading_parts: None,
         bookmarks,
+        bookmarks_before: Vec::new(),
         comment_marks,
         shading: base_para.shading.clone(),
         page_break_before: base_para.page_break_before.unwrap_or(false),
@@ -10171,6 +10225,9 @@ struct FieldFrame {
     field_type: String,
     /// REF/PAGEREF bookmark when the field-specific `\\h` switch is authored.
     hyperlink_anchor: Option<String>,
+    /// §17.16.18 `w:fldLock`, of this field or of one around it, whose stored
+    /// result includes the result of this field.
+    locked: bool,
     /// ECMA-376 §17.16.17 ffData legacy checkbox state. `checked` overrides
     /// `default`; absence means this field is not a checkbox form field.
     legacy_checkbox_checked: Option<bool>,
@@ -10236,6 +10293,9 @@ struct FieldState {
     /// `(stack index, anchor)` of every open frame past `separate` whose
     /// rendered result is a REF/PAGEREF `\h` hyperlink, innermost last.
     result_anchors: Vec<(usize, String)>,
+    /// Boundaries up to and including the last one of a field that layout
+    /// computes, so `at_reference_edge` needs no search.
+    reference_edge: usize,
 }
 
 impl FieldState {
@@ -10255,6 +10315,19 @@ impl FieldState {
     /// covered too; instruction-phase runs never reach the render path.
     fn in_toc(&self) -> bool {
         self.open_toc_frames != 0
+    }
+
+    /// Whether the next run stands at the edge of the stored result of a
+    /// PAGEREF or STYLEREF field. Layout replaces the runs of that result as a
+    /// whole, so no text may join across its edge. The state outlives a
+    /// paragraph and the boundaries do not: the boundary itself decides.
+    fn at_reference_edge(&self, boundaries: &[ComplexFieldBoundaryWire], runs: usize) -> bool {
+        self.reference_edge
+            .checked_sub(1)
+            .and_then(|last| boundaries.get(last))
+            .is_some_and(|edge| {
+                edge.run_index == runs && is_reference(&edge.field_type, &edge.instruction)
+            })
     }
 
     /// The innermost open frame past `separate`, rendering its stored result,
@@ -10330,6 +10403,7 @@ fn parse_para_content(
                 let preserve_comment_boundary = comment_marks
                     .last()
                     .is_some_and(|mark| mark.run_index as usize == runs.len());
+                let first = runs.len();
                 handle_run_in_para(
                     child,
                     base_run,
@@ -10349,6 +10423,9 @@ fn parse_para_content(
                     depth,
                     diagnostics,
                 );
+                if style_map.referenced {
+                    crate::style_references::mark_character_style(child, &mut runs[first..]);
+                }
             }
             // `word-line-break-outside-run` in the renderer compatibility
             // inventory: a line break without its run (§17.3.3.1). An omitted
@@ -10516,9 +10593,14 @@ fn parse_para_content(
                     }
                 }
                 let fallback = extract_text_from_runs(child);
-                runs.push(make_field_run(
-                    &instr, &fmt, &fallback, theme, revision, link,
-                ));
+                let mut run = make_field_run(&instr, &fmt, &fallback, theme, revision, link);
+                if let DocRun::Field(run) = &mut run {
+                    let locked = field.top().is_some_and(|outer| outer.locked)
+                        || on_off_attr(child, "fldLock") == Some(true);
+                    run.locked =
+                        locked && is_reference(&classify_complex_field(&instr).field_type, &instr);
+                }
+                runs.push(run);
             }
             "oMath" => {
                 let display = crate::math::is_alone_in_paragraph(child, style_map.final_view);
@@ -10759,6 +10841,7 @@ fn run_legacy_checkbox(r_node: roxmltree::Node) -> LegacyCheckbox {
 fn begin_complex_field(
     field: &mut FieldState,
     r_node: roxmltree::Node,
+    fld_char: roxmltree::Node,
     checkbox_cache: &mut Option<LegacyCheckbox>,
     control_fmt: &mut impl FnMut() -> RunFmt,
 ) {
@@ -10796,6 +10879,8 @@ fn begin_complex_field(
         fmt: legacy_checkbox_fmt,
         legacy_checkbox_checked,
         legacy_checkbox_nested,
+        locked: field.top().is_some_and(|outer| outer.locked)
+            || on_off_attr(fld_char, "fldLock") == Some(true),
         ..FieldFrame::default()
     });
 }
@@ -10821,12 +10906,15 @@ fn separate_complex_field(
         let semantics = classify_complex_field(&frame.instruction);
         frame.field_type = semantics.field_type;
         frame.hyperlink_anchor = semantics.hyperlink_anchor;
-        if !frame.substitute {
-            complex_field_boundaries.push(complex_field_boundary(frame, "start", runs.len()));
-        }
         let anchor = (!frame.substitute)
             .then(|| frame.hyperlink_anchor.clone())
             .flatten();
+        if !frame.substitute {
+            complex_field_boundaries.push(complex_field_boundary(frame, "start", runs.len()));
+            if is_reference(&frame.field_type, &frame.instruction) {
+                field.reference_edge = complex_field_boundaries.len();
+            }
+        }
         if let Some(anchor) = anchor {
             field.result_anchors.push((index, anchor));
         }
@@ -10881,8 +10969,39 @@ fn end_complex_field(
                     link
                 },
             ));
-        } else if frame.past_separate && !frame.legacy_checkbox_nested {
-            complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
+        } else if !frame.legacy_checkbox_nested {
+            let start = complex_field_boundaries
+                .iter()
+                .rev()
+                .find(|start| start.occurrence_id == frame.occurrence_id)
+                .map(|start| start.run_index);
+            if frame.past_separate {
+                complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
+                if is_reference(&frame.field_type, &frame.instruction) {
+                    field.reference_edge = complex_field_boundaries.len();
+                }
+            }
+            // A STYLEREF whose stored result is absent or empty still shows
+            // the text of its style: a run without text holds its place.
+            // In the instruction of another field it is not shown.
+            if !frame.locked
+                && (!frame.past_separate || start == Some(runs.len()))
+                && field
+                    .stack
+                    .iter()
+                    .all(|outer| outer.past_separate && !outer.substitute)
+                && crate::style_references::is_field(&frame.instruction)
+            {
+                let fmt = frame.fmt.as_ref().unwrap_or(base_run);
+                runs.push(make_field_run(
+                    &frame.instruction,
+                    fmt,
+                    "",
+                    theme,
+                    revision,
+                    link,
+                ));
+            }
         }
     }
 }
@@ -10913,6 +11032,8 @@ fn handle_run_in_para(
 ) {
     let link_href = link.map(|link| link.href.clone());
     let link_anchor = link.and_then(|link| link.anchor.clone());
+    let preserve_comment_boundary =
+        preserve_comment_boundary || field.at_reference_edge(complex_field_boundaries, runs.len());
     // ECMA-376 §17.3.2.25 allows any combination of run content, while
     // §17.16.18 gives fldChar its position in that parent run. Word may serialize
     // the complete begin/instruction/separate/result/end sequence in one CT_R,
@@ -10985,9 +11106,13 @@ fn handle_run_in_para(
                 }
 
                 match attr_w(child, "fldCharType").as_deref() {
-                    Some("begin") => {
-                        begin_complex_field(field, r_node, &mut checkbox_cache, &mut control_fmt)
-                    }
+                    Some("begin") => begin_complex_field(
+                        field,
+                        r_node,
+                        child,
+                        &mut checkbox_cache,
+                        &mut control_fmt,
+                    ),
                     Some("separate") => {
                         separate_complex_field(field, runs, complex_field_boundaries)
                     }
@@ -11002,6 +11127,8 @@ fn handle_run_in_para(
                     ),
                     _ => {}
                 }
+                preserve_segment_boundary |=
+                    field.at_reference_edge(complex_field_boundaries, runs.len());
                 continue;
             }
 
@@ -11198,7 +11325,13 @@ fn complex_field_boundary(
         field_type: frame.field_type.clone(),
         instruction: frame.instruction.trim().to_string(),
         hyperlink_anchor: frame.hyperlink_anchor.clone(),
+        locked: frame.locked && is_reference(&frame.field_type, &frame.instruction),
     }
+}
+
+/// Whether layout computes the result of a complex field.
+fn is_reference(field_type: &str, instruction: &str) -> bool {
+    field_type == "pageRef" || crate::style_references::is_field(instruction)
 }
 
 fn extract_text_from_runs(node: roxmltree::Node) -> String {
@@ -11619,6 +11752,7 @@ fn make_field_run(
         highlight: fmt.highlight.clone(),
         emphasis_mark: fmt.emphasis_mark.clone(),
         typography_acquisition: Some(run_typography_wire(fmt, None, revision)),
+        locked: false,
     }))
 }
 
@@ -12075,6 +12209,7 @@ fn parse_run_inner(
                 if !text.is_empty() {
                     let this = TextRun {
                         text,
+                        character_style_id: None,
                         no_break_before: false,
                         no_break_after: false,
                         no_break_hyphen_offsets: Vec::new(),
@@ -12179,6 +12314,7 @@ fn parse_run_inner(
                 PARSED_SEPARATOR_MARKERS.with(|markers| markers.borrow_mut().push((kind, omitted)));
                 let this = TextRun {
                     text: String::new(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
@@ -12274,6 +12410,7 @@ fn parse_run_inner(
                         .or_else(|| font_family.clone());
                     runs.push(DocRun::Text(Box::new(TextRun {
                         text: c.to_string(),
+                        character_style_id: None,
                         no_break_before: false,
                         no_break_after: false,
                         no_break_hyphen_offsets: Vec::new(),
@@ -12349,6 +12486,7 @@ fn parse_run_inner(
                 // w:tab emits a horizontal tab character; layout handles tab stop alignment.
                 runs.push(DocRun::Text(Box::new(TextRun {
                     text: "\t".to_string(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
@@ -12487,6 +12625,7 @@ fn parse_run_inner(
                 // collapses to one run and the boundary vanishes entirely.
                 let optional = child.tag_name().name() == "softHyphen";
                 let this = TextRun {
+                    character_style_id: None,
                     text: if optional {
                         String::new()
                     } else {
@@ -12746,6 +12885,7 @@ fn parse_run_inner(
                 let id_str = attr_w(child, "id").unwrap_or_default();
                 runs.push(DocRun::Text(Box::new(TextRun {
                     text: id_str.clone(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
@@ -13063,6 +13203,8 @@ struct InlineBlip {
     rotation: f64,
     flip_h: bool,
     flip_v: bool,
+    outline: Option<Box<PictureOutline>>,
+    geometry: Option<Box<PictureGeometry>>,
 }
 
 /// Resolve a single picture drawing: the first `<a:blip>` of the container's
@@ -13103,7 +13245,8 @@ fn resolve_inline_blip(
     // picture's orientation. wp:extent owns layout size, while these facts
     // own paint and rotWithShape=false inside the recursive blip evaluator.
     // Restrict lookup to this blip's picture, never a nested text-box drawing.
-    let (rotation, flip_h, flip_v) = picture_orientation(blip_fill.and_then(|fill| fill.parent()));
+    let picture = blip_fill.and_then(|fill| fill.parent());
+    let (rotation, flip_h, flip_v) = picture_orientation(picture);
     Some(InlineBlip {
         image_path,
         mime_type,
@@ -13117,6 +13260,8 @@ fn resolve_inline_blip(
         rotation,
         flip_h,
         flip_v,
+        outline: picture.and_then(|pic| picture_outline(pic, theme)),
+        geometry: picture.and_then(picture_geometry),
     })
 }
 
@@ -13785,6 +13930,8 @@ fn parse_drawing_container(
             rotation,
             flip_h,
             flip_v,
+            outline,
+            geometry,
         } = match resolve_inline_blip(container, media_map, theme) {
             Some(b) => b,
             None => {
@@ -13834,6 +13981,8 @@ fn parse_drawing_container(
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline,
+            geometry,
         }))];
     }
 
@@ -14048,6 +14197,8 @@ fn parse_drawing_container(
         rotation,
         flip_h,
         flip_v,
+        outline,
+        geometry,
     } = match resolve_inline_blip(container, media_map, theme) {
         Some(b) => b,
         None => {
@@ -14104,6 +14255,8 @@ fn parse_drawing_container(
         anchor_y_relative_from: rel_v.clone(),
         anchor_acquisition: Some(anchor_acquisition),
         list_label: None,
+        outline,
+        geometry,
     }))]
 }
 
@@ -15280,6 +15433,8 @@ fn parse_group_pic(
             ..Default::default()
         }),
         list_label: None,
+        outline: picture_outline(pic, theme),
+        geometry: picture_geometry(pic),
     })
 }
 
@@ -15686,28 +15841,7 @@ fn parse_wsp_shape(
     let anchor_x_pt = anchor_pos_x + local_x_pt;
     let anchor_y_pt = anchor_pos_y + local_y_pt;
 
-    let (subpaths, subpath_paint, preset_geometry, adj_values) = if let Some(cg) = cust_geom {
-        let (subpaths, paint) = parse_custom_geometry_with_paint(cg, cx, cy);
-        (subpaths, paint, None, Vec::new())
-    } else {
-        // Defer prstGeom rendering to core's buildShapePath. Carry the preset
-        // name + adjustment values so the renderer can call into the shared
-        // catalog (matches pptx coverage: ellipse, roundRect, triangles,
-        // arrows, callouts, ribbons, …). Unknown presets are still passed
-        // through; buildShapePath falls back to rect for anything it doesn't
-        // recognize.
-        let prst_node = sp_pr
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "prstGeom");
-        let prst = prst_node
-            .and_then(|n| n.attribute("prst"))
-            .unwrap_or("rect")
-            .to_string();
-        let adj_values = prst_node
-            .map(ooxml_common::preset_geometry::parse_preset_adj)
-            .unwrap_or_default();
-        (Vec::new(), Vec::new(), Some(prst), adj_values)
-    };
+    let (subpaths, subpath_paint, preset_geometry, adj_values) = drawing_geometry(sp_pr, cx, cy);
     if subpaths.is_empty() && preset_geometry.is_none() {
         return None;
     }
@@ -15732,30 +15866,7 @@ fn parse_wsp_shape(
             })
             .and_then(|fr| resolve_fill_ref(fr, theme)),
     };
-    let style_line = style_node
-        .and_then(|st| {
-            st.children()
-                .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
-        })
-        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
-    let ln_node = sp_pr
-        .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "ln");
-    let effective_line = ln_node
-        .map(|line| {
-            let local = ooxml_common::line::parse_line_properties(
-                line,
-                &DocxSchemeResolver {
-                    theme,
-                    placeholder_color: None,
-                },
-                ooxml_common::color::TintMode::WordLiteral,
-            );
-            style_line
-                .as_ref()
-                .map_or_else(|| local.clone(), |style| local.with_fallback(style))
-        })
-        .or(style_line);
+    let effective_line = effective_drawing_line(sp_pr, style_node, theme);
     let line_wire = effective_line
         .as_ref()
         .map(docx_line_wire_properties)
@@ -17227,6 +17338,8 @@ fn parse_vml_shape(
                 .or_else(|| spt.is_none().then(|| "rect".into())),
         }
     };
+    // A path, which replaces the preset below, decides by its own sides.
+    let mut is_rectangle = preset_geometry.as_deref() == Some("rect");
     let primitive = if !is_picture && matches!(shape.tag_name().name(), "curve" | "polyline") {
         Some(vml_geometry::primitive(shape)?)
     } else {
@@ -17306,6 +17419,9 @@ fn parse_vml_shape(
             height_pt * physical_scale.1,
         );
         geometry_unavailable = acquired.is_none();
+        is_rectangle = acquired
+            .as_ref()
+            .is_some_and(vml_geometry::Geometry::is_rectangle);
         acquired
     } else {
         None
@@ -17373,7 +17489,7 @@ fn parse_vml_shape(
         .and_then(|node| parse_vml_textpath(node, inherited_text_path_node, text_path_ok));
 
     // §19.1.2.19 style `rotation` — degrees clockwise (default 0).
-    let rotation = vml_css_length_pt(style, "rotation").unwrap_or(0.0);
+    let rotation = vml_css_rotation_deg(style);
 
     // §19.1.2.19 style positioning. `mso-position-horizontal/vertical` give the
     // alignment (absolute|left|center|right|inside|outside); their `-relative`
@@ -17387,6 +17503,7 @@ fn parse_vml_shape(
     // §19.1.2.19 style `z-index` — a negative value places the shape BEHIND the
     // document text (a watermark), matching wp:anchor behindDoc semantics.
     let behind_doc = vml_css_length_pt(style, "z-index").is_some_and(|z| z < 0.0);
+    let z_order = vml_word_z_order(style).1.unwrap_or(0);
 
     // Body blocks from <v:textbox><w:txbxContent>. VML and WPS share the same
     // CT_TxbxContent parser/wire; textPath still suppresses only the legacy
@@ -17533,13 +17650,15 @@ fn parse_vml_shape(
         anchor_x_pt,
         anchor_y_pt,
         anchor_x_from_margin: true,
-        anchor_y_from_para: !behind_doc,
+        // §19.1.2.19: mso-position-vertical-relative is `text` when it is
+        // omitted, in front of and behind the text.
+        anchor_y_from_para: true,
         anchor_x_align,
         anchor_y_align,
         anchor_x_relative_from,
         anchor_y_relative_from,
         behind_doc,
-        z_order: 0,
+        z_order,
         subpaths,
         subpath_paint,
         preset_geometry,
@@ -17594,15 +17713,14 @@ fn parse_vml_shape(
         stroke_dash: resolved_stroke.dash,
         stroke_cap: resolved_stroke.cap,
         // ECMA-376 Part 4 §19.1.2.21 specifies round when joinstyle is
-        // omitted. Library policy: retain the pre-existing miter paint fallback
-        // for omission; applying round regresses rectangle outlines against
-        // Word-exported PDF paths. MS-OE376 §§2.1.1707/.1708/.1712 and the
-        // corresponding MS-OI29500 Part 4 rect/roundrect/stroke notes do not
-        // document a join-default deviation, so this is not a general Office
-        // compatibility rule. Explicit instance/shapetype joins still win;
-        // standalone and grouped leaves share this acquisition path.
-        stroke_join: vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
-            .map(str::to_string),
+        // omitted. Word does so for every outline but a rectangle's, whose
+        // corners it keeps sharp, with or without a shape type number. A
+        // rectangle that is one path of several is round like the others.
+        stroke_join: Some(
+            vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
+                .unwrap_or(if is_rectangle { "miter" } else { "round" })
+                .to_string(),
+        ),
         // Part 4 §19.1.2.21: VML's miter limit defaults to eight.
         stroke_miter_limit: Some(
             vml_decoration_attr(shape, shape_type, "stroke", "miterlimit")
@@ -18077,6 +18195,19 @@ fn vml_css_length_pt(style: &str, prop: &str) -> Option<f64> {
     vml_css_str(style, prop).and_then(parse_vml_length_pt)
 }
 
+/// The style property `rotation` in degrees clockwise, 0 when absent
+/// (§19.1.2.19). Word writes a turn that is not a whole number of degrees
+/// with the suffix `fd`, in 1/65536 degree.
+fn vml_css_rotation_deg(style: &str) -> f64 {
+    let Some(raw) = vml_css_str(style, "rotation") else {
+        return 0.0;
+    };
+    match raw.strip_suffix("fd") {
+        Some(fixed) => fixed.trim().parse::<f64>().map_or(0.0, |n| n / 65536.0),
+        None => parse_vml_length_pt(raw).unwrap_or(0.0),
+    }
+}
+
 /// Return the last authored declaration for a VML style property. VML uses a
 /// CSS declaration list, and Word follows the CSS cascade for duplicates:
 /// MS-OE376 §2.1.1692(eee) ignores every declaration except the last one.
@@ -18496,10 +18627,10 @@ fn vml_word_z_order(style: &str) -> (bool, Option<u32>, AnchorValueStatusWire) {
     };
     // ECMA-376 Part 4 §19.1.2.19 defines signed VML z-index ordering;
     // DrawingML §20.4.2.3 defines unsigned relativeHeight separately. Word
-    // writes comparable positive values for shapes in the same foreground
-    // layer, so retain those values for the shared page sorter. Negative VML
-    // shapes belong to its separate behind-document layer; bias only that
-    // range into u32 to preserve order within that layer.
+    // stacks both alike by these numbers in front of the text. Behind it, z-index
+    // is relativeHeight less 0x1E000000 where Word writes one shape in both
+    // forms, but documents with few shapes show every VML shape over every
+    // DrawingML one: bias the range to stand above it, in its own order.
     (
         signed < 0,
         Some(if signed < 0 {
@@ -18680,27 +18811,86 @@ fn vml_word_anchor_acquisition_in_frames(
 
 /// Resolve a VML color value (ECMA-376 Part 4 §19.1.2 — `fillcolor` /
 /// `strokecolor`, or a CSS color word) to the renderer's 6-hex form WITHOUT a
-/// leading `#`. Accepts `#rrggbb` / `rrggbb` hex and the CSS/VML named colors
-/// (`silver`, `black`, `red`, …) resolved through the shared
-/// `ooxml_common::theme::preset_color` table. `None` for an unrecognized value
-/// (e.g. `windowText`, a palette-relative token we don't model here).
+/// leading `#`. Accepts `#rrggbb` / `rrggbb` hex, the forms Office adds in
+/// MS-OI29500 §2.1.1893 — `#rgb` (d), `rgb(r,g,b)` (b) and the system palette
+/// entries (a) — and the CSS/VML named colors (`silver`, `black`, `red`, …)
+/// resolved through the shared `ooxml_common::theme::preset_color` table.
+/// `None` for an unrecognized value.
 ///
 /// Part 4 §20.1.2.3 ST_ColorType: "An optional index can be stored in square
 /// brackets following the color and a space" (Word writes e.g.
 /// `#4f81bd [3204]`). The index is application palette metadata; the colour
 /// before it is the value.
 fn vml_color_hex6(c: &str) -> Option<String> {
-    let c = match c.trim().split_once(' ') {
-        Some((color, index)) if index.trim().starts_with('[') && index.trim().ends_with(']') => {
-            color
-        }
+    let c = match c.trim().rsplit_once(' ') {
+        Some((color, index)) if index.starts_with('[') && index.ends_with(']') => color,
         _ => c,
     };
-    let s = c.trim().trim_start_matches('#');
-    if s.len() == 6 && s.chars().all(|ch| ch.is_ascii_hexdigit()) {
+    let c = c.trim();
+    let is_hex = |s: &str| s.chars().all(|ch| ch.is_ascii_hexdigit());
+    if let Some(short) = c.strip_prefix('#').filter(|s| s.len() == 3 && is_hex(s)) {
+        return Some(
+            short
+                .chars()
+                .flat_map(|digit| [digit.to_ascii_lowercase(); 2])
+                .collect(),
+        );
+    }
+    let s = c.trim_start_matches('#').trim();
+    if s.len() == 6 && is_hex(s) {
         return Some(s.to_ascii_lowercase());
     }
-    ooxml_common::theme::preset_color(s.trim()).map(|hex| hex.to_ascii_lowercase())
+    let lower = s.to_ascii_lowercase();
+    if let Some(channels) = lower
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let channels = channels
+            .split(',')
+            .map(|channel| channel.trim().parse::<u8>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        let [red, green, blue] = channels[..] else {
+            return None;
+        };
+        return Some(format!("{red:02x}{green:02x}{blue:02x}"));
+    }
+    // Colour names are matched without regard to case.
+    vml_system_color(&lower)
+        .map(str::to_string)
+        .or_else(|| ooxml_common::theme::preset_color(s))
+        .or_else(|| ooxml_common::theme::preset_color(&lower))
+        .map(|hex| hex.to_ascii_lowercase())
+}
+
+/// The palette entries of MS-OI29500 §2.1.1893(a), by lower-case name. The
+/// value belongs to the desktop of whoever opens the file; these are the
+/// defaults of Windows 10 and 11.
+fn vml_system_color(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "window" | "highlighttext" | "buttonhighlight" | "threedhighlight" => "ffffff",
+        "windowtext"
+        | "captiontext"
+        | "inactivecaptiontext"
+        | "buttontext"
+        | "infotext"
+        | "menutext"
+        | "background" => "000000",
+        "buttonface" | "threedface" | "menu" => "f0f0f0",
+        "buttonshadow" | "threedshadow" => "a0a0a0",
+        "threedlightshadow" => "e3e3e3",
+        "threeddarkshadow" => "696969",
+        "infobackground" => "ffffe1",
+        "highlight" => "0078d7",
+        "graytext" => "6d6d6d",
+        "activecaption" => "99b4d1",
+        "inactivecaption" => "bfcddb",
+        "activeborder" => "b4b4b4",
+        "inactiveborder" => "f4f7fc",
+        "appworkspace" => "ababab",
+        "scrollbar" => "c8c8c8",
+        "windowframe" => "646464",
+        _ => return None,
+    })
 }
 
 /// Parse a VML `<v:fill opacity>` value (§19.1.2.5). The opacity is a number in
@@ -18871,7 +19061,7 @@ fn vml_image_run(
         src_rect: vml_image_crop(imagedata),
         width_pt,
         height_pt,
-        rotation: vml_css_length_pt(style, "rotation").unwrap_or(0.0),
+        rotation: vml_css_rotation_deg(style),
         flip_h: vml_css_str(style, "flip").is_some_and(|value| value.contains('x')),
         flip_v: vml_css_str(style, "flip").is_some_and(|value| value.contains('y')),
         anchor,
@@ -18896,6 +19086,8 @@ fn vml_image_run(
         anchor_y_relative_from,
         anchor_acquisition,
         list_label: None,
+        outline: None,
+        geometry: None,
     };
     // Every VML picture path shares the effective imagedata effects.
     vml_image::apply_effects(&mut picture, shape, definition);
@@ -19191,6 +19383,116 @@ fn resolve_wps_line_ref(
             .map(|color| ooxml_common::line::LinePaint::Solid { color: Some(color) });
     }
     Some(properties)
+}
+
+/// The `a:ln` of a `spPr`, completed by the theme line its `style` refers to.
+fn effective_drawing_line(
+    sp_pr: roxmltree::Node,
+    style_node: Option<roxmltree::Node>,
+    theme: &ThemeColors,
+) -> Option<ooxml_common::line::LineProperties> {
+    let style_line = style_node
+        .and_then(|st| {
+            st.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
+        })
+        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
+    let ln_node = sp_pr
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "ln");
+    ln_node
+        .map(|line| {
+            let local = ooxml_common::line::parse_line_properties(
+                line,
+                &DocxSchemeResolver {
+                    theme,
+                    placeholder_color: None,
+                },
+                ooxml_common::color::TintMode::WordLiteral,
+            );
+            style_line
+                .as_ref()
+                .map_or_else(|| local.clone(), |style| local.with_fallback(style))
+        })
+        .or(style_line)
+}
+
+/// The paths of a `spPr` with `a:custGeom`, else its preset (a rectangle when it
+/// states none) and adjustments.
+fn drawing_geometry(sp_pr: roxmltree::Node, cx: f64, cy: f64) -> DrawingGeometry {
+    let child = |name: &str| {
+        sp_pr
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+    };
+    if let Some(cg) = child("custGeom") {
+        let (subpaths, paint) = parse_custom_geometry_with_paint(cg, cx, cy);
+        return (subpaths, paint, None, Vec::new());
+    }
+    // The renderer reads the name and adjustments with the preset engine shared
+    // with PPTX, which draws a preset it does not know as a rectangle.
+    let prst_node = child("prstGeom");
+    let prst = prst_node
+        .and_then(|n| n.attribute("prst"))
+        .unwrap_or("rect")
+        .to_string();
+    let adj_values = prst_node
+        .map(ooxml_common::preset_geometry::parse_preset_adj)
+        .unwrap_or_default();
+    (Vec::new(), Vec::new(), Some(prst), adj_values)
+}
+
+type DrawingGeometry = (
+    Vec<Vec<PathCmd>>,
+    Vec<PathPaint>,
+    Option<String>,
+    Vec<Option<f64>>,
+);
+
+/// The geometry that cuts a `pic:pic`, or `None` for its whole box.
+fn picture_geometry(pic: roxmltree::Node) -> Option<Box<PictureGeometry>> {
+    let sp_pr = pic
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "spPr")?;
+    let size = |name: &str| {
+        sp_pr
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "ext" && n.has_attribute("cx"))
+            .and_then(|ext| ext.attribute(name)?.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    let (subpaths, subpath_paint, preset_geometry, adj_values) =
+        drawing_geometry(sp_pr, size("cx"), size("cy"));
+    if subpaths.is_empty() && preset_geometry.as_deref().is_none_or(|name| name == "rect") {
+        return None;
+    }
+    Some(Box::new(PictureGeometry {
+        subpaths,
+        subpath_paint,
+        preset_geometry,
+        adj_values,
+    }))
+}
+
+/// The painted outline of a `pic:pic`. Word draws it outside the picture and
+/// ignores `a:ln@algn`.
+fn picture_outline(pic: roxmltree::Node, theme: &ThemeColors) -> Option<Box<PictureOutline>> {
+    let child = |name: &str| {
+        pic.children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+    };
+    let line = effective_drawing_line(child("spPr")?, child("style"), theme)?;
+    let wire = docx_line_wire_properties(&line);
+    Some(Box::new(PictureOutline {
+        stroke: wire.stroke?,
+        stroke_width: wire.width,
+        stroke_fill: wire.fill,
+        stroke_dash: wire.dash,
+        stroke_custom_dash: wire.custom_dash,
+        stroke_cap: wire.cap,
+        stroke_join: wire.join,
+        stroke_miter_limit: wire.miter_limit,
+    }))
 }
 
 fn docx_line_end(end: &ooxml_common::line::LineEnd) -> Option<LineEnd> {
@@ -20352,11 +20654,7 @@ fn parse_table_with_diagnostics(
         let mut grid_col = 0usize;
         let mut cell_conds: Vec<CondFmt> = Vec::with_capacity(tc_nodes.len());
         for tc in &tc_nodes {
-            let span: usize = child_w(*tc, "tcPr")
-                .and_then(|p| child_w(p, "gridSpan"))
-                .and_then(|g| attr_w(g, "val"))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1);
+            let span = grid_span(child_w(*tc, "tcPr")) as usize;
             let cell_cnf = child_w(*tc, "tcPr")
                 .and_then(|p| child_w(p, "cnfStyle"))
                 .and_then(|c| attr_w(c, "val"));
@@ -20770,11 +21068,7 @@ fn parse_table_cell(
 ) -> DocTableCell {
     let tc_pr = child_w(node, "tcPr");
 
-    let col_span = tc_pr
-        .and_then(|p| child_w(p, "gridSpan"))
-        .and_then(|g| attr_w(g, "val"))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
+    let col_span = grid_span(tc_pr);
 
     // ECMA-376 §17.4.84: ST_Merge default is "continue", so a <w:vMerge/>
     // element with no val attribute means the cell continues the merged
@@ -20908,6 +21202,7 @@ fn parse_table_cell(
                 if style_map.keeps_space_of_same_style_in_tables {
                     paragraph.contextual_spacing = false;
                 }
+                paragraph.bookmarks_before = crate::loose_bookmarks::before_cell_paragraph(child);
                 content.push(CellElement::Paragraph(Box::new(paragraph)));
             }
             // A nested table resolves its OWN table style + conditional
@@ -21182,11 +21477,25 @@ fn apply_style_borders(dst: &mut TableBorders, src: &RawTblBorders) {
     }
 }
 
+/// Resource limit: every grid column takes memory in the layout, and a span
+/// can name billions of them. Word itself makes tables of up to 63 columns.
+const MAX_GRID_SPAN: u32 = 1000;
+
+/// ECMA-376 §17.4.17 `<w:gridSpan>` of a cell with the properties `tc_pr`.
+fn grid_span(tc_pr: Option<roxmltree::Node>) -> u32 {
+    tc_pr
+        .and_then(|p| child_w(p, "gridSpan"))
+        .and_then(|g| attr_w(g, "val"))
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1)
+        .min(MAX_GRID_SPAN)
+}
+
 fn parse_border_spec(node: roxmltree::Node) -> BorderSpec {
     let style = attr_w(node, "val").unwrap_or_else(|| "none".to_string());
     let width = attr_w(node, "sz")
         .map(|v| {
-            v.parse::<f64>().unwrap_or(4.0) / 8.0 // eighth-points → pt
+            v.parse::<f64>().unwrap_or(4.0).max(0.0) / 8.0 // eighth-points → pt
         })
         .unwrap_or(0.5);
     let color = attr_w(node, "color")
@@ -21363,6 +21672,7 @@ mod tests {
                             field_type: "other".into(),
                             instruction: String::new(),
                             hyperlink_anchor: None,
+                            locked: false,
                         });
                 }
                 // The previous normalizer plus `endsAtHardBreak` on every
@@ -23977,6 +24287,8 @@ mod tests {
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline: None,
+            geometry: None,
         };
         let cases: Vec<(DocRun, &str)> = vec![
             (DocRun::Text(Box::default()), "text"),
@@ -28637,6 +28949,8 @@ mod svg_blip_tests {
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline: None,
+            geometry: None,
         };
         let json = serde_json::to_string(&run).expect("serialize");
         assert!(
@@ -30426,6 +30740,42 @@ mod anchor_image_relative_from_tests {
         }
     }
 
+    /// Inline, anchored and grouped pictures all carry their outline and
+    /// geometry.
+    #[test]
+    fn every_drawingml_picture_carries_its_outline() {
+        let picture = r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="7" name="p"/><pic:cNvPicPr/></pic:nvPicPr>
+            <pic:blipFill><a:blip r:embed="rIdPng"/></pic:blipFill>
+            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 8594"/></a:avLst></a:prstGeom>
+            <a:ln><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></pic:spPr></pic:pic>"#;
+        let group = format!(
+            r#"<wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/><a:chOff x="0" y="0"/><a:chExt cx="508000" cy="254000"/></a:xfrm></wpg:grpSpPr>{picture}</wpg:wgp>"#
+        );
+        let extent = r#"<wp:extent cx="508000" cy="254000"/>"#;
+        let anchor = r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>"#;
+        for (container, position, payload) in [
+            ("inline", "", picture),
+            ("anchor", anchor, picture),
+            ("anchor", anchor, group.as_str()),
+        ] {
+            let body = format!(
+                r#"<w:p><w:r><w:drawing><wp:{container} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">{position}{extent}<wp:wrapNone/><wp:docPr id="7" name="d"/><a:graphic><a:graphicData uri="u">{payload}</a:graphicData></a:graphic></wp:{container}></w:drawing></w:r></w:p>"#
+            );
+            let doc = parse_from_bytes(&build_docx(&body)).expect("the picture parses");
+            let json = serde_json::to_string(&doc.body).unwrap();
+            assert!(
+                json.contains(r#""__outline":{"stroke":"00FF00","strokeWidth":0.75}"#),
+                "{container}: {json}"
+            );
+            assert!(
+                json.contains(
+                    r#""__geometry":{"presetGeometry":"roundRect","adjValues":[8594.0]}"#
+                ),
+                "{container}: {json}"
+            );
+        }
+    }
+
     #[test]
     fn text_box_story_anchors_flow_inline() {
         const NS: &str = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
@@ -31302,7 +31652,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chart run expected");
@@ -31730,7 +32080,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChartEx".to_string(), model);
+        chart_map.insert("rIdChartEx".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chartex chart run expected");
@@ -31807,7 +32157,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let mut runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         prepend_anchor_host_metrics(
@@ -31927,7 +32277,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one anchored chart run expected");
@@ -32021,7 +32371,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut m: ChartMap = ChartMap::default();
-        m.insert("rId8".to_string(), model);
+        m.insert("rId8".to_string(), model.into());
         Rc::make_mut(&mut m.renderable_chartex_rids).insert("rId8".to_string());
         m
     }
@@ -36383,6 +36733,65 @@ mod shape_preset_geometry_tests {
         assert_eq!(shape.stroke_width, 0.0);
     }
 
+    /// §20.1.2.2.24, §20.1.4.1.30: the painted outline of a picture, its own or
+    /// that of the theme; `algn` has no effect on it.
+    #[test]
+    fn picture_outline_takes_the_painted_line_of_the_picture() {
+        let outline = |line: &str, style: &str| {
+            let xml = format!(
+                r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <pic:spPr><a:prstGeom prst="rect"/>{line}</pic:spPr>{style}</pic:pic>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            picture_outline(doc.root_element(), &theme_with_complete_line_style())
+                .map(|line| serde_json::to_value(line).unwrap())
+        };
+        let styled =
+            r#"<pic:style><a:lnRef idx="1"><a:srgbClr val="FF0000"/></a:lnRef></pic:style>"#;
+        assert_eq!(
+            outline(
+                r#"<a:ln w="19050" algn="in"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="lgDash"/><a:round/></a:ln>"#,
+                ""
+            ),
+            Some(serde_json::json!({
+                "stroke": "FF0000", "strokeWidth": 1.5, "strokeDash": "lgDash", "strokeJoin": "round"
+            }))
+        );
+        assert_eq!(outline("", styled).unwrap()["strokeWidth"], 2.0);
+        for (line, style) in [
+            ("", ""),
+            (r#"<a:ln w="19050"/>"#, ""),
+            (r#"<a:ln><a:noFill/></a:ln>"#, styled),
+        ] {
+            assert_eq!(outline(line, style), None, "{line}");
+        }
+    }
+
+    /// §20.1.9: a picture is cut by its preset or its own paths; its box and a
+    /// geometry that is absent cut nothing.
+    #[test]
+    fn picture_geometry_is_absent_for_a_whole_box() {
+        let geometry = |xml: &str| {
+            let xml = format!(
+                r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="200" cy="100"/></a:xfrm>{xml}</pic:spPr></pic:pic>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            picture_geometry(doc.root_element()).map(|cut| serde_json::to_value(cut).unwrap())
+        };
+        assert_eq!(geometry(""), None);
+        assert_eq!(geometry(r#"<a:prstGeom prst="rect"/>"#), None);
+        assert_eq!(
+            geometry(r#"<a:prstGeom prst="ellipse"/>"#),
+            Some(serde_json::json!({ "presetGeometry": "ellipse" }))
+        );
+        let custom = geometry(
+            r#"<a:custGeom><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="5" y="0"/></a:moveTo><a:lnTo><a:pt x="10" y="10"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#,
+        )
+        .unwrap();
+        assert_eq!(custom["subpaths"][0][1]["y"], 1.0);
+    }
+
     #[test]
     fn unpainted_outline_keeps_its_authored_or_style_width() {
         let width = |line: &str, style: &str| {
@@ -40289,6 +40698,19 @@ mod ole_object_tests {
         assert!(vml_word_z_order("z-index:251668000").1 < Some(251669000));
     }
 
+    /// In front of the text `z-index` and `relativeHeight` count alike; behind
+    /// it VML shapes stand above DrawingML ones and keep their own order.
+    #[test]
+    fn vml_z_index_shares_the_numbering_of_relative_height_in_front() {
+        let order = |z_index: i32| vml_word_z_order(&format!("z-index:{z_index}"));
+        assert_eq!(
+            (order(251_659_264).0, order(251_659_264).1),
+            (false, Some(251_659_264))
+        );
+        assert!(order(-251_658_240).0 && order(-251_658_240).1 > Some(0x1E00_0000));
+        assert!(order(-251_658_240).1 < order(-251_657_216).1);
+    }
+
     /// When the `<v:shape>` carries no CSS `style` dimensions, the size falls
     /// back to `<w:object w:dxaOrig / w:dyaOrig>` (twentieths of a point,
     /// §17.3.3.19), so the image is never zero-sized.
@@ -40738,8 +41160,50 @@ mod vml_pict_tests {
 
         assert_eq!(shapes[2].stroke.as_deref(), Some("000000"));
         assert!((shapes[2].stroke_width - 1.0).abs() < 1e-6);
-        assert_eq!(shapes[2].stroke_join, None);
+        // An outline that states no join is round, a rectangle's sharp.
+        assert_eq!(shapes[0].stroke_join.as_deref(), Some("round"));
+        assert_eq!(shapes[2].stroke_join.as_deref(), Some("miter"));
         assert_eq!(shapes[2].stroke_miter_limit, Some(8.0));
+    }
+
+    #[test]
+    fn vml_outline_without_a_joinstyle_is_sharp_on_rectangles_only() {
+        let shape = |id: &str, spt: &str, path: &str, stroke: &str| {
+            format!(
+                r##"<w:p><w:r><w:pict>
+                  <v:shapetype id="{id}" coordsize="21600,21600" {spt} path="{path}">{stroke}</v:shapetype>
+                  <v:shape type="#{id}" style="width:20pt;height:30pt"/>
+                </w:pict></w:r></w:p>"##
+            )
+        };
+        let rectangle = "m,l,21600r21600,l21600,xe";
+        let triangle = "m10800,l,21600r21600,xe";
+        let diamond = "m10800,l21600,10800,10800,21600,,10800xe";
+        let two_rectangles = "m,l,21600r21600,l21600,xem2700,l2700,21600r2700,l5400,xe";
+        let body = format!(
+            "<w:document{VML_NS}><w:body>{}{}{}{}{}{}{}{}</w:body></w:document>",
+            shape("a", r#"o:spt="202""#, rectangle, ""),
+            shape("b", r#"o:spt="5""#, triangle, ""),
+            shape("c", "", triangle, ""),
+            shape(
+                "d",
+                r#"o:spt="5""#,
+                triangle,
+                r#"<v:stroke joinstyle="miter"/>"#
+            ),
+            shape("e", "", "m,l21600,r,21600l,21600xe", ""),
+            shape("f", r#"o:spt="109""#, rectangle, ""),
+            shape("g", "", diamond, ""),
+            shape("h", r#"o:spt="112""#, two_rectangles, ""),
+        );
+        let joins: Vec<_> = shape_runs(&body, &HashMap::new())
+            .into_iter()
+            .map(|shape| shape.stroke_join.unwrap())
+            .collect();
+        assert_eq!(
+            joins,
+            ["miter", "round", "round", "miter", "miter", "miter", "round", "round"]
+        );
     }
 
     #[test]
@@ -41221,6 +41685,87 @@ mod vml_pict_tests {
         assert_eq!(shapes.len(), 2);
         assert!(shapes.iter().all(|shape| shape.text_path.is_some()));
         assert!(shapes.iter().all(|shape| shape.inline));
+    }
+
+    #[test]
+    fn rotation_reads_degrees_and_fixed_degrees() {
+        for (style, degrees) in [
+            ("rotation:45", 45.0),
+            ("rotation:-90", -90.0),
+            ("rotation:4751360fd", 72.5),
+            ("rotation:-2949120fd", -45.0),
+            ("rotation:fd", 0.0),
+            ("width:4pt", 0.0),
+        ] {
+            assert_eq!(vml_css_rotation_deg(style), degrees, "{style}");
+        }
+    }
+
+    #[test]
+    fn color_forms_of_office_are_read() {
+        for (value, expected) in [
+            ("#ffc", Some("ffffcc")),
+            ("#F30 [2]", Some("ff3300")),
+            ("#4f81bd [3204]", Some("4f81bd")),
+            ("rgb(95,39,38)", Some("5f2726")),
+            ("rgb(95, 39, 38) [5]", Some("5f2726")),
+            ("rgb(95,39)", None),
+            ("Red", Some("ff0000")),
+            ("black [3213]", Some("000000")),
+            ("darkSeaGreen", Some("8fbc8f")),
+            ("window", Some("ffffff")),
+            ("buttonFace [67]", Some("f0f0f0")),
+            ("infoBackground", Some("ffffe1")),
+            ("#ff", None),
+        ] {
+            assert_eq!(vml_color_hex6(value).as_deref(), expected, "{value}");
+        }
+    }
+
+    /// ECMA-376 Part 4 §19.1.2.19: an omitted vertical frame is `text`, also for
+    /// a shape behind the text.
+    #[test]
+    fn vml_shape_without_a_vertical_frame_counts_from_its_paragraph() {
+        for z_index in [5, -5] {
+            let shapes = shape_runs(
+                &format!(
+                    r#"<w:document{ns}><w:body><w:p><w:r><w:pict><v:rect style="position:absolute;margin-top:12pt;width:10pt;height:10pt;z-index:{z_index}"/></w:pict></w:r></w:p></w:body></w:document>"#,
+                    ns = VML_NS
+                ),
+                &HashMap::new(),
+            );
+            assert_eq!(shapes[0].behind_doc, z_index < 0);
+            assert!(shapes[0].anchor_y_from_para);
+        }
+    }
+
+    /// Older Word files state no `mso-position-*-relative`; the z-index of such
+    /// a shape still orders it among all anchors of the page.
+    #[test]
+    fn a_shape_without_relative_frames_keeps_its_z_index() {
+        let body = format!(
+            r##"<w:document{ns}><w:body><w:p><w:r><w:pict>
+              <v:rect id="a" style="position:absolute;margin-left:5pt;margin-top:5pt;width:40pt;height:20pt;z-index:251666432"/>
+            </w:pict></w:r><w:r><w:pict>
+              <v:rect id="b" style="position:absolute;margin-left:5pt;margin-top:5pt;width:40pt;height:20pt;z-index:-251658240"/>
+            </w:pict></w:r></w:p></w:body></w:document>"##,
+            ns = VML_NS,
+        );
+        let shapes = shape_runs(&body, &HashMap::new());
+        let stacking = shapes
+            .iter()
+            .map(|shape| {
+                (
+                    shape.anchor_acquisition.is_none(),
+                    shape.behind_doc,
+                    shape.z_order,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            stacking,
+            [(true, false, 251_666_432), (true, true, 1_895_825_408)]
+        );
     }
 
     fn vml_docx(document_xml: &str) -> Vec<u8> {
@@ -43893,7 +44438,7 @@ mod nested_story_payload_tests {
         )
         .expect("chart model");
         let mut chart_map = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
         chart_map
     }
 

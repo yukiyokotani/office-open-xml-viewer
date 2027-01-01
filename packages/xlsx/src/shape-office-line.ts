@@ -2,7 +2,7 @@ import {
   canvasFontFaceBox, farEastFaceClass, fontFamilyOwningText, normalizeLocalFontMetricFamily, type OwningFamily,
 } from '@silurus/ooxml-core';
 import { quoteCssFontFamily } from '@silurus/ooxml-core/internal/css-font-family';
-import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
+import { excelMeasuredLineRatios, OFFICE_FAR_EAST_SINGLE_LINE_FACTOR } from '@silurus/ooxml-core/internal/office-auto-line';
 import type { SpaceLine } from '@silurus/ooxml-core';
 import type { ShapeText, ShapeTextRun } from './types.js';
 
@@ -76,6 +76,12 @@ export interface ShapeFontBox {
   descent: number;
 }
 
+/** The box of the faces that paint a text ({@link canvasPaintingFaceBox}). */
+export interface ShapePaintingBox extends ShapeFontBox {
+  /** The box of the authored face alone, when it paints part of the text. */
+  authored?: ShapeFontBox;
+}
+
 /** Reads the Canvas font box of a run's authored face in the run's style.
  * Returns undefined when the engine does not expose it. */
 export type ShapeFontBoxProbe = (run: TextRun) => ShapeFontBox | undefined;
@@ -104,9 +110,10 @@ export function canvasShapeFontBoxProbe(
   };
 }
 
-/** Answers of one shape body's paint (canvasPaintingFaceBox): which family
+/** Answers of one synchronous paint (canvasPaintingFaceBox): which family
  * paints a character, and each face's box. They depend on the faces of the
- * painting canvas's document at paint time, so a body keeps its own. */
+ * painting canvas's document at paint time, so the shapes of one drawing pass
+ * share them and the next pass asks again. */
 export interface ShapePaintingFaces {
   readonly owners: Map<string, OwningFamily | null>;
   readonly boxes: Map<string, ShapeFontBox | null>;
@@ -126,17 +133,19 @@ export function shapePaintingFaces(): ShapePaintingFaces {
  * can be measured as the painting one), or when a painting face's box is
  * ambiguous (core `canvasFontFaceBox`: a family registered as several faces);
  * undefined when the realm cannot judge ownership. The same proof is used
- * for every face.
+ * for every face. `authored` lists the names the authored face paints under
+ * in `paintFont`.
  */
 export function canvasPaintingFaceBox(
   ctx: Pick<CanvasRenderingContext2D, 'font' | 'measureText'>,
   paintFont: string,
   text: string,
   faces: ShapePaintingFaces = shapePaintingFaces(),
-): ShapeFontBox | null | undefined {
+  authored: readonly string[] = [],
+): ShapePaintingBox | null | undefined {
   const characters = new Set([...text].filter((ch) => !/\s/u.test(ch)));
   if (characters.size === 0) characters.add(' ');
-  const painting = new Set<string>();
+  const painting = new Map<string, boolean>();
   for (const ch of characters) {
     const key = `${paintFont}\0${ch}`;
     let owner = faces.owners.get(key);
@@ -147,29 +156,38 @@ export function canvasPaintingFaceBox(
       owner = judged;
     }
     if (!owner || owner.generic) return null;
-    painting.add(owner.font);
+    painting.set(owner.font, authored.includes(owner.family));
   }
-  let box: ShapeFontBox | null = null;
-  for (const face of painting) {
+  let box: ShapePaintingBox | null = null;
+  for (const [face, own] of painting) {
     let measured = faces.boxes.get(face);
     if (measured === undefined) {
       measured = canvasFontFaceBox(ctx, face) ?? null;
       faces.boxes.set(face, measured);
     }
     if (!measured) return null;
-    box = box
-      ? { ascent: Math.max(box.ascent, measured.ascent), descent: Math.max(box.descent, measured.descent) }
-      : measured;
+    const before = box as ShapePaintingBox | null;
+    const ownBox = own ? tallest(measured, before?.authored) : before?.authored;
+    box = { ...tallest(measured, before), ...(ownBox ? { authored: ownBox } : {}) };
   }
   return box;
 }
 
+const tallest = (a: ShapeFontBox, b: ShapeFontBox | null | undefined): ShapeFontBox => ({
+  ascent: Math.max(a.ascent, b?.ascent ?? a.ascent), descent: Math.max(a.descent, b?.descent ?? a.descent),
+});
+
 /**
  * Excel's natural line box for one run (core `excelMeasuredLineRatios`): the
- * Canvas font box of the face that paints the run, and 1.3 × that box,
- * centred, when the document records the AUTHORED face in the Far East
- * code-page class (`<a:latin@charset>`, core far-east-class.ts), whichever
- * face paints it.
+ * Canvas font box of the face that paints the run, and 1.3 × the box of the
+ * AUTHORED face, centred, when that paints and the document records it in the
+ * Far East code-page class (`<a:latin@charset>`, core far-east-class.ts).
+ *
+ * The record says nothing about the box of another face. Where one paints
+ * instead of an absent Far East face, the line is 1.3 em, centred on the box
+ * that paints: the library's policy for the line of such a face
+ * (docs/design-docs/core-beliefs.md; DOCX LIBRARY_ABSENT_FAR_EAST_FACE_LINE).
+ * 1.3 × the box of Noto Sans JP would be 1.88 em, where MS PGothic has 1.3.
  *
  * `painting` is the box of the painting faces (canvasPaintingFaceBox): null
  * when a generic or browser fallback face paints, and the caller keeps the
@@ -184,11 +202,24 @@ export function shapeRunLineRatios(
   run: TextRun,
   installed: ReadonlySet<string> | undefined,
   probe: ShapeFontBoxProbe,
-  painting?: ShapeFontBox | null,
+  painting?: ShapePaintingBox | null,
 ): ShapeRunLineRatios | undefined {
+  const farEast = farEastFaceClass({ charset: run.fontCharset });
   let box: ShapeFontBox | undefined;
   if (painting !== undefined) {
     if (!painting) return undefined;
+    if (farEast) {
+      const { authored } = painting;
+      if (!authored) {
+        const room = (OFFICE_FAR_EAST_SINGLE_LINE_FACTOR - painting.ascent - painting.descent) / 2;
+        return { ascentRatio: painting.ascent + room, descentRatio: painting.descent + room };
+      }
+      const own = excelMeasuredLineRatios(authored, true);
+      return own ? {
+        ascentRatio: Math.max(own.ascentRatio, painting.ascent),
+        descentRatio: Math.max(own.descentRatio, painting.descent),
+      } : undefined;
+    }
     box = painting;
   } else {
     const family = soleFace(run);
@@ -196,5 +227,5 @@ export function shapeRunLineRatios(
     box = probe(run);
   }
   if (!box) return undefined;
-  return excelMeasuredLineRatios(box, farEastFaceClass({ charset: run.fontCharset })) ?? undefined;
+  return excelMeasuredLineRatios(box, farEast) ?? undefined;
 }

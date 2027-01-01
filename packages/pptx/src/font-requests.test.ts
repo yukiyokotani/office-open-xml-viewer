@@ -180,8 +180,20 @@ describe('scoped-substitute script prefilter', () => {
     expect(facts('\u0661\u0662\u060c')).toEqual({});
     expect(facts('abc \u0639')).toEqual({ 'sakkal majalla': ['arabic'], arial: ['arabic'] });
     expect(facts('x', { type: 'char', char: '\u0639', fontFamily: 'Tahoma' })).toEqual({ tahoma: ['arabic'] });
-    // Every auto-number scheme labels in Latin or full-width characters.
     expect(facts('x', { type: 'autoNum', numType: 'arabicPeriod', fontFamily: 'Tahoma' })).toEqual({});
+    expect(facts('x', { type: 'autoNum', numType: 'arabic1Minus', fontFamily: 'Tahoma' })).toEqual({ tahoma: ['arabic'] });
+  });
+
+  it('requests a face for the script of the list numbers', () => {
+    const names = (numType: string) => {
+      const accumulator = new PptxFontPreloadAccumulator('Arial', 'Arial');
+      accumulator.addSlide({ elements: [{ type: 'shape', textBody: { paragraphs: [{ bullet: { type: 'autoNum', numType },
+        runs: [{ type: 'text', text: 'Latin', fontFamily: 'Arial' }] }] } }] } as unknown as Slide);
+      return accumulator.names();
+    };
+    const latin = names('arabicPeriod');
+    expect(names('thaiNumPeriod')).toEqual([...latin, 'Noto Sans Thai']);
+    expect(names('hebrew2Minus').length).toBeGreaterThan(latin.length);
   });
 });
 
@@ -269,8 +281,8 @@ it('preloads the CJK face a slot charset leads the paint stack with, for Kana to
   }] }] } }] } as unknown as Slide;
   const fonts = new PptxFontPreloadAccumulator('Calibri', 'Calibri', undefined, undefined, 'jp');
   fonts.addSlide(slide);
-  // The run's route alone: no generic Kana demand for JP ahead of it.
-  expect(fonts.names()).toEqual(['Calibri', 'Example EA', 'Noto Sans SC', 'Noto Serif SC']);
+  // JP follows, for a source that does not serve SC.
+  expect(fonts.names()).toEqual(['Calibri', 'Example EA', 'Noto Sans SC', 'Noto Serif SC', 'Noto Sans JP', 'Noto Serif JP']);
 });
 
 it('keeps the union of stable per-slide preferences during progressive preflight', () => {

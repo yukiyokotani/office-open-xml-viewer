@@ -4,6 +4,7 @@ import {
   resolveParagraphLayoutContext,
 } from '../layout-context.js';
 import { getDefaultFontSize } from '../line-layout.js';
+import { withReferenceResults } from './reference-fields.js';
 import type { ParagraphLayoutSource } from './text.js';
 import type { BodyAcquisitionState, RetainedTableRecord } from './acquisition-context.js';
 import type { AnchorReferenceFramesInput } from './anchor-frame.js';
@@ -163,6 +164,8 @@ export function resolveStateParagraphLayoutContext(
   state: ParagraphContextState,
   paragraph: ParagraphLayoutSource,
 ): ParagraphLayoutContext {
+  // The scripts of the shown text decide the context, not the stored one's.
+  paragraph = withReferenceResults(paragraph, state.layoutServices);
   return applyNumberingContext(
     state,
     paragraph,

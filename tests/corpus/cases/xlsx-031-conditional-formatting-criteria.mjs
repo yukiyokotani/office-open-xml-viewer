@@ -20,10 +20,11 @@ const col = (c) => `$${c}$${first}:$${c}$${last}`;
 // Conditional formatting formulas with criteria functions (ECMA-376
 // §18.17.7; the _xlfn. names of MAXIFS and IFS are those Excel writes).
 // Criteria ignore case, read * and ? as wildcards and ~ as their escape; a
-// number criterion does not match text; a text never equals a number.
+// comparison with a number ignores text; a text never equals a number outside
+// them. The item "p*r" of row 5 is itself a criterion of R1 and finds "pear".
 // Every rule formats one column of its own; `rows` lists the rows it hits.
 const RULES = [
-  { name: 'COUNTIFS', formula: `COUNTIFS(${col('B')},$B${first},${col('D')},"<=10")>0`, rows: [1, 4] },
+  { name: 'COUNTIFS', formula: `COUNTIFS(${col('B')},$B${first},${col('D')},"<=10")>0`, rows: [1, 4, 5] },
   { name: 'SUMIFS', formula: `SUMIFS(${col('D')},${col('C')},$C${first})>50`, rows: [2, 4, 6] },
   { name: 'MAXIFS', formula: `$D${first}=_xlfn.MAXIFS(${col('D')},${col('C')},$C${first})`, rows: [2, 3] },
   { name: 'IFS', formula: `_xlfn.IFS($C${first}="north",$D${first}=30,$C${first}="south",$D${first}<20)`, rows: [3, 4] },

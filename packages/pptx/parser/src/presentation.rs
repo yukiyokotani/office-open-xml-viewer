@@ -9,7 +9,8 @@ use crate::fill::parse_background;
 use crate::limits::{note_layout_master_parse, pptx_internal_limits, pptx_slide_json_limit};
 use crate::markdown::{render_review_comments_md, render_slide_md, MarkdownWriter};
 use crate::master::{
-    build_master_bundle, default_text_level_colors, parse_layout, parse_master_level_bullets,
+    build_master_bundle, default_text_level_bullets, default_text_level_colors,
+    default_text_level_run_properties, parse_layout, parse_master_level_bullets,
     parse_master_level_colors, parse_master_level_run_properties, parse_master_txstyle_color,
     DefaultTextLevels, EffectiveMaster, MasterStyleTier, ParsedLayout, ParsedMaster,
 };
@@ -279,8 +280,14 @@ pub(crate) fn bootstrap_presentation(
     let pres_root = pres_doc.root_element();
 
     let sld_sz = child(pres_root, "sldSz");
-    let slide_width = sld_sz.and_then(|n| attr_i64(&n, "cx")).unwrap_or(9_144_000);
-    let slide_height = sld_sz.and_then(|n| attr_i64(&n, "cy")).unwrap_or(6_858_000);
+    // An extent that is not positive counts as absent: a slide needs an area.
+    let extent = |name| {
+        sld_sz
+            .and_then(|n| attr_i64(&n, name))
+            .filter(|extent| *extent > 0)
+    };
+    let slide_width = extent("cx").unwrap_or(9_144_000);
+    let slide_height = extent("cy").unwrap_or(6_858_000);
 
     // Ordered slide relationship identities. Keep one slot per `p:sldId`
     // even when the required `r:id` is malformed or missing, so partial
@@ -846,6 +853,8 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
                 .unwrap_or_default();
             let default_text = DefaultTextLevels {
                 colors: default_text_level_colors(dts, &theme),
+                run_properties: default_text_level_run_properties(dts, &theme),
+                bullets: default_text_level_bullets(dts, &theme),
                 ..bundle.default_text.clone()
             };
             EffectiveMaster {
@@ -907,9 +916,7 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
                 &bundle.master_anchors,
                 &bundle.master_body_pr,
                 &bundle.master_transforms,
-                &bundle.master_alignments,
-                &bundle.master_ea_ln_brk,
-                &bundle.master_spacing,
+                &bundle.master_level_paragraphs,
                 layout_theme,
                 layout_part,
                 layout_rels,

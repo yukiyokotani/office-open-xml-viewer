@@ -36,7 +36,7 @@ export interface OptionalRendererReference {
 }
 
 export const formatRenderModeGuidance: Readonly<Record<'docx' | 'xlsx' | 'pptx', string>> = {
-  docx: 'DOCX keeps page navigation, virtualized scrolling, selection, find, hyperlinks, equations, ChartEx, 3-D charts, Region Maps and the built-in TIFF codec in both modes. Worker mode moves pagination and page paint away from the UI thread. Documents that require DOM OpenType vertical-glyph selection automatically use main mode; read the loaded document\'s mode to observe that fallback.',
+  docx: 'DOCX keeps page navigation, virtualized scrolling, selection, find, hyperlinks, equations, ChartEx, 3-D charts, Region Maps and the built-in TIFF codec in both modes. Worker mode moves pagination and page paint away from the UI thread. Documents that require DOM OpenType vertical-glyph selection, or fonts that the worker cannot measure, automatically use main mode with a console warning; read the loaded document\'s mode to observe that fallback.',
   xlsx: 'XLSX keeps sheet tabs, frozen panes, scrolling, selection, find, hyperlinks, equations, ChartEx, 3-D charts, Region Maps and the built-in TIFF codec in both modes. Worker mode paints each requested sheet viewport away from the UI thread.',
   pptx: 'PPTX keeps slide navigation, virtualized scrolling, selection, find, hyperlinks, media playback, equations, ChartEx, 3-D charts, Region Maps and the built-in TIFF codec in both modes. Worker mode moves slide paint away from the UI thread; media controls and overlays remain interactive in the Viewer.',
 };
@@ -191,7 +191,7 @@ const DOCX_SHOW_TRACKED_CHANGES: ApiOption = {
   name: 'showTrackedChanges',
   type: 'boolean',
   def: 'false',
-  desc: 'Select the tracked-change markup layout from the initial load. Insertions are underlined and deletions struck through, with text and line in the author\'s colour; moves use double lines in one fixed green; changed lines receive margin bars. Because this changes line breaks and pagination, set the initial view here and use setLayoutView() or setShowTrackedChanges() for later changes.',
+  desc: 'Select the tracked-change markup layout from the initial load. Insertions are underlined and deletions struck through, with text and line in the author\'s colour; moves whose source and destination are both in the document use double lines in one fixed green, other moves look like an insertion or a deletion; changed lines receive margin bars. Because this changes line breaks and pagination, set the initial view here and use setLayoutView() or setShowTrackedChanges() for later changes.',
 };
 const DOCX_CURRENT_DATE: ApiOption = {
   name: 'currentDate',

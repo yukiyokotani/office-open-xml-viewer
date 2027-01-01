@@ -58,16 +58,19 @@ function shapedAdvancesEm(text: string): number[] {
   return characters.map((character, index) => advanceEm(character)
     - (kernedPairs[character + (characters[index + 1] ?? '')] ?? 0));
 }
+/** Font box of an East Asian character, in ems; 1 unless a test sets it. */
+let eastAsianBoxEm = 1;
 const fontPx = (font: string): number => Number.parseFloat(/([\d.]+)px/u.exec(font)?.[1] ?? '10');
 
 function measure(font: string, text: string, baseline: string): TextMetrics {
   const size = fontPx(font);
   const width = shapedAdvancesEm(text).reduce((sum, advance) => sum + advance, 0) * size;
-  const ascent = baseline === 'middle' ? size * 0.5 : size * 0.8;
+  const box = size * (/[\u2e80-\uffef]/u.test(text) ? eastAsianBoxEm : 1);
+  const ascent = baseline === 'middle' ? box * 0.5 : box * 0.8;
   return {
     width,
-    fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: size - ascent,
-    actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: size - ascent,
+    fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: box - ascent,
+    actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: box - ascent,
     actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
   } as TextMetrics;
 }
@@ -268,14 +271,18 @@ export function initParser(): Promise<unknown> {
     .then((wasmBytes) => init({ module_or_path: wasmBytes }));
 }
 
-/** Lay out a one-section document of `body` (compatibility mode 15; text
+/** Lay out a one-section document of `body` (compatibility mode 15 unless given; text
  * area 468pt wide from (72, 72), or a tbRl section) with the oracle's
  * metrics, and paint its first page on the oracle. */
 export async function paintedDocument(body: string, options: Readonly<{
+  allowFootnoteContinuation?: boolean;
   vertical?: boolean;
   section?: string;
   /** Kerned pairs, by the ems the first character's advance loses. */
   kerning?: Readonly<Record<string, number>>;
+  /** Font box of East Asian characters, in ems. */
+  eastAsianBoxEm?: number;
+  compatibilityMode?: number;
   /** Further package parts by name, with the relationships of the main
    * document part to them and their content-type declarations. */
   parts?: Readonly<Record<string, string | Uint8Array>>;
@@ -303,7 +310,7 @@ export async function paintedDocument(body: string, options: Readonly<{
       + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
       + `${options.relationships ?? ''}</Relationships>`)],
     ['word/settings.xml', encode(`<w:settings ${W}><w:compat><w:compatSetting w:name="compatibilityMode" `
-      + 'w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>')],
+      + 'w:uri="http://schemas.microsoft.com/office/word" ' + `w:val="${options.compatibilityMode ?? 15}"/></w:compat></w:settings>`)],
     ['word/document.xml', encode(`<w:document ${W} ${DRAWING}><w:body>${body}<w:sectPr>${section}</w:sectPr></w:body></w:document>`)],
     ...Object.entries(options.parts ?? {}).map(([name, content]) => (
       [name, typeof content === 'string' ? encode(content) : content] as [string, Uint8Array])),
@@ -316,13 +323,17 @@ export async function paintedDocument(body: string, options: Readonly<{
   } finally { archive.free(); }
   const model = parsed.document;
   kernedPairs = options.kerning ?? {};
+  eastAsianBoxEm = options.eastAsianBoxEm ?? 1;
   try {
-    const layout = layoutDocument(model, createLayoutServices(model, { measureContext: oracleMeasureContext() }), { currentDateMs: 0 });
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      measureContext: oracleMeasureContext(), allowFootnoteContinuation: options.allowFootnoteContinuation,
+    }), { currentDateMs: 0 });
     const { canvas, glyphs, pictures, resources } = glyphRecordingCanvas();
     await paintLayoutPage(layout, 0, canvas, { dpr: 1, scale: 1 }, resources as never);
     return { layout, model, runs: textRunsForPage(layout, 0, { scale: 1 }), glyphs, pictures };
   } finally {
     kernedPairs = {};
+    eastAsianBoxEm = 1;
   }
 }
 

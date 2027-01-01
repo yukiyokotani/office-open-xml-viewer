@@ -28,11 +28,12 @@ legacy input continues to reject with
 `OoxmlError.code === 'legacy-binary-format'`, so no migration is required for
 applications that do not opt in.
 
-These readers are experimental and deliberately narrow. Most details without
-a model equivalent are left out of an otherwise complete document or drawn as
-the nearest equivalent; some structures they cannot map still reject the whole
-document. The sections below give examples. None of the readers executes macros, fields,
-formulas, actions or embedded objects.
+These readers are experimental and deliberately narrow. Most details without a
+model equivalent are left out of an otherwise complete document or drawn as the
+nearest equivalent; some structures of DOC and XLS files that they cannot map
+still reject the whole document. The PPT reader leaves out the part that it
+cannot read. The sections below give examples. None of the readers executes
+macros, fields, formulas, actions or embedded objects.
 
 ## Enabling a source
 
@@ -84,7 +85,7 @@ custom asset pipeline pass absolute `moduleUrl` and `wasmUrl` values:
 import { createLegacyPpt } from '@silurus/ooxml-legacy-office/ppt';
 
 const legacyPpt = createLegacyPpt({
-  moduleUrl: new URL('/assets/legacy-ppt-source-module.js', location.href).href,
+  moduleUrl: new URL('/assets/legacy-ppt-source-module.mjs', location.href).href,
   wasmUrl: new URL('/assets/legacy_ppt_direct_bg.wasm', location.href).href,
 });
 const viewer = new PptxViewer(canvas, { legacyPpt });
@@ -143,9 +144,9 @@ apply to actual inflated or retained work, rather than compressed or declared
 sizes. These budgets are library policy, not Office format limits.
 
 After a source claims a file, a reader failure rejects the load: there is no fallback to another source or to
-the OOXML path. Password-protected legacy binaries, pre-CFB Office formats and
-unsupported binary structures are rejected by the readers. These checks are
-structural, never filename-based.
+the OOXML path. The readers reject password-protected legacy binaries and
+unsupported binary structures. Pre-CFB Office formats are not claimed and take
+the OOXML path. These checks are structural, never filename-based.
 
 After admission, representational rejections use the viewer-owned `OoxmlError`
 with `code: 'unsupported-content'` and frozen, content-free details:
@@ -158,8 +159,8 @@ modes and Node. Background failures use the same error through `onError`.
 ### Difference from the OpenDocument readers
 
 The two optional reader packages currently follow different policies. The
-legacy readers reject the whole document with `unsupported-content` when they
-meet some structures they cannot map. The OpenDocument readers
+legacy DOC and XLS readers reject the whole document with `unsupported-content`
+when they meet some structures they cannot map. The OpenDocument readers
 (`@silurus/ooxml-opendocument`, see [opendocument.md](./opendocument.md))
 render every feature they read and reject only corrupt, encrypted or unsafe
 input, or input over a resource limit. Keep a conversion fallback for legacy
@@ -172,7 +173,6 @@ their own meaning. Native budgets without measured resource records remain
 ordinary errors, as does cursor misuse. Input size guards remain `RangeError`.
 The source module protocol is v2; rebuild custom modules using the documented
 model-source rejection signal and install matching viewer/companion versions.
-No migration is required for applications that do not enable model sources.
 
 ## Experimental direct DOC source
 
@@ -284,12 +284,13 @@ supports:
   document. A field nested inside another field's instruction is hidden and
   is not checked against this list.
 
-Footnotes and endnotes become DOCX notes. Word numbers notes per section;
-when that numbering is not what the document-wide model produces, the reader
-writes each automatic mark as text, and in those marks number formats other
-than Arabic, Roman, letters and Chicago symbols are written as Arabic
-numbers. A per-page restart counts continuously across pages. A custom
-reference mark shows its own text and uses no number.
+Footnotes and endnotes become DOCX notes. Word numbers notes per section.
+Where neither the document-wide numbering of the model nor, for footnotes that
+restart on each page, its numbering per section gives the same numbers, the
+reader writes each automatic mark as text; in those marks number formats other
+than Arabic, Roman, letters and Chicago symbols are written as Arabic numbers. Footnotes that restart on each page do so, except where the reader
+writes the marks as text; those count on across pages. A custom reference mark
+shows its own text and uses no number.
 
 Section text flow is read per section. Horizontal-in-vertical runs are
 rendered only in body paragraphs of sections with upright East Asian vertical
@@ -340,21 +341,20 @@ try {
 
 The direct source is an experimental, bounded subset, not a full-fidelity
 PowerPoint implementation. Besides Markdown and ZIP accounting, it does not
-load the presentation's embedded fonts.
+read audio or video or load the presentation's embedded fonts.
 
 A slide's own `SlideShowSlideInfoAtom.fHidden` marks it hidden; hidden slides
 and their content remain in the presentation. Display follows the existing
 `PptxViewer` `hiddenSlideMode` option, whose default remains `'show'`.
 
 An embedded or linked OLE object is drawn from the presentation picture the
-file stores for it; the object itself is never read or activated. Some OLE
-structures, for example an OLE group shape, reject the document.
+file stores for it; the object itself is never read or activated. Without a
+readable picture a frame is drawn.
 
 Some modern Office-saved PPT files also store DrawingML for a shape in an
 alternative shape XML part. Depending on how it compares with the binary
-shape, the reader draws the alternative or the binary projection, and some
-disagreements reject the load. The comparison rules are documented in the
-reader source (`packages/legacy-office/parser/src/ppt/metro.rs`).
+shape, the reader draws the alternative or the binary projection. The
+comparison rules are documented in the reader source (`packages/legacy-office/parser/src/ppt/metro.rs`).
 
 ## Experimental direct XLS source
 
@@ -385,9 +385,10 @@ loads, for example AutoFilter criteria, list validations whose drop-down is
 suppressed, inactive conditional-formatting rules, the comment box Excel
 keeps visible on the sheet, and drawing shadows. An OLAP PivotTable shows its
 stored cells without the PivotTable layout. Other structures the model cannot
-state reject the workbook, for example a conditional-formatting rule without
-a stated priority. Page setup, headers, footers and page breaks are not part
-of the model; print areas and titles are defined names.
+state reject the workbook, for example a sheet that mixes
+conditional-formatting rules with and without a stated priority. Page setup,
+headers, footers and page breaks are not part of the model; print areas and
+titles are defined names.
 
 Worksheet visibility, including very hidden sheets, is kept as model
 metadata; display follows the existing `XlsxViewer` `hiddenSheetMode` option,

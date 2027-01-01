@@ -357,14 +357,12 @@ describe('reviewed note admission regressions', () => {
     } finally { finalizer.mockRestore(); policy.mockRestore(); }
   });
 
-  it('preserves admission geometry when recovered columns fail finalization', () => {
+  it('opens a document whose recovered columns pass the page edge', () => {
     const model = document('footnote', Array.from({ length: 9 }, () => paragraph('n;')), 11, 3);
     model.section.columns = { count: 3, spacePt: 10, equalWidth: false, sep: false,
       cols: [40, 60, 80].map(widthPt => ({ widthPt, spacePt: 10 })) };
     model.body = [paragraph('before;'), paragraph('before;'), ...model.body] as BodyElement[];
-    expect(() => render(model, false)).toThrow(expect.objectContaining({
-      name: 'FootnoteAdmissionOverflowError', reservePt: 96, admissionChargePt: 106, freshPageExtentPt: 80,
-    }));
+    expect(() => render(model, false)).not.toThrow();
   });
 
   it('charges every repeated table materialization before an inner recovery loop can fan out', () => {
@@ -576,6 +574,40 @@ describe('reviewed note admission regressions', () => {
       // paragraph acquisitions; the allowance is independent of page count.
       expect(work).toBeLessThanOrEqual(2500 * count);
     } finally { spy.mockRestore(); }
+  });
+
+  it('ends the search for a note that no page of two columns holds whole', () => {
+    // Without continuation every trial reaches the reference and leaves a rest
+    // of its note. The group to try next has to be smaller than the last one.
+    const model = document('footnote', [paragraph('before;'), paragraph('tall;', 120), paragraph('after;')], 15, 2);
+    model.body = [table([model.body[0] as DocParagraph]), paragraph('end;')];
+    const layout = render(model, false);
+    expectConserved(layout, { '7': 'before;tall;after;' });
+    expect(layout.pages).toHaveLength(2);
+  });
+
+  it('gives a recovered note its allowance in each pagination of the body', () => {
+    const policy = new NoteOverflowPolicy();
+    const rejected = new Error('rejected');
+    policy.openBodyPass();
+    policy.recover(new NoteOverflowRecoveryRequired('footnote', ['7'], rejected));
+    policy.charge('footnote', '7', 1, NOTE_RECOVERY_WORK_MULTIPLIER * 2);
+    expect(() => policy.charge('footnote', '7', 1, 1)).toThrow(rejected);
+    policy.openBodyPass();
+    policy.charge('footnote', '7', 1, NOTE_RECOVERY_WORK_MULTIPLIER * 2);
+    expect(() => policy.charge('footnote', '7', 1, 1)).toThrow(rejected);
+
+    // A table anchored to the margin settles in a second pagination.
+    const passes = vi.spyOn(NoteOverflowPolicy.prototype, 'openBodyPass');
+    try {
+      const model = document('footnote', [paragraph('before;'), paragraph('tall;', 120), paragraph('after;')], 15, 2);
+      model.body = [{ ...table([model.body[0] as DocParagraph]), tblpPr: {
+        leftFromText: 5, rightFromText: 5, topFromText: 0, bottomFromText: 0, vertAnchor: 'margin', horzAnchor: 'margin',
+        horzSpecified: true, tblpX: 10, tblpY: 30, tblpXSpec: null, tblpYSpec: null,
+      } } as unknown as BodyElement, paragraph('end;')];
+      expectConserved(render(model), { '7': 'before;tall;after;' });
+      expect(passes.mock.calls.length).toBeGreaterThan(1);
+    } finally { passes.mockRestore(); }
   });
 
   it("keeps independent recovery allowances and the execution's first rejection across groups", () => {

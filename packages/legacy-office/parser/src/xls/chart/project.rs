@@ -343,6 +343,7 @@ fn text_lines(
                 font_face: name,
                 language: None,
                 baseline: None,
+                letter_spacing: None,
                 paragraph_align: None,
             });
         }
@@ -379,6 +380,7 @@ fn title_runs(
         font_face: None,
         language: None,
         baseline: None,
+        letter_spacing: None,
         paragraph_align: None,
     };
     let mut joined = Vec::new();

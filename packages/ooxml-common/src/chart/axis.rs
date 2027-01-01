@@ -1086,10 +1086,21 @@ pub(super) fn extract_axis_tick_label_pos(axis_node: Node) -> Option<String> {
 /// body properties so a title's rotation isn't misread. Returns the raw
 /// 60000ths-degree integer; `None` when absent or 0 is not written (renderer
 /// treats absent as 0, byte-stable). A value like `-2700000` = -45°.
+///
+/// A vertical text direction (`vert`, §20.1.10.83) turns the labels by a right
+/// angle, clockwise for all but `vert270`. The user interface of Office offers
+/// no angle beside it, so it takes the place of `rot`. The directions that
+/// stack upright characters are drawn like `vert` until they have a layout.
 pub(super) fn extract_axis_tick_label_rotation(axis_node: Node) -> Option<i32> {
     let txpr = child(axis_node, "txPr")?;
     let body_pr = child(txpr, "bodyPr")?;
-    body_pr.attribute("rot").and_then(|v| v.parse::<i32>().ok())
+    match body_pr.attribute("vert") {
+        Some("vert270") => Some(-5_400_000),
+        Some("vert" | "eaVert" | "mongolianVert" | "wordArtVert" | "wordArtVertRtl") => {
+            Some(5_400_000)
+        }
+        _ => body_pr.attribute("rot").and_then(|v| v.parse::<i32>().ok()),
+    }
 }
 
 /// chartEx (`<cx:chartSpace>`) axis visibility. ChartEx encodes the

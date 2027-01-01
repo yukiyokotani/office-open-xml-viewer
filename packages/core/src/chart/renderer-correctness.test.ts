@@ -6565,7 +6565,8 @@ describe('bar chart authored layout and fills', () => {
     }), RECT, 1);
     const title = rec.texts.find(text => text.text === 'Readiness score');
     expect(title).toBeDefined();
-    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + (title?.width ?? 0) / 2, 4);
+    // 3 pt between the frame and the text.
+    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + 3 + (title?.width ?? 0) / 2, 4);
     expect(title?.x).toBeLessThan(RECT.w / 2);
   });
 
@@ -6581,7 +6582,8 @@ describe('bar chart authored layout and fills', () => {
 
     const title = rec.texts.find(text => text.text === 'Readiness score by pillar');
     expect(title).toBeDefined();
-    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + (title?.width ?? 0) / 2, 4);
+    // 3 pt between the frame and the text.
+    expect(title?.x).toBeCloseTo(RECT.w * 0.13 + 3 + (title?.width ?? 0) / 2, 4);
   });
 
   it('uses a series pattern fill for bars and legend swatches', () => {
@@ -7007,7 +7009,7 @@ describe('bar chart authored layout and fills', () => {
     expect(rec.rects).toContainEqual({ x: 64, y: 72, w: 320, h: 108, fs: '#FFFFFF' });
     expect(rec.strokeRects).toContainEqual({
       x: 64.25, y: 72.25, w: 319.5, h: 107.5,
-      ss: '#808080', lw: 0.5, dash: [0.75, 1.5], cap: 'round', join: 'round',
+      ss: '#808080', lw: 0.5, dash: [0, 2], cap: 'round', join: 'round',
     });
   });
 
@@ -9773,6 +9775,38 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
     // it went through the §18.8.30 engine rather than toLocaleString().
     expect(rec.texts.some(t => t.text.includes('1234567'))).toBe(true);
     expect(rec.texts.every(t => !t.text.includes('1,234,567'))).toBe(true);
+  });
+
+  // Excel's PDFs of xlsx-018: the last two labels stand on the axis, the last one
+  // also left of the middle of its bar.
+  it('keeps outside waterfall labels within the plot', () => {
+    const values = [1, -0.5, -0.25, -0.125, -0.1, -0.00625];
+    const categories = ['a', 'b', 'c', 'd', 'e', 'a long last category'];
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'waterfall', categories,
+      catAxisHidden: true, valMin: 0, valMax: 1.5, dataLabelFontSizeHpt: 800,
+      series: [series({ values, seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false, textBodyAuthored: true } })],
+    }), RECT, 1);
+    const labels = categories.map(category => rec.texts.find(({ text }) => text.startsWith(`${category} `))!);
+    expect(labels[5].y).toBeCloseTo(labels[4].y, 5);
+    expect(labels[4].y).toBeGreaterThan(labels[3].y);
+    // The bars stand evenly apart, and only the last label moves to the left.
+    const step = labels[1].x - labels[0].x;
+    expect(labels[4].x - labels[3].x).toBeCloseTo(step, 5);
+    expect(labels[5].x - labels[4].x).toBeLessThan(step - 1);
+  });
+
+  it('does not bring back the label of a waterfall bar that ends outside the plot', () => {
+    const top = (valMax: number): number => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'waterfall', categories: ['a'], valMin: 0, valMax, dataLabelFontSizeHpt: 800,
+        series: [series({ values: [100], seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false } })],
+      }), RECT, 1);
+      return rec.texts.find(({ text }) => text === 'a 100')?.y ?? -Infinity;
+    };
+    expect(top(50)).toBeLessThan(top(100));
   });
 
   // Excel's PDFs: labels stand 0, 1.5, 3.6 and 10 pt from the bar with these insets.
@@ -16190,7 +16224,7 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
     }), RECT, 1);
 
     expect(rec.strokes).toContainEqual(expect.objectContaining({
-      ss: '#ED7D31', lw: 2.5, dash: [15, 7.5],
+      ss: '#ED7D31', lw: 2.5, dash: [10, 7.5],
     }));
   });
 
@@ -18363,7 +18397,7 @@ describe('CH6 — axis scale model', () => {
     }), RECT, 1);
     expect(direct.segs.some(segment =>
       segment.ss === '#112233' && segment.dash.length === 2
-        && segment.dash[0] === 1 && segment.dash[1] === 2
+        && segment.dash[0] === 1 && segment.dash[1] === 1
     )).toBe(true);
     expect(direct.segs.some(segment => segment.ss === '#AABBCC')).toBe(false);
 
@@ -19750,7 +19784,7 @@ describe('radar value-axis planning', () => {
       valAxisMajorGridlines: false,
     }), RECT, 1);
     expect(styled.strokes).toContainEqual(expect.objectContaining({
-      ss: '#2468AC', lw: 2, dash: [12, 6], cap: 'round', join: 'bevel',
+      ss: '#2468AC', lw: 2, dash: [6, 8], cap: 'round', join: 'bevel',
     }));
 
     const markers = recordingCtx();
@@ -27508,6 +27542,23 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
     expect(cat()[0].y).toBeCloseTo(level(30), 6);
     first.forEach(y => expect(y).toBeCloseTo(level(30), 6));
     second.forEach((y, index) => expect(y).toBeCloseTo(level([30, 40, 50, 30, 20][index]), 6));
+  });
+
+  it('starts an area beside horizontal bars where the category axis crosses', () => {
+    // PowerPoint controls: a reversed value axis hangs the area from the top
+    // edge; with negative values it starts at zero inside the plot.
+    for (const [over, side] of [[{}, 1], [{ valAxisOrientation: 'maxMin' }, 0]] as const) {
+      const { rec, plot, bottom } = render({
+        ...over, chartType: 'clusteredBarH',
+        series: [
+          series({ values: [2, 3, 1, 2, 1], color: '123456', seriesType: 'bar' }),
+          series({ values: [1, 2, 3, 2, 1], color: '654321', seriesType: 'area' }),
+        ],
+      });
+      const area = rec.filledPaths.find(path => path.fillStyle === '#654321')!;
+      const base = side ? bottom : plot.y;
+      area.points.slice(-5).forEach(point => expect(point.y).toBeCloseTo(base, 6));
+    }
   });
 
   it('keeps stacked columns on zero beside an axis that crosses elsewhere', () => {

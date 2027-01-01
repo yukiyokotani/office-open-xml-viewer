@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { metafile } from '../../../src/metafile';
+import { OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError, metafile } from '../../../src/metafile';
 import { installImageBitmapShim, installOffscreenCanvasShim, type NodeCanvasFactory } from './render.ts';
 import { loadSkiaForTests } from './test-imports';
 
@@ -149,5 +149,19 @@ describe.skipIf(!skia)('@silurus/ooxml/metafile in Node', () => {
     expect(await metafile.render(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
     expect(await metafile.render(wmf())).toBeNull();
     expect(await metafile.render(emf())).toBeNull();
+  });
+
+  it('rejects a picture beyond a processing limit with the error of the entry', async () => {
+    const points = 0x100001;
+    const blank = emf();
+    const eof = blank.length - 20;
+    const file = new Uint8Array(blank.length + 28 + points * 4);
+    file.set(blank.subarray(0, eof));
+    file.set(le(4, 86, 28 + points * 4, 0, 0, 100, 100, points), eof); // POLYGON16
+    file.set(blank.subarray(eof), file.length - 20);
+    const error = await metafile.render(file, { targetWidthPx: 20 }).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(OoxmlDecodedImageLimitError);
+    expect(isOoxmlDecodedImageLimitError(error)).toBe(true);
+    expect(error).toMatchObject({ metric: 'metafile-record-points', observed: points });
   });
 });

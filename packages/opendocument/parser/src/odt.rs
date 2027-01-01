@@ -35,8 +35,8 @@ use crate::style::{
     Cascade, Family, Group, Scope, Style, StyleRef, StyleSheet, LOEXT_GRAPHIC, PARAGRAPH, TEXT,
 };
 use crate::xml::{
-    self, Stepped, NS_DRAW, NS_FO, NS_LOEXT, NS_OFFICE, NS_STYLE, NS_SVG, NS_TABLE, NS_TEXT,
-    NS_XLINK,
+    self, Stepped, NS_DRAW, NS_DRAWOOO, NS_FO, NS_LOEXT, NS_OFFICE, NS_STYLE, NS_SVG, NS_TABLE,
+    NS_TEXT, NS_XLINK,
 };
 use docx_model::owned_cursor::OwnedDocumentResource;
 use docx_model::{
@@ -280,6 +280,7 @@ fn read_documents<'a>(
         intrinsic: HashMap::new(),
         page_objects: BTreeMap::new(),
         group_anchor: None,
+        backdrop: None,
         group_depth: 0,
         page_object_nodes: HashSet::new(),
         rejected_images: HashSet::new(),
@@ -341,6 +342,9 @@ fn read_documents<'a>(
         // (LIBREOFFICE_FONT_LINE_BOX).
         libre_office_ms_word_grid_metrics: reader.settings.word_grid_metrics,
         libre_office_no_external_leading: reader.settings.no_external_leading,
+        // AdjustTableLineHeightsToGridHeight: a page's line grid reaches the
+        // lines in table cells, as adjustLineHeightInTable does (§17.15.3.1).
+        adjust_line_height_in_table: Some(!reader.settings.no_table_grid),
         // fo:keep-together on a row maps to cantSplit; what Word does with
         // such a row past the page, and with header rows above it, was
         // measured in Word documents only.
@@ -482,8 +486,11 @@ struct Reader<'a> {
     level_cache: HashMap<(Scope, String, u32), list::Level<'a>>,
     /// Each master page's own region stories, built once.
     region_cache: HashMap<String, Rc<page::MasterStories>>,
-    /// The anchor type of the enclosing drawing group (its members take it).
-    group_anchor: Option<&'static str>,
+    /// The anchor of the enclosing drawing group (its members take it).
+    group_anchor: Option<Rc<draw::GroupAnchor<'a>>>,
+    /// The colour behind the text of the enclosing shape or frame
+    /// (`backdrop_of`), where its paragraphs have none of their own.
+    backdrop: Option<String>,
     /// Drawing groups enclosing the current drawing: their members are not
     /// anchored objects of their own (never page objects).
     group_depth: usize,
@@ -872,6 +879,15 @@ impl<'a> Reader<'a> {
         self.inline(node, 0, &mut inline, 0)?;
         collected.floating = std::mem::take(&mut self.breaking_frames);
         self.emit_runs(&mut inline, &mut collected.paragraph)?;
+        // An empty line of a page with a line grid (LayoutFlags::
+        // asian_empty_lines): its height is that of the Asian text.
+        let grid_page = self.page_writing.1 && !self.page_writing.0;
+        if self.settings.asian_empty_lines && grid_page && collected.paragraph.runs.is_empty() {
+            let family = mark_asian.family.to_string();
+            collected.paragraph.default_font_size = Some(mark_asian.size);
+            collected.paragraph.default_font_family = Some(family);
+            collected.paragraph.paragraph_mark_font_facts = Some(mark_asian.font_facts());
+        }
         let mut drop_cap = self.drop_cap(
             &properties,
             inline.contexts[0].styles.clone(),
@@ -903,16 +919,23 @@ impl<'a> Reader<'a> {
             }
             collected.paragraph.runs.splice(0..0, hosted);
         }
-        if let Some(shading) = collected.paragraph.shading.clone() {
+        let shading = collected.paragraph.shading.as_ref();
+        if let Some(ground) = shading.or(self.backdrop.as_ref()) {
             // §20.395 automatic colour (also an unset colour) over the
-            // paragraph background, resolved as LibreOffice paints it.
-            let resolved = text::libreoffice_automatic_color(&shading);
-            for run in &mut collected.paragraph.runs {
-                if let DocRun::Text(text) = run {
-                    if text.color.is_none() && text.background.is_none() {
+            // paragraph background, else over the fill of the shape or
+            // frame, resolved as LibreOffice paints it.
+            let resolved = text::libreoffice_automatic_color(ground);
+            let cap = drop_cap.iter_mut().flat_map(|cap| &mut cap.runs);
+            for run in collected.paragraph.runs.iter_mut().chain(cap) {
+                match run {
+                    DocRun::Text(text) if text.color.is_none() && text.background.is_none() => {
                         text.color = Some(resolved.to_string());
                         text.color_auto = false;
                     }
+                    DocRun::Field(field) if field.color.is_none() && field.background.is_none() => {
+                        field.color = Some(resolved.to_string());
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1106,6 +1129,19 @@ impl<'a> Reader<'a> {
     /// (O(1): the markers in it are counted as they are pushed).
     fn has_body_content(&self) -> bool {
         self.blocks.len() > self.section_markers
+    }
+
+    /// The width of every text column at the current block, or None where the
+    /// columns differ: the column a block falls in is known to the layout only.
+    fn column_width(&self) -> Option<f64> {
+        let columns = self.sections.last().and_then(|s| s.columns.as_ref());
+        match columns.map(|columns| columns.cols.as_slice()) {
+            None | Some([]) => Some(self.text_width),
+            Some([first, rest @ ..]) => rest
+                .iter()
+                .all(|column| (column.width_pt - first.width_pt).abs() < 0.05)
+                .then_some(first.width_pt),
+        }
     }
 
     /// Text area of the current master page.
@@ -1361,9 +1397,15 @@ impl<'a> Reader<'a> {
                 },
             }
         }
-        // style:join-border (default true) merges equal borders of
-        // consecutive paragraphs, as DOCX does for identical borders.
-        if any_border && borders.top.is_some() && borders.bottom.is_some() {
+        // style:join-border (default true) draws one box around consecutive
+        // paragraphs with equal borders, without a line between them, as the
+        // DOCX layout does for identical borders. Boxes that are not joined
+        // keep a line between them.
+        if any_border
+            && borders.top.is_some()
+            && borders.bottom.is_some()
+            && cascade.get(NS_STYLE, "join-border") == Some("false")
+        {
             borders.between = borders.bottom.clone();
         }
         let autospace = cascade.get(NS_STYLE, "text-autospace").map(|v| v != "none");
@@ -1645,6 +1687,18 @@ impl<'a> Reader<'a> {
                         .min((self.text_height - line).max(0.0));
                     paragraph.space_after = 0.0;
                     paragraph.contextual_spacing = false;
+                    if let (false, false, Some((bottom, ..))) =
+                        (collected.floating.is_empty(), restart, previous)
+                    {
+                        // A frame is placed below the bottom margin above it,
+                        // not below the top margin of its own paragraph. No
+                        // spaces fold across the table, so the gap is split
+                        // and the paragraph itself stays.
+                        if let Some(Finished::Element(BodyElement::Paragraph(p))) = out.last_mut() {
+                            p.space_after = bottom.min(paragraph.space_before);
+                            paragraph.space_before -= p.space_after;
+                        }
+                    }
                     break_pending = collected.page_break_after;
                     column_pending = false;
                     previous = Some((

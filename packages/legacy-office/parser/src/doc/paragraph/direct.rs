@@ -64,9 +64,10 @@ impl Properties {
             run_revisions: Vec::new(),
             complex_field_boundaries: Vec::new(),
             bookmarks: Vec::new(),
+            bookmarks_before: Vec::new(),
             comment_marks: Vec::new(),
             shading: match &self.shading {
-                Some(ShadingFill::Rgb(fill)) => Some(fill.clone()),
+                Some(ShadingFill::Rgb(fill) | ShadingFill::OverAuto(fill)) => Some(fill.clone()),
                 Some(ShadingFill::None) | None => None,
             },
             page_break_before: self.flag("pageBreakBefore", false),

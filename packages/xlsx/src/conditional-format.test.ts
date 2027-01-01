@@ -256,6 +256,106 @@ describe('dataBar — bar ratio (ECMA-376 §18.3.1.28)', () => {
     expect([0, 5, 10].map((value) => ratioAt(value, [0, 10], [10, 90]))).toEqual([0.1, 0.5, 0.9]);
   });
 
+  type BarOptions = { bounds?: (string | number)[]; lengths?: number[]; rtl?: boolean };
+  function bars(values: number[], axis: object | undefined, { bounds = ['autoMin', 'autoMax'], lengths, rtl }: BarOptions = {}) {
+    const [min, max] = bounds.map((b) => (typeof b === 'number' ? { kind: 'num', value: String(b) } : { kind: b, value: null }));
+    const rule = { type: 'dataBar', color: '#638EC6', min, max, priority: 1, gradient: false, axis, lengths } as CfRule;
+    const sheet = sheetFromColumn(values, [{ sqref: [fullColumnSqref(values.length)], rules: [rule] }]);
+    const ctx = compileCf({ ...sheet, rightToLeft: rtl });
+    return values.map((value) => {
+      const { start, ratio, leftward, axis: zero, color } = evaluateCf(numCell(0, 0, value), 0, 0, ctx, []).dataBar!;
+      return [+start.toFixed(3), +ratio.toFixed(3), !!leftward, zero === undefined ? null : +zero.toFixed(3), color];
+    });
+  }
+  const spans = (...args: Parameters<typeof bars>) => bars(...args).map(([start, ratio]) => [start, ratio]);
+  const red = { negativeColor: '#FF0000', color: '#000000' };
+  const mixed = [-10, -5, 5, 20];
+
+  // The numbers of the tests of an axis are those of Windows Excel PDFs.
+  it('automatic bounds take in zero', () => {
+    expect(bars([100, 120], red)).toEqual([[0, 0.833, false, null, '#638EC6'], [0, 1, false, null, '#638EC6']]);
+    expect(spans([100, 110, 120], red, { bounds: ['min', 'max'] })).toEqual([[0, 0], [0, 0.5], [0, 1]]);
+    expect(bars([-20, -5], red)).toEqual([[0, 1, true, null, '#FF0000'], [0.75, 0.25, true, null, '#FF0000']]);
+  });
+
+  it('negative bars run left from the axis and the others right', () => {
+    expect(bars(mixed, red)).toEqual([
+      [0, 0.333, true, 0.333, '#FF0000'], [0.167, 0.167, true, 0.333, '#FF0000'],
+      [0.333, 0.167, false, 0.333, '#638EC6'], [0.333, 0.667, false, 0.333, '#638EC6'],
+    ]);
+  });
+
+  it('bounds of any kind cut the bars', () => {
+    expect(spans([2, 6, 8, 20], red, { bounds: [5, 10] })).toEqual([[0, 0], [0, 0.2], [0, 0.6], [0, 1]]);
+    expect(spans([-30, -15, -5, 3], red, { bounds: [-20, -2] })).toEqual([[0, 1], [0.278, 0.722], [0.833, 0.167], [1, 0]]);
+    expect(spans(mixed, red, { bounds: [-5, 10] })).toEqual([[0, 0.333], [0, 0.333], [0.333, 0.333], [0.333, 0.667]]);
+    expect(spans(mixed, red, { bounds: [10, -10] })).toEqual([[0, 0.5], [0.25, 0.25], [0.5, 0.25], [0.5, 0.5]]);
+    expect(spans(mixed, red, { bounds: [0, 20] }).map((bar) => bar[1])).toEqual([0, 0, 0.25, 1]);
+  });
+
+  it('equal bounds give a value of theirs half a cell, and zero an axis', () => {
+    expect(spans([7, 7], red, { bounds: ['min', 'max'] })[0]).toEqual([0, 0.5]);
+    expect(spans([-7, -7], red, { bounds: ['min', 'max'] })[0]).toEqual([0.5, 0.5]);
+    expect(spans([7, 7], red)[0]).toEqual([0, 1]);
+    expect(spans([2, 5, 7, -3], red, { bounds: [5, 5] })).toEqual([[0, 0], [0, 0.5], [0, 1], [0, 0]]);
+    expect(bars([0, 0], red)[0]).toEqual([0.5, 0, false, 0.5, '#638EC6']);
+  });
+
+  it('shortest and longest lengths share out around the axis', () => {
+    const lengths = [10, 90];
+    expect(bars(mixed, red, { lengths }).map((bar) => bar.slice(0, 4))).toEqual([
+      [0.05, 0.317, true, 0.367], [0.183, 0.183, true, 0.367], [0.367, 0.183, false, 0.367], [0.367, 0.583, false, 0.367],
+    ]);
+    expect(spans([2, 20], red, { lengths })).toEqual([[0, 0.13], [0, 0.85]]);
+    expect(bars([-20, -2], red, { lengths })[0]).toEqual([0.05, 0.85, true, 0.9, '#FF0000']);
+    expect(spans([2, 6, 8, 20], red, { lengths, bounds: [5, 10] })).toEqual([[0, 0.1], [0, 0.26], [0, 0.58], [0, 0.9]]);
+    expect(spans(mixed, { ...red, position: 'middle' }, { lengths })).toEqual([[0.25, 0.25], [0.35, 0.15], [0.5, 0.15], [0.5, 0.45]]);
+  });
+
+  it('a value beyond a bound of zero keeps to the side of the bars', () => {
+    const lengths = [10, 90];
+    expect(bars(mixed, red, { lengths, bounds: [0, 20] })).toEqual([
+      [0, 0.05, false, null, '#FF0000'], [0, 0.05, false, null, '#FF0000'],
+      [0, 0.25, false, null, '#638EC6'], [0, 0.85, false, null, '#638EC6'],
+    ]);
+    expect(bars(mixed, red, { lengths, bounds: [-10, 0] }).map((bar) => bar.slice(0, 4))).toEqual([
+      [0.05, 0.85, true, 0.9], [0.45, 0.45, true, 0.9], [0.9, 0.05, false, 0.9], [0.9, 0.05, false, 0.9],
+    ]);
+    expect(bars([-30, -15, -5, 3], red, { lengths, bounds: [-20, -2] })).toEqual([
+      [0, 0.9, true, 0.9, '#FF0000'], [0.222, 0.678, true, 0.9, '#FF0000'],
+      [0.667, 0.233, true, 0.9, '#FF0000'], [0.8, 0.1, true, 0.9, '#638EC6'],
+    ]);
+    expect(spans(mixed, red, { bounds: [0, 0] })).toEqual([[0, 0.5], [0, 0.5], [0.5, 0.5], [0.5, 0.5]]);
+    expect(spans([0, 0], { ...red, position: 'none' })[0]).toEqual([0, 0.5]);
+  });
+
+  it('shares out unequal ends', () => {
+    expect(spans(mixed, red, { lengths: [20, 100] })).toEqual([[0, 0.367], [0.133, 0.233], [0.367, 0.233], [0.367, 0.633]]);
+    expect(spans(mixed, red, { lengths: [0, 50] })).toEqual([[0.25, 0.167], [0.333, 0.083], [0.417, 0.083], [0.417, 0.333]]);
+  });
+
+  it('takes the position of the axis and leaves out one without a colour', () => {
+    const middle = { ...red, position: 'middle' };
+    expect(bars([-10, 20], middle)).toEqual([[0.25, 0.25, true, 0.5, '#FF0000'], [0.5, 0.5, false, 0.5, '#638EC6']]);
+    expect(spans([2, 6, 8, 20], middle, { bounds: [5, 10] })).toEqual([[0.5, 0.25], [0.5, 0.3], [0.5, 0.4], [0.5, 0.5]]);
+    expect(bars([-10, 20], { ...red, position: 'none' })).toEqual([[0, 0, false, null, '#FF0000'], [0, 1, false, null, '#638EC6']]);
+    expect(bars([-10, 20], { ...red, color: undefined })[0]).toEqual([0, 0.333, true, null, '#FF0000']);
+  });
+
+  it('runs in the direction of the rule, else of the sheet', () => {
+    const mirrored = [[0.667, 0.333, false, 0.667, '#FF0000'], [0, 0.667, true, 0.667, '#638EC6']];
+    expect(bars([-10, 20], { ...red, direction: 'rightToLeft' })).toEqual(mirrored);
+    expect(bars([-10, 20], red, { rtl: true })).toEqual(mirrored);
+    expect(bars([-10, 20], { ...red, direction: 'leftToRight' }, { rtl: true })).toEqual(bars([-10, 20], red));
+    expect(bars([0, 5, 10], undefined, { bounds: ['min', 'max'], rtl: true })[1]).toEqual([0.5, 0.5, true, null, '#638EC6']);
+  });
+
+  it('a rule without the extension has no axis', () => {
+    expect(bars([-10, 20], undefined, { bounds: ['min', 'max'] })).toEqual([
+      [0, 0, false, null, '#638EC6'], [0, 1, false, null, '#638EC6'],
+    ]);
+  });
+
   it('clamps below-min and above-max into [0,1]', () => {
     expect(ratioAt(-5, [-5, 0, 10])).toBe(0);
     expect(ratioAt(10, [0, 5, 10])).toBe(1);

@@ -18,6 +18,7 @@ import type {
   Duotone,
   Fill,
   HyperlinkTarget,
+  Stroke,
 } from '@silurus/ooxml-core';
 
 export type { TextLayoutService } from './text.js';
@@ -677,6 +678,10 @@ export type ImagePaintResourceDescriptor = Readonly<{
    * painted bounds (independent of `intrinsicSize`). */
   tile?: DeepReadonly<import('@silurus/ooxml-core').TileInfo>;
   blipEffects?: DeepReadonly<import('@silurus/ooxml-core').BlipEffect[]>;
+  /** The geometry of `pic:spPr` that cuts the picture; absent for its box. */
+  geometry?: import('@silurus/ooxml-core').DrawingMLShapeGeometry;
+  /** `pic:spPr/a:ln`, painted outside the picture. */
+  outline?: DeepReadonly<Stroke>;
   /** Host shape orientation for CT_Blip effects on a shape blip fill
    * (§20.1.8.45/.49 rotWithShape): the fill paints inside the rotated shape,
    * so the image itself carries no rotation but its page-fixed effects must
@@ -879,6 +884,9 @@ export interface WrapExclusion {
    * upright table, up to the column's edge or another exclusion) holds text
    * only when it is at least this wide. */
   readonly leastBoundedGapPt?: number;
+  /** The frame of a drop cap (§17.3.1.11 w:dropCap): its edges bound strips
+   * like those of a drawing (`word-keep-lines-picture-strips`). */
+  readonly dropCap?: true;
 }
 
 /** @internal Occurrence-keyed DrawingML object bounds for §20.4.2.3.
@@ -1070,6 +1078,13 @@ export interface TableRowLayout extends LayoutNodeBase {
   readonly heightPt: number;
   readonly contentHeightPt: number;
   readonly repeatedHeader?: boolean;
+  /** What the row needs below its advance where a fragment of the table ends
+   * after it (its bottom rule, the outer cell spacing), for the balance of
+   * columns; absent when none. */
+  readonly closingRulePt?: number;
+  /** What the row needs above its advance where a fragment of a table with
+   * cell spacing starts with it; absent without cell spacing. */
+  readonly openingSpacingPt?: number;
   /** {@link TableRowLayoutInput.keepNext}, for the balance of columns. */
   readonly keepNext?: true;
 }
@@ -1186,6 +1201,8 @@ export type FloatRegistryEntryPt =
        * none, which a tblOverlap="never" table after it in the body avoids
        * (`word-never-table-page-displacement`). */
       readonly avoidedByTablesAfter?: number;
+      /** WrapExclusion.dropCap. */
+      readonly dropCap?: true;
     }>;
 
 export type FloatRegistryCoordinateSpace = Exclude<
@@ -1918,6 +1935,9 @@ export interface TableRowLayoutInput {
    * margins (WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS). */
   readonly heightPt: number | null;
   readonly heightRule: 'auto' | 'atLeast' | 'exact';
+  /** Not DocxCompatProfile.rowMinimumInsideCellMargins: the least height
+   * counts once for a row that is cut, not for each of its parts. */
+  readonly minimumOfWholeRow?: true;
   /** Effective §17.4.43/.44/.45 dxa spacing for this row. */
   readonly cellSpacingPt: number;
   /** §17.4.39 table-level border exception for this row, if authored. */

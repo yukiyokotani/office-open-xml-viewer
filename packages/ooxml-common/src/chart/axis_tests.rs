@@ -537,6 +537,28 @@ mod tests {
     }
 
     #[test]
+    fn axis_tick_label_text_direction_is_a_right_angle() {
+        for (body, turn) in [
+            (r#"rot="0" vert="vert""#, 5_400_000),
+            (r#"rot="0" vert="eaVert""#, 5_400_000),
+            (r#"vert="wordArtVert""#, 5_400_000),
+            (r#"rot="0" vert="vert270""#, -5_400_000),
+            (r#"rot="-60000000" vert="vert270""#, -5_400_000),
+            (r#"rot="2700000" vert="horz""#, 2_700_000),
+            (r#"rot="0" vert="unknown""#, 0),
+        ] {
+            let xml = format!(
+                r#"<c:catAx xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:txPr><a:bodyPr {body}/></c:txPr></c:catAx>"#
+            );
+            assert_eq!(
+                extract_axis_tick_label_rotation(root_of(&xml).root_element()),
+                Some(turn),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
     fn parse_chart_part_preserves_primary_axis_display_units_and_labels() {
         let xml = format!(
             r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>

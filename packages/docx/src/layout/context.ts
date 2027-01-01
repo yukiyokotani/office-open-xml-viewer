@@ -71,13 +71,15 @@ export function createPageFlowSectionContext(input: Readonly<{
 }
 
 /** §17.6.11 permits signed top/bottom margins, but body flow uses their distance
- * from the page edge; the sign controls header/footer overlap separately. */
+ * from the page edge; the sign controls header/footer overlap separately.
+ * Margins that leave no room keep 1pt inside the page, as columns do. */
 export function sectionContentStartBlockPt(section: PageFlowSectionContext): number {
-  return sectionBodyInsetPt(section.geometry.marginTop);
+  return Math.min(sectionBodyInsetPt(section.geometry.marginTop), section.geometry.pageHeight - 1);
 }
 
 export function sectionContentEndBlockPt(section: PageFlowSectionContext): number {
-  return section.geometry.pageHeight - sectionBodyInsetPt(section.geometry.marginBottom);
+  return Math.max(sectionContentStartBlockPt(section) + 1,
+    section.geometry.pageHeight - sectionBodyInsetPt(section.geometry.marginBottom));
 }
 
 /** Signed top/bottom margins retain overlap policy; body placement uses distance. */

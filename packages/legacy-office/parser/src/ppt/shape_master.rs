@@ -137,7 +137,10 @@ impl Resolver {
             .nodes
             .get(&id)
             .ok_or_else(|| unsupported("unresolved PowerPoint master shape"))?;
-        let parent = node.parent;
+        // The parent may be a shape that was left out.
+        let parent = node
+            .parent
+            .filter(|id| self.nodes.contains_key(id) || self.resolved.contains_key(id));
         path.push(id);
         let inherited = parent
             .map(|parent| self.resolve(parent, path, budget))
@@ -262,7 +265,7 @@ mod tests {
             let (fill, stroke) = r
                 .paint(id)
                 .unwrap()
-                .model_with_custom_geometry(None, true, true, None);
+                .model_with_custom_geometry(1, None, true, true, None);
             let fill = match fill {
                 Some(pptx_model::Fill::Solid { color }) => Some(color),
                 _ => None,
@@ -361,14 +364,14 @@ mod tests {
         assert!(r.authored_base_font_sizes(3, 8).unwrap().is_none());
     }
     #[test]
-    fn rejects_cycles_missing_parents_and_excessive_depth() {
+    fn rejects_cycles_and_excessive_depth_but_not_missing_parents() {
         let mut r = Resolver::default();
         r.insert(node(1, Some(2))).unwrap();
         r.insert(node(2, Some(1))).unwrap();
         assert!(r.finish(&mut 100).unwrap_err().contains("cyclic"));
         let mut r = Resolver::default();
         r.insert(node(1, Some(2))).unwrap();
-        assert!(r.finish(&mut 100).unwrap_err().contains("unresolved"));
+        r.finish(&mut 100).unwrap();
         let mut r = Resolver::default();
         for id in 1..=MAX_DEPTH as u32 + 1 {
             r.insert(node(id, Some(id + 1))).unwrap();

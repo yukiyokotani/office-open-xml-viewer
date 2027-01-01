@@ -67,21 +67,23 @@ is skipped. List level definitions outside levels 1 to 10 are never used.
 
 ## Rendering policy
 
-The reader renders every OpenDocument text feature it meets. Each one is
-read as ODF 1.3 Part 3 specifies and mapped onto the DOCX document model;
-where the specification leaves a choice to the consumer, or LibreOffice
-reads it differently, LibreOffice is the reference. A document is rejected
-only when it is corrupt, encrypted or unsafe, or when it exceeds a resource
-limit (the caller's ZIP limits, the XML limits and the reader's own bounds on
-the memory it holds and the work it does, which its allocator measures). A feature the DOCX model cannot express exactly is drawn with its
-nearest DOCX equivalent instead of refusing the document, so a document may
-show small differences from LibreOffice. The reader never executes scripts,
-macros or forms, and never fetches external resources (linked files outside
-the package are not drawn).
+The reader aims to render every OpenDocument text feature; those it does not
+draw are listed under [Known differences from
+LibreOffice](#known-differences-from-libreoffice). Each one is read as ODF 1.3
+Part 3 specifies and mapped onto the DOCX document model; where the
+specification leaves a choice to the consumer, or LibreOffice reads it
+differently, LibreOffice is the reference. A document is rejected only when it
+is corrupt, encrypted or unsafe, or when it exceeds a resource limit (the
+caller's ZIP limits, the XML limits and the reader's own bounds on the memory
+it holds and the work it does, which its allocator measures). A feature the
+DOCX model cannot express exactly is drawn with its nearest DOCX equivalent
+instead of refusing the document, so a document may show small differences from
+LibreOffice. The reader never executes scripts, macros or forms, and never
+fetches external resources (linked files outside the package are not drawn).
 
 This differs from the experimental legacy DOC/XLS/PPT readers
-(`@silurus/ooxml-legacy-office`), which still reject the whole document with
-`unsupported-content` for some structures they cannot map
+(`@silurus/ooxml-legacy-office`), which still reject some DOC and XLS documents
+with `unsupported-content` for structures they cannot map
 ([legacy-office-conversion.md](./legacy-office-conversion.md),
 [issue #2263](https://github.com/yukiyokotani/office-open-xml-viewer/issues/2263)).
 
@@ -144,7 +146,7 @@ with an "... is unsupported for this source" error.
   joins, caps and arrowheads; anchoring as character, to the character,
   paragraph or page, with every horizontal and vertical position and
   relation, wrapping modes, distances, stacking and overlap control; and
-  formula objects, whose MathML is drawn as math. A drawing anchored to a
+  formula objects, whose MathML is drawn as math when the opt-in `math` engine is passed. A drawing anchored to a
   physical page (`text:anchor-page-number`) is drawn on that page and wraps
   that page's text, wherever it is written (the body, a paragraph, or a
   master page's header or footer, as LibreOffice reads it), and the document
@@ -174,8 +176,8 @@ specification differently, the reader follows LibreOffice:
   start);
 - the nearest style that sets a font colour or the automatic colour decides
   the colour;
-- automatic text colour over a character or paragraph background is black
-  or white by LibreOffice's `Color::IsDark()` rule;
+- automatic text colour over a character or paragraph background or the fill
+  of a shape is black or white by LibreOffice's `Color::IsDark()` rule;
 - list labels are numbered and placed as LibreOffice numbers and places
   them (continued lists, phantom parents, label alignment, the list tab
   stop and tab grid);
@@ -189,9 +191,9 @@ specification differently, the reader follows LibreOffice:
   automatic escapement, approximated with a nominal ascent and descent of
   0.8 and 0.2 em (the reader has no font metrics); without a relative size
   the text keeps its size and baseline;
-- a line snapped to a layout grid takes as many cells as the face's own
-  line box needs (without Word's 1.3 East Asian box), and the page admits it
-  only when all of its cells fit.
+- a line snapped to a layout grid takes as many cells as the largest ascent
+  and descent of its parts need (each face's own line box, without Word's 1.3
+  East Asian box), and the page admits it only when all of its cells fit.
 
 ## Known differences from LibreOffice
 
@@ -324,9 +326,9 @@ The source claims a package by its `mimetype` file
 (`application/vnd.oasis.opendocument.spreadsheet` or `-template`), admits
 packages as the ODT reader does, and loads
 `ods-source-module.mjs` and `opendocument_ods_bg.wasm` the same way as the ODT
-reader. It follows the same rendering policy as the ODT reader: every
-spreadsheet feature is read from its ODF definition and mapped onto the
-workbook model, and only corrupt, encrypted or unsafe packages, or packages
+reader. It follows the same rendering policy as the ODT reader: the
+spreadsheet features below are read from their ODF definitions and mapped onto
+the workbook model, and only corrupt, encrypted or unsafe packages, or packages
 over the resource limits, reject. Where ODF leaves a choice to the application, LibreOffice Calc is the
 reference.
 

@@ -398,7 +398,7 @@ export async function decodeImageSource(
     } catch (error) {
       // Archive governance failures terminate the render; only content/codec
       // failures may select the authored raster twin.
-      if (error instanceof OoxmlResourceLimitError || isOoxmlDecodedImageLimitError(error)) throw error;
+      if (isTerminalImageAcquisitionError(error)) throw error;
       return dataIsSvg
         ? getCachedSvgImageByPath(imagePath, fetchImage, {
             ...target,

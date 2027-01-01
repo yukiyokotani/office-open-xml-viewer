@@ -559,7 +559,8 @@ fn homogeneous_cell_frame(raw: &RawTable<Blocks>) -> Option<Box<docx_model::Fram
         return None;
     }
     let key = raw.rows.first()?.first.frame;
-    let frame = crate::doc::paragraph::table_row_frame(key)?;
+    // An inline Y in a cell is unobserved.
+    let frame = crate::doc::paragraph::table_row_frame(key).filter(|_| key.y != 0)?;
     if frame.drop_cap != "none"
         || frame.h_anchor != "margin"
         || frame.v_anchor != "text"

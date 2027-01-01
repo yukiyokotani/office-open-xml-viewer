@@ -30,7 +30,9 @@ This file records only XLSX-specific facts.
   is unsupported and its rule does nothing. A rule applies to all its matching
   cells or to none, in paints, row heights and text search alike:
   `compileRuleFormula` decides once, by an estimate of the work, in the order
-  of the rules' priorities and within a total for the sheet. Never let earlier
+  of the rules' priorities and within a total for the sheet. One exception: a
+  rule that only a search needs for all cells, too costly for that, still paints
+  and the search leaves it out (`paintOnly`). Never let earlier
   paints, the scroll position or elapsed time decide. Evaluation itself has no
   limit, so the estimate (`measure`) has to be an upper bound: when an
   evaluation path gets a new cost, add it there. Scale thresholds are evaluated

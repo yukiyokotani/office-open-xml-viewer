@@ -146,6 +146,33 @@ pub fn parse_src_rect(blip_fill: Node<'_, '_>) -> Option<SrcRect> {
     }
 }
 
+/// The part of the source picture that a stretched `<*:blipFill>` lays over
+/// its whole box, for a host that keeps one rectangle: `a:srcRect` and
+/// `a:stretch/a:fillRect` (ECMA-376 §20.1.8.30) as one source rectangle. The
+/// source region spans the box less the fillRect insets, so an edge of the box
+/// lies at the matching place of the source, beyond the region's edge for a
+/// positive inset (a negative result, painted as a margin). A positive inset
+/// beside a cropped edge shows the cropped part in place of the margin. A
+/// fillRect that leaves no width or height is passed over.
+pub fn parse_stretched_src_rect(blip_fill: Node<'_, '_>) -> Option<SrcRect> {
+    let src = parse_src_rect(blip_fill);
+    let Some(fill) = crate::xml_node::child(blip_fill, "stretch")
+        .and_then(crate::fill::parse_fill_rect)
+        .filter(|fill| 1.0 - fill.l - fill.r > 0.0 && 1.0 - fill.t - fill.b > 0.0)
+    else {
+        return src;
+    };
+    let src = src.unwrap_or_default();
+    let across = (1.0 - src.l - src.r) / (1.0 - fill.l - fill.r);
+    let down = (1.0 - src.t - src.b) / (1.0 - fill.t - fill.b);
+    Some(SrcRect {
+        l: src.l - fill.l * across,
+        t: src.t - fill.t * down,
+        r: src.r - fill.r * across,
+        b: src.b - fill.b * down,
+    })
+}
+
 /// Parse `<a:blip><a:alphaModFix amt="…"/></a:blip>` from a `<*:blipFill>` node
 /// (ECMA-376 §20.1.8.6 CT_AlphaModulateFixedEffect). `amt` is an
 /// ST_PositivePercentage in 1000ths of a percent, so `amt/100000` is the alpha
@@ -1455,6 +1482,40 @@ mod tests {
         let sr = parse_src_rect(strict.root_element()).expect("Strict srcRect present");
         assert_eq!(sr.l, 0.25);
         assert_eq!(sr.r, -0.1);
+    }
+
+    #[test]
+    fn a_stretched_fill_has_one_source_rectangle() {
+        let read = |inner: &str| {
+            let xml = format!(r#"<a:blipFill xmlns:a="{A_NS}"><a:blip/>{inner}</a:blipFill>"#);
+            let doc = Document::parse(&xml).unwrap();
+            parse_stretched_src_rect(doc.root_element())
+                .map(|r| [r.l, r.t, r.r, r.b].map(|edge| (edge * 1e6).round() / 1e6))
+        };
+        // The picture is 1.53 boxes wide and ends at the right edge.
+        assert_eq!(
+            read(r#"<a:srcRect/><a:stretch><a:fillRect l="-53000"/></a:stretch>"#),
+            Some([0.346405, 0.0, 0.0, 0.0])
+        );
+        // The 60 % that a crop leaves are 1.2 boxes wide.
+        assert_eq!(
+            read(
+                r#"<a:srcRect l="40000"/><a:stretch><a:fillRect l="-10000" r="-10000"/></a:stretch>"#
+            ),
+            Some([0.45, 0.0, 0.05, 0.0])
+        );
+        // A positive inset leaves a margin.
+        assert_eq!(
+            read(r#"<a:stretch><a:fillRect t="20000"/></a:stretch>"#),
+            Some([0.0, -0.25, 0.0, 0.0])
+        );
+        assert_eq!(read("<a:stretch><a:fillRect/></a:stretch>"), None);
+        assert_eq!(
+            read(
+                r#"<a:srcRect l="10000"/><a:stretch><a:fillRect l="60000" r="60000"/></a:stretch>"#
+            ),
+            Some([0.1, 0.0, 0.0, 0.0])
+        );
     }
 
     #[test]

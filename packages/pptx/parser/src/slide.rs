@@ -78,10 +78,6 @@ pub(crate) fn parse_slide(
         master_smartart_drawings,
         master_bg,
         master_decorative,
-        master_bold,
-        master_italic,
-        master_caps,
-        master_reflection,
         master_color,
         ..
     } = bundle;
@@ -109,23 +105,6 @@ pub(crate) fn parse_slide(
     // master txStyles fallbacks below can be layered on without mutating the
     // shared/cached instance.
     let mut lph = parsed_layout.placeholders.clone();
-    // Fall back to master txStyles defRPr @b/@i when the layout did not specify
-    // bold/italic for a placeholder type. Without this, e.g. the master titleStyle's
-    // b="1" is not applied to ctrTitle / title placeholders.
-    for (t, b) in master_bold.iter() {
-        lph.by_type_bold.entry(t.clone()).or_insert(*b);
-    }
-    for (t, i) in master_italic.iter() {
-        lph.by_type_italic.entry(t.clone()).or_insert(*i);
-    }
-    for (t, c) in master_caps.iter() {
-        lph.by_type_caps.entry(t.clone()).or_insert(c.clone());
-    }
-    for (t, reflection) in master_reflection.iter() {
-        lph.by_type_reflection
-            .entry(t.clone())
-            .or_insert_with(|| reflection.clone());
-    }
     for (t, c) in master_color.iter() {
         lph.by_type_master_color
             .entry(t.clone())

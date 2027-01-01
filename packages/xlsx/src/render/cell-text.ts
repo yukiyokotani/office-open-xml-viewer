@@ -771,17 +771,18 @@ export interface NumberCellFont {
   readonly rests: Map<string, number>;
 }
 
-/** The font a number cell is measured in, which is the context's current
- *  font. Its metric is measured once per render: the digits at the painted
- *  size and at the exact size the column grid measures the normal font at
- *  ({@link computeMdw}). A symbol-encoded face, measured through `measure`,
- *  scales its painted digits to the exact size instead. */
+/** The font a number cell is measured in, `css` as the caller set it on the
+ *  context: reading `ctx.font` back for every number cell took a fifth of the
+ *  paint of a sheet of numbers. Its metric is measured once per render: the
+ *  digits at the painted size and at the exact size the column grid measures
+ *  the normal font at ({@link computeMdw}). A symbol-encoded face, measured
+ *  through `measure`, scales its painted digits to the exact size instead. */
 function numberCellFont(
   ctx: CanvasRenderingContext2D, fonts: Map<string, NumberCellFont>,
-  font: CellFont, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
+  font: CellFont, css: string, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
   measure?: (text: string) => number,
 ): NumberCellFont {
-  const key = `${font.size}|${ctx.font}`;
+  const key = `${font.size}|${css}`;
   let entry = fonts.get(key);
   if (!entry) {
     const paintedDigit = measure ? Math.max(...[...'0123456789'].map(measure)) : maxDigitAdvance(ctx);
@@ -822,6 +823,8 @@ export function fitNumberToCell(
   formatted: FormattedCell,
   xf: CellXf,
   font: CellFont,
+  /** `font` as set on the context. */
+  fontCss: string,
   alignH: string,
   cellW: number,
   iconW: number,
@@ -835,12 +838,12 @@ export function fitNumberToCell(
     return { formatted: fitGeneralNumber(cell, formatted, (text) => measure(unwrappedLineText(text)) <= availableW, rc.regionalFormat) };
   }
   const fitFont = vertAlignDrawFont(font);
-  const cellFont = ctx.font;
-  if (fitFont !== font) ctx.font = buildFont(ctx, fitFont, rc.cs, cjkFallback, formatted.text);
+  let fitCss = fontCss;
+  if (fitFont !== font) ctx.font = fitCss = buildFont(ctx, fitFont, rc.cs, cjkFallback, formatted.text);
   const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
   const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
   const { metric, paintedDigit, rests } =
-    numberCellFont(ctx, rc.numberFonts, fitFont, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
+    numberCellFont(ctx, rc.numberFonts, fitFont, fitCss, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
   const measureRest = (text: string): number => {
     let width = rests.get(text);
     if (width === undefined) rests.set(text, width = measure(text));
@@ -914,7 +917,7 @@ export function fitNumberToCell(
     // the cell with '#'.
     else fit = { formatted: { ...formatted, fill: true }, hashCount: hashCount() };
   }
-  if (fitFont !== font) ctx.font = cellFont;
+  if (fitFont !== font) ctx.font = fontCss;
   return fit;
 }
 

@@ -27,9 +27,11 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
+import { setPresetLineDash } from './shared/geometry.js';
 import {
   axisLabelAscentPx, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, clusteredBarsRunUp,
   OFFICE_AXIS_PT, percentAxisFormatCode, primaryAxisTitleExtents, tickLabelGapPx,
+  manualAxisTitleCentre,
 } from './shared/axis.js';
 import { categoryLabelSkip, linedCategoryLabels } from './shared/category-label-plan.js';
 import {
@@ -138,6 +140,7 @@ import {
   chartStyleDashChoice,
   rawLinkedChartStyleRole,
 } from './effective-style.js';
+import { canvasLineJoin } from '../draw/line-join';
 
 interface ThreeDLegendTextStyle {
   fontPx: number;
@@ -640,8 +643,7 @@ function threeDDatumPaint(
     lineDash: dash?.lineDash,
     lineCustomDash: dash?.lineCustomDash,
     lineCap: lineCapValue === 'rnd' ? 'round' : lineCapValue === 'sq' ? 'square' : 'butt',
-    lineJoin: lineJoinValue === 'round' || lineJoinValue === 'bevel'
-      ? lineJoinValue : 'miter',
+    lineJoin: canvasLineJoin(lineJoinValue),
   };
 }
 
@@ -1205,7 +1207,7 @@ function paintSceneFace(ctx: CanvasRenderingContext2D, item: SceneFace): void {
   if (!item.outline) return;
   ctx.strokeStyle = item.outlineColor ?? 'rgba(0,0,0,0.42)';
   ctx.lineWidth = item.outlineWidth ?? 0.75;
-  ctx.setLineDash(pptxPresetDashArray(item.outlineDash ?? 'solid', ctx.lineWidth));
+  ctx.setLineDash(pptxPresetDashArray(item.outlineDash ?? 'solid', ctx.lineWidth, item.outlineCap));
   ctx.lineCap = item.outlineCap ?? 'butt';
   ctx.lineJoin = item.outlineJoin ?? 'miter';
   if (item.outline) {
@@ -1329,9 +1331,9 @@ function paintThreeDMarker(
   if (resolvedLinePaint) {
     ctx.strokeStyle = resolvedLinePaint;
     ctx.lineWidth = lineWidth;
-    ctx.setLineDash(drawingmlLineDashArray(lineCustomDash, lineDash, lineWidth));
+    ctx.setLineDash(drawingmlLineDashArray(lineCustomDash, lineDash, lineWidth, lineCap));
     ctx.lineCap = lineCap === 'rnd' ? 'round' : lineCap === 'sq' ? 'square' : 'butt';
-    ctx.lineJoin = lineJoin === 'round' || lineJoin === 'bevel' ? lineJoin : 'miter';
+    ctx.lineJoin = canvasLineJoin(lineJoin);
   }
   switch (symbol) {
     case 'square':
@@ -1584,7 +1586,7 @@ function drawThreeDDataLabel(
     ctx.lineWidth = defaults.leaderLineWidthEmu != null
       ? Math.max(0.25, defaults.leaderLineWidthEmu / EMU_PER_PT * ptToPx)
       : 0.75 * ptToPx;
-    ctx.setLineDash(pptxPresetDashArray(defaults.leaderLineDash ?? 'solid', ctx.lineWidth));
+    setPresetLineDash(ctx, defaults.leaderLineDash, defaults.leaderLineStyle?.lineCap);
     ctx.stroke();
   }
   paintChartLabelBox(ctx, labelBox, placement.rect, ptToPx, shapeRotationDeg);
@@ -1714,6 +1716,7 @@ function drawThreeDAxisTitle(
   authoredVerticalMode: ChartModel['catAxisTitleVerticalMode'],
   manualLayout: ChartModel['catAxisTitleManualLayout'],
   maxPx: number,
+  ptToPx: number,
 ): void {
   ctx.save();
   ctx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontCssFamily}`;
@@ -1724,20 +1727,8 @@ function drawThreeDAxisTitle(
   const rotation = axisTitleRotationRad(side, authoredRotation, authoredVerticalMode);
   let center = anchor;
   if (manualLayout) {
-    const textWidth = measureAuthoredTextWidth(ctx, label);
-    const textHeight = fontSizePx + titleExtraLinesPx(label, fontSizePx);
-    const cos = Math.abs(Math.cos(rotation));
-    const sin = Math.abs(Math.sin(rotation));
-    const automatic = {
-      x: anchor.x - (textWidth * cos + textHeight * sin) / 2,
-      y: anchor.y - (textWidth * sin + textHeight * cos) / 2,
-      w: textWidth * cos + textHeight * sin,
-      h: textWidth * sin + textHeight * cos,
-    };
-    const resolved = resolveManualLayoutRect(
-      { ...manualLayout, w: undefined, h: undefined }, chartRect, automatic,
-    );
-    if (resolved) center = { x: resolved.x + resolved.w / 2, y: resolved.y + resolved.h / 2 };
+    const text = { x: 0, y: 0, w: measureAuthoredTextWidth(ctx, label), h: fontSizePx + titleExtraLinesPx(label, fontSizePx) };
+    center = manualAxisTitleCentre(manualLayout, chartRect, anchor, text, rotation, fontSizePx, ptToPx);
   }
   ctx.translate(center.x, center.y);
   if (rotation) ctx.rotate(rotation);
@@ -1788,7 +1779,7 @@ function drawThreeDAxisTitles(
       chart[`${axis}AxisTitleFontColor`],
       chart[`${axis}AxisTitleFontBold`] ?? true, chart[`${axis}AxisTitleFontItalic`] ?? false,
       chart[`${axis}AxisTitleRotation`], chart[`${axis}AxisTitleVerticalMode`],
-      chart[`${axis}AxisTitleManualLayout`], below ? plot.w : plot.h,
+      chart[`${axis}AxisTitleManualLayout`], below ? plot.w : plot.h, ptToPx,
     );
   }
 }
@@ -1883,6 +1874,7 @@ function drawThreeDSeriesAxis(
       spec.titleVerticalMode,
       spec.titleManualLayout,
       Math.max(projection.front.w, projection.front.h),
+      ptToPx,
     );
   }
 }
@@ -2034,7 +2026,7 @@ function paintThreeDDatumLegendSwatch(
     target.lineWidth = paint.lineWidthEmu != null
       ? Math.max(0.25, paint.lineWidthEmu / EMU_PER_PT * ptToPx) : 0.75 * ptToPx;
     target.setLineDash(drawingmlLineDashArray(
-      paint.lineCustomDash, paint.lineDash, target.lineWidth,
+      paint.lineCustomDash, paint.lineDash, target.lineWidth, paint.lineCap,
     ));
     target.lineCap = paint.lineCap;
     target.lineJoin = paint.lineJoin;
@@ -2104,8 +2096,9 @@ function paintThreeDLineLegendKey(
               ) ?? 'rgba(0,0,0,0)';
         target.lineWidth = lineWidth;
         target.setLineDash(drawingmlLineDashArray(
-          datum.lineCustomDash, datum.lineDash, lineWidth,
+          datum.lineCustomDash, datum.lineDash, lineWidth, datum.lineCap,
         ));
+        target.lineCap = datum.lineCap;
         target.stroke();
         target.setLineDash([]);
       };
@@ -2372,6 +2365,7 @@ function applyThreeDStroke(ctx: CanvasRenderingContext2D, stroke: ThreeDStroke):
   ctx.strokeStyle = stroke.color;
   ctx.lineWidth = stroke.width;
   ctx.setLineDash(stroke.dash);
+  ctx.lineCap = 'butt';
 }
 
 function walls(
@@ -2670,11 +2664,11 @@ function walls(
       effective.lineCustomDash,
       effective.lineDash,
       width,
+      effective.lineCap,
     ));
     ctx.lineCap = effective.lineCap === 'rnd'
       ? 'round' : effective.lineCap === 'sq' ? 'square' : 'butt';
-    ctx.lineJoin = effective.lineJoin === 'round' || effective.lineJoin === 'bevel'
-      ? effective.lineJoin : 'miter';
+    ctx.lineJoin = canvasLineJoin(effective.lineJoin);
     for (const face of faces) {
       if (face.points.length < 2) continue;
       const edges = face.points.map((point, index) => ({
@@ -3373,7 +3367,7 @@ function renderCartesian(
           color: item.outlineColor,
           width: item.outlineWidth,
           dash: drawingmlLineDashArray(
-            item.outlineCustomDash, item.outlineDash, item.outlineWidth,
+            item.outlineCustomDash, item.outlineDash, item.outlineWidth, item.outlineCap,
           ),
           cap: item.outlineCap,
           join: item.outlineJoin,
@@ -3884,7 +3878,7 @@ function renderCartesian(
               ? 0.75 * ptToPx
               : Math.max(1, 2 * ptToPx);
           const lineDash = drawingmlLineDashArray(
-            paint.lineCustomDash, paint.lineDash, lineWidth,
+            paint.lineCustomDash, paint.lineDash, lineWidth, paint.lineCap,
           );
           const strokeOptions = {
             width: lineWidth,
@@ -4365,7 +4359,7 @@ function renderPie(
       && (slice.lineColor != null || slice.lineFill !== undefined) ? {
       color: slice.lineColor ?? 'rgba(0,0,0,0.42)',
       width,
-      dash: drawingmlLineDashArray(slice.lineCustomDash, slice.lineDash, width),
+      dash: drawingmlLineDashArray(slice.lineCustomDash, slice.lineDash, width, slice.lineCap),
       cap: slice.lineCap,
       join: slice.lineJoin,
     } : undefined;

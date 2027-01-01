@@ -50,14 +50,17 @@ there.
    - `site/src/lib/api-reference.ts`,
    - `site/src/components/Capabilities.astro` when capabilities changed,
    - `site/src/pages/bundle-size.astro` with the latest production measurements.
-     Measure with `node scripts/measure-bundle-size.mjs` after `pnpm build:wasm && pnpm build`.
+     Measure with `node scripts/measure-bundle-size.mjs` after `pnpm build:wasm && pnpm build`,
+   - `site/src/lib/announcements.ts` with an entry for a minor release.
 4. Add a new top `CHANGELOG.md` section for the version being released:
    `## <version> — YYYY-MM-DD`.
 5. Bump all versions consistently:
    - root `package.json`,
    - `packages/{core,pptx,xlsx,docx,markdown,node,vscode-extension}/package.json`,
    - `site/package.json`,
-   - `packages/mcp-server/Cargo.toml`.
+   - `packages/mcp-server/Cargo.toml`,
+   - for a minor release, the `@silurus/ooxml` range in
+     `examples/frameworks/{react,solid,svelte,vue}/package.json`.
 
    After bumping the root version, run `pnpm sync:versions` to synchronize the
    companion packages `packages/legacy-office/package.json`

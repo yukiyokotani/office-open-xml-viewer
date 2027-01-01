@@ -29,6 +29,11 @@ const ROWS = [
   ['Half a day', 0.5, 'hh:mm:ss'],
   ['Three quarters', 0.75, 12],
   ['Absolute zero, °C', -273.15, '#,##0.00;(#,##0.00)'],
+  // Text around a fraction, and a sign that a section with a condition keeps.
+  ['Loss of one and a half', -1.5, '# ?/?;(# ?/?)'],
+  ['Pounds of flour', 2.25, '# ?/?" lb"'],
+  ['Deepest lake, m', -1642, '[<1000]0" m";0.0," km"'],
+  ['Everest, m', 8849, '[<1000]0" m";0.0," km"'],
 ];
 
 export default {

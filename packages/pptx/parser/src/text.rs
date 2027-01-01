@@ -9,8 +9,8 @@ use crate::fill::{parse_color_node, parse_fill, parse_reflection, parse_shadow};
 use crate::script_font::{resolve_slot_face, theme_token_set, FontSlot};
 use crate::theme::resolve_theme_typeface;
 use crate::types::*;
-use crate::{attr, attr_f64, attr_i64, attr_r, child, children_vec, resolve_path, PptxZip};
-use ooxml_common::blip::mime_from_ext;
+use crate::{attr, attr_f64, attr_i64, child, children_vec, resolve_path, PptxZip};
+pub(crate) use ooxml_common::bullet::{BuMarker, BulletProps};
 use ooxml_common::math::{display_equations, parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
@@ -104,55 +104,80 @@ impl ParagraphSpacing {
     }
 }
 
-/// Per-list-level paragraph spacing from `<a:lvlNpPr>`: `spcBef`, `spcAft`
-/// and `lnSpc`, each a percentage or points (CT_TextSpacing). Index 0..=8 → lvl1pPr..
-/// lvl9pPr. Each level and property inherits independently (ECMA-376
-/// §21.1.2.4): a paragraph at level N takes level N of the nearest list style
-/// that sets it, never another level's value. Observed (#1630): a title whose
+/// Per-list-level paragraph properties from `<a:lvlNpPr>`: `spcBef`, `spcAft`
+/// and `lnSpc` (each a percentage or points, CT_TextSpacing), `algn`, `rtl`,
+/// `eaLnBrk` and `fontAlgn`. Index 0..=8 → lvl1pPr..lvl9pPr. Each level and
+/// property inherits independently (ECMA-376 §21.1.2.4): a paragraph at level
+/// N takes level N of the nearest list style that sets it, never another
+/// level's value. Observed (#1630): a title whose
 /// titleStyle set 90 % line spacing on level 1 only laid level-2 paragraphs
 /// out at single spacing, and body levels 2-5 took their own 5 pt space before
 /// rather than level 1's 10 pt.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
-pub(crate) struct LevelSpacing {
+pub(crate) struct LevelParagraphs {
     pub(crate) before: [Option<ParagraphSpacing>; 9],
     pub(crate) after: [Option<ParagraphSpacing>; 9],
     pub(crate) line: [Option<SpaceLine>; 9],
+    pub(crate) alignment: [Option<String>; 9],
+    pub(crate) rtl: [Option<bool>; 9],
+    pub(crate) ea_ln_brk: [Option<bool>; 9],
+    /// The raw token, so an explicit `base` still overrides a later tier.
+    pub(crate) font_algn: [Option<String>; 9],
 }
 
-impl LevelSpacing {
+impl LevelParagraphs {
     /// Read levels 1..9 from a node holding `<a:lvlNpPr>` children: a txBody's
     /// `<a:lstStyle>` or a master `<p:txStyles>` style node.
     pub(crate) fn read(list_style: roxmltree::Node<'_, '_>) -> Self {
         let mut out = Self::default();
         for lvl in 0..9 {
             let tag = format!("lvl{}pPr", lvl + 1);
-            let Some(lp) = list_style
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == tag)
-            else {
+            let Some(lp) = child(list_style, &tag) else {
                 continue;
             };
             out.before[lvl] = paragraph_spacing(lp, "spcBef");
             out.after[lvl] = paragraph_spacing(lp, "spcAft");
             out.line[lvl] = child(lp, "lnSpc").and_then(parse_lnspc);
+            out.alignment[lvl] = attr(&lp, "algn");
+            out.rtl[lvl] = attr_bool(&lp, "rtl");
+            out.ea_ln_brk[lvl] = attr_bool(&lp, "eaLnBrk");
+            out.font_algn[lvl] = attr(&lp, "fontAlgn").filter(|v| is_font_algn(v));
         }
         out
     }
 
+    /// Only the alignment of the levels (see `TableTextLevels`).
+    pub(crate) fn read_alignment(list_style: roxmltree::Node<'_, '_>) -> Self {
+        Self {
+            alignment: Self::read(list_style).alignment,
+            ..Self::default()
+        }
+    }
+
     /// Per level and property, `self` where set, else `fallback`.
     pub(crate) fn or(&self, fallback: &Self) -> Self {
-        let mut out = self.clone();
-        for lvl in 0..9 {
-            out.before[lvl] = out.before[lvl].or(fallback.before[lvl]);
-            out.after[lvl] = out.after[lvl].or(fallback.after[lvl]);
-            out.line[lvl] = out.line[lvl].take().or_else(|| fallback.line[lvl].clone());
+        fn pick<T: Clone>(own: &[Option<T>; 9], fallback: &[Option<T>; 9]) -> [Option<T>; 9] {
+            std::array::from_fn(|lvl| own[lvl].as_ref().or(fallback[lvl].as_ref()).cloned())
         }
-        out
+        Self {
+            before: pick(&self.before, &fallback.before),
+            after: pick(&self.after, &fallback.after),
+            line: pick(&self.line, &fallback.line),
+            alignment: pick(&self.alignment, &fallback.alignment),
+            rtl: pick(&self.rtl, &fallback.rtl),
+            ea_ln_brk: pick(&self.ea_ln_brk, &fallback.ea_ln_brk),
+            font_algn: pick(&self.font_algn, &fallback.font_algn),
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// An `xsd:boolean` attribute.
+fn attr_bool(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
+    attr(node, name).map(|v| v == "1" || v == "true")
 }
 
 /// marL (EMU) of each level of PowerPoint's default presentation
@@ -316,27 +341,6 @@ pub(crate) fn extract_level_faces(
         .unwrap_or_default()
 }
 
-/// Per-level authored value of `<a:lvlNpPr><a:defRPr>`: the typeface of child
-/// `element` (`ea` / `cs`, kept as authored) or, with `element` None, the
-/// attribute `attribute` (`lang` / `altLang`).
-pub(crate) fn read_level_defrpr_values(
-    list_style: roxmltree::Node<'_, '_>,
-    element: Option<&str>,
-    attribute: &str,
-) -> LevelFaces {
-    std::array::from_fn(|lvl| {
-        let tag = format!("lvl{}pPr", lvl + 1);
-        let def_rpr = list_style
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == tag)
-            .and_then(|lp| child(lp, "defRPr"))?;
-        match element {
-            Some(name) => child(def_rpr, name).and_then(|n| attr(&n, attribute)),
-            None => attr(&def_rpr, attribute),
-        }
-    })
-}
-
 pub(crate) fn has_any_level_face(faces: &LevelFaces) -> bool {
     faces.iter().any(Option::is_some)
 }
@@ -360,22 +364,6 @@ pub(crate) fn complete_level_faces(faces: &LevelFaces) -> LevelFaces {
 /// End a size chain at the hard default so every level has a size.
 pub(crate) fn complete_level_sizes(sizes: &LevelFontSizes) -> LevelFontSizes {
     std::array::from_fn(|lvl| Some(sizes[lvl].unwrap_or(HARD_DEFAULT_FONT_SIZE)))
-}
-
-/// Per-list-level paragraph alignment (`<a:lvlNpPr@algn>`). Index 0..=8 →
-/// lvl1pPr..lvl9pPr; `None` where the level does not set it.
-pub(crate) type LevelAlignments = [Option<String>; 9];
-
-/// Read `<a:lvlNpPr@algn>` for levels 1..9 from a node holding `<a:lvlNpPr>`
-/// children (a txBody's `<a:lstStyle>` or a master `<p:txStyles>` style).
-pub(crate) fn read_level_alignments(list_style: roxmltree::Node<'_, '_>) -> LevelAlignments {
-    std::array::from_fn(|lvl| {
-        let tag = format!("lvl{}pPr", lvl + 1);
-        list_style
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == tag)
-            .and_then(|lp| attr(&lp, "algn"))
-    })
 }
 
 /// Per-list-level default text colours. Index 0..=8 maps to
@@ -554,171 +542,6 @@ pub(crate) fn merge_level_tabs(mut primary: LevelTabs, fallback: &LevelTabs) -> 
         *tab = std::mem::take(tab).or(fallback);
     }
     primary
-}
-
-/// The marker choice of a bullet (ECMA-376 §21.1.2.4 EG_TextBullet:
-/// `buNone`/`buAutoNum`/`buChar`/`buBlip`). Separate from the three decoration
-/// groups (colour/size/typeface) so each inherits independently across the
-/// style cascade — see [`BulletProps`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-pub(crate) enum BuMarker {
-    /// `<a:buNone>` — explicitly no marker (§21.1.2.4.8).
-    None,
-    /// `<a:buChar char="…">` (§21.1.2.4.3).
-    Char(String),
-    /// `<a:buAutoNum type startAt>` (§21.1.2.4.1).
-    AutoNum {
-        num_type: String,
-        start_at: Option<u32>,
-    },
-    /// `<a:buBlip>` resolved to an embedded zip path + mime (§21.1.2.4.2).
-    Blip {
-        image_path: String,
-        mime_type: String,
-    },
-}
-
-/// Bullet colour group (ECMA-376 §21.1.2.4 EG_TextBulletColor): an explicit
-/// `<a:buClr>` colour or `<a:buClrTx>` "follow the run's text colour". Absence
-/// is modelled by the enclosing `Option` (inherit from a lower style tier).
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-pub(crate) enum BuColor {
-    /// `<a:buClrTx>` (§21.1.2.4.5) — follow the text run's colour.
-    FollowText,
-    /// `<a:buClr>` (§21.1.2.4.4) — explicit resolved colour (hex, no '#').
-    Color(String),
-}
-
-/// Bullet typeface group (EG_TextBulletTypeface): `<a:buFont>` explicit or
-/// `<a:buFontTx>` follow-text. Absence = inherit (enclosing `Option`).
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-pub(crate) enum BuFont {
-    /// `<a:buFontTx>` (§21.1.2.4.7) — follow the text run's font.
-    FollowText,
-    /// `<a:buFont typeface>` (§21.1.2.4.6) — explicit resolved typeface.
-    Font(String),
-}
-
-/// Bullet size group (EG_TextBulletSize): `<a:buSzTx>` follow-text,
-/// `<a:buSzPct>` percent-of-text, or `<a:buSzPts>` absolute point size. Absence =
-/// inherit (enclosing `Option`). The three are members of one `xsd:choice`, so at
-/// most one is present at a level; whichever is present BLOCKS a lower-tier size.
-///
-/// `Pct` and `Pts` are separate variants (never both) because they collapse to
-/// distinct resolved fields — `sizePct` (percent of the run size, resolved at
-/// draw time) and `sizePts` (absolute points, run-independent) — on the [`Bullet`]
-/// contract. Keeping them apart lets the renderer honour absolute-point bullets
-/// (§21.1.2.4.10) while the cascade still treats the whole size group uniformly.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-pub(crate) enum BuSize {
-    /// `<a:buSzTx>` (§21.1.2.4.11) — follow the text run's size.
-    FollowText,
-    /// `<a:buSzPct val>` (§21.1.2.4.9) — percentage of text size (100.0 = 100%).
-    Pct(f64),
-    /// `<a:buSzPts val>` (§21.1.2.4.10) — absolute size in points (18.0 = 18pt).
-    Pts(f64),
-}
-
-/// A paragraph's bullet as FOUR independent choice groups (ECMA-376 §21.1.2.4:
-/// `CT_TextParagraphProperties` carries EG_TextBulletColor, EG_TextBulletSize,
-/// EG_TextBulletTypeface and EG_TextBullet as separate optional children). Each
-/// group inherits per-property across the master → layout → txBody-lstStyle →
-/// paragraph-pPr cascade, so a decoration declared in one tier survives onto a
-/// marker declared in another (PowerPoint resolves each group independently).
-/// `None` on a field means "not specified here — inherit from a lower tier";
-/// this is the state that whole-`Bullet` merging could not represent, which is
-/// why cross-tier splits (e.g. master `buAutoNum` + slide `buClr`) lost the
-/// higher-priority colour/size/font. Collapsed into the serialized [`Bullet`]
-/// contract at the leaf via [`BulletProps::resolve`].
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
-pub(crate) struct BulletProps {
-    pub(crate) marker: Option<BuMarker>,
-    pub(crate) color: Option<BuColor>,
-    pub(crate) font: Option<BuFont>,
-    pub(crate) size: Option<BuSize>,
-}
-
-impl BulletProps {
-    /// True when no group is specified (all inherit). A level with only a
-    /// decoration (e.g. `buClr` but no marker) is NOT inherit — it must survive
-    /// the cascade to reach an inherited marker.
-    pub(crate) fn is_inherit(&self) -> bool {
-        self.marker.is_none() && self.color.is_none() && self.font.is_none() && self.size.is_none()
-    }
-
-    /// Field-wise merge: for each group `primary` wins when it specifies that
-    /// group, else `fallback` supplies it. An explicit `*Tx` (follow-text) value
-    /// counts as "specified" and therefore BLOCKS a lower tier — that is the
-    /// whole point of e.g. `buClrTx` over an inherited `buClr`.
-    pub(crate) fn merge(primary: &BulletProps, fallback: &BulletProps) -> BulletProps {
-        BulletProps {
-            marker: primary.marker.clone().or_else(|| fallback.marker.clone()),
-            color: primary.color.clone().or_else(|| fallback.color.clone()),
-            font: primary.font.clone().or_else(|| fallback.font.clone()),
-            size: primary.size.clone().or_else(|| fallback.size.clone()),
-        }
-    }
-
-    /// Collapse the resolved groups into the serialized [`Bullet`] the renderer
-    /// consumes. Collapsing happens ONLY at the leaf (never mid-cascade), so the
-    /// follow-text-vs-inherit distinction is preserved while merging:
-    /// - colour: `Color(c)` → `Some(c)`; `FollowText`/inherit → `None` (the
-    ///   renderer already treats `None` as "follow the run's colour");
-    /// - size: `Pct(p)` → `size_pct = Some(p)`; `Pts(p)` → `size_pts = Some(p)`
-    ///   (§21.1.2.4.10, absolute points); `FollowText`/inherit → both `None`. The
-    ///   two size fields are mutually exclusive (one `xsd:choice`);
-    /// - font: `Font(f)` → `Some(f)`; `FollowText`/inherit → `None`.
-    ///   Auto-number markers retain both font and size because their glyph
-    ///   metrics determine whether multi-digit labels fit the hanging gutter.
-    ///   Picture markers retain size but have no applicable font.
-    pub(crate) fn resolve(&self) -> Bullet {
-        let color = match &self.color {
-            Some(BuColor::Color(c)) => Some(c.clone()),
-            _ => None,
-        };
-        let size_pct = match &self.size {
-            Some(BuSize::Pct(v)) => Some(*v),
-            _ => None,
-        };
-        // Absolute-point size (§21.1.2.4.10). Exclusive with `size_pct` above (one
-        // `xsd:choice`), so at most one of the two is `Some` on a resolved bullet.
-        let size_pts = match &self.size {
-            Some(BuSize::Pts(v)) => Some(*v),
-            _ => None,
-        };
-        let font_family = match &self.font {
-            Some(BuFont::Font(f)) => Some(f.clone()),
-            _ => None,
-        };
-        match &self.marker {
-            None => Bullet::Inherit,
-            Some(BuMarker::None) => Bullet::None,
-            Some(BuMarker::Char(ch)) => Bullet::Char {
-                ch: ch.clone(),
-                color,
-                size_pct,
-                size_pts,
-                font_family,
-            },
-            Some(BuMarker::AutoNum { num_type, start_at }) => Bullet::AutoNum {
-                num_type: num_type.clone(),
-                start_at: *start_at,
-                color,
-                size_pct,
-                size_pts,
-                font_family,
-            },
-            Some(BuMarker::Blip {
-                image_path,
-                mime_type,
-            }) => Bullet::Blip {
-                image_path: image_path.clone(),
-                mime_type: mime_type.clone(),
-                size_pct,
-                size_pts,
-            },
-        }
-    }
 }
 
 /// Per-list-level bullet properties (index 0..=8 → lvl1pPr..lvl9pPr). Each level
@@ -1077,15 +900,15 @@ pub(crate) struct RunProperties {
     /// groups have selected the nearest authored alternative.
     #[serde(serialize_with = "serialize_shared")]
     child_attributes: SharedChildAttributes,
-    bold: Option<bool>,
-    italic: Option<bool>,
+    pub(crate) bold: Option<bool>,
+    pub(crate) italic: Option<bool>,
     underline: Option<String>,
     underline_fill: Option<Option<Fill>>,
     underline_line: Option<Option<TextOutline>>,
     underline_line_follow_text: Option<bool>,
     underline_line_fill_authored: bool,
     strike: Option<String>,
-    caps: Option<String>,
+    pub(crate) caps: Option<String>,
     letter_spacing: Option<f64>,
     font_size: Option<f64>,
     fill: Option<Fill>,
@@ -1098,7 +921,7 @@ pub(crate) struct RunProperties {
     baseline: Option<i32>,
     effects_authored: bool,
     shadow: Option<Shadow>,
-    reflection: Option<Reflection>,
+    pub(crate) reflection: Option<Reflection>,
     outline: Option<Option<TextOutline>>,
     outline_fill_authored: bool,
     highlight: Option<String>,
@@ -1299,6 +1122,13 @@ impl RunProperties {
             font_family_cs: cs,
             ..Default::default()
         }
+    }
+
+    /// Replace the East Asian and complex-script faces.
+    pub(crate) fn with_script_faces(mut self, ea: String, cs: String) -> Self {
+        self.font_family_ea = Some(ea);
+        self.font_family_cs = Some(cs);
+        self
     }
 
     /// The cascaded run language (`lang`, ECMA-376 §21.1.2.3.9).
@@ -1572,18 +1402,10 @@ pub(crate) fn parse_text_body(
     inherited_level_indents: LevelIndents,
     inherited_level_tabs: Option<&LevelTabs>,
     inherited_level_bullets: &LevelBullets,
-    inherited_bold: Option<bool>,
-    inherited_italic: Option<bool>,
-    inherited_caps: Option<String>,
-    inherited_reflection: Option<Reflection>,
     inherited_anchor: Option<String>,
     inherited_body_pr: Option<InheritedBodyPr>,
-    inherited_alignment: Option<String>,
-    inherited_level_alignments: &LevelAlignments,
-    inherited_ea_ln_brk: Option<bool>,
-    inherited_font_algn: Option<String>,
-    inherited_spacing: LevelSpacing,
-    implicit_mar_l: [i64; 9],
+    inherited_level_paragraphs: &LevelParagraphs,
+    default_indents: &LevelIndents,
     zip: &mut PptxZip,
 ) -> TextBody {
     let body_pr = child(tx_body, "bodyPr");
@@ -1719,11 +1541,6 @@ pub(crate) fn parse_text_body(
     // Own lstStyle > lvl1pPr, then fall back to layout/master inherited values
     let own_lvl1_ppr = child(tx_body, "lstStyle").and_then(|ls| child(ls, "lvl1pPr"));
     let own_def_rpr = own_lvl1_ppr.and_then(|lp| child(lp, "defRPr"));
-    let own_effects = own_def_rpr.and_then(|rp| child(rp, "effectLst"));
-    let default_reflection = match own_effects {
-        Some(effect_lst) => parse_reflection(effect_lst),
-        None => inherited_reflection,
-    };
     let default_font_size = own_def_rpr
         .and_then(|rp| attr_f64(&rp, "sz"))
         .map(|v| v / 100.0)
@@ -1763,49 +1580,10 @@ pub(crate) fn parse_text_body(
     };
     let own_level_bullets = extract_level_bullets(tx_body, theme, &mut resolve_slide_blip);
     let effective_level_bullets = merge_level_bullets(&own_level_bullets, inherited_level_bullets);
-    let default_bold = own_def_rpr
-        .and_then(|rp| attr(&rp, "b"))
-        .map(|v| v == "1" || v == "true")
-        .or(inherited_bold);
-    let default_italic = own_def_rpr
-        .and_then(|rp| attr(&rp, "i"))
-        .map(|v| v == "1" || v == "true")
-        .or(inherited_italic);
-    // Per-level alignment: the own lstStyle level, else the inherited level.
-    // A level neither sets falls back to the body default below.
-    let own_level_alignments = child(tx_body, "lstStyle")
-        .map(read_level_alignments)
+    let own_level_paragraphs = child(tx_body, "lstStyle")
+        .map(LevelParagraphs::read)
         .unwrap_or_default();
-    let effective_level_alignments: LevelAlignments = std::array::from_fn(|lvl| {
-        own_level_alignments[lvl]
-            .clone()
-            .or_else(|| inherited_level_alignments[lvl].clone())
-    });
-    // Own lstStyle > lvl1pPr > algn overrides inherited alignment
-    let body_default_alignment = own_lvl1_ppr
-        .and_then(|lp| attr(&lp, "algn"))
-        .map(|a| a.to_string())
-        .or(inherited_alignment);
-
-    // Own lstStyle > lvl1pPr > eaLnBrk overrides inherited (ECMA-376 §21.1.2.2.7)
-    let body_default_ea_ln_brk = own_lvl1_ppr
-        .and_then(|lp| attr(&lp, "eaLnBrk"))
-        .map(|v| v == "1" || v == "true")
-        .or(inherited_ea_ln_brk);
-
-    // Own lstStyle > lvl1pPr > fontAlgn overrides inherited (ECMA-376
-    // §21.1.2.2.7), mirroring eaLnBrk. A paragraph's own pPr@fontAlgn wins
-    // (resolved below, after parse_paragraph read it).
-    let body_default_font_algn = own_lvl1_ppr
-        .and_then(|lp| attr(&lp, "fontAlgn"))
-        .map(|v| v.to_string())
-        .or(inherited_font_algn);
-
-    // Own lstStyle levels over the inherited levels, per level and property.
-    let own_spacing = child(tx_body, "lstStyle")
-        .map(LevelSpacing::read)
-        .unwrap_or_default();
-    let effective_spacing = own_spacing.or(&inherited_spacing);
+    let effective_level_paragraphs = own_level_paragraphs.or(inherited_level_paragraphs);
 
     let mut effective_level_tabs = extract_level_tabs(tx_body);
     if let Some(inherited) = inherited_level_tabs {
@@ -1820,26 +1598,17 @@ pub(crate) fn parse_text_body(
                 theme,
                 rels,
                 source_part,
-                body_default_alignment.as_deref(),
-                &effective_level_alignments,
-                body_default_ea_ln_brk,
-                &effective_spacing,
-                default_reflection.as_ref(),
+                &effective_level_paragraphs,
                 &effective_level_sizes,
                 &effective_level_run_properties,
                 &effective_level_indents,
                 &effective_level_tabs,
                 &effective_level_bullets,
-                implicit_mar_l,
+                default_indents,
                 zip,
             )
         })
         .collect();
-    for para in &mut paragraphs {
-        para.font_algn =
-            effective_font_algn(para.font_algn.take(), body_default_font_algn.as_deref());
-    }
-
     // A paragraph's own pPr > defRPr remains the most specific colour. When
     // absent, inherit the defRPr fill from the matching list level rather than
     // the text body's lvl1 default. `pPr@lvl="1"` selects lvl2pPr.
@@ -1851,34 +1620,14 @@ pub(crate) fn parse_text_body(
         }
     }
 
-    // ECMA-376 §21.1.2.3.9, ST_TextCapsType §20.1.10.64: a run inherits
-    // cap="all"/"small" from the shape's own lstStyle defRPr, else from the
-    // layout/master placeholder
-    // style (e.g. a template's titleStyle cap="all" upper-cases the title even
-    // though the run's text is stored mixed-case). Run-level rPr/paragraph
-    // defRPr already won via parse_run; fill the remainder here.
-    let body_caps = own_def_rpr
-        .and_then(|rp| attr(&rp, "cap"))
-        .filter(|v| v == "all" || v == "small")
-        .or(inherited_caps);
-    if let Some(bc) = body_caps {
-        for para in &mut paragraphs {
-            for run in &mut para.runs {
-                if let TextRun::Text(t) = run {
-                    if t.caps.is_none() {
-                        t.caps = Some(bc.clone());
-                    }
-                }
-            }
-        }
-    }
-
     TextBody {
         vertical_anchor,
         paragraphs,
         default_font_size,
-        default_bold,
-        default_italic,
+        // Bold and italic are per level (`Paragraph::def_bold`); only a table
+        // style sets a value for a whole body.
+        default_bold: None,
+        default_italic: None,
         l_ins,
         r_ins,
         t_ins,
@@ -2101,54 +1850,43 @@ pub(crate) fn parse_paragraph(
     theme: &HashMap<String, String>,
     rels: &HashMap<String, String>,
     source_part: &str,
-    body_default_alignment: Option<&str>,
-    level_alignments: &LevelAlignments,
-    body_default_ea_ln_brk: Option<bool>,
-    level_spacing: &LevelSpacing,
-    body_default_reflection: Option<&Reflection>,
+    level_paragraphs: &LevelParagraphs,
     level_font_sizes: &LevelFontSizes,
     level_run_properties: &LevelRunProperties,
     level_indents: &LevelIndents,
     level_tabs: &LevelTabs,
     level_bullets: &LevelBullets,
-    implicit_mar_l: [i64; 9],
+    default_indents: &LevelIndents,
     zip: &mut PptxZip,
 ) -> Paragraph {
     let p_pr = child(p_node, "pPr");
 
-    // ECMA-376 §21.1.2.2.7 `<a:pPr rtl>` — right-to-left text flow. When set
-    // and the paragraph has no explicit `algn`, the implicit default flips
-    // from "l" to "r" (matches PowerPoint's behaviour for Arabic / Hebrew
-    // slides where users typically don't author an explicit alignment).
-    let rtl = p_pr
-        .and_then(|n| attr(&n, "rtl"))
-        .map(|v| v == "1" || v == "true")
-        .unwrap_or(false);
-
-    // ECMA-376 §21.1.2.2.7 `<a:pPr eaLnBrk>` (xsd:boolean). Paragraph's own
-    // value → body/list-style → layout/master default → spec default (true).
-    // Same inheritance shape as `alignment` above.
-    let ea_ln_brk = p_pr
-        .and_then(|n| attr(&n, "eaLnBrk"))
-        .map(|v| v == "1" || v == "true")
-        .or(body_default_ea_ln_brk)
-        .unwrap_or(true);
-
-    // `<a:pPr fontAlgn>` as authored on this paragraph; parse_text_body
-    // completes the cascade with `effective_font_algn`.
-    let font_algn = p_pr
-        .and_then(|n| attr(&n, "fontAlgn"))
-        .map(|v| v.to_string());
-
-    // Paragraph's own algn → body/layout/master default → "r" if rtl, else "l"
     let lvl: u32 = p_pr
         .and_then(|n| attr(&n, "lvl"))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
+    let level = lvl.min(8) as usize;
+
+    // ECMA-376 §21.1.2.2.7: the paragraph's own rtl, eaLnBrk, algn and
+    // fontAlgn, else those of its list level, else the schema defaults.
+    let rtl = p_pr
+        .and_then(|n| attr_bool(&n, "rtl"))
+        .or(level_paragraphs.rtl[level])
+        .unwrap_or(false);
+    let ea_ln_brk = p_pr
+        .and_then(|n| attr_bool(&n, "eaLnBrk"))
+        .or(level_paragraphs.ea_ln_brk[level])
+        .unwrap_or(true);
+    let font_algn = effective_font_algn(
+        p_pr.and_then(|n| attr(&n, "fontAlgn")),
+        level_paragraphs.font_algn[level].as_deref(),
+    );
+    // Without any algn a right-to-left paragraph starts at the right (matches
+    // PowerPoint's behaviour for Arabic / Hebrew slides where users typically
+    // don't author an explicit alignment).
     let alignment = p_pr
         .and_then(|n| attr(&n, "algn"))
-        .or_else(|| level_alignments[(lvl as usize).min(8)].clone())
-        .or_else(|| body_default_alignment.map(|a| a.to_string()))
+        .or_else(|| level_paragraphs.alignment[level].clone())
         .unwrap_or_else(|| if rtl { "r".into() } else { "l".into() });
 
     // Effective bullet: the paragraph's own bullet groups
@@ -2189,44 +1927,55 @@ pub(crate) fn parse_paragraph(
     // shape/layout/master lstStyle per ECMA-376 §21.1.2.4.13), else the
     // implicit defaults:
     //   Bullet paragraphs:  marL = (lvl+1)*342900, indent = -342900 (hanging)
-    //   Plain paragraphs:   the caller's `implicit_mar_l` for the level. A
-    //                       placeholder passes 0, a text box its
-    //                       defaultTextStyle level (see `DefaultTextLevels`).
-    let level_indent = level_indents.get(lvl as usize).copied().unwrap_or_default();
+    //   Plain paragraphs:   `default_indents` of the level: none in a
+    //                       placeholder, the defaultTextStyle level in a text
+    //                       box (see `DefaultTextLevels`).
+    // A bulleted paragraph takes the default indents only from a level that
+    // sets both: the usual defaultTextStyle sets marL alone, and no Office
+    // control shows the indent of a bullet there.
+    let level_indent = level_indents[level];
+    let implicit = if has_bullet
+        && (default_indents[level].mar_l.is_none() || default_indents[level].indent.is_none())
+    {
+        LevelIndent {
+            mar_l: Some((lvl as i64 + 1) * 342900),
+            indent: Some(-342900),
+            ..default_indents[level]
+        }
+    } else {
+        default_indents[level]
+    };
     let mar_l = p_pr
         .and_then(|n| attr_i64(&n, "marL"))
         .or(level_indent.mar_l)
-        .unwrap_or_else(|| {
-            if has_bullet {
-                (lvl as i64 + 1) * 342900
-            } else {
-                implicit_mar_l[(lvl as usize).min(8)]
-            }
-        });
+        .or(implicit.mar_l)
+        .unwrap_or(0);
     let mar_r = p_pr
         .and_then(|n| attr_i64(&n, "marR"))
         .or(level_indent.mar_r)
+        .or(implicit.mar_r)
         .unwrap_or(0);
     let indent = p_pr
         .and_then(|n| attr_i64(&n, "indent"))
         .or(level_indent.indent)
-        .unwrap_or(if has_bullet { -342900 } else { 0 });
+        .or(implicit.indent)
+        .unwrap_or(0);
 
     // The nearest `<a:spcBef>`/`<a:spcAft>` wins as a whole: a percentage
     // replaces an inherited point value and vice versa (xsd:choice).
     let (space_before, space_before_pct) = ParagraphSpacing::split(
         p_pr.and_then(|n| paragraph_spacing(n, "spcBef"))
-            .or(level_spacing.before[lvl.min(8) as usize]),
+            .or(level_paragraphs.before[level]),
     );
     let (space_after, space_after_pct) = ParagraphSpacing::split(
         p_pr.and_then(|n| paragraph_spacing(n, "spcAft"))
-            .or(level_spacing.after[lvl.min(8) as usize]),
+            .or(level_paragraphs.after[level]),
     );
 
     let space_line = p_pr
         .and_then(|n| child(n, "lnSpc"))
         .and_then(parse_lnspc)
-        .or_else(|| level_spacing.line[lvl.min(8) as usize].clone());
+        .or_else(|| level_paragraphs.line[level].clone());
 
     // The paragraph overlays the effective list level. Explicit zero disables
     // the default grid and an empty tabLst clears lower-tier stops.
@@ -2243,10 +1992,7 @@ pub(crate) fn parse_paragraph(
         .and_then(|n| child(n, "defRPr"))
         .map(|n| RunProperties::from_xml(n, theme).with_relationships(rels))
         .unwrap_or_default();
-    let mut defaults = paragraph_props.over(&level_run_properties[lvl.min(8) as usize]);
-    if !defaults.effects_authored && defaults.reflection.is_none() {
-        defaults.reflection = body_default_reflection.cloned();
-    }
+    let defaults = paragraph_props.over(&level_run_properties[level]);
     let def_font_size = defaults.font_size;
     let def_color = defaults.color.clone();
     let def_bold = defaults.bold;
@@ -2385,179 +2131,33 @@ pub(crate) fn parse_paragraph(
 }
 
 /// The effective `fontAlgn` (ST_TextFontAlignType, ECMA-376 §20.1.10.62):
-/// the paragraph's own value, else the body/layout/master default. Only the
+/// the paragraph's own value, else that of its list level. Only the
 /// values that change PowerPoint's layout are kept: an omitted value, `auto`
 /// and `base` render identically (#1619 controls in both line models), and an
 /// unknown token is ignored like an omitted one.
 pub(crate) fn effective_font_algn(own: Option<String>, inherited: Option<&str>) -> Option<String> {
-    let valid = |v: &str| matches!(v, "auto" | "t" | "ctr" | "base" | "b");
     let resolved = own
-        .filter(|v| valid(v))
-        .or_else(|| inherited.filter(|v| valid(v)).map(str::to_string))?;
+        .filter(|v| is_font_algn(v))
+        .or_else(|| inherited.map(str::to_string))?;
     matches!(resolved.as_str(), "t" | "ctr" | "b").then_some(resolved)
 }
 
-/// Parse the marker choice group (ECMA-376 §21.1.2.4 EG_TextBullet) from a pPr /
-/// lvlNpPr node. The four members are an `xsd:choice`; PowerPoint files carry at
-/// most one, but we keep the historical precedence `buNone > buBlip > buChar >
-/// buAutoNum` for robustness against malformed inputs.
-///
-/// `resolve_blip` maps a `<a:buBlip><a:blip r:embed>` rId to the bullet image's
-/// embedded **zip path** (§21.1.2.4.2), using the rels + part directory of
-/// whichever tier this node belongs to (slide paragraph / txBody lstStyle /
-/// layout / master), mirroring how `parse_blip_fill` resolves image fills. A
-/// `buBlip` whose embed can't be resolved (dangling rId) yields `None` (no
-/// marker) so a lower style tier can still supply one.
-fn parse_bullet_marker<F: FnMut(&str) -> Option<String>>(
-    p_pr: roxmltree::Node<'_, '_>,
-    resolve_blip: &mut F,
-) -> Option<BuMarker> {
-    // Explicit "no bullet"
-    if child(p_pr, "buNone").is_some() {
-        return Some(BuMarker::None);
-    }
-
-    // Picture bullet (buBlip) — only a resolvable embed emits a marker.
-    if let Some(bu_blip) = child(p_pr, "buBlip") {
-        if let Some(image_path) = child(bu_blip, "blip")
-            .and_then(|b| attr_r(&b, "embed"))
-            .and_then(|rid| resolve_blip(&rid))
-        {
-            let mime_type = mime_from_ext(&image_path).to_owned();
-            return Some(BuMarker::Blip {
-                image_path,
-                mime_type,
-            });
-        }
-        // Dangling embed: fall through so a lower tier's marker can supply one.
-    }
-
-    // Character bullet
-    if let Some(bu_char) = child(p_pr, "buChar") {
-        // CT_TextCharBullet's attribute is schema-typed as a string. Flattened
-        // SmartArt caches can nevertheless repeat one marker (for example
-        // `••`) even though PowerPoint paints it once. Collapse only that
-        // duplicate-marker form; preserve genuinely multi-character values.
-        let ch = attr(&bu_char, "char")
-            .map(|value| {
-                let mut chars = value.chars();
-                let first = chars.next();
-                match first {
-                    Some(marker) if chars.clone().count() > 0 && chars.all(|ch| ch == marker) => {
-                        marker.to_string()
-                    }
-                    _ => value,
-                }
-            })
-            .unwrap_or_else(|| "\u{2022}".into()); // •
-        return Some(BuMarker::Char(ch));
-    }
-
-    // Auto-numbered bullet
-    if let Some(bu_auto) = child(p_pr, "buAutoNum") {
-        let num_type = attr(&bu_auto, "type").unwrap_or_else(|| "arabicPeriod".into());
-        // ST_TextBulletStartAtNum (dml-main.xsd) is 1..=32767. An
-        // out-of-range value is schema-invalid and is treated as absent
-        // (default 1); keeping it would let the renderer build a roman
-        // numeral millions of characters long per paragraph.
-        let start_at = attr(&bu_auto, "startAt")
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|v| (1..=32_767).contains(v));
-        return Some(BuMarker::AutoNum { num_type, start_at });
-    }
-
-    None
+fn is_font_algn(value: &str) -> bool {
+    matches!(value, "auto" | "t" | "ctr" | "base" | "b")
 }
 
-/// Parse a `<a:buSzPct val>` value into a percentage of the text size (100.0 =
-/// 100%). ECMA-376's `ST_TextBulletSizePercent` has two lexical forms: the
-/// Transitional integer in thousandths of a percent (`"100000"` = 100%, what
-/// PowerPoint writes) and the Strict percentage string (`"111%"`, as in the
-/// spec's own example, §21.1.2.4.9). Accept both; a trailing `%` selects the
-/// direct-percentage reading.
-pub(crate) fn parse_bu_sz_pct(val: &str) -> Option<f64> {
-    let v = val.trim();
-    match v.strip_suffix('%') {
-        Some(pct) => pct.trim().parse::<f64>().ok(),
-        None => v.parse::<f64>().ok().map(|n| n / 1000.0),
-    }
-}
-
-/// Parse a `<a:buSzPts val>` value into an absolute size in points. ECMA-376's
-/// attribute type is `ST_TextFontSize` (§21.1.2.4.10 CT_TextBulletSizePoint):
-/// an integer in hundredths of a point (`"1800"` = 18pt), exactly like the run
-/// `<a:rPr sz>` the parser already divides by 100 elsewhere.
-pub(crate) fn parse_bu_sz_pts(val: &str) -> Option<f64> {
-    val.trim().parse::<f64>().ok().map(|n| n / 100.0)
-}
-
-/// Parse a paragraph's four bullet choice groups (ECMA-376 §21.1.2.4) from a
-/// `<a:pPr>` / `<a:lvlNpPr>` node into a [`BulletProps`]. Each group is read
-/// independently so the cascade can merge them per-property:
-/// - colour (EG_TextBulletColor): `<a:buClrTx>` (follow text) or `<a:buClr>`;
-/// - size (EG_TextBulletSize): `<a:buSzTx>` (follow text), `<a:buSzPct>` (percent
-///   of text) or `<a:buSzPts>` (absolute points, §21.1.2.4.10) — see [`BuSize`];
-/// - typeface (EG_TextBulletTypeface): `<a:buFontTx>` (follow text) or `<a:buFont>`;
-/// - marker (EG_TextBullet): see [`parse_bullet_marker`].
-///
-/// A `None` node (no `<a:pPr>`) yields all-inherit. Each group defaults to `None`
-/// (inherit) when its elements are absent, so a lower style tier supplies it.
+/// [`ooxml_common::bullet::parse_bullet_props`] with this part's theme.
 pub(crate) fn parse_bullet_props<F: FnMut(&str) -> Option<String>>(
     p_pr: Option<roxmltree::Node<'_, '_>>,
     theme: &HashMap<String, String>,
     resolve_blip: &mut F,
 ) -> BulletProps {
-    let p_pr = match p_pr {
-        Some(n) => n,
-        None => return BulletProps::default(),
-    };
-
-    // Colour group (EG_TextBulletColor): buClrTx (§21.1.2.4.5) breaks inheritance
-    // and follows the run colour; buClr (§21.1.2.4.4) is explicit.
-    let color = if child(p_pr, "buClrTx").is_some() {
-        Some(BuColor::FollowText)
-    } else {
-        child(p_pr, "buClr")
-            .and_then(|n| parse_color_node(n, theme))
-            .map(BuColor::Color)
-    };
-
-    // Size group (EG_TextBulletSize xsd:choice): buSzTx (§21.1.2.4.11) follow-text;
-    // buSzPct (§21.1.2.4.9) percent-of-text; buSzPts (§21.1.2.4.10) absolute points.
-    // At most one is present; check them in schema order so a well-formed level
-    // reads deterministically (a stray second element is ignored).
-    let size = if child(p_pr, "buSzTx").is_some() {
-        Some(BuSize::FollowText)
-    } else if let Some(pct) = child(p_pr, "buSzPct")
-        .and_then(|n| attr(&n, "val"))
-        .and_then(|v| parse_bu_sz_pct(&v))
-    {
-        Some(BuSize::Pct(pct))
-    } else {
-        child(p_pr, "buSzPts")
-            .and_then(|n| attr(&n, "val"))
-            .and_then(|v| parse_bu_sz_pts(&v))
-            .map(BuSize::Pts)
-    };
-
-    // Typeface group (EG_TextBulletTypeface): buFontTx (§21.1.2.4.7) follow-text;
-    // buFont (§21.1.2.4.6) explicit typeface.
-    let font = if child(p_pr, "buFontTx").is_some() {
-        Some(BuFont::FollowText)
-    } else {
-        child(p_pr, "buFont")
-            .and_then(|n| attr(&n, "typeface"))
-            .map(|tf| BuFont::Font(resolve_theme_typeface(&tf, theme)))
-    };
-
-    let marker = parse_bullet_marker(p_pr, resolve_blip);
-
-    BulletProps {
-        marker,
-        color,
-        font,
-        size,
-    }
+    ooxml_common::bullet::parse_bullet_props(
+        p_pr,
+        &|node| parse_color_node(node, theme),
+        &|face| resolve_theme_typeface(face, theme),
+        resolve_blip,
+    )
 }
 
 /// Test helper: parse a single-tier `<a:pPr>` bullet and collapse it to the

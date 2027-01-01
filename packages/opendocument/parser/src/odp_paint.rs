@@ -491,13 +491,23 @@ pub fn combined_gradient(g: Nd<'_>, og: Nd<'_>) -> Option<Fill> {
     Some(ramp_fill(&colour, &painted))
 }
 
+/// One CSS pixel (1/96 inch) in EMU.
+const EMU_PER_PX: f64 = 9_525.0;
+
+/// Width of a hatch line in EMU. LibreOffice draws hairlines one device pixel
+/// wide, which is half a CSS pixel on a 2x screen; a whole one paints a fine
+/// hatch half black. Just below that half, a browser still draws a hairline.
+const HATCH_LINE: u32 = 4_700;
+
 /// `draw:hatch` (§16.42) drawn exactly for an area of `area` EMU: parallel
 /// hairlines `draw:distance` apart at `draw:rotation` (counter-clockwise),
 /// a second family at +90° for `double` and a third at +45° for `triple`,
 /// over the area colour when `draw:fill-hatch-solid` is set. Lines run
 /// through the area centre, as LibreOffice's hatch texture is laid out on the
 /// object range. The SVG stretches over the area like a picture fill, so it
-/// turns and mirrors with the shape. `None` for an empty area.
+/// turns and mirrors with the shape. `width` and `height` state the area in CSS
+/// pixels: a Node canvas decodes the picture at that size, and EMU there would
+/// exceed the decoded image limit. `None` for an empty area.
 fn hatch_svg(h: Nd<'_>, bg: &str, opacity: f64, area: (f64, f64)) -> Option<Vec<u8>> {
     let (w, ht) = area;
     if !(w > 0.0 && ht > 0.0) {
@@ -559,8 +569,9 @@ fn hatch_svg(h: Nd<'_>, bg: &str, opacity: f64, area: (f64, f64)) -> Option<Vec<
     } else {
         String::new()
     };
+    let (px_w, px_h) = (w / EMU_PER_PX, ht / EMU_PER_PX);
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0} {ht:.0}" width="{w:.0}" height="{ht:.0}" preserveAspectRatio="none">{background}<path d="{d}" stroke="#{fg}" stroke-opacity="{opacity:.3}" stroke-width="9525" fill="none"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0} {ht:.0}" width="{px_w:.3}" height="{px_h:.3}" preserveAspectRatio="none">{background}<path d="{d}" stroke="#{fg}" stroke-opacity="{opacity:.3}" stroke-width="{HATCH_LINE}" fill="none"/></svg>"##
     );
     Some(svg.into_bytes())
 }
@@ -965,6 +976,30 @@ pub fn page_fill(
     area: (f64, f64),
 ) -> Option<Fill> {
     fill(props, ctx, area)
+}
+
+/// The colour behind text on the area of a cascade, for its automatic colour.
+/// None also for a picture, where the caller falls back to the slide:
+/// LibreOffice takes the mean of the picture, whose pixels are not read here.
+pub fn text_ground(props: &Props<'_>, sheet: &Sheet<'_>) -> Option<String> {
+    if props.get(NS_LOEXT, "fill-use-slide-background") == Some("true") {
+        return None;
+    }
+    let colour = |node: Nd<'_>, name: &str| node.attribute((NS_DRAW, name)).and_then(color);
+    crate::odf_props::text_ground(
+        |name| props.get(NS_DRAW, name),
+        |name| {
+            let node = sheet.named("gradient", name)?;
+            Some((
+                colour(node, "start-color").unwrap_or_else(|| "000000".into()),
+                colour(node, "end-color").unwrap_or_else(|| "FFFFFF".into()),
+            ))
+        },
+        |name| {
+            let node = sheet.named("hatch", name)?;
+            Some(colour(node, "color").unwrap_or_else(|| "000000".into()))
+        },
+    )
 }
 
 /// Whether the cascade states its own area fill (`draw:fill`).

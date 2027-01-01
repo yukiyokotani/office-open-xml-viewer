@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
 import { canvasPaintingFaceBox, canvasShapeFontBoxProbe, shapeRunLineRatios } from './shape-office-line.js';
-import { drawShapeText } from './renderer.js';
-import type { ShapeText, ShapeTextRun } from './types.js';
+import { drawShapeText, renderViewport } from './renderer.js';
+import { fontSourcesByContext } from './render/cell-fonts.js';
+import type { ShapeText, ShapeTextRun, Styles, Worksheet } from './types.js';
 
 // The shape line box is read from the faces that paint the run in its paint
-// stack, proven with the route sentinels; the Far East class is the authored
-// face's charset, whichever face paints.
+// stack, proven with the route sentinels; the authored face's charset gives the
+// Far East class of that face, and 1.3 em where another paints instead.
 
 type TextRun = Extract<ShapeTextRun, { type: 'text' }>;
 const SENTINEL_NAMES: readonly string[] = SENTINELS.map((s) => s.family);
 const BOXES: Record<string, [number, number]> = {
-  'Latin Face': [0.8, 0.2], 'Wide Face': [1.0, 0.3], '__served': [0.9, 0.3], 'sans-serif': [0.7, 0.3],
+  'Noto Sans JP': [1.16, 0.288], 'Latin Face': [0.8, 0.2], 'Wide Face': [1.0, 0.3], '__served': [0.9, 0.3], 'sans-serif': [0.7, 0.3],
 };
 const GENERIC = new Set(['serif', 'sans-serif', 'monospace']);
 const COVERS: Record<string, (ch: string) => boolean> = {
@@ -113,16 +114,49 @@ describe('shape line box of the painting faces', () => {
     expect(ratios).toEqual({ ascentRatio: 1, descentRatio: 0.3 });
   });
 
-  it('measures the served substitute of an absent face and applies the authored Far East class', () => {
+  it('gives an absent Far East face 1.3 em, centred on the box of the face that paints', () => {
     const ctx = realm();
     const font = '12px "Absent Face", "__served", sans-serif';
     const box = canvasPaintingFaceBox(ctx, font, 'Ab');
     expect(box).toEqual({ ascent: 0.9, descent: 0.3 });
     const farEast = shapeRunLineRatios(run('Ab', 'Absent Face', -128), undefined, noProbe, box);
-    expect(farEast!.ascentRatio).toBeCloseTo(0.9 + 0.18, 6);
-    expect(farEast!.descentRatio).toBeCloseTo(0.3 + 0.18, 6);
+    expect(farEast!.ascentRatio).toBeCloseTo(0.9 + 0.05, 6);
+    expect(farEast!.descentRatio).toBeCloseTo(0.3 + 0.05, 6);
     expect(shapeRunLineRatios(run('Ab', 'Absent Face', 0), undefined, noProbe, box))
       .toEqual({ ascentRatio: 0.9, descentRatio: 0.3 });
+  });
+
+  it('gives the class to the authored face alone when a fallback paints a part', () => {
+    const ctx = realm();
+    const font = '12px "Latin Face", "Wide Face", sans-serif';
+    const box = canvasPaintingFaceBox(ctx, font, 'A一', undefined, ['Latin Face']);
+    expect(box).toEqual({ ascent: 1, descent: 0.3, authored: { ascent: 0.8, descent: 0.2 } });
+    // 1.3 x (0.8 + 0.2), and the ascent of the fallback above it.
+    const ratios = shapeRunLineRatios(run('A一', 'Latin Face', -128), undefined, noProbe, box)!;
+    expect(ratios.ascentRatio).toBeCloseTo(1, 6);
+    expect(ratios.descentRatio).toBeCloseTo(0.35, 6);
+  });
+
+  it('paints an absent Far East face with 1.3 em lines whatever the box of the fallback', () => {
+    // Noto Sans JP (1.448 em) paints both the ideographs and the digits.
+    const [first, second] = baselines(body([run('一二', 'Absent Face', -128), { type: 'break' } as never, run('12', 'Absent Face', -128)]));
+    expect(first).toBeCloseTo((1.16 - 0.074) * PX, 6);
+    expect(second! - first!).toBeCloseTo(1.3 * PX, 6);
+  });
+
+  it('gives 1.3 x its own box to a Far East face that paints, also under its served name', () => {
+    const pitch = (fontFace: string, served?: string) => {
+      const ctx = realm();
+      if (served) {
+        fontSourcesByContext.set(ctx, { families: new Map([[fontFace.toLowerCase(), served]]),
+          substitutions: new Map(), regularAliases: new Map() } as never);
+      }
+      drawShapeText(ctx, body([run('一', fontFace, -128), { type: 'break' } as never, run('二', fontFace, -128)]), 400, 900, 1);
+      const [first, second] = (ctx as unknown as { draws: { y: number }[] }).draws;
+      return (second!.y - first!.y) / PX;
+    };
+    expect(pitch('Wide Face')).toBeCloseTo(1.3 * 1.3, 6);
+    expect(pitch('Absent Face', '__served')).toBeCloseTo(1.3 * 1.2, 6);
   });
 
   it('keeps the ordinary line box when a generic face paints', () => {
@@ -161,9 +195,11 @@ describe('shape line boxes per broken line', () => {
     expect(lines[1]).toBeCloseTo((0.8 + 0.2) * PX + 0.6 * PX, 6);
   });
 
-  it('shapes adjacent same-font runs differing only in charset as one segment', () => {
+  it('shapes adjacent same-font runs whose charsets name no fallback region as one segment', () => {
+    expect(painted(body([run('Ab', 'Latin Face', 0), run('Cd', 'Latin Face')])).map((draw) => draw.text)).toEqual(['AbCd']);
+    // An East Asian charset leads the run's own fallbacks with its region.
     const draws = painted(body([run('Ab', 'Latin Face', 0), run('Cd', 'Latin Face', -128)]));
-    expect(draws.map((draw) => draw.text)).toEqual(['AbCd']);
+    expect(draws.map((draw) => draw.text)).toEqual(['Ab', 'Cd']);
     const farEastClass = baselines(body([run('AbCd', 'Latin Face', -128)]));
     expect(draws[0]!.y).toBeCloseTo(farEastClass[0]!, 6);
   });
@@ -194,5 +230,43 @@ describe('shape line boxes per broken line', () => {
       expect(ctx.textBaseline).toBe(baseline);
       expect(ctx.font).toBe('9px serif');
     }
+  });
+});
+
+describe('painting faces of the shapes of a sheet', () => {
+  /** Measurements with a sentinel in the stack while `count` shapes of the same text paint. */
+  const probes = (count: number): { probes: number; texts: string[] } => {
+    const ctx = realm(true);
+    let asked = 0;
+    const counting = new Proxy(ctx, {
+      get: (target, key) => key === 'measureText'
+        ? (text: string) => {
+          if (SENTINEL_NAMES.some((name) => target.font.includes(name))) asked++;
+          return target.measureText(text);
+        }
+        : target[key as keyof typeof target],
+      set: (target, key, value) => { (target as unknown as Record<string | symbol, unknown>)[key] = value; return true; },
+    });
+    const px = 9525;
+    const styles = { fonts: [{ size: 11, name: 'Latin Face', bold: false, italic: false }], fills: [], borders: [],
+      cellXfs: [{ fontId: 0, fillId: 0, borderId: 0, numFmtId: 0 }], numFmts: [], dxfs: [] } as unknown as Styles;
+    const shape = { x: 0, y: 0, w: 1, h: 1, rot: 0, flipH: false, flipV: false, fillColor: null, strokeColor: null, strokeWidth: 0,
+      geom: { type: 'custom', paths: [] }, text: body([run('Shape', 'Latin Face')]) };
+    const sheet = { name: 'S', rows: [], colWidths: {}, rowHeights: {}, showGridlines: false, defaultColWidth: 8.43, defaultRowHeight: 15,
+      mergeCells: [], freezeRows: 0, freezeCols: 0, conditionalFormats: [], images: [], charts: [], defaultFontFamily: 'Latin Face', defaultFontSize: 11,
+      shapeGroups: Array.from({ length: count }, (_, i) => ({ fromCol: 1, fromColOff: 0, fromRow: 1 + i, fromRowOff: 0, toCol: 1, toColOff: 200 * px,
+        toRow: 1 + i, toRowOff: 40 * px, nativeExtCx: 200 * px, nativeExtCy: 40 * px, editAs: 'oneCell', shapes: [shape] })) } as unknown as Worksheet;
+    (ctx as unknown as { canvas: unknown }).canvas = { width: 800, height: 600 };
+    renderViewport(counting, sheet, styles, { row: 1, col: 1, rows: 30, cols: 10 });
+    return { probes: asked, texts: (ctx as unknown as { draws: { text: string }[] }).draws.map((draw) => draw.text).filter((text) => text === 'Shape') };
+  };
+
+  it('asks once for all the shapes of a paint which faces draw their characters', () => {
+    const one = probes(1);
+    const ten = probes(10);
+    expect(one.texts).toHaveLength(1);
+    expect(ten.texts).toHaveLength(10);
+    expect(one.probes).toBeGreaterThan(0);
+    expect(ten.probes).toBe(one.probes);
   });
 });

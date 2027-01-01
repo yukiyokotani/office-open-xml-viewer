@@ -1,12 +1,13 @@
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
+import { parseFamilyList, quoteCssFontFamily } from '@silurus/ooxml-core/internal/css-font-family';
 import { inheritCellFontLanguage } from './internal/cell-font-language.js';
 import { drawShapeStackedText } from './shape-stacked-text.js';
 import { cellXfAt, effectiveCellStyleIndex } from './internal/cell-style.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import {
   breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
-  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, justifyLine, paintDrawingMlLine,
-  type DrawingMlInputRun, type DrawingMlTabStop,
+  drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlEquationX, drawingMlFirstLine, drawingMlHangingSpace, drawingMlLineX, drawingMlListLabel, justifyLine, paintDrawingMlLine,
+  type DrawingMlInputRun, type DrawingMlListNumbers, type DrawingMlTabStop,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { graphemeClusterOffsets, justifiedPiecePositions } from '@silurus/ooxml-core';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
@@ -16,7 +17,7 @@ import type {
   Worksheet, Styles, Cell, CellFont, CellFill, Border, BorderEdge, CellXf, ViewportRange,
   RenderViewportOptions, Dxf, GradientFillSpec, ShapeInfo, ShapeHatchFill, ShapeImageFill,
   ShapeAnchor, ImageAnchor, ChartAnchor, SlicerItem, SlicerStyle, SlicerElementStyle, Duotone,
-  PathInfo, XlsxLoadedFontSources,
+  PathInfo, XlsxLoadedFontSources, MergeCell,
 } from './types.js';
 import type {
   Stroke,
@@ -92,7 +93,7 @@ import {
 import {
   tableRunFontColor, styleFontColor, richRunsWithTableColor, layeredCellFont,
 } from './render/table-style.js';
-import { fillDataBar, cellIconPad, paintCellIcon } from './render/conditional-format-visuals.js';
+import { paintDataBar, cellIconPad, paintCellIcon } from './render/conditional-format-visuals.js';
 import { drawCommentMarker } from './render/comment-marker.js';
 
 export {
@@ -889,11 +890,7 @@ function renderQuadrant(
     if (!paintCellPatternFill(ctx, effectiveFill, aCx, aCy, cW, cH) && styleFormat?.fill) {
       paintCellPatternFill(ctx, styleFormat.fill, aCx, aCy, cW, cH);
     }
-    if (cf.dataBar && cf.dataBar.ratio > 0) {
-      const bInset = 2;
-      const bW = Math.max(0, (cW - bInset * 2) * cf.dataBar.ratio);
-      fillDataBar(ctx, cf.dataBar.color, aCx + bInset, aCy + bInset, bW, cH - bInset * 2, cf.dataBar.gradient);
-    }
+    paintDataBar(ctx, cf.dataBar, aCx, aCy, cW, cH);
     // Defer this off-screen-anchored merge's border too: its in-viewport span
     // is exposed to the same gridline overpaint (left-column cells in the
     // covered rows stroke their right gridline over it in the main loop). Note
@@ -916,7 +913,7 @@ function renderQuadrant(
     }
 
     const fontForDraw = layeredCellFont(font, cf, styleFormat);
-    ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
+    const fontCss = ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
     const hyperlinkUrl = rc.hyperlinkMap.get(key);
     // Colour precedence (as the main path): hyperlink theme colour >
     // conditional-formatting font colour > number-format section colour
@@ -944,7 +941,7 @@ function renderQuadrant(
     const textCellW = cW - indent.right;
     // A General number shortens to the merged width (issue #2179) exactly as
     // in the main loop.
-    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, iconW, indent.authored, cjkFallback);
+    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, fontCss, alignH, cW, iconW, indent.authored, cjkFallback);
     const formatted = fit.formatted;
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
@@ -1183,13 +1180,7 @@ function renderQuadrant(
         drawCommentMarker(ctx, cx, cy, cellW, cellH);
       }
 
-      // DataBar (drawn inside the cell, left-anchored). Excel 2010+ renders
-      // these with a horizontal gradient by default.
-      if (cf.dataBar && cf.dataBar.ratio > 0) {
-        const barInset = 2;
-        const barW = Math.max(0, (cellW - barInset * 2) * cf.dataBar.ratio);
-        fillDataBar(ctx, cf.dataBar.color, cx + barInset, cy + barInset, barW, cellH - barInset * 2, cf.dataBar.gradient);
-      }
+      paintDataBar(ctx, cf.dataBar, cx, cy, cellW, cellH);
 
       // Sparkline (Office 2010 x14:sparklineGroup). Drawn after the cell
       // background but before borders / text so borders frame the sparkline
@@ -1361,7 +1352,7 @@ function renderQuadrant(
       // CF is the top layer: a matched rule's toggle, on or off, overrides
       // the cell, table and PivotTable formatting beneath it (CfResult).
       const fontForDraw = layeredCellFont(font, cf, styleFormat);
-      ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
+      const fontCss = ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
       const hyperlinkUrl = rc.hyperlinkMap.get(key);
       // Colour precedence: hyperlink > conditional-formatting font colour >
       // number-format section colour ([Red] etc., §18.8.30) > Table /
@@ -1417,7 +1408,7 @@ function renderQuadrant(
       // (merged cells use the merged width, centerContinuous its range) rather
       // than being clipped (issue #2179).
       const fit = fitNumberToCell(
-        ctx, rc, cell, unfitted, xf, fontForDraw, alignH,
+        ctx, rc, cell, unfitted, xf, fontForDraw, fontCss, alignH,
         alignH === 'centerContinuous' ? centerContinuousW : cellW, iconPad, indent.authored,
         cjkFallback,
       );
@@ -2094,11 +2085,9 @@ function requiredAutoCellHeightPx(
   // the row is fitted to both, issue #2592.)
   const maxWidth = breaksAtLineFeedsOnly(cell, xf) ? Infinity : availableWidth;
   if (!breaksLines) {
-    // One line, as tall as its largest run. (Not `Math.max(...sizes)`: a
-    // value can have more runs than a call takes arguments.)
-    let sizePt = runs?.length ? 0 : font.size;
-    for (const run of runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
-    lineHeights = [vMetricPx(sizePt, 1, 1.2)];
+    // One line, as tall as the largest font. The cell's own counts also where
+    // every run is smaller (PDF of Windows Excel).
+    lineHeights = [vMetricPx(largestFontSize(cell, font), 1, 1.2)];
   } else if (runs?.length) {
     lineHeights = layoutRichTextLines(ctx, runs, font, 1, maxWidth, cjkFallback)
       .map((line) => vMetricPx(line.maxFontSize, 1, 1.2));
@@ -2115,6 +2104,17 @@ function requiredAutoCellHeightPx(
   return textHeight + (lineHeights.length > 1 ? paddingY * 2 : paddingY);
 }
 
+/** The largest font size in a cell, its own or that of a run, in points. (Not
+ *  `Math.max(...sizes)`: a value can have more runs than a call takes
+ *  arguments.) */
+function largestFontSize(cell: Cell, font: CellFont): number {
+  let sizePt = font.size;
+  if (cell.value.type === 'text') {
+    for (const run of cell.value.runs ?? []) sizePt = Math.max(sizePt, applyRunFont(font, run).size);
+  }
+  return sizePt;
+}
+
 function cellCanGrowAutomaticRow(
   cell: Cell,
   font: CellFont,
@@ -2122,21 +2122,13 @@ function cellCanGrowAutomaticRow(
   defaultFontLineHeightPx: number,
 ): boolean {
   if (cellBreaksLines(cell, xf) || (xf.textRotation ?? 0) > 0) return true;
-  if (cell.value.type === 'text') {
-    for (const run of cell.value.runs ?? []) {
-      const runFont = applyRunFont(font, run);
-      if (vMetricPx(runFont.size, 1, 1.2) > defaultFontLineHeightPx) {
-        return true;
-      }
-    }
-  }
   // Excel's authored/default row height already accommodates a Normal-style
   // single line. Comparing that design line box with the rounded CSS-pixel row
   // height can spuriously grow every ordinary row by one pixel (for example a
   // 14.25pt default row rounds to 19px while Calibri 11pt plus cell inset is
   // 20px). Only a font whose design line box exceeds the workbook Normal font
   // can make an otherwise unwrapped, single-line cell eligible for auto-fit.
-  return vMetricPx(font.size, 1, 1.2) > defaultFontLineHeightPx;
+  return vMetricPx(largestFontSize(cell, font), 1, 1.2) > defaultFontLineHeightPx;
 }
 
 /**
@@ -2145,12 +2137,22 @@ function cellCanGrowAutomaticRow(
  * ECMA-376 Part 1 §18.3.1.73 defines `customHeight` only as the fact that a row
  * was manually sized and defines `ht` as the point height; it does not specify
  * an auto-fit formula. Office behavior therefore supplies the limited
- * compatibility contract here: explicit/hidden heights win, merged cells do not
- * drive auto-fit, and unmerged cells use
+ * compatibility contract here: explicit/hidden heights win, and unmerged cells use
  * the exact same Canvas wrapping, rich-run line metrics, font fallback, and
  * rotation geometry as cell paint. Only text that breaks lines
  * (cellBreaksLines) has more than one: a number is one line. A cell without a
  * value counts with its font.
+ *
+ * Each cell of a merge within one row, covered or not, counts one horizontal
+ * line of its largest font, its own or that of a run, whatever its wrapping or
+ * rotation; the cells of a merge over several rows do not count. Controls in
+ * PDFs of Windows Excel: text of 14 to 28 pt, empty cells, numbers, larger and
+ * smaller runs, wrapped, rotated and stacked text, and merges over two rows. The
+ * heights stored in public workbooks that Excel saved, nearly all of them .xls,
+ * agree: in rows not marked as sized by hand whose largest font is in a merge, by
+ * 1.5pt or more and without rotated, rich or other wrapped text, that font set
+ * the height in 2943 of 2948 rows for a merge within the row, and in 4 of 1070
+ * for a merge over rows.
  *
  * A manually set default (`sheetFormatPr@customHeight`) is the height of the
  * rows without a `<row>` element only. Excel fits the others to their cells, one
@@ -2186,6 +2188,12 @@ export function applyAutoRowHeights(
     ? defaultFontLineHeightPx + 2 : defaultHeightPx;
   const { cfContext, mergeAnchorSet, mergeSkipSet, structuredStyleMap } =
     getSheetRenderCache(worksheet, styles);
+  const mergesWithinRow = new Map<number, MergeCell[]>();
+  for (const merge of worksheet.mergeCells ?? []) {
+    if (merge.top !== merge.bottom) continue;
+    const merges = mergesWithinRow.get(merge.top);
+    if (merges) merges.push(merge); else mergesWithinRow.set(merge.top, [merge]);
+  }
   beginCfPass(cfContext);
   const heightRules = textRules(cfContext, styles.dxfs ?? []);
   const derived = new Map<number, number>();
@@ -2206,11 +2214,15 @@ export function applyAutoRowHeights(
       let requiredPx = leastHeightPx;
       for (const cell of row.cells) {
         const key = `${row.index}:${cell.col}`;
-        if (mergeAnchorSet.has(key) || mergeSkipSet.has(key)) continue;
+        const merged = mergeAnchorSet.has(key) || mergeSkipSet.has(key);
         const { font, xf } = resolveXf(styles, cell.styleIndex ?? 0);
-        if (cell.value.type === 'empty') {
-          const lineHeightPx = vMetricPx(font.size, 1, 1.2);
-          if (lineHeightPx > defaultFontLineHeightPx) requiredPx = Math.max(requiredPx, lineHeightPx + 2);
+        if (merged || cell.value.type === 'empty') {
+          const lineHeightPx = vMetricPx(largestFontSize(cell, font), 1, 1.2);
+          if (lineHeightPx <= defaultFontLineHeightPx || lineHeightPx + 2 <= requiredPx) continue;
+          if (merged && !mergesWithinRow.get(row.index)?.some(
+            ({ left, right }) => left <= cell.col && cell.col <= right,
+          )) continue;
+          requiredPx = lineHeightPx + 2;
           continue;
         }
         // The common spreadsheet case (ordinary unwrapped default-font cells)
@@ -2865,12 +2877,17 @@ export function renderViewport(
   }
 
   // ── Anchored DrawingML objects, in authored z-order ───────────
-  renderAnchoredDrawings(
-    ctx, worksheet, colAxis, rowAxis, opts.loadedImages, cs,
-    startRow, startCol, scrollOffsetX, scrollOffsetY,
-    scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH,
-    worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback, regionalFormat
-  );
+  drawingPassFaces = shapePaintingFaces();
+  try {
+    renderAnchoredDrawings(
+      ctx, worksheet, colAxis, rowAxis, opts.loadedImages, cs,
+      startRow, startCol, scrollOffsetX, scrollOffsetY,
+      scrollAreaX, scrollAreaY, scrollAreaW, scrollAreaH,
+      worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback, regionalFormat
+    );
+  } finally {
+    drawingPassFaces = undefined;
+  }
 
   // ── Anchored slicers (Office 2010+ pivot/table filter buttons) ──
   if (!chartSheet && worksheet.slicers && worksheet.slicers.length > 0) {
@@ -3149,6 +3166,10 @@ type AnchoredDrawing =
   | { kind: 'image'; zOrder: number; fallbackOrder: number; anchor: ImageAnchor }
   | { kind: 'shape'; zOrder: number; fallbackOrder: number; anchor: ShapeAnchor; shape: ShapeInfo }
   | { kind: 'chart'; zOrder: number; fallbackOrder: number; anchor: ChartAnchor };
+
+/** The painting faces of the shapes of one drawing pass. The pass is
+ * synchronous, so the faces of the document cannot change during it. */
+let drawingPassFaces: ReturnType<typeof shapePaintingFaces> | undefined;
 
 /** Paint worksheet drawing objects in their DrawingML document order.
  *
@@ -3594,11 +3615,12 @@ function drawShape(
       // stroke flag. `fill="none"` leaves the path unfilled and `stroke="0"`
       // unstroked. The lighten/darken modes shade the fill by the amounts
       // measured from PowerPoint's output (shared with the preset engine).
-      if (!hitStroke && path.fill !== 'none' && fillShape(ctx, shape, sw, sh, cs, fill)) {
+      const fillRule = (path as { __evenOdd?: boolean }).__evenOdd ? 'evenodd' : 'nonzero';
+      if (!hitStroke && path.fill !== 'none' && fillShape(ctx, shape, sw, sh, cs, fill, fillRule)) {
         const overlay = pathFillModeOverlay(path.fill);
         if (overlay) {
           ctx.fillStyle = overlay;
-          ctx.fill();
+          ctx.fill(fillRule);
         }
       }
       if (path.stroke === false) return;
@@ -3945,6 +3967,40 @@ function symbolPaintShapeText(
   return changed ? { ...body, paragraphs } : body;
 }
 
+/**
+ * A right-to-left paragraph in Excel's order: a number whose next letter is a
+ * left-to-right one reads with it, so "12 abc" stands as one block (Excel's
+ * PDF), where UAX #9 rule W7 looks at the letter before the number only and
+ * puts "abc" to its left. A left-to-right mark before the number is that
+ * letter.
+ */
+function excelNumbersBeforeLatin(paragraph: import('./types.js').ShapeParagraph): import('./types.js').ShapeParagraph {
+  const text = paragraph.runs.map((run) => run.type === 'text' ? run.text : '\n').join('');
+  const marks: number[] = [];
+  // Every stretch ends in a letter, a break or the end, so the scan is linear.
+  for (const { 0: stretch, 1: letter, index } of text.matchAll(/[^\p{L}\n]+(\p{L}|\n|$)/gu)) {
+    // A sign that touches the number stays with it (rule W5).
+    const digit = stretch.search(/[\p{Sc}#%‰°±]*\d/u);
+    if (digit >= 0 && letter.trim() && !segmentsHaveRtl([{ text: letter }])) marks.push(index + digit);
+  }
+  if (marks.length === 0) return paragraph;
+  let end = text.length;
+  const runs = [...paragraph.runs];
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i];
+    if (run.type !== 'text') { end--; continue; }
+    const start = end - run.text.length;
+    let marked = run.text;
+    while (marks.length > 0 && marks[marks.length - 1] >= start) {
+      const at = marks.pop()! - start;
+      marked = `${marked.slice(0, at)}\u200E${marked.slice(at)}`;
+    }
+    if (marked !== run.text) runs[i] = { ...run, text: marked };
+    end = start;
+  }
+  return { ...paragraph, runs };
+}
+
 function symbolShapeRunPieces(
   ctx: CanvasRenderingContext2D,
   run: Extract<import('./types.js').ShapeTextRun, { type: 'text' }>,
@@ -4067,7 +4123,7 @@ export function drawShapeText(
   const textFamily = (run: ShapeTextRunPiece, text: string | XlsxTextCoverage = run.text): string => run.symbolUnicode
     ? contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)
     : contextScoped(ctx, fontStackFor(run.fontFace, cjkFallback, text,
-      contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace)));
+      contextSubstitutions(ctx), contextRegularAlias(ctx, run.fontFace), { charset: run.fontCharset }));
   const textFont = (run: ShapeTextRunPiece, fontScale = 1, family = textFamily(run)): { font: string; px: number } => {
     const size = run.size > 0 ? run.size : DEFAULT_FONT_SIZE;
     const px = size * PT_TO_PX * cs * fontScale;
@@ -4086,7 +4142,9 @@ export function drawShapeText(
     drawShapeStackedText(ctx, txt, txt.vert, rect, PT_TO_PX * cs, (run, text) => {
       const face = isCjkBreakChar(text.codePointAt(0) ?? 0)
         ? run.fontFaceEa ?? run.fontFace : run.fontFace;
-      return { ...textFont({ ...run, text, fontFace: face }, fontScale), face };
+      // `fontCharset` is the record of `a:latin` alone.
+      const fontCharset = face === run.fontFace ? run.fontCharset : undefined;
+      return { ...textFont({ ...run, text, fontFace: face, fontCharset }, fontScale), face };
     }, (run, precedingSizePt) => {
       const render = mathRenders.get(run.nodes);
       // Match horizontal input: optional/failed equations contribute neither
@@ -4115,7 +4173,19 @@ export function drawShapeText(
     && txt.paragraphs.some((p) => p.runs.some((run) => run.type === 'text'));
   const installed = installedFamiliesByContext.get(ctx);
   const fontBoxProbe = canvasShapeFontBoxProbe(ctx);
-  const paintingFaces = shapePaintingFaces();
+  const paintingFaces = drawingPassFaces ?? shapePaintingFaces();
+  // The names a face itself paints under in textFamily: its own, the private
+  // name of a served one, or its loaded regular alias.
+  const ownNames = new Map<string, readonly string[]>();
+  const ownNamesOf = (face: string): readonly string[] => {
+    let names = ownNames.get(face);
+    if (!names) {
+      const own = [face.trim(), contextRegularAlias(ctx, face)].flatMap((name) => name ? [quoteCssFontFamily(name)] : []);
+      names = (parseFamilyList(contextScoped(ctx, own.join(', '))) ?? []).map((entry) => entry.name);
+      ownNames.set(face, names);
+    }
+    return names;
+  };
   // The line box of `text` painted with a run's style. A symbol piece keeps
   // the line box of its authored run, as converted cell text keeps its cell
   // font's line metrics (symbolPaintShapeText). When the realm cannot judge
@@ -4124,9 +4194,10 @@ export function drawShapeText(
     if (!metricBody || !source) return undefined;
     const authored = source.symbolSource ?? source;
     if (!authored.fontFace) return undefined;
+    const own = ownNamesOf(authored.fontFace);
     const painting = source.symbolSource
-      ? canvasPaintingFaceBox(ctx, textFont(authored as ShapeTextRunPiece).font, authored.text, paintingFaces)
-      : canvasPaintingFaceBox(ctx, font, text || ' ', paintingFaces);
+      ? canvasPaintingFaceBox(ctx, textFont(authored as ShapeTextRunPiece).font, authored.text, paintingFaces, own)
+      : canvasPaintingFaceBox(ctx, font, text || ' ', paintingFaces, own);
     return shapeRunLineRatios(authored, installed, fontBoxProbe, painting);
   };
 
@@ -4149,6 +4220,8 @@ export function drawShapeText(
     /** Sized by Excel's metric line box (one alphabetic baseline at `ascent`),
      * not the ordinary 1.2 em box. */
     metric?: boolean;
+    /** The list marker of a paragraph's first line, `gap` px before the text. */
+    marker?: { segs: Seg[]; width: number; gap: number };
   };
 
   // Real font ascent for a line's alphabetic baseline (used on lines that mix
@@ -4245,14 +4318,48 @@ export function drawShapeText(
     }
     return width;
   };
+  const listNumbers: DrawingMlListNumbers = new Map();
+  /** The list marker of a paragraph (§21.1.2.4). It takes the size, colour and
+   * face of the first text run where it states none, a number also its weight
+   * and slant, and does not raise the line (Excel's PDF). */
+  const listMarker = (p: import('./types.js').ShapeParagraph): Seg[] => {
+    const { bullet } = p;
+    const lvl = bullet?.lvl ?? 0;
+    const hasContent = p.runs.some((run) => run.type === 'text' ? run.text !== '' : run.type === 'math' && mathRenders.has(run.nodes));
+    const text = drawingMlListLabel(bullet, lvl, hasContent, listNumbers);
+    if (!text || (bullet?.type !== 'char' && bullet?.type !== 'autoNum')) return [];
+    const first = p.runs.find((run) => run.type === 'text' && run.text !== '') as ShapeTextRunPiece | undefined;
+    const own = first?.symbolSource ?? first;
+    const size = first && first.size > 0 ? first.size : DEFAULT_FONT_SIZE;
+    const run: ShapeTextRunPiece = {
+      type: 'text', text,
+      bold: bullet.type === 'autoNum' && first?.bold === true, italic: bullet.type === 'autoNum' && first?.italic === true,
+      size: bullet.sizePts ?? size * (bullet.sizePct ?? 100) / 100,
+      color: bullet.color ?? first?.color,
+      ...(bullet.fontFamily ? { fontFace: bullet.fontFamily } : { fontFace: own?.fontFace, fontCharset: own?.fontCharset }),
+    };
+    const pieces = symbolShapeRunPieces(ctx, run, (piece) => textFont(piece).font) ?? [run];
+    return pieces.map((piece): Seg => {
+      const { font } = textFont(piece);
+      ctx.font = font;
+      return { kind: 'text', text: piece.text, font, color: piece.color ?? '#000000', w: ctx.measureText(piece.text).width,
+        ...(p.rtl ? { rtl: true } : {}) };
+    });
+  };
   // The shared DrawingML break phase owns every soft opportunity. Excel keeps
   // the resource resolver, equation raster, line-box policy, and paint here.
-  for (const p of txt.paragraphs) {
+  for (const paragraph of txt.paragraphs) {
+    const p = paragraph.rtl ? excelNumbersBeforeLatin(paragraph) : paragraph;
     const align = p.align || 'l';
     const marLpx = ((p.marL ?? 0) / EMU_PER_PX) * cs;
     const marRpx = ((p.marR ?? 0) / EMU_PER_PX) * cs;
     const indentPx = ((p.indent ?? 0) / EMU_PER_PX) * cs;
-    const firstLineIndent = drawingMlFirstLine(marLpx, indentPx).text - marLpx;
+    const markerSegs = listMarker(p);
+    const markerWidth = markerSegs.reduce((w, seg) => w + seg.w, 0);
+    // A positive indent moves the marker, and the text follows it (Excel's PDF).
+    const markerIndent = markerSegs.length > 0 ? Math.max(0, indentPx) : 0;
+    const firstLine = drawingMlFirstLine(marLpx + markerIndent, indentPx - markerIndent, markerSegs.length > 0 ? markerWidth : undefined);
+    const firstLineIndent = firstLine.text - marLpx;
     const rtl = p.rtl === true;
     const tabStops: DrawingMlTabStop[] = (p.tabStops ?? []).map((tab) => ({
       pos: tab.pos / EMU_PER_PX * cs, algn: tab.algn,
@@ -4337,7 +4444,7 @@ export function drawShapeText(
     const restCoverage: XlsxTextCoverage[] = [];
     const restFamilies = new Map<string, string>();
     const restFamily = (index: number, face: ShapeTextRunPiece): string => {
-      const key = `${index}\u0000${face.symbolUnicode ? 1 : 0}\u0000${face.fontFace ?? ''}`;
+      const key = `${index}\u0000${face.symbolUnicode ? 1 : 0}\u0000${face.fontCharset ?? ''}\u0000${face.fontFace ?? ''}`;
       let family = restFamilies.get(key);
       if (family === undefined) {
         const base = p.runs[index] as ShapeTextRunPiece;
@@ -4539,6 +4646,8 @@ export function drawShapeText(
         segs, align: display ? 'l' : rtl && align !== 'l' && align !== 'ctr' ? 'r' : align, height, ascent, hasMath, metric,
         // The leading edge of a right-to-left line is its right one.
         leftInset: rtl ? marRpx : marLpx + indent, availW: paraW - indent, gapBefore: 0, rtl,
+        marker: index === 0 && markerSegs.length > 0
+          ? { segs: markerSegs, width: markerWidth, gap: firstLine.text - firstLine.marker } : undefined,
       };
       if (display) {
         line.leftInset = drawingMlEquationX(display.jc, innerW, marLpx, segs.reduce((w, seg) => w + seg.w, 0));
@@ -4637,6 +4746,20 @@ export function drawShapeText(
       - (line.rtl ? hangingSpace : 0);
     const ordered = line.rtl ? visualSegs(line.segs) : line.segs;
     const paintSegments = ordered.map((seg) => ({ type: 'object' as const, style: seg, width: seg.w }));
+    /** The marker keeps its distance to the text wherever the text stands. */
+    const paintMarker = (baseline: number): void => {
+      if (!line.marker) return;
+      const { segs, width, gap } = line.marker;
+      let penX = line.rtl ? x + totalW + gap - width : x - gap;
+      ctx.textBaseline = 'alphabetic';
+      for (const seg of segs) {
+        if (seg.kind !== 'text') continue;
+        ctx.font = seg.font;
+        ctx.fillStyle = seg.color;
+        paintText(seg, penX, baseline);
+        penX += seg.w;
+      }
+    };
 
     if (line.hasMath) {
       // A line containing an equation aligns text AND the math raster to a
@@ -4667,6 +4790,7 @@ export function drawShapeText(
           drawMathRaster(ctx, img, penX, baseline - seg.ascent, seg.w, seg.ascent + seg.descent);
         }
       });
+      paintMarker(baseline);
     } else if (line.metric) {
       // Excel's metric line box: one alphabetic baseline at the line ascent.
       ctx.textBaseline = 'alphabetic';
@@ -4679,6 +4803,7 @@ export function drawShapeText(
           paintText(seg, penX, baseline);
         }
       });
+      paintMarker(baseline);
     } else {
       // Ordinary 1.2 em line box, centred on the line's largest run. Office
       // puts every run of a line on one baseline (#1604 mixed-run controls),
@@ -4706,6 +4831,7 @@ export function drawShapeText(
           } else paintText(seg, penX, y);
         }
       });
+      paintMarker(shared ?? drawY + (lead ? middleToAlphabetic(lead) : 0));
     }
     lineTop += line.height;
   }
@@ -4826,10 +4952,11 @@ function paintHatchFill(
   width: number,
   height: number,
   cs: number,
+  fillRule: CanvasFillRule,
 ): boolean {
   if (fill.background) {
     ctx.fillStyle = fill.background;
-    ctx.fill();
+    ctx.fill(fillRule);
   }
   const { box: [x0, y0, x1, y1], unit } = visibleLocalBox(ctx, width, height);
   if (!(x1 > x0 && y1 > y0)) return true;
@@ -4847,7 +4974,7 @@ function paintHatchFill(
   const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
   const lineWidth = Math.max(1, cs);
   ctx.save();
-  ctx.clip();
+  ctx.clip(fillRule);
   ctx.fillStyle = fill.color;
   for (const angle of families) {
     const dx = Math.cos(angle);
@@ -4888,6 +5015,7 @@ function paintTranslucentHatchFill(
   height: number,
   cs: number,
   alpha: number,
+  fillRule: CanvasFillRule,
 ): boolean {
   const transform = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
   if (!transform || typeof ctx.drawImage !== 'function') return false;
@@ -4908,9 +5036,9 @@ function paintTranslucentHatchFill(
   layerCtx.setTransform(a, b, c, d, e - left, f - top);
   layerCtx.beginPath();
   layerCtx.rect(x0, y0, x1 - x0, y1 - y0);
-  paintHatchFill(layerCtx, fill, width, height, cs);
+  paintHatchFill(layerCtx, fill, width, height, cs, fillRule);
   ctx.save();
-  ctx.clip();
+  ctx.clip(fillRule);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha *= alpha;
   ctx.drawImage(layer, left, top);
@@ -4992,6 +5120,7 @@ function paintStaggeredImageFill(
   width: number,
   height: number,
   cs: number,
+  fillRule: CanvasFillRule,
 ): boolean {
   const shift = fill.shift;
   const natural = imageFillNaturalSize.get(pattern);
@@ -5013,7 +5142,7 @@ function paintStaggeredImageFill(
   const count = Math.ceil((to - start) / across) - first;
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(count) || !Number.isFinite(amount)) return false;
   ctx.save();
-  ctx.clip();
+  ctx.clip(fillRule);
   ctx.fillStyle = pattern;
   for (let k = 0; k < count; k++) {
     const band = first + k;
@@ -5035,17 +5164,18 @@ function fillShape(
   ctx: CanvasRenderingContext2D, shape: ShapeInfo,
   width: number, height: number, cs: number,
   paint = resolveSpreadsheetShapeFill(ctx, shape, width, height, cs),
+  fillRule: CanvasFillRule = 'nonzero',
 ): boolean {
   // The opacity of a hatch or picture fill (colours carry their own alpha).
   const fill = shape.fill;
   const alpha = (fill?.fillType === 'hatch' || fill?.fillType === 'image') && fill.alpha !== undefined
     && Number.isFinite(fill.alpha) ? Math.min(1, Math.max(0, fill.alpha)) : 1;
-  if (alpha >= 1) return fillShapeOpaque(ctx, shape, width, height, cs, paint);
-  if (fill?.fillType === 'hatch' && paintTranslucentHatchFill(ctx, fill, width, height, cs, alpha)) return true;
+  if (alpha >= 1) return fillShapeOpaque(ctx, shape, width, height, cs, paint, fillRule);
+  if (fill?.fillType === 'hatch' && paintTranslucentHatchFill(ctx, fill, width, height, cs, alpha, fillRule)) return true;
   const previous = ctx.globalAlpha;
   ctx.globalAlpha = previous * alpha;
   try {
-    return fillShapeOpaque(ctx, shape, width, height, cs, paint);
+    return fillShapeOpaque(ctx, shape, width, height, cs, paint, fillRule);
   } finally {
     ctx.globalAlpha = previous;
   }
@@ -5055,13 +5185,14 @@ function fillShapeOpaque(
   ctx: CanvasRenderingContext2D, shape: ShapeInfo,
   width: number, height: number, cs: number,
   paint: ReturnType<typeof resolveSpreadsheetShapeFill>,
+  fillRule: CanvasFillRule,
 ): boolean {
-  if (shape.fill?.fillType === 'hatch') return paintHatchFill(ctx, shape.fill, width, height, cs);
+  if (shape.fill?.fillType === 'hatch') return paintHatchFill(ctx, shape.fill, width, height, cs, fillRule);
   if (!paint) return false;
   if (shape.fill?.fillType === 'image' && shape.fill.shift && typeof paint === 'object' && 'setTransform' in paint
-      && paintStaggeredImageFill(ctx, shape.fill, paint, width, height, cs)) return true;
+      && paintStaggeredImageFill(ctx, shape.fill, paint, width, height, cs, fillRule)) return true;
   ctx.fillStyle = paint;
-  ctx.fill();
+  ctx.fill(fillRule);
   return true;
 }
 

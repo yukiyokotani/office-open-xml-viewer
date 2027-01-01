@@ -851,7 +851,10 @@ fn maps_line_heights_borders_and_padding() {
     // The border's outside sits at the margin; the text after the border and
     // its padding.
     assert_eq!(p[2].indent_left, 13.0);
-    let left = p[2].borders.as_ref().unwrap().left.as_ref().unwrap();
+    let borders = p[2].borders.as_ref().unwrap();
+    // Equal borders of neighbours join without a line between them.
+    assert!(borders.bottom.is_some() && borders.between.is_none());
+    let left = borders.left.as_ref().unwrap();
     assert_eq!(
         (left.width, left.space, left.color.as_deref()),
         (1.0, 2.0, Some("ff0000"))
@@ -1244,6 +1247,8 @@ fn frames_become_anchored_pictures_and_text_boxes() {
         panic!()
     };
     assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (5.0, 6.0));
+    // LibreOffice draws the corners of a border square.
+    assert_eq!(shape.stroke_join.as_deref(), Some("miter"));
     assert_eq!(shape.wrap_mode.as_deref(), Some("topAndBottom"));
     assert_eq!(shape.text_inset_l, 4.0);
     assert_eq!(shape.text_autofit.as_deref(), Some("sp"));
@@ -1375,6 +1380,151 @@ fn custom_shapes_evaluate_their_geometry() {
     );
 }
 
+/// The points of a custom shape's sub-paths, 100 pt wide and 50 pt high,
+/// as shares of its box.
+fn custom_shape_points(geometry: &str) -> Vec<Vec<(f64, f64)>> {
+    let body = format!(
+        r##"<text:p><draw:custom-shape xmlns:drawooo="http://openoffice.org/2010/draw" text:anchor-type="paragraph" svg:width="100pt" svg:height="50pt">{geometry}</draw:custom-shape>x</text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    shape_points(shape)
+}
+
+fn only_shape(document: &docx_model::Document) -> &docx_model::ShapeRun {
+    paragraphs(&document.body)[0]
+        .runs
+        .iter()
+        .find_map(|run| match run {
+            DocRun::Shape(shape) => Some(shape.as_ref()),
+            _ => None,
+        })
+        .expect("a shape")
+}
+
+fn shape_points(shape: &docx_model::ShapeRun) -> Vec<Vec<(f64, f64)>> {
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    shape
+        .subpaths
+        .iter()
+        .map(|path| {
+            path.iter()
+                .filter_map(|command| match command {
+                    docx_model::PathCmd::MoveTo { x, y }
+                    | docx_model::PathCmd::LineTo { x, y }
+                    | docx_model::PathCmd::CubicBezTo { x, y, .. } => Some((round(*x), round(*y))),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn an_empty_view_box_leaves_the_path_in_the_shapes_own_size() {
+    // LibreOffice writes `svg:viewBox="0 0 0 0"` for the DrawingML
+    // shapes of a Word document: the path is in the shape's own size, which its equations
+    // call logwidth and logheight.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" draw:type="ooxml-rect" draw:enhanced-path="M 0 0 L ?f3 0 ?f3 ?f2 0 ?f2 Z N"><draw:equation draw:name="f2" draw:formula="logheight"/><draw:equation draw:name="f3" draw:formula="logwidth"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]]
+    );
+    // One empty axis only: the other keeps the view box.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 200 0" draw:enhanced-path="M 0 0 L 100 ?f0 N"><draw:equation draw:name="f0" draw:formula="logheight/2"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (0.5, 0.5)]]
+    );
+    // Without the attribute the path is in 21600 units.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry draw:enhanced-path="M 0 0 L 10800 21600 N"/>"##
+        ),
+        [[(0.0, 0.0), (0.5, 1.0)]]
+    );
+}
+
+#[test]
+fn sub_view_sizes_give_each_path_its_units() {
+    let two = "M 0 0 L 100 50 N M 0 0 L 100 50 N";
+    // Each path set (up to its N) has its own pair, whatever the view box.
+    for view in ["0 0 0 0", "0 0 21600 21600"] {
+        assert_eq!(
+            custom_shape_points(&format!(
+                r##"<draw:enhanced-geometry svg:viewBox="{view}" draw:type="ooxml-non-primitive" drawooo:sub-view-size="100 50 200 100" draw:enhanced-path="{two}"/>"##
+            )),
+            [[(0.0, 0.0), (1.0, 1.0)], [(0.0, 0.0), (0.5, 0.5)]],
+            "{view}"
+        );
+    }
+    // A path past the pairs is in the view box's units again.
+    assert_eq!(
+        custom_shape_points(&format!(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 400 400" drawooo:sub-view-size="100 50" draw:enhanced-path="{two}"/>"##
+        )),
+        [[(0.0, 0.0), (1.0, 1.0)], [(0.0, 0.0), (0.25, 0.125)]]
+    );
+    // A line has no extent on one axis; the other keeps its scale.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" drawooo:sub-view-size="100 0" draw:enhanced-path="M 0 0 L 100 0 N"/>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.0)]]
+    );
+    // `width` and its companions are the size of the path being read.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" drawooo:sub-view-size="100 50 200 100" draw:enhanced-path="M 0 0 L ?w ?b N M 0 0 L ?w ?b N"><draw:equation draw:name="w" draw:formula="width"/><draw:equation draw:name="b" draw:formula="bottom/2"/></draw:enhanced-geometry>"##
+        ),
+        [[(0.0, 0.0), (1.0, 0.5)], [(0.0, 0.0), (1.0, 0.5)]]
+    );
+}
+
+#[test]
+fn the_extended_path_replaces_the_one_without_its_arcs() {
+    // LibreOffice writes a path with arc commands twice: the ODF attribute
+    // without the arcs, the whole path in its own namespace.
+    let points = custom_shape_points(
+        r##"<draw:enhanced-geometry svg:viewBox="0 0 0 0" draw:type="ooxml-ellipse" draw:enhanced-path="M 0 ?h Z N" drawooo:enhanced-path="M 0 ?h G ?w ?h 180 360 Z N"><draw:equation draw:name="w" draw:formula="logwidth/2"/><draw:equation draw:name="h" draw:formula="logheight/2"/></draw:enhanced-geometry>"##,
+    );
+    assert_eq!(
+        points,
+        [[
+            (0.0, 0.5),
+            (0.0, 0.5),
+            (0.5, 0.0),
+            (1.0, 0.5),
+            (0.5, 1.0),
+            (0.0, 0.5)
+        ]]
+    );
+}
+
+#[test]
+fn flat_freeform_lines_keep_the_scale_of_their_length() {
+    // LibreOffice writes a level polyline or path with `svg:viewBox="0 0
+    // 8000 0"`: no extent on one axis is not a missing view box.
+    for line in [
+        r##"<draw:polyline svg:width="100pt" svg:height="0pt" svg:viewBox="0 0 8000 0" draw:points="0,0 2000,0 8000,0"/>"##,
+        r##"<draw:path svg:width="100pt" svg:height="0pt" svg:viewBox="0 0 8000 0" svg:d="M0 0h2000l6000 0"/>"##,
+    ] {
+        let document = read_fixture(Fixture {
+            body: &format!("<text:p>{line}x</text:p>"),
+            ..Fixture::default()
+        });
+        assert_eq!(
+            shape_points(only_shape(&document)),
+            [[(0.0, 0.0), (0.25, 0.0), (1.0, 0.0)]]
+        );
+    }
+}
+
 #[test]
 fn shape_line_caps_and_joins_use_the_canvas_vocabulary() {
     // The DOCX model's stroke cap is a canvas name; DrawingML's `flat` /
@@ -1458,6 +1608,51 @@ fn line_ends_follow_their_marker_outline_and_size() {
     // An undefined marker: LibreOffice's plain arrow at its 0.3 cm default
     // (4.25 e on a hairline's 2 pt base).
     assert_eq!(end(&shapes[2].tail_end), triple("triangle", "lg", "lg"));
+}
+
+#[test]
+fn a_dashed_shape_line_takes_the_preset_of_its_pattern() {
+    // The last one is not defined.
+    let cases = [
+        (
+            r#"draw:dots1="1" draw:dots1-length="100%" draw:distance="100%""#,
+            "sysDot",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="100%" draw:distance="300%""#,
+            "dot",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="300%" draw:distance="100%""#,
+            "sysDash",
+        ),
+        (
+            r#"draw:dots1="1" draw:dots1-length="800%" draw:dots2="1" draw:dots2-length="100%" draw:distance="300%""#,
+            "lgDashDot",
+        ),
+        ("", "dash"),
+    ];
+    for (pattern, preset) in cases {
+        let styles = if pattern.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<draw:stroke-dash draw:name="d" draw:style="rect" {pattern}/>"#)
+        };
+        let document = read_fixture(Fixture {
+            styles: &styles,
+            automatic: r##"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="d" draw:fill="none" style:wrap="run-through" style:run-through="background"/></style:style>"##,
+            body: r##"<text:p><draw:rect draw:style-name="gr1" text:anchor-type="paragraph" svg:x="1pt" svg:y="2pt" svg:width="50pt" svg:height="50pt"/>x</text:p>"##,
+            ..Fixture::default()
+        });
+        let dash = paragraphs(&document.body)[0]
+            .runs
+            .iter()
+            .find_map(|run| match run {
+                DocRun::Shape(shape) => shape.stroke_dash.clone(),
+                _ => None,
+            });
+        assert_eq!(dash.as_deref(), Some(preset), "{pattern}");
+    }
 }
 
 #[test]
@@ -2252,32 +2447,374 @@ fn transforms_compose_in_order() {
 }
 
 #[test]
-fn shape_text_takes_its_text_style() {
-    // §19.227: `draw:text-style-name` names a paragraph style for the
-    // object's text, under each paragraph's own style and over the graphic
-    // style.
-    let automatic = r##"<style:style style:name="gr1" style:family="graphic"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-size="30pt"/></style:style><style:style style:name="PT" style:family="paragraph"><style:text-properties fo:font-size="20pt"/></style:style><style:style style:name="P9" style:family="paragraph"><style:text-properties fo:font-size="9pt"/></style:style>"##;
-    let body = r##"<text:p><draw:rect draw:style-name="gr1" draw:text-style-name="PT" text:anchor-type="paragraph" svg:width="80pt" svg:height="40pt"><text:p>a</text:p><text:p text:style-name="P9">b</text:p></draw:rect>x</text:p>"##;
+fn custom_shape_text_stays_in_its_text_area() {
+    let insets = |geometry: &str| {
+        let document = read_fixture(Fixture {
+            automatic: r##"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties fo:padding-left="5pt"/></style:style>"##,
+            body: &format!(
+                r##"<text:p><draw:custom-shape xmlns:drawooo="http://openoffice.org/2010/draw" draw:style-name="gr1" text:anchor-type="paragraph" svg:width="100pt" svg:height="50pt"><text:p>a</text:p><draw:enhanced-geometry {geometry}><draw:equation draw:name="w" draw:formula="logwidth/4"/><draw:equation draw:name="h" draw:formula="logheight/2"/></draw:enhanced-geometry></draw:custom-shape>x</text:p>"##
+            ),
+            ..Fixture::default()
+        });
+        let shape = only_shape(&document);
+        [
+            shape.text_inset_l,
+            shape.text_inset_t,
+            shape.text_inset_r,
+            shape.text_inset_b,
+        ]
+        .map(|v| (v * 1000.0).round() / 1000.0)
+    };
+    let path = r##"draw:enhanced-path="M 0 0 L 100 100 N""##;
+    let view = r##"svg:viewBox="0 0 100 100""##;
+    // The first of two areas counts.
+    let area = r##"draw:text-areas="10 20 70 100 0 0 1 1""##;
+    assert_eq!(
+        insets(&format!("{view} {area} {path}")),
+        [15.0, 10.0, 30.0, 0.0]
+    );
+    // It is mirrored with the shape; the turn of a vertically mirrored
+    // shape's text mirrors both axes once more.
+    let mirrored = |mirrors: &str| insets(&format!("{view} {area} {path} {mirrors}"));
+    let (across, down) = (
+        r##"draw:mirror-horizontal="true""##,
+        r##"draw:mirror-vertical="true""##,
+    );
+    assert_eq!(mirrored(across), [35.0, 10.0, 10.0, 0.0]);
+    assert_eq!(mirrored(down), [35.0, 10.0, 10.0, 0.0]);
+    assert_eq!(
+        mirrored(&format!("{across} {down}")),
+        [15.0, 10.0, 30.0, 0.0]
+    );
+    // In the shape's own size, also where the path has other units.
+    assert_eq!(
+        insets(&format!(
+            r##"svg:viewBox="0 0 0 0" drawooo:sub-view-size="100 100" draw:text-areas="?w ?h logwidth logheight" {path}"##
+        )),
+        [30.0, 25.0, 0.0, 0.0]
+    );
+    assert_eq!(insets(&format!("{view} {path}")), [5.0, 0.0, 0.0, 0.0]);
+    // An area that is none leaves the text the whole box.
+    for area in ["50 50 50 50", "a b c d", "0 0 1e999 100", "70 100 10 20"] {
+        assert_eq!(
+            insets(&format!(r##"{view} draw:text-areas="{area}" {path}"##)),
+            [5.0, 0.0, 0.0, 0.0],
+            "{area}"
+        );
+    }
+}
+
+#[test]
+fn group_members_keep_their_order() {
+    // Later members paint over earlier ones: a grouped card is a filled
+    // shape with a text shape on it.
+    let member =
+        |x: u32| format!(r##"<draw:rect svg:x="{x}pt" svg:width="80pt" svg:height="20pt"/>"##);
+    let group = |attributes: &str| {
+        format!(
+            r##"<draw:g {attributes}>{}<draw:g>{}{}</draw:g>{}</draw:g>"##,
+            member(1),
+            member(2),
+            member(3),
+            member(4)
+        )
+    };
+    let order = |elements: &[BodyElement]| -> Vec<f64> {
+        paragraphs(elements)
+            .iter()
+            .flat_map(|p| &p.runs)
+            .filter_map(|run| match run {
+                DocRun::Shape(shape) => Some(shape.anchor_x_pt),
+                _ => None,
+            })
+            .collect()
+    };
     let document = read_fixture(Fixture {
-        automatic,
-        body,
+        body: &format!(
+            "<text:p>{}x</text:p>",
+            group(r##"text:anchor-type="paragraph""##)
+        ),
         ..Fixture::default()
     });
-    let shape = paragraphs(&document.body)[0]
-        .runs
+    assert_eq!(order(&document.body), [1.0, 2.0, 3.0, 4.0]);
+    let document = read_fixture(Fixture {
+        body: &format!(
+            "{}<text:p>x</text:p>",
+            group(r##"text:anchor-type="page" text:anchor-page-number="1""##)
+        ),
+        ..Fixture::default()
+    });
+    let on_page: Vec<f64> = document
+        .page_objects
         .iter()
-        .find_map(|run| match run {
-            DocRun::Shape(shape) => Some(shape),
-            _ => None,
-        })
-        .unwrap();
-    let paragraph = |index: usize| match &shape.text_box_content[index] {
-        TextBoxBlockWire::Body(BodyElement::Paragraph(p)) => p,
-        _ => panic!("a paragraph"),
+        .flat_map(|object| order(&object.body))
+        .collect();
+    assert_eq!(on_page, [1.0, 2.0, 3.0, 4.0]);
+}
+
+#[test]
+fn shape_text_takes_nothing_from_its_text_style() {
+    // LibreOffice Writer writes its drawing defaults (18 pt) in the style
+    // `draw:text-style-name` names and draws the text without them.
+    let automatic = r##"<style:style style:name="PT" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-size="18pt"/></style:style><style:style style:name="P9" style:family="paragraph"><style:text-properties fo:font-size="9pt"/></style:style>"##;
+    let styles = r##"<style:default-style style:family="paragraph"><style:text-properties fo:font-size="11pt"/></style:default-style>"##;
+    for body in [
+        r##"<text:p><draw:rect draw:text-style-name="PT" text:anchor-type="paragraph" svg:width="80pt" svg:height="40pt"><text:p>a</text:p><text:p text:style-name="P9">b</text:p></draw:rect>x</text:p>"##,
+        r##"<text:p><draw:frame draw:text-style-name="PT" text:anchor-type="paragraph" svg:width="80pt" svg:height="40pt"><draw:text-box><text:p>a</text:p><text:p text:style-name="P9">b</text:p></draw:text-box></draw:frame>x</text:p>"##,
+    ] {
+        let document = read_fixture(Fixture {
+            automatic,
+            styles,
+            body,
+            ..Fixture::default()
+        });
+        let shape = only_shape(&document);
+        let paragraph = |index: usize| match &shape.text_box_content[index] {
+            TextBoxBlockWire::Body(BodyElement::Paragraph(p)) => p,
+            _ => panic!("a paragraph"),
+        };
+        assert_eq!(text_runs(paragraph(0))[0].font_size, 11.0);
+        assert_eq!(paragraph(0).alignment, "left");
+        assert_eq!(text_runs(paragraph(1))[0].font_size, 9.0);
+    }
+}
+
+#[test]
+fn group_members_are_placed_by_their_group_and_their_offsets() {
+    // As LibreOffice writes a grouped Word shape with text: the member's
+    // style inherits a frame style's alignment, relation and wrap; the group
+    // is anchored to the page and lies over the text.
+    let automatic = r##"<style:style style:name="Fr" style:family="graphic"><style:graphic-properties style:wrap="parallel" fo:margin-left="9pt" style:horizontal-pos="center" style:horizontal-rel="paragraph-content" style:vertical-pos="top" style:vertical-rel="paragraph-content"/></style:style><style:style style:name="gr2" style:family="graphic" style:parent-style-name="Fr"/><style:style style:name="gr1" style:family="graphic"><style:graphic-properties style:wrap="run-through" style:run-through="background" style:horizontal-pos="from-left" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="page"/></style:style>"##;
+    let member = |anchor: &str| {
+        format!(
+            r##"<text:p><draw:g text:anchor-type="{anchor}" draw:z-index="7" draw:style-name="gr1"><draw:rect draw:style-name="gr2" svg:x="30pt" svg:y="40pt" svg:width="80pt" svg:height="20pt"><text:p>a</text:p></draw:rect></draw:g>x</text:p>"##
+        )
     };
-    assert_eq!(text_runs(paragraph(0))[0].font_size, 20.0);
-    assert_eq!(paragraph(0).alignment, "center");
-    assert_eq!(text_runs(paragraph(1))[0].font_size, 9.0);
+    let document = read_fixture(Fixture {
+        automatic,
+        body: &member("char"),
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (30.0, 40.0));
+    assert_eq!(
+        (&shape.anchor_x_align, &shape.anchor_y_align),
+        (&None, &None)
+    );
+    assert_eq!(shape.anchor_x_relative_from.as_deref(), Some("page"));
+    assert_eq!(shape.anchor_y_relative_from.as_deref(), Some("page"));
+    assert_eq!(shape.wrap_mode.as_deref(), Some("none"));
+    assert_eq!(shape.dist_left, 0.0);
+    assert!(shape.behind_doc);
+    assert_eq!(shape.z_order, 251_658_240 + 7);
+    // A group that may not cover other objects, right in the text area: its
+    // members still cover each other, and their offsets, which do not count
+    // from that area, stay beside the anchor.
+    let document = read_fixture(Fixture {
+        automatic: &automatic
+            .replace(
+                r##"style:horizontal-pos="from-left" style:horizontal-rel="page""##,
+                r##"style:horizontal-pos="right" style:horizontal-rel="page-content""##,
+            )
+            .replace(
+                r##"style:run-through="background""##,
+                r##"loext:allow-overlap="false""##,
+            ),
+        body: &member("char"),
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert!(
+        shape
+            .anchor_acquisition
+            .as_ref()
+            .unwrap()
+            .behavior
+            .allow_overlap
+            == Some(true)
+    );
+    assert_eq!(shape.anchor_x_pt, 30.0);
+    assert_eq!(shape.anchor_x_relative_from.as_deref(), Some("column"));
+    assert_eq!(shape.anchor_y_relative_from.as_deref(), Some("page"));
+}
+
+#[test]
+fn automatic_text_contrasts_with_the_fill_of_its_shape() {
+    // The colours LibreOffice 26.8 paints automatic text in, on a shape and
+    // on a text frame alike.
+    let styles = r##"<draw:gradient draw:name="G" draw:start-color="#000000" draw:end-color="#ffffff"/><draw:gradient draw:name="L" draw:start-color="#ffffff" draw:end-color="#e0e0e0"/><draw:hatch draw:name="K" draw:color="#000000"/><draw:hatch draw:name="Y" draw:color="#ffff00"/>"##;
+    let read = |fill: &str, body: &str| {
+        read_fixture(Fixture {
+            styles,
+            automatic: &format!(
+                r##"<style:style style:name="S" style:family="graphic"><style:graphic-properties {fill}/></style:style><style:style style:name="N" style:family="graphic"><style:graphic-properties draw:fill="none"/></style:style><style:style style:name="W" style:family="paragraph"><style:paragraph-properties fo:background-color="#ffffff"/></style:style><style:style style:name="T" style:family="text"><style:text-properties fo:background-color="#ffffff"/></style:style><style:style style:name="R" style:family="text"><style:text-properties fo:color="#ff0000"/></style:style>"##
+            ),
+            body,
+            ..Fixture::default()
+        })
+    };
+    let shape = |style: &str, text: &str| {
+        format!(
+            r##"<draw:rect draw:style-name="{style}" text:anchor-type="as-char" svg:width="80pt" svg:height="40pt">{text}</draw:rect>"##
+        )
+    };
+    let frame = |style: &str, text: &str| {
+        format!(
+            r##"<draw:frame draw:style-name="{style}" text:anchor-type="as-char" svg:width="80pt" svg:height="40pt"><draw:text-box>{text}</draw:text-box></draw:frame>"##
+        )
+    };
+    let first = |document: &Document| -> docx_model::ShapeRun {
+        paragraphs(&document.body)[0]
+            .runs
+            .iter()
+            .find_map(|run| match run {
+                DocRun::Shape(shape) => Some(shape.as_ref().clone()),
+                _ => None,
+            })
+            .expect("a shape")
+    };
+    let content = |shape: &docx_model::ShapeRun| -> DocParagraph {
+        match &shape.text_box_content[0] {
+            TextBoxBlockWire::Body(BodyElement::Paragraph(p)) => p.as_ref().clone(),
+            _ => panic!("a paragraph"),
+        }
+    };
+    let colors = |paragraph: &DocParagraph| -> Vec<Option<String>> {
+        paragraph
+            .runs
+            .iter()
+            .filter_map(|run| match run {
+                DocRun::Text(text) => Some(text.color.clone()),
+                DocRun::Field(field) => Some(field.color.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let (white, black) = (Some("ffffff".to_string()), Some("000000".to_string()));
+    let black_fill = r##"draw:fill="solid" draw:fill-color="#000000""##;
+    for (fill, expected) in [
+        (black_fill.to_string(), &white),
+        (black_fill.replace("000000", "a0a0a0"), &black),
+        // A transparent fill lies on white.
+        (format!(r#"{black_fill} draw:opacity="38%""#), &white),
+        (format!(r#"{black_fill} draw:opacity="37%""#), &black),
+        (
+            r#"draw:fill="gradient" draw:fill-gradient-name="G""#.into(),
+            &white,
+        ),
+        (
+            r#"draw:fill="gradient" draw:fill-gradient-name="L""#.into(),
+            &black,
+        ),
+        (
+            r#"draw:fill="hatch" draw:fill-hatch-name="K""#.into(),
+            &white,
+        ),
+        (
+            r#"draw:fill="hatch" draw:fill-hatch-name="Y""#.into(),
+            &black,
+        ),
+        (r#"draw:fill="none""#.into(), &None),
+    ] {
+        for wrap in [&shape as &dyn Fn(&str, &str) -> String, &frame] {
+            let body = format!("<text:p>{}</text:p>", wrap("S", "<text:p>a</text:p>"));
+            let paragraph = content(&first(&read(&fill, &body)));
+            assert_eq!(colors(&paragraph), std::slice::from_ref(expected), "{fill}");
+            assert_eq!(paragraph.shading, None);
+        }
+    }
+    // A background or a colour of the text's own stays; a field takes the
+    // contrast like text.
+    let text = r##"<text:p>a<text:span text:style-name="T">b</text:span><text:span text:style-name="R">c</text:span><text:page-number>1</text:page-number></text:p>"##;
+    let body = format!("<text:p>{}</text:p>", frame("S", text));
+    let paragraph = content(&first(&read(black_fill, &body)));
+    assert_eq!(
+        colors(&paragraph),
+        [
+            white.clone(),
+            black.clone(),
+            Some("ff0000".into()),
+            white.clone()
+        ]
+    );
+    let body = format!(
+        "<text:p>{}</text:p>",
+        frame("S", r#"<text:p text:style-name="W">a</text:p>"#)
+    );
+    assert_eq!(colors(&content(&first(&read(black_fill, &body)))), [black]);
+    // A frame without a fill lies on the frame that holds it; the text of a
+    // shape without one does not look further.
+    for (inner, expected) in [
+        (frame("N", "<text:p>a</text:p>"), white),
+        (shape("N", "<text:p>a</text:p>"), None),
+    ] {
+        let body = format!(
+            "<text:p>{}x</text:p>",
+            frame("S", &format!("<text:p>{inner}</text:p>"))
+        );
+        let document = read(black_fill, &body);
+        let held = content(&first(&document));
+        let DocRun::Shape(inner) = held
+            .runs
+            .iter()
+            .find(|r| matches!(r, DocRun::Shape(_)))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(colors(&content(inner)), [expected]);
+        // The text beside it lies on the page.
+        assert_eq!(colors(paragraphs(&document.body)[0]), [None]);
+    }
+}
+
+#[test]
+fn text_wraps_a_group_as_one_object() {
+    // Two shapes apart, one of them turned by a quarter, in a nested group.
+    let read = |wrap: &str| {
+        let document = read_fixture(Fixture {
+            automatic: &format!(
+                r##"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties style:wrap="{wrap}" fo:margin-left="9pt"/></style:style>"##
+            ),
+            body: r##"<text:p><draw:g text:anchor-type="char" draw:style-name="gr1"><draw:g><draw:rect svg:width="40pt" svg:height="20pt" draw:transform="rotate (1.5707963267949) translate (10pt 60pt)"/></draw:g><draw:rect svg:x="100pt" svg:y="30pt" svg:width="50pt" svg:height="10pt"/><draw:rect svg:x="60pt" svg:y="35pt" svg:width="10pt" svg:height="10pt"/></draw:g>x</text:p>"##,
+            ..Fixture::default()
+        });
+        paragraphs(&document.body)[0]
+            .runs
+            .iter()
+            .filter_map(|run| match run {
+                DocRun::Shape(s) => Some((
+                    s.wrap_mode.clone().unwrap(),
+                    [s.dist_top, s.dist_right, s.dist_bottom, s.dist_left].map(f64::round),
+                    s.anchor_acquisition
+                        .as_ref()
+                        .unwrap()
+                        .wrap
+                        .distances
+                        .left_pt
+                        .map(f64::round),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let none = || ("none".to_string(), [0.0, 0.0, 0.0, 9.0], Some(9.0));
+    // The group's box is 10,20 to 150,60; the first upright member, at
+    // 100,30 to 150,40, holds it, with the group's margin.
+    assert_eq!(
+        read("parallel"),
+        [
+            none(),
+            ("square".into(), [10.0, 0.0, 20.0, 99.0], Some(99.0)),
+            none()
+        ]
+    );
+    assert!(read("run-through").iter().all(|member| *member == none()));
+    // Around its contour the text runs between them.
+    let contour = read(r##"parallel" style:wrap-contour="true"##);
+    assert!(contour
+        .iter()
+        .all(|(mode, distances, _)| mode == "square" && *distances == none().1));
 }
 
 #[test]
@@ -2990,6 +3527,39 @@ fn a_breaking_frame_of_a_table_is_a_floating_table() {
 }
 
 #[test]
+fn a_breaking_frame_is_off_the_page_grid() {
+    fn snaps(table: &DocTable) -> Vec<Option<bool>> {
+        let cells = table.rows.iter().flat_map(|row| &row.cells);
+        cells
+            .flat_map(|cell| &cell.content)
+            .flat_map(|element| match element {
+                CellElement::Paragraph(p) => vec![p.snap_to_grid],
+                CellElement::Table(nested) => snaps(nested),
+            })
+            .collect()
+    }
+    let nested = format!(
+        r##"<table:table><table:table-column/><table:table-row><table:table-cell><text:p/>{FRAME_TABLE}</table:table-cell></table:table-row></table:table>"##
+    );
+    // A table alone, one with a table in it, and text, which is read as a
+    // table of one cell.
+    for content in [FRAME_TABLE, &nested, "<text:p>a</text:p>"] {
+        let document = read_breaking_frame("", r##"fo:padding="0pt" fo:border="none""##, content);
+        let snaps = snaps(floating_table(&document));
+        assert!(
+            !snaps.is_empty() && snaps.iter().all(|snap| *snap == Some(false)),
+            "{snaps:?}"
+        );
+    }
+    // A table of the body follows the grid.
+    let document = read_fixture(Fixture {
+        body: FRAME_TABLE,
+        ..Fixture::default()
+    });
+    assert_eq!(snaps(floating_table(&document)), [None]);
+}
+
+#[test]
 fn a_breaking_frame_with_text_on_one_side_leaves_the_other_no_room() {
     let document = read_breaking_frame(
         r##"svg:y="0pt""##,
@@ -3065,6 +3635,88 @@ fn a_breaking_frame_in_a_page_margin_is_placed_from_the_page() {
     );
 }
 
+/// A frame is placed from the end of the margin above its paragraph, but not
+/// below the top margin of that paragraph: 36pt here, of a gap of 50pt or, where
+/// the margins add, 86pt.
+#[test]
+fn a_breaking_frame_is_placed_below_the_margin_above_it() {
+    let automatic = r##"<style:style style:name="A" style:family="paragraph"><style:paragraph-properties fo:margin-bottom="36pt"/></style:style><style:style style:name="B" style:family="paragraph"><style:paragraph-properties fo:margin-top="50pt"/></style:style>"##;
+    let spaces = |frame: &str| {
+        let body = format!(
+            r##"<text:p text:style-name="A">before</text:p><text:p text:style-name="B">{frame}anchor</text:p>"##
+        );
+        let document = read_fixture(Fixture {
+            automatic,
+            body: &body,
+            ..Fixture::default()
+        });
+        let paragraphs = paragraphs(&document.body);
+        (paragraphs[0].space_after, paragraphs[1].space_before)
+    };
+    let frame = format!(
+        r##"<draw:frame text:anchor-type="paragraph" svg:width="200pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>"##
+    );
+    let gap = spaces("").1;
+    assert_eq!(spaces(""), (0.0, gap));
+    // The gap is split, so the anchor paragraph stays where it was.
+    assert!(gap > 36.0);
+    assert_eq!(spaces(&frame), (36.0, gap - 36.0));
+}
+
+/// LibreOffice aligns the frame, and the table lies where it does within it:
+/// here 50pt from the left edge of a frame of 200pt.
+#[test]
+fn a_breaking_frame_wider_than_its_table_is_aligned_itself() {
+    let place = |position: &str, relative: &str| {
+        let graphic = format!(
+            r##"style:wrap="parallel" style:horizontal-pos="{position}" style:horizontal-rel="{relative}""##
+        );
+        let document = read_breaking_frame("", &graphic, FRAME_TABLE);
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        (place.horz_anchor, place.tblp_x_spec, place.tblp_x.round())
+    };
+    let section = read_breaking_frame("", "", FRAME_TABLE).section;
+    let text = section.page_width - section.margin_left - section.margin_right;
+    for (relative, anchor, extent) in [
+        ("page", "page", section.page_width),
+        ("page-content", "margin", text),
+        ("paragraph", "text", text),
+    ] {
+        let expected = (anchor.to_string(), None, (extent - 150.0).round());
+        assert_eq!(place("right", relative), expected);
+        // The middle of the table is that of the frame.
+        assert_eq!(place("center", relative).1.as_deref(), Some("center"));
+    }
+}
+
+/// The text of a frame in a section of columns is its column: the columns have
+/// one width, or the frame keeps the alignment.
+#[test]
+fn a_breaking_frame_in_columns_is_aligned_in_its_column() {
+    let place = |widths: [u32; 2]| {
+        let automatic = format!(
+            r##"<style:style style:name="T" style:family="table"><style:table-properties style:width="80pt" table:align="left"/></style:style><style:style style:name="fr" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:horizontal-pos="right" style:horizontal-rel="paragraph"/></style:style><style:style style:name="S" style:family="section"><style:section-properties><style:columns fo:column-count="2"><style:column style:rel-width="{}*" fo:end-indent="10pt"/><style:column style:rel-width="{}*" fo:start-indent="10pt"/></style:columns></style:section-properties></style:style>"##,
+            widths[0], widths[1]
+        );
+        let body = format!(
+            r##"<text:section text:name="s" text:style-name="S"><text:p><draw:frame draw:style-name="fr" text:anchor-type="paragraph" svg:width="100pt" loext:may-break-between-pages="true"><draw:text-box>{FRAME_TABLE}</draw:text-box></draw:frame>anchor</text:p></text:section>"##
+        );
+        let document = read_fixture(Fixture {
+            automatic: &automatic,
+            body: &body,
+            ..Fixture::default()
+        });
+        let place = floating_table(&document).tblp_pr.clone().unwrap();
+        (place.horz_anchor, place.tblp_x_spec, place.tblp_x)
+    };
+    let section = read_breaking_frame("", "", FRAME_TABLE).section;
+    let text = section.page_width - section.margin_left - section.margin_right;
+    let (anchor, spec, x) = place([1, 1]);
+    assert_eq!((anchor.as_str(), spec), ("text", None));
+    assert!((x - (text / 2.0 - 10.0 - 100.0)).abs() < 0.01);
+    assert_eq!(place([1, 2]).1.as_deref(), Some("right"));
+}
+
 #[test]
 fn a_breaking_frame_that_text_runs_through_stays_a_shape() {
     let document = read_breaking_frame("", r##"style:wrap="run-through""##, FRAME_TABLE);
@@ -3096,4 +3748,205 @@ fn a_breaking_frame_outside_the_body_text_stays_a_shape() {
         .runs
         .iter()
         .any(|run| matches!(run, DocRun::Shape(_))));
+}
+
+/// settings.xml with one LibreOffice layout item.
+fn settings_item(name: &str, value: bool) -> String {
+    format!(
+        r##"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="{name}" config:type="boolean">{value}</config:config-item></config:config-item-set></office:settings></office:document-settings>"##
+    )
+}
+
+#[test]
+fn an_empty_line_on_a_grid_of_an_imported_document_is_asian() {
+    let automatic = r##"<style:style style:name="E" style:family="paragraph"><style:text-properties style:font-name="Latin" style:font-name-asian="Asian" fo:font-size="18pt" style:font-size-asian="20pt"/></style:style>"##;
+    let grid = r##" style:layout-grid-mode="line" style:layout-grid-base-height="20pt""##;
+    let mark = |page: &str, item: bool| {
+        let settings = settings_item("ApplyParagraphMarkFormatToEmptyLineAtEndOfParagraph", item);
+        let document = read_fixture(Fixture {
+            automatic,
+            page,
+            body: r##"<text:p text:style-name="E"/><text:p text:style-name="E">a</text:p>"##,
+            files: &[("settings.xml", settings.as_bytes())],
+            ..Fixture::default()
+        });
+        let p = paragraphs(&document.body);
+        let facts = |i: usize| {
+            let facts = p[i].paragraph_mark_font_facts.as_ref().unwrap();
+            assert_eq!(p[i].default_font_size, facts.font_size);
+            assert_eq!(p[i].default_font_family, facts.font_family);
+            (facts.font_family.clone().unwrap(), facts.font_size.unwrap())
+        };
+        // Text after all: the mark stays Latin.
+        assert_eq!(facts(1), ("Latin".into(), 18.0));
+        facts(0)
+    };
+    assert_eq!(mark(grid, true), ("Asian".into(), 20.0));
+    assert_eq!(mark(grid, false), ("Latin".into(), 18.0));
+    assert_eq!(mark("", true), ("Latin".into(), 18.0));
+}
+
+#[test]
+fn a_page_grid_reaches_table_lines_unless_the_settings_say_no() {
+    let read = |files: &[(&str, &[u8])]| {
+        read_fixture(Fixture {
+            body: "<text:p>a</text:p>",
+            files,
+            ..Fixture::default()
+        })
+        .settings
+        .unwrap()
+        .adjust_line_height_in_table
+    };
+    assert_eq!(read(&[]), Some(true));
+    for (name, value, expected) in [
+        ("MsWordCompGridMetrics", true, true),
+        ("AdjustTableLineHeightsToGridHeight", true, true),
+        ("AdjustTableLineHeightsToGridHeight", false, false),
+    ] {
+        let settings = settings_item(name, value);
+        assert_eq!(
+            read(&[("settings.xml", settings.as_bytes())]),
+            Some(expected)
+        );
+    }
+}
+
+/// The shape written as `geometry` in a 100 pt square, turned as authored.
+fn custom_shape(transform: &str, geometry: &str) -> docx_model::ShapeRun {
+    let body = format!(
+        r##"<text:p><draw:custom-shape text:anchor-type="paragraph" svg:width="100pt" svg:height="100pt" {transform}>{geometry}</draw:custom-shape>x</text:p>"##
+    );
+    let document = read_fixture(Fixture {
+        body: &body,
+        ..Fixture::default()
+    });
+    only_shape(&document).clone()
+}
+
+#[test]
+fn an_as_character_group_is_one_object_in_its_line() {
+    let read = |members: &str| {
+        let body = format!(
+            r##"<text:p>a<draw:g text:anchor-type="as-char">{members}</draw:g>b</text:p>"##
+        );
+        read_fixture(Fixture {
+            body: &body,
+            ..Fixture::default()
+        })
+    };
+    let document = read(
+        r##"<draw:rect svg:x="30pt" svg:y="40pt" svg:width="80pt" svg:height="20pt"><text:p>one</text:p></draw:rect><draw:g><draw:rect svg:x="120pt" svg:y="30pt" svg:width="10pt" svg:height="50pt"/></draw:g>"##,
+    );
+    // The group stands between the text runs around it, as one object of the
+    // size of its members' common box.
+    let runs = &paragraphs(&document.body)[0].runs;
+    assert!(
+        matches!(
+            runs.as_slice(),
+            [DocRun::Text(_), DocRun::Shape(_), DocRun::Text(_)]
+        ),
+        "{runs:?}"
+    );
+    let group = only_shape(&document);
+    assert!(group.inline);
+    assert_eq!((group.width_pt, group.height_pt), (100.0, 50.0));
+    let TextBoxBlockWire::Body(BodyElement::Paragraph(content)) = &group.text_box_content[0] else {
+        panic!("a paragraph");
+    };
+    let members: Vec<_> = content
+        .runs
+        .iter()
+        .map(|run| match run {
+            DocRun::Shape(shape) => {
+                assert!(!shape.inline && shape.anchor_x_from_margin && shape.anchor_y_from_para);
+                (shape.anchor_x_pt, shape.anchor_y_pt, shape.width_pt)
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(members, [(0.0, 10.0, 80.0), (90.0, 0.0, 10.0)]);
+
+    // A quarter turn swaps the sides of the box that a member takes.
+    let document = read(
+        r##"<draw:rect svg:width="80pt" svg:height="20pt" draw:transform="rotate(1.5707963) translate(0pt 80pt)"/>"##,
+    );
+    let group = only_shape(&document);
+    assert!((group.width_pt - 20.0).abs() < 0.01 && (group.height_pt - 80.0).abs() < 0.01);
+
+    // A group of nothing takes no room.
+    let document = read("");
+    let runs = &paragraphs(&document.body)[0].runs;
+    assert!(runs.iter().all(|run| matches!(run, DocRun::Text(_))));
+}
+
+#[test]
+fn a_mirror_reverses_the_turn_of_a_custom_shape() {
+    let turn = r##"draw:transform="rotate(-0.5235988) translate(10pt 10pt)""##;
+    for (mirror, degrees) in [
+        ("", 30.0),
+        (r#"draw:mirror-horizontal="true""#, 330.0),
+        (r#"draw:mirror-vertical="true""#, 330.0),
+        (
+            r#"draw:mirror-horizontal="true" draw:mirror-vertical="true""#,
+            30.0,
+        ),
+    ] {
+        let shape = custom_shape(
+            turn,
+            &format!(
+                r##"<draw:enhanced-geometry svg:viewBox="0 0 10 10" {mirror} draw:enhanced-path="M 0 0 L 10 0 Z N"/>"##
+            ),
+        );
+        let turned = shape.rotation.rem_euclid(360.0);
+        assert!((turned - degrees).abs() < 0.01, "{mirror}: {turned}");
+    }
+}
+
+#[test]
+fn the_sub_paths_of_a_set_are_filled_together() {
+    let square = "M 0 0 L 10 0 10 10 0 10 Z M 2 2 L 8 2 8 8 2 8 Z N";
+    let shape = custom_shape(
+        "",
+        &format!(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 10 10" draw:enhanced-path="{square} H M 0 0 L 9 9 N I M 0 0 L 9 9 N J M 0 0 L 9 9 N K M 0 0 L 9 9 N H F M 0 0 L 9 9 N"/>"##
+        ),
+    );
+    let paints: Vec<_> = shape
+        .subpath_paint
+        .iter()
+        .map(|paint| (paint.fill_rule.as_deref(), paint.fill.as_deref()))
+        .collect();
+    let set = Some("evenodd");
+    assert_eq!(shape.subpaths.len(), 6);
+    assert_eq!(
+        paints,
+        [
+            (set, None),
+            (set, Some("darken")),
+            (set, Some("darkenLess")),
+            (set, Some("lighten")),
+            (set, Some("lightenLess")),
+            (set, Some("none")),
+        ]
+    );
+    // So are those of a free path.
+    let document = read_fixture(Fixture {
+        body: r##"<text:p><draw:path svg:width="10pt" svg:height="10pt" svg:viewBox="0 0 10 10" svg:d="M0 0H10V10H0ZM2 2H8V8H2Z"/>x</text:p>"##,
+        ..Fixture::default()
+    });
+    let shape = only_shape(&document);
+    assert_eq!(shape.subpaths.len(), 1);
+    assert_eq!(shape.subpath_paint[0].fill_rule.as_deref(), set);
+}
+
+#[test]
+fn ellipse_segments_run_clockwise() {
+    // From 3 o'clock over 6 o'clock to 9 o'clock.
+    assert_eq!(
+        custom_shape_points(
+            r##"<draw:enhanced-geometry svg:viewBox="0 0 100 100" draw:enhanced-path="U 50 50 50 50 0 180 N"/>"##
+        ),
+        [[(1.0, 0.5), (0.5, 1.0), (0.0, 0.5)]]
+    );
 }

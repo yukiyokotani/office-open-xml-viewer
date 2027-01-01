@@ -78,6 +78,16 @@ describe('docxFontPreloadNames — script-aware preload', () => {
     expect(docxFontPreloadNames(doc, 'jp')).toEqual(['Calibri', 'Example GBK', 'Noto Sans SC', 'Noto Serif SC']);
   });
 
+  it('Kana in a face with a GBK charset also names the JP faces, for a source without SC', () => {
+    const doc = docWith('東京かな');
+    (doc.body[0] as { runs: object[] }).runs = [
+      { type: 'text', text: '東京かな', fontFamily: 'Example GBK', fontFamilyEastAsia: 'Example GBK' },
+    ];
+    withCharsets(doc, { 'Example GBK': '86' });
+    expect(docxFontPreloadNames(doc)).toEqual(
+      ['Calibri', 'Example GBK', 'Noto Sans SC', 'Noto Serif SC', 'Noto Sans JP', 'Noto Serif JP']);
+  });
+
   it('is deterministic — same model yields the same set (main == worker)', () => {
     const doc = docWith('日本語 العربية');
     expect(docxFontPreloadNames(doc)).toEqual(docxFontPreloadNames(doc));

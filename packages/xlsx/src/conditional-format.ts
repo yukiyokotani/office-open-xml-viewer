@@ -24,6 +24,26 @@ interface HiddenValueRule {
 interface BarLengthsRule {
   lengths?: [number, number];
 }
+/** The axis of a data bar, which only a rule of Excel 2010 has (the x14
+ *  `dataBar`), and what its negative bars look like. Sent in the same way. */
+interface BarAxisRule {
+  axis?: {
+    position?: 'middle' | 'none'; color?: string; direction?: 'leftToRight' | 'rightToLeft';
+    negativeColor?: string; border?: string; negativeBorder?: string;
+  };
+}
+/** The bar of a cell, in fractions of the width there is for bars. */
+export interface CellDataBar {
+  color: string;
+  gradient: boolean;
+  start: number;
+  ratio: number;
+  /** The bar runs from its right end. */
+  leftward?: boolean;
+  border?: string;
+  axis?: number;
+  axisColor?: string;
+}
 
 export interface CompiledCfRule {
   rule: CfRule;
@@ -51,6 +71,9 @@ export interface CompiledCfRule {
   /** The formulas evaluated for each cell: the condition of an `expression`
    *  or scale rule, or the formula operands of `cellIs`. */
   formulas?: RuleFormula[];
+  /** Painted, but too costly to evaluate for every cell: `textRules` leaves it
+   *  out. */
+  paintOnly?: boolean;
 }
 
 export interface CfContext {
@@ -68,20 +91,21 @@ export function beginCfPass(cfCtx: CfContext): void {
   if (cfCtx.sheet) beginFormulaPass(cfCtx.sheet);
 }
 
-/** Whether a rule can change a cell's text or its measured size: it sets a
- *  number format or a font toggle. */
+/** Whether a rule can change a cell's text or its measured size: it hides the
+ *  value, or sets a number format or a font toggle. */
 function changesText(rule: CfRule, dxfs: Dxf[]): boolean {
+  if ((rule as HiddenValueRule).hideValue) return true;
   const dxf = 'dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : undefined;
   return !!dxf && (!!dxf.numFmt || DXF_FONT_TOGGLES.some((key) => dxfFontToggle(dxf, key) !== undefined));
 }
 
 /** The rules a pass over the whole sheet needs for the texts and their size:
  *  those that change them, and before the last of these the ones that stop
- *  lower rules. */
+ *  lower rules, unless they are too costly there (`paintOnly`). */
 export function textRules({ compiled }: CfContext, dxfs: Dxf[]): CompiledCfRule[] {
   const changing = compiled.map((entry) => changesText(entry.rule, dxfs));
   const last = changing.lastIndexOf(true);
-  return compiled.filter((entry, i) => i <= last && (changing[i] || entry.rule.stopIfTrue || entry.firstMatchBlock !== undefined));
+  return compiled.filter((entry, i) => i <= last && !entry.paintOnly && (changing[i] || entry.rule.stopIfTrue || entry.firstMatchBlock !== undefined));
 }
 
 export interface CfResult {
@@ -103,7 +127,7 @@ export interface CfResult {
    *  (first match through the rule list). Falls back to the cell's own style
    *  numFmt if unset. */
   numFmt?: { numFmtId: number; formatCode: string | null; sectionDivisors?: number[] };
-  dataBar?: { color: string; ratio: number; gradient: boolean };
+  dataBar?: CellDataBar;
   iconSet?: { name: string; index: number };
   /** A data bar or icon set of `showValue="0"` replaces the value. */
   hideValue?: boolean;
@@ -165,8 +189,10 @@ function cfvoParameter(cfv: CfValue | CfStop, evaluate: EvaluateThreshold): numb
  *  evaluated here, before there are any. */
 function resolveCfvo(cfv: CfValue | CfStop, evaluate: EvaluateThreshold): (samples: number[]) => number | null {
   const extreme = cfv.kind === 'min' || cfv.kind === 'max';
-  // Unsupported x14 autoMin/autoMax need a zero clamp, not the standard
-  // extrema; unknown types must not acquire the former default numeric 0.
+  // The automatic bounds of an x14 bar: the extremes of the cells and 0.
+  if (cfv.kind === 'autoMin') return (samples) => Math.min(0, cfvoValue('min', undefined, samples));
+  if (cfv.kind === 'autoMax') return (samples) => Math.max(0, cfvoValue('max', undefined, samples));
+  // Unknown types must not acquire the former default numeric 0.
   if (!extreme && !['num', 'formula', 'percent', 'percentile'].includes(cfv.kind)) return () => null;
   const n = extreme ? undefined : cfvoParameter(cfv, evaluate);
   return n === null ? () => null : (samples) => cfvoValue(cfv.kind, n, samples);
@@ -205,6 +231,57 @@ function cfvoValue(kind: string, n: number | undefined, samples: number[]): numb
     // `num` and `formula`: the value, or the existing 0 default if absent.
     default: return n ?? 0;
   }
+}
+
+/**
+ * The bar of a value between the bounds of its rule. With an axis (Windows
+ * Excel's PDFs of rules of each kind): where the bounds enclose zero, a value
+ * cut to them runs left from it if it is negative, else right; without zero
+ * between them the bars run from the side nearer to it. Each side of the axis takes half of the shortest
+ * length, and what the longest leaves free is shared by both ends of the cell.
+ */
+function cellDataBar(
+  rule: Extract<CfRule, { type: 'dataBar' }> & BarLengthsRule & BarAxisRule, value: number, min: number, max: number,
+  rtl: boolean,
+): CellDataBar {
+  const { lengths: [shortest, longest] = [0, 100], axis } = rule;
+  const length = (part: number) => (shortest + (longest - shortest) * part) / 100;
+  const half = shortest / 200;
+  const [low, high] = axis && min > max ? [max, min] : [min, max];
+  const range = high - low;
+  const inside = Math.max(low, Math.min(high, value));
+  const bar: CellDataBar = { color: rule.color, gradient: rule.gradient, start: 0, ratio: 0 };
+  if (axis) {
+    if (value < 0) bar.color = axis.negativeColor ?? rule.color;
+    bar.border = (value < 0 && axis.negativeBorder) || axis.border;
+  }
+  let zero = 0;
+  if (axis && axis.position !== 'none' && (axis.position === 'middle' || (low <= 0 && high >= 0))) {
+    // Bounds that are both zero put the axis in the middle too.
+    const middle = axis.position === 'middle' || range === 0;
+    const full = middle ? 2 * Math.max(Math.abs(low), Math.abs(high)) : range;
+    zero = middle ? 0.5 : low === 0 ? 0 : (100 - longest) / 200 + half + (longest - shortest) / 100 * (-low / range);
+    bar.ratio = half + (longest - shortest) / 100 * (full ? Math.abs(inside) / full : value ? 0.5 : 0);
+    bar.leftward = (full ? inside : value) < 0;
+  } else {
+    bar.leftward = !!axis && axis.position !== 'none' && high < 0;
+    if (bar.leftward) zero = longest / 100;
+    // Between equal bounds of an axis rule a value takes half the length.
+    const part = range !== 0 ? (min > max ? Math.max(0, Math.min(1, (value - min) / (max - min))) : (inside - low) / range)
+      : value < low ? 0 : value > low ? 1 : 0.5;
+    bar.ratio = range === 0 && !axis ? 0 : length(bar.leftward ? 1 - part : part);
+  }
+  bar.start = bar.leftward ? zero - bar.ratio : zero;
+  if (axis?.color && zero > 0 && zero < 1) {
+    bar.axis = zero;
+    bar.axisColor = axis.color;
+  }
+  if (axis?.direction ? axis.direction === 'rightToLeft' : rtl) {
+    bar.start = 1 - bar.start - bar.ratio;
+    bar.leftward = !bar.leftward;
+    if (bar.axis !== undefined) bar.axis = 1 - bar.axis;
+  }
+  return bar;
 }
 
 /** Admit every threshold of a rule, or flag the rule and return undefined. */
@@ -250,6 +327,8 @@ export function compileCf(
   // formulas are compiled in this order too, which decides what they may cost.
   rules.sort((a, b) => (a.rule.priority ?? 0) - (b.rule.priority ?? 0));
   const last = rules.map(({ rule }) => changesText(rule, dxfs)).lastIndexOf(true);
+  // The last rule that changes the size of a text: a hidden value changes none.
+  const lastSized = rules.map(({ rule }) => !(rule as HiddenValueRule).hideValue && changesText(rule, dxfs)).lastIndexOf(true);
   // What the scale and statistical rules of each block compute from the numbers
   // of its range. That is done last, for one block at a time: together the
   // samples of overlapping ranges can be many times the cells of the sheet.
@@ -263,7 +342,15 @@ export function compileCf(
     };
     // Whether `textRules` names the rule.
     const everywhere = i <= last && (rule.stopIfTrue || !!cf.firstMatch || changesText(rule, dxfs));
-    const compile = (formula: string) => compileRuleFormula(formula, sheet, cf.sqref, everywhere);
+    const compile = (formula: string) => {
+      const whole = compileRuleFormula(formula, sheet, cf.sqref, everywhere);
+      // The row heights need no rule after `lastSized`, only a search does:
+      // one too costly for that still paints the cells in view.
+      if (!everywhere || i <= lastSized || !(whole.node instanceof FormulaFailure)) return whole;
+      const painted = compileRuleFormula(formula, sheet, cf.sqref, false);
+      if (!(painted.node instanceof FormulaFailure)) entry.paintOnly = true;
+      return painted;
+    };
     const condition = rule.type === 'expression' ? rule.formula : 'activeFormula' in rule ? rule.activeFormula : undefined;
     if (condition != null) entry.formulas = [compile(condition)];
     if (cf.firstMatch && rule.type !== 'colorScale' && rule.type !== 'dataBar' && rule.type !== 'iconSet') {
@@ -634,11 +721,7 @@ export function evaluateCf(
       matched = true;
       result.hideValue ||= (rule as HiddenValueRule).hideValue;
       if (!result.dataBar) {
-        const range = barMax - barMin;
-        const [shortest, longest] = (rule as BarLengthsRule).lengths ?? [0, 100];
-        const ratio = range === 0 ? 0
-          : (shortest + (longest - shortest) * Math.max(0, Math.min(1, (numVal - barMin) / range))) / 100;
-        result.dataBar = { color: rule.color, ratio, gradient: rule.gradient };
+        result.dataBar = cellDataBar(rule, numVal, barMin, barMax, cfCtx.worksheet.rightToLeft === true);
       }
     }
     // `other` kinds (duplicateValues, uniqueValues, …) are not

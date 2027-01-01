@@ -10,7 +10,9 @@ use crate::budget;
 use crate::odf_props::NS_CALCEXT;
 use crate::xml;
 use std::collections::HashMap;
-use xlsx_model::{CellRange, CfRule, CfStop, CfValue, ConditionalFormat, DataValidation};
+use xlsx_model::{
+    CellRange, CfRule, CfStop, CfValue, ConditionalFormat, DataBarAxis, DataValidation,
+};
 
 /// OpenFormula (`of:=SUM([.A1:.B2];[$Sheet2.C3])`) as SpreadsheetML formula
 /// text (`SUM(A1:B2,Sheet2!C3)`): references in brackets become A1 references
@@ -786,6 +788,19 @@ fn cf_rule_with(
                     value: None,
                 }),
                 lengths: None,
+                axis: Some(DataBarAxis {
+                    position: node
+                        .attribute((NS_CALCEXT, "axis-position"))
+                        .filter(|p| matches!(*p, "middle" | "none"))
+                        .map(str::to_string),
+                    color: node
+                        .attribute((NS_CALCEXT, "axis-color"))
+                        .and_then(crate::odf_props::hex_color),
+                    negative_color: node
+                        .attribute((NS_CALCEXT, "negative-color"))
+                        .and_then(crate::odf_props::hex_color),
+                    ..Default::default()
+                }),
                 priority,
                 gradient: node.attribute((NS_CALCEXT, "gradient")) != Some("false"),
                 hide_value: node.attribute((NS_CALCEXT, "show-value")) == Some("false"),

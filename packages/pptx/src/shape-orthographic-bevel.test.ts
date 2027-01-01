@@ -103,10 +103,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
   }
   const pixel = (data: Uint8Array, x: number, y: number) => [...data.subarray((y * 400 + x) * 4, (y * 400 + x) * 4 + 3)];
 
-  it('includes the complete mitered outline in the inner-shadow coverage', async () => {
+  it('paints the outline over the inner shadow of the fill', async () => {
     const shape: ShapeElement = {
       ...orthographicBeveledShape(), geometry: 'triangle', scene3d: undefined, sp3d: undefined,
-      stroke: { color: '4472C4', width: 20 * 9525,
+      stroke: { color: 'FF0000', width: 20 * 9525,
         lineJoin: 'miter', lineCap: 'square' },
     };
     const plain = await render(shape);
@@ -115,14 +115,73 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
     });
     let opaqueStrokePixels = 0;
     for (let p = 0; p < plain.length; p += 4) {
-      if (plain[p] !== 68 || plain[p + 1] !== 114 || plain[p + 2] !== 196) continue;
+      if (plain[p] !== 255 || plain[p + 1] !== 0 || plain[p + 2] !== 0) continue;
       opaqueStrokePixels++;
-      // The offset is disjoint: every opaque outline pixel, including the
-      // miter outside nominal geometry, receives 50% black.
-      for (const [channel, expected] of [34, 57, 98].entries())
-        expect(Math.abs(shadowed[p + channel] - expected)).toBeLessThanOrEqual(1);
+      for (let channel = 0; channel < 3; channel++)
+        expect(shadowed[p + channel]).toBe(plain[p + channel]);
     }
     expect(opaqueStrokePixels).toBeGreaterThan(100);
+    // The offset is disjoint: the fill receives 50% black.
+    const fill = pixel(plain, 144, 144), shaded = pixel(shadowed, 144, 144);
+    expect(fill).toEqual([68, 114, 196]);
+    for (let channel = 0; channel < 3; channel++)
+      expect(Math.abs(shaded[channel] - fill[channel] / 2)).toBeLessThanOrEqual(1);
+  });
+
+  it('keeps an outline covered that a later path fills over', async () => {
+    const box = (from: number, to: number) => [
+      { cmd: 'moveTo', x: from, y: 0 }, { cmd: 'lineTo', x: to, y: 0 },
+      { cmd: 'lineTo', x: to, y: 1 }, { cmd: 'lineTo', x: from, y: 1 }, { cmd: 'close' },
+    ];
+    const shape: ShapeElement = {
+      ...orthographicBeveledShape(), geometry: 'custGeom', scene3d: undefined, sp3d: undefined,
+      custGeom: [box(0, .6), box(.4, 1)] as ShapeElement['custGeom'],
+      custGeomPaint: [{ fill: null, stroke: true }, { fill: 'lighten', stroke: true }] as ShapeElement['custGeomPaint'],
+      stroke: { color: 'FF0000', width: 8 * 9525 },
+    };
+    const red = (data: Uint8Array) => {
+      const spans = [];
+      for (let x = 0; x < 400; x++) {
+        const [r, g, b] = pixel(data, x, 144);
+        if (r === 255 && g === 0 && b === 0) spans.push(x);
+      }
+      return spans;
+    };
+    const plain = red(await render(shape));
+    expect(plain.length).toBeGreaterThan(20);
+    expect(red(await render({ ...shape,
+      innerShadow: { color: '000000', alpha: .5, blur: 5 * 9525, dist: 5 * 9525, dir: 45 } }))).toEqual(plain);
+  });
+
+  // Faces that overlap, tight inner corners, and a hole. The outline of a preset
+  // that has paths of its own for it is centred on them, others stand outside.
+  it.each([['can', .5], ['cube', .5], ['curvedDownArrow', .5], ['cloud', 1], ['heart', 1], ['donut', 1]] as const)('surrounds a %s picture with its outline', async (prstGeom, outside) => {
+    const picture = (extra: Partial<PictureElement>) => render({
+      type: 'picture', x: 130 * 9525, y: 130 * 9525, width: 140 * 9525, height: 140 * 9525,
+      rotation: 0, flipH: false, flipV: false, imagePath: 'a.png', mimeType: 'image/png', prstGeom, ...extra,
+    } as PictureElement);
+    const width = 12;
+    const plain = await picture({});
+    const isBody = (x: number, y: number) => pixel(plain, x, y)[1] < 250;
+    for (const dashStyle of ['solid', 'dash']) {
+      const drawn = await picture({ stroke: { color: 'FF0000', width: width * 9525, dashStyle } as never });
+      let [band, painted, beyond] = [0, 0, 0];
+      for (let y = 90; y < 310; y += 3) for (let x = 90; x < 310; x += 3) {
+        if (isBody(x, y)) continue;
+        let near = Infinity;
+        for (let v = y - 20; v <= y + 20; v++) for (let u = x - 20; u <= x + 20; u++) {
+          if (isBody(u, v)) near = Math.min(near, Math.hypot(u - x, v - y));
+        }
+        const [r, g, b] = pixel(drawn, x, y);
+        const red = r > 200 && g < 128 && b < 128;
+        if (near < width * outside - 1) { band++; painted += +red; }
+        // A right-angled mitre reaches 1.42 widths, that of a face of the cube more.
+        if (near > width * outside * 1.45 && red) beyond++;
+      }
+      if (dashStyle === 'solid') expect(painted / band).toBeGreaterThan(0.99);
+      else expect(painted / band).toBeGreaterThan(0.4);
+      expect(beyond).toBeLessThan(band * 0.05);
+    }
   });
 
   for (const projected of [false, true]) {
