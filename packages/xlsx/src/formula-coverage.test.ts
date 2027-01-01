@@ -111,6 +111,17 @@ describe('functions', () => {
     ['PERCENTRANK(D1:D4,20)', 0.333], ['PERCENTRANK(D1:D4,25)', 0.5], ['PERCENTRANK(D1:D4,20,1)', 0.3], ['PERCENTRANK(D1:D4,50)', '#N/A'], ['PERCENTRANK(D1:D4,20,309)', '#DIV/0!'], ['PERCENTRANK.EXC(D1:D4,20)', 0.4],
     // Row 2 is filtered out, row 4 hidden by hand.
     ['SUBTOTAL(9,D1:D4)', 80], ['SUBTOTAL(109,D1:D4)', 40], ['SUBTOTAL(3,B1:B4)', 3], ['SUBTOTAL(103,B1:B4)', 2], ['SUBTOTAL(12,D1:D4)', '#VALUE!'], ['SUBTOTAL(9,List)', 'unsupported'],
+    // Logicals and texts of numbers count as arguments, and not in cells.
+    ['SUM(A1>0,A2>0)', 2], ['SUM(A1:A4,"3")', 8], ['SUM(C1)', 0], ['SUM(IF(TRUE,C1))', 0], ['SUM("x")', '#VALUE!'], ['MAX(TRUE,0)', 1], ['AVERAGE(TRUE,3)', 2], ['COUNT(TRUE,"3","x",A1:C1)', 3],
+    ['PRODUCT(A1>0,A2>0)', 1], ['PRODUCT("3",2)', 6], ['SUMSQ(TRUE,2)', 5], ['TYPE(A1:A2)', 64], ['TYPE(A1)', 1], ['ISREF(OFFSET(A1,-1,0))', false],
+    ['CEILING.MATH(-5.5,,1)', 'unsupported'], ['CEILING.MATH(-5.5,1,1)', -6],
+    ['TEXT("2024-01-05","yyyy")', 'unsupported'], ['TEXT("$5","0.00")', 'unsupported'], ['TEXT("Jan 5","d")', 'unsupported'], ['TEXT("A12","@")', 'A12'], ['TEXT(-5,"yyyy")', '#VALUE!'],
+    ['ADDRESS(C2,2)', '#VALUE!'], ['ADDRESS(1,C2)', '#VALUE!'], ['ADDRESS(1,1,1,TRUE,"Sheet1")', 'Sheet1!$A$1'], ['ADDRESS(1,1,1,TRUE,"AB12")', "'AB12'!$A$1"],
+    ['HOUR("10:30")', 10], ['MINUTE("10:30")', 30], ['HOUR("noon")', '#VALUE!'], ['YEARFRAC(44985,45016,4)', 'unsupported'], ['UNICHAR(55296)', '#N/A'],
+    ["COUNTIFS($A:$A,1,'My lists'!$A:$A,\"x\")", 'unsupported'], ["COUNTIFS($A$1:$A$3,2,'My lists'!$A$1:$A$3,\"q\")", 1],
+    // D1:D4 is 10, 20, 30, 40 with rows 2 and 4 hidden.
+    ['AGGREGATE(9,4,D1:D4)', 100], ['AGGREGATE(9,5,D1:D4)', 40], ['AGGREGATE(14,5,D1:D4,1)', 30], ['AGGREGATE(15,6,D1:D4/(A1:A4=2),1)', 20],
+    ['AGGREGATE(9,6,D1:D4/0)', 'unsupported'], ['AGGREGATE(14,6,D1:D4)', '#VALUE!'], ['AGGREGATE(9,8,D1:D4)', '#VALUE!'], ['AGGREGATE(20,4,D1:D4)', '#VALUE!'],
   ]);
 
   it('leaves the cells that are subtotals themselves out of SUBTOTAL', () => {
@@ -150,4 +161,25 @@ describe('rules of a worksheet', () => {
     expect(fills(subtotal)).toEqual([]);
     expect(fills(subtotal, { activeFilters: [{ top: 1, left: 1, bottom: 4, right: 4 }] })).toEqual([1, 2, 3, 4]);
   });
+});
+
+it.each([[1, 5, 6], [2, 6, 0], [3, 0, 1], [7, 4, 5], [11, 6], [12, 0], [15, 3], [17, 5]])('takes the days of weekend %i off', (code, ...off) => {
+  // 45292 is a Monday.
+  for (let d = 0; d < 7; d++) expect(result(`NETWORKDAYS.INTL(${45292 + d},${45292 + d},${code})`)).toBe(off.includes(d) ? 0 : 1);
+});
+
+it('decides on a rule with a growing reference for all its cells', () => {
+  const cells = cellsOf(Array.from({ length: 2000 }, () => [1]));
+  const painted = (bottom: number, formula: string) => {
+    const cf = compileCf({
+      name: 'Data', rows: cells.map((cell) => ({ index: cell.row, height: null, cells: [cell] })),
+      conditionalFormats: [{ sqref: [{ top: 1, left: 1, bottom, right: 1 }], rules: [{ type: 'expression', formula, dxfId: null, priority: 1, stopIfTrue: false, dxf: { fill: { patternType: 'solid', fgColor: '#FF0000', bgColor: null } } }] }],
+    } as unknown as Worksheet, undefined, []);
+    return cells.filter((cell) => evaluateCf(cell, cell.row, 1, cf, []).fill).map((cell) => cell.row);
+  };
+  for (const formula of ['SUM(OFFSET($A$1,0,0,ROW(),1))>=1000', 'SUM(INDIRECT("A1:A"&ROW()))>=1000']) {
+    expect(painted(2000, formula)).toEqual(Array.from({ length: 1001 }, (_, i) => i + 1000));
+    // Too many cells to find the largest area of.
+    expect(painted(1_048_576, formula)).toEqual([]);
+  }
 });

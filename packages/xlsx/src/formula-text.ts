@@ -43,7 +43,10 @@ function repeat(args: EvalValue[]): EvalScalar {
 
 const STYLES = { fonts: [], fills: [], borders: [], cellXfs: [], numFmts: [], dxfs: [] } as unknown as Parameters<typeof formatCellValue>[1];
 
-/** TEXT (§18.17.7.318), by the number formats of cells. The names of days and
+/** A text that Excel may read as a date, a time or an amount of money. */
+const DATE_TEXT = /\d.*(?:[-/:.,$¥€£()年月日時]|[ap]m?\b|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|(?:[$¥€£(]|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec).*\d/iu;
+
+/** TEXT (§18.17.7), by the number formats of cells. The names of days and
  * months, and the separators, are always the English ones: a rule compares the
  * text with one that is written in the file, whoever reads it. */
 function text([v, f]: EvalValue[], { date1904 }: EvalCtx): EvalScalar {
@@ -51,8 +54,11 @@ function text([v, f]: EvalValue[], { date1904 }: EvalCtx): EvalScalar {
   const formatCode = toStr(f!);
   if (!formatCode) return '';
   const number = typeof value === 'boolean' ? value : numberOf(value);
+  if (typeof value === 'string' && typeof number !== 'number' && DATE_TEXT.test(value)) throw new FormulaFailure('unsupported');
   const shown = typeof number === 'number' ? { type: 'number', number } as const : { type: 'text', text: toStr(value) } as const;
-  return limited(formatCellValue({ row: 1, col: 1, value: shown }, STYLES, { numFmtId: -1, formatCode }, date1904, 'en-US'));
+  const out = formatCellValue({ row: 1, col: 1, value: shown }, STYLES, { numFmtId: -1, formatCode }, date1904, 'en-US');
+  // A cell shows a date before the first one as a row of `#`.
+  return out === '#' && typeof number === 'number' && number < 0 ? VALUE() : limited(out);
 }
 
 /** TEXTJOIN (Microsoft's function page). */
@@ -65,20 +71,20 @@ function textJoin(args: EvalValue[]): EvalScalar {
   return length > MAX_TEXT ? VALUE() : parts.join(delimiter);
 }
 
-/** CHAR (§18.17.7.42) by the Windows character set. */
+/** CHAR (§18.17.7) by the Windows character set. */
 function char(n: number): EvalScalar {
   return n < 1 || n > 255 ? VALUE() : new TextDecoder('windows-1252').decode(Uint8Array.of(n));
 }
 
-/** ADDRESS (§18.17.7.5). */
+/** ADDRESS (§18.17.7.6). */
 function address(args: EvalValue[]): EvalScalar {
-  const [row, col, kind = 1] = args.slice(0, 3).map((v) => Math.trunc(toNum(v ?? 1)));
+  const [row, col, kind] = [args[0]!, args[1]!, args[2] ?? 1].map((v) => Math.trunc(toNum(v))) as [number, number, number];
   if (args.length > 3 && !toBool(args[3]!)) throw new FormulaFailure('unsupported');
-  if (!(row! >= 1 && row! <= 1_048_576 && col! >= 1 && col! <= 16_384 && kind >= 1 && kind <= 4)) return VALUE();
+  if (!(row >= 1 && row <= 1_048_576 && col >= 1 && col <= 16_384 && kind >= 1 && kind <= 4)) return VALUE();
   const sheet = args.length > 4 ? toStr(args[4]!) : '';
-  // A name that is not a plain word is quoted.
-  const qualifier = !sheet ? '' : `${/^[A-Za-z_]+$/u.test(sheet) ? sheet : `'${sheet.replace(/'/gu, "''")}'`}!`;
-  return `${qualifier}${kind % 2 ? '$' : ''}${formatA1(row!, col!).replace(/(?=\d)/u, kind < 3 ? '$$' : '')}`;
+  // A name that is not a plain word, or reads as a reference, is quoted.
+  const qualifier = !sheet ? '' : `${/^(?!(?:[A-Z]{1,3}\d+|R\d*(?:C\d*)?|C\d*)$)[A-Z_][\w.]*$/iu.test(sheet) ? sheet : `'${sheet.replace(/'/gu, "''")}'`}!`;
+  return `${qualifier}${kind % 2 ? '$' : ''}${formatA1(row, col).replace(/(?=\d)/u, kind < 3 ? '$$' : '')}`;
 }
 
 export const TEXT_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
@@ -94,7 +100,9 @@ export const TEXT_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
   CHAR: [1, 1, 0, ([v]) => char(Math.trunc(toNum(v!)))],
   UNICHAR: [1, 1, 0, ([v]) => {
     const n = Math.trunc(toNum(v!));
-    return n < 1 || n > 0x10ffff || (n >= 0xd800 && n < 0xe000) ? VALUE() : String.fromCodePoint(n);
+    // Half of a surrogate pair is #N/A (Microsoft's function page).
+    if (n >= 0xd800 && n < 0xe000) return formulaError('#N/A');
+    return n < 1 || n > 0x10ffff ? VALUE() : String.fromCodePoint(n);
   }],
   CODE: [1, 1, 0, ([v]) => {
     const n = toStr(v!).codePointAt(0);

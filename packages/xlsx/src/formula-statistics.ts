@@ -1,17 +1,10 @@
 import {
-  EvalArray, evalArray, type EvalScalar, type EvalValue, filled, formulaError, FormulaErrorValue, FormulaFailure,
+  dataOf, EvalArray, evalArray, type EvalScalar, type EvalValue, filled, formulaError, FormulaErrorValue, FormulaFailure,
   type FormulaFunction, MAX_AREA_CELLS, numbersOf, toNum,
 } from './formula-values.js';
 
 // SUMPRODUCT, rank and statistical functions of the conditional-formatting
 // formula evaluator (ECMA-376 Part 1 §18.17.7).
-
-/** The numbers of a data set. Text, logicals and blanks of an area are
- *  ignored, while a number, logical or numeric text written as an argument
- *  counts (§18.17.7.209 MEDIAN, §18.17.7.299 STDEV). */
-function dataOf(args: EvalValue[], isReference: (i: number) => boolean): number[] {
-  return args.flatMap((a, i) => (isReference(i) ? numbersOf([a]) : [toNum(a)]));
-}
 
 /** The numbers of a data set in ascending order. */
 const ascending = (values: number[]) => Float64Array.from(values).sort();
@@ -102,7 +95,7 @@ function spread(population: boolean, root: boolean): FormulaFunction {
   }];
 }
 
-/** MODE (§18.17.7.217): of the numbers that occur most often, and more than once,
+/** MODE (§18.17.7): of the numbers that occur most often, and more than once,
  *  the one that comes first. */
 const MODE: FormulaFunction = [1, 255, -1, (args, _, isReference) => {
   const counts = new Map<number, number>();
@@ -144,7 +137,7 @@ function summary(f: (values: number[], mean: number) => number, positive = false
 }
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
-/** AVERAGEA, MAXA and MINA (§18.17.7.17/207/213): a text of an area counts as 0 and
+/** AVERAGEA, MAXA and MINA (§18.17.7.19, §18.17.7.213): a text of an area counts as 0 and
  *  a logical as 0 or 1. */
 function withTexts(f: (values: number[]) => EvalScalar): FormulaFunction {
   return [1, 255, -1, (args, _, isReference) => f(args.flatMap((a, i) => (isReference(i)
@@ -177,7 +170,7 @@ export const STATISTICAL_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = 
   HARMEAN: summary((values) => values.length / sum(values.map((v) => 1 / v)), true),
   AVEDEV: summary((values, mean) => sum(values.map((v) => Math.abs(v - mean))) / values.length),
   DEVSQ: summary((values, mean) => sum(values.map((v) => (v - mean) ** 2))),
-  // §18.17.7.338: half of the share is left out at each end.
+  // §18.17.7.330: half of the share is left out at each end.
   TRIMMEAN: [2, 2, 1, (args) => {
     const values = ascending(numbersOf([args[0]!]));
     const share = toNum(args[1]!);

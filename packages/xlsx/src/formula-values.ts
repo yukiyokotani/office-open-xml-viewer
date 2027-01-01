@@ -300,6 +300,13 @@ export function numbersOf(args: EvalValue[], zeros = false): number[] {
   return out;
 }
 
+/** The numbers of a data set. Text, logicals and blanks of an area are
+ *  ignored, while a number, logical or numeric text written as an argument
+ *  counts (§18.17.7.209 MEDIAN, §18.17.7.299 STDEV). */
+export function dataOf(args: EvalValue[], isReference: (i: number) => boolean, zeros = false): number[] {
+  return args.flatMap((a, i) => (isReference(i) ? numbersOf([a], zeros) : [toNum(a)]));
+}
+
 /** Logical operand (§18.17.2.2: 0 tests FALSE, any other number TRUE; an
  * empty cell is FALSE). Neither ECMA-376 nor Microsoft's documentation says
  * how other text converts to a logical (OASIS OpenFormula §6.3.12 calls it

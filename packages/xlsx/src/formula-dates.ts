@@ -1,7 +1,7 @@
 import { excelSerialToUtcDate, isExcelDisplayDateSerial, utcDateToExcelSerial } from '@silurus/ooxml-core';
 import {
   type EvalCtx, type EvalScalar, type EvalValue, extendedNumber, filled, formulaError, FormulaErrorValue, FormulaFailure,
-  type FormulaFunction, operand, singleCellValue, toNum, toStr,
+  type FormulaFunction, numberOf, operand, singleCellValue, toNum, toStr,
 } from './formula-values.js';
 
 // Calendar functions of the conditional-formatting formula evaluator beyond
@@ -33,7 +33,8 @@ function workingDays(v: EvalValue | undefined): number[] {
   } else {
     const n = Math.trunc(Number(weekend));
     if (!(n > 0 && n < 8) && !(n > 10 && n < 18)) throw new FormulaFailure('error', '#NUM!');
-    off = (d) => d === (n + 5) % 7 || (n < 8 && d === (n + 4) % 7);
+    // 1 is Saturday and Sunday, 2 the days after; 11 is Sunday alone.
+    off = (d) => (n < 8 ? d === (n + 5) % 7 || d === (n + 4) % 7 : d === (n + 2) % 7);
   }
   return [0, 1, 2, 3, 4, 5, 6].filter((d) => !off(d));
 }
@@ -111,9 +112,11 @@ function weekNumber(args: EvalValue[], ctx: EvalCtx) {
   return Math.floor((serial - january + (mondays(january, ctx) + 7 - first) % 7) / 7) + 1;
 }
 
-/** HOUR, MINUTE or SECOND (§18.17.7.144/216/287) of a time to the second. */
-const clock = (unit: number, size: number): FormulaFunction => [1, 1, 0, ([v]) => {
-  const serial = toNum(v!);
+/** HOUR, MINUTE or SECOND (§18.17.7.144) of a time to the second. */
+const clock = (unit: number, size: number): FormulaFunction => [1, 1, 0, ([v], ctx) => {
+  // A text that is no number may still be a time.
+  const serial = typeof operand(v!) === 'string' && typeof numberOf(operand(v!)) !== 'number' ? dateOrTime(v!, ctx, true) : toNum(v!);
+  if (typeof serial !== 'number') return serial;
   return serial < 0 ? formulaError('#NUM!') : Math.floor(Math.round((serial % 1) * 86_400) / unit) % size;
 }];
 
@@ -136,8 +139,8 @@ function dateDifference([from, to, unit]: EvalValue[], ctx: EvalCtx): EvalScalar
   return code === 'M' ? months : code === 'Y' ? Math.floor(months / 12) : months % 12;
 }
 
-/** YEARFRAC (§18.17.7.351) for the bases whose year has a fixed length. The
- *  actual/actual basis, and February's end in the US 30/360 one, are left out:
+/** YEARFRAC (§18.17.7.352) for the bases whose year has a fixed length. The
+ *  actual/actual basis, and February's end in the 30/360 ones, are left out:
  *  the documentation does not say how Excel counts them. */
 function yearFraction(args: EvalValue[], ctx: EvalCtx): EvalScalar {
   const [a, b] = [day(args[0]!, ctx), day(args[1]!, ctx)].sort((x, y) => x - y) as [number, number];
@@ -146,12 +149,12 @@ function yearFraction(args: EvalValue[], ctx: EvalCtx): EvalScalar {
   if (basis === 2 || basis === 3) return (b - a) / (basis === 2 ? 360 : 365);
   const ends = [a, b].map((serial) => excelSerialToUtcDate(serial, ctx.date1904));
   const [[y1, m1, d1], [y2, m2, d2]] = ends.map((d) => [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()]) as [number, number, number][] as [[number, number, number], [number, number, number]];
-  if (basis === 1 || (!ctx.date1904 && a < 61) || (!basis && ends.some((d) => d.getUTCMonth() === 1 && d.getUTCDate() >= 28))) throw new FormulaFailure('unsupported');
+  if (basis === 1 || (!ctx.date1904 && a < 61) || ends.some((d) => d.getUTCMonth() === 1 && d.getUTCDate() >= 28)) throw new FormulaFailure('unsupported');
   const from = Math.min(d1, 30);
   return ((y2 - y1) * 360 + (m2 - m1) * 30 + (basis || from === 30 ? Math.min(d2, 30) : d2) - from) / 360;
 }
 
-/** TIME (§18.17.7.326): the part of a day. */
+/** TIME (§18.17.7.323): the part of a day. */
 function time(args: EvalValue[]): EvalScalar {
   const [hours, minutes, seconds] = args.map((v) => Math.trunc(toNum(v))) as [number, number, number];
   const total = hours * 3600 + minutes * 60 + seconds;

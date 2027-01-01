@@ -10,7 +10,7 @@ import {
   applyCmp, asciiFold, broadcast, type Column, compilePattern, criterionNumber, EvalArray, errorOf, evalArray, type EvalCtx,
   type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
-  keptRows, MAX_AREA_CELLS, MAX_TEXT, numberOf, numbersOf, operand, singleCellValue, type Texts, textEquals, textLogical, textOperandMatch, textOrder, toBool, toNum,
+  keptRows, MAX_AREA_CELLS, MAX_TEXT, numberOf, operand, singleCellValue, type Texts, textEquals, textLogical, textOperandMatch, textOrder, toBool, toNum,
   toScalar, toStr,
 } from './formula-values.js';
 export type { FormulaEvaluation } from './formula-values.js';
@@ -448,11 +448,6 @@ function wholeRange(from: string, to: string | undefined, sheet: string | undefi
 type FormulaNode = {
   /** The result is kept by the values of these; see `measure`. */
   kept?: { inputs: Input[]; results: Results };
-  /** Of a computed reference that is another one in each cell: the most cells
-   *  it may have; see `measureComputed`. */
-  most?: number;
-  /** `most` is the number of rows. */
-  rowsOnly?: boolean;
 } & (
   | { t: 'lit'; v: EvalScalar }
   | { t: 'ref'; ref: CellRef }
@@ -807,10 +802,9 @@ function selection(
   }));
 }
 
-/** The most cells of a computed reference that is another one in each cell, as
- *  `INDIRECT("B"&ROW()&":F"&ROW())` is, where a function takes an area. Its size
- *  is not known beforehand; elsewhere it may have one cell. */
-const MAX_MOVING_CELLS = 1024;
+/** In how many cells a computed reference of unknown size is looked up, to find
+ *  the largest. */
+const MAX_MOVING_CELLS = 1 << 16;
 
 const absent = (n: FormulaNode | undefined): boolean => !n || (n.t === 'lit' && n.v === null);
 
@@ -841,18 +835,44 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
     const { lastRow, lastCol } = gridOf(corner, sheet);
     return { ...together([]), ...factsOf({ r1: 1, c1: 1, r2: lastRow, c2: lastCol, sheet }, corner) };
   }));
-  let [height, cols] = place === true || place === 'rows' ? [MAX_MOVING_CELLS, 1] : [1, 1];
   const extents = name === 'OFFSET' && /^(ref|range)$/u.test(unnamed(operands[0]!).t) ? [3, 4].map((i) => {
     const e = operands[i];
     return absent(e) ? (i === 3 ? parts[0]!.height : parts[0]!.cols) : e!.t === 'lit' && typeof e!.v === 'number' ? Math.abs(Math.trunc(e!.v)) || 1 : 0;
   }) as [number, number] : [0, 0];
-  if (extents[0] && extents[1]) [height, cols] = extents;
-  n.most = height * cols;
-  n.rowsOnly = place === 'rows' && !extents[0];
-  return {
-    ...all, rows: keptRows(height, cols, lastRowOf(corner)), cols, height, units: all.units + 200 + all.longest,
-    chars: longest, longest, special: Math.min(1, special), wild, long: Math.min(long, n.most),
-  };
+  const units = all.units + 200 + all.longest;
+  const [height, cols] = extents[0] && extents[1] ? extents : largestExtents(n, estimate, named, all.inputs, units);
+  const rows = keptRows(height, cols, lastRowOf(corner));
+  // Beyond this size some cells would have a value and others none.
+  if (place !== 'one' && (place === 'rows' ? height : rows * cols) > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
+  return { ...all, rows, cols, height, units, chars: longest, longest, special: Math.min(1, special), wild, long: Math.min(long, rows * cols) };
+}
+
+/** The most rows and columns that a computed reference has in a cell of the
+ * rule, by computing it in each, so that the rule is decided on as a whole:
+ * the area of `SUM(OFFSET($A$1,0,0,ROW(),1))` grows from cell to cell. */
+function largestExtents(n: FormulaNode, estimate: Estimate, named: boolean, inputs: Input[], units: number): [number, number] {
+  const [first, last] = estimate.corners;
+  const end = (axis: 'row' | 'col') => (inputs.some((input) => dependsOn(input.n, axis)) ? last[axis] : first[axis]);
+  const [bottom, right] = [end('row'), end('col')];
+  const cells = (bottom - first.row + 1) * (right - first.col + 1);
+  if (cells > MAX_MOVING_CELLS) throw new FormulaFailure('unsupported');
+  estimate.units += cells * units;
+  const most: [number, number] = [1, 1];
+  const at = { ...first, ...(named && { anchorRow: 1, anchorCol: 1 }) };
+  for (at.row = first.row; at.row <= bottom; at.row++) {
+    for (at.col = first.col; at.col <= right; at.col++) {
+      let rect: CellRect;
+      try {
+        rect = computedRect(n, at);
+      } catch (error) {
+        if (error instanceof FormulaFailure) continue;
+        throw error;
+      }
+      most[0] = Math.max(most[0], rect.r2 - rect.r1 + 1);
+      most[1] = Math.max(most[1], rect.c2 - rect.c1 + 1);
+    }
+  }
+  return most;
 }
 
 /** Estimates a node, and marks the calls whose results are kept: those that
@@ -947,7 +967,7 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place: boole
       all.units += elements * parts.reduce((sum, a, i) => sum + (!isArea(i) ? 0
         // The factors of SUMPRODUCT all keep the rows that one of them keeps.
         : /^(SUMPRODUCT|CONCAT|TEXTJOIN)$/u.test(name) ? scan((name === 'SUMPRODUCT' ? areas.rows : a.rows) * a.cols, 4, a)
-        : (/^(SUBTOTAL|AGGREGATE)$/u.test(name) ? 24 : 6) * Math.min(sizeOf(a), a.swept ? factsOf(a.swept.rect, sheet).filled : Infinity)
+        : (/^(SUBTOTAL|AGGREGATE|(NETWORK|WORK)DAYS?(\.INTL)?)$/u.test(name) ? 24 : 6) * Math.min(sizeOf(a), a.swept ? factsOf(a.swept.rect, sheet).filled : Infinity)
           // Finding them takes a look at each column.
           + (a.swept && sizeOf(a) > 1 ? 4 * Math.min(a.cols, gridOf(sheet).columns.size) : 0)), 0);
     }
@@ -1371,8 +1391,7 @@ const FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
   ROUNDDOWN: [2, 2], ROUNDUP: [2, 2], ROUND: [2, 2], INT: [1, 1], TRUNC: [1, 2],
   CEILING: [2, 2], FLOOR: [2, 2], MOD: [2, 2], POWER: [2, 2], SQRT: [1, 1],
   ABS: [1, 1], SIGN: [1, 1], EXP: [1, 1], LN: [1, 1], LOG10: [1, 1],
-  MIN: [1, 255, -1], MAX: [1, 255, -1], SUM: [1, 255, -1], AVERAGE: [1, 255, -1],
-  COUNT: [1, 255, -1], COUNTA: [1, 255, -1], COUNTBLANK: [1, 1, -1],
+  COUNTA: [1, 255, -1], COUNTBLANK: [1, 1, -1],
   COUNTIF: [2, 2, 1], SUMIF: [2, 3, 5], AVERAGEIF: [2, 3, 5],
   LEN: [1, 1], LEFT: [1, 2], RIGHT: [1, 2], MID: [3, 3], UPPER: [1, 1], LOWER: [1, 1],
   TRIM: [1, 1], EXACT: [2, 2], FIND: [2, 3], SEARCH: [2, 3],
@@ -1511,7 +1530,7 @@ function computedRect(n: FormulaNode, ctx: SheetCtx): CellRect {
         r2: Math.max(base.r2, other.r2), c2: Math.max(base.c2, other.c2),
       };
     } else {
-      // §18.17.7.231 OFFSET: a height or width that is left out is that of the
+      // §18.17.7.245 OFFSET: a height or width that is left out is that of the
       // reference; a negative one extends the other way.
       const numbers = rest.map((e, i) => (i > 1 && absent(e) ? undefined : Math.trunc(toNum(scalar(e)))));
       const side = (from: number, to: number, move: number, size = to - from + 1): [number, number] => {
@@ -1523,8 +1542,6 @@ function computedRect(n: FormulaNode, ctx: SheetCtx): CellRect {
       rect = onSheet({ ...base, r1, c1, r2, c2 });
     }
   }
-  const size = (rect.r2 - rect.r1 + 1) * (n.rowsOnly ? 1 : rect.c2 - rect.c1 + 1);
-  if (size > (n.most ?? Infinity)) throw new FormulaFailure('unsupported');
   return rect;
 }
 
@@ -1719,7 +1736,14 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
       for (; i + 1 < argNodes.length; i += 2) if (applyCmp('=', value, operand(singleCellValue(arg(i))))) return arg(i + 1);
       return i < argNodes.length ? arg(i) : formulaError('#N/A');
     }
-    case 'ISREF': return referenceRect(argNodes[0]!, ctx) !== null;
+    case 'ISREF':
+      try {
+        return referenceRect(argNodes[0]!, ctx) !== null;
+      } catch (error) {
+        // An OFFSET or INDIRECT that is an error is no reference.
+        if (error instanceof FormulaFailure && error.kind === 'error') return false;
+        throw error;
+      }
     case 'ISFORMULA': {
       const rect = referenceRect(argNodes[0]!, ctx);
       if (!rect || rect.r1 !== rect.r2 || rect.c1 !== rect.c2 || rect.sheet !== undefined) throw new FormulaFailure('unsupported');
@@ -1734,7 +1758,7 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
   const [, , areas = 0, run] = ownValue(FUNCTIONS, name)!;
   const isArea = (i: number) => ((areas >> i) & 1) === 1;
   const call = (values: EvalValue[]) => (run
-    ? run(values, ctx, (i) => values[i] instanceof EvalArray || referenceRect(argNodes[i]!, ctx) !== null)
+    ? run(values, ctx, (i) => values[i] instanceof EvalArray || refersTo(argNodes[i]!, ctx))
     : callBuiltin(name, values, ctx));
   if (!args.some((a, i) => isMulti(a) && !isArea(i))) return call(args);
   // How many arguments the function converts to numbers before anything else.
@@ -1750,6 +1774,14 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
     }
     return toScalar(call(values.map((v, i) => (isArea(i) ? args[i]! : v))));
   });
+}
+
+/** Whether the value of a node comes from cells. IF and CHOOSE pass on a
+ *  reference: what they choose from tells. */
+function refersTo(n: FormulaNode, ctx: SheetCtx): boolean {
+  const e = unnamed(n);
+  return e.t === 'call' && /^(IF|CHOOSE)$/u.test(e.name)
+    ? e.args.some((arg, i) => i > 0 && refersTo(arg, ctx)) : referenceRect(n, ctx) !== null;
 }
 
 /** Functions of already evaluated arguments. An area reaches only the
@@ -1810,12 +1842,6 @@ function callBuiltin(name: string, args: EvalValue[], ctx: SheetCtx): EvalValue 
     case 'LN':         { const n = toNum(args[0]); return n <= 0 ? formulaError('#NUM!') : Math.log(n); }
     case 'LOG10':      { const n = toNum(args[0]); return n <= 0 ? formulaError('#NUM!') : Math.log10(n); }
     // ── Aggregates ──────────────────────────────────────────────────────────
-    // No number at all is 0 (`Infinity % Infinity` is NaN).
-    case 'MIN':        return numbersOf(args, true).reduce((a, b) => Math.min(a, b), Infinity) % Infinity || 0;
-    case 'MAX':        return numbersOf(args, true).reduce((a, b) => Math.max(a, b), -Infinity) % Infinity || 0;
-    case 'SUM':        return numbersOf(args, true).reduce((a, b) => a + b, 0);
-    case 'AVERAGE':    { const ns = numbersOf(args); return ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : formulaError('#DIV/0!'); }
-    case 'COUNT':      return args.flatMap(a => filled(a)).filter(v => typeof v === 'number').length;
     // Microsoft COUNTA documentation counts empty text, including cached "";
     // an absent/empty cell is null, which remains excluded.
     case 'COUNTA':     return args.flatMap(a => filled(a)).filter(v => v != null).length;
@@ -1912,7 +1938,7 @@ const SUBTOTALS = [
   'MEDIAN', 'MODE', 'LARGE', 'SMALL', 'PERCENTILE', 'QUARTILE', 'PERCENTILE.EXC', 'QUARTILE.EXC',
 ];
 
-/** SUBTOTAL (§18.17.7.307) and AGGREGATE (Microsoft's function page): an
+/** SUBTOTAL (§18.17.7) and AGGREGATE (Microsoft's function page): an
  * aggregate of references without the cells that hold another one, and without
  * hidden rows: SUBTOTAL leaves out those that a filter hides, and from 101 on
  * all. A hidden row in the range of a filter counts as hidden by it. */
@@ -2298,9 +2324,13 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
     const match = compileCriterion(evaluate(argNodes[i + 1]!, ctx));
     criteria.push({ values: sheetArea(rect, ctx), match });
   }
-  if (!first) return selectIfs(name, criteria, null);
-  const rect = ifsRect(argNodes[0]!, ctx);
-  return sameShape(rect, shape!) ? selectIfs(name, criteria, sheetArea(rect, ctx)) : shapeError();
+  const rect = first ? ifsRect(argNodes[0]!, ctx) : null;
+  if (rect && !sameShape(rect, shape!)) return shapeError();
+  const target = rect && sheetArea(rect, ctx);
+  // Long areas of sheets with data of different lengths keep different rows.
+  const { more } = criteria[0]!.values;
+  if ((target && target.more !== more) || criteria.some(({ values }) => values.more !== more)) throw new FormulaFailure('unsupported');
+  return selectIfs(name, criteria, target);
 }
 
 interface IfsCriterion { values: EvalArray; match: Criterion }

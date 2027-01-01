@@ -10,7 +10,8 @@ use std::collections::HashSet;
 /// Library resource policy: the cells of other sheets, and the bytes of their
 /// texts, that a worksheet takes along: a small part of what its own model may
 /// take. A sheet that does not fit is left out, which makes the formulas that
-/// name it unsupported; it is no failure of the worksheet.
+/// name it unsupported; it is no failure of the worksheet. A limit of the
+/// package that reading one exceeds is one, as for every other part.
 const MAX_CELLS: usize = 1 << 17;
 const MAX_TEXT_BYTES: usize = 4 << 20;
 

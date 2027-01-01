@@ -186,7 +186,7 @@ fn build_cursor_preview(
         CurrentSheetLookup::Seed(None),
         None,
     )?;
-    // No rule that names another sheet paints in a preview.
+    // A formula rule waits for the whole sheet, so the preview does not need them.
     let formula_sheets = std::mem::take(&mut worksheet.formula_sheets);
     let bytes =
         serialize_cursor_preview(Some(&worksheet), None, max_row, max_col, &reporter, part)?;
