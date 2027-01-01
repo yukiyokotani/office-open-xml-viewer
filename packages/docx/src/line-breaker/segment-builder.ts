@@ -382,6 +382,12 @@ export function appendTextPiece(
         complexScript: guideRun.rtl === true || guideRun.cs === true,
         ...(guideRun.fontHint === 'eastAsia' || guideRun.fontHint === 'cs' || guideRun.fontHint === 'default'
           ? { fontHint: guideRun.fontHint as 'eastAsia' | 'cs' | 'default' } : {}),
+        ...(guideRun.lang !== undefined || guideRun.langEastAsia !== undefined || guideRun.langBidi !== undefined
+          ? { languages: {
+              ...(guideRun.lang !== undefined ? { language: guideRun.lang } : {}),
+              ...(guideRun.langEastAsia !== undefined ? { canvasEastAsiaLanguage: guideRun.langEastAsia } : {}),
+              ...canvasLanguageAxes(guideRun),
+            } } : {}),
       }))
     : undefined;
   const ruby = baseRuby

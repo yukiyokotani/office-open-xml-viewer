@@ -89,6 +89,8 @@ export interface RubyGuideRunFace {
    * script (§17.3.2.30 rtl or §17.3.2.7 cs) and §17.3.2.26 rFonts@hint. */
   readonly complexScript: boolean;
   readonly fontHint?: 'default' | 'eastAsia' | 'cs';
+  /** The run's own §17.3.2.20 Canvas languages; absent where it names none. */
+  readonly languages?: import('../layout/text.js').RubyGuideLanguages;
 }
 
 /** One placed unit of a ruby guide (WORD_RUBY_ALIGN_PLACEMENT): a grapheme,

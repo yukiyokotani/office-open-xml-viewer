@@ -1,4 +1,4 @@
-import { recordNamesRunLanguage } from './run-language-capability.js';
+import { recordNamesRunLanguage, rubyGuideNamesLanguage } from './run-language-capability.js';
 import type { DocxDocumentModel } from './types.js';
 
 const DOM_VERTICAL_PAGE_DIRECTIONS = new Set(['tbRl', 'tbRlV', 'tbLrV']);
@@ -109,10 +109,10 @@ export function documentRenderCapabilities(
     const record = value as Record<string, unknown>;
     // Only run objects carry a run language; a property merely named `lang`
     // elsewhere (a font-table key) must not route the document.
-    // Ruby guides are shaped untagged, so only the run's own tags count. The
-    // non-content glyph facts are read from the records that own them
-    // (paragraph mark, numbering level, inline object host), not by testing
-    // every enumerated property name.
+    // A ruby guide is shaped in its own runs' languages. The non-content glyph
+    // facts are read from the records that own them (paragraph mark, numbering
+    // level, inline object host), not by testing every enumerated property
+    // name.
     if (!carriesRunLanguage) {
       // (Field reads first: an object without such a field makes no call.)
       // A run is classified only when it carries a language field at all.
@@ -124,6 +124,7 @@ export function documentRenderCapabilities(
           && (record.lang !== undefined || record.langEastAsia !== undefined || record.langBidi !== undefined
             || record.langScriptClass !== undefined)
           && recordNamesRunLanguage(record))
+        || (record.type === 'text' && record.ruby != null && rubyGuideNamesLanguage(record))
         || (markFacts != null && typeof markFacts === 'object'
           && (markFacts.lang !== undefined || markFacts.langEastAsia !== undefined || markFacts.langBidi !== undefined
             || markFacts.langScriptClass !== undefined)

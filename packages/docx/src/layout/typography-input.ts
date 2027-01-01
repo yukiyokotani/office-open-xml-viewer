@@ -76,7 +76,13 @@ export interface InternalRunTypographyWire {
       bold: boolean;
       italic: boolean;
       color: string | null;
-      language: string | null;
+      /** The run's resolved §17.3.2.20 w:lang axes, as on a text run
+       * (parser-model.ts InternalRunSlotMetadata); absent where none is named. */
+      lang?: string;
+      langEastAsia?: string;
+      langBidi?: string;
+      langEastAsiaAutomatic?: boolean;
+      langBidiAutomatic?: boolean;
       /** The run's own script controls (absent from older wires):
        * §17.3.2.26 rFonts@hint, §17.3.2.30 rtl, §17.3.2.7 cs. */
       fontHint?: string | null;

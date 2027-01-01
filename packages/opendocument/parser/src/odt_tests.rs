@@ -181,6 +181,10 @@ fn untagged_items_build_no_cascade_for_their_own_class() {
         builds(&note("\u{6F22}", "a")),
         builds(&note("\u{6F22}", "\u{6F22}"))
     );
+    let numbered = |lead: &str| {
+        format!("<text:p>{lead}<text:note text:note-class=\"footnote\"><text:note-citation>1</text:note-citation><text:note-body><text:p>n</text:p></text:note-body></text:note></text:p>")
+    };
+    assert_eq!(builds(&numbered("\u{6F22}")), builds(&numbered("a")));
 }
 
 #[test]
@@ -507,6 +511,44 @@ fn custom_note_labels_take_the_language_of_their_own_text() {
     assert_eq!(
         (&cyrillic.font_family, cyrillic.font_size),
         (&han.font_family, han.font_size)
+    );
+}
+
+#[test]
+fn numbered_note_citations_take_the_language_of_their_own_text() {
+    let note = |class: &str| {
+        format!("<text:note text:note-class=\"{class}\"><text:note-citation>1</text:note-citation><text:note-body><text:p>n</text:p></text:note-body></text:note>")
+    };
+    let citations = |styles: &str| -> Vec<Option<String>> {
+        let body = format!(
+            "<text:p><text:span text:style-name=\"T\">{}\u{5B57}{}\u{0627}{}a{}</text:span></text:p>",
+            note("footnote"),
+            note("footnote"),
+            note("endnote"),
+            note("footnote"),
+        );
+        let document = read_fixture(Fixture {
+            automatic: THREE_LANGUAGES,
+            styles,
+            body: &body,
+            ..Fixture::default()
+        });
+        text_runs(paragraphs(&document.body)[0])
+            .iter()
+            .filter(|run| run.note_ref.is_some())
+            .map(|run| run.lang_script_class.clone())
+            .collect()
+    };
+    let latin = || Some("fr-FR".to_string());
+    // A digit, letter or roman number is Latin text (§20.358 Table 22)
+    // wherever it stands, as a page number is.
+    assert_eq!(citations(""), [latin(), latin(), latin(), latin()]);
+    // A circled number is in no class: that of the text before it.
+    assert_eq!(
+        citations(
+            "<text:notes-configuration text:note-class=\"footnote\" style:num-format=\"\u{2460}, \u{2461}, \u{2462}, ...\"/>"
+        ),
+        [latin(), Some("zh-CN".to_string()), latin(), latin()]
     );
 }
 

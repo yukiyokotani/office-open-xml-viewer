@@ -225,13 +225,14 @@ interface GuideSpan {
   readonly rtl: boolean;
   readonly complexScript: boolean;
   readonly fontHint: RubyGuideRunFace['fontHint'];
+  readonly languages: RubyGuideRunFace['languages'];
   readonly fonts: Record<FontSlot, string | null | undefined>;
   readonly used: Set<FontSlot>;
 }
 
 /** A guide run as it is shaped: its text, and the weight and slant its
  * text takes. */
-type ShapedGuideRun = Pick<RubyGuideRunFace, 'text' | 'fonts' | 'bold' | 'italic' | 'rtl' | 'complexScript' | 'fontHint'>;
+type ShapedGuideRun = Pick<RubyGuideRunFace, 'text' | 'fonts' | 'bold' | 'italic' | 'rtl' | 'complexScript' | 'fontHint' | 'languages'>;
 
 /** Each position's rank among `offsets`, from the start of the line. */
 function ranksOf(offsets: readonly number[]): number[] {
@@ -292,9 +293,10 @@ function shapedGuideRuns(
  * spell the guide (shapedGuideRuns), else the whole guide in the base run's
  * faces.
  *
- * Adjacent runs whose characters select the same face (family, weight and
- * slant) are shaped as one text, so a run seam inside a word keeps its
- * contextual (joining, kerned) forms. Each character keeps the font of its
+ * Adjacent runs whose characters select the same face (family, weight, slant
+ * and applied Canvas language, which is part of the route) are shaped as one
+ * text, so a run seam inside a word keeps its contextual (joining, kerned)
+ * forms. Each character keeps the font of its
  * own run's slot: runs join only when, for every slot the characters of
  * either use, they name the same font, so the joined text is shaped with one
  * font per slot. Nothing else separates runs: a slot no character uses, or a
@@ -315,11 +317,11 @@ function guideShapes(
     Object.fromEntries(FONT_SLOTS.map((slot) => [slot, run.fonts[slot] ?? request.fonts[slot]])) as GuideSpan['fonts'];
   const shapeText = (
     text: string,
-    face?: Pick<GuideSpan, 'fonts' | 'bold' | 'italic' | 'complexScript' | 'fontHint'>,
+    face?: Pick<GuideSpan, 'fonts' | 'bold' | 'italic' | 'complexScript' | 'fontHint' | 'languages'>,
     measure = true,
   ): GuideShape =>
     service.shape({
-      ...rubyGuideShapeRequest(request, text),
+      ...rubyGuideShapeRequest(request, text, face?.languages),
       // The guide run's faces are resolved, theme references included, and
       // its slots are selected by its own script controls, not the base's.
       ...(face ? {
@@ -329,6 +331,9 @@ function guideShapes(
       } : {}),
       fontSizePt: sizePx,
       measure,
+      // A vertical guide paints presentation forms, which its own language
+      // must be proved for whatever its base run's direction.
+      ...(vertical && face?.languages ? { verticalForms: true as const } : {}),
       // A vertical guide takes its geometry from its planned cells; only
       // its faces are read from the shape.
       ...(vertical || !measure ? { clusterGeometry: false } : {}),
@@ -341,7 +346,7 @@ function guideShapes(
   const slotsOf = (shape: GuideShape): Set<FontSlot> => new Set(shape.spans.flatMap((span) =>
     [span.script, ...(span.semanticSlotSpans ?? []).map((slot) => slot.script)]));
   const runs = shapedGuideRuns(ruby, (run) =>
-    shapeText(run.text, { ...run, fonts: fontsOf(run), fontHint: run.fontHint }, false).spans.flatMap((span) =>
+    shapeText(run.text, { ...run, fonts: fontsOf(run), fontHint: run.fontHint, languages: run.languages }, false).spans.flatMap((span) =>
       (span.semanticSlotSpans ?? [span]).map((slot) => ({
         start: slot.start, end: slot.end, complexScript: slot.script === 'complexScript',
       }))));
@@ -351,6 +356,7 @@ function guideShapes(
     const fonts = fontsOf(run);
     const controls = {
       bold: run.bold, italic: run.italic, rtl: run.rtl, complexScript: run.complexScript, fontHint: run.fontHint,
+      languages: run.languages,
     };
     const shape = shapeText(run.text, { fonts, ...controls });
     const face = faceOf(shape);
@@ -418,6 +424,7 @@ function verticalGuideCells(
       charScale: 1,
       growTrRotateInk: false,
       writingMode: 'vertical-rl',
+      ...(span.fontRoute.lang !== undefined ? { lang: span.fontRoute.lang } : {}),
     });
     const advanceOf = (part: string) => plan(part).reduce((sum, cell) => sum + cell.advancePt, 0);
     const face = { fontRoute: span.fontRoute, fontWeight: span.font.weight, fontStyle: span.font.style };

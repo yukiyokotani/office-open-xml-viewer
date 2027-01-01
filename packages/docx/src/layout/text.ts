@@ -477,7 +477,7 @@ export interface TextShapeRequest {
   readonly verticalForms?: true;
   /** Canvas language of East Asian text when it differs from the regional
    * font-selection input {@link eastAsiaLanguage}; null names none (a ruby
-   * guide, which never takes its base run's language). */
+   * guide takes its own run's language, never its base run's). */
   readonly canvasEastAsiaLanguage?: string | null;
   /** fontTable w:charset for the selected eastAsia face (hex byte). */
   readonly eastAsiaFontCharset?: string;
@@ -629,28 +629,36 @@ export function independentTextShapeRequest(
     substituteContext: { text, offset: 0 } };
 }
 
-/** The shape request of a ruby guide over `base`: independent text, shaped
- * without a Canvas language. The guide's own languages (its runs' w:lang,
- * w:rubyPr/w:lid) are not carried to shaping yet, and the base run's are not
- * the guide's, so no language reaches Canvas for it; regional font selection
- * keeps the base's w:eastAsia input, as before languages. Line metrics and
- * paint both use this request. */
+/** The §17.3.2.20 Canvas languages of one ruby guide run: w:val, w:bidi and
+ * w:eastAsia (null: named empty, so automatic). */
+export type RubyGuideLanguages = Pick<TextShapeRequest, 'language' | 'complexScriptLanguage' | 'canvasEastAsiaLanguage'>;
+
+/** The shape request of a ruby guide over `base`: independent text, whose
+ * Canvas language is that of its own run (`languages`, the run's resolved
+ * w:lang) and never the base run's. A guide without one (its run names none,
+ * or the source carries no guide runs, as ODF) shapes as untagged text.
+ * w:rubyPr/w:lid is a property of the whole phonetic guide, not of its text
+ * runs, and selects nothing here. Regional font selection keeps the base's
+ * w:eastAsia input, as before languages. Line metrics and paint both use this
+ * request. */
 export function rubyGuideShapeRequest(
   base: Readonly<TextShapeRequest>,
   text: string,
+  languages?: RubyGuideLanguages,
 ): TextShapeRequest {
   const guide = independentTextShapeRequest(base, text);
-  // A base naming no language (all text without languages) keys and shapes
-  // its guide exactly as before languages: no further copy.
-  if (base.canvasLanguagePin === undefined && !textShapeRequestNamesLanguage(base)) return guide;
+  // A guide and base naming no language (all text without languages) key and
+  // shape the guide exactly as before languages: no further copy.
+  if (!languages && base.canvasLanguagePin === undefined && !textShapeRequestNamesLanguage(base)) return guide;
   return {
     ...guide,
     canvasLanguagePin: undefined,
-    language: undefined,
-    complexScriptLanguage: undefined,
-    // Only a base w:eastAsia needs withholding; an untagged guide's request
-    // (and its keys) stay as before languages.
-    ...(base.eastAsiaLanguage !== undefined ? { canvasEastAsiaLanguage: null } : {}),
+    language: languages?.language,
+    complexScriptLanguage: languages?.complexScriptLanguage,
+    // Without a w:eastAsia of the guide's own, the base's is withheld.
+    ...(languages?.canvasEastAsiaLanguage !== undefined
+      ? { canvasEastAsiaLanguage: languages.canvasEastAsiaLanguage }
+      : base.eastAsiaLanguage !== undefined ? { canvasEastAsiaLanguage: null } : {}),
     // A base's script-class language is not the guide's either.
     ...(base.scriptClassLanguage !== undefined ? { scriptClassLanguage: '' } : {}),
   };
@@ -2275,7 +2283,8 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       shapeParts.push(['ranges', ranges, decisions]);
     }
     if (request.verticalForms && (crossing !== undefined || request.language !== undefined || request.eastAsiaLanguage !== undefined
-      || request.complexScriptLanguage !== undefined || request.scriptClassLanguage !== undefined)) {
+      || request.complexScriptLanguage !== undefined || request.scriptClassLanguage !== undefined
+      || request.canvasEastAsiaLanguage != null)) {
       shapeParts.push('verticalForms');
     }
     // A fragment resolves its faces for the piece's whole text. The key
