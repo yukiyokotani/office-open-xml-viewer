@@ -1,9 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { AnchorEdgesInput, AnchorAcquisitionInput } from './layout/anchor-input.js';
 import type { PaintNode } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel, ImageRun } from './types.js';
+
+// Each pass over the body opens one kernel session.
+const passes = vi.hoisted(() => ({ opened: 0 }));
+vi.mock('./layout/runtime-state.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./layout/runtime-state.js')>();
+  return {
+    ...actual,
+    bodyLayoutKernelOf: (...args: Parameters<typeof actual.bodyLayoutKernelOf>) => {
+      const kernel = actual.bodyLayoutKernelOf(...args);
+      return kernel && { openBodyLayoutSession: (...input: Parameters<typeof kernel.openBodyLayoutSession>) => {
+        passes.opened += 1;
+        return kernel.openBodyLayoutSession(...input);
+      } };
+    },
+  };
+});
 
 /** Glyphs one em wide, a font box of 0.8 and 0.2 em. */
 function measureContext(): CanvasRenderingContext2D {
@@ -101,7 +117,10 @@ function tops(header: BodyElement[], compatibilityMode: number, marginTop = 40, 
 
 /** Per page, the left and top edge of each body line. */
 function bodyLines(header: BodyElement[], compatibilityMode: number, texts: string[]) {
-  const model = modelOf(header, compatibilityMode, 40, texts);
+  return bodyLinesOf(modelOf(header, compatibilityMode, 40, texts));
+}
+
+function bodyLinesOf(model: DocxDocumentModel) {
   const services = createLayoutServices(model, { measureContext: measureContext() });
   return layoutDocument(model, services, { currentDateMs: 0 }).pages.map((page) => page.layers.body.flatMap((node) => (
     node.kind === 'paragraph' ? node.lines.map((line) => [
@@ -160,5 +179,28 @@ describe('a topAndBottom drawing of a header', () => {
 
   it('leaves out a drawing that covers the body to its end', () => {
     expect(bodyLines([paragraph('', logo('page', 280, 0, 20, 400, 'square'))], 15, ['aa', 'bb'])).toEqual([[[40, 40], [40, 50]]]);
+  });
+
+  it('follows the header that each page shows', () => {
+    const model = modelOf([paragraph('', logo('page', 20, 40, 40, 100, 'square'))], 15, 40, Array.from({ length: 50 }, () => 'aa'));
+    const section = { ...model.section, titlePage: true, evenAndOddHeaders: true };
+    const headers = { ...model.headers, even: { body: [paragraph('', logo('page', 20, 0, 45, 400))] } };
+    const pages = bodyLinesOf({ ...model, section, headers } as DocxDocumentModel);
+    // The first page shows no header, page 2 the even one, page 3 the default.
+    expect(pages.map((lines) => lines.slice(0, 3))).toEqual([
+      [[40, 40], [40, 50], [40, 60]], [[40, 65], [40, 75], [40, 85]], [[140, 40], [140, 50], [40, 60]]]);
+  });
+
+  it('lays the body out once', () => {
+    const count = (header: BodyElement[]) => {
+      passes.opened = 0;
+      const pages = bodyLines(header, 15, Array.from({ length: 50 }, () => 'aa'));
+      return [passes.opened, pages[1]![1]![0]];
+    };
+    expect(count([paragraph('h')])).toEqual([1, 40]);
+    expect(count([paragraph('h', logo('page', 25, 40, 40, 200, 'square'))])).toEqual([1, 240]);
+    expect(count([paragraph('h', logo('paragraph', 25, 40, 30, 200, 'square'))])).toEqual([1, 240]);
+    // Above the body, which starts at 40.
+    expect(count([paragraph('h', logo('page', 20, 40, 15, 200, 'square'))])).toEqual([1, 40]);
   });
 });

@@ -186,6 +186,9 @@ export function* convergeHeaderFooterReserveSteps<T, Y, C>(
     repaginate: (reserves: readonly HeaderFooterReserve[], carried: C) => Generator<Y, T, void>;
     identity: (result: T, reserves: readonly HeaderFooterReserve[], passesRemaining: number) => unknown;
     requiresConvergence?: boolean;
+    /** The header drawings the seed was laid out around, by page. Every other
+     * reserve of it was zero. */
+    seedDrawings?: ReadonlyMap<number, readonly PageStoryDrawingExclusion[]>;
     limit?: number;
   }>,
 ): Generator<Y, HeaderFooterReserveIteration<T>, void> {
@@ -208,8 +211,9 @@ export function* convergeHeaderFooterReserveSteps<T, Y, C>(
   let initial: HeaderFooterReserveIteration<T> | null = iteration(seed);
   seed = undefined as unknown as T;
   if (!input.requiresConvergence && initial.reserves.every(
-    (reserve) => reserve.top === 0 && reserve.bottom === 0 && reserve.footnoteTopsPt === undefined
-      && reserve.tableExclusions === undefined && reserve.drawingExclusions === undefined,
+    (reserve, pageIndex) => reserve.top === 0 && reserve.bottom === 0 && reserve.footnoteTopsPt === undefined
+      && reserve.tableExclusions === undefined
+      && JSON.stringify(reserve.drawingExclusions ?? []) === JSON.stringify(input.seedDrawings?.get(pageIndex) ?? []),
   )) return initial;
   const steps = convergeLayoutSteps<HeaderFooterReserveIteration<T>, Y, Carried>(
     initial,
