@@ -20,7 +20,7 @@
 //! (§20.1.8.46) with its focus rectangle (§20.1.8.30 `a:fillToRect`).
 
 use crate::iri::Target;
-use crate::odf_props::{get, hex_color, length_pt, percent, Style};
+use crate::odf_props::{get, hex_color, length_pt, mix_colour, percent, Style};
 use crate::xml::{self, NS_DRAW, NS_LOEXT, NS_SVG, NS_XLINK};
 use ooxml_common::fill::{FillRect, GradStop};
 use std::collections::HashMap;
@@ -288,7 +288,8 @@ impl FillDefs {
                     },
                 );
             } else if xml::is(node, NS_DRAW, "stroke-dash") {
-                self.dashes.insert(name.to_string(), dash_preset(node));
+                self.dashes
+                    .insert(name.to_string(), crate::odf_props::dash_preset(node, 0.75));
             } else if xml::is(node, NS_DRAW, "marker") {
                 if let Some(d) = node.attribute((NS_SVG, "d")) {
                     let view_box = node
@@ -384,6 +385,19 @@ impl FillDefs {
         self.markers
             .iter()
             .map(|(name, (d, view_box))| (name.as_str(), d.as_str(), *view_box))
+    }
+
+    /// The colour behind text on the area of a chain, for its automatic
+    /// colour (`odf_props::text_ground`).
+    pub fn text_ground(&self, chain: &[&Style]) -> Option<String> {
+        crate::odf_props::text_ground(
+            |key| get(chain, &format!("graphic:draw:{key}")),
+            |name| {
+                let def = self.gradients.get(name)?;
+                Some((def.start.clone(), def.end.clone()))
+            },
+            |name| self.hatches.get(name).map(|def| def.color.clone()),
+        )
     }
 
     /// The fill of a graphic style chain (`graphic:` properties), with its
@@ -544,18 +558,6 @@ fn mix_number(a: &f64, b: &f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-fn mix_colour(a: &str, b: &str, t: f64) -> String {
-    let channel = |at: usize| {
-        let of = |hex: &str| {
-            hex.get(at..at + 2)
-                .and_then(|v| u8::from_str_radix(v, 16).ok())
-                .unwrap_or(0) as f64
-        };
-        mix_number(&of(a), &of(b), t).round().clamp(0.0, 255.0) as u8
-    };
-    format!("{:02X}{:02X}{:02X}", channel(0), channel(2), channel(4))
-}
-
 /// The mean of an opacity gradient along its axis.
 fn mean(stops: &[(f64, f64)]) -> f64 {
     let mut total = 0.0;
@@ -628,6 +630,7 @@ fn translucent(fill: Fill, opacity: Opacity) -> Fill {
                     }
                 }
             }
+            state_middle(&mut gradient.stops);
             Fill::Gradient(gradient)
         }
         (Fill::Hatch(hatch), opacity) => Fill::Hatch(Hatch {
@@ -641,62 +644,25 @@ fn translucent(fill: Fill, opacity: Opacity) -> Fill {
     }
 }
 
-/// A `draw:stroke-dash` (§16.41): dot runs and distance relative to the
-/// line width, matched to the DrawingML preset with the same pattern
-/// (ECMA-376 §20.1.10.48).
-pub(crate) fn dash_preset(node: roxmltree::Node<'_, '_>) -> &'static str {
-    let length = |key: &str| -> f64 {
-        node.attribute((NS_DRAW, key))
-            .and_then(|v| percent(v).or_else(|| length_pt(v).map(|pt| pt / 0.75)))
-            .unwrap_or(1.0)
-    };
-    let count = |key: &str| -> u32 {
-        node.attribute((NS_DRAW, key))
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
-    };
-    let (d1, l1, d2, l2) = (
-        count("dots1"),
-        length("dots1-length"),
-        count("dots2"),
-        length("dots2-length"),
-    );
-    let gap = length("distance");
-    match (d1, d2) {
-        (_, 0) | (0, _) => {
-            let dash = if d1 > 0 { l1 } else { l2 };
-            if dash <= 1.5 {
-                "sysDot"
-            } else if dash >= 6.0 {
-                "lgDash"
-            } else if gap <= 1.5 {
-                "sysDash"
-            } else {
-                "dash"
-            }
-        }
-        (_, n) => {
-            let long = l1.max(l2);
-            match (long >= 6.0, n >= 2 || d1 >= 2) {
-                (true, true) => "lgDashDotDot",
-                (true, false) => "lgDashDot",
-                (false, true) => "sysDashDotDot",
-                (false, false) => {
-                    if gap <= 1.5 {
-                        "sysDashDot"
-                    } else {
-                        "dashDot"
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn stop(position: f64, color: &str) -> GradStop {
     GradStop {
         position: position.clamp(0.0, 1.0),
         color: color.to_string(),
+    }
+}
+
+/// LibreOffice blends two colours evenly; the renderers give a fill of only two
+/// opaque stops Office's curve (core `twoStopRamp`). The middle colour states
+/// the even blend.
+pub fn state_middle(stops: &mut Vec<GradStop>) {
+    if let [from, to] = stops.as_slice() {
+        if from.color.len() == 6 && to.color.len() == 6 {
+            let middle = stop(
+                (from.position + to.position) / 2.0,
+                &mix_colour(&from.color, &to.color, 0.5),
+            );
+            stops.insert(1, middle);
+        }
     }
 }
 
@@ -1070,8 +1036,28 @@ mod tests {
         let Fill::Gradient(g) = stops else { panic!() };
         assert_eq!(
             g.stops.iter().map(|s| s.color.as_str()).collect::<Vec<_>>(),
-            ["FF0000", "0000FF"]
+            ["FF0000", "800080", "0000FF"]
         );
+    }
+
+    /// Two colours alone would take Office's curve in the renderer.
+    #[test]
+    fn a_two_colour_gradient_states_its_middle() {
+        for style in ["linear", "radial", "square"] {
+            let fill = resolve(
+                &format!(
+                    r##"<draw:gradient draw:name="G" draw:style="{style}" draw:start-color="#000000" draw:end-color="#ff8000"/>"##
+                ),
+                r#"draw:fill="gradient" draw:fill-gradient-name="G""#,
+            );
+            let Fill::Gradient(g) = fill else { panic!() };
+            assert_eq!(g.stops.len(), 3, "{style}");
+            assert_eq!(
+                (g.stops[1].position, g.stops[1].color.as_str()),
+                (0.5, "804000"),
+                "{style}"
+            );
+        }
     }
 
     #[test]

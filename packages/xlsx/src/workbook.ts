@@ -66,8 +66,8 @@ import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, X
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
 import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
-import { cellDisplayTexts, formatCellValue } from './number-format.js';
-import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { cellDisplayTexts, formatCellValue, indexStyleNumFmts } from './number-format.js';
+import { beginCfPass, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import {
   addWorksheetUsage,
   addWorksheetCacheUsage,
@@ -561,7 +561,7 @@ export class XlsxWorkbook {
         (await import('./render-worker-host')).createRenderWorker,
       )
       : workerRecyclingPool(`xlsx:parse:${wasmUrl}`, createParseWorker);
-    const worker = await workerPool.acquire();
+    const worker = await workerPool.acquire(() => throwIfAborted(signal, XLSX_LOAD_ABORTED));
     let wb: XlsxWorkbook | undefined;
     try {
       const loading = new XlsxWorkbook(worker, mode, wasmUrl, true, resourceOptions.policy.internalLimitScale);
@@ -1617,7 +1617,7 @@ export class XlsxWorkbook {
 
   /** @internal For one worksheet, each cell's displayed text under its
    *  effective number format, conditional formatting's override included (as
-   *  paint resolves it), with each shorter form a General number can display
+   *  paint resolves it) and empty under a bar or icon that stands alone, with each shorter form a General number can display
    *  at a narrower column (ECMA-376 §18.8.30) on demand; paint picks one by
    *  width, so find matches any of them. The conditional formats are compiled
    *  once per call. Every cell has an empty text before the workbook is
@@ -1630,9 +1630,13 @@ export class XlsxWorkbook {
     const cf = ws.conditionalFormats?.length ? compileCf(ws, undefined, dxfs) : null;
     if (cf) beginCfPass(cf);
     const rules = cf ? textRules(cf, dxfs) : [];
+    // One lookup table for the whole sheet: a search per cell would cost
+    // cells × number formats.
+    const numFmtIndex = indexStyleNumFmts(styles.numFmts);
     return (cell) => {
-      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules).numFmt : null;
-      return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat);
+      const { numFmt, hideValue } = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules) : {} as CfResult;
+      if (hideValue) return { text: '' };
+      return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat, numFmtIndex);
     };
   }
 

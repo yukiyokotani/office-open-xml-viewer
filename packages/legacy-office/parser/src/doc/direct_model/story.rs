@@ -12,6 +12,7 @@ use crate::doc::{
     floating, formatting, numbering, pictures, table, table_context, table_style_condition,
     unsupported, Paragraph, Story, Token,
 };
+use docx_model::origins::ParagraphOrigin;
 use docx_model::paragraph_breaks::visit_para_on_page_breaks;
 use docx_model::{BodyElement, BreakType, DocRun, ImageRun};
 
@@ -188,7 +189,7 @@ pub(super) fn project(
             // The Word controls for frames without sprmPPc are main-story
             // paragraphs. Notes and other stories place no margin or page
             // frame (the DOCX story layout does so only in headers and
-            // footers), and header placement is unobserved: keep refusing.
+            // footers), and header placement is unobserved.
             formatting.unsupported_paragraph_properties = true;
         }
         if !main_story
@@ -227,7 +228,7 @@ pub(super) fn project(
                     // unframed paragraph; the cell and the nested grid do not
                     // move. The frame facts still segment rows ([MS-DOC]
                     // 2.4.3); rows split by them into adjacent tables are
-                    // unobserved and keep the gate below, as do frames with
+                    // unobserved and recorded below, as are frames with
                     // any other frame SPRM and depth-2 row terminators
                     // (sprmPFInnerTtp), which no control covers.
                     crate::rejection::skipped("Word nested cell frame offsets without sprmPPc");
@@ -248,6 +249,7 @@ pub(super) fn project(
                     && context.source_cell_index.is_some()
                     && nested
                     && direct.frame_gap.is_none()
+                    && frame.dya_abs != 0
                     && paragraph.frame_pr.as_ref().is_some_and(|frame| {
                         frame.drop_cap == "none"
                             && frame.h_anchor == "margin"
@@ -286,8 +288,7 @@ pub(super) fn project(
             // MS-DOC 2.6.1 sprmCPbiIBullet/sprmCPbiGrf: the marker is the
             // Bullet Pictures document's picture (bookmark, PICF and BLIP),
             // displayed in the box `picture_bullet_display_box` establishes.
-            // A box it cannot establish keeps the model atomically
-            // unsupported. A document without a Bullet Pictures document
+            // Without such a box the marker has no picture. A document without a Bullet Pictures document
             // has no picture to display: Word then draws the level's text
             // bullet (Word control).
             let mut numbering_info =
@@ -316,6 +317,9 @@ pub(super) fn project(
         }
         budget.paragraph(&paragraph)?;
 
+        // No element has the number 0.
+        let element = |cp: usize| Some(cp as u64 + 1);
+        let mut origins = formatting.names_sources.then(Vec::new);
         for (token, cp) in source.tokens {
             let (token, link) = match token {
                 Token::Linked(linked) => {
@@ -326,8 +330,10 @@ pub(super) fn project(
             };
             let link = link.as_ref();
             let first_run = paragraph.runs.len();
+            let is_text = matches!(token, Token::Text(_));
             match token {
                 Token::Text(text) => {
+                    let mut at = cp;
                     super::super::visit_text_runs(
                         &text,
                         cp,
@@ -345,12 +351,19 @@ pub(super) fn project(
                             )
                         },
                         |part, run| {
+                            let first = paragraph.runs.len();
+                            let length = part.encode_utf16().count();
                             if let Some(mut run) = run.flatten() {
                                 let part = crate::doc::character::Properties::direct_run_text(
                                     &mut run, part,
                                 )?;
                                 budget.text(&mut paragraph.runs, &mut run, &part)?;
                             }
+                            if let Some(origins) = &mut origins {
+                                let end = paragraph.runs.len();
+                                ParagraphOrigin::record(origins, element(at), None, first, end);
+                            }
+                            at += length;
                             Ok(())
                         },
                     )?;
@@ -397,34 +410,15 @@ pub(super) fn project(
                         .position(cp)
                         .ok_or_else(|| unsupported("Word line break outside piece table"))?;
                     // MS-DOC 2.6.1 sprmCLbcCRJ makes the break clear floating
-                    // objects. lbrBoth ("the next available line that is not
-                    // broken by an object") is ECMA-376 17.18.3 `all`.
-                    // lbrLeft/lbrRight are stated by the break's logical side
-                    // of the object: on one side text takes the next region,
-                    // on the other the next unbroken line (lbrBoth). ST_BrClear
-                    // left/right clear the objects on one physical side and
-                    // only in the first region on the paragraph's start side,
-                    // so neither side, in either paragraph direction, equals
-                    // them; such a break stays a plain line break.
-                    let clear = match formatting.direct_line_break_lbc(
+                    // objects. Word saves the `left`, `right` and `all` of
+                    // ECMA-376 17.18.3 as lbrLeft, lbrRight and lbrBoth.
+                    let clear = formatting.direct_line_break_lbc(
                         style,
                         table_style,
                         fc,
                         piece.prm,
                         &story.prcs,
-                    )? {
-                        crate::doc::character::LineBreakClear::Both => {
-                            Some(docx_model::BreakClear::All)
-                        }
-                        crate::doc::character::LineBreakClear::Side => {
-                            crate::rejection::approximated(
-                                "Word line break that clears floating objects on one side shown as a plain line break",
-                                (),
-                            );
-                            None
-                        }
-                        crate::doc::character::LineBreakClear::None => None,
-                    };
+                    )?;
                     budget.push(
                         &mut paragraph.runs,
                         DocRun::Break {
@@ -487,8 +481,11 @@ pub(super) fn project(
                                 &mut paragraph.runs,
                                 DocRun::Image(Box::new(ImageRun {
                                     inline_object_font_facts: None,
-                                    inline_position: None,
-                                    inline_object_origin: None,
+                                    inline_position: facts.position,
+                                    // The line box of a DrawingML inline
+                                    // is the turned one too.
+                                    inline_object_origin: (image.rotation % 180.0 != 0.0)
+                                        .then_some(docx_model::InlineObjectOrigin::DrawingMl),
                                     inline_effect_extent: None,
                                     image_path: image.resource_key,
                                     mime_type,
@@ -521,6 +518,8 @@ pub(super) fn project(
                                     anchor_y_relative_from: None,
                                     anchor_acquisition: None,
                                     list_label: None,
+                                    outline: None,
+                                    geometry: None,
                                 })),
                             )?;
                         }
@@ -615,6 +614,21 @@ pub(super) fn project(
                     budget.charge(host_payload)?;
                     if !drawing_inline {
                         budget.push(&mut paragraph.runs, DocRun::AnchorHost(host))?;
+                    } else {
+                        let position = formatting.direct_position_pt(
+                            style,
+                            table_style,
+                            fc,
+                            piece.prm,
+                            &story.prcs,
+                        )?;
+                        for run in &mut runs {
+                            match run {
+                                DocRun::Image(image) => image.inline_position = position,
+                                DocRun::Shape(shape) => shape.inline_position = position,
+                                _ => {}
+                            }
+                        }
                     }
                     // Group members follow one host, as DOCX wpg members do.
                     for run in runs {
@@ -761,6 +775,16 @@ pub(super) fn project(
                 cp,
                 budget,
             )?;
+            if let Some(origins) = origins.as_mut().filter(|_| !is_text) {
+                let end = paragraph.runs.len();
+                ParagraphOrigin::record(origins, element(cp), None, first_run, end);
+            }
+        }
+        if let Some(runs) = origins {
+            // Not charged: a few numbers per charged run, which must not decide
+            // whether the document has room for its final view.
+            let element = source.end_cp as u64 + 1;
+            paragraph.origin = Some(Box::new(ParagraphOrigin { element, runs }));
         }
 
         let mut blocks = Blocks::default();
@@ -789,6 +813,9 @@ pub(super) fn project(
                         if split_pg_break_and_para_mark {
                             paragraph.runs.clear();
                             paragraph.run_revisions.clear();
+                            if let Some(origin) = &mut paragraph.origin {
+                                origin.runs.clear();
+                            }
                             budget.normalized_paragraph(&paragraph)?;
                             budget.push(&mut blocks.0, Block::Paragraph(Box::new(paragraph)))?;
                         }
@@ -1014,9 +1041,8 @@ fn linked_text_run(
 
 /// ECMA-376 17.11.6/7/16/17 as parsed by the DOCX parser: a note mark is a
 /// `TextRun` with the run's properties, its id as fallback text and
-/// `NoteRef { kind, id, custom_mark_follows }`. An automatic mark is forced
-/// superscript; a custom-mark host is not. An empty id is the in-note
-/// number, which the renderer resolves to the enclosing note's number.
+/// `NoteRef { kind, id, custom_mark_follows }`. An empty id is the
+/// in-note number, which the renderer resolves to the enclosing note's number.
 #[allow(clippy::too_many_arguments)]
 fn push_note_mark(
     paragraph: &mut docx_model::DocParagraph,
@@ -1054,13 +1080,14 @@ fn push_note_mark(
             .direct_shown_text_run(style, table_style, fc, piece.prm, &story.prcs)?
             .ok_or_else(|| unsupported("Word note mark without character properties"))?,
     };
+    // The mark keeps the script position and size of its own character
+    // properties; the note reference styles write sprmCIss. Word prints a mark
+    // whose style only raises it (sprmCHpsPos) at its full size.
     if custom {
         // A sprmCSymbol mark resolves its glyph into the run; that glyph is
         // the following literal mark's text, never the host's. The host keeps
         // the mark's effective (symbol) face as its metric-only face.
         run.text.clear();
-    } else {
-        run.vert_align = Some("super".to_string());
     }
     run.note_ref = Some(docx_model::NoteRef {
         kind: kind.tag().to_string(),
@@ -1076,8 +1103,8 @@ fn push_note_mark(
 }
 
 /// The number of a note the reader numbers itself (`notes::note_numbers`), as
-/// superscript text with the properties of the automatic number character it
-/// replaces. Hidden text displays nothing.
+/// text with the properties of the automatic number character it replaces.
+/// Hidden text displays nothing.
 #[allow(clippy::too_many_arguments)]
 fn push_note_text(
     paragraph: &mut docx_model::DocParagraph,
@@ -1107,7 +1134,6 @@ fn push_note_text(
     };
     // A sprmCSymbol glyph belongs to a custom mark, never to a number.
     run.text.clear();
-    run.vert_align = Some("super".to_string());
     budget.text(&mut paragraph.runs, &mut run, mark)
 }
 

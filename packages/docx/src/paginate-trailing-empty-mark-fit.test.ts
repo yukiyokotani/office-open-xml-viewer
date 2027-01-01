@@ -154,10 +154,13 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     { remainingPt: 14.5, fontPt: 10, stays: false },
     { remainingPt: 15, fontPt: 10, stays: true },
     { remainingPt: 15.5, fontPt: 11, stays: false, minimumPt: 16.4 },
-  ])('admits a grid mark by its own box: $fontPt pt font, $remainingPt pt left, minimum $minimumPt', ({ remainingPt, fontPt, stays, minimumPt }) => {
+    // The last paragraph of the document is not special.
+    { remainingPt: 15, fontPt: 11, stays: false, last: true },
+    { remainingPt: 15.5, fontPt: 11, stays: true, last: true },
+  ])('admits a grid mark by its own box: $fontPt pt font, $remainingPt pt left, minimum $minimumPt, last $last', ({ remainingPt, fontPt, stays, minimumPt, last }) => {
     const model = doc(B(para('F', { lineSpacing: { rule: 'exact', value: 60 } }),
       para('', { defaultFontSize: fontPt, ...(minimumPt === undefined ? {}
-        : { lineSpacing: { rule: 'atLeast' as const, value: minimumPt } }) }), para('After')), 80 + remainingPt,
+        : { lineSpacing: { rule: 'atLeast' as const, value: minimumPt } }) }), ...(last ? [] : [para('After')])), 80 + remainingPt,
       { docGridType: 'lines', docGridLinePitch: 16.4 });
     const pages = layoutDocument(model, createLayoutServices(model, {
       localMetrics: testFontSnapshot([{ family: 'Times New Roman', lineHeightRatio: 1.3 }]),
@@ -179,10 +182,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages[1].length).toBe(2);
   });
 
-  it('does NOT graze a document-terminal empty run (no following ink) — Word keeps the trailing blank page', () => {
-    // No visible content follows the empty, so pushing it changes nothing observable;
-    // the empty is paginated normally (pushed to page 2). This preserves Word's
-    // trailing blank page — the allowance must not silently drop terminal pages.
+  it('moves the last empty mark of the document when its line does not fit', () => {
     const pages = bodyPages(doc(B(para('a'), para('b'), para('c'), para('d'), para('')), PAGE_HEIGHT));
     expect(pages.length).toBe(2);
     expect(pages[0].length).toBe(4);
@@ -204,12 +204,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages[0].length).toBe(4);
   });
 
-  it('does NOT graze an empty when a hard page break separates it from the following ink', () => {
-    // A forced page break starts "e" on a fresh page regardless of whether the empty
-    // is kept, so there is no cascade to justify grazing — the empty is paginated
-    // normally (pushed), leaving page 1 = a,b,c,d. Without the forced-boundary guard
-    // the look-ahead would find "e" past the break and wrongly graze the empty
-    // (page 1 = a,b,c,d,empty). (Codex review of the #981 fix.)
+  it('moves an empty mark before a hard page break when its line does not fit', () => {
     const pageBreak = { type: 'pageBreak' } as unknown as BodyElement;
     const pages = bodyPages(
       doc([...B(para('a'), para('b'), para('c'), para('d'), para('')), pageBreak, ...B(para('e'))], PAGE_HEIGHT),
@@ -245,5 +240,69 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     // the full page cannot hold does not carry it below the bottom margin.
     const mark = pages[0][4]!;
     expect(mark.flowBounds.yPt + mark.flowBounds.heightPt).toBeLessThanOrEqual(PAGE_HEIGHT - 10);
+  });
+
+  const sectionPages = (kind: string, mark: Partial<DocParagraph>, note: boolean, text = '') => {
+    const sectionBreak = {
+      type: 'sectionBreak',
+      kind,
+      geom: {
+        pageWidth: 200, pageHeight: PAGE_HEIGHT, marginTop: 10, marginRight: 10,
+        marginBottom: 10, marginLeft: 10, headerDistance: 4, footerDistance: 4,
+      },
+    } as unknown as BodyElement;
+    const first = para('a');
+    const reference = { ...first.runs[0]!, text: '1', noteRef: { kind: 'footnote', id: '1' } };
+    const model = doc([
+      ...B(note ? { ...first, runs: [...first.runs, reference] } as DocParagraph : first),
+      ...B(...(note ? ['b', 'c'] : ['b', 'c', 'd']).map((each) => para(each)), para(text, mark)),
+      sectionBreak,
+      ...B(para('e')),
+    ], PAGE_HEIGHT, { sectionStart: kind as SectionProps['sectionStart'] });
+    return bodyPages(note
+      ? { ...model, footnotes: [{ id: '1', text: 'n', content: B(para('n')) }] } as unknown as DocxDocumentModel
+      : model).map((page) => page.length);
+  };
+
+  it.each([
+    ['nextPage', { keepNext: true }, false],
+    ['nextPage', {}, true],
+    ['nextPage', { keepNext: true, spaceBefore: 20 }, true],
+    ['evenPage', {}, false],
+    ['oddPage', { keepNext: true }, true],
+  ] as const)('keeps a section mark on the full page before a %s section (%o, footnote %s)', (kind, mark, note) => {
+    const body = note ? 4 : 5;
+    expect(sectionPages(kind, mark, note).filter((count) => count > 0)).toEqual([body, 1]);
+    // A mark with text does need a page.
+    expect(sectionPages(kind, mark, note, 'x').filter((count) => count > 0).length).toBe(3);
+  });
+
+  // WORD_CONTINUOUS_SECTION_MARK_SPACING: a mark never starts a page (60pt of body).
+  it.each([
+    ['below a table', 20, 20], ['below a table', 14, 30], ['alone in its section', 20, 20],
+    ['alone in its section', 14, 30], ['alone in its section', 6, 20],
+  ] as const)('keeps the line of a mark %s on the page: %dpt left, a mark of %dpt', (place, room, markPt) => {
+    const exact = (value: number) => ({ lineSpacing: { rule: 'exact' as const, value } });
+    const end = (kind: string) => ({
+      type: 'sectionBreak', kind,
+      geom: { pageWidth: 200, pageHeight: 80, marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
+        headerDistance: 4, footerDistance: 4 },
+    }) as unknown as BodyElement;
+    const table = {
+      type: 'table', colWidths: [100], borders: {}, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0,
+      cellMarginRight: 0, jc: 'left', rows: [{ isHeader: false, rowHeight: 20, rowHeightRule: 'exact', cells: [{
+        content: B(para('cell', exact(10))), colSpan: 1, vMerge: null, borders: {}, background: null, vAlign: 'top',
+        widthPt: 100,
+      }] }],
+    } as unknown as BodyElement;
+    const above = place === 'below a table'
+      ? [...B(para('a', exact(40 - room))), table]
+      : [...B(para('a', exact(60 - room))), end('continuous')];
+    const model = doc([...above, ...B(para('', exact(markPt))), end('continuous'), ...B(para('after', exact(6)))],
+      80, { sectionStart: 'continuous' });
+    const pages = bodyPages({ ...model, settings: { compatibilityMode: 15 } } as unknown as DocxDocumentModel);
+    expect(pages.length).toBe(2);
+    // The next section starts at the top of the next page.
+    expect(pages[1]!.map((node) => Math.round(node.flowBounds.yPt))).toEqual([10]);
   });
 });

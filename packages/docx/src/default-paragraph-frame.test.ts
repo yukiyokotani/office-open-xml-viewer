@@ -101,6 +101,7 @@ it('retains defaults that size or position a frame, and lets direct frame proper
   expect(firstFrame('<w:framePr w:w="0" w:h="0"/>', '', '<w:framePr w:xAlign="right"/>'))
     .toMatchObject({ xAlign: 'right', w: 0 });
   expect(firstFrame(neutralFrame, '<w:framePr w:w="720"/>')).toMatchObject({
-    w: 36, vAnchor: 'margin', xAlign: 'left', y: 0,
+    // No compatibility mode: y="0" stands at the paragraph (WORD_FRAME_PLACEMENT_DEFAULTS).
+    w: 36, vAnchor: 'text', xAlign: 'left',
   });
 });

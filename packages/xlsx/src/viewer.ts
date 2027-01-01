@@ -2470,8 +2470,9 @@ class XlsxViewerEngine implements ZoomableViewer {
    *  same content bounds and configured minimums as {@link updateSpacerSize},
    *  but deliberately excludes its trailing scroll headroom. */
   private _naturalContentExtent(ws: Worksheet): { width: number; height: number } {
-    const { maxRow, maxCol } = worksheetContentBounds(ws, this.gridExtent);
-    return getGridGeometryForWorksheet(ws).logicalContentExtent(
+    const geometry = getGridGeometryForWorksheet(ws);
+    const { maxRow, maxCol } = worksheetContentBounds(ws, this.gridExtent, geometry);
+    return geometry.logicalContentExtent(
       maxRow,
       maxCol,
       HEADER_W,
@@ -2482,12 +2483,13 @@ class XlsxViewerEngine implements ZoomableViewer {
   private updateSpacerSize(ws: Worksheet): void {
     const cs = this.viewport.scale;
     // Find actual scrollable data extent
-    let { maxRow, maxCol } = worksheetContentBounds(ws, this.gridExtent);
+    const geometry = getGridGeometryForWorksheet(ws);
+    let { maxRow, maxCol } = worksheetContentBounds(ws, this.gridExtent, geometry);
     maxRow += this.gridExtent.marginRows;
     maxCol += this.gridExtent.marginCols;
 
     // Spacer = rounded header + cumulative per-band-rounded geometry.
-    const extent = getGridGeometryForWorksheet(ws).roundedContentExtent(
+    const extent = geometry.roundedContentExtent(
       maxRow,
       maxCol,
       cs,

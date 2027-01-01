@@ -17,6 +17,7 @@ import { axisLineWidthPx } from '../axis-style.js';
 import { CHARTEX_DEFAULT_PALETTE } from './palette.js';
 import { dashPatternForLine } from './geometry.js';
 import { emptyChartExLegendSeries } from '../chart-ex-legend-series.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -448,7 +449,9 @@ export function resolveChartExLineChain(
       ? direct?.lineCustomDash ?? null
       : roleDash?.lineCustomDash ?? null,
     cap: direct?.lineCap ?? fromRoles(role => role.lineCap),
-    join: direct?.lineJoin ?? fromRoles(role => role.lineJoin),
+    // Unlike the lines of a classic chart (canvasLineJoin), Office's PDFs mitre
+    // a ChartEx line that states no join.
+    join: direct?.lineJoin ?? fromRoles(role => role.lineJoin) ?? 'miter',
   };
 }
 
@@ -555,9 +558,9 @@ export function applyResolvedChartExLineStyle(
     : line.semanticFallback
       ? 1
       : axisLineWidthPx(CHARTEX_DEFAULT_LINE_WIDTH_EMU, ptToPx);
-  ctx.setLineDash(dashPatternForLine(line.customDash, line.dash, ctx.lineWidth));
+  ctx.setLineDash(dashPatternForLine(line.customDash, line.dash, ctx.lineWidth, line.cap));
   ctx.lineCap = line.cap === 'rnd' ? 'round' : line.cap === 'sq' ? 'square' : 'butt';
-  ctx.lineJoin = line.join === 'round' || line.join === 'bevel' ? line.join : 'miter';
+  ctx.lineJoin = canvasLineJoin(line.join);
   return true;
 }
 

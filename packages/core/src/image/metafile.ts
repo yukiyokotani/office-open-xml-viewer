@@ -8,8 +8,8 @@ import { loadNativeRouteSentinels } from '../fonts/route-sentinels.js';
 import { MAX_RASTER_DIMENSION, MAX_RASTER_PIXELS } from './pixel-budget.js';
 import { isEmf, isWmf, renderWmfToBitmap } from './wmf.js';
 
-/** Target size for {@link MetafileRenderer.render}. A value that is not a
- *  positive finite number counts as not given. */
+/** Target size for {@link MetafileRenderer.render}. A given value must be a
+ *  positive finite number. */
 export interface MetafileRenderOptions {
   /** Width of the bitmap in pixels. Alone, it keeps the picture's aspect ratio. */
   targetWidthPx?: number;
@@ -24,12 +24,14 @@ export interface MetafileRenderer {
    *
    * Without a target size the bitmap has the size the file states, at 96
    * pixels per inch. A size over the raster limits is reduced in proportion,
-   * so read the result's `width` and `height`.
+   * so read the result's `width` and `height`. In Node the result is a canvas
+   * of the package behind the shims, and its `close()` frees nothing.
    *
-   * Resolves to `null` when the bytes are not an EMF or WMF, or when the
-   * picture draws nothing. Rejects where the environment cannot draw: it needs
+   * Resolves to `null` when the bytes are not an EMF or WMF, whatever the
+   * target size, or when the picture draws nothing. Rejects where the environment cannot draw: it needs
    * `createImageBitmap` and a canvas (`OffscreenCanvas` or a DOM), which Node
-   * gets from the shims in `@silurus/ooxml/node`. Rejects with an
+   * gets from the shims in `@silurus/ooxml/node`. Rejects with a `RangeError`
+   * when a target size is not a positive finite number, and with an
    * `OoxmlDecodedImageLimitError` when the picture is over a replay limit.
    */
   render(bytes: Uint8Array, options?: Readonly<MetafileRenderOptions>): Promise<ImageBitmap | null>;
@@ -162,8 +164,10 @@ const FALLBACK_PT = 300;
  *  ask for an arbitrarily large surface. */
 const MAX_STATED_SIZE_PX = 2000;
 
-const positive = (value: number | undefined) =>
-  value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+function positiveTarget(value: number | undefined, name: string): number | undefined {
+  if (value === undefined || (Number.isFinite(value) && value > 0)) return value;
+  throw new RangeError(`Invalid metafile ${name}: expected a positive finite number`);
+}
 
 /** Bitmap size in pixels. A size over the limits keeps its proportions: the
  *  file's own size is held to the documents' metafile cap, a requested one to
@@ -173,8 +177,8 @@ export function metafileTarget(
   options: Readonly<MetafileRenderOptions> = {},
 ): { width: number; height: number } {
   const { widthPt, heightPt } = metafileSize(bytes) ?? { widthPt: FALLBACK_PT, heightPt: FALLBACK_PT };
-  const targetWidth = positive(options.targetWidthPx);
-  const targetHeight = positive(options.targetHeightPx);
+  const targetWidth = positiveTarget(options.targetWidthPx, 'targetWidthPx');
+  const targetHeight = positiveTarget(options.targetHeightPx, 'targetHeightPx');
   const width = targetWidth ?? (targetHeight ? (targetHeight * widthPt) / heightPt : widthPt * PX_PER_PT);
   const height = targetHeight ?? (targetWidth ? (targetWidth * heightPt) / widthPt : heightPt * PX_PER_PT);
   const maxSide = targetWidth || targetHeight ? MAX_RASTER_DIMENSION : MAX_STATED_SIZE_PX;
@@ -199,6 +203,7 @@ export async function renderMetafileToBitmap(
 ): Promise<ImageBitmap | null> {
   const emf = isEmf(bytes);
   if (!emf && !isWmf(bytes)) return null;
+  const { width, height } = metafileTarget(bytes, options);
   // Without a canvas the players return null, like a picture that draws
   // nothing. A missing platform feature is the caller's setup, not a property
   // of the file, so it is an error here, as in the TIFF codec.
@@ -207,7 +212,6 @@ export async function renderMetafileToBitmap(
     throw new Error('Rendering EMF/WMF needs a canvas and createImageBitmap. In Node, call '
       + 'installOffscreenCanvasShim and installImageBitmapShim from @silurus/ooxml/node first.');
   }
-  const { width, height } = metafileTarget(bytes, options);
   // The caller may reuse or transfer its buffer as soon as this call returns.
   // `bytes.slice()` is no copy of a Node Buffer: it shares the memory.
   const file = new Uint8Array(bytes);

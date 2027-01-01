@@ -23,6 +23,7 @@
 
 import type { ChartManualLayout, ChartModel } from '../types/chart';
 import { EMU_PER_PT } from '../units.js';
+import { chartModelIsChartEx } from './effective-style.js';
 import { categoryLabelOffsetPx } from './category-spacing';
 import { authoredExtraLinesHeight } from './chart-text-lines.js';
 
@@ -45,18 +46,19 @@ export interface ChartLegendReserve {
    * no row although the band was built for one. A capped band counts with
    * {@link legendRowsFitting}. */
   rowCount?: number;
-  /** Bottom legends with a margin below them: the height of the legend box at
-   * the top of `reserveH`. Kept, not subtracted back, so that roundoff cannot
-   * cost the box a row. */
+  /** Top ChartEx legends: the height of the legend box, {@link boxTop} below the
+   * top of `reserveH`. Kept, not subtracted back, so that roundoff cannot cost
+   * the box a row. */
   boxH?: number;
+  boxTop?: number;
   /** Left/right legends: whether the column holds the widest measured entry
    * (false when its width cap cut it). Paint then knows the widest text fits,
    * whatever roundoff recovering it from the column width introduces. */
   sideFitsWidest?: boolean;
-  /** Classic 2-D legends: the plot's distance to `reserveW` beside a right
+  /** Classic legends: the plot's distance to `reserveW` beside a right
    * legend, in place of the family's own right pad. */
   plotMarginW?: number;
-  /** Classic 2-D top-right legends: the height they take above and below the
+  /** Classic top-right legends: the height they take above and below the
    * plot, besides `reserveW`. */
   topH?: number;
   bottomH?: number;
@@ -79,30 +81,6 @@ export interface ChartLegendMetrics {
   itemGap: number;
   horizontalPadding: number;
   verticalPadding: number;
-  /** Free space kept between a bottom legend's box and the chart edge; ignored
-   * on the other sides. */
-  bottomMargin?: number;
-}
-
-/** Distance from the text of the bottom legend of a 3-D chart to the chart edge,
- *  as measured for 3-D bars in Windows Office PDFs (9.5 to 9.8 pt with 7 to
- *  10 pt text). Classic 2-D legends follow office-legend.ts. */
-const LEGEND_EDGE_MARGIN_PT = 9.6;
-
-/** Library policy: a chart no taller than this keeps its few points for the
- *  plot, which a title and the margin together would remove. The margin grows
- *  with the height above it; the smallest chart measured, 108 pt, has it all. */
-export const EDGE_MARGIN_MIN_CHART_PT = 75;
-
-/** Free space below the default box of a bottom legend in a chart `h` px high.
- *  The box already ends half its vertical padding below the last row, whose
- *  height stands for the line box of its text. A manual layout starts from the
- *  same box and leaves the plot where the automatic legend does. */
-export function legendBottomMarginPx(
-  h: number, ptToPx: number, verticalPadding: number,
-): number {
-  const edgePt = Math.min(LEGEND_EDGE_MARGIN_PT, h / ptToPx - EDGE_MARGIN_MIN_CHART_PT);
-  return Math.max(0, edgePt * ptToPx - verticalPadding / 2);
 }
 
 /** Greedily pack source-order legend items into rows that fit `maxWidth`.
@@ -208,11 +186,21 @@ export function chartTextFontSizePx(
     : null;
 }
 
+/** Size of a title in 1/100 pt, where its text, the linked style or the chart
+ *  kind gives one. A ChartEx title without a size has DrawingML's 18 pt (Excel
+ *  and PowerPoint PDFs); classic charts have smaller automatic sizes, which are
+ *  the fallbacks of the callers. Read here and not written into the model, so
+ *  that a renderer module gets the caller's model and not a copy. */
+export function chartTitleSizeHpt(
+  chart: ChartModel, title: 'title' | 'catAxisTitle' | 'valAxisTitle',
+): number | null | undefined {
+  return chart[`${title}FontSizeHpt`] ?? (chartModelIsChartEx(chart) ? 1800 : undefined);
+}
+
 /** Chart title font size (px). Honor the parser-resolved size first (authored
- *  rich text, then linked Chart Style); otherwise use one deterministic 14pt
- *  fallback across classic and ChartEx chart families. */
+ *  rich text, then linked Chart Style), then the default of its chart kind. */
 export function chartTitleFontPx(chart: ChartModel, _h: number, ptToPx: number): number {
-  return chartTextFontSizePx(chart.titleFontSizeHpt, ptToPx)
+  return chartTextFontSizePx(chartTitleSizeHpt(chart, 'title'), ptToPx)
     ?? DEFAULT_CHART_TITLE_SIZE_PT * ptToPx;
 }
 
@@ -282,8 +270,8 @@ export function chartTitleBand(
  *  application-defined). The 30 % cap of the chart height is library policy
  *  (from the shared measured-legend layout, #1243) that keeps the majority of
  *  the frame for the plot, as are the 80 px minimum and 30 % cap of the side
- *  width; no Office measurement is recorded for them. For ChartEx and 3-D charts
- *  only, classic 2-D legends follow office-legend.ts. */
+ *  width; no Office measurement is recorded for them. For ChartEx only,
+ *  classic legends follow office-legend.ts. */
 export function chartLegendReserve(
   chart: ChartModel,
   w: number,
@@ -315,16 +303,13 @@ export function chartLegendReserve(
   ).length;
   const desiredHeight = rowCount * metrics.rowHeight + metrics.verticalPadding;
   const boxH = Math.min(h * 0.3, desiredHeight);
-  // The margin takes only what the rows leave of the 30 % cap.
-  const bottomMargin = side === 'b' ? Math.min(h * 0.3 - boxH, metrics.bottomMargin ?? 0) : 0;
   return {
     side,
     reserveW: 0,
-    reserveH: boxH + bottomMargin,
+    reserveH: boxH,
     rowCount: boxH === desiredHeight
       ? rowCount
       : Math.min(rowCount, legendRowsFitting(boxH, metrics.rowHeight, metrics.verticalPadding)),
-    ...(bottomMargin > 0 ? { boxH } : {}),
   };
 }
 
@@ -394,7 +379,7 @@ export function titleExtraLinesPx(text: string | null | undefined, fontPx: numbe
 
 /** Plain (run-less) chart-title text with authored breaks is painted as
  *  stacked lines; grow the band by the extra lines below the unchanged top
- *  pad. Rich-run titles are measured by `measuredCartesianTitleBand`. */
+ *  pad. Rich-run titles keep the band of one line. */
 function withPlainTitleBreaks(chart: ChartModel, band: ChartTitleBand): ChartTitleBand {
   if (chart.titleRichRuns?.length) return band;
   const extra = titleExtraLinesPx(chart.title, band.fontPx);
@@ -478,8 +463,8 @@ export function chartAxisTitleBands(
   h: number,
   ptToPx: number,
 ): ChartAxisTitleBands {
-  const catFontPx = axisTitleFontPx(chart.catAxisTitleFontSizeHpt, ptToPx);
-  const valFontPx = axisTitleFontPx(chart.valAxisTitleFontSizeHpt, ptToPx);
+  const catFontPx = axisTitleFontPx(chartTitleSizeHpt(chart, 'catAxisTitle'), ptToPx);
+  const valFontPx = axisTitleFontPx(chartTitleSizeHpt(chart, 'valAxisTitle'), ptToPx);
   const catTextInsetPx = axisTitleVerticalInsetPx(
     chart.catAxisTitleTextVerticalInsetEmu, ptToPx,
   );
@@ -526,18 +511,6 @@ export function chartAxisTitleBands(
 // frame height would ride at a different fraction of its own text in tall vs short
 // frames (the same reasoning the title top-pad uses — see TITLE_TOP_PAD_FONT_FRAC).
 
-/** Total vertical band a chart TITLE reserves, as a multiple of the title font
- *  size. PowerPoint centers the title text in a slot with air above and below;
- *  `2.25 × fontPx` reserves that slot. The reserve is pinned via the plot/frame
- *  ratio (0.611 in the measured classic-line case, see the block comment above);
- *  at that frame size the title BAND works out to ≈ 0.200 of the frame. (The
- *  0.236 figure sometimes quoted is the TOP PAD — band plus the gap down to the
- *  first gridline — not the band itself.) Replaces the old `fontPx + h·(top+bottom)`
- *  mix, whose h-proportional pad made the band collapse to a much smaller fraction
- *  of the frame on large charts (e.g. the xlsx demo charts) — a different fraction
- *  of the same-point title per frame size. */
-const TITLE_BAND_FONT_FRAC = 2.25;
-
 /** Total vertical band a single row of horizontal CATEGORY tick labels reserves
  *  below the plot, as a multiple of the category-axis label font size. Models
  *  PowerPoint's reserve = axis-to-label gap (≈0.4×) + one label line-height
@@ -547,26 +520,6 @@ const TITLE_BAND_FONT_FRAC = 2.25;
  *  this — 0.106 of the frame on slide-5, and it did not scale, shrinking to a few
  *  percent of the frame on the larger xlsx demo charts. */
 const CAT_AXIS_LABEL_BAND_FONT_FRAC = 2.75;
-
-/** Font-proportional TITLE band of ChartEx, surface and 3-D charts; the classic
- *  2-D families use `officeTitleBand` of shared/title.ts. The total
- *  band height is `titleFontPx × TITLE_BAND_FONT_FRAC` (independent of the chart
- *  height) so the title reserves the same fraction of its own text regardless of
- *  frame size. `topPad` (the draw offset) keeps the font-proportional inset from
- *  {@link TITLE_TOP_PAD_FONT_FRAC}, clamped inside the band. Collapses to zero
- *  when there is no title. */
-export function cartesianTitleBand(
-  chart: ChartModel,
-  h: number,
-  ptToPx: number,
-): ChartTitleBand {
-  if (!chart.title && !chart.titlePresent) return { fontPx: 0, topPad: 0, bottomPad: 0, bandH: 0 };
-  const fontPx = chartTitleFontPx(chart, h, ptToPx);
-  const bandH = fontPx * TITLE_BAND_FONT_FRAC;
-  const topPad = Math.min(Math.max(0, bandH - fontPx), fontPx * TITLE_TOP_PAD_FONT_FRAC);
-  const bottomPad = bandH - fontPx - topPad;
-  return withPlainTitleBreaks(chart, { fontPx, topPad, bottomPad, bandH });
-}
 
 /** Total bottom band (px) reserved for one row of horizontal category tick
  *  labels. `catAxFontPx` is the resolved category-axis label font size. Callers
@@ -667,12 +620,12 @@ export function chartManualOuterAxisInsets(metrics: Readonly<{
  *  outer-gap geometry: §21.2.2.88 `layout` / §21.2.2.104 `manualLayout`
  *  (optional in CT_Layout) only position an element when authored, and
  *  [MS-OI29500] 2.1.1494 refers to the application's "default size and
- *  position" without defining it. The classic 2-D cartesian families follow the
+ *  position" without defining it. The classic cartesian and 3-D families follow the
  *  measured `OFFICE_AXIS_PT` of shared/axis.ts. The fixed width/height fractions the
- *  others add to their measured bands (for example the 3-D
- *  4/5/19/13 % outer pads, ChartEx 2–3 % gutters and the radial 2 % gap) are
+ *  others add to their measured bands (for example the
+ *  ChartEx 2–3 % gutters and the radial 2 % gap) are
  *  therefore library policy. They date from the initial chart renderers
- *  (#11, #52, #67) and the 3-D / ChartEx renderers (#1238, #1251, #1252); no
+ *  (#11, #52, #67) and the ChartEx renderers (#1238, #1251, #1252); no
  *  Office measurement is recorded for them, unlike the measured title and
  *  category bands below (#739, #741) and the automatic value-axis rule in
  *  axis-scale.ts. An authored manual layout always takes precedence. */

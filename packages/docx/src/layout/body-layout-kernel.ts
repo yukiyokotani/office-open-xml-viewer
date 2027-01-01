@@ -72,6 +72,9 @@ export interface BodyParagraphAcquisitionInput {
   readonly location: BodyAcquisitionLocation;
   readonly availableInlineExtentPt: number;
   readonly suppressSpaceBefore: boolean;
+  /** WORD_AUTOMATIC_COLUMN_TOP_SPACING: the part of the space before that the
+   * space after left in the column above already gave. */
+  readonly foldedSpaceBeforePt?: number;
   readonly continuation: ParagraphFragmentCursor;
   /** WORD_HOST_FLOAT_BOTTOM_MARGIN_DEFERRAL: host-float keys (HostFloatAnchor)
    * whose anchor line moves on; acquired without their text wrap. */
@@ -178,7 +181,6 @@ export interface AcquiredParagraphBlock {
   readonly layoutWithCarriedNoteMarginBottom?: (marginBottomPt: number) => ParagraphLayout;
   readonly blockExtentPt: number;
   readonly fragmentation: ParagraphFragmentation;
-  readonly uniformRubyAdvancePt?: number;
   /** True when this mark's line box occupies a §17.6.5 document-grid cell. */
   readonly markOnLineGrid?: boolean;
   /** Off-grid automatic-multiple extra space below the mark's single line. */
@@ -289,15 +291,9 @@ export interface AcquiredTableBlock {
 export interface NoteSourceContinuation {
   readonly blockIndex: number;
   readonly paragraph: ParagraphFragmentCursor;
-  /** Bounded recovery windows encode boundary as source run/UTF-16 offset,
-   * rather than an index into an obsolete full-paragraph segment stream. */
-  readonly sourceRunCursor?: true;
 }
 
 export interface StoryLayoutAcquisitionInput {
-  /** Recovery partitioning will resolve visited field blocks before fitting.
-   * Whole-note admission must instead receive destination-complete content. */
-  readonly deferNoteFields?: boolean;
   readonly sourceStart?: NoteSourceContinuation;
   /** Section occurrence selecting this header/footer. Direct root acquisition
    * defaults to source ownership; production page composers supply the section. */
@@ -343,10 +339,12 @@ export interface StoryLayoutAcquisitionInput {
    * (NoteLayoutAcquisitionInput.wrapsUprightBlocks).
    */
   readonly uprightExclusions?: readonly UprightBlockExclusionEntry[];
+  /** Results of the page's reference fields (reference-fields.ts), for a
+   * header, a footer and the text boxes in them. */
+  readonly references?: import('./runtime-state.js').ReferenceResults;
 }
 
 export interface NoteLayoutAcquisitionInput {
-  readonly deferNoteFields?: boolean;
   /** Page-wide area only: the first column's measured separator advance,
    * retained as a blank top band in another column. No separator is acquired
    * or painted there; its text width must not change the shared top edge. */
@@ -360,6 +358,11 @@ export interface NoteLayoutAcquisitionInput {
   readonly firstOnPage: boolean;
   /** The first note on this page resumes a note begun on an earlier page. */
   readonly continuing?: boolean;
+  /** The page of a note's reference where that is an earlier page. A PAGE
+   * field of a note shows the number of that page on every page the note
+   * goes on (Windows Word, compatibility modes 14 and 15, footnotes over two
+   * and three pages and document-end endnotes). */
+  readonly referencePageIndexOf?: (id: string) => number | undefined;
   /**
    * Present when the container already states the notes' final page
    * position (document-end endnotes are laid out where they are painted):

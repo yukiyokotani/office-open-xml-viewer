@@ -7,6 +7,7 @@ import {
   fillCanProduceVisiblePixels,
   resolveFill,
 } from './paint.js';
+import { resolveStrokeGeometry } from './stroke-geometry.js';
 import type { Stroke } from '../types/common.js';
 
 // hexToRgba is the colour pipeline's exit point: the pptx parser resolves a
@@ -36,6 +37,11 @@ describe('hexToRgba', () => {
   it('applies the alpha argument only to 6-char hex', () => {
     expect(hexToRgba('FFFF00', 0.5)).toBe('rgba(255,255,0,0.5)');
   });
+});
+
+it('takes a miter limit of 0 and a negative line width', () => {
+  expect(resolveStrokeGeometry({ color: '000000', width: 2, miterLimit: 0 }, 1).miterLimit).toBe(1);
+  expect(resolveStrokeGeometry({ color: '000000', width: -2 }, 1).lineWidth).toBe(0.5);
 });
 
 describe('fillCanProduceVisiblePixels', () => {
@@ -409,10 +415,10 @@ describe('applyStroke dash patterns (§20.1.10.49 ST_PresetLineDashVal)', () => 
   });
 
   it('scales the dash pattern by the pixel line width', () => {
-    // sysDash relative pattern is [4, 2]; lw = width(2) * emuPerPx(3) = 6.
+    // sysDash relative pattern is [3, 1]; lw = width(2) * emuPerPx(3) = 6.
     const { ctx, lastDash } = makeStrokeMock();
     applyStroke(ctx, strokeWith('sysDash'), 3);
-    expect(lastDash()).toEqual([24, 12]);
+    expect(lastDash()).toEqual([18, 6]);
   });
 
   it('carries a round VML endcap so a zero-length dash renders as a dot', () => {
@@ -460,15 +466,27 @@ describe('applyStroke dash patterns (§20.1.10.49 ST_PresetLineDashVal)', () => 
     expect(lastDash()).toEqual([2.5, 1.5]);
   });
 
+  it('joins a line that states no join round', () => {
+    const { ctx, lastJoin } = makeStrokeMock();
+    applyStroke(ctx, { color: '#000000', width: 2 }, 1);
+    expect(lastJoin()).toBe('round');
+  });
+
+  it('takes the miter limit of 8 of the Office applications when the line states none', () => {
+    const { ctx, lastMiterLimit } = makeStrokeMock();
+    applyStroke(ctx, { color: '#000000', width: 2, lineJoin: 'miter' }, 1);
+    expect(lastMiterLimit()).toBe(8);
+  });
+
   it('applies the authored join and miter limit', () => {
     const { ctx, lastJoin, lastMiterLimit } = makeStrokeMock();
     applyStroke(ctx, {
       color: '#000000',
       width: 2,
       lineJoin: 'miter',
-      miterLimit: 8,
+      miterLimit: 4,
     }, 1);
     expect(lastJoin()).toBe('miter');
-    expect(lastMiterLimit()).toBe(8);
+    expect(lastMiterLimit()).toBe(4);
   });
 });

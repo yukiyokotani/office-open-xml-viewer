@@ -86,6 +86,20 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     expect(edges(p2, p3, null)).toEqual({ top: 'top', bottom: 'bottom' });
   });
 
+  it('splits every border where the edges change, for LibreOffice', () => {
+    const rules = { top: edge, bottom: edge, between: null, left: null, right: null } as ParagraphBorders;
+    const lines = (indentLeft: number, borders = rules) =>
+      ({ borders, indentLeft, indentRight: 0 }) as unknown as ParagraphLayoutSource;
+    const split = (previous: ParagraphLayoutSource, current: ParagraphLayoutSource) =>
+      resolveParagraphBorderEdges(previous, current, null, false, 'every-border').top;
+    expect(split(lines(18), lines(72))).toBe('top');
+    expect(split(lines(18), lines(18))).toBe('none');
+    // style:join-border="false" sets a rule between.
+    const apart = { ...rules, between: edge } as ParagraphBorders;
+    expect(split(lines(18, apart), lines(72, apart))).toBe('top');
+    expect(split(lines(18, apart), lines(18, apart))).toBe('between');
+  });
+
   it('compares physical edges with a half-twip tolerance', () => {
     const ltr = { borders: box, indentLeft: 18, indentRight: 36 } as unknown as ParagraphLayoutSource;
     const rtl = { borders: box, indentLeft: 36, indentRight: 18, bidi: true } as unknown as ParagraphLayoutSource;

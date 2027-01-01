@@ -300,6 +300,8 @@ export class PptxScrollViewer implements ZoomableViewer {
     totalHeight: () => this._rangeAt(0, this._viewport.overscan()).totalHeight,
     width: () => this._slideWidthPx(),
     padLeft: () => this._viewport.horizontalPadding().left,
+    padRight: () => this._viewport.horizontalPadding().right,
+    rightRail: () => this._commentMargin.side() === 'right' ? this._commentMargin.extent() : 0,
     marginOrigin: () => this._commentMargin.originPx,
     mount: () => this._mountVisible(),
   });
@@ -696,8 +698,13 @@ export class PptxScrollViewer implements ZoomableViewer {
     // Comment-enabled slots own empty review layers from birth. Revealing later
     // metadata therefore updates only those layers: the painted canvas,
     // dispatcher, slide scale, stride, scrollTop, and spacer height stay intact.
+    // A slide moves only when the rail would not fit beside it.
     this._syncSpacerWidth();
-    for (const [slide, slot] of this._slots) this._redrawSlotComments(slide, slot);
+    const range = this._range();
+    for (const [slide, slot] of this._slots) {
+      this._positionSlot(slot, slide, range);
+      this._redrawSlotComments(slide, slot);
+    }
   }
 
   /** Base scale: the DIMENSIONLESS multiplier that fits the (uniform) slide
@@ -1057,8 +1064,9 @@ export class PptxScrollViewer implements ZoomableViewer {
 
   private _positionSlot(slot: SlideSlot, i: number, _r: VisibleWindow): void {
     slot.wrapper.dataset.slideIndex = String(i);
+    const { left, right } = this._viewport.horizontalPadding();
     this._layers.position(i, slot, this._positionOffset(this._positionOf(i)), this._slideWidthPx(), this._slideHeightPx(),
-      this._scrollHost.clientWidth, this._viewport.horizontalPadding().left);
+      this._scrollHost.clientWidth, left, right);
   }
 
   /** Static slot dispatch is owned by core; media remains a PPTX hook. */

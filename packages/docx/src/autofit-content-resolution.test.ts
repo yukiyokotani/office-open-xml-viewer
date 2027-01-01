@@ -520,9 +520,9 @@ describe('AutoFit column widths from content and preferred widths', () => {
           expectWidths(columns(row(dxa(600) + jc, [TWO, 72], [TWO, 108]), mode).outer, [240, 360]);
         }
       }
-      // A share of the text width is held to it.
+      // A share of the text width is not held to it either (WORD_TABLE_PERCENT_WIDTH).
       const band = 465.3 - 0.5;
-      expectWidths(columns(row(pct(150), [TWO, 72], [TWO, 108])).outer, [band * 0.4, band * 0.6]);
+      expectWidths(columns(row(pct(150), [TWO, 72], [TWO, 108])).outer, [band * 0.6, band * 0.9]);
     });
   });
 

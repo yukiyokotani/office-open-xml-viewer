@@ -58,7 +58,8 @@ export function readDocxDocumentCursorUsage(
 type Unit =
   | { kind: 'body' | 'finalViewBody'; body: BodyElement[] }
   | { kind: 'finalViewUnchanged'; start: number; count: number }
-  | { kind: 'complete' | 'finalViewComplete'; document: DocxDocumentModel };
+  | { kind: 'complete'; document: DocxDocumentModel }
+  | { kind: 'finalViewComplete'; document: DocxDocumentModel; places?: FinalViewModel['places'] };
 
 /**
  * Destructive, bounded cursor over an already-materialized compatibility model.
@@ -84,7 +85,7 @@ export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArch
         ...finalView.blocks.flatMap((blocks): Unit[] => 'body' in blocks
           ? blocks.body.map((element) => ({ kind: 'finalViewBody', body: [element] }))
           : [{ kind: 'finalViewUnchanged', start: blocks.start, count: blocks.count }]),
-        { kind: 'finalViewComplete' as const, document: finalView.document },
+        { kind: 'finalViewComplete' as const, document: finalView.document, places: finalView.places },
       ] : []),
       { kind: 'complete' as const, document },
     ];

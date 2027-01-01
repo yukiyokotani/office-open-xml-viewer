@@ -3,9 +3,9 @@
  * geometry.
  */
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
-import type { ShapeElement, Shadow, Glow } from '../types';
+import type { ShapeElement, Shadow } from '../types';
 import {
-  withInheritedPatternScope, applyOuterShadow, applyInnerShadow, createRasterCoveragePaint,
+  withInheritedPatternScope, applyOuterShadow, applyGlow, innerShadowPainter, createRasterCoveragePaint,
   rasterEffectCoverageBounds, applySoftEdge, applyReflection, computeScene3dQuad,
   expandProjectedQuad, projectQuadPoint, createAuxCanvas, clampCanvasSize, type CameraInput,
 } from '@silurus/ooxml-core';
@@ -19,19 +19,6 @@ function applyShadow(ctx: CanvasRenderingContext2D, shadow: Shadow | null, scale
   ctx.shadowBlur = 0;
   ctx.shadowOffsetX = Math.cos(dirRad) * dist;
   ctx.shadowOffsetY = Math.sin(dirRad) * dist;
-}
-
-/**
- * ECMA-376 §20.1.8.17 — apply glow as a coloured halo. The Canvas shadow
- * primitive is a fine fit: zero offset + the glow's blur radius produces a
- * symmetric coloured blur centred on every drawn pixel.
- */
-export function applyGlow(ctx: CanvasRenderingContext2D, glow: Glow | null | undefined, scale: number) {
-  if (!glow) return;
-  ctx.shadowColor = hexToRgba(glow.color, glow.alpha);
-  ctx.shadowBlur = emuToPx(glow.radius, scale);
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 0;
 }
 
 export function clearShadow(ctx: CanvasRenderingContext2D) {
@@ -236,7 +223,7 @@ export function paintWithRasterEffects(
   const haveAux = deviceW > 0 && deviceH > 0;
   const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } as DOMMatrix;
   const applyLiveTransform = (target: CanvasRenderingContext2D) => target.setTransform(liveTransform);
-  const body = (target: CanvasRenderingContext2D) => {
+  const plainBody = (target: CanvasRenderingContext2D) => {
     applyLiveTransform(target);
     withInheritedPatternScope(ctx, target, () => paintBody(target));
   };
@@ -245,21 +232,30 @@ export function paintWithRasterEffects(
     withInheritedPatternScope(ctx, target, () => paintMask(target));
   };
   // Projected bodies supply the complete geometry, but their RGBA opacity
-  // and color must never become an effect mask. Convert once and share the
-  // dedicated coverage raster across softEdge and innerShdw.
-  const coverage = rasterMask && haveAux && (effects.softEdge || effects.innerShadow)
-    ? createRasterCoveragePaint(mask as never, rasterEffectCoverageBounds(
-        bbox, effects, effectScale, deviceW, deviceH,
-      ))
+  // and color must never become an effect mask. Convert it for softEdge, and
+  // its fill for innerShdw.
+  const innerShadow = hasInterior && haveAux ? effects.innerShadow : undefined;
+  const coverageBounds = rasterMask && haveAux && (effects.softEdge || innerShadow)
+    ? rasterEffectCoverageBounds(bbox, { ...effects, innerShadow }, effectScale, deviceW, deviceH)
     : null;
+  const coverage = coverageBounds && effects.softEdge
+    ? createRasterCoveragePaint(mask as never, coverageBounds) : null;
   const haveMask = !rasterMask || Boolean(coverage);
+  const fillMask = !innerShadow ? null
+    : coverageBounds ? createRasterCoveragePaint(mask as never, coverageBounds, true) : mask as never;
+  // The outer shadow and the glow read no more than the outline of the body.
+  const body = innerShadow && fillMask
+    ? innerShadowPainter(
+        plainBody as never, fillMask, bbox, innerShadow, effectScale, deviceW, deviceH,
+      ) as EffectPaint
+    : plainBody;
   let nativeShadowFallback = false;
   if (effects.shadow && haveAux) {
     ctx.save();
     ctx.setTransform(identity);
     nativeShadowFallback = !applyOuterShadow(
       ctx,
-      body as never,
+      plainBody as never,
       bbox,
       effects.shadow,
       effectScale,
@@ -278,8 +274,13 @@ export function paintWithRasterEffects(
     applyReflection(ctx, body as never, bbox, effects.reflection, effectScale, deviceW, deviceH);
     ctx.restore();
   }
+  if (effects.glow && haveAux) {
+    ctx.save();
+    ctx.setTransform(identity);
+    applyGlow(ctx, plainBody as never, bbox, effects.glow, effectScale, deviceW, deviceH);
+    ctx.restore();
+  }
   if (nativeShadowFallback) applyShadow(ctx, effects.shadow ?? null, scale);
-  else if (effects.glow) applyGlow(ctx, effects.glow, scale);
 
   if (effects.softEdge && haveAux && haveMask) {
     ctx.save();
@@ -295,23 +296,12 @@ export function paintWithRasterEffects(
       (coverage ?? mask) as never,
     );
     ctx.restore();
+  } else if (fillMask) {
+    ctx.save();
+    body(ctx);
+    ctx.restore();
   } else {
     paintBody(ctx);
   }
-  if (nativeShadowFallback || effects.glow) clearShadow(ctx);
-
-  if (effects.innerShadow && hasInterior && haveAux && haveMask) {
-    ctx.save();
-    ctx.setTransform(identity);
-    applyInnerShadow(
-      ctx,
-      (coverage ?? mask) as never,
-      bbox,
-      effects.innerShadow,
-      effectScale,
-      deviceW,
-      deviceH,
-    );
-    ctx.restore();
-  }
+  if (nativeShadowFallback) clearShadow(ctx);
 }

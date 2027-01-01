@@ -4,8 +4,8 @@ import type { Worksheet, Styles, Cell, XlsxTextRunInfo } from '../types.js';
 import type {
   ChartThreeDRenderer, ChartRegionMapRenderer, SparklineModel,
 } from '@silurus/ooxml-core';
-import type { NumberCellMetric } from '../internal/number-cell-width.js';
-import type { CfContext } from '../conditional-format.js';
+import type { NumberCellFont } from './cell-text.js';
+import type { CfResult } from '../conditional-format.js';
 import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
 
 interface TextRunBuffer {
@@ -22,7 +22,8 @@ export interface RenderContext {
   cellMap: Map<string, Cell>;
   mergeAnchorMap: Map<string, { totalW: number; totalH: number; right: number; bottom: number }>;
   mergeSkipSet: Set<string>;
-  cfContext: CfContext;
+  /** The conditional format of a cell, evaluated once per paint. */
+  cfOf: (row: number, col: number) => CfResult;
   colWidths: number[];
   rowHeights: number[];
   colAxis: GridAxisGeometry;
@@ -69,9 +70,9 @@ export interface RenderContext {
    *  (ECMA-376 §18.3.1.13). Used by `colWidthToPx` to convert character-
    *  unit column widths into pixels. */
   mdw: number;
-  /** The metric of each font a number cell of this render was measured in
-   *  ({@link numberCellFontMetric}). */
-  numberMetrics: Map<string, NumberCellMetric>;
+  /** What was measured of each font a number cell of this render paints in
+   *  ({@link numberCellFont}). */
+  numberFonts: Map<string, NumberCellFont>;
   /** Sheet-level right-to-left grid mirror (ECMA-376 §18.3.1.87
    *  `<sheetView rightToLeft>`). When true the whole grid is mirrored:
    *  column A sits at the right edge, columns flow right-to-left, and the

@@ -1,15 +1,17 @@
 import type { NoteSourceContinuation } from './body-layout-kernel.js';
 import { engineContinuation, sliceParagraphLayout } from './paragraph.js';
+import {
+  indexParagraph, lineSourcePosition, sameSourcePosition,
+  type ChargePartitionWork, type LineSourcePosition, type ParagraphContinuationIndex,
+} from './line-source-position.js';
 import { projectBodyOccurrence } from './occurrence-projection.js';
 import { isDeepFrozenPlainDataRoot } from './plain-data.js';
 import { placeNoteSeparatorOccurrence } from './reserved-note-separators.js';
 import { unionLayoutRects } from './rect-union.js';
 import { partitionFootnoteTable } from './footnote-table-fragmentation.js';
-import { noteBlockAcquirer } from './note-block-acquisition.js';
+import { wordFootnoteParagraphLineEnd } from './body-pagination-compatibility.js';
 import type { TableFragmentCursor } from './table-pagination.js';
 import type { NoteLayout, NoteSeparatorLayout, PaintNode, ParagraphLayout, SourceRef, StoryLayout, TableLayout } from './types.js';
-
-type ChargePartitionWork = (source: SourceRef, units: number) => void;
 
 export interface FootnoteCursor {
   readonly sourceContinuation?: NoteSourceContinuation;
@@ -20,7 +22,7 @@ export interface FootnoteCursor {
   /** Table paginator cut (rows/cell units), independent of note lineIndex. */
   readonly tableCursor?: TableFragmentCursor;
   readonly inlineExtentPt: number;
-  readonly sourcePosition: Readonly<{ runIndex: number; offset: number }> | number | null;
+  readonly sourcePosition: LineSourcePosition;
   /** The cut was made in a note laid out around the upright blocks of its
    * page (NoteLayoutAcquisitionInput.wrapsUprightBlocks): its line index
    * holds for that layout only, so the suffix is acquired again from
@@ -28,68 +30,8 @@ export interface FootnoteCursor {
   readonly uprightWrapped?: true;
   /** The cut paragraph switches §17.3.1.44 widow control off. */
   readonly widowControlOff?: true;
-}
-
-/** Resolve a shaped cut back to its source run, independent of preceding
- * PAGE/NUMPAGES display lengths. A line cursor may be reused only when its
- * source cut is unchanged. A width change starts a fresh shaped suffix at
- * sourceContinuation instead; this guard protects reuse of a shaped epoch. */
-interface ParagraphContinuationIndex {
-  readonly advances: Float64Array;
-  readonly runStarts: ReadonlyMap<number, number>;
-}
-
-function indexParagraph(block: ParagraphLayout, charge?: ChargePartitionWork): ParagraphContinuationIndex {
-  charge?.(block.source, block.lines.length);
-  const advances = new Float64Array(block.lines.length + 1);
-  const runStarts = new Map<number, number>();
-  const record = (runIndex: number, start: number) =>
-    runStarts.set(runIndex, Math.min(runStarts.get(runIndex) ?? start, start));
-  block.lines.forEach((line, index) => {
-    const previous = block.lines[index - 1];
-    const gap = previous ? Math.max(0, line.bounds.yPt - (previous.bounds.yPt + previous.advancePt)) : 0;
-    advances[index + 1] = advances[index]! + gap + line.advancePt;
-    if (!Number.isFinite(advances[index + 1])) throw new RangeError('Invalid footnote line advance');
-    charge?.(block.source, line.placements.length);
-    for (const placement of line.placements) {
-      if (placement.kind === 'text' && placement.sourceRuns) {
-        charge?.(block.source, placement.sourceRuns.length);
-        for (const run of placement.sourceRuns) record(run.sourceRunIndex, run.range.start);
-      } else if ((placement.kind === 'text' || placement.kind === 'resource')
-        && placement.sourceRunIndex !== undefined) record(placement.sourceRunIndex, placement.range.start);
-    }
-  });
-  return { advances, runStarts };
-}
-
-function lineSourcePosition(block: ParagraphLayout, lineIndex: number,
-  index: ParagraphContinuationIndex): FootnoteCursor['sourcePosition'] {
-  const line = block.lines[lineIndex];
-  if (!line) return null;
-  const first = line.placements.find(placement => placement.kind !== 'text'
-    || placement.role !== 'numbering-marker');
-  // Coalesced glyph sequences retain each original run's ownership range.
-  // sourceRunIndex alone names only the sequence's first run and would reject
-  // an unchanged cut whenever an earlier resolved field changes display length.
-  const owner = first?.kind === 'text'
-    ? first.sourceRuns?.find(run => run.range.start <= first.range.start && first.range.start < run.range.end)
-    : undefined;
-  const runIndex = owner?.sourceRunIndex ?? (first && (first.kind === 'text' || first.kind === 'resource')
-    ? first.sourceRunIndex : undefined);
-  if (first && runIndex !== undefined) {
-    const runStart = index.runStarts.get(runIndex) ?? first.range.start;
-    const windowStart = block.noteSourceWindow ? block.noteSourceStart?.boundary : undefined;
-    return Object.freeze({ runIndex, offset: first.range.start - runStart
-      + (windowStart?.segIndex === runIndex ? windowStart.charOffset : 0) });
-  }
-  // Atomic controls without source-run metadata use their occurrence offset.
-  // A changed offset is rejected conservatively rather than guessing a cut.
-  return line.range.start;
-}
-
-function sameSourcePosition(a: FootnoteCursor['sourcePosition'], b: FootnoteCursor['sourcePosition']): boolean {
-  return typeof a === 'object' && a !== null && typeof b === 'object' && b !== null
-    ? a.runIndex === b.runIndex && a.offset === b.offset : a === b;
+  /** The height of the line after the cut. */
+  readonly nextLinePt?: number;
 }
 
 /**
@@ -214,6 +156,8 @@ function createSlicePlacer(): PlaceSlice {
 export function createFootnotePartitioner(
   allowOverflow: (note: NoteLayout) => boolean = () => false,
   charge?: ChargePartitionWork,
+  /** WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL (DocxCompatProfile.wordFootnotePageEnds). */
+  widowControlled = true,
 ): typeof partitionFootnote {
   const indexes = new WeakMap<ParagraphLayout, ParagraphContinuationIndex>();
   const supportedStories = new WeakMap<StoryLayout, boolean>();
@@ -236,16 +180,18 @@ export function createFootnotePartitioner(
   };
   return (acquired, cursor, capacityPt, continuationNotice, extent = 'largest') => {
     const recovery = allowOverflow(acquired);
+    // A note that no page took so may leave one line of a paragraph.
+    const widowControl = widowControlled && !recovery;
     if (extent === 'overflow' && !recovery) extent = 'largest';
     if (acquired.trailing) throw new Error('An acquired note cannot own a continuation notice');
     if (extent === 'minimum') {
       // The minimum is a measured charge, not a claim that this unit fits.
-      return partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge);
+      return partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge, widowControl, true);
     }
     // Only admission on a fresh band requests overflow after fitting failed.
     const partition = extent === 'overflow'
-      ? partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge)
-      : partitionIndexedFootnote(acquired, cursor, capacityPt, indexOf, supports, placeSlice, recovery, Infinity, charge);
+      ? partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge, widowControl)
+      : partitionIndexedFootnote(acquired, cursor, capacityPt, indexOf, supports, placeSlice, recovery, Infinity, charge, widowControl);
     if (!partition?.nextCursor || !continuationNotice) return partition;
     const notice = continuationNotice();
     if (!notice) return partition;
@@ -265,7 +211,7 @@ export function createFootnotePartitioner(
     const reserved = extent === 'largest-with-reserved-notice' || extent === 'overflow'
       ? partition
       : partitionIndexedFootnote(acquired, cursor,
-        Math.max(0, capacityPt - notice.advancePt), indexOf, supports, placeSlice, recovery, Infinity, charge);
+        Math.max(0, capacityPt - notice.advancePt), indexOf, supports, placeSlice, recovery, Infinity, charge, widowControl);
     if (!reserved) return null;
     if (!reserved.nextCursor) throw new Error('Footnote partition completed under a smaller capacity');
     const fragment = reserved.fragment;
@@ -293,33 +239,27 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
   /** Most real lines/table units to keep; minimum retains one. */
   lineBudget = Number.POSITIVE_INFINITY,
   charge?: ChargePartitionWork,
+  widowControl = true,
+  /** The one line of `lineBudget` grows to the least part widow control
+   * allows; the line kept on overflow does not, it exceeds its band anyway. */
+  minimum = false,
 ): FootnotePartition | null {
   if (!Number.isFinite(capacityPt) || capacityPt < 0) throw new RangeError('Invalid footnote capacity');
-  const acquireBlock = recovery ? noteBlockAcquirer(acquired) : undefined;
   // A cursor counts shaped lines, so continuing it in a different text width
   // could silently skip or repeat source text. The caller must reacquire the
   // source suffix and start a fresh line cursor before changing widths.
   if (cursor && !cursor.tableCursor && cursor.inlineExtentPt !== acquired.flowBounds.widthPt) {
     throw new Error('Footnote continuation across different text widths is unsupported');
   }
-  // Only destination-dependent recovery blocks can replace a shaped epoch.
-  // Reacquire at its source cursor, then start at line zero of that suffix;
-  // an old line index is never meaningful after PAGE changes wrapping.
   const startBlock = cursor?.blockIndex ?? 0;
-  const originalStart = acquired.story.blocks[startBlock];
-  const refreshedStart = originalStart && (originalStart.kind === 'paragraph' || originalStart.kind === 'table') && acquireBlock
-    ? acquireBlock(originalStart, cursor?.sourceContinuation, capacityPt, lineBudget) : originalStart;
-  const resumedSource = cursor?.sourceContinuation;
-  const sourceReflow = refreshedStart?.kind === 'paragraph' && resumedSource !== undefined
-    && refreshedStart.noteSourceStart !== undefined
-    && JSON.stringify(refreshedStart.noteSourceStart) === JSON.stringify(resumedSource.paragraph);
-  if (cursor && (!refreshedStart || (refreshedStart.kind !== 'paragraph' && refreshedStart.kind !== 'table')
-    || (!sourceReflow && !sameSourcePosition(cursor.sourcePosition, refreshedStart.kind === 'table'
-      ? null : lineSourcePosition(refreshedStart, cursor.lineIndex, indexOf(refreshedStart))))
-    || (refreshedStart.kind === 'table' && cursor.lineIndex !== 0))) {
+  const start = acquired.story.blocks[startBlock];
+  if (cursor && (!start || (start.kind !== 'paragraph' && start.kind !== 'table')
+    || !sameSourcePosition(cursor.sourcePosition, start.kind === 'table'
+      ? null : lineSourcePosition(start, cursor.lineIndex, indexOf(start)))
+    || (start.kind === 'table' && cursor.lineIndex !== 0))) {
     throw new Error('Footnote continuation source cut changed during reflow');
   }
-  if (!acquireBlock && cursor === null && acquired.advancePt <= capacityPt && lineBudget === Number.POSITIVE_INFINITY) {
+  if (cursor === null && acquired.advancePt <= capacityPt && lineBudget === Number.POSITIVE_INFINITY) {
     return Object.freeze({ fragment: acquired, nextCursor: null, hostShiftPt: 0 });
   }
   if (!recovery && !supports(acquired.story)) return null;
@@ -351,12 +291,12 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
       sourcePosition: block.kind === 'table' ? null : lineSourcePosition(block, lineIndex, indexOf(block)),
       ...(acquired.acquisitionSourceStart ? { acquisitionStart: acquired.acquisitionSourceStart } : {}),
       ...(block.kind === 'paragraph' && block.noteWidowControlOff ? { widowControlOff: true as const } : {}),
+      ...(block.kind === 'paragraph' && block.lines[lineIndex] ? { nextLinePt: block.lines[lineIndex]!.advancePt } : {}),
       ...(block.kind === 'table' ? { sourceContinuation: Object.freeze({
         blockIndex: block.source.path[0]!, paragraph: Object.freeze({ boundary: null }),
       }) } : {}),
       ...(block.kind === 'paragraph' && block.noteLineEndBoundaries ? { sourceContinuation: Object.freeze({
         blockIndex: block.source.path[0]!,
-        ...(block.noteSourceWindow ? { sourceRunCursor: true as const } : {}),
         paragraph: Object.freeze({
           boundary: lineIndex > 0 ? block.noteLineEndBoundaries[lineIndex - 1]!
             : block.noteSourceStart?.boundary ?? null,
@@ -366,9 +306,7 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
     });
   for (let blockIndex = startBlock; blockIndex < acquired.story.blocks.length; blockIndex += 1) {
     charge?.(acquired.source, 1);
-    const original = acquired.story.blocks[blockIndex]!;
-    const block = blockIndex === startBlock ? refreshedStart! : remainingLines > 0 && (original.kind === 'paragraph' || original.kind === 'table') && acquireBlock
-      ? acquireBlock(original, undefined, Math.max(0, capacityPt - usedPt), remainingLines) : original;
+    const block = acquired.story.blocks[blockIndex]!;
     if (block.kind !== 'paragraph' && block.kind !== 'table') throw new Error('Unsupported footnote block');
     // Story acquisition already folds §17.3.1.9 contextualSpacing and
     // §17.3.1.33 adjacent margins. Preserve its cursor delta within this
@@ -377,7 +315,7 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
     // and after ownership remain the shared paragraph slice contract's values.
     if (blocks.length > 0) {
       const previous = acquired.story.blocks[blockIndex - 1]!;
-      usedPt += original.flowBounds.yPt - (previous.flowBounds.yPt + previous.advancePt);
+      usedPt += block.flowBounds.yPt - (previous.flowBounds.yPt + previous.advancePt);
     }
     const occurrenceId = `${acquired.id}:block:${blockIndex}`;
     const flowDomainId = `${acquired.flowDomainId}:${acquired.source.story}:${acquired.source.storyInstance}`;
@@ -390,7 +328,7 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
           yPt: acquired.story.flowBounds.yPt + usedPt - separatorPt - paragraph.flowBounds.yPt },
       },
     });
-    const lineStart = blockIndex === startBlock && !sourceReflow ? (cursor?.lineIndex ?? 0) : 0;
+    const lineStart = blockIndex === startBlock ? (cursor?.lineIndex ?? 0) : 0;
     // The minimum head ends after its first real line or table block, exactly
     // where a capacity-bound partition would cut before the next unit.
     if (remainingLines <= 0) {
@@ -466,6 +404,10 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
         low = end + 1;
       } else high = end - 1;
     }
+    if (widowControl && acquired.source.story === 'footnote' && !block.noteWidowControlOff && (minimum || lineBudget !== 1)) {
+      admitted = wordFootnoteParagraphLineEnd(lineStart, admitted, block.lines.length,
+        lineStart > 0, minimum);
+    }
     if (admitted === lineStart) {
       nextCursor = cut(block, blockIndex, lineStart);
       break;
@@ -474,7 +416,7 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
     for (let i = lineStart; i < admitted; i++) charge?.(block.source, block.lines[i]!.placements.length);
     const admittedBlock = placeSlice(block, {
       lineStart, lineEnd: admitted,
-      continuesFromPrevious: lineStart > 0 || (sourceReflow && resumedSource!.paragraph.boundary !== null),
+      continuesFromPrevious: lineStart > 0,
       destinationYPt: acquired.story.flowBounds.yPt + usedPt - separatorPt,
       occurrenceId, flowDomainId,
     });

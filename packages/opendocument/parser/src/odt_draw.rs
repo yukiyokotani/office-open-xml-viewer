@@ -16,8 +16,34 @@ use docx_model::{
     AnchorAcquisitionWire, AnchorAxisChoiceWire, AnchorAxisWire, AnchorBehaviorWire,
     AnchorEdgesWire, AnchorExtentWire, AnchorSimplePositionWire, AnchorValueStatusWire,
     AnchorWrapKindWire, AnchorWrapWire, GradientStop, ImageRun, LineEnd, PathCmd, ShapeFill,
-    ShapeRun, SrcRect, TextBoxBlockWire,
+    ShapeRun, SrcRect, TblpPr, TextBoxBlockWire,
 };
+
+/// LibreOffice has the line grid of a page (`style:layout-grid-mode`)
+/// in the page's body alone, not in the content of a frame. The layout knows
+/// a frame that is read as a floating table only as a table of the body.
+fn leave_page_grid(content: &mut [BodyElement]) {
+    fn leave(table: &mut DocTable) {
+        for element in table
+            .rows
+            .iter_mut()
+            .flat_map(|row| &mut row.cells)
+            .flat_map(|cell| &mut cell.content)
+        {
+            match element {
+                CellElement::Paragraph(paragraph) => paragraph.snap_to_grid = Some(false),
+                CellElement::Table(nested) => leave(nested),
+            }
+        }
+    }
+    for element in content {
+        match element {
+            BodyElement::Paragraph(paragraph) => paragraph.snap_to_grid = Some(false),
+            BodyElement::Table(nested) => leave(nested),
+            _ => {}
+        }
+    }
+}
 
 /// Drawing definitions of `office:styles` (§16.40-§16.46): gradients,
 /// hatches, fill images, markers and dash styles, by `draw:name`.
@@ -70,9 +96,13 @@ impl<'a> Definitions<'a> {
 struct Graphic<'a> {
     cascade: Cascade<'a>,
     /// Where the paragraphs of the drawing shape or frame continue their
-    /// property search: the paragraph style its `draw:text-style-name`
-    /// names (§19.227) and that style's parents, then the graphic style and
-    /// its parents (§16.2), without the families' default styles.
+    /// property search (§16.2): the graphic style and its parents, without
+    /// the family's default style. The paragraph style that
+    /// `draw:text-style-name` names (§19.227) is not among them: LibreOffice
+    /// Writer writes its own drawing defaults there (18 pt for a shape whose
+    /// text it draws at 9 pt) and reads nothing from it in a text document,
+    /// whether the object is a shape, a line, a frame or a group's member
+    /// and whether or not its paragraphs name a style.
     chain: Rc<[StyleRef<'a>]>,
 }
 
@@ -84,6 +114,15 @@ impl<'a> Graphic<'a> {
     fn length(&self, ns: &str, name: &str) -> Option<f64> {
         self.get(ns, name).and_then(|v| length_pt(v).ok())
     }
+}
+
+/// The anchor of a drawing group. The group is the anchored object
+/// (§10.3.15): its element and graphic style say where it hangs, how text
+/// wraps it and how it is stacked, for every member.
+pub(super) struct GroupAnchor<'a> {
+    kind: &'static str,
+    node: roxmltree::Node<'a, 'a>,
+    graphic: Graphic<'a>,
 }
 
 /// An inline picture run (no anchor), shared with picture list labels.
@@ -131,12 +170,16 @@ pub(super) fn inline_image(
         anchor_y_relative_from: None,
         anchor_acquisition: None,
         list_label,
+        outline: None,
+        geometry: None,
     }
 }
 
 /// The anchor of a floating object: frames and choices in DOCX terms.
 struct Placement {
     inline: bool,
+    /// Anchored to a paragraph or a character (§19.759).
+    anchored_to_text: bool,
     horizontal: (String, AnchorAxisChoiceWire),
     vertical: (String, AnchorAxisChoiceWire),
     wrap: AnchorWrapKindWire,
@@ -159,6 +202,29 @@ impl Placement {
             (kind, _) => kind,
         }
     }
+}
+
+/// A frame's padding: left, top, right, bottom.
+fn frame_padding(graphic: &Graphic<'_>) -> [f64; 4] {
+    ["left", "top", "right", "bottom"].map(|side| {
+        graphic
+            .length(NS_FO, &format!("padding-{side}"))
+            .or_else(|| graphic.length(NS_FO, "padding"))
+            .unwrap_or(0.0)
+            .max(0.0)
+    })
+}
+
+/// One border for a frame's box: the first side that has one (the shorthand
+/// is written out as its sides).
+fn frame_border(graphic: &Graphic<'_>) -> Option<BorderSpecOdf> {
+    ["top", "left", "bottom", "right"]
+        .into_iter()
+        .find_map(|side| {
+            graphic
+                .get(NS_FO, &format!("border-{side}"))
+                .and_then(|value| parse_border(value, None))
+        })
 }
 
 /// `style:wrap` (§20.384) and `style:wrap-contour` (§20.385).
@@ -194,20 +260,9 @@ impl<'a> Reader<'a> {
         if let Some(default) = self.sheet.default_style(Family::Graphic) {
             chain.push(default);
         }
-        let text_chain = match node
-            .attribute((NS_DRAW, "text-style-name"))
-            .and_then(|name| self.find_style(Family::Paragraph, name))
-        {
-            Some(style) => {
-                let mut text_chain = self.style_chain(style)?.to_vec();
-                text_chain.extend(own.iter().copied());
-                text_chain.into()
-            }
-            None => own,
-        };
         Ok(Graphic {
             cascade: Cascade::build(chain, "graphic-properties")?,
-            chain: text_chain,
+            chain: own,
         })
     }
 
@@ -218,17 +273,7 @@ impl<'a> Reader<'a> {
         node: roxmltree::Node<'a, 'a>,
         _host: Option<(u32, &Inline<'a>)>,
     ) -> Result<Option<DocRun>, String> {
-        // LibreOffice writes a Writer object that is neither visible nor
-        // printable as `drawooo:display="none"` (ODF's `draw:display`,
-        // §19.132, belongs to layers, which a text document lacks; its
-        // importer accepts that spelling on a shape too) and draws it
-        // nowhere. `screen` and `printer` objects are still drawn: this
-        // library paints one page for screen and print alike, so an object
-        // either use shows is kept.
-        if [NS_DRAWOOO, NS_DRAW]
-            .iter()
-            .any(|ns| node.attribute((*ns, "display")) == Some("none"))
-        {
+        if xml::hidden_drawing(node) {
             return Ok(None);
         }
         // §19.758-§19.759: a page-anchored drawing with an explicit physical
@@ -250,14 +295,14 @@ impl<'a> Reader<'a> {
             if !self.page_object_nodes.insert(identity) {
                 return Ok(None);
             }
-            // A group's further members join the pending anchors: they belong
+            // A group's earlier members join the pending anchors: they belong
             // to the page too.
             let before = self.pending_anchors.len();
             let run = self.drawing_run(node)?;
             let members = self.pending_anchors.split_off(before);
             let objects = self.page_objects.entry(page).or_default();
-            objects.extend(run);
             objects.extend(members);
+            objects.extend(run);
             return Ok(None);
         }
         self.drawing_run(node)
@@ -321,13 +366,33 @@ impl<'a> Reader<'a> {
         graphic: &Graphic<'a>,
         offset: (f64, f64),
     ) -> Result<Placement, String> {
-        // A group member has no anchor of its own: it takes its group's
-        // (§10.3.15; the group is the anchored object).
-        let anchor = self
-            .group_anchor
+        // A group member has no anchor of its own: its group's element and
+        // style say what it hangs from, how text wraps it and how it is
+        // stacked (§10.3.15).
+        let group = self.group_anchor.clone();
+        let (anchored, graphic, kind) = match &group {
+            Some(group) => (group.node, &group.graphic, Some(group.kind)),
+            None => (node, graphic, None),
+        };
+        let anchor = kind
             .or_else(|| node.attribute((NS_TEXT, "anchor-type")))
             .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
             .unwrap_or("paragraph");
+        // Inside a group the offsets are the member's place. An alignment in
+        // its style is not: LibreOffice's text in a grouped shape inherits
+        // `horizontal-pos="center"` from the "Frame" style and stays where
+        // `svg:x` puts it.
+        let member = self.group_depth > 0;
+        let aligned = |name: &str| graphic.get(NS_STYLE, name).filter(|_| !member);
+        // The alignment of a whole group is not resolved (it needs the box
+        // around its members). The offsets are not measured from the frame it
+        // is aligned in, so on that axis they stay beside the anchor.
+        let relation = |position: &str, relation: &str| {
+            let offset = |v: &str| v.starts_with("from-");
+            graphic
+                .get(NS_STYLE, relation)
+                .filter(|_| !member || graphic.get(NS_STYLE, position).is_none_or(offset))
+        };
         let x = node
             .attribute((NS_SVG, "x"))
             .and_then(|v| length_pt(v).ok())
@@ -351,14 +416,13 @@ impl<'a> Reader<'a> {
                 .max(0.0),
             graphic.length(NS_FO, "margin-left").unwrap_or(0.0).max(0.0),
         ];
-        let z_order = node.attribute((NS_DRAW, "z-index"));
+        let z_order = anchored.attribute((NS_DRAW, "z-index"));
         // (DOCX relative heights above the text start at 251658240.)
         let z_order = xml::bounded_count(z_order, u64::from(u32::MAX) - 251_658_240, "z-index")?
             .map_or(0, |index| index as u32)
             + 251_658_240;
         let page_anchor = anchor == "page";
-        let horizontal_rel = graphic
-            .get(NS_STYLE, "horizontal-rel")
+        let horizontal_rel = relation("horizontal-pos", "horizontal-rel")
             .unwrap_or(if page_anchor { "page" } else { "paragraph" });
         let horizontal_frame = match horizontal_rel {
             "page" => "page",
@@ -368,10 +432,7 @@ impl<'a> Reader<'a> {
             "char" => "character",
             _ => "column",
         };
-        let horizontal = match graphic
-            .get(NS_STYLE, "horizontal-pos")
-            .unwrap_or("from-left")
-        {
+        let horizontal = match aligned("horizontal-pos").unwrap_or("from-left") {
             "left" => AnchorAxisChoiceWire::Align {
                 value: "left".into(),
             },
@@ -389,16 +450,18 @@ impl<'a> Reader<'a> {
             },
             _ => AnchorAxisChoiceWire::Offset { value_pt: x },
         };
-        let vertical_rel = graphic
-            .get(NS_STYLE, "vertical-rel")
-            .unwrap_or(if page_anchor { "page" } else { "paragraph" });
+        let vertical_rel = relation("vertical-pos", "vertical-rel").unwrap_or(if page_anchor {
+            "page"
+        } else {
+            "paragraph"
+        });
         let vertical_frame = match vertical_rel {
             "page" => "page",
             "page-content" => "margin",
             "char" | "line" | "baseline" | "text" => "line",
             _ => "paragraph",
         };
-        let vertical = match graphic.get(NS_STYLE, "vertical-pos").unwrap_or("from-top") {
+        let vertical = match aligned("vertical-pos").unwrap_or("from-top") {
             "top" => AnchorAxisChoiceWire::Align {
                 value: "top".into(),
             },
@@ -411,7 +474,9 @@ impl<'a> Reader<'a> {
             _ => AnchorAxisChoiceWire::Offset { value_pt: y },
         };
         Ok(Placement {
-            inline: anchor == "as-char",
+            anchored_to_text: matches!(anchor, "paragraph" | "char"),
+            // (The members of an as-character group stand in the group.)
+            inline: anchor == "as-char" && group.is_none(),
             horizontal: (horizontal_frame.into(), horizontal),
             vertical: (vertical_frame.into(), vertical),
             wrap,
@@ -419,8 +484,10 @@ impl<'a> Reader<'a> {
             behind,
             distances,
             z_order,
-            allow_overlap: graphic.get(NS_LOEXT, "allow-overlap") != Some("false"),
-            polygon: contour_polygon(node)?,
+            // The members of a group may cover each other whatever the group
+            // may do to other objects.
+            allow_overlap: member || graphic.get(NS_LOEXT, "allow-overlap") != Some("false"),
+            polygon: contour_polygon(anchored)?,
         })
     }
 
@@ -590,6 +657,18 @@ impl<'a> Reader<'a> {
             }
         }
         if let Some(text_box) = text_box {
+            let breaks = node.attribute((NS_LOEXT, "may-break-between-pages")) == Some("true")
+                && self.story == Story::Body
+                && self.group_depth == 0
+                && placement.anchored_to_text
+                // Text runs under or over the frame, not around it.
+                && graphic.get(NS_STYLE, "wrap") != Some("run-through")
+                && rotation == 0.0;
+            if breaks {
+                let table = self.breaking_frame(text_box, &graphic, &placement, width, height)?;
+                self.breaking_frames.extend(table);
+                return Ok(None);
+            }
             return self.text_box(node, text_box, &graphic, placement, width, height, rotation);
         }
         // A formula object (MathML) draws as math: in the line when the
@@ -828,51 +907,38 @@ impl<'a> Reader<'a> {
         height: f64,
         rotation: f64,
     ) -> Result<Option<DocRun>, String> {
-        let padding = |side: &str| {
-            graphic
-                .length(NS_FO, &format!("padding-{side}"))
-                .or_else(|| graphic.length(NS_FO, "padding"))
-                .unwrap_or(0.0)
-                .max(0.0)
-        };
-        let insets = [
-            padding("left"),
-            padding("top"),
-            padding("right"),
-            padding("bottom"),
-        ];
-        // One border for the box: the first side that has one (the
-        // shorthand is written out as its sides).
-        let border = ["top", "left", "bottom", "right"]
-            .into_iter()
-            .find_map(|side| {
-                graphic
-                    .get(NS_FO, &format!("border-{side}"))
-                    .and_then(|value| parse_border(value, None))
-            });
+        let insets = frame_padding(graphic);
+        let border = frame_border(graphic);
         let border_width = border.as_ref().map_or(0.0, |b| b.width);
         let inner_width = (width - insets[0] - insets[2] - 2.0 * border_width).max(1.0);
         // The frame's paragraphs continue their property search in its
         // graphic style, like a drawing shape's (§16.2).
-        let content = self.contained_story_in(text_box, inner_width, graphic.chain.clone())?;
+        let fill = self.fill(graphic, true)?;
+        let fill_opacity = opacity(graphic);
+        // Text in a frame without a fill lies on what holds the frame.
+        let ground = self
+            .backdrop_of(graphic, fill.as_ref(), fill_opacity)?
+            .or_else(|| self.backdrop.clone());
+        let saved = std::mem::replace(&mut self.backdrop, ground);
+        let content = self.contained_story_in(text_box, inner_width, graphic.chain.clone(), false);
+        self.backdrop = saved;
+        let content = content?;
         let grows = frame.attribute((NS_FO, "min-height")).is_some()
             || text_box.attribute((NS_FO, "min-height")).is_some()
             || graphic.get(NS_DRAW, "auto-grow-height") == Some("true");
-        let fill = self.fill(graphic, true)?;
         let mut shape = ShapeRun {
             inline: placement.inline,
             width_pt: width,
             height_pt: height,
             preset_geometry: Some("rect".into()),
             fill,
-            fill_opacity: graphic
-                .get(NS_DRAW, "opacity")
-                .and_then(|v| percent(v).ok())
-                .filter(|v| *v < 1.0),
+            fill_opacity,
             stroke: border
                 .as_ref()
                 .map(|b| b.color.clone().unwrap_or_else(|| "000000".into())),
             stroke_width: border_width,
+            // The corners of a border are square.
+            stroke_join: Some("miter".into()),
             rotation,
             text_box_content: content.into_iter().map(TextBoxBlockWire::Body).collect(),
             text_anchor: Some(
@@ -898,6 +964,132 @@ impl<'a> Reader<'a> {
             self.anchor_shape(&mut shape, &placement);
         }
         Ok(Some(DocRun::Shape(Box::new(shape))))
+    }
+
+    /// A text frame that may break between pages, which LibreOffice writes for
+    /// every floating table of an imported Word file, as a DOCX floating
+    /// table (§17.4.57 `w:tblpPr`): the frame's table itself, or a table of
+    /// one cell around any other content or a drawn frame. No shape breaks.
+    fn breaking_frame(
+        &mut self,
+        text_box: roxmltree::Node<'a, 'a>,
+        graphic: &Graphic<'a>,
+        placement: &Placement,
+        width: f64,
+        height: f64,
+    ) -> Result<Option<DocTable>, String> {
+        let [left, top, right, bottom] = frame_padding(graphic);
+        let border = frame_border(graphic);
+        let border_width = border.as_ref().map_or(0.0, |b| b.width);
+        let fill = match self.fill(graphic, true)? {
+            Some(ShapeFill::Solid { color }) if graphic.get(NS_DRAW, "opacity") != Some("0%") => {
+                Some(color)
+            }
+            _ => None,
+        };
+        let inner = (width - left - right - 2.0 * border_width).max(1.0);
+        let mut content = self.contained_story_in(text_box, inner, graphic.chain.clone(), false)?;
+        leave_page_grid(&mut content);
+        let bare = border.is_none() && fill.is_none() && left + top + right + bottom == 0.0;
+        // Where the table lies within the frame, and the room it leaves there:
+        // text wraps around the frame.
+        let mut inset = 0.0;
+        let mut spare = 0.0;
+        let mut table = match content.as_mut_slice() {
+            [] => return Ok(None),
+            [BodyElement::Table(table)] if bare => {
+                let table = std::mem::take(&mut **table);
+                spare = width - table.width_pt.unwrap_or(width);
+                inset = match table.jc.as_str() {
+                    "center" => spare / 2.0,
+                    "right" => spare,
+                    _ => table.tbl_ind.unwrap_or(0.0),
+                };
+                table
+            }
+            _ => self.frame_table(
+                content,
+                width,
+                height,
+                [top, left, bottom, right],
+                border,
+                fill,
+            ),
+        };
+        table.jc = "left".into();
+        table.tbl_ind = None;
+        table.table_layout.ordinary_flow = false;
+        if !placement.allow_overlap {
+            table.overlap = Some("never".into());
+        }
+        let page = self.pages.geometry(&self.current_master);
+        let page_width = self.pages.page_size(&self.current_master).0;
+        let anchor = |frame: &str| {
+            match frame {
+                "page" => "page",
+                "margin" => "margin",
+                _ => "text",
+            }
+            .to_string()
+        };
+        let offset = |choice: &AnchorAxisChoiceWire| match choice {
+            AnchorAxisChoiceWire::Offset { value_pt } => (*value_pt, None),
+            AnchorAxisChoiceWire::Align { value } => (0.0, Some(value.clone())),
+            _ => (0.0, None),
+        };
+        let (mut x, mut x_spec) = offset(&placement.horizontal.1);
+        let mut horz_anchor = anchor(&placement.horizontal.0);
+        // The frame is aligned, not the table in it.
+        let aligned_inset = match x_spec.as_deref() {
+            Some("center") => spare / 2.0,
+            Some("right" | "outside") => spare,
+            _ => inset,
+        };
+        // Where an offset takes the place of the alignment, and from what: a
+        // floating table has no page margin to be placed from.
+        let region = match placement.horizontal.0.as_str() {
+            "leftMargin" => Some((0.0, page.left, "page")),
+            "rightMargin" => Some((page_width - page.right, page.right, "page")),
+            // (Widths written in centimeters differ by a rounding.)
+            _ if (aligned_inset - inset).abs() < 0.05 => None,
+            "page" => Some((0.0, page_width, "page")),
+            "margin" => Some((0.0, page_width - page.left - page.right, "margin")),
+            _ => self.column_width().map(|width| (0.0, width, "text")),
+        };
+        if let Some((start, extent, frame)) = region {
+            x = start
+                + match x_spec.take().as_deref() {
+                    None => x,
+                    Some("center") => (extent - width) / 2.0,
+                    Some("right" | "outside") => extent - width,
+                    Some(_) => 0.0,
+                };
+            horz_anchor = frame.into();
+        }
+        let (y, y_spec) = offset(&placement.vertical.1);
+        // A floating table has text on both sides: where the frame has none,
+        // a distance leaves it no room.
+        let none = placement.wrap == AnchorWrapKindWire::TopAndBottom;
+        let closed = |side: &str| match placement.side {
+            _ if none => page_width,
+            Some(open @ ("left" | "right")) if open != side => page_width,
+            _ => 0.0,
+        };
+        table.tblp_pr = Some(TblpPr {
+            top_from_text: placement.distances[0],
+            right_from_text: placement.distances[1] + (spare - inset).max(0.0) + closed("right"),
+            bottom_from_text: placement.distances[2],
+            left_from_text: placement.distances[3] + inset.max(0.0) + closed("left"),
+            horz_anchor,
+            horz_specified: true,
+            vert_anchor: anchor(&placement.vertical.0),
+            tblp_x: x + inset,
+            tblp_y: y,
+            // (The left edge plus the inset is an offset.)
+            tblp_x_spec: x_spec.filter(|spec| spec != "left"),
+            tblp_y_spec: y_spec,
+        });
+        Ok(Some(table))
     }
 
     fn anchor_shape(&mut self, shape: &mut ShapeRun, placement: &Placement) {
@@ -950,6 +1142,7 @@ impl<'a> Reader<'a> {
         height: f64,
     ) -> DocRun {
         let placement = Placement {
+            anchored_to_text: false,
             inline: false,
             horizontal: (
                 "page".into(),
@@ -1045,7 +1238,6 @@ impl<'a> Reader<'a> {
                     alpha: None,
                     duotone: None,
                     blip_effects: Vec::new(),
-                    dpi: None,
                     vml: None,
                 })
             }
@@ -1059,6 +1251,37 @@ impl<'a> Reader<'a> {
             // style chain sets one.
             _ => color(graphic.get(NS_DRAW, "fill-color")).map(|color| ShapeFill::Solid { color }),
         })
+    }
+
+    /// The colour LibreOffice takes a fill for when it chooses the automatic
+    /// colour of the text on it: a gradient and a hatch are the mean of their
+    /// two colours, and a transparent fill lies on white, whatever is behind
+    /// it. None without a fill, and for a picture, which is not read here.
+    fn backdrop_of(
+        &self,
+        graphic: &Graphic<'a>,
+        fill: Option<&ShapeFill>,
+        opacity: Option<f64>,
+    ) -> Result<Option<String>, String> {
+        let mean = |a: &str, b: &str| crate::odf_props::mix_colour(a, b, 0.5);
+        let color = match fill {
+            Some(ShapeFill::Solid { color }) => color.clone(),
+            Some(ShapeFill::Gradient { .. }) => {
+                let name = graphic.get(NS_DRAW, "fill-gradient-name");
+                let node = match name {
+                    Some(name) => self.definition("gradient", name)?,
+                    None => None,
+                };
+                let (start, end) = gradient_ends(node);
+                mean(&start, &end)
+            }
+            Some(ShapeFill::Pattern { fg, bg, .. }) => mean(fg, bg),
+            Some(ShapeFill::Image { .. }) | None => return Ok(None),
+        };
+        Ok(Some(match opacity {
+            Some(share) => crate::odf_props::mix_colour("ffffff", &color, share.max(0.0)),
+            None => color,
+        }))
     }
 
     /// A drawing shape (§10.3, §10.6) as a DOCX shape with its geometry,
@@ -1125,7 +1348,8 @@ impl<'a> Reader<'a> {
             rotation,
             ..ShapeRun::default()
         };
-        // Geometry.
+        // Geometry, and the margins its text area leaves in the box.
+        let mut margins = [0.0; 4];
         match name {
             "rect" => {
                 let radius = node
@@ -1192,6 +1416,7 @@ impl<'a> Reader<'a> {
                 }
                 if name == "polygon" && !path.is_empty() {
                     path.push(PathCmd::Close);
+                    shape.subpath_paint = vec![geometry::alternate_fill()];
                 }
                 if !path.is_empty() {
                     shape.subpaths = vec![path];
@@ -1200,7 +1425,11 @@ impl<'a> Reader<'a> {
             "path" => {
                 let view = view_box(node).unwrap_or((0.0, 0.0, width.max(1.0), height.max(1.0)));
                 if let Some(d) = node.attribute((NS_SVG, "d")) {
-                    shape.subpaths = svg_path(d, view)?;
+                    let path = svg_path(d, view)?.concat();
+                    if !path.is_empty() {
+                        shape.subpaths = vec![path];
+                        shape.subpath_paint = vec![geometry::alternate_fill()];
+                    }
                 }
             }
             "custom-shape" => {
@@ -1208,7 +1437,10 @@ impl<'a> Reader<'a> {
                     .kids()
                     .find(|n| xml::is(*n, NS_DRAW, "enhanced-geometry"))
                 {
-                    self.enhanced_geometry(geometry, &graphic, &mut shape, width, height)?;
+                    margins =
+                        self.enhanced_geometry(geometry, &graphic, &mut shape, width, height)?;
+                    shape.rotation =
+                        crate::odf_props::turned_angle(rotation, shape.flip_h, shape.flip_v);
                 } else {
                     shape.preset_geometry = Some("rect".into());
                 }
@@ -1222,10 +1454,7 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
-        shape.fill_opacity = graphic
-            .get(NS_DRAW, "opacity")
-            .and_then(|v| percent(v).ok())
-            .filter(|v| *v < 1.0);
+        shape.fill_opacity = opacity(&graphic);
         self.line(&graphic, &mut shape)?;
         // Text in the shape (§10.6.1: paragraphs and lists).
         if node
@@ -1240,15 +1469,19 @@ impl<'a> Reader<'a> {
                     .max(0.0)
             };
             let insets = [
-                padding("left"),
-                padding("top"),
-                padding("right"),
-                padding("bottom"),
+                margins[0] + padding("left"),
+                margins[1] + padding("top"),
+                margins[2] + padding("right"),
+                margins[3] + padding("bottom"),
             ];
             let inner = (width - insets[0] - insets[2]).max(1.0);
             // The paragraphs of a drawing shape continue their property
             // search in the shape's graphic style (§16.2).
-            let content = self.contained_story_in(node, inner, graphic.chain.clone())?;
+            let ground = self.backdrop_of(&graphic, shape.fill.as_ref(), shape.fill_opacity)?;
+            let saved = std::mem::replace(&mut self.backdrop, ground);
+            let content = self.contained_story_in(node, inner, graphic.chain.clone(), false);
+            self.backdrop = saved;
+            let content = content?;
             shape.text_box_content = content.into_iter().map(TextBoxBlockWire::Body).collect();
             shape.text_inset_l = insets[0];
             shape.text_inset_t = insets[1];
@@ -1281,7 +1514,8 @@ impl<'a> Reader<'a> {
     }
 
     /// `draw:enhanced-geometry`: the evaluated path, or a preset for the
-    /// shape types without one.
+    /// shape types without one. Returns the margins between the shape's box
+    /// and its text area (left, top, right, bottom).
     fn enhanced_geometry(
         &mut self,
         node: roxmltree::Node<'a, 'a>,
@@ -1289,11 +1523,11 @@ impl<'a> Reader<'a> {
         shape: &mut ShapeRun,
         width: f64,
         height: f64,
-    ) -> Result<(), String> {
+    ) -> Result<[f64; 4], String> {
         let kind = node.attribute((NS_DRAW, "type")).unwrap_or("non-primitive");
         shape.flip_h = node.attribute((NS_DRAW, "mirror-horizontal")) == Some("true");
         shape.flip_v = node.attribute((NS_DRAW, "mirror-vertical")) == Some("true");
-        if let Some(path) = node.attribute((NS_DRAW, "enhanced-path")) {
+        if let Some(path) = xml::enhanced_path(node) {
             // `draw:modifiers` (§19.196): the numbers `$n` refers to.
             let mut modifiers: Vec<f64> = Vec::new();
             for value in node
@@ -1319,21 +1553,58 @@ impl<'a> Reader<'a> {
                     equations.insert(name.to_string(), formula.to_string());
                 }
             }
+            // `drawooo:sub-view-size`: a width and height per path set.
+            let mut sizes: Vec<f64> = Vec::new();
+            for value in node
+                .attribute((NS_DRAWOOO, "sub-view-size"))
+                .unwrap_or("")
+                .split_whitespace()
+            {
+                budget::tick(1)?;
+                sizes.extend(value.parse::<f64>().ok());
+            }
+            let log_size = (width * 2540.0 / 72.0, height * 2540.0 / 72.0);
+            // An axis without extent leaves the path in the shape's own size
+            // there: LibreOffice writes `0 0 0 0` for the DrawingML shapes
+            // of a Word document, and its equations name the size `logwidth` and
+            // `logheight`.
+            let mut view_box = view_box(node).unwrap_or((0.0, 0.0, 21600.0, 21600.0));
+            if view_box.2 == 0.0 {
+                view_box.2 = log_size.0;
+            }
+            if view_box.3 == 0.0 {
+                view_box.3 = log_size.1;
+            }
             let geometry = geometry::Geometry {
-                view_box: view_box(node).unwrap_or((0.0, 0.0, 21600.0, 21600.0)),
+                view_box,
+                sub_views: sizes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|s| (s[0], s[1]))
+                    .collect(),
                 equations,
                 modifiers,
-                log_size: (width * 2540.0 / 72.0, height * 2540.0 / 72.0),
+                log_size,
                 has_fill: graphic.get(NS_DRAW, "fill") != Some("none"),
                 has_stroke: graphic.get(NS_DRAW, "stroke") != Some("none"),
             };
+            let [mut left, top, mut right, bottom] = match node.attribute((NS_DRAW, "text-areas")) {
+                Some(areas) => geometry::text_margins(areas, &geometry)?.unwrap_or_default(),
+                None => [0.0; 4],
+            };
+            // The area is mirrored with the path. The renderer turns the text
+            // of a vertically mirrored shape by 180 degrees, which mirrors
+            // both axes: only the sides are left to exchange.
+            if shape.flip_h != shape.flip_v {
+                std::mem::swap(&mut left, &mut right);
+            }
+            let margins = [left * width, top * height, right * width, bottom * height];
             let path = geometry::evaluate(path, &geometry)?;
             if !path.subpaths.is_empty() {
                 shape.subpaths = path.subpaths;
-                if path.paint.iter().any(|p| p.fill.is_some() || !p.stroke) {
-                    shape.subpath_paint = path.paint;
-                }
-                return Ok(());
+                shape.subpath_paint = path.paint;
+                return Ok(margins);
             }
         }
         shape.preset_geometry = Some(
@@ -1355,7 +1626,7 @@ impl<'a> Reader<'a> {
             }
             .to_string(),
         );
-        Ok(())
+        Ok([0.0; 4])
     }
 
     /// The line of a shape (§20.143 draw:stroke and companions).
@@ -1380,13 +1651,12 @@ impl<'a> Reader<'a> {
                 Some(name) => self.definition("stroke-dash", name)?,
                 None => None,
             };
-            let dotted = dash.is_some_and(|d| {
-                d.attribute((NS_DRAW, "dots1-length"))
-                    .and_then(|v| v.strip_suffix('%').and_then(|n| n.parse::<f64>().ok()))
-                    .is_some_and(|v| v <= 100.0)
-                    && d.attribute((NS_DRAW, "dots2")).is_none()
-            });
-            shape.stroke_dash = Some(if dotted { "sysDot" } else { "dash" }.into());
+            shape.stroke_dash = Some(
+                dash.map_or("dash", |node| {
+                    crate::odf_props::dash_preset(node, shape.stroke_width)
+                })
+                .into(),
+            );
         }
         // The DOCX model carries canvas cap names (`butt`, not DrawingML's
         // `flat`); the renderer rejects any other token.
@@ -1440,53 +1710,292 @@ impl<'a> Reader<'a> {
     }
 
     /// `draw:g` (§10.3.15): its members as separate shapes on the group's
-    /// anchor (DOCX anchors hold one object each).
+    /// anchor (DOCX anchors hold one object each), or one inline object for a
+    /// group anchored as a character.
     fn group(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Option<DocRun>, String> {
         let graphic = self.graphic(node)?;
-        // §19.759 values only (a validated, fixed-size anchor). An
-        // as-character group cannot stay one inline object in the DOCX
-        // model; its members keep their paragraph anchoring.
+        // §19.759 values only (a validated, fixed-size anchor).
         // The outermost group is the anchored object: an enclosing group's
         // anchor wins over a nested group's own.
-        let anchor = self.group_anchor.or_else(|| {
-            match node
-                .attribute((NS_TEXT, "anchor-type"))
-                .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
-            {
-                Some("page") => Some("page"),
-                Some("paragraph") => Some("paragraph"),
-                Some("char") => Some("char"),
-                Some("frame") => Some("frame"),
-                // An as-character group keeps its members' own anchoring.
-                Some("as-char") => None,
-                // §19.759: an omitted (or unknown) anchor type is paragraph.
-                _ => Some("paragraph"),
+        let outermost = self.group_anchor.is_none();
+        let anchor = match self.group_anchor.clone() {
+            Some(outer) => outer,
+            None => {
+                let kind = match node
+                    .attribute((NS_TEXT, "anchor-type"))
+                    .or_else(|| graphic.get(NS_TEXT, "anchor-type"))
+                {
+                    Some("page") => "page",
+                    Some("char") => "char",
+                    Some("frame") => "frame",
+                    Some("as-char") => "as-char",
+                    // §19.759: an omitted (or unknown) anchor type is paragraph.
+                    _ => "paragraph",
+                };
+                Rc::new(GroupAnchor {
+                    kind,
+                    node,
+                    graphic,
+                })
             }
-        });
-        let saved = std::mem::replace(&mut self.group_anchor, anchor);
+        };
+        let inline = outermost && anchor.kind == "as-char";
+        // Text that wraps the contour of a group runs between its members.
+        let boxed =
+            outermost && !inline && anchor.graphic.get(NS_STYLE, "wrap-contour") != Some("true");
+        let saved = self.group_anchor.replace(anchor);
         self.group_depth += 1;
-        let result = self.group_members(node);
+        let runs = self.group_members(node);
         self.group_depth -= 1;
         self.group_anchor = saved;
-        result
+        let mut runs = runs?;
+        if inline {
+            return self.inline_group(runs);
+        }
+        if boxed {
+            wrap_as_one(&mut runs);
+        }
+        // Later members paint over earlier ones, and all share the group's
+        // place in the stack: the last member stands here, and the ones
+        // before it go to the paragraph's pending anchors, which precede its
+        // text.
+        let last = runs.pop();
+        self.pending_anchors.extend(runs);
+        Ok(last)
     }
 
-    fn group_members(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Option<DocRun>, String> {
+    /// A group anchored as a character: one object in the line, of the size of
+    /// the box around its members, which stand in it as an inline DrawingML
+    /// group's do.
+    fn inline_group(&mut self, mut runs: Vec<DocRun>) -> Result<Option<DocRun>, String> {
+        let mut bounds: Option<[f64; 4]> = None;
+        for run in &runs {
+            let (x, y, width, height, rotation) = match run {
+                DocRun::Shape(s) => (
+                    s.anchor_x_pt,
+                    s.anchor_y_pt,
+                    s.width_pt,
+                    s.height_pt,
+                    s.rotation,
+                ),
+                DocRun::Image(i) => (
+                    i.anchor_x_pt,
+                    i.anchor_y_pt,
+                    i.width_pt,
+                    i.height_pt,
+                    i.rotation,
+                ),
+                _ => continue,
+            };
+            let (sin, cos) = rotation.to_radians().sin_cos();
+            let half_width = (width * cos).abs() / 2.0 + (height * sin).abs() / 2.0;
+            let half_height = (width * sin).abs() / 2.0 + (height * cos).abs() / 2.0;
+            let (cx, cy) = (x + width / 2.0, y + height / 2.0);
+            let [left, top, right, bottom] = bounds.unwrap_or([cx, cy, cx, cy]);
+            bounds = Some([
+                left.min(cx - half_width),
+                top.min(cy - half_height),
+                right.max(cx + half_width),
+                bottom.max(cy + half_height),
+            ]);
+        }
+        let Some([left, top, right, bottom]) = bounds else {
+            return Ok(None);
+        };
+        for (index, run) in runs.iter_mut().enumerate() {
+            match run {
+                DocRun::Shape(shape) => {
+                    shape.anchor_x_pt -= left;
+                    shape.anchor_y_pt -= top;
+                    shape.anchor_x_from_margin = true;
+                    shape.anchor_y_from_para = true;
+                    shape.anchor_x_relative_from = Some("column".into());
+                    shape.anchor_y_relative_from = Some("paragraph".into());
+                    shape.anchor_acquisition = None;
+                    shape.wrap_mode = None;
+                    shape.wrap_side = None;
+                    shape.behind_doc = false;
+                    shape.z_order = index as u32;
+                }
+                DocRun::Image(image) => {
+                    image.anchor_x_pt -= left;
+                    image.anchor_y_pt -= top;
+                    image.anchor_x_from_margin = true;
+                    image.anchor_y_from_para = true;
+                    image.anchor_x_relative_from = Some("column".into());
+                    image.anchor_y_relative_from = Some("paragraph".into());
+                    image.anchor_acquisition = None;
+                    image.wrap_mode = None;
+                    image.wrap_side = None;
+                }
+                _ => {}
+            }
+        }
+        self.count_paragraph()?;
+        Ok(Some(DocRun::Shape(Box::new(ShapeRun {
+            inline: true,
+            width_pt: right - left,
+            height_pt: bottom - top,
+            text_box_content: vec![TextBoxBlockWire::Body(BodyElement::Paragraph(Box::new(
+                DocParagraph {
+                    alignment: "left".into(),
+                    runs,
+                    ..DocParagraph::default()
+                },
+            )))],
+            ..ShapeRun::default()
+        }))))
+    }
+
+    /// The runs of a group's members, in their order.
+    fn group_members(&mut self, node: roxmltree::Node<'a, 'a>) -> Result<Vec<DocRun>, String> {
         let mut runs = Vec::new();
         for child in node.kids().filter(|n| n.is_element()) {
             budget::tick(1)?;
-            // Through `drawing`, which bounds the nesting depth.
+            // Through `drawing`, which bounds the nesting depth. A nested
+            // group leaves its earlier members in the pending anchors.
+            let before = self.pending_anchors.len();
             let run = self.drawing(child, None)?;
-            if let Some(run) = run {
-                runs.push(run);
-            }
+            runs.extend(self.pending_anchors.drain(before..));
+            runs.extend(run);
         }
-        // The first member here; the rest join the paragraph's pending
-        // anchors.
-        let mut runs = runs.into_iter();
-        let first = runs.next();
-        self.pending_anchors.extend(runs);
-        Ok(first)
+        Ok(runs)
+    }
+}
+
+/// The share of its fill a drawing shows (§20.152 draw:opacity), where not
+/// all of it.
+fn opacity(graphic: &Graphic<'_>) -> Option<f64> {
+    graphic
+        .get(NS_DRAW, "opacity")
+        .and_then(|v| percent(v).ok())
+        .filter(|v| *v < 1.0)
+}
+
+/// The two colours of a gradient (`draw:start-color` and `draw:end-color`).
+fn gradient_ends(node: Option<roxmltree::Node<'_, '_>>) -> (String, String) {
+    let color = |name: &str, default: &str| {
+        node.and_then(|n| n.attribute((NS_DRAW, name)))
+            .and_then(|v| hex_color(v).ok())
+            .unwrap_or_else(|| default.to_string())
+    };
+    (color("start-color", "000000"), color("end-color", "ffffff"))
+}
+
+/// Text wraps an anchored group as one object: around the box of all its
+/// members, not between them. One member's distances cover that box, and
+/// the others leave the text alone.
+fn wrap_as_one(runs: &mut [DocRun]) {
+    // The place of each member that text wraps, and whether it is turned.
+    let place = |run: &DocRun| {
+        let (x, y, width, height, rotation, wrap) = match run {
+            DocRun::Shape(s) => (
+                s.anchor_x_pt,
+                s.anchor_y_pt,
+                s.width_pt,
+                s.height_pt,
+                s.rotation,
+                &s.wrap_mode,
+            ),
+            DocRun::Image(i) => (
+                i.anchor_x_pt,
+                i.anchor_y_pt,
+                i.width_pt,
+                i.height_pt,
+                i.rotation,
+                &i.wrap_mode,
+            ),
+            _ => return None,
+        };
+        (wrap.as_deref() != Some("none")).then_some(([x, y, x + width, y + height], rotation))
+    };
+    let mut members = 0;
+    let mut around: Option<[f64; 4]> = None;
+    let mut carrier: Option<(usize, bool, [f64; 4])> = None;
+    for (index, run) in runs.iter().enumerate() {
+        let Some((at, rotation)) = place(run) else {
+            continue;
+        };
+        members += 1;
+        // The box of the turned member.
+        let (sin, cos) = rotation.to_radians().sin_cos();
+        let (width, height) = (at[2] - at[0], at[3] - at[1]);
+        let dx = (width * cos.abs() + height * sin.abs() - width) / 2.0;
+        let dy = (width * sin.abs() + height * cos.abs() - height) / 2.0;
+        let turned = [at[0] - dx, at[1] - dy, at[2] + dx, at[3] + dy];
+        around = Some(around.map_or(turned, |a| {
+            [
+                a[0].min(turned[0]),
+                a[1].min(turned[1]),
+                a[2].max(turned[2]),
+                a[3].max(turned[3]),
+            ]
+        }));
+        // An upright member's own box lies within the group's.
+        let upright = rotation == 0.0;
+        if carrier.is_none_or(|(_, found, _)| upright && !found) {
+            carrier = Some((index, upright, at));
+        }
+    }
+    let (Some(around), Some((carrier, _, at))) = (around, carrier) else {
+        return;
+    };
+    if members < 2 {
+        return;
+    }
+    // Top, right, bottom and left, as the distances are kept.
+    let more = [
+        at[1] - around[1],
+        around[2] - at[2],
+        around[3] - at[3],
+        at[0] - around[0],
+    ]
+    .map(|more| more.max(0.0));
+    for (index, run) in runs.iter_mut().enumerate() {
+        let (mode, distances, acquisition) = match run {
+            DocRun::Shape(s) => (
+                &mut s.wrap_mode,
+                [
+                    &mut s.dist_top,
+                    &mut s.dist_right,
+                    &mut s.dist_bottom,
+                    &mut s.dist_left,
+                ],
+                &mut s.anchor_acquisition,
+            ),
+            DocRun::Image(i) => (
+                &mut i.wrap_mode,
+                [
+                    &mut i.dist_top,
+                    &mut i.dist_right,
+                    &mut i.dist_bottom,
+                    &mut i.dist_left,
+                ],
+                &mut i.anchor_acquisition,
+            ),
+            _ => continue,
+        };
+        let wrap = acquisition.as_mut().map(|a| &mut a.wrap);
+        if index != carrier {
+            *mode = Some("none".into());
+            if let Some(wrap) = wrap {
+                wrap.kind = AnchorWrapKindWire::None;
+                wrap.authored_kinds = vec!["wrapNone".into()];
+                wrap.polygon = None;
+            }
+            continue;
+        }
+        let mut sums = [0.0; 4];
+        for ((sum, distance), more) in sums.iter_mut().zip(distances).zip(more) {
+            *distance += more;
+            *sum = *distance;
+        }
+        if let Some(wrap) = wrap {
+            wrap.distances.top_pt = Some(sums[0]);
+            wrap.distances.right_pt = Some(sums[1]);
+            wrap.distances.bottom_pt = Some(sums[2]);
+            wrap.distances.left_pt = Some(sums[3]);
+        }
     }
 }
 
@@ -1501,8 +2010,10 @@ fn contour_polygon(
     else {
         return Ok(None);
     };
-    let (Some(view), Some(source)) = (view_box(contour), contour.attribute((NS_DRAW, "points")))
-    else {
+    let (Some(view), Some(source)) = (
+        view_box(contour).filter(|v| v.2 != 0.0 && v.3 != 0.0),
+        contour.attribute((NS_DRAW, "points")),
+    ) else {
         return Ok(None);
     };
     budget::tick(1)?;
@@ -1542,7 +2053,9 @@ fn wrap_mode(kind: AnchorWrapKindWire) -> &'static str {
     }
 }
 
-/// `svg:viewBox` (§19.574).
+/// `svg:viewBox` (§19.574). A width or height may be 0: LibreOffice writes
+/// the extent of a level or upright line so, and `0 0 0 0` for shapes from
+/// Word.
 fn view_box(node: roxmltree::Node<'_, '_>) -> Option<(f64, f64, f64, f64)> {
     let values: Vec<f64> = node
         .attribute((NS_SVG, "viewBox"))?
@@ -1550,8 +2063,7 @@ fn view_box(node: roxmltree::Node<'_, '_>) -> Option<(f64, f64, f64, f64)> {
         .filter(|v| !v.is_empty())
         .filter_map(|v| v.parse().ok())
         .collect();
-    (values.len() == 4 && values[2] != 0.0 && values[3] != 0.0)
-        .then(|| (values[0], values[1], values[2], values[3]))
+    (values.len() == 4).then(|| (values[0], values[1], values[2], values[3]))
 }
 
 /// `draw:transform` (§19.228): the list of transforms composed in order
@@ -1656,13 +2168,7 @@ fn transform_rotation(
 
 /// A gradient definition (§16.40) as a DOCX gradient fill.
 fn gradient(node: roxmltree::Node<'_, '_>) -> ShapeFill {
-    let color = |name: &str, default: &str| {
-        node.attribute((NS_DRAW, name))
-            .and_then(|v| hex_color(v).ok())
-            .unwrap_or_else(|| default.to_string())
-    };
-    let start = color("start-color", "000000");
-    let end = color("end-color", "ffffff");
+    let (start, end) = gradient_ends(Some(node));
     // §19.218 draw:angle: tenths of a degree without a unit, counter-
     // clockwise; 0 runs top to bottom.
     let angle = node
@@ -1721,6 +2227,14 @@ fn gradient(node: roxmltree::Node<'_, '_>) -> ShapeFill {
             ]
         };
     }
+    // LibreOffice's even blend, as `odf_fill::state_middle`.
+    if let [from, to] = stops.as_slice() {
+        let middle = GradientStop {
+            position: (from.position + to.position) / 2.0,
+            color: crate::odf_props::mix_colour(&from.color, &to.color, 0.5),
+        };
+        stops.insert(1, middle);
+    }
     ShapeFill::Gradient {
         stops,
         // DrawingML angles run clockwise from left-to-right.
@@ -1752,7 +2266,8 @@ fn gradient(node: roxmltree::Node<'_, '_>) -> ShapeFill {
 /// radii scaled up, §F.6.2 zero radii a line), drawn as cubic Béziers of at
 /// most a quarter turn.
 fn svg_path(d: &str, view: (f64, f64, f64, f64)) -> Result<Vec<Vec<PathCmd>>, String> {
-    let norm = |(x, y): (f64, f64)| ((x - view.0) / view.2, (y - view.1) / view.3);
+    let share = |v: f64, size: f64| if size != 0.0 { v / size } else { 0.0 };
+    let norm = |(x, y): (f64, f64)| (share(x - view.0, view.2), share(y - view.1, view.3));
     let mut reader = SvgData {
         text: d.as_bytes(),
         at: 0,
@@ -2262,6 +2777,23 @@ mod path_tests {
             paths[0][4],
             PathCmd::QuadBezTo { x1, y1, .. } if (x1, y1) == (0.4, 0.0)
         ));
+    }
+
+    /// Two colours alone would take Office's curve in the renderer.
+    #[test]
+    fn a_two_colour_gradient_states_its_middle() {
+        let xml = format!(
+            r##"<d:gradient xmlns:d="{NS_DRAW}" d:start-color="#000000" d:end-color="#ff8000"/>"##
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let ShapeFill::Gradient { stops, .. } = gradient(doc.root_element()) else {
+            panic!()
+        };
+        assert_eq!(stops.len(), 3);
+        assert_eq!(
+            (stops[1].position, stops[1].color.as_str()),
+            (0.5, "804000")
+        );
     }
 
     #[test]

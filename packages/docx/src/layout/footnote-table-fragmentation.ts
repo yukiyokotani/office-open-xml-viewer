@@ -1,4 +1,4 @@
-import { retainedTableAcquisitionIsReusableAcrossPages } from './table-acquisition.js';
+import { retainedTableAcquisitionIsReusableAcrossPages, shareRotatedCellReacquisition } from './table-acquisition.js';
 import type { RetainedTableAcquisition } from './table-acquisition.js';
 import { startTableFragmentCursor, takeTableFragment, type TableFragmentCursor,
   type TableFragmentContext, type TableFragmentPageContext } from './table-pagination.js';
@@ -30,6 +30,7 @@ export function registerFootnoteTable(
   chargeSourceScan?: (units: number) => void,
 ): void {
   const input = { ...acquisition.input, flowDomainId: layout.flowDomainId };
+  shareRotatedCellReacquisition(acquisition.input, input);
   sources.set(layout, { acquisition: { ...acquisition, input }, services, page,
     chargeSourceScan,
     // Note recovery acquires in an unbounded band. A split-row anchor can

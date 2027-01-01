@@ -63,29 +63,22 @@ export function paintResolvedArrowHead(
   ctx: CanvasRenderingContext2D, tipX: number, tipY: number, angle: number,
   geometry: ResolvedArrowGeometry, stroke: Stroke,
   effectivePaint?: string | CanvasGradient | CanvasPattern,
-  /** Paint every gradient / pattern brush in the host (line) frame, so the
-   *  decoration continues the brush of the line it ends. Hosts without prior
-   *  decoration behaviour opt in; the default keeps the frames described below. */
+  /** Paint patterns and tiled gradients in the host (line) frame too. */
   paintInHostFrame = false,
 ): void {
 
   const paint = effectivePaint ?? hexToRgba(stroke.color);
 
-  // Only the new untiled rect/shape raster is authored in the host frame by
-  // default. Ordinary patterns and tiled gradients retain main's
-  // decoration-local CTM; native solid/linear/circle paints also keep their
-  // existing frames. A CanvasPattern alone cannot distinguish those brushes
-  // from a path raster. `paintInHostFrame` paints every non-solid brush at
-  // the host CTM instead.
-  const hostTransform = (usesPathShade(stroke.fill) || (paintInHostFrame && typeof paint === 'object'))
+  // A gradient is made in the host (line) frame and Canvas applies the CTM at
+  // paint time, so paint it at the host CTM: the decoration then continues the
+  // gradient of the line it ends (PowerPoint's PDF of gradient arrows). So does
+  // the untiled rect/shape raster, a CanvasPattern in that frame. Ordinary
+  // patterns and tiled gradients keep the decoration-local CTM unless the host
+  // opts in with `paintInHostFrame`. The path has already captured the
+  // decoration's transform.
+  const hostTransform = typeof paint === 'object'
+    && (paintInHostFrame || usesPathShade(stroke.fill) || !('setTransform' in paint))
     && typeof ctx.getTransform === 'function' ? ctx.getTransform() : undefined;
-  const anchorPaint = () => {
-    // Canvas patterns follow the paint-time CTM; native gradients retain their
-    // creation frame. The path has already captured the decoration transform.
-    // Paint a host-box pattern at the host CTM so rotating/translating the
-    // arrow geometry does not translate/rotate its gradient a second time.
-    if (hostTransform && typeof paint === 'object' && (paintInHostFrame || 'setTransform' in paint)) ctx.setTransform(hostTransform);
-  };
   ctx.save();
   ctx.translate(tipX, tipY);
   ctx.rotate(angle);
@@ -100,7 +93,7 @@ export function paintResolvedArrowHead(
     ctx.lineJoin = geometry.stroke.lineJoin;
     ctx.miterLimit = geometry.stroke.miterLimit;
   }
-  anchorPaint();
+  if (hostTransform) ctx.setTransform(hostTransform);
   if (geometry.paint === 'fill') ctx.fill(); else ctx.stroke();
   ctx.restore();
 }

@@ -247,6 +247,8 @@ export class DocxScrollViewer implements ZoomableViewer {
     totalHeight: () => this._scrollGeometry.totalHeight,
     width: (page) => this._pageWidthPx(page),
     padLeft: () => this._viewport.horizontalPadding().left,
+    padRight: () => this._viewport.horizontalPadding().right,
+    rightRail: () => this._commentMargin.side() === 'right' ? this._commentMargin.extent() : 0,
     marginOrigin: () => this._commentMargin.originPx,
     mount: () => this._mountVisible(),
   });
@@ -957,8 +959,9 @@ export class DocxScrollViewer implements ZoomableViewer {
   }
 
   private _positionSlot(slot: PageSlot, i: number, r: VisibleRange): void {
+    const { left, right } = this._viewport.horizontalPadding();
     this._layers.position(i, slot, r.offsets[i], this._pageWidthPx(i), this._pageHeightPx(i),
-      this._scrollHost.clientWidth, this._viewport.horizontalPadding().left);
+      this._scrollHost.clientWidth, left, right);
   }
 
   /** Static slot dispatch is owned by core. */

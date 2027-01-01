@@ -369,7 +369,8 @@ export interface ShapeElement {
   textBody: TextBody | null;
   /** Default text color from p:style > fontRef (hex). Used when run/para has no explicit color. */
   defaultTextColor: string | null;
-  /** Custom geometry sub-paths (set only when geometry === "custGeom").
+  /** Custom geometry sub-paths. They are the outline also beside a preset
+   *  name in `geometry`, which then only gives the text rectangle.
    *  Outer array: one entry per <a:path>; inner: path commands with coords in [0,1]. */
   custGeom: PathCmd[][] | null;
   /**
@@ -586,7 +587,9 @@ export interface TableElement {
  * when the frame has that slack or when any row it spans has zero height,
  * and its deficit is then spread evenly over all the rows it spans,
  * positive rows included, so a merge over a zero-height row can grow
- * positive rows without frame slack. In a cell whose rows are all positive,
+ * positive rows without frame slack. The rows are then stretched, in
+ * proportion to their heights, to a frame taller than they are.
+ * In a cell whose rows are all positive,
  * when its text is measured as flat text (the supported rotated and
  * stacked `vert` tokens are measured by their box width instead) and shape
  * autofit (spAutoFit) is off, a line without explicit line spacing is
@@ -594,9 +597,9 @@ export interface TableElement {
  * line keeps its line box and may take the resolved font's design box.
  *
  * Cells whose text is not effectively horizontal (rotated, stacked or
- * unknown `vert`), warped (`prstTxWarp` other than textNoShape) or
- * holding an equation object follow `fixedUnlessSlack` in every table,
- * and shrink-to-fit cells never grow a row. PowerPoint ignores
+ * unknown `vert`) or warped (`prstTxWarp` other than textNoShape) follow
+ * `fixedUnlessSlack` in every table, and shrink-to-fit cells never grow a
+ * row. An equation counts with the height of its line, as in a text body. PowerPoint ignores
  * `numCol` in a table cell: a cell set in several columns is sized and
  * painted as one column at its full width (public corpus pptx-021
  * slide 8 and a PowerPoint for Mac control). That column layout follows
@@ -716,7 +719,9 @@ export interface PictureElement {
    * `p:pic`'s spPr is `CT_ShapeProperties` (§19.3.1.37), so a picture carries
    * the same line model as a shape. Absent when there is no `<a:ln>` or it
    * resolves to `<a:noFill/>` (border explicitly suppressed). The border is
-   * stroked along the picture's clip silhouette (roundRect / custGeom / rect).
+   * stroked along the picture's clip silhouette (roundRect / custGeom / rect):
+   * outside it for a flat `p:pic`, centred on it (`alignment: 'ctr'`) for a
+   * `p:sp` with a picture fill.
    */
   stroke?: Stroke | null;
   /**

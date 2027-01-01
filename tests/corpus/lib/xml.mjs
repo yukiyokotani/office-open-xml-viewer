@@ -41,7 +41,11 @@ export const NS = {
   w14: 'http://schemas.microsoft.com/office/word/2010/wordml',
   wp14: 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing',
   cx: 'http://schemas.microsoft.com/office/drawing/2014/chartex',
+  dgm: 'http://schemas.openxmlformats.org/drawingml/2006/diagram',
+  dsp: 'http://schemas.microsoft.com/office/drawing/2008/diagram',
   o: 'urn:schemas-microsoft-com:office:office',
+  x14: 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main',
+  ep: 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties',
 };
 
 export const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

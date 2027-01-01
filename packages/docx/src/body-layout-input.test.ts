@@ -65,6 +65,11 @@ describe('canonical body layout input', () => {
         ? entry.block.onlyTextualContent
         : undefined,
     )).toEqual([true, false, false, true, true]);
+    expect(bodyLayoutAcquisitionInput(document).sequence.map((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? entry.block.onlyTextAndPictures
+        : undefined,
+    )).toEqual([undefined, true, true, undefined, undefined]);
   });
 
   it('acquires clone-safe parser facts before resolving layout section owners', () => {
@@ -376,7 +381,80 @@ describe('canonical body layout input', () => {
     ]);
   });
 
-  it('projects mutually exclusive collapsed-mark and drop-previous-after roles', () => {
+  it('lays out the empty paragraph that ends a section of an OpenDocument model', () => {
+    // LibreOffice PDF exports: the empty last paragraph of a text section
+    // keeps its line and both its margins.
+    const geometry = finalSection({ sectionStart: 'continuous' });
+    const document = {
+      body: [
+        paragraph('A', 0, 40),
+        paragraph(''),
+        paragraph(''),
+        { type: 'sectionBreak', kind: 'continuous', geom: geometry } as BodyElement,
+        paragraph('B'),
+      ],
+      section: geometry,
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+      settings: { __plainTableRowPagination: true },
+    } as unknown as DocxDocumentModel;
+    const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? [entry.block.sectionMarkRole]
+        : []);
+    expect(roles).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it('keeps the line of a mark that is all its section holds', () => {
+    const geometry = finalSection({ sectionStart: 'continuous' });
+    const end = { type: 'sectionBreak', kind: 'continuous', geom: geometry } as BodyElement;
+    const document = {
+      body: [
+        paragraph(''), end,
+        paragraph('A'), paragraph(''), end,
+        paragraph(''), end,
+        paragraph('B'),
+      ],
+      section: geometry,
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+    } as DocxDocumentModel;
+    const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? [entry.block.sectionMarkRole]
+        : []);
+    expect(roles).toEqual([undefined, undefined, 'collapse-mark', undefined, undefined]);
+  });
+
+  it.each([[14, 'collapse-mark'], [15, undefined]] as const)(
+    'reads past a hidden paragraph to a table or a section start in mode %s', (compatibilityMode, belowTable) => {
+      const geometry = finalSection({ sectionStart: 'continuous' });
+      const end = { type: 'sectionBreak', kind: 'continuous', geom: geometry } as BodyElement;
+      const hidden = { ...paragraph(''), markVanish: true } as BodyElement;
+      const table = {
+        type: 'table', colWidths: [100], borders: {}, cellMarginTop: 0, cellMarginBottom: 0,
+        cellMarginLeft: 0, cellMarginRight: 0, jc: 'left', rows: [{ isHeader: false, rowHeight: null, rowHeightRule: 'auto',
+          cells: [{ content: [paragraph('cell')], colSpan: 1, vMerge: null, borders: {}, background: null, vAlign: 'top', widthPt: 100 }] }],
+      } as unknown as BodyElement;
+      const document = {
+        body: [
+          paragraph('A'), end, hidden, paragraph(''), end,
+          table, paragraph(''), end, table, hidden, paragraph(''), end, paragraph('B'),
+        ],
+        section: geometry,
+        headers: { default: null, first: null, even: null },
+        footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+        settings: { compatibilityMode },
+      } as DocxDocumentModel;
+      const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
+        entry.kind === 'body-block' && entry.block.kind === 'paragraph' ? [entry.block.sectionMarkRole] : []);
+      expect(roles).toEqual([undefined, undefined, belowTable, belowTable, undefined]);
+    });
+
+  it('gives the collapsed role to the section mark alone', () => {
     const geometry = finalSection({ sectionStart: 'continuous' });
     const document = {
       body: [
@@ -397,7 +475,7 @@ describe('canonical body layout input', () => {
         ? [entry.block.sectionMarkRole]
         : []);
     expect(roles).toEqual([
-      undefined, 'drop-previous-after', 'collapse-mark', undefined,
+      undefined, undefined, 'collapse-mark', undefined,
     ]);
   });
 });

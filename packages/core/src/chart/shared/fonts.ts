@@ -102,19 +102,41 @@ export function chartFontCss(
 
 
 /** Font box per em: the ascent, and ascent and descent together. */
-export interface TextLineBox { ascent: number; height: number }
+export interface TextLineBox { readonly ascent: number; readonly height: number }
+
+let paintedLineBoxes: WeakMap<CanvasRenderingContext2D, Map<string, TextLineBox>> | undefined;
+
+/** Measure the line box of a font once per context in `run`, one synchronous
+ *  chart paint: its axes, titles and legend ask for the same few fonts many
+ *  times, and the realm's font faces change only between tasks. */
+export function withTextLineBoxes<T>(run: () => T): T {
+  if (paintedLineBoxes) return run();
+  paintedLineBoxes = new WeakMap();
+  try {
+    return run();
+  } finally {
+    paintedLineBoxes = undefined;
+  }
+}
 
 /** Font box of the CSS font `font` at any size. It is measured at a large one,
  *  because Chromium rounds a font box to whole pixels: up to 5 % of a 10 pt line,
  *  which would leave out legend entries at some scales only. The context state is
  *  restored. */
 export function textLineBox(ctx: CanvasRenderingContext2D, font: string): TextLineBox {
-  const box = withProbeTextState(ctx, () => {
-    ctx.font = font.replace(/[\d.]+px/, `${FONT_BOX_PROBE_PX}px`);
+  const probe = font.replace(/[\d.]+px/, `${FONT_BOX_PROBE_PX}px`);
+  let boxes = paintedLineBoxes?.get(ctx);
+  const known = boxes?.get(probe);
+  if (known) return known;
+  const measured = withProbeTextState(ctx, () => {
+    ctx.font = probe;
     return ctx.measureText('0');
   });
-  const ascent = box.fontBoundingBoxAscent / FONT_BOX_PROBE_PX;
-  return ascent > 0
-    ? { ascent, height: ascent + (box.fontBoundingBoxDescent || 0) / FONT_BOX_PROBE_PX }
+  const ascent = measured.fontBoundingBoxAscent / FONT_BOX_PROBE_PX;
+  const box = ascent > 0
+    ? { ascent, height: ascent + (measured.fontBoundingBoxDescent || 0) / FONT_BOX_PROBE_PX }
     : { ascent: SYNTHETIC_ASCENT_EM, height: SYNTHETIC_ASCENT_EM + SYNTHETIC_DESCENT_EM };
+  if (!boxes) paintedLineBoxes?.set(ctx, boxes = new Map());
+  boxes?.set(probe, box);
+  return box;
 }

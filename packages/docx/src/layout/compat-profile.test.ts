@@ -23,6 +23,12 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     keptRowsLeaveHeading: mode === 15 && s.__plainTableRowPagination !== true,
+    dropCapMovesWithParagraph: (mode !== undefined && mode >= 15) || s.__plainTableRowPagination === true,
+    // Word's rules, off for a model that is not a Word document.
+    rowMinimumInsideCellMargins: s.__plainTableRowPagination !== true,
+    wordFootnotePageEnds: s.__plainTableRowPagination !== true,
+    spaceAfterAboveFootnotes: s.__plainTableRowPagination === true ? 'none' : mode === 15 ? 'page' : 'own',
+    footnotesOfLineWait: mode !== 15 && s.__plainTableRowPagination !== true,
     keepNextSplit: s.__plainTableRowPagination === true ? 'none' : mode === 15 ? 'last-lines' : 'overflow',
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
@@ -30,6 +36,8 @@ function previousGates(s: DocxCompatSettingsInput) {
       : mode === undefined || mode < 15 ? 'pre-mode15' : 'mode15',
     storyNarrowedBandRowFirstUnit: s.__wholeHeaderFooterStories !== true && (mode === undefined || mode < 15),
     headerFooterTextWrapsTables: s.__wholeHeaderFooterStories === true || (mode !== undefined && mode >= 15),
+    headerTextOverDrawings: s.__wholeHeaderFooterStories === true ? 'every'
+      : mode !== undefined && mode >= 15 ? 'none' : 'topAndBottom',
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,
@@ -38,6 +46,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     tableOriginMeasuredMode: mode === 11 || mode === 12 || mode === 14 || mode === 15,
     tableOriginPlacementMode: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     tableMode15Geometry: mode === 15,
+    positionedTableMarginHang: mode !== 15 && s.__plainTableRowPagination !== true,
     autofitLeadingIndentBandMode: mode === undefined || mode === 14 || mode === 15,
     autofitOuterMarginsHangOutsideBand: mode === undefined || mode === 14,
     textMarkerKeepsBodyDescent: mode == null || mode === 11 || mode === 12 || mode === 14 || mode === 15,
@@ -48,13 +57,15 @@ function previousGates(s: DocxCompatSettingsInput) {
     specifiedTextLineBoxMode: mode === 14 || mode === 15,
     specifiedTextLineBoxMode15: mode === 15,
     inlinePictureAutoLeading: mode === 15,
+    inlinePictureLeastLine: mode === 15 ? 'run' : 'mark',
     gridEdgeBesideFloatKeepsRelief: mode === 15,
     hostFloatBottomMarginDeferral: mode === 15,
     wrappingFloatsStayOnPage: s.__plainTableRowPagination === true ? 'none'
       : mode === undefined || mode < 15 ? 'every-section' : 'vertical-section',
-    neverTableSearch: mode === 15 ? 'text-area' : mode === 12 || mode === 14 ? 'beside' : 'page',
+    pageAnchoredTableCut: s.__plainTableRowPagination === true ? (s.__pageTablesPassMargin === true ? 'page' : 'margin') : 'none',
+    neverTableSearch: s.__plainTableRowPagination === true ? 'below' : mode === 15 ? 'text-area' : mode === 12 || mode === 14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
-    spaceBeforeFollowsFloatPush: mode === 14 || mode === 15,
+    spaceBeforeFollowsFloatPush: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     justifiesWordSpacesOnly: false,
@@ -71,23 +82,30 @@ function previousGates(s: DocxCompatSettingsInput) {
     compressedSpaceLineFitMode: mode !== undefined && mode < 15,
     firstOwnerClosingPairAdvance: ([undefined, 11, 12, 14, 15] as (number | undefined)[]).includes(mode),
     closedPairSurvivesLineEnd: mode === undefined || mode < 15,
+    runDirectionUnauthored: false,
+    gridCountsLineBoxes: false,
     gridRightIndentPitchAlignment: mode === undefined || mode < 15,
     snapToCharsCellsFillWidth: mode === 15,
     paragraphOffJapaneseLineEdges: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     paragraphOffThaiLineEdges: !(mode !== undefined && mode !== 11 && mode !== 12 && mode !== 14),
+    leavesOutLineGap: false,
     adjustLineHeightInTable: s.adjustLineHeightInTable === true,
     useFeLayout: s.useFeLayout === true,
     balanceSingleByteDoubleByteWidth: s.balanceSingleByteDoubleByteWidth === true,
-    characterSpacingKeepsPunctuationCells: mode === 15,
+    characterSpacingKeepsPunctuationCells: mode !== undefined && mode >= 15,
     lineWrapLikeWord6: s.lineWrapLikeWord6 === true,
     enableOpenTypeFeatures: s.enableOpenTypeFeatures === true,
     ulTrailSpace: s.ulTrailSpace === true,
     doNotExpandShiftReturn: s.doNotExpandShiftReturn === true,
     doNotSuppressIndentation: s.doNotSuppressIndentation === true,
     ww11IndentRules: s.ww11IndentRules === true,
-    doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
+    doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true && !(mode !== undefined && mode >= 15),
     noTabHangInd: s.noTabHangInd === true,
+    sectionMarkDrawingsJoinNext: mode === undefined || mode < 15,
     loneSectionMarkCollapses: mode === undefined || [12, 14, 15].includes(mode),
+    sectionMarkBelowTableKeepsLine: mode === 15,
+    // The OpenDocument reader's models only, never a Word document's.
+    sectionEndKeepsEmptyParagraph: false,
   };
 }
 
@@ -149,13 +167,14 @@ describe('DocxCompatProfile', () => {
       const {
         cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
-        latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
+        latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, overBandHeaderRowMoves, repeatedHeaderRowAdmission, nestedTableHeaderRows,
         repeatedHeaderRowFields, overBandExactRow, overBandCellUnit, squareWrapGap, rotatedTextSizesTable,
         ...booleans
       } = profile;
       const mode = settings.compatibilityMode;
       expect(overBandCantSplitRow, JSON.stringify(settings))
         .toBe(mode === undefined || mode < 15 ? 'whole' : 'continue');
+      expect(overBandHeaderRowMoves, JSON.stringify(settings)).toBe(true);
       expect(repeatedHeaderRowAdmission, JSON.stringify(settings))
         .toBe(mode === undefined ? 'whole-row' : mode < 15 ? 'header-rows' : 'next-unit');
       expect(overBandExactRow, JSON.stringify(settings))
@@ -174,9 +193,12 @@ describe('DocxCompatProfile', () => {
       expect([
         plain.overBandCantSplitRow, plain.repeatedHeaderRowAdmission, plain.nestedTableHeaderRows,
         plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit, plain.squareWrapGap,
-        plain.rotatedTextSizesTable,
-      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
+        plain.rotatedTextSizesTable, plain.overBandHeaderRowMoves,
+      ]).toEqual(['continue', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true, false]);
+      expect([plain.rowMinimumInsideCellMargins, plain.wordFootnotePageEnds]).toEqual([false, false]);
       expect(plain.keepsKoreanWords).toBe(false);
+      expect(plain.spaceBeforeFollowsFloatPush).toBe([11, 12, 14, 15].includes(mode ?? 0));
+      expect(plain.sectionEndKeepsEmptyParagraph).toBe(true);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs'
           : (mode ?? 0) < 15 && settings.__eastAsianDefaultFont !== true ? 'everywhere' : mode === 14 ? 'cells' : 'none');
@@ -184,6 +206,8 @@ describe('DocxCompatProfile', () => {
       for (const characterSpacingControl of ['compressPunctuation', 'compressPunctuationAndJapaneseKana', 'doNotCompress']) {
         expect(buildDocxCompatProfile({ ...settings, characterSpacingControl }).dashLineBreaks, JSON.stringify(settings))
           .toBe(characterSpacingControl === 'doNotCompress' || (mode ?? 0) >= 15 ? 'all' : mode === 14 ? 'en-dash' : 'none');
+        expect(buildDocxCompatProfile({ ...settings, characterSpacingControl, __plainTableRowPagination: true }).dashLineBreaks)
+          .toBe('uax14');
       }
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));
       expect(Object.isFrozen(profile)).toBe(true);
@@ -193,6 +217,15 @@ describe('DocxCompatProfile', () => {
             || (settings.footnoteLayoutLikeWW8 === true && !hasColumnBands));
       }
     }
+  });
+
+  it('leaves out the line gap under w:noLeading before mode 15', () => {
+    const leaves = (settings: DocxCompatSettingsInput) => buildDocxCompatProfile(settings).leavesOutLineGap;
+    for (const compatibilityMode of [undefined, 11, 12, 14]) {
+      expect(leaves({ compatibilityMode, __noLeading: true })).toBe(true);
+      expect(leaves({ compatibilityMode })).toBe(false);
+    }
+    expect(leaves({ compatibilityMode: 15, __noLeading: true })).toBe(false);
   });
 
   it('gives a Latin line end its room before mode 15 with an East Asian default font or w:wpJustification', () => {

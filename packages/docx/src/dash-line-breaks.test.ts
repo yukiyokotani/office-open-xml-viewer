@@ -95,6 +95,31 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     }
   });
 
+  it.each([
+    // Before an em dash or after it, as each piece fits.
+    [5, 'aaaa\u2014bbbb', 'zzzzz aaaa|\u2014bbbb nn'],
+    [4, 'aaaa\u2014bbbb', 'zzzz aaaa\u2014|bbbb nn'],
+    [5, 'aaaa\u2014(bbb)', 'zzzzz aaaa|\u2014(bbb) nn'],
+    // Never between two dashes of a run.
+    [4, 'aaaa\u2014\u2014bbbb', 'zzzz aaaa|\u2014\u2014bbbb nn'],
+    [4, 'aaaa\u2013\u2013bbbb', 'zzzz |aaaa\u2013\u2013bbbb |nn'],
+    [4, 'aaaa--bbbb', 'zzzz |aaaa--bbbb |nn'],
+    [6, '-'.repeat(8), `zzzzzz |${'-'.repeat(8)} |nn`],
+    [6, '\u2014'.repeat(8), `zzzzzz |${'\u2014'.repeat(8)} |nn`],
+    // Only after the other two.
+    [5, 'aaaa-bbbb', 'zzzzz |aaaa-bbbb |nn'],
+    [5, 'aaaa\u2013bbbb', 'zzzzz |aaaa\u2013bbbb |nn'],
+    [3, 'aaaa--bbbb', 'zzz aaaa--|bbbb nn'],
+  ])('leaves the text of an OpenDocument file to UAX #14: lead %i + %s', (k, token, expected) => {
+    // In one run, and with the dashes in a run of the text on either side.
+    const [, head, dashes, tail] = /^(\w*)([-\u2013\u2014]+)(.*)$/u.exec(token)!;
+    for (const alternate of [COLOUR, BOLD]) for (const parts of [[token], [head!, dashes! + tail!], [head! + dashes!, tail!]]) {
+      const document = parse(r(`${'z'.repeat(k)} `) + runs(parts, '', alternate) + r(' nn'), { compatibilityMode: null });
+      document.settings = { ...document.settings, __plainTableRowPagination: true } as typeof document.settings;
+      expect(paragraphLayouts(document)[0]!.lines.map(lineText).join('|'), `${alternate} ${parts.join('|')}`).toBe(expected);
+    }
+  });
+
   it('breaks the same way inside an internal hyperlink', () => {
     const link = (content: string) => `<w:hyperlink w:anchor="Target">${content}</w:hyperlink>`;
     expect(wrapped(r('z ') + link(r('aaaa--bbbb')) + r(' nn'))).toBe('z aaaa--|bbbb nn');

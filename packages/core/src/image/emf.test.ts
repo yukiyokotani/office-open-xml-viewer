@@ -938,18 +938,26 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(ordinary.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf0ae');
   });
 
-  it('decodes every symbol-font table family by its table, leaving other families and ANSI alone', () => {
+  it('decodes every symbol-font table family by its table, leaving ANSI alone', () => {
     const text = '\uf04a\uf0e8';
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile('Wingdings', 2, text), m.ctx, 100, 100, { onUnsupported: report });
     expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['\u263a\ufe0e\u{1f87a}', 20, 30]);
     expect(report).not.toHaveBeenCalled();
-    for (const [face, charset] of [['Wingdings Tiger', 2], ['Wingdings', 0]] as const) {
-      const other = makeRecordingCtx();
-      playEmf(symbolTextFile(face, charset, text), other.ctx, 100, 100);
-      expect(other.calls.find((c) => c.op === 'fillText')?.args[0]).toBe(text);
-    }
+    const other = makeRecordingCtx();
+    playEmf(symbolTextFile('Wingdings', 0, text), other.ctx, 100, 100);
+    expect(other.calls.find((c) => c.op === 'fillText')?.args[0]).toBe(text);
+  });
+
+  it.each([
+    [0x12, '0β'], [0x01, '0β'], [0x00, '\u{1f5c0}♌'], [0x22, '\u{1f5c0}♌'],
+  ])('draws a symbol face the host lacks as the face the font mapper puts in its place (PitchAndFamily %i)', (pitchAndFamily, text) => {
+    const m = makeRecordingCtx(() => false);
+    const report = vi.fn();
+    playEmf(symbolTextFile('Private Symbols', 2, '\uf030\uf062', 0, [], pitchAndFamily), m.ctx, 100, 100, { onUnsupported: report });
+    expect(String(m.calls.find((c) => c.op === 'fillText')?.args[0]).replaceAll('\ufe0e', '')).toBe(text);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('retains unknown symbol-font compatibility text and reports the unsupported encoding', () => {
@@ -960,10 +968,8 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)']);
   });
 
-  it.each([
-    ['SymbolMT', '\uf0ae', 0],
-    ['Symbol', '\uf0ae', 0x10],
-  ])('does not decode faces without a table or glyph-index options (%s)', (face, text, options) => {
+  it('does not decode a record with glyph-index options', () => {
+    const [face, text, options] = ['Symbol', '\uf0ae', 0x10] as const;
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile(face, 2, text, options), m.ctx, 100, 100, { onUnsupported: report });
@@ -979,13 +985,31 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const report = vi.fn();
     playEmf(symbolTextFile('Symbol', 2, '\uf061\uf0ae'), full.ctx, 100, 100, { onUnsupported: report, fontFamilies: served });
     expect(full.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\uf061\uf0ae', 20, 30]]);
-    expect(full.ctx.font).toBe('12px "served-symbol", "Symbol"');
+    expect(full.ctx.font).toBe('12px "served-symbol", "Symbol", sans-serif');
     expect(report).not.toHaveBeenCalled();
     // One draw per record: a record with an undrawn code converts every code.
     const partial = makeRecordingCtx(draws);
     playEmf(symbolTextFile('Symbol', 2, '\uf061\uf062'), partial.ctx, 100, 100, { fontFamilies: served });
     expect(partial.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αβ', 20, 30]]);
     expect(partial.ctx.font).toBe('12px sans-serif');
+  });
+
+  it('gives no substitute to a face that draws some of the codes, for the host has it', () => {
+    const m = makeRecordingCtx((font, text) => font.includes('"Private Symbols"') && text === '\uf030');
+    const report = vi.fn();
+    playEmf(symbolTextFile('Private Symbols', 2, '\uf030\uf020', 0, [], 0x12), m.ctx, 100, 100, { onUnsupported: report });
+    expect(m.calls.find((c) => c.op === 'fillText')?.args[0]).toBe('\uf030\uf020');
+    expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)']);
+  });
+
+  it.each([
+    [0, 'sans-serif'], // FF_DONTCARE
+    [0x12, 'serif'], // FF_ROMAN | VARIABLE_PITCH
+    [0x31, 'monospace'], // FF_MODERN | FIXED_PITCH
+  ])('ends the font of a named face with the generic of its PitchAndFamily (%i)', (pitchAndFamily, generic) => {
+    const m = makeRecordingCtx();
+    playEmf(symbolTextFile('Absent Face', 0, 'A', 0, [], pitchAndFamily), m.ctx, 100, 100);
+    expect(m.ctx.font).toBe(`12px "Absent Face", ${generic}`);
   });
 
   it.each([true, false])('validates route sentinels once for all 256 codes (available: %s)', (available) => {
@@ -1328,7 +1352,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
   it('leaves symbol text it cannot resolve unfitted', () => {
     const m = makeRecordingCtx(() => false);
     const report = vi.fn();
-    playEmf(symbolTextFile('SymbolMT', 2, '\uf0ae\uf0ae', 0, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
+    playEmf(symbolTextFile('MT Extra', 2, '\uf041\uf041', 0, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
     expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (unsupported symbol encoding)', 'EMR_EXTTEXTOUTW (symbol character advances)']);
   });

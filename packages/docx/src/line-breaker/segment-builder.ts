@@ -1,6 +1,7 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
 import { seamLeadForbidden, textBreakForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
+import { complexSlotSlices, paragraphBidiText, type BidiPart, type ComplexSlots } from './complex-slots.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
@@ -24,6 +25,7 @@ import {
   hasStrongRtl,
   isSymbolFontFamily,
   symbolTextToUnicodeSegments,
+  type convertedSymbolLineBox,
   type SymbolTextSegment,
 } from '@silurus/ooxml-core';
 import type { SymbolTextRequest } from '../layout/text.js';
@@ -48,13 +50,13 @@ import {
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordBalancedSpaceCellApplies,
   wordLatinSpaceFloorRatio,
-  wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
   wordDashBreaksWords,
   wordDashJoinsAfter,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
+  wordInlinePictureLineFitWidthPt,
   WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
 } from '../layout/line-compatibility.js';
 import { type LayoutImageSeg, type LayoutSeg, type LayoutTextSeg, type LineLayoutEnvironment, type RubyGroup } from './model.js';
@@ -179,6 +181,8 @@ export interface SegmentBuildContext {
   /** The last strong letter before the text being appended in its stretch of
    * w:rtl text (WORD_RUN_DIRECTION_ISOLATE); undefined at the stretch's start. */
   lastLetter?: 'L' | 'R' | 'AL';
+  /** LIBREOFFICE_PARAGRAPH_BIDI: the text that takes the complex-script slot. */
+  complexSlots?: ComplexSlots;
 }
 
 /** The §17.3.2.26 slots a run's text is shaped with (as pushSegmentPiece
@@ -224,6 +228,23 @@ function symbolSegments(
 ): readonly SymbolTextSegment[] {
   return environment.layoutServices?.text.symbolText?.({ ...request, text })
     ?? symbolTextToUnicodeSegments(text, family);
+}
+
+/** The line metrics of a segment converted from a symbol font, as a measured
+ * face of those sides would give them; exact spacing takes no face's box. */
+function symbolLineBoxMetrics(
+  box: NonNullable<ReturnType<typeof convertedSymbolLineBox>>,
+  environment: LineLayoutEnvironment,
+): Partial<LayoutTextSeg> {
+  return environment.lineSpacing?.rule === 'exact' ? {} : {
+    resolvedLineHeightRatio: box.lineHeightRatio,
+    resolvedLatinGridCellAllocation: true,
+    resolvedFarEastLineClass: undefined,
+    resolvedResourceVerticalMetric: true,
+    resolvedDesignAscentRatio: box.designAscentRatio,
+    resolvedDesignDescentRatio: box.designDescentRatio,
+    resolvedEastAsianLineHeightRatio: undefined,
+  };
 }
 
 /** Whether every run of the ruby base starting at `index` (the run that
@@ -559,12 +580,18 @@ export function appendTextPiece(
     // point as the WRONG glyph. Done once at build time so measure==draw (the
     // seg.text is never transformed later).
     if (symbolicRun(cs) ?? isSymbolFontFamily(fontFamily)) {
-      for (const part of symbolSegments(environment, word, fontFamily, runSymbolRequest(r, cs))) {
+      const request = runSymbolRequest(r, cs);
+      const parts = symbolSegments(environment, word, fontFamily, request);
+      const box = parts.some((part) => part.mapped)
+        ? environment.layoutServices?.text.symbolLineBox?.({ ...request, text: word }) : undefined;
+      for (const part of parts) {
         const first = segs.length;
         pushSeg(part.text, cs, part.mapped ? null : fontFamily, undefined, false, part.mapped);
         // The run may name the symbol font for another slot than this text's.
         for (const seg of segs.slice(first)) {
-          if ('text' in seg && (part.mapped || isSymbolFontFamily(seg.authoredFontFamily))) seg.symbolFontText = true;
+          if (!('text' in seg)) continue;
+          if (part.mapped || isSymbolFontFamily(seg.authoredFontFamily)) seg.symbolFontText = true;
+          if (part.mapped && box) Object.assign(seg, symbolLineBoxMetrics(box, environment));
         }
       }
       return;
@@ -598,6 +625,29 @@ export function appendTextPiece(
   const korean = isKorean(r.langEastAsia);
   const koreanWords = environment.koreanWords === true
     && (korean || holdsHangul(text) || emissionState.languageRanges?.some((range) => isKorean(range.langEastAsia)) === true);
+  const emitWord = (word: string): void => {
+    // Mixed Arabic+Latin word (no w:rtl / w:cs): split at script boundaries
+    // so each side gets its own (cs vs Latin) size and typeface; the non-cs
+    // side then sub-splits at CJK boundaries for the eastAsia face.
+    // ECMA-376 §17.3.2.26 selects the cs axis only when w:cs/w:rtl
+    // forces the run. Arabic/Hebrew code points in an ordinary run stay
+    // on ascii/hAnsi; the text service performs the remaining grapheme-
+    // safe East Asian slot split.
+    if (!koreanWords) {
+      emitNonCs(word);
+      return;
+    }
+    const ranges = emissionState.languageRanges;
+    const offset = emissionState.scopeContext.cursor;
+    for (const part of koreanWordParts(word, ranges
+      ? (at) => isKorean(ranges[languageRangeIndex(ranges, offset + at)]!.langEastAsia) : () => korean)) {
+      const first = segs.length;
+      emitNonCs(part.text);
+      if (part.whole) for (const seg of segs.slice(first)) {
+        if ('text' in seg && hasCJKBreakOpportunity(seg.text)) seg.wholeWord = true;
+      }
+    }
+  };
   // Small caps split the run into full-size (uppercase-origin / non-cased) and
   // reduced (lowercase-origin) case-pieces; everything else is one piece. Each
   // piece is still UPPERCASED for display (allCaps or smallCaps), and `reduced`
@@ -613,7 +663,20 @@ export function appendTextPiece(
     prevPieceText = piece.text;
     const displayText = base.allCaps || base.smallCaps ? piece.text.toUpperCase() : piece.text;
     for (const word of splitTextForLayout(displayText)) {
-      if (forceCs) {
+      if (state.complexSlots) {
+        for (const slice of complexSlotSlices(state.complexSlots, emissionState.scopeContext.cursor, word)) {
+          const first = segs.length;
+          // A symbol keeps its font: its code means nothing in another one.
+          if (forceCs || (slice.complex && !(symbolicRun(false) ?? isSymbolFontFamily(base.fontFamily)))) emit(slice.text, 'cs');
+          else emitWord(slice.text);
+          const { levels, edges } = state.complexSlots.bidi;
+          let { start } = slice;
+          for (const seg of segs.slice(first) as LayoutTextSeg[]) {
+            seg.bidiSpan = { levels, edges, start };
+            start += seg.text.length;
+          }
+        }
+      } else if (forceCs) {
         // The numbers of a w:rtl run are segments of their own (digitSlices).
         if (r.rtl !== true) {
           emit(word, 'cs');
@@ -625,27 +688,7 @@ export function appendTextPiece(
           emit(slice.text, 'cs');
         }
       } else {
-        // Mixed Arabic+Latin word (no w:rtl / w:cs): split at script boundaries
-        // so each side gets its own (cs vs Latin) size and typeface; the non-cs
-        // side then sub-splits at CJK boundaries for the eastAsia face.
-        // ECMA-376 §17.3.2.26 selects the cs axis only when w:cs/w:rtl
-        // forces the run. Arabic/Hebrew code points in an ordinary run stay
-        // on ascii/hAnsi; the text service performs the remaining grapheme-
-        // safe East Asian slot split.
-        if (!koreanWords) {
-          emitNonCs(word);
-          continue;
-        }
-        const ranges = emissionState.languageRanges;
-        const offset = emissionState.scopeContext.cursor;
-        for (const part of koreanWordParts(word, ranges
-          ? (at) => isKorean(ranges[languageRangeIndex(ranges, offset + at)]!.langEastAsia) : () => korean)) {
-          const first = segs.length;
-          emitNonCs(part.text);
-          if (part.whole) for (const seg of segs.slice(first)) {
-            if ('text' in seg && hasCJKBreakOpportunity(seg.text)) seg.wholeWord = true;
-          }
-        }
+        emitWord(word);
       }
     }
   }
@@ -850,20 +893,21 @@ export function finalizeBuiltSegments(
   // and the seams beside them that are none.
   // LB9 combining bases and grapheme boundaries use the complete displayed
   // text, irrespective of font/run seams. This acquires opportunities, without
-  // splitting or merging shaped segments. Atomic cells and external-link
-  // syntax have their own owners below. The kinsoku rules of the pass veto an
+  // splitting or merging shaped segments. Atomic cells have
+  // their own owners. The kinsoku rules of the pass veto an
   // opportunity, except the one of a U+002D between letters or digits.
   // WORD_AUTOFIT_LATIN_WORD_WITH_MARK: text without an ideograph that divides
   // like one gets an opportunity beside each such character.
   const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
   const { dashLineBreaks } = compatOf(environment);
+  const breaksWords = environment.wordWrapOff === true;
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
     if ('text' in segment && rubyCellOf(segment)) (rubyOwnedRuns ??= new Set()).add(segment.sourceRunIndex);
   }
   for (let start = 0; start < segs.length;) {
     const ordinary = (s: LayoutSeg): s is LayoutTextSeg => 'text' in s
-      && s.hyperlink?.kind !== 'external' && s.fitTextRegionIndex === undefined
+      && s.fitTextRegionIndex === undefined
       && !rubyCellOf(s) && !s.tateChuYoko && !rubyOwnedRuns?.has(s.sourceRunIndex);
     if (!ordinary(segs[start]!)) { start++; continue; }
     let end = start;
@@ -875,8 +919,10 @@ export function finalizeBuiltSegments(
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
       hasDash ||= DASH_RE.test(segment.text);
-      if (dividesWithoutIdeograph(segment)) for (const at of [0, ...graphemeClusterOffsets(segment.text)]) {
-        if (dividesLikeIdeograph(segment, at)) (ideographLike ??= new Set()).add(length + at);
+      // WORD_WRAP_OFF_CHARACTER_BREAKS
+      const everyCharacter = breaksWords && !segment.rtl && !hasStrongRtl(segment.text) && segment.seaBreaks === undefined && !hasCJKBreakOpportunity(segment.text);
+      if (everyCharacter || dividesWithoutIdeograph(segment)) for (const at of [0, ...graphemeClusterOffsets(segment.text)]) {
+        if (everyCharacter || dividesLikeIdeograph(segment, at)) (ideographLike ??= new Set()).add(length + at);
       }
       length += segment.text.length;
     }
@@ -910,9 +956,9 @@ export function finalizeBuiltSegments(
         const offset = cursor + scalar.length;
         while (boundaries[boundaryIndex]! <= cursor) boundaryIndex++;
         const clusterEnd = boundaries[boundaryIndex]!;
-        const dash = isWordLineBreakDash(codePoint);
-        if (dash && base !== undefined && wordDashJoinsAfter(base)) gluedSeams.add(cursor);
-        if (dash && clusterEnd < text.length) {
+        const dash = isWordLineBreakDash(codePoint) && !(codePoint === 0x2014 && dashLineBreaks === 'uax14');
+        if (dash && !breaksWords && base !== undefined && wordDashJoinsAfter(base)) gluedSeams.add(cursor);
+        if (dash && !breaksWords && clusterEnd < text.length) {
           const after = text.codePointAt(clusterEnd)!;
           while (ownerEnd <= clusterEnd) ownerEnd += group[++owner]!.text.length;
           const vetoed = seamLeadForbidden(after, tables) || tables.lineEndForbidden.has(codePoint);
@@ -944,76 +990,6 @@ export function finalizeBuiltSegments(
       }
     }
     start = end;
-  }
-
-  // Project the registered `word-external-link-syntax-breaks` opportunities
-  // across the complete semantic link and all formatting seams first, then
-  // distribute them onto the existing segments.
-  // Segments stay intact unless a real overflow selects one of those offsets,
-  // preserving contextual shaping, decoration geometry, and paint identity on
-  // lines that do not wrap.
-  for (let groupStart = 0; groupStart < segs.length;) {
-    const first = segs[groupStart];
-    if (!('text' in first) || first.hyperlink?.kind !== 'external') {
-      groupStart += 1;
-      continue;
-    }
-    const target = first.hyperlink.url;
-    let groupEnd = groupStart;
-    const group: LayoutTextSeg[] = [];
-    while (groupEnd < segs.length) {
-      const candidate = segs[groupEnd];
-      if (
-        !('text' in candidate) ||
-        candidate.hyperlink?.kind !== 'external' ||
-        candidate.hyperlink.url !== target
-      )
-        break;
-      group.push(candidate);
-      groupEnd += 1;
-    }
-    const groupText = group.map((segment) => segment.text).join('');
-    const protectedOffsets = new Set<number>();
-    let cursor = 0;
-    for (const segment of group) {
-      for (const range of segment.noBreakRanges ?? []) {
-        const offsets = [range.start, range.end];
-        for (const offset of offsets) {
-          protectedOffsets.add(cursor + offset);
-        }
-      }
-      cursor += segment.text.length;
-    }
-    const legalOffsets = new Set<number>();
-    // Tokens come in source order: a cursor over the sorted offsets reads
-    // each protected offset once.
-    const protectedSorted = [...protectedOffsets].sort((a, b) => a - b);
-    let protectedCursor = 0;
-    for (const match of groupText.matchAll(/\S+/gu)) {
-      const token = match[0];
-      const tokenStart = match.index;
-      const graphemeBoundaries = new Set(
-        graphemeClusterOffsets(token).map((offset) => tokenStart + offset),
-      );
-      while (protectedCursor < protectedSorted.length && protectedSorted[protectedCursor]! <= tokenStart) protectedCursor += 1;
-      const tokenProtected = new Set<number>();
-      for (let at = protectedCursor; at < protectedSorted.length && protectedSorted[at]! <= tokenStart + token.length; at += 1) {
-        tokenProtected.add(protectedSorted[at]! - tokenStart);
-      }
-      const tokenGraphemes = new Set([...graphemeBoundaries].map((offset) => offset - tokenStart));
-      for (const offset of wordExternalLinkSyntaxBreakOffsets(
-        token,
-        tokenGraphemes,
-        tokenProtected,
-      ))
-        legalOffsets.add(tokenStart + offset);
-    }
-    if (legalOffsets.size === 0) {
-      groupStart = groupEnd;
-      continue;
-    }
-    projectTextBreakOffsets(group, Object.freeze([...legalOffsets].sort((a, b) => a - b)));
-    groupStart = groupEnd;
   }
 
   if (compatOf(environment).balanceSingleByteDoubleByteWidth) {
@@ -1310,15 +1286,18 @@ type ImageSegmentSource = Readonly<{
 /** The line segment of a picture, available or not (§20.4.2.8 inline,
  * §20.4.2.3 anchor). */
 function imageSegment(img: ImageSegmentSource, environment: LineLayoutEnvironment): LayoutImageSeg {
+  const box = img.anchor ? { widthPt: img.widthPt, heightPt: img.heightPt } : inlineEffectExtentBox(
+    img.inlineEffectExtent, img.widthPt, img.heightPt, environment.uprightResourceOrientation,
+    wordInlineDrawingTurnsFootprint(drawingMlInlinePictureTurn(img)),
+  );
   return {
     imagePath: img.imagePath,
     mimeType: img.mimeType,
     ...(img.anchor ? {} : { inlinePicture: true as const }),
     ...(!img.anchor && img.inlinePositionPt ? { positionPt: img.inlinePositionPt } : {}),
-    ...(img.anchor ? { widthPt: img.widthPt, heightPt: img.heightPt } : inlineEffectExtentBox(
-      img.inlineEffectExtent, img.widthPt, img.heightPt, environment.uprightResourceOrientation,
-      wordInlineDrawingTurnsFootprint(drawingMlInlinePictureTurn(img)),
-    )),
+    ...box,
+    ...(!img.anchor && environment.layoutServices?.text.libreOfficeLineBoxes !== true
+      ? { lineFitWidthPt: wordInlinePictureLineFitWidthPt(box.widthPt) } : {}),
     ...(!img.anchor && wordInlinePictureClipsToLine(drawingMlInlinePictureTurn(img))
       ? { clipToLine: true as const } : {}),
     rotation: img.rotation,
@@ -1370,6 +1349,7 @@ function chartSegment(
     anchorXFromMargin: chartRun.anchorXFromMargin ?? false,
     anchorYFromPara: chartRun.anchorYFromPara ?? false,
     chart: true,
+    ...(chartRun.anchor ? {} : { inlinePicture: true as const }),
     ...(chartRun.resourceKey === undefined ? {} : { chartResourceKey: chartRun.resourceKey }),
     ...(!chartRun.anchor && chartRun.inlinePositionPt ? { chartPositionPt: chartRun.inlinePositionPt } : {}),
     measuredWidth: 0,
@@ -2409,9 +2389,7 @@ function emitResolvedTextSegment(
     authoritativeSpan?.script ??
     (cs ? 'complexScript' : EAST_ASIAN_RE.test(text) ? 'eastAsia' : 'ascii');
   // WORD_LATIN_INTERWORD_XAVG_FLOOR: the document gate (compatibility mode,
-  // OpenType features) is resolved in the profile. Four measured Times New
-  // Roman linesAndChars 100pt fits remain unexplained and do not justify a
-  // broader allowance or lower floor.
+  // OpenType features) is resolved in the profile.
   const latinSpaceCompressionEligible =
     environment.characterSpacingControl === 'compressPunctuation' &&
     compatOf(environment).latinInterwordXavgFloor &&
@@ -2736,6 +2714,90 @@ function tabFaceLineBox(
     : {};
 }
 
+/** The number a note reference shows; '' for a custom mark. */
+function noteReferenceLabel(
+  run: Pick<ParagraphTextBearingRun, 'text'>, noteRef: NonNullable<ParagraphTextBearingRun['noteRef']>,
+  environment: LineLayoutEnvironment,
+): string {
+  const noteText = noteRef.id
+    ? environment.noteNumbers?.get(`${noteRef.kind}:${noteRef.id}`)
+    : environment.noteReferenceNumber;
+  // CT_FtnEdnRef/@customMarkFollows suppresses the automatic glyph, not
+  // the note relationship. Keep an immutable zero-width host so a note
+  // remains attached to the physical line/page of this reference.
+  // A negative number is the acquisition map's custom-note sentinel
+  // (CUSTOM_NOTE_MARK); the note's own automatic *Ref placeholder is
+  // suppressed by the same contract.
+  if (noteRef.customMarkFollows === true || (noteText !== undefined && noteText < 0)) return '';
+  return noteText != null
+    ? formatNoteNumber(noteText, noteNumberingOf(environment.noteNumbering, noteRef.kind, noteRef.id))
+    : run.text || '';
+}
+
+/** LIBREOFFICE_PARAGRAPH_BIDI: the complex-script slots of each run (of a
+ * sequence, under its first run), resolved over the text between two line
+ * breaks. Undefined where nothing takes one: the paragraph runs from left to
+ * right and holds no right-to-left character. */
+function paragraphComplexSlots(
+  runs: readonly ParagraphLayoutRun[],
+  sequences: ReturnType<typeof acquireTextSequences>,
+  environment: LineLayoutEnvironment,
+): ReadonlyMap<number, ComplexSlots> | undefined {
+  const baseRtl = environment.paragraphRtl === true;
+  if (!baseRtl && !runs.some((run) => run.type === 'text' && hasStrongRtl(run.text))) return undefined;
+  const found = new Map<number, ComplexSlots>();
+  let parts: BidiPart[] = [];
+  let members: [runIndex: number, start: number][] = [];
+  let length = 0;
+  const resolve = (): void => {
+    const bidi = paragraphBidiText(parts, baseRtl);
+    for (const [runIndex, start] of members) found.set(runIndex, { bidi, start });
+    parts = [];
+    members = [];
+    length = 0;
+  };
+  const add = (text: string, field?: BidiPart['field']): void => {
+    parts.push({ text, field });
+    length += text.length;
+  };
+  let label = false;
+  let sequenceEnd = -1;
+  for (const [runIndex, sourceRun] of runs.entries()) {
+    if (runIndex <= sequenceEnd) continue;
+    const sequence = sequences.get(runIndex);
+    const run = sequence?.run ?? sourceRun;
+    if (sequence) sequenceEnd = sequence.sources.at(-1)!.runIndex;
+    if (revisionIsOmitted((run as { revision?: { kind?: string } }).revision?.kind, environment.showTrackedChanges)) continue;
+    if (run.type === 'break') {
+      resolve();
+      continue;
+    }
+    // (A list label is no text of the paragraph: it is ordered by itself.)
+    const isLabel = (run as { listLabel?: string }).listLabel !== undefined;
+    if (label && !isLabel) resolve();
+    label = isLabel;
+    members.push([runIndex, length]);
+    for (const source of sequence?.sources ?? [undefined]) {
+      // (An optional hyphen shows nothing inside a sequence.)
+      if (source && source.end === source.start) continue;
+      const part = source === undefined ? run : runs[source.runIndex]!;
+      if (part.type === 'field') {
+        add(transformedRunText(resolveFieldText(part as FieldRun, environment), part, environment), 'number');
+      } else if (part.type !== 'text') {
+        add('\ufffc');
+      } else if (part.noteRef) {
+        add(transformedRunText(noteReferenceLabel(part, part.noteRef, environment), part, environment), 'number');
+      } else {
+        const bearing = part as ParagraphTextBearingRun;
+        add(transformedRunText(bearing.optionalHyphen ? '-' : part.text, part, environment),
+          bearing.fieldValue ? 'text' : undefined);
+      }
+    }
+  }
+  resolve();
+  return found;
+}
+
 function appendRunsToSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
@@ -2749,6 +2811,8 @@ function appendRunsToSegments(
     && (run as ParagraphTextBearingRun).noteSeparatorCharacter !== undefined)
     ? new Map<number, never>()
     : acquireTextSequences(runs, environment, (text, run) => transformedRunText(text, run, environment));
+  const complexSlots = environment.layoutServices?.text.libreOfficeLineBoxes === true
+    ? paragraphComplexSlots(runs, sequences, environment) : undefined;
   let sequenceEnd = -1;
   let joinNextVisibleText = false;
   // The last strong letter of the stretch of w:rtl text so far (digitSlices).
@@ -2763,12 +2827,13 @@ function appendRunsToSegments(
     && environment.wordLineBoxes !== true;
   const characterOf = (run: ParagraphTextBearingRun, runIndex: number) => (): LayoutTextSeg => {
     const probe: LayoutSeg[] = [];
-    appendTextPiece({ ...segmentBuildContext, segs: probe }, 'x', run, run.vertAlign, runIndex,
+    appendTextPiece({ ...segmentBuildContext, segs: probe, complexSlots: undefined }, 'x', run, run.vertAlign, runIndex,
       ownRunContext('x', run, environment));
     return probe[0] as LayoutTextSeg;
   };
   for (const [runIndex, sourceRun] of runs.entries()) {
     if (runIndex <= sequenceEnd) continue;
+    segmentBuildContext.complexSlots = complexSlots?.get(runIndex);
     const sequence = sequences.get(runIndex);
     const run = sequence?.run ?? sourceRun;
     if (sequence) sequenceEnd = sequence.sources.at(-1)!.runIndex;
@@ -2858,28 +2923,11 @@ function appendRunsToSegments(
       // currently being drawn. Numbering and formatting are independent: the
       // mark takes its run's effective §17.3.2.42 w:vertAlign (direct §17.3.2.28
       // rPr or style), and no superscript is synthesized when it is absent.
-      const noteText = t.noteRef
-        ? t.noteRef.id
-          ? environment.noteNumbers?.get(`${t.noteRef.kind}:${t.noteRef.id}`)
-          : environment.noteReferenceNumber
-        : undefined;
       if (t.noteRef) {
-        // CT_FtnEdnRef/@customMarkFollows suppresses the automatic glyph, not
-        // the note relationship. Keep an immutable zero-width host so a note
-        // remains attached to the physical line/page of this reference.
-        // A negative number is the acquisition map's custom-note sentinel
-        // (CUSTOM_NOTE_MARK); the note's own automatic *Ref placeholder is
-        // suppressed by the same contract.
-        const customMark = t.noteRef.customMarkFollows === true || (noteText !== undefined && noteText < 0);
-        const label = customMark ? '' : noteText != null
-          ? formatNoteNumber(
-              noteText,
-              noteNumberingOf(environment.noteNumbering, t.noteRef.kind, t.noteRef.id),
-            )
-          : t.text || '';
+        const label = noteReferenceLabel(t, t.noteRef, environment);
         // A suppressed label (§17.18.59 numFmt none) keeps the same
         // zero-width host as a custom mark, so the note stays attached.
-        if (customMark || label.length === 0) {
+        if (label.length === 0) {
           // As for an empty/anchor-only mark, a bounded Latin probe resolves
           // the four font slots and selected-face metrics through the ordinary
           // text service. Discard its ink/text, never its font authority.
@@ -3133,7 +3181,9 @@ function appendRunsToSegments(
       segs.push({
         text: '',
         metricOnly: true,
-        ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? {} : { floatingAnchor: true as const }),
+        // (On a grid LIBREOFFICE_GRID_LINE_CELLS leaves the anchor out too.)
+        ...(environment.layoutServices?.text.libreOfficeLineBoxes === true && environment.lineGridActive !== true
+          ? {} : { floatingAnchor: true as const }),
         ...(eastAsian ? { metricEastAsian: true as const } : {}),
         bold,
         italic,
@@ -3185,7 +3235,7 @@ function appendRunsToSegments(
             && sequence.optionalHyphens[markerIndex]!.offset <= end) {
             const marker = sequence.optionalHyphens[markerIndex++]!;
             const glyphs: LayoutSeg[] = [];
-            appendTextPiece({ ...segmentBuildContext, segs: glyphs }, '-', marker.run,
+            appendTextPiece({ ...segmentBuildContext, segs: glyphs, complexSlots: undefined }, '-', marker.run,
               marker.run.vertAlign ?? null, marker.runIndex, ownRunContext('-', marker.run, environment));
             if (glyphs.length !== 1 || !('text' in glyphs[0]!)) {
               throw new Error('An optional hyphen lost its single conditional glyph');

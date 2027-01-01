@@ -139,10 +139,10 @@ describe('shape paragraph indent — wrapping, alignment region, hanging, marR',
     expect(shifted - base).toBeCloseTo(marLpx / 2, 5);
   });
 
-  it('a hanging (negative) indent is clamped to 0 — the first line stays at marL', () => {
-    // marL=48px, indent=−24px ⇒ firstLineIndent=max(0,−24)=0, so x = padX + marL.
+  it('a hanging (negative) indent starts the first line before marL (Excel PDF)', () => {
+    // marL=48px, indent=−24px ⇒ the first line starts at padX + 24.
     const x = callsFor({ align: 'l', marL: 457200, indent: -228600, runs: [textRun('X')] }, 'none')[0].x;
-    expect(x).toBeCloseTo(PADX + 457200 / EMU_PER_PX, 5);
+    expect(x).toBeCloseTo(PADX + 228600 / EMU_PER_PX, 5);
   });
 
   it('marR reduces the wrap width (forces an earlier wrap)', () => {

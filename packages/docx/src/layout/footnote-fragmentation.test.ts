@@ -5,13 +5,15 @@ import { deepFreezePlainData } from './plain-data.js';
 
 const source = { story: 'footnote' as const, storyInstance: '7', path: [0] };
 
+/** A note of one paragraph of four 10pt lines below a 6pt separator, cut at
+ * any line. */
 function note(pageIndex: number): NoteLayout {
   const bounds = { xPt: 0, yPt: 6, widthPt: 180, heightPt: 40 };
   const paragraph = {
     kind: 'paragraph', id: `footnote:7:page:${pageIndex}:paragraph`, source,
     flowDomainId: `notes:page:${pageIndex}:footnote:7`, ordinaryFlow: true,
     flowBounds: bounds, inkBounds: bounds, advancePt: 40,
-    spacing: { beforePt: 0, afterPt: 0 }, contextualSpacing: false,
+    spacing: { beforePt: 0, afterPt: 0 }, contextualSpacing: false, noteWidowControlOff: true,
     borders: [], resources: [], drawings: [], textBoxes: [], events: [], exclusions: [],
     lines: Array.from({ length: 4 }, (_, index) => ({
       range: { start: index, end: index + 1 },
@@ -266,5 +268,70 @@ describe('page-bottom footnote continuation', () => {
     expect(partitionFootnote(note(0), null, 23, provider)).toBeNull();
     // An empty or hidden notice story owns no advance.
     expect(partitionFootnote(note(0), null, 37, () => null)!.fragment.advancePt).toBe(36);
+  });
+});
+
+describe('widow control in a continued footnote (§17.3.1.44)', () => {
+  /** The note of `note()` with paragraphs of `counts` lines, widow control on. */
+  const widowNote = (counts: readonly number[], story: 'footnote' | 'endnote' = 'footnote'): NoteLayout => {
+    const original = note(0);
+    const { noteWidowControlOff: _off, ...paragraph } = original.story.blocks[0] as ParagraphLayout;
+    const line = paragraph.lines[0]!;
+    let top = 6;
+    const blocks = counts.map((count, path) => {
+      const yPt = top;
+      top += count * 10;
+      const bounds = { ...paragraph.flowBounds, yPt, heightPt: count * 10 };
+      return { ...paragraph, id: `p${path}`, source: { ...paragraph.source, path: [path] },
+        flowBounds: bounds, inkBounds: bounds, advancePt: count * 10,
+        lines: Array.from({ length: count }, (_, index) => ({ ...line,
+          range: { start: index, end: index + 1 },
+          bounds: { ...line.bounds, yPt: yPt + index * 10 }, baselinePt: yPt + 8 + index * 10 })) } as ParagraphLayout;
+    });
+    return { ...original, source: { ...original.source, story }, advancePt: top,
+      flowBounds: { ...original.flowBounds, heightPt: top },
+      story: { ...original.story, blocks, advancePt: top - 6 } };
+  };
+  /** Lines of the note on each page: `rooms` lines on it, then all the rest. */
+  const split = (acquired: NoteLayout, ...rooms: number[]): number[] | null => {
+    const parts: number[] = [];
+    let cursor = null as Parameters<typeof partitionFootnote>[1];
+    for (const room of [...rooms, 100]) {
+      const part = partitionFootnote(acquired, cursor, 6 + room * 10);
+      if (!part) return null;
+      parts.push(part.fragment.story.blocks.reduce((sum, block) =>
+        sum + (block.kind === 'paragraph' ? block.lines.length : 0), 0));
+      cursor = part.nextCursor;
+      if (!cursor) break;
+    }
+    return parts;
+  };
+
+  it.each([
+    { counts: [8], rooms: [7], parts: [6, 2] },
+    { counts: [8], rooms: [6], parts: [6, 2] },
+    { counts: [8], rooms: [2], parts: [2, 6] },
+    { counts: [8], rooms: [3, 4], parts: [3, 3, 2] },
+    { counts: [8], rooms: [1], parts: null },
+    { counts: [3], rooms: [2], parts: null },
+    { counts: [2, 6], rooms: [3], parts: [2, 6] },
+    { counts: [1, 1, 1], rooms: [1], parts: [1, 2] },
+  ])('leaves two lines and takes two: $counts lines, room for $rooms', ({ counts, rooms, parts }) => {
+    expect(split(widowNote(counts), ...rooms)).toEqual(parts);
+  });
+
+  it('takes the least part of a note at two lines, or the whole of three', () => {
+    const least = (counts: readonly number[]) =>
+      partitionFootnote(widowNote(counts), null, 0, undefined, 'minimum')!.fragment.advancePt;
+    expect([[8], [3], [2], [1, 8]].map(least)).toEqual([26, 36, 26, 16]);
+  });
+
+  it('keeps one line of a note where the page holds no two', () => {
+    const recovered = createFootnotePartitioner(() => true)(widowNote([8]), null, 10, undefined, 'overflow')!;
+    expect(recovered.nextCursor?.lineIndex).toBe(1);
+  });
+
+  it('leaves the breaks of endnotes', () => {
+    expect(split(widowNote([8], 'endnote'), 7)).toEqual([7, 1]);
   });
 });

@@ -3,6 +3,7 @@ use crate::types::*;
 use crate::{parse_cell_ref, resolve_zip_path};
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
+use ooxml_common::xstring::xstring_attr;
 
 /// Parse `xl/tables/tableN.xml` files referenced from the sheet rels and
 /// collect them for the renderer. Each table carries a ref range, style name
@@ -185,9 +186,8 @@ pub(crate) fn load_sheet_tables(
         // no visual table formatting. Default to "" rather than a named style so
         // the renderer can skip table-style overlay for these cells.
         let style_name = style_info
-            .and_then(|n| n.attribute("name"))
-            .unwrap_or("")
-            .to_string();
+            .and_then(|n| xstring_attr(n, "name"))
+            .unwrap_or_default();
         let bool_attr = |n: &roxmltree::Node, key: &str| {
             n.attribute(key)
                 .map(|v| v == "1" || v == "true")

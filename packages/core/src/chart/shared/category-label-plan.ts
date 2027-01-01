@@ -20,7 +20,11 @@ export function categoryLabelSkip(chart: ChartModel): number {
 export function categoryLabelRoomPx(
   chart: ChartModel, labels: readonly string[], axisPx: number, skip = categoryLabelSkip(chart),
 ): number {
-  return skip * axisPx / Math.max(1, labels.filter(label => label).length);
+  return skip * axisPx / namedLabels(labels);
+}
+
+function namedLabels(labels: readonly string[]): number {
+  return Math.max(1, labels.filter(label => label).length);
 }
 
 /** The lines of a flat label, in any script broken at spaces only. A word wider
@@ -42,12 +46,13 @@ export function flatLabelsBreak(
 
 /** Categories from one label beside a vertical axis to the next: authored, else
  *  the fewest at which the lines do not overlap, as in Word, PowerPoint and Excel.
- *  Excel also leaves out innermost labels of several levels. */
+ *  Excel also leaves out innermost labels of several levels. These labels are
+ *  drawn flat whatever their angle. */
 export function sideCategoryLabelSkip(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], fontPx: number, axisPx: number,
 ): number {
   const box = axisLabelBox(ctx, chart, 'cat');
-  if (chart.catAxisTickLabelSkip != null || !box || !(axisPx > 0) || catLabelRotationRad(chart) !== 0) return categoryLabelSkip(chart);
+  if (chart.catAxisTickLabelSkip != null || !box || !(axisPx > 0)) return categoryLabelSkip(chart);
   return Math.max(1, Math.ceil(box.height * fontPx / categoryLabelRoomPx(chart, categories, axisPx, 1) - 1e-6));
 }
 
@@ -139,8 +144,10 @@ export function planCategoryLabels(
     catAxisTickLabelSkip: skip, catAxisLabelRotation: autoAngle ? degrees * 60000 : chart.catAxisLabelRotation,
   });
   const authoredSin = Math.abs(Math.sin(catLabelRotationRad(chart)));
+  // Counted once: thousands of categories try as many intervals.
+  const named = namedLabels(labels);
   for (let skip = authored; ; skip++) {
-    const room = categoryLabelRoomPx(chart, labels, axisPx, skip);
+    const room = skip * axisPx / named;
     if (autoAngle ? word <= room : authoredSin > 0 ? line <= room * authoredSin : word <= room) {
       return skip === 1 ? null : resolved(skip, 0);
     }

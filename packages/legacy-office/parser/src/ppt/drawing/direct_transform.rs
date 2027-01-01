@@ -75,9 +75,10 @@ pub(super) fn group<R, C, S>(
     let anchor = shape
         .anchor
         .ok_or_else(|| unsupported("missing PowerPoint group anchor"))?;
+    // A group of shapes on one horizontal or vertical line has no height or
+    // width; `GroupTransform` keeps the scale of that direction.
     let child = shape
         .child_space
-        .filter(|r| r.w > 0 && r.h > 0)
         .ok_or_else(|| unsupported("invalid PowerPoint group coordinate space"))?;
     let t = at(shape, anchor);
     Ok(Some(GroupTransform {
@@ -236,15 +237,28 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_or_degenerate_spaces_but_not_zero_sized_leaf() {
+    fn rejects_missing_spaces_but_not_zero_sized_ones() {
         let mut s = shape(1);
         s.anchor = None;
         assert!(leaf(&s).is_err());
         assert!(group(&s, false).is_err());
         let mut s = shape(1);
-        s.child_space.as_mut().unwrap().w = 0;
+        s.child_space = None;
         assert!(group(&s, false).is_err());
+        // A group without a width keeps the horizontal scale of its children.
+        let mut s = shape(1);
+        s.child_space.as_mut().unwrap().w = 0;
         s.anchor.as_mut().unwrap().w = 0;
+        let flat = group(&s, false).unwrap().unwrap();
+        let line = Transform {
+            x: 10,
+            y: 30,
+            cx: 0,
+            cy: 50,
+            ..Transform::default()
+        };
+        let line = flatten(line, &[flat]);
+        assert_eq!((line.x, line.y, line.cx, line.cy), (-100, 400, 0, 200));
         assert_eq!(leaf(&s).unwrap().cx, 0);
         assert!(group(&shape(0), false).is_err());
         assert!(group(&shape(5), true).is_err());

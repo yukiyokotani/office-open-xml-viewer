@@ -9,11 +9,12 @@ import {
   materializeDocxDocument,
   openDocxDocument,
   type DocxDocumentSession,
+  type DocxOutlineEntry,
   type DocxPictureSession,
   type OpenDocxDocumentOptions,
 } from './docx.ts';
 import type { NodeCanvasFactory } from './render.ts';
-import { OoxmlError } from '@silurus/ooxml-core';
+import { OoxmlError, type MathRenderer } from '@silurus/ooxml-core';
 import { nonOoxmlInputs } from '@silurus/ooxml-core/testing';
 import { brokenDocx } from '../../core/src/testing/part-failure-packages.ts';
 
@@ -155,15 +156,48 @@ describe('Node bounded DOCX document session', () => {
     // Existing wrappers keep reading the rendering signature.
     expectTypeOf<Parameters<typeof openDocxDocument>[1]>().toEqualTypeOf<OpenDocxDocumentOptions>();
     expectTypeOf<ReturnType<typeof openDocxDocument>>().toEqualTypeOf<Promise<DocxDocumentSession>>();
+    const math = {} as MathRenderer;
+    const any = undefined as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const withAnyFactory = { factory: any };
     // Never called: the checks are on the overloads chosen per call shape.
     const shapes = async () => {
       expectTypeOf(await openDocxDocument(bytes)).toEqualTypeOf<DocxPictureSession>();
       expectTypeOf(await openDocxDocument(bytes, { factory: undefined })).toEqualTypeOf<DocxPictureSession>();
       expectTypeOf(await openDocxDocument(bytes, { factory })).toEqualTypeOf<DocxDocumentSession>();
+      expectTypeOf(await openDocxDocument(bytes, { factory, math, currentDate: 0 })).toEqualTypeOf<DocxDocumentSession>();
+      // Untyped canvas backends and options keep the rendering session.
+      expectTypeOf(await openDocxDocument(bytes, { factory: any })).toEqualTypeOf<DocxDocumentSession>();
+      expectTypeOf(await openDocxDocument(bytes, withAnyFactory)).toEqualTypeOf<DocxDocumentSession>();
+      expectTypeOf(await openDocxDocument(bytes, any)).toEqualTypeOf<DocxDocumentSession>();
+      // Options that a session without pages reads.
+      expectTypeOf(await openDocxDocument(bytes, {
+        password: '', regionalFormat: 'en-US', signal: undefined, legacyDoc: undefined, odt: undefined,
+      })).toEqualTypeOf<DocxPictureSession>();
+      // @ts-expect-error equations need a factory
+      await openDocxDocument(bytes, { math });
+      // @ts-expect-error so do dates
+      await openDocxDocument(bytes, { currentDate: 0 });
+      // @ts-expect-error font fallback
+      await openDocxDocument(bytes, { cjkFallback: 'jp' });
+      // @ts-expect-error and pagination
+      await openDocxDocument(bytes, { allowFootnoteContinuation: false });
+      expectTypeOf((await openDocxDocument(bytes, { factory })).getOutline()).toEqualTypeOf<Promise<readonly DocxOutlineEntry[]>>();
+      // @ts-expect-error a factory-less session has no layout to take pages from
+      (await openDocxDocument(bytes)).getOutline();
       // @ts-expect-error a factory-less session has no pages
       (await openDocxDocument(bytes)).renderPage(0);
     };
     expect(typeof shapes).toBe('function');
+  });
+
+  it('ignores an unusable option without a factory and still validates the regional format', async () => {
+    const loose = openDocxDocument as unknown as (buffer: Uint8Array, options: object) => Promise<DocxPictureSession>;
+    const math = { loadMathJax: vi.fn(), mathMLToSvg: vi.fn() };
+    const session = await loose(bytes, { math, currentDate: 0, cjkFallback: 'ja', allowFootnoteContinuation: false });
+    expect('getOutline' in session).toBe(false);
+    await session.close();
+    expect(math.loadMathJax).not.toHaveBeenCalled();
+    await expect(openDocxDocument(bytes, { regionalFormat: 'not a tag' as never })).rejects.toThrow();
   });
 
   it('reads pictures without a canvas factory through a session that cannot render', async () => {

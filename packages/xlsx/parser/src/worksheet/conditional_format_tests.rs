@@ -193,6 +193,65 @@ fn linked_data_bar(x14_rule_body: &str) -> serde_json::Value {
     extension_rules(&body)[0]["rules"][0].clone()
 }
 
+/// Windows Excel PDF: bars run between 10 % and 90 % of the cell without
+/// lengths, and an extension without them keeps those of the rule.
+#[test]
+fn data_bar_lengths_are_of_the_extension_else_of_the_rule() {
+    let lengths = |classic: &str, x14: Option<&str>| {
+        let link = x14.map_or(String::new(), |_| {
+            format!(r#"<extLst><ext uri="link"><x14:id>{LINK_GUID}</x14:id></ext></extLst>"#)
+        });
+        let facts = x14.map_or(String::new(), |x14| {
+            format!(
+                r#"<extLst><ext uri="x14"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="dataBar" id="{LINK_GUID}"><x14:dataBar{x14}><x14:cfvo type="min"/><x14:cfvo type="max"/></x14:dataBar></x14:cfRule><xm:sqref>A1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#
+            )
+        });
+        let body = format!(
+            r#"<conditionalFormatting sqref="A1"><cfRule type="dataBar" priority="1"><dataBar{classic}><cfvo type="min"/><cfvo type="max"/></dataBar>{link}</cfRule></conditionalFormatting>{facts}"#
+        );
+        extension_rules(&body)[0]["rules"][0]
+            .get("lengths")
+            .map(serde_json::Value::to_string)
+    };
+    let full = r#" minLength="0" maxLength="100""#;
+    assert_eq!(lengths("", None).as_deref(), Some("[10,90]"));
+    assert_eq!(lengths(full, None), None);
+    assert_eq!(
+        lengths(r#" minLength="20" maxLength="50""#, None).as_deref(),
+        Some("[20,50]")
+    );
+    assert_eq!(lengths("", Some("")).as_deref(), Some("[10,90]"));
+    assert_eq!(lengths("", Some(full)), None);
+    assert_eq!(lengths(full, Some("")), None);
+}
+
+#[test]
+fn data_bar_axis_is_of_the_extension() {
+    let axis = |attributes: &str| {
+        linked_data_bar(&format!(
+            r#"<x14:dataBar {attributes}><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:borderColor rgb="FF000001"/><x14:negativeFillColor rgb="FF000002"/><x14:negativeBorderColor rgb="FF000003"/><x14:axisColor rgb="FF000004"/></x14:dataBar>"#
+        ))["axis"]
+            .clone()
+    };
+    assert_eq!(
+        axis(""),
+        serde_json::json!({ "color": "#000004", "negativeColor": "#000002" })
+    );
+    assert_eq!(
+        axis(
+            r#"border="1" negativeBarBorderColorSameAsPositive="0" axisPosition="middle" direction="rightToLeft""#
+        ),
+        serde_json::json!({
+            "position": "middle", "color": "#000004", "negativeColor": "#000002",
+            "border": "#000001", "negativeBorder": "#000003", "direction": "rightToLeft",
+        })
+    );
+    assert_eq!(
+        axis(r#"border="1" negativeBarColorSameAsPositive="1""#),
+        serde_json::json!({ "color": "#000004", "border": "#000001" })
+    );
+}
+
 #[test]
 fn linked_x14_thresholds_are_effective_not_string_comparisons() {
     let control = linked_data_bar(
@@ -342,4 +401,19 @@ fn duplicate_link_guid_and_malformed_thresholds_fail_closed() {
         extension_rules(&standalone)[0]["rules"][0]["min"]["kind"],
         "min"
     );
+}
+
+/// ECMA-376 §18.3.1.28 and §18.3.1.49 `showValue`, on in its absence.
+#[test]
+fn show_value_off_hides_the_value_of_bars_and_icon_sets() {
+    let cfvos = r#"<cfvo type="min"/><cfvo type="max"/>"#;
+    let json = extension_rules(&format!(
+        r#"<conditionalFormatting sqref="A1"><cfRule type="dataBar" priority="1"><dataBar showValue="0">{cfvos}<color rgb="FF638EC6"/></dataBar></cfRule><cfRule type="dataBar" priority="2"><dataBar>{cfvos}<color rgb="FF638EC6"/></dataBar></cfRule><cfRule type="iconSet" priority="3"><iconSet showValue="0">{cfvos}</iconSet></cfRule><cfRule type="iconSet" priority="4"><iconSet showValue="1">{cfvos}</iconSet></cfRule></conditionalFormatting><extLst><ext uri="x14"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="iconSet" priority="5"><x14:iconSet iconSet="3Stars" showValue="0"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo></x14:iconSet></x14:cfRule><xm:sqref>A1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#
+    ));
+    let hidden = |block: usize, rule: usize| json[block]["rules"][rule]["hideValue"].clone();
+    assert_eq!(hidden(0, 0), true);
+    assert!(hidden(0, 1).is_null());
+    assert_eq!(hidden(0, 2), true);
+    assert!(hidden(0, 3).is_null());
+    assert_eq!(hidden(1, 0), true);
 }

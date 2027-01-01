@@ -390,10 +390,12 @@ fn place(
     ))
 }
 
+/// `draw:z-index` (§19.231), else the object's place among the sheet's
+/// drawings. A 32-bit number, as LibreOffice reads it.
 fn z_index(node: roxmltree::Node<'_, '_>, fallback: usize) -> u64 {
     node.attribute((NS_DRAW, "z-index"))
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(fallback as u64)
+        .and_then(|v| v.parse::<u32>().ok())
+        .map_or(fallback as u64, u64::from)
 }
 
 /// The package file an `xlink:href` of `content.xml` names, resolved as a
@@ -490,8 +492,11 @@ pub(crate) fn read_drawings(
         // Links (`draw:a`) and groups (`draw:g`, whose members carry their
         // own absolute geometry) are walked with an explicit stack, in
         // document order: nesting depth costs no call stack.
-        let mut pending = vec![item.node];
-        while let Some(node) = pending.pop() {
+        // The members of a group stack at its place, among themselves by their
+        // own `draw:z-index`; each node is held with that of its group.
+        let mut pending = vec![(item.node, None)];
+        let mut member = 0;
+        while let Some((node, group)) = pending.pop() {
             budget::tick(1)?;
             if node.tag_name().namespace() != Some(NS_DRAW) {
                 continue;
@@ -500,8 +505,15 @@ pub(crate) fn read_drawings(
             if ctx.drawing_count > MAX_DRAWINGS {
                 return Err(super::resource("drawing count"));
             }
+            if xml::hidden_drawing(node) {
+                continue;
+            }
+            let z = group.unwrap_or_else(|| z_index(node, order));
             if matches!(node.tag_name().name(), "a" | "g") {
-                pending.extend(node.children().rev().filter(|n| n.is_element()));
+                let group = group.or_else(|| (node.tag_name().name() == "g").then_some(z));
+                let children = node.children().filter(|n| n.is_element()).collect();
+                let children = xml::stacking_order(children).into_iter().rev();
+                pending.extend(children.map(|child| (child, group)));
                 continue;
             }
             read_drawing(
@@ -512,9 +524,10 @@ pub(crate) fn read_drawings(
                 grid,
                 worksheet,
                 sheet,
-                order,
+                z * MAX_DRAWINGS as u64 + member,
                 &mut charts,
             )?;
+            member += 1;
         }
     }
     Ok(charts)
@@ -530,7 +543,7 @@ fn read_drawing(
     grid: &Grid,
     worksheet: &mut Worksheet,
     sheet: usize,
-    order: usize,
+    z: u64,
     charts: &mut Vec<PendingChart>,
 ) -> Result<(), String> {
     let name = node.tag_name().name();
@@ -556,7 +569,6 @@ fn read_drawing(
     let Some((rect, rotation)) = place(node, cell, grid, &ctx.sheet_names, connector_bounds) else {
         return Ok(());
     };
-    let z = z_index(node, order);
     let style_chain = ctx
         .store
         .chain("graphic", node.attribute((NS_DRAW, "style-name")));
@@ -688,6 +700,7 @@ fn read_drawing(
             let mirrored = |axis: &str| geometry.attribute((NS_DRAW, axis)) == Some("true");
             shape.flip_h = mirrored("mirror-horizontal");
             shape.flip_v = mirrored("mirror-vertical");
+            shape.rot = crate::odf_props::turned_angle(shape.rot, shape.flip_h, shape.flip_v);
         }
     }
     if matches!(name, "polygon" | "polyline") {
@@ -976,6 +989,7 @@ fn polygon_geometry(
             h: vh.max(1.0),
             fill: None,
             stroke: true,
+            even_odd: true,
             commands,
         }],
     }))
@@ -1041,6 +1055,7 @@ fn ellipse_part(node: roxmltree::Node<'_, '_>) -> Option<xlsx_model::PathInfo> {
         h,
         fill: (kind == "arc").then(|| "none".to_string()),
         stroke: true,
+        even_odd: true,
         commands,
     })
 }
@@ -1132,6 +1147,7 @@ fn caption_line(
         h: height,
         fill: Some("none".to_string()),
         stroke: true,
+        even_odd: true,
         commands: points
             .iter()
             .enumerate()
@@ -1211,7 +1227,14 @@ fn shape_info(
         }),
         stroke_custom_dash: Vec::new(),
         stroke_line_cap: None,
-        stroke_line_join: None,
+        // §20.170: an unstated join is the renderer's default, which is round
+        // as in LibreOffice.
+        stroke_line_join: get(chain, "graphic:draw:stroke-linejoin").and_then(|join| match join {
+            "round" | "bevel" | "miter" => Some(join.to_string()),
+            // LibreOffice leaves the lines unjoined; a bevel is nearest.
+            "none" => Some("bevel".to_string()),
+            _ => None,
+        }),
         stroke_miter_limit: None,
         stroke_alignment: None,
         stroke_cmpd: None,
@@ -1288,6 +1311,12 @@ fn shape_text(
         .map(|name| ctx.store.chain_own("paragraph", name))
         .unwrap_or_default();
     let shape_set = PartialFont::of(&shape_chain, &ctx.faces).over(&graphic);
+    // Automatic colour (§20.395, also text without a colour): white in a dark
+    // shape, else black, as LibreOffice paints it.
+    let ground = ctx.fills.text_ground(chain);
+    let automatic = ground
+        .is_some_and(|ground| crate::odf_props::is_dark(&ground))
+        .then_some("#FFFFFF");
     let mut out = Vec::new();
     for p in paragraphs {
         budget::tick(1)?;
@@ -1312,6 +1341,13 @@ fn shape_text(
         let mut runs = Vec::new();
         let mut collapse = crate::odf_text::Collapse::default();
         collect_shape_runs(ctx, p, &p_set, &p_font, &mut collapse, &mut runs)?;
+        for run in &mut runs {
+            if let xlsx_model::ShapeTextRun::Text { color, .. } = run {
+                if color.is_none() {
+                    *color = automatic.map(str::to_string);
+                }
+            }
+        }
         out.push(xlsx_model::ShapeParagraph {
             align: align.into(),
             rtl: false,
@@ -1323,6 +1359,7 @@ fn shape_text(
             space_line: None,
             space_before: None,
             space_after: None,
+            bullet: None,
             runs,
         });
     }
@@ -1351,6 +1388,8 @@ fn shape_text(
         auto_fit: "none".into(),
         font_scale: None,
         ln_spc_reduction: None,
+        vert_overflow: None,
+        horz_overflow: None,
         l_ins: inset("left"),
         t_ins: inset("top"),
         r_ins: inset("right"),
@@ -1414,7 +1453,7 @@ fn collect_shape_runs(
                 collapse.element();
             }
             "line-break" => {
-                runs.push(xlsx_model::ShapeTextRun::Break);
+                runs.push(xlsx_model::ShapeTextRun::Break { font_size: None });
                 collapse.element();
             }
             _ => collect_shape_runs(ctx, child, set, font, collapse, runs)?,

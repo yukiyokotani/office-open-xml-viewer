@@ -166,28 +166,30 @@ export function wrapSpreadsheetCellParagraph(
     if (measureWidth(candidate) <= maxWidth) {
       current = candidate;
     } else {
-      // Token doesn't fit at the end of the current line — break here.
-      // Leading spaces at the start of the next line are dropped (matches
-      // Excel: wrapped-continuation lines don't preserve the space that
-      // caused the break).
-      let nextLead = tok.replace(/^ +/, '');
-      if (nextLead === '') nextLead = tok; // all-space token (preserve width on its own line)
+      // Token doesn't fit at the end of the current line — break here. Spaces
+      // that do not fit end the line and are dropped: in Excel's PDFs no line
+      // after a soft break starts with the space of the break.
+      if (tok[0] === ' ') {
+        lines.push(current);
+        current = '';
+        continue;
+      }
       // Apply kinsoku at the boundary: retract trailing code points of the
       // line being closed so it does not end with a 行末禁則 char and the
       // next line does not start with a 行頭禁則 char.
       const lineCps = [...current];
-      const retract = kinsokuRetractCount(lineCps, [...nextLead]);
+      const retract = kinsokuRetractCount(lineCps, [...tok]);
       if (retract > 0) {
         const keep = lineCps.length - retract;
         lines.push(lineCps.slice(0, keep).join(''));
-        current = lineCps.slice(keep).join('') + nextLead;
+        current = lineCps.slice(keep).join('') + tok;
       } else {
         lines.push(current);
-        current = nextLead;
+        current = tok;
       }
     }
   }
-  lines.push(current);
+  if (current !== '' || lines.length === 0) lines.push(current);
   return lines;
 }
 
@@ -249,12 +251,17 @@ export function layoutSpreadsheetCellRichLines<R extends { text: string }, F ext
   // to — the wrap draw path resolves a Context base direction per paragraph.
   let paraIdx = 0;
 
+  // Spaces did not fit on the current line: they are dropped, and the next text
+  // starts a line. No break comes of them before a hard break or the end.
+  let spacesEndLine = false;
+
   // `flush` drops an empty region — used at soft-wrap (kinsoku) breaks, where a
   // line carried wholly to the next line must not leave a blank behind.
   const flush = () => {
     if (cur.length === 0) return;
     lines.push({ segments: cur, maxFontSize: curMaxSize, para: paraIdx });
     cur = []; curW = 0; curMaxSize = 0;
+    spacesEndLine = false;
   };
 
   // `flushRegion` emits an empty region as a blank line — used at a hard break
@@ -298,7 +305,13 @@ export function layoutSpreadsheetCellRichLines<R extends { text: string }, F ext
     // (~65%) glyph width; the segment keeps the run's full size for line height.
     setDrawFont(font, text);
     const w = ctx.measureText(text).width;
-    if (cur.length > 0 && curW + w > maxWidth) {
+    if (text[0] === ' ' && cur.length > 0 && (spacesEndLine || curW + w > maxWidth)) {
+      spacesEndLine = true;
+      return;
+    }
+    if (spacesEndLine) {
+      flush();
+    } else if (cur.length > 0 && curW + w > maxWidth) {
       // Kinsoku at the wrap boundary (ECMA-376 §17.15.1.58–.60): retract
       // trailing code points of the line being closed so it does not end with
       // a 行末禁則 char and the next line (led by `text`) does not start with a
@@ -369,6 +382,7 @@ export function layoutSpreadsheetCellRichLines<R extends { text: string }, F ext
   // contiguous string (via `push`) to keep measure==paint. A single word wider
   // than the cell falls back to a grapheme-safe emergency split.
   const pushSeaToken = (text: string, font: F): void => {
+    if (spacesEndLine) flush();
     // #797 dictionary boundaries ∪ #960 SEA↔non-SEA transitions (CJK is a
     // separate token in this path, so no mixed-CJK offsets are needed here).
     const seaBreaks = seaMixedBreakOffsets(text);

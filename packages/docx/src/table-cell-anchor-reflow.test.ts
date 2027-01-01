@@ -1491,6 +1491,15 @@ describe('word-layout-in-cell-reference-box against the retained cell geometry',
     expect(overlay('atLeast').topPt).toBeCloseTo(80, 3);
   });
 
+  it('aligns in the whole at-least height, which the cell margins add to', () => {
+    const { topPt, contentHeightPt } = overlay('atLeast', (table) => {
+      set('marginTop', 10)(table);
+      set('marginBottom', 10)(table);
+    });
+    expect(contentHeightPt).toBeCloseTo(100, 3);
+    expect(topPt).toBeCloseTo(90, 3);
+  });
+
   it('places the overlay from the cell content top whatever the cell vAlign', () => {
     for (const vAlign of ['center', 'bottom']) expect(overlay('atLeast', set('vAlign', vAlign)).topPt).toBeCloseTo(80, 3);
   });

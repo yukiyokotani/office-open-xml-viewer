@@ -3,6 +3,7 @@ use ooxml_common::{
     depth::parse_guarded,
     ns::{is_x_ns, relationships},
     retained_package::FormatPackage,
+    xstring::{xstring, xstring_attr},
 };
 
 const PACKAGE_REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -178,8 +179,8 @@ fn parse_pivot_table(
     let name = root
         .attribute("name")
         .filter(|v| !v.trim().is_empty())
-        .ok_or(PivotDiagnosticReason::MissingIdentity)?
-        .to_string();
+        .map(xstring)
+        .ok_or(PivotDiagnosticReason::MissingIdentity)?;
     let cache_id = root
         .attribute("cacheId")
         .and_then(|v| v.parse().ok())
@@ -216,7 +217,7 @@ fn parse_pivot_table(
                             },
                             None => None,
                         },
-                        name: n.attribute("name").map(str::to_string),
+                        name: xstring_attr(n, "name"),
                     }),
                     None => {
                         malformed_pages = true;
@@ -261,7 +262,7 @@ fn parse_pivot_table(
                             field,
                             subtotal: subtotal_valid.then(|| subtotal.to_string()),
                             raw_subtotal: (!subtotal_valid).then(|| subtotal.to_string()),
-                            name: n.attribute("name").map(str::to_string),
+                            name: xstring_attr(n, "name"),
                         })
                     }
                     None => {
@@ -375,9 +376,7 @@ fn parse_pivot_table(
                                                     node.attribute((relationships::STRICT, "id"))
                                                 })
                                         });
-                                        let sheet = ws
-                                            .and_then(|node| node.attribute("sheet"))
-                                            .map(str::to_string);
+                                        let sheet = ws.and_then(|node| xstring_attr(node, "sheet"));
                                         let raw_reference =
                                             ws.and_then(|node| node.attribute("ref"));
                                         let reference = raw_reference
@@ -388,9 +387,7 @@ fn parse_pivot_table(
                                                 field: "cacheSource.worksheetSource.ref".into(),
                                             });
                                         }
-                                        let name = ws
-                                            .and_then(|node| node.attribute("name"))
-                                            .map(str::to_string);
+                                        let name = ws.and_then(|node| xstring_attr(node, "name"));
                                         if sheet.is_none()
                                             && reference.is_none()
                                             && name.is_none()
@@ -815,11 +812,7 @@ impl WorkbookTableStyles {
                     result.dxfs = node
                         .children()
                         .filter(|n| n.is_element() && n.tag_name().name() == "dxf")
-                        .map(|n| {
-                            let mut dxf = crate::styles::parse_dxf(n, theme_colors);
-                            explicit_none_edges(n, &mut dxf);
-                            dxf
-                        })
+                        .map(|n| crate::styles::parse_dxf(n, theme_colors))
                         .collect();
                 }
                 "tableStyle" => {
@@ -926,41 +919,6 @@ impl WorkbookTableStyles {
             return Err("styles.xml".to_string());
         }
         Ok(None)
-    }
-}
-
-/// A style element's border edge written without a style (`<left/>`, or
-/// `style="none"`) is an explicitly cleared edge: CT_BorderPr's style
-/// defaults to `none` (§18.8.6), and in a differential format a present
-/// edge element overrides the edge of an earlier style element (§18.8.41
-/// layering). The shared dxf parser drops such edges, so they are restored
-/// here as `none` edges for the PivotTable renderer.
-fn explicit_none_edges(dxf_node: roxmltree::Node<'_, '_>, dxf: &mut Dxf) {
-    let Some(border) = dxf_node.children().find(|n| {
-        n.is_element() && n.tag_name().name() == "border" && is_x_ns(n.tag_name().namespace())
-    }) else {
-        return;
-    };
-    let target = dxf.border.get_or_insert_with(Default::default);
-    for edge in border.children().filter(|n| n.is_element()) {
-        if edge.attribute("style").is_some_and(|style| style != "none") {
-            continue;
-        }
-        let slot = match edge.tag_name().name() {
-            "left" => &mut target.left,
-            "right" => &mut target.right,
-            "top" => &mut target.top,
-            "bottom" => &mut target.bottom,
-            "horizontal" => &mut target.horizontal,
-            "vertical" => &mut target.vertical,
-            _ => continue,
-        };
-        if slot.is_none() {
-            *slot = Some(crate::BorderEdge {
-                style: "none".into(),
-                color: None,
-            });
-        }
     }
 }
 

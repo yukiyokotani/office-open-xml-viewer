@@ -50,6 +50,22 @@ describe('matched PowerPoint and Excel DrawingML wrap controls', () => {
     expect(lines(['abc ', '$', '100'], 55)).toEqual(['abc', '$100']);
   });
 
+  it('counts the spacing of a text before an object, in every way of fitting', () => {
+    // 'abc' 30, its spacing 5, the object 20; the tab reaches 72.
+    for (const [parts, width] of [[['abc'], 55], [['\t', 'abc'], 127]] as const) {
+      for (const nonMonotoneMeasure of [false, true]) {
+        const count = (maxWidth: number) => breakDrawingMlText<string>([
+          ...parts.map((text) => ({ type: 'text' as const, text, style: 'same' })),
+          { type: 'object', width: 20, style: 'object' },
+        ], {
+          maxWidth, measureText: measure, boundaryAdvance: () => 5, sameStyle: (l, r) => l === r,
+          defaultTabSize: 72, nonMonotoneMeasure,
+        }).length;
+        expect([count(width), count(width - 1)]).toEqual([1, 2]);
+      }
+    }
+  });
+
   it('does not reserve a visual continuation for terminal ordinary spaces (C05/C06)', () => {
     expect(lines(['abc  '], 35)).toEqual(['abc']);
     expect(lines(['abc', '  '], 35)).toEqual(['abc']);
@@ -334,7 +350,49 @@ describe('empty runs across the cluster pass', () => {
       { type: 'text', text: '', style: 's' },
       { type: 'object', width: 10, style: 's', display: true },
     ], { maxWidth: 100, measureText: measure });
-    expect(result.map((line) => line.segments.map((segment) => segment.type))).toEqual([['text'], ['object'], []]);
-    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, undefined, undefined]);
+    expect(result.map((line) => line.segments.map((segment) => segment.type))).toEqual([['text'], ['object']]);
+    expect(result.map((line) => line.hiddenRuns)).toEqual([undefined, undefined]);
+  });
+
+  it('opens a line after a display object only for content', () => {
+    const lines = (...runs: ('E' | 'br' | string)[]) => breakDrawingMlText<string>(runs.map((run) => (
+      run === 'E' ? { type: 'object' as const, width: 10, style: 's', display: true }
+        : run === 'br' ? { type: 'break' as const, style: 's' }
+          : { type: 'text' as const, text: run, style: 's' }
+    )), { maxWidth: 100, measureText: measure }).map((line) => line.segments.map((s) => s.type).join('+'));
+    // The paragraph's end and an authored break end the equation's own line.
+    expect(lines('E')).toEqual(['object']);
+    expect(lines('E', 'br', 'E')).toEqual(['object', 'object']);
+    expect(lines('E', 'E')).toEqual(['object', 'object']);
+    expect(lines('E', 'a')).toEqual(['object', 'text']);
+    expect(lines('E', 'br', 'br', 'a')).toEqual(['object', '', 'text']);
+  });
+});
+
+describe('clusters that take one position of the line', () => {
+  const pairs = (texts: string[], maxWidth: number, nonMonotoneMeasure = false) =>
+    breakDrawingMlText(texts.map((text) => ({ type: 'text' as const, text, style: 'a' })), {
+      maxWidth, nonMonotoneMeasure,
+      measureText: (text) => (text.match(/[0-9]{1,2}|[^0-9]/g) ?? []).length * 10,
+      joinClusters: (left, right) => /^[0-9]{2}$/.test(left + right),
+    }).map((line) => line.segments.map((part) => (part.type === 'text' ? part.text : '')).join(''));
+
+  it('never splits them, whichever rule moves the break', () => {
+    for (const nonMonotone of [false, true]) {
+      // An overwide number, then a full stop that may not start a line.
+      expect(pairs(['123456'], 25, nonMonotone)).toEqual(['1234', '56']);
+      expect(pairs(['漢字12。'], 30, nonMonotone)).toEqual(['漢字', '12。']);
+      // More clusters than the context that later advances are measured in.
+      expect(pairs(['12345678901234'], 60, nonMonotone)).toEqual(['123456789012', '34']);
+      // A pair that opens the line stays, although no legal break is left.
+      expect(pairs(['12。'], 10, nonMonotone)).toEqual(['12', '。']);
+    }
+  });
+
+  it('joins within one input run only', () => {
+    const [line] = breakDrawingMlText([
+      { type: 'text', text: '1', style: 'a' }, { type: 'text', text: '23', style: 'b' },
+    ], { maxWidth: 10, measureText: () => 10, joinClusters: () => true });
+    expect(line.segments).toMatchObject([{ text: '1', sources: [{ run: 0, start: 0, end: 1 }] }]);
   });
 });

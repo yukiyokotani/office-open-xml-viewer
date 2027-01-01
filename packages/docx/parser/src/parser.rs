@@ -23,12 +23,13 @@ use roxmltree::Document as XmlDoc;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufReader;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
-use crate::final_view::{BodyBlocks, RevisionView};
+use crate::final_view::{source_element, BlockElements, BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
@@ -38,12 +39,13 @@ use crate::ref_bookmark_flow::{
     apply_matching_leading_break, LeadingBreakCollector, RefInstructionCollector,
 };
 use crate::styles::{
-    apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
-    merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
-    RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
+    apply_direct_para, apply_indents, apply_para, apply_run, merge_cond_layers, merge_raw_borders,
+    merge_tab_stops, merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder,
+    ParaFmt, RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
 };
 use crate::types::*;
 use crate::xml_util::*;
+use docx_model::origins::{FinalViewPlaces, OriginIndex, ParagraphOrigin, RunOrigin, SourcePart};
 use docx_model::paragraph_breaks::{
     remove_rendered_page_hints, split_para_on_page_breaks, ParaPiece,
 };
@@ -768,6 +770,7 @@ mod private_typography_wire_tests {
                 field_type: "ref".to_string(),
                 instruction: "REF DestinationBookmark \\h".to_string(),
                 hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                locked: false,
             }],
         );
         assert_eq!(
@@ -779,6 +782,7 @@ mod private_typography_wire_tests {
                 field_type: "ref".to_string(),
                 instruction: "REF DestinationBookmark \\h".to_string(),
                 hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                locked: false,
             }],
             "the ignored lastRenderedPageBreak must not leave a stale boundary index",
         );
@@ -817,6 +821,7 @@ mod private_typography_wire_tests {
                     field_type: "ref".to_string(),
                     instruction: "REF DestinationBookmark \\h".to_string(),
                     hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                    locked: false,
                 },
                 ComplexFieldBoundaryWire {
                     occurrence_id: 0,
@@ -825,6 +830,7 @@ mod private_typography_wire_tests {
                     field_type: "ref".to_string(),
                     instruction: "REF DestinationBookmark \\h".to_string(),
                     hyperlink_anchor: Some("DestinationBookmark".to_string()),
+                    locked: false,
                 },
             ],
             "dropping the empty leading chunk must not orphan its complex-field start",
@@ -1248,14 +1254,14 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
 /// together prevents header/footer rIds from borrowing body relationships.
 #[derive(Default)]
 struct ChartMap {
-    models: HashMap<String, ooxml_common::chart::ChartModel>,
+    models: HashMap<String, Arc<ooxml_common::chart::ChartModel>>,
     renderable_chartex_rids: Rc<HashSet<String>>,
     source_part: String,
     limit_reporter: Option<ooxml_common::package_session::PackageLimitReporter>,
     drawing_ordinal: std::cell::Cell<usize>,
 }
 impl std::ops::Deref for ChartMap {
-    type Target = HashMap<String, ooxml_common::chart::ChartModel>;
+    type Target = HashMap<String, Arc<ooxml_common::chart::ChartModel>>;
     fn deref(&self) -> &Self::Target {
         &self.models
     }
@@ -1267,10 +1273,11 @@ impl std::ops::DerefMut for ChartMap {
 }
 
 impl ChartMap {
-    fn clone_for_drawing(&self, rid: &str) -> Option<ooxml_common::chart::ChartModel> {
+    fn clone_for_drawing(&self, rid: &str) -> Option<Arc<ooxml_common::chart::ChartModel>> {
         let chart = self.models.get(rid)?;
-        let retained = chart.clone();
         if self.renderable_chartex_rids.contains(rid) {
+            // Each drawing is charged for a copy of its own: the parser holds
+            // one model, but the serialized document repeats it.
             let ordinal = self.drawing_ordinal.get();
             self.drawing_ordinal.set(ordinal.saturating_add(1));
             if let Some(reporter) = self.limit_reporter.as_ref() {
@@ -1281,16 +1288,17 @@ impl ChartMap {
                         &self.source_part,
                         &site,
                         ooxml_common::resource::HARD_MAX_CHARTEX_ALLOCATION_BYTES,
-                        ooxml_common::chart::RetainedBytes::heap_bytes(&retained),
+                        ooxml_common::chart::cloned_heap_bytes(&**chart),
                     )
                     .ok()?;
             }
         }
-        Some(retained)
+        Some(Arc::clone(chart))
     }
 }
 
 struct DocumentParseEnvironment {
+    style_references: Vec<String>,
     rels_xml: String,
     rel_map: HashMap<String, String>,
     /// `word/_rels/document.xml.rels` with TargetMode retained, for resolving
@@ -1320,8 +1328,7 @@ struct DocumentParseEnvironment {
 }
 
 /// ECMA-376 §17.11.3/.9: document-wide lists select special endnote/footnote
-/// stories. Keep the ID spaces separate and parser-local. A listed story
-/// takes priority over a typed conventional story (word-note-separator-off-grid).
+/// stories. Keep the ID spaces separate and parser-local.
 #[derive(Default)]
 struct SpecialNoteReferences {
     footnotes: HashSet<String>,
@@ -1363,8 +1370,16 @@ fn is_story_relationship_type(kind: &str) -> bool {
 /// Every referenced story uses the same paragraph number parser. Validate its
 /// selected MC content before any story loader can turn a bad lexical value
 /// into the level-0 fallback. A textbox is nested inside one of those parts.
-fn validate_referenced_story_ilvls(zip: &mut Zip, rels_xml: &str) -> Option<String> {
+///
+/// The same read tells whether a header or footer has a STYLEREF field
+/// (`style_references`).
+fn validate_referenced_story_ilvls(
+    zip: &mut Zip,
+    rels_xml: &str,
+    names_styles: &mut bool,
+) -> Option<String> {
     let mut visited = HashSet::new();
+    let mut error = None;
     for rel in parse_opc_rels(rels_xml).into_values() {
         if rel.mode != TargetMode::Internal
             || !rel
@@ -1383,18 +1398,19 @@ fn validate_referenced_story_ilvls(zip: &mut Zip, rels_xml: &str) -> Option<Stri
         let Ok(xml) = read_zip_string(zip, &path) else {
             continue;
         };
-        if !xml.contains("ilvl") {
+        *names_styles |= rel
+            .relationship_type
+            .as_deref()
+            .is_some_and(|kind| kind.ends_with("/header") || kind.ends_with("/footer"))
+            && crate::style_references::in_story(&xml);
+        if error.is_some() || !xml.contains("ilvl") {
             continue;
         }
-        let Some(error) = parse_guarded(&xml)
+        error = parse_guarded(&xml)
             .ok()
-            .and_then(|document| validate_paragraph_ilvls(document.root_element()).err())
-        else {
-            continue;
-        };
-        return Some(error);
+            .and_then(|document| validate_paragraph_ilvls(document.root_element()).err());
     }
-    None
+    error
 }
 
 /// Load document-wide package dependencies once. Both the compatibility
@@ -1411,9 +1427,15 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
     let styles_path =
         find_rel_part(&rels_xml, "styles").unwrap_or_else(|| Some("word/styles.xml".to_string()));
     let styles_xml = read_part_string(zip, styles_path.as_deref()).unwrap_or_default();
-    let mut word_ilvl_error = parse_guarded(&styles_xml)
-        .ok()
-        .and_then(|document| validate_paragraph_ilvls(document.root_element()).err());
+    let mut names_styles = false;
+    let story_error = validate_referenced_story_ilvls(zip, &rels_xml, &mut names_styles);
+    let mut style_references = Vec::new();
+    let mut word_ilvl_error = parse_guarded(&styles_xml).ok().and_then(|document| {
+        if names_styles {
+            style_references = crate::style_references::styles(document.root_element());
+        }
+        validate_paragraph_ilvls(document.root_element()).err()
+    });
     let mut style_map = StyleMap::parse_part(
         &styles_xml,
         styles_path.as_deref().unwrap_or("word/styles.xml"),
@@ -1437,10 +1459,10 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
                 .err()
         });
     }
-    if word_ilvl_error.is_none() {
-        word_ilvl_error = validate_referenced_story_ilvls(zip, &rels_xml);
-    }
+    word_ilvl_error = word_ilvl_error.or(story_error);
     let mut num_map = NumberingMap::parse(&numbering_xml, &numbering_media_map);
+    style_map.referenced = !style_references.is_empty();
+    num_map.records_references = style_map.referenced;
     // Picture bullets are sized from their picture's natural size
     // (`picture_bullet`); read each distinct media part once.
     let mut natural_sizes: HashMap<String, Option<(f64, f64)>> = HashMap::new();
@@ -1503,10 +1525,16 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
             let root = settings.root_element();
             display_background_shape = bool_prop(root, "displayBackgroundShape").unwrap_or(false);
             color_scheme_mapping = page_background::ColorSchemeMapping::parse(root);
+            style_map.math_settings = crate::math::MathSettings::read(root);
             style_map.keeps_space_of_same_style_in_tables =
                 keeps_space_of_same_style_in_tables(root, document_settings.as_ref());
         }
     }
+
+    style_map.zero_frame_y_is_inline = document_settings
+        .as_ref()
+        .and_then(|settings| settings.compatibility_mode)
+        .is_none_or(|mode| mode < 15);
 
     // §17.7.2 docDefaults East Asian language: it selects the kinsoku tables
     // the renderer applies (§17.3.1.16 names the language's default sets).
@@ -1554,6 +1582,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         display_background_shape,
         color_scheme_mapping,
         page_background: None,
+        style_references,
         word_ilvl_error,
         revision_view: Rc::new(RevisionView::markup()),
     }
@@ -1607,7 +1636,7 @@ fn preflight_document_body(
     let mut emitted_section_break_candidates = 0usize;
     let mut ref_instructions = RefInstructionCollector::default();
 
-    while let Some(block) = blocks.next_block()? {
+    while let Some(block) = blocks.next_block(&environment.style_map)? {
         for section in blocks.take_dropped_sections() {
             if let Ok(document) = parse_guarded(&section) {
                 merge_section_refs(
@@ -1632,11 +1661,13 @@ fn preflight_document_body(
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
-        environment.revision_view.observe_block(xml, root);
+        environment
+            .revision_view
+            .observe_block(block.elements, root);
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
-        let possible_field = xml.contains("fldChar") || xml.contains("instrText");
-        let possible_move = xml.contains("moveFrom") || xml.contains("moveTo");
+        let possible_field = block.elements.hold(BlockElements::COMPLEX_FIELD);
+        let possible_move = block.elements.hold(BlockElements::MOVE);
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
@@ -1663,7 +1694,8 @@ fn preflight_document_body(
         });
 
         if !environment.revision_view.is_final() {
-            let only_fact = !possible_field && !possible_move && !xml.contains("sectPr");
+            let only_fact =
+                !possible_field && !possible_move && !block.elements.hold(BlockElements::SECTION);
             source_sequence_facts.push(sequence_facts.last().filter(|_| only_fact).cloned());
         }
 
@@ -1720,7 +1752,7 @@ fn preflight_document_body(
         drop(blocks);
         let mut blocks = open_document_body_blocks(zip, environment)?;
         let mut collector = LeadingBreakCollector::new(&ref_instructions.targets);
-        while let Some(block) = blocks.next_block()? {
+        while let Some(block) = blocks.next_block(&environment.style_map)? {
             if block.local_name != "p" {
                 collector.observe_other_block();
                 continue;
@@ -1842,7 +1874,10 @@ fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
     };
     validate_paragraph_ilvls(xml_doc.root_element())?;
     let revision_view = Rc::clone(&environment.revision_view);
-    revision_view.observe_block(&doc_xml, xml_doc.root_element());
+    revision_view.observe_block(
+        BlockElements::of(doc_xml.as_bytes()),
+        xml_doc.root_element(),
+    );
     // ECMA-376 Part 3 §9.1 requires a MustUnderstand mismatch to be signaled
     // but does not mandate the mechanism. Library policy, not an Office
     // observation: a mismatch on the processed MCE path means the part cannot
@@ -2078,6 +2113,9 @@ pub(crate) struct SourceBlocks {
     /// that is more than this fact (a field, a move, a section).
     sequence_facts: Vec<Option<LogicalBodySequenceFact>>,
     parsed: Vec<ParsedSourceBlock>,
+    /// The body has a deletion that gives the final view other blocks, so both
+    /// views name the source of theirs (`docx_model::origins`).
+    names_sources: bool,
 }
 
 /// One source block of the markup view: where its elements are and all state
@@ -2106,17 +2144,14 @@ struct BlockParseState {
 /// `BlockParseState` and the recorded labels do not cover: open fields and
 /// REF results, sections, counters of a text box, VML shape types. A shape
 /// whose type stands in a dropped row keeps the type it has in the markup view.
-fn depends_on_story(xml: &str) -> bool {
-    [
-        "fldChar",
-        "nstrText",
-        "fldSimple",
-        "sectPr",
-        "txbxContent",
-        "shapetype",
-    ]
-    .iter()
-    .any(|name| xml.contains(name))
+fn depends_on_story(elements: BlockElements) -> bool {
+    elements.hold(
+        BlockElements::COMPLEX_FIELD
+            .union(BlockElements::SIMPLE_FIELD)
+            .union(BlockElements::SECTION)
+            .union(BlockElements::TEXT_BOX)
+            .union(BlockElements::SHAPE_TYPE),
+    )
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2177,6 +2212,7 @@ impl DocxBodyCursor {
                 page_break_styles: environment.style_map.page_break_styles(),
             });
             environment.style_map.add_final_view_cell_end_style();
+            environment.style_map.final_view = true;
         }
         let revision_view = Rc::clone(&environment.revision_view);
         if let Some(error) = environment.word_ilvl_error.take() {
@@ -2192,6 +2228,7 @@ impl DocxBodyCursor {
             }
         })?;
         if !final_view {
+            source.names_sources = revision_view.needs_final_view();
             source.paired_moves = preflight.paired_moves;
             source.sequence_facts = preflight.source_sequence_facts;
         }
@@ -2264,12 +2301,15 @@ impl DocxBodyCursor {
             );
         }
 
-        let blocks = open_document_body_blocks(zip, &environment)
+        let mut blocks = open_document_body_blocks(zip, &environment)
             .map_err(|error| DocumentCursorFailure {
                 error,
                 theme: Box::new(degraded_theme.clone()),
             })?
             .with_break_line_classification();
+        if source.names_sources {
+            blocks = blocks.with_source_names();
+        }
         let split_pg_break_and_para_mark = environment
             .document_settings
             .as_ref()
@@ -2359,7 +2399,11 @@ impl DocxBodyCursor {
                 });
             }
 
-            let Some(block) = self.blocks.next_block()? else {
+            let environment = self
+                .environment
+                .as_ref()
+                .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
+            let Some(block) = self.blocks.next_block(&environment.style_map)? else {
                 if self.blocks.plan()? != self.plan {
                     return Err("document body changed between bounded passes".to_string());
                 }
@@ -2418,7 +2462,7 @@ impl DocxBodyCursor {
                     !state.in_field
                         && !state.cover_break
                         && source.state == state
-                        && !depends_on_story(xml)
+                        && !depends_on_story(block.elements)
                         && environment.num_map.repeat_labels(&source.labels)
                 })
             {
@@ -2460,6 +2504,7 @@ impl DocxBodyCursor {
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
             semantic.bare_tail = block.bare_tail;
+            semantic.loose_bookmarks.extend(block.loose_bookmarks);
             let diagnostics = &mut self.diagnostics;
             let emitted_body_len = self.emitted_body_len;
             let vml_shape_types = &mut self.vml_shape_types;
@@ -2553,6 +2598,13 @@ pub(crate) struct DocxViewsCursor {
     final_view: Option<DocxBodyCursor>,
     /// A unit read while a run of unchanged blocks was collected.
     next_final_view_unit: Option<StreamedDocumentUnit>,
+    /// Where the markup view's content is and, of the final view, the number
+    /// of blocks read and what stands elsewhere in it. Nothing is recorded for
+    /// a document without a final view of its own.
+    origins: OriginIndex,
+    markup_blocks: usize,
+    final_blocks: usize,
+    places: FinalViewPlaces,
 }
 
 /// A unit, with its JSON where the cursor had to know its size.
@@ -2568,6 +2620,10 @@ impl DocxViewsCursor {
             markup_document: None,
             final_view: None,
             next_final_view_unit: None,
+            origins: OriginIndex::default(),
+            markup_blocks: 0,
+            final_blocks: 0,
+            places: FinalViewPlaces::default(),
         })
     }
 
@@ -2575,6 +2631,18 @@ impl DocxViewsCursor {
     pub(crate) fn next_unit(&mut self, zip: &mut Zip, room: u64) -> Result<StreamedUnit, String> {
         if self.markup_document.is_none() {
             let unit = self.markup.next_unit(zip)?;
+            if self.markup.needs_final_view() {
+                match &unit {
+                    StreamedDocumentUnit::Body { body } => {
+                        self.origins.read_body(body, self.markup_blocks);
+                        self.markup_blocks += body.len();
+                    }
+                    StreamedDocumentUnit::Complete { document } => {
+                        self.origins.read_document(document);
+                    }
+                    _ => {}
+                }
+            }
             if !matches!(unit, StreamedDocumentUnit::Complete { .. })
                 || !self.markup.needs_final_view()
             {
@@ -2629,9 +2697,13 @@ impl DocxViewsCursor {
                 }
                 (unit, Some((start, count))) => {
                     self.next_final_view_unit = Some(unit);
+                    self.final_blocks += count;
                     return Some(StreamedDocumentUnit::FinalViewUnchanged { start, count });
                 }
                 (StreamedDocumentUnit::Body { body }, None) => {
+                    let (first, places) = (self.final_blocks, &mut self.places);
+                    self.origins.locate_body(&body, first, places);
+                    self.final_blocks += body.len();
                     return Some(StreamedDocumentUnit::FinalViewBody { body });
                 }
                 (StreamedDocumentUnit::Complete { mut document }, None) => {
@@ -2640,7 +2712,9 @@ impl DocxViewsCursor {
                     // markup view's document reports them.
                     document.revisions = Vec::new();
                     document.diagnostics = Vec::new();
-                    return Some(StreamedDocumentUnit::FinalViewComplete { document });
+                    let mut places = std::mem::take(&mut self.places);
+                    self.origins.locate_document(&document, &mut places);
+                    return Some(StreamedDocumentUnit::FinalViewComplete { document, places });
                 }
                 (_, None) => return None,
             }
@@ -2994,6 +3068,7 @@ fn finish_document_in_final_section(
         // WordprocessingML has no physical-page anchor (a producer-only wire).
         page_objects: Vec::new(),
         page_background: environment.page_background,
+        style_references: environment.style_references,
     })
 }
 
@@ -3282,7 +3357,8 @@ fn parse_notes(
     let Ok(xml) = read_zip_string(zip, path) else {
         return Default::default();
     };
-    let xml = revision_view.story_part(xml);
+    // The two notes parts are told apart by their stories.
+    let xml = revision_view.story_part(xml, 1);
 
     // Per-part rels for media (e.g. an image inside a footnote). The part lives
     // at e.g. word/footnotes.xml, so its rels are word/_rels/footnotes.xml.rels
@@ -3301,7 +3377,8 @@ fn parse_notes(
     let (mut separator, mut continuation_separator) = (None, None);
     // §17.18.33 continuationNotice (footnotes only): the story of that type
     // listed in the note properties (§17.11.3/.9), else the typed story with
-    // the conventional id 1, as the separator roles select theirs.
+    // the conventional id 1. Whether Word prints an unlisted one, as it does
+    // no unlisted separator, is not measured.
     let mut continuation_notice: Option<(roxmltree::Node<'_, '_>, bool)> = None;
     for n in doc.descendants().filter(|n| {
         n.is_element() && is_w_ns(n.tag_name().namespace()) && n.tag_name().name() == element_name
@@ -3316,9 +3393,9 @@ fn parse_notes(
             Some("separator") | Some("continuationSeparator") | Some("continuationNotice")
         );
         let role = match note_type.as_deref() {
-            Some("separator") => Some((&mut separator, "-1")),
-            Some("continuationSeparator") => Some((&mut continuation_separator, "0")),
-            None if id == "-1" => Some((&mut separator, "-1")),
+            Some("separator") => Some(&mut separator),
+            Some("continuationSeparator") => Some(&mut continuation_separator),
+            None if id == "-1" => Some(&mut separator),
             _ => None,
         };
         if element_name == "footnote" && note_type.as_deref() == Some("continuationNotice") {
@@ -3332,17 +3409,12 @@ fn parse_notes(
             }
         }
         let mut selected = false;
-        if let Some((slot, implicit_id)) = role {
-            if let Some(value) = note_id_value(&id) {
-                // ECMA-376 §17.11.3/.9 lists special stories by ID.
-                // The word-note-separator-off-grid controls also load typed
-                // conventional -1/0 stories. A listed story takes precedence.
-                let listed = special_references.contains(&value);
-                let implicit = note_type.is_some() && value == implicit_id;
-                selected = listed || implicit;
-                if listed || (implicit && slot.is_none()) {
-                    *slot = Some(n);
-                }
+        if let Some(slot) = role {
+            // ECMA-376 §17.11.3/.9 lists special stories by ID; another one is
+            // not used (word-note-separator-geometry).
+            if note_id_value(&id).is_some_and(|value| special_references.contains(&value)) {
+                selected = true;
+                *slot = Some(n);
             }
         }
         // §17.18.33: a normal note may use any ID, including 0 (§17.11.10).
@@ -3371,7 +3443,11 @@ fn parse_notes(
         let mut taken = Vec::new();
         take_note_vml_shapes(&mut content, element_name, &mut taken);
         if !taken.is_empty() {
-            let (runs, revisions): (Vec<_>, Vec<_>) = taken.into_iter().unzip();
+            let origins = taken.iter().map(|(_, _, own)| *own).collect();
+            let (runs, revisions): (Vec<_>, Vec<_>) = taken
+                .into_iter()
+                .map(|(run, revision, _)| (run, revision))
+                .unzip();
             let run_revisions = if revisions.iter().any(Option::is_some) {
                 revisions
             } else {
@@ -3384,15 +3460,12 @@ fn parse_notes(
                     id: id.clone(),
                     runs,
                     run_revisions,
+                    origins,
                 });
         }
         out.push(crate::types::DocxNote { id, content });
     }
-    let continuation_listed = continuation_separator
-        .and_then(|node| attr_w(node, "id"))
-        .and_then(|id| note_id_value(&id))
-        .is_some_and(|id| special_references.contains(&id));
-    // A missing role takes a Normal-style default line, without Normal's
+    // A missing or unlisted role takes a Normal-style default line, without Normal's
     // space after. A continuation without a selected story takes the full mark.
     let mut story = |node: Option<roxmltree::Node<'_, '_>>, default_mark: &str| {
         let xml;
@@ -3474,8 +3547,7 @@ fn parse_notes(
         paragraphs.filter(|paragraphs| !paragraphs.is_empty())
     });
     selected_stories.footnote_continuation_uses_separator = element_name == "footnote"
-        && (!continuation_listed
-            || continuation_separator.is_some_and(is_plain_footnote_continuation_story));
+        && continuation_separator.is_none_or(is_plain_footnote_continuation_story);
     (out, selected_stories)
 }
 
@@ -3520,16 +3592,16 @@ fn is_absolute_vml_drawing(run: &DocRun) -> bool {
     acquisition.is_some_and(|facts| facts.occurrence_id.starts_with("vml-anchor-"))
 }
 
+/// A run moved out of a note, its revision and where it was authored, in a
+/// part that names its sources.
+type TakenRun = (DocRun, Option<RunRevision>, Option<Option<SourcePart>>);
+
 /// word-note-vml-host-paragraph: move every absolutely positioned VML
 /// drawing of a note (with the anchor host character emitted before it) out
 /// of the note's paragraphs, table cells included. The moved occurrence ids
 /// name the note part, so shapes at the same offset of the footnote and
 /// endnote parts stay distinct in their one host paragraph.
-fn take_note_vml_shapes(
-    content: &mut [BodyElement],
-    part: &str,
-    taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-) {
+fn take_note_vml_shapes(content: &mut [BodyElement], part: &str, taken: &mut Vec<TakenRun>) {
     fn part_id(id: &str, part: &str) -> String {
         match id.strip_prefix("vml-anchor-") {
             Some(rest) => format!("vml-anchor-{part}-{rest}"),
@@ -3560,11 +3632,7 @@ fn take_note_vml_shapes(
     /// character right before each) into `taken`, with their run revisions,
     /// and re-indexes the run-indexed ranges left behind (comment marks,
     /// complex-field boundaries, run revisions) onto the remaining runs.
-    fn take_runs(
-        paragraph: &mut DocParagraph,
-        part: &str,
-        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-    ) {
+    fn take_runs(paragraph: &mut DocParagraph, part: &str, taken: &mut Vec<TakenRun>) {
         if !paragraph.runs.iter().any(is_absolute_vml_drawing) {
             return;
         }
@@ -3601,7 +3669,11 @@ fn take_note_vml_shapes(
                     host.font_family_east_asia = None;
                 }
                 rename(&mut run, part);
-                taken.push((run, revision));
+                let own = paragraph.origin.as_ref().map(|origin| {
+                    let mut own = origin.runs.iter().filter(|own| own.run as usize == index);
+                    own.next().and_then(|own| own.source)
+                });
+                taken.push((run, revision, own));
             } else {
                 paragraph.runs.push(run);
                 kept_revisions.push(revision);
@@ -3609,6 +3681,9 @@ fn take_note_vml_shapes(
         }
         if had_revisions {
             paragraph.run_revisions = kept_revisions;
+        }
+        if let Some(origin) = &mut paragraph.origin {
+            origin.renumber(|run| (!moved[run]).then(|| kept_before[run]));
         }
         let remap = |index: usize| kept_before[index.min(kept_before.len() - 1)];
         for mark in &mut paragraph.comment_marks {
@@ -3618,11 +3693,7 @@ fn take_note_vml_shapes(
             boundary.run_index = remap(boundary.run_index);
         }
     }
-    fn take_cells(
-        table: &mut DocTable,
-        part: &str,
-        taken: &mut Vec<(DocRun, Option<RunRevision>)>,
-    ) {
+    fn take_cells(table: &mut DocTable, part: &str, taken: &mut Vec<TakenRun>) {
         for row in &mut table.rows {
             for cell in &mut row.cells {
                 for element in &mut cell.content {
@@ -4048,12 +4119,11 @@ mod note_separator_tests {
     }
 
     #[test]
-    fn projects_listed_and_conventional_special_stories_without_losing_numbered_notes() {
+    fn projects_listed_special_stories_without_losing_numbered_notes() {
         use crate::types::NoteSeparatorMark::{Full, Short};
-        // The unlisted, nonconventional ID 42 leaves the ordinary role at its
-        // default. Typed conventional ID 0 is loaded, with its authored mark.
+        // An unlisted story leaves its role at the default, whatever its ID.
         for (properties, foot, continuation, end, end_continuation) in [
-            (None, Short, Full, Short, Short),
+            (None, Short, Full, Short, Full),
             (
                 Some(
                     r#"<w:footnotePr><w:footnote w:id="42"/><w:footnote w:id="0"/></w:footnotePr>"#,
@@ -4061,14 +4131,14 @@ mod note_separator_tests {
                 Short,
                 Full,
                 Short,
-                Short,
+                Full,
             ),
             (
                 Some(r#"<w:endnotePr><w:endnote w:id="42"/></w:endnotePr>"#),
                 Short,
                 Full,
                 Full,
-                Short,
+                Full,
             ),
             (
                 Some(
@@ -4077,7 +4147,7 @@ mod note_separator_tests {
                 Short,
                 Full,
                 Short,
-                Short,
+                Full,
             ),
         ] {
             let document = selected_note_package(properties, crate::xml_util::W_NS, "42", None);
@@ -4117,11 +4187,11 @@ mod note_separator_tests {
     }
 
     #[test]
-    fn listed_separator_takes_precedence_over_conventional_id_in_either_order() {
+    fn only_a_listed_separator_is_used() {
         use crate::types::NoteSeparatorMark::Full;
-        let implicit = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
+        let unlisted = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
         let listed = r#"<w:footnote w:type="separator" w:id="42"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#;
-        for stories in [format!("{implicit}{listed}"), format!("{listed}{implicit}")] {
+        for stories in [format!("{unlisted}{listed}"), format!("{listed}{unlisted}")] {
             let document = selected_note_package(
                 Some(r#"<w:footnotePr><w:footnote w:id="42"/></w:footnotePr>"#),
                 crate::xml_util::W_NS,
@@ -5568,6 +5638,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
     let no_tab_hang_ind = compat_bool("noTabHangInd");
     let split_pg_break_and_para_mark = compat_bool("splitPgBreakAndParaMark");
     let wp_justification = compat_bool("wpJustification") == Some(true);
+    let no_leading = compat_bool("noLeading") == Some(true);
 
     // ECMA-376 §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
     // justification (math namespace, bare `val` fallback).
@@ -5603,6 +5674,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         && do_not_use_indent_as_numbering_tab_stop.is_none()
         && no_tab_hang_ind.is_none()
         && !wp_justification
+        && !no_leading
         && compatibility_mode.is_none()
     {
         return None;
@@ -5639,8 +5711,10 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_ms_word_grid_metrics: false,
         libre_office_no_external_leading: false,
         plain_table_row_pagination: false,
+        page_tables_pass_margin: false,
         east_asian_default_font: false,
         wp_justification,
+        no_leading,
     })
 }
 
@@ -7102,6 +7176,9 @@ struct BodyParseCursor {
     /// break that only its mark follows. False outside the streamed main body.
     bare_tail: bool,
     after_bare_break: bool,
+    /// Bookmarks between the blocks, for the next paragraph
+    /// (`DocParagraph::bookmarks_before`).
+    loose_bookmarks: Vec<String>,
 }
 
 impl BodyParseCursor {
@@ -7180,30 +7257,37 @@ impl BodyParseCursor {
         match block_name {
             "p" => {
                 let starts_in_field = self.field.top().is_some();
-                let mut result = parse_paragraph_with_diagnostics(
-                    child,
-                    style_map,
-                    num_map,
-                    media_map,
-                    chart_map,
-                    rel_map,
-                    theme,
-                    None,
-                    &mut self.field,
-                    &mut child_diagnostics,
-                    // Headers, footers and notes are unmeasured for the
-                    // auto-fill composite; only the main body paints it.
-                    matches!(
-                        self.flow,
-                        StoryFlow::MainBody {
-                            white_paper: true,
-                            ..
-                        }
-                    ),
-                    // Frame cancellation was measured on main-body
-                    // paragraphs only (#2618 / #2626 C5, C9).
-                    matches!(self.flow, StoryFlow::MainBody { .. }),
-                );
+                let mut parse = |paragraph| {
+                    parse_paragraph_with_diagnostics(
+                        paragraph,
+                        style_map,
+                        num_map,
+                        media_map,
+                        chart_map,
+                        rel_map,
+                        theme,
+                        None,
+                        &mut self.field,
+                        &mut child_diagnostics,
+                        // Headers, footers and notes are unmeasured for the
+                        // auto-fill composite; only the main body paints it.
+                        matches!(
+                            self.flow,
+                            StoryFlow::MainBody {
+                                white_paper: true,
+                                ..
+                            }
+                        ),
+                        // Frame cancellation was measured on main-body
+                        // paragraphs only (#2618 / #2626 C5, C9).
+                        matches!(self.flow, StoryFlow::MainBody { .. }),
+                    )
+                };
+                let mut result = parse(child);
+                // The body blocks put the paragraphs after a style separator here.
+                for rest in children_w(child, "p") {
+                    result = join_separated_paragraph(result, parse(rest));
+                }
                 // Only breaks authored in this paragraph end lines, before
                 // REF synthesis copies a bookmarked break into a field result.
                 // Unmeasured containers keep the ignored break: a framed
@@ -7398,6 +7482,8 @@ impl BodyParseCursor {
                         };
                         // WORD_COLUMN_BREAK_MARK_NEXT_COLUMN: the shared splitter
                         // and the outgoing line preserve separate line ownership.
+                        // Floating objects behind the last break:
+                        // word-anchor-after-terminal-page-break.
                         let pieces =
                             split_para_on_page_breaks(result, split_pg_break_and_para_mark);
                         if let Some(line) = break_line.as_mut() {
@@ -7476,8 +7562,10 @@ impl BodyParseCursor {
                 ));
                 self.section_ordinal += 1;
             }
+            "bookmarkStart" => self.loose_bookmarks.extend(attr_w(child, "name")),
             _ => {}
         }
+        crate::loose_bookmarks::attach(&mut self.loose_bookmarks, &mut output);
         Self::commit_block(output, child_diagnostics, source_body_index, diagnostics)
     }
 
@@ -8178,15 +8266,29 @@ fn read_section_break_type(sect_pr: roxmltree::Node) -> Option<String> {
 /// as before (both carriers are `skip_serializing_if = "Option::is_none"`);
 /// any other value (most commonly "tbRl" for vertical Japanese) is carried
 /// through verbatim so the renderer decides which are vertical (see
-/// `isVerticalSection`). The parser does not validate the enum — an unknown
-/// value is carried and the renderer treats it as horizontal, the safe
-/// default. Single extraction source for BOTH the body-level
+/// `isVerticalSection`). A value of neither set is dropped, hence horizontal:
+/// the layout rejects one. Single extraction source for BOTH the body-level
 /// `SectionProps.text_direction` and the per-terminating-section
 /// `SectionBreak.text_direction` (issue #1000).
 fn read_text_direction(sect_pr: roxmltree::Node) -> Option<String> {
     child_w(sect_pr, "textDirection")
         .and_then(|n| attr_w(n, "val"))
-        .filter(|td| td != "lrTb")
+        .filter(|td| {
+            matches!(
+                td.as_str(),
+                "tbRl"
+                    | "btLr"
+                    | "lrTbV"
+                    | "tbLrV"
+                    | "tbRlV"
+                    | "tb"
+                    | "rl"
+                    | "lr"
+                    | "tbV"
+                    | "rlV"
+                    | "lrV"
+            )
+        })
 }
 
 /// ECMA-376 §17.6.12 `<w:pgNumType>` — parse a section's page-numbering settings.
@@ -8252,7 +8354,7 @@ fn parse_page_border_edge(node: roxmltree::Node) -> Option<PageBorderEdge> {
     // when absent). space is a plain point count (0–31) for page borders.
     let width = attr_w(node, "sz")
         .and_then(|v| v.trim().parse::<f64>().ok())
-        .map(|v| v / 8.0)
+        .map(|v| v.max(0.0) / 8.0)
         .unwrap_or(0.5);
     let space = attr_w(node, "space")
         .and_then(|v| v.trim().parse::<f64>().ok())
@@ -8310,6 +8412,14 @@ fn spec_default_geom() -> SectionGeom {
     }
 }
 
+/// A page width or height of `<w:pgSz>` in points. One that is not positive
+/// counts as absent: no page can be laid out on it.
+fn page_extent(pg_sz: roxmltree::Node, name: &str) -> Option<f64> {
+    attr_w(pg_sz, name)
+        .map(|value| twips_to_pt(&value))
+        .filter(|extent| *extent > 0.0)
+}
+
 /// ECMA-376 §17.6.13 `<w:pgSz>` + §17.6.11 `<w:pgMar>` — extract a section's page
 /// geometry from its `<w:sectPr>` into a `SectionGeom`. Returns `None` when the
 /// sectPr declares NEITHER `<w:pgSz>` NOR `<w:pgMar>` (a section that inherits both
@@ -8326,11 +8436,11 @@ fn section_geom(sect_pr: roxmltree::Node) -> Option<SectionGeom> {
     // Spec defaults (identical to parse_section's fallback).
     let mut geom = spec_default_geom();
     if let Some(pg_sz) = pg_sz {
-        if let Some(w) = attr_w(pg_sz, "w") {
-            geom.page_width = twips_to_pt(&w);
+        if let Some(w) = page_extent(pg_sz, "w") {
+            geom.page_width = w;
         }
-        if let Some(h) = attr_w(pg_sz, "h") {
-            geom.page_height = twips_to_pt(&h);
+        if let Some(h) = page_extent(pg_sz, "h") {
+            geom.page_height = h;
         }
     }
     if let Some(pg_mar) = pg_mar {
@@ -8363,12 +8473,8 @@ fn section_page_geometry_wire(sect_pr: roxmltree::Node) -> Option<SectionPageGeo
         return None;
     }
     Some(SectionPageGeometryWire {
-        page_width: page_size
-            .and_then(|node| attr_w(node, "w"))
-            .map(|value| twips_to_pt(&value)),
-        page_height: page_size
-            .and_then(|node| attr_w(node, "h"))
-            .map(|value| twips_to_pt(&value)),
+        page_width: page_size.and_then(|node| page_extent(node, "w")),
+        page_height: page_size.and_then(|node| page_extent(node, "h")),
         margin_top: margins
             .and_then(|node| attr_w(node, "top"))
             .map(|value| twips_to_pt(&value)),
@@ -8397,6 +8503,7 @@ fn section_placement_wire(
     let Some(sect_pr) = sect_pr else {
         return SectionPlacementWire {
             section_id,
+            origin: 0,
             section_bidi: false,
             v_align: None,
             line_numbering: None,
@@ -8415,6 +8522,7 @@ fn section_placement_wire(
     };
     SectionPlacementWire {
         section_id,
+        origin: source_element(sect_pr).unwrap_or_default(),
         section_bidi: child_w(sect_pr, "bidi").is_some_and(|node| {
             attr_w(node, "val")
                 .as_deref()
@@ -8641,12 +8749,7 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
-        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
-            omissions = ooxml_common::chart::Office2007Omissions::load(
-                |part| read_zip_string(zip, part).ok(),
-                &chart_doc,
-            );
             ooxml_common::chart::load_chart_user_shapes_xml(
                 |part| read_zip_string(zip, part).ok(),
                 &path,
@@ -8666,10 +8769,12 @@ fn load_chart_map(
             &mut exact_chartex_root,
             Some(reporter),
             // ChartMap is a parse-time lookup, not a model retained by the
-            // returned document. Each emitted DocRun clone is charged below.
+            // returned document. `clone_for_drawing` charges each drawing.
             None,
+            Some(ooxml_common::chart::omitted_chart_switches(|part| {
+                read_zip_string(zip, part).ok()
+            })),
         ) {
-            omissions.apply(&mut chart);
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -8694,7 +8799,7 @@ fn load_chart_map(
             {
                 Rc::make_mut(&mut chart_map.renderable_chartex_rids).insert(rid.clone());
             }
-            chart_map.insert(rid.clone(), chart);
+            chart_map.insert(rid.clone(), Arc::new(chart));
         }
     }
     chart_map
@@ -8714,6 +8819,7 @@ fn load_header_footer_set(
 ) -> HeadersFooters {
     let mut out = HeadersFooters::default();
     for (kind, rid) in type_to_rid {
+        let number = relationships.range(..rid.clone()).count() as u32 + 1;
         // ECMA-376 Part 2 §6.5.2.3: the header/footer part is the document
         // relationship's target resolved against `word/document.xml`. A
         // relationship naming no package part is skipped like a missing part.
@@ -8724,7 +8830,7 @@ fn load_header_footer_set(
             continue;
         };
         let xml = match read_zip_string(zip, &path) {
-            Ok(s) => revision_view.story_part(s),
+            Ok(s) => revision_view.story_part(s, number),
             Err(_) => continue,
         };
 
@@ -9228,14 +9334,33 @@ fn resolve_character_unit_indents(
     (indent_left, indent_first, indent_right)
 }
 
+/// The indents of a paragraph whose numbering is switched off (`numId` 0): its
+/// own ones and, unless it has a `w:numPr` itself, those of the nearest style
+/// that has one and of the styles based on it. What lies below is dropped, a
+/// list or not (`word-list-style-indent-scope`).
+fn unnumbered_indents(
+    direct: &ParaFmt,
+    direct_numbering: bool,
+    style_map: &StyleMap,
+    style_id: Option<&str>,
+) -> ParaFmt {
+    let mut indents = if direct_numbering {
+        ParaFmt::default()
+    } else {
+        style_map.resolve_list_style_indents(style_id)
+    };
+    apply_indents(&mut indents, direct);
+    indents
+}
+
 /// The character-unit indents of a numbered paragraph: the level's
 /// `w:ind` joins the cascade at the same layer as in
 /// `resolve_numbered_indent_axes` (above the paragraph style for direct
-/// numbering, below it for style-origin numbering), so its authored zero
+/// numbering, below `list_style` for style-origin numbering), so its zero
 /// cancels a style's character indent (MS-OI29500 note a on §17.3.1.12).
 fn numbered_character_indents(
     direct: &ParaFmt,
-    paragraph_style: &ParaFmt,
+    list_style: &ParaFmt,
     lower_layers: &ParaFmt,
     level: &LevelDef,
     direct_numbering: bool,
@@ -9244,11 +9369,11 @@ fn numbered_character_indents(
         if direct_numbering {
             pick(direct)
                 .or(level_value)
-                .or(pick(paragraph_style))
+                .or(pick(list_style))
                 .or(pick(lower_layers))
         } else {
             pick(direct)
-                .or(pick(paragraph_style))
+                .or(pick(list_style))
                 .or(level_value)
                 .or(pick(lower_layers))
         }
@@ -9265,11 +9390,14 @@ fn numbered_character_indents(
 /// ECMA-376 §§17.7.2, 17.7.8.1 and 17.9.22 place style-origin numbering below
 /// the paragraph style, but place directly selected numbering and its associated
 /// level properties in the final direct-formatting layer. A direct `w:ind`
-/// remains highest in both cases. Keeping this cascade shared prevents the body
-/// paragraph and the stable text-box legacy projection from drifting apart.
+/// remains highest in both cases. `list_style` holds the indents of the style
+/// that selects the list (`StyleMap::resolve_list_style_indents`); those of its
+/// ancestors are part of `lower_layers`, below the level. Keeping this cascade
+/// shared prevents the body paragraph and the stable text-box legacy projection
+/// from drifting apart.
 fn resolve_numbered_indent_axes(
     direct: &ParaFmt,
-    paragraph_style: &ParaFmt,
+    list_style: &ParaFmt,
     lower_layers: &ParaFmt,
     level: &LevelDef,
     direct_numbering: bool,
@@ -9282,19 +9410,19 @@ fn resolve_numbered_indent_axes(
             direct
                 .indent_left
                 .or(level_left)
-                .or(paragraph_style.indent_left)
+                .or(list_style.indent_left)
                 .or(lower_layers.indent_left)
                 .unwrap_or(level.indent_left),
             direct
                 .indent_first
                 .or(level_first)
-                .or(paragraph_style.indent_first)
+                .or(list_style.indent_first)
                 .or(lower_layers.indent_first)
                 .unwrap_or(level.indent_first),
             direct
                 .indent_right
                 .or(level.indent_right)
-                .or(paragraph_style.indent_right)
+                .or(list_style.indent_right)
                 .or(lower_layers.indent_right)
                 .unwrap_or(0.0),
         )
@@ -9302,19 +9430,19 @@ fn resolve_numbered_indent_axes(
         (
             direct
                 .indent_left
-                .or(paragraph_style.indent_left)
+                .or(list_style.indent_left)
                 .or(level_left)
                 .or(lower_layers.indent_left)
                 .unwrap_or(level.indent_left),
             direct
                 .indent_first
-                .or(paragraph_style.indent_first)
+                .or(list_style.indent_first)
                 .or(level_first)
                 .or(lower_layers.indent_first)
                 .unwrap_or(level.indent_first),
             direct
                 .indent_right
-                .or(paragraph_style.indent_right)
+                .or(list_style.indent_right)
                 .or(level.indent_right)
                 .or(lower_layers.indent_right)
                 .unwrap_or(0.0),
@@ -9465,6 +9593,11 @@ fn resolve_numbering_marker(
         pic_bullet_height_pt,
         pic_bullet_transform: None,
         abstract_num_id: num_map.abstract_num_id(num_id),
+        reference_numbers: if num_map.records_references {
+            num_map.reference_numbers(num_id, marker_level)
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -9616,16 +9749,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // the mark glyph. We keep it in a separate `mark_run` used only for the
     // `default_font_*` (empty-paragraph) metrics below.
     let mut mark_run = base_run.clone();
-    // The paragraph's DIRECT indents (vs ones inherited from its style chain). A direct
-    // indent is honored even when numbering is removed (the numId=0 case below); an
-    // inherited indent is not. Captured for all three axes (start/end/first-line) so the
-    // de-list drop is symmetric for LTR and RTL.
     let direct_para = ppr_node.map(parse_para_fmt).unwrap_or_default();
     // Style-chain tabs before the direct layer: a numbering level's tabs enter
     // the cascade between them (see `tab_stops` below).
-    let direct_indent_left = direct_para.indent_left;
-    let direct_indent_first = direct_para.indent_first;
-    let direct_indent_right = direct_para.indent_right;
     if let Some(ppr) = ppr_node {
         // Layer the paragraph's DIRECT pPr over its resolved style. Reuse the
         // canonical style-cascade merge (`apply_para`) so the two paths can never
@@ -9650,14 +9776,6 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         .map(normalize_align)
         .unwrap_or("left")
         .to_string();
-    // A de-listed paragraph (numId=0, see the indent_left/first resolution below) drops
-    // its inherited END indent too, honoring only a direct one — symmetric with the
-    // start side so an RTL list item de-lists consistently.
-    let fallback_indent_right = if base_para.num_id == Some(0) {
-        direct_indent_right.unwrap_or(0.0)
-    } else {
-        base_para.indent_right.unwrap_or(0.0)
-    };
     let space_before = base_para.space_before.unwrap_or(0.0);
     let space_after = base_para.space_after.unwrap_or(0.0);
     let line_spacing = base_para.line_spacing_val.map(|v| LineSpacing {
@@ -9686,6 +9804,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let level = numbering
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
+    // Boxed: ParaFmt is large, and this frame recurses.
+    let list_style_indents =
+        level.map(|_| Box::new(style_map.resolve_list_style_indents(explicit_style_id.as_deref())));
 
     // A level's framePr joins the frame cascade at the same layer as its
     // indents and tabs (§17.7.2: style-origin numbering below the paragraph
@@ -9722,57 +9843,50 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // The numbering parser retains a legacy depth fallback for levels without
     // authored w:ind. That non-normative fallback is used only after every real
     // style layer, so it cannot overwrite document/table/paragraph formatting.
-    // When no level resolves, a de-listed paragraph (numId=0) keeps only its direct
-    // ind and a plain paragraph keeps its style/direct (base) ind.
-    let (indent_left, indent_first, indent_right) = if let Some(l) = level {
-        resolve_numbered_indent_axes(
+    // A plain paragraph keeps its style/direct (base) ind.
+    let unnumbered = (base_para.num_id == Some(0)).then(|| {
+        Box::new(unnumbered_indents(
             &direct_para,
-            &paragraph_style,
-            &base_para,
-            l,
             direct_numbering,
-        )
-    } else if base_para.num_id == Some(0) {
-        // `numId=0` explicitly removes numbering (ECMA-376 §17.3.1.19 / §17.9.18). That
-        // drops the NUMBERING LEVEL's indent (handled by `numbering` being None here).
-        // It does NOT, per a literal reading of §17.7.2, drop an indent the paragraph
-        // inherits at the paragraph-STYLE level — "the style's paragraph properties shall
-        // override the numbering level's" — so List Paragraph's `ind left=720` would
-        // survive on a de-listed Heading1. WORD, however, suppresses that list indent too:
-        // it renders a de-listed heading at the bare margin/column like a plain paragraph.
-        // This is UNDOCUMENTED Word runtime behavior (no §x governs it) reconstructed
-        // clean-room from Word's output — sample-12's "1. Introduction" (the doc's only
-        // Heading1, basedOn List Paragraph; numbering cancelled; literal "1.") sits at its
-        // column centre, "1." at x=137.1pt, exactly like the sibling Normal-styled
-        // "2. LITERATURE REVIEW", not shifted right by the 36pt list indent.
-        //
-        // Scope: this honors only the paragraph's DIRECT indent and treats ALL inherited
-        // indent as list-derived (a deliberate over-approximation — a removed-numbering
-        // paragraph relying on a non-list inherited indent is not seen in practice).
-        (
-            direct_indent_left.unwrap_or(0.0),
-            direct_indent_first.unwrap_or(0.0),
-            direct_indent_right.unwrap_or(0.0),
-        )
-    } else {
-        (
-            base_para.indent_left.unwrap_or(0.0),
-            base_para.indent_first.unwrap_or(0.0),
-            fallback_indent_right,
-        )
-    };
-    // A de-listed paragraph keeps only its direct indents (above), its
-    // character-unit ones included.
-    // Owned before the runs are parsed: `level` borrows the numbering map.
-    let numbered_chars = level.map(|l| {
-        numbered_character_indents(
-            &direct_para,
-            &paragraph_style,
-            &base_para,
-            l,
-            direct_numbering,
-        )
+            style_map,
+            explicit_style_id.as_deref(),
+        ))
     });
+    let (indent_left, indent_first, indent_right) =
+        if let Some((l, list_style_indents)) = level.zip(list_style_indents.as_deref()) {
+            resolve_numbered_indent_axes(
+                &direct_para,
+                list_style_indents,
+                &base_para,
+                l,
+                direct_numbering,
+            )
+        } else if let Some(unnumbered) = &unnumbered {
+            // §17.9.18: numId 0 removes the numbering.
+            (
+                unnumbered.indent_left.unwrap_or(0.0),
+                unnumbered.indent_first.unwrap_or(0.0),
+                unnumbered.indent_right.unwrap_or(0.0),
+            )
+        } else {
+            (
+                base_para.indent_left.unwrap_or(0.0),
+                base_para.indent_first.unwrap_or(0.0),
+                base_para.indent_right.unwrap_or(0.0),
+            )
+        };
+    // Owned before the runs are parsed: `level` borrows the numbering map.
+    let numbered_chars = level
+        .zip(list_style_indents.as_deref())
+        .map(|(l, list_style_indents)| {
+            numbered_character_indents(
+                &direct_para,
+                list_style_indents,
+                &base_para,
+                l,
+                direct_numbering,
+            )
+        });
 
     // `shading_over_auto_fill` (styles.rs) paints only on the measured
     // surface: a body-story paragraph, and its runs when the paragraph itself
@@ -9789,6 +9903,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let mut run_revisions = vec![];
     let mut complex_field_boundaries = vec![];
     let mut comment_marks = vec![];
+    let source = source_element(node);
+    let mut origins = source.map(|_| Vec::new());
     parse_para_content(
         node,
         &base_run,
@@ -9802,6 +9918,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         &mut run_revisions,
         &mut complex_field_boundaries,
         &mut comment_marks,
+        &mut origins,
         None,
         None,
         field,
@@ -9818,11 +9935,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     }
 
     let (indent_left, indent_first, indent_right) = resolve_character_unit_indents(
-        match &numbered_chars {
-            Some(chars) => chars,
-            None if base_para.num_id == Some(0) => &direct_para,
-            None => &base_para,
-        },
+        numbered_chars
+            .as_ref()
+            .or(unnumbered.as_deref())
+            .unwrap_or(&base_para),
         (indent_left, indent_first, indent_right),
         first_character_font_size_pt(&runs)
             .unwrap_or_else(|| mark_run.font_size.unwrap_or(DEFAULT_FONT_SIZE)),
@@ -9899,7 +10015,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         })
         .collect();
 
+    let origin = source
+        .zip(origins)
+        .map(|(element, runs)| Box::new(ParagraphOrigin { element, runs }));
     DocParagraph {
+        origin,
         // [MS-DOCX] §2.6.2.3 — preserve the authored identifier exactly. It is
         // part-local identity, not formatting, so style resolution does not
         // participate and an absent attribute remains absent.
@@ -9924,18 +10044,16 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         complex_field_boundaries,
         measured_text: false,
         break_line_spaces: false,
+        heading_parts: None,
         bookmarks,
+        bookmarks_before: Vec::new(),
         comment_marks,
         shading: base_para.shading.clone(),
         page_break_before: base_para.page_break_before.unwrap_or(false),
         contextual_spacing: base_para.contextual_spacing.unwrap_or(false),
-        // Word's built-in "Heading 1–9" styles carry an implicit keepNext even
-        // when styles.xml doesn't spell it out — demoted heading paragraphs
-        // (outlineLvl 0..8) are pinned to the next paragraph so the heading
-        // never orphans at page bottom. Honor an explicit false to opt out.
-        keep_next: base_para
-            .keep_next
-            .unwrap_or_else(|| base_para.outline_level.is_some()),
+        // ECMA-376 §17.3.1.15: off unless a style or the paragraph turns it on.
+        // An outline level (§17.3.1.20) does not affect the layout.
+        keep_next: base_para.keep_next.unwrap_or(false),
         keep_lines: base_para.keep_lines.unwrap_or(false),
         // ECMA-376 §17.3.1.29 + §17.3.2.41 — the paragraph mark's resolved
         // `w:vanish`. `mark_run` is the mark-glyph run formatting (style chain +
@@ -9946,6 +10064,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         mark_vanish: mark_run.vanish.unwrap_or(false),
         mark_spec_vanish: mark_run.spec_vanish.unwrap_or(false),
         // ECMA-376 §17.3.1.44: widowControl defaults to true when absent.
+        // `resolve_para_cond` has set it for a paragraph without a style.
         widow_control: base_para.widow_control.unwrap_or(true),
         // ECMA-376 §17.3.1.21: omission is explicitly equivalent to true.
         overflow_punct: base_para.overflow_punct.unwrap_or(true),
@@ -10008,9 +10127,67 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         frame_pr: base_para
             .resolved_frame_pr(
                 !frame_cancellation || style_map.doc_default_frame() || numbered_paragraph,
+                style_map.zero_frame_y_is_inline,
             )
             .map(Box::new),
         paragraph_typography_acquisition: base_para.paragraph_typography.clone(),
+    }
+}
+
+/// The paragraph a style separator (§17.3.2.36) makes of two; `head` may be
+/// made of several. The specification only says that the mark does not end the
+/// first one for display; which properties the one paragraph has is
+/// `word-style-separator-paragraph` in the renderer compatibility inventory.
+fn join_separated_paragraph(mut head: DocParagraph, rest: DocParagraph) -> DocParagraph {
+    let runs = head.runs.len();
+    let part = |paragraph: &DocParagraph, end| HeadingPart {
+        end,
+        level: paragraph.outline_level,
+        paragraph_id: paragraph.paragraph_id.clone(),
+    };
+    let mut parts = head
+        .heading_parts
+        .take()
+        .unwrap_or_else(|| vec![part(&head, runs)]);
+    parts.push(part(&rest, runs + rest.runs.len()));
+    head.heading_parts = Some(parts);
+    if !(head.run_revisions.is_empty() && rest.run_revisions.is_empty()) {
+        head.run_revisions.resize(runs, None);
+        head.run_revisions.extend(rest.run_revisions);
+        head.run_revisions.resize(runs + rest.runs.len(), None);
+    }
+    if let (Some(origin), Some(mut added)) = (&mut head.origin, rest.origin) {
+        added.renumber(|run| Some(run + runs));
+        origin.runs.append(&mut added.runs);
+    }
+    head.runs.extend(rest.runs);
+    head.complex_field_boundaries
+        .extend(rest.complex_field_boundaries.into_iter().map(|boundary| {
+            ComplexFieldBoundaryWire {
+                run_index: boundary.run_index + runs,
+                ..boundary
+            }
+        }));
+    head.comment_marks
+        .extend(rest.comment_marks.into_iter().map(|mark| DocxCommentMark {
+            run_index: mark.run_index + runs as u32,
+            ..mark
+        }));
+    head.bookmarks.extend(rest.bookmarks);
+    DocParagraph {
+        line_spacing: rest.line_spacing,
+        space_after: rest.space_after,
+        after_autospacing: rest.after_autospacing,
+        keep_next: rest.keep_next,
+        mark_vanish: rest.mark_vanish,
+        mark_spec_vanish: rest.mark_spec_vanish,
+        default_font_size: rest.default_font_size,
+        default_font_family: rest.default_font_family,
+        default_font_family_east_asia: rest.default_font_family_east_asia,
+        paragraph_mark_font_facts: rest.paragraph_mark_font_facts,
+        top_line_punct_source_excluded: head.top_line_punct_source_excluded
+            || (head.top_line_punct && rest.top_line_punct_source_excluded),
+        ..head
     }
 }
 
@@ -10048,6 +10225,9 @@ struct FieldFrame {
     field_type: String,
     /// REF/PAGEREF bookmark when the field-specific `\\h` switch is authored.
     hyperlink_anchor: Option<String>,
+    /// §17.16.18 `w:fldLock`, of this field or of one around it, whose stored
+    /// result includes the result of this field.
+    locked: bool,
     /// ECMA-376 §17.16.17 ffData legacy checkbox state. `checked` overrides
     /// `default`; absence means this field is not a checkbox form field.
     legacy_checkbox_checked: Option<bool>,
@@ -10113,6 +10293,9 @@ struct FieldState {
     /// `(stack index, anchor)` of every open frame past `separate` whose
     /// rendered result is a REF/PAGEREF `\h` hyperlink, innermost last.
     result_anchors: Vec<(usize, String)>,
+    /// Boundaries up to and including the last one of a field that layout
+    /// computes, so `at_reference_edge` needs no search.
+    reference_edge: usize,
 }
 
 impl FieldState {
@@ -10132,6 +10315,19 @@ impl FieldState {
     /// covered too; instruction-phase runs never reach the render path.
     fn in_toc(&self) -> bool {
         self.open_toc_frames != 0
+    }
+
+    /// Whether the next run stands at the edge of the stored result of a
+    /// PAGEREF or STYLEREF field. Layout replaces the runs of that result as a
+    /// whole, so no text may join across its edge. The state outlives a
+    /// paragraph and the boundaries do not: the boundary itself decides.
+    fn at_reference_edge(&self, boundaries: &[ComplexFieldBoundaryWire], runs: usize) -> bool {
+        self.reference_edge
+            .checked_sub(1)
+            .and_then(|last| boundaries.get(last))
+            .is_some_and(|edge| {
+                edge.run_index == runs && is_reference(&edge.field_type, &edge.instruction)
+            })
     }
 
     /// The innermost open frame past `separate`, rendering its stored result,
@@ -10181,6 +10377,8 @@ fn parse_para_content(
     run_revisions: &mut Vec<Option<RunRevision>>,
     complex_field_boundaries: &mut Vec<ComplexFieldBoundaryWire>,
     comment_marks: &mut Vec<crate::types::DocxCommentMark>,
+    // Where the runs were authored, in a story that names its sources.
+    origins: &mut Option<Vec<RunOrigin>>,
     revision: Option<&RunRevision>,
     // The enclosing §17.16.22 hyperlink, when this content is inside one.
     link: Option<&HyperlinkTarget>,
@@ -10193,11 +10391,19 @@ fn parse_para_content(
     diagnostics: &mut Vec<PendingParseDiagnostic>,
 ) {
     for child in element_children_flat(node) {
+        let before = origins.as_ref().map(|origins| {
+            let text = match runs.last() {
+                Some(DocRun::Text(text)) => text.text.len(),
+                _ => 0,
+            };
+            (origins.len(), runs.len(), text)
+        });
         match child.tag_name().name() {
             "r" if is_w_ns(child.tag_name().namespace()) => {
                 let preserve_comment_boundary = comment_marks
                     .last()
                     .is_some_and(|mark| mark.run_index as usize == runs.len());
+                let first = runs.len();
                 handle_run_in_para(
                     child,
                     base_run,
@@ -10217,6 +10423,28 @@ fn parse_para_content(
                     depth,
                     diagnostics,
                 );
+                if style_map.referenced {
+                    crate::style_references::mark_character_style(child, &mut runs[first..]);
+                }
+            }
+            // `word-line-break-outside-run` in the renderer compatibility
+            // inventory: a line break without its run (§17.3.3.1). An omitted
+            // type is textWrapping.
+            "br" if is_w_ns(child.tag_name().namespace())
+                && matches!(
+                    attr_w(child, "type").as_deref(),
+                    None | Some("textWrapping")
+                ) =>
+            {
+                runs.push(DocRun::Break {
+                    break_type: BreakType::Line,
+                    clear: None,
+                    font_facts: Some(line_break_font_facts(
+                        base_run,
+                        base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
+                        theme,
+                    )),
+                });
             }
             "commentRangeStart" | "commentRangeEnd" if is_w_ns(child.tag_name().namespace()) => {
                 // ECMA-376 §17.13.4.4 / §17.13.4.3 — the annotated range's
@@ -10262,6 +10490,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     revision,
                     Some(&target),
                     field,
@@ -10319,6 +10548,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     Some(&inner),
                     link,
                     field,
@@ -10342,6 +10572,7 @@ fn parse_para_content(
                     run_revisions,
                     complex_field_boundaries,
                     comment_marks,
+                    origins,
                     revision,
                     link,
                     field,
@@ -10362,20 +10593,18 @@ fn parse_para_content(
                     }
                 }
                 let fallback = extract_text_from_runs(child);
-                runs.push(make_field_run(
-                    &instr, &fmt, &fallback, theme, revision, link,
-                ));
+                let mut run = make_field_run(&instr, &fmt, &fallback, theme, revision, link);
+                if let DocRun::Field(run) = &mut run {
+                    let locked = field.top().is_some_and(|outer| outer.locked)
+                        || on_off_attr(child, "fldLock") == Some(true);
+                    run.locked =
+                        locked && is_reference(&classify_complex_field(&instr).field_type, &instr);
+                }
+                runs.push(run);
             }
             "oMath" => {
-                let nodes = crate::math::parse_omath_nodes(child);
-                if !nodes.is_empty() {
-                    runs.push(DocRun::Math {
-                        nodes,
-                        display: false,
-                        font_size: base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
-                        jc: None,
-                    });
-                }
+                let display = crate::math::is_alone_in_paragraph(child, style_map.final_view);
+                push_math(runs, child, base_run, style_map, theme, display, None);
             }
             "oMathPara" => {
                 // A block math paragraph wraps one or more m:oMath children.
@@ -10383,29 +10612,13 @@ fn parse_para_content(
                 // bare `val` fallback) is the per-instance justification of the
                 // display equation. Document-default (`m:defJc`) resolution is the
                 // renderer's job; we only surface the explicit per-instance value.
-                let para_jc = child
-                    .children()
-                    .find(|n| n.is_element() && n.tag_name().name() == "oMathParaPr")
-                    .and_then(|pr| {
-                        pr.children()
-                            .find(|n| n.is_element() && n.tag_name().name() == "jc")
-                    })
-                    .and_then(|jc| {
-                        attr_ns(&jc, math::TRANSITIONAL, math::STRICT, "val").map(|s| s.to_string())
-                    });
+                let para_jc = crate::math::justification(child);
                 for om in child
                     .children()
                     .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
                 {
-                    let nodes = crate::math::parse_omath_nodes(om);
-                    if !nodes.is_empty() {
-                        runs.push(DocRun::Math {
-                            nodes,
-                            display: true,
-                            font_size: base_run.font_size.unwrap_or(DEFAULT_FONT_SIZE),
-                            jc: para_jc.clone(),
-                        });
-                    }
+                    let jc = para_jc.clone();
+                    push_math(runs, om, base_run, style_map, theme, true, jc);
                 }
             }
             _ => {}
@@ -10413,7 +10626,158 @@ fn parse_para_content(
         while run_revisions.len() < runs.len() {
             run_revisions.push(revision.cloned());
         }
+        if let (Some(origins), Some((recorded, first, text))) = (origins.as_mut(), before) {
+            // A wrapper's content has recorded its own runs. A run element can
+            // also add to the text of the run before it (`parse_run_inner`).
+            if origins.len() == recorded {
+                let appended = match first.checked_sub(1).map(|last| &runs[last]) {
+                    Some(DocRun::Text(last)) if last.text.len() > text => {
+                        Some(last.text[..text].encode_utf16().count() as u32)
+                    }
+                    _ => None,
+                };
+                let element = source_element(child);
+                ParagraphOrigin::record(origins, element, appended, first, runs.len());
+            }
+        }
     }
+}
+
+/// The `w:rPr` of an `m:r` or `m:ctrlPr`; that of a tracked control is in its
+/// `w:ins` or `w:del`.
+fn math_properties<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let tracked = || child_w(node, "ins").or_else(|| child_w(node, "del"));
+    child_w(node, "rPr").or_else(|| math_properties(tracked()?))
+}
+
+/// The runs of one `m:oMath`. A `w:br` in it starts a new line of the paragraph,
+/// in a display and in a line of text (Word's Windows PDF).
+fn push_math(
+    runs: &mut Vec<DocRun>,
+    om: roxmltree::Node,
+    base_run: &RunFmt,
+    style_map: &StyleMap,
+    theme: &ThemeColors,
+    display: bool,
+    jc: Option<String>,
+) {
+    use crate::math::{is_line_break, MathNode};
+    let Some(run) = math_run(om, base_run, style_map, display, jc) else {
+        return;
+    };
+    let DocRun::Math {
+        nodes,
+        font_size,
+        jc,
+        ..
+    } = &run
+    else {
+        return;
+    };
+    let (look, items) = match nodes.as_slice() {
+        [MathNode::Group { items, look }] => (Some(look), items),
+        _ => (None, nodes),
+    };
+    if !items.iter().any(is_line_break) {
+        runs.push(run);
+        return;
+    }
+    for (index, line) in items.split(is_line_break).enumerate() {
+        if index > 0 {
+            runs.push(DocRun::Break {
+                break_type: BreakType::Line,
+                clear: None,
+                font_facts: Some(line_break_font_facts(base_run, *font_size, theme)),
+            });
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let nodes = match look {
+            Some(look) => vec![MathNode::Group {
+                items: line.to_vec(),
+                look: look.clone(),
+            }],
+            None => line.to_vec(),
+        };
+        runs.push(DocRun::Math {
+            nodes,
+            display,
+            font_size: *font_size,
+            jc: jc.clone(),
+        });
+    }
+}
+
+/// One `m:oMath`. Its `m:r` and `m:ctrlPr` carry `w:rPr` (ECMA-376 §22.1.2.87,
+/// §22.1.2.23), so their size and colour resolve like those of a text run. The
+/// colour goes into the nodes because the model's Math run has none.
+fn math_run(
+    om: roxmltree::Node,
+    base_run: &RunFmt,
+    style_map: &StyleMap,
+    display: bool,
+    jc: Option<String>,
+) -> Option<DocRun> {
+    let settings = crate::math::MathSettings {
+        display,
+        box_breaks: true,
+        wrap_indent: style_map.math_settings.wrap_indent.or(Some(1440)),
+        ..style_map.math_settings
+    };
+    let look = |node: roxmltree::Node| {
+        let fmt = run_formatting(math_properties(node), base_run, style_map);
+        crate::math::MathLook {
+            size: fmt.font_size.or(Some(DEFAULT_FONT_SIZE)),
+            color: fmt.color,
+            spacing: None,
+            bold: fmt.bold == Some(true),
+            italic: fmt.italic == Some(true),
+        }
+    };
+    // Word draws the characters of all objects at the size of the first run or
+    // object of the equation; each keeps its own colour. In its PDF, controls of
+    // 12 and 24 pt are both at 12 pt, of 24 and 12 pt both at 24 pt, and one of
+    // 24 pt after an object without a control is at the size of the paragraph.
+    // A run before them decides instead of their controls, also in a tracked
+    // insertion or deletion: controls of 10 pt after a run of 20 pt are at 20 pt.
+    // In docx-024 and docx-180, 9 pt paragraphs, the fraction bar of a 12 pt
+    // "x=a/b" is 0.84 pt thick, of one that starts with the fraction 0.6 pt.
+    let control_size = crate::math::first_part(om).and_then(|node| look(node).size);
+    let math = crate::math::parse_styled_omath(om, settings, &|node| {
+        let own = look(node);
+        crate::math::MathLook {
+            size: match node.tag_name().name() {
+                "r" => own.size,
+                _ => control_size,
+            },
+            ..own
+        }
+    });
+    if math.nodes.is_empty() {
+        return None;
+    }
+    let nodes = match math.color {
+        Some(color) => vec![crate::math::MathNode::Group {
+            items: math.nodes,
+            look: crate::math::MathLook {
+                color: Some(color),
+                ..Default::default()
+            },
+        }],
+        None => math.nodes,
+    };
+    Some(DocRun::Math {
+        nodes,
+        display,
+        font_size: math
+            .size
+            .or(base_run.font_size)
+            .unwrap_or(DEFAULT_FONT_SIZE),
+        jc,
+    })
 }
 
 /// Record one ECMA-376 §17.13.4 comment-anchor boundary at the CURRENT run
@@ -10477,6 +10841,7 @@ fn run_legacy_checkbox(r_node: roxmltree::Node) -> LegacyCheckbox {
 fn begin_complex_field(
     field: &mut FieldState,
     r_node: roxmltree::Node,
+    fld_char: roxmltree::Node,
     checkbox_cache: &mut Option<LegacyCheckbox>,
     control_fmt: &mut impl FnMut() -> RunFmt,
 ) {
@@ -10514,6 +10879,8 @@ fn begin_complex_field(
         fmt: legacy_checkbox_fmt,
         legacy_checkbox_checked,
         legacy_checkbox_nested,
+        locked: field.top().is_some_and(|outer| outer.locked)
+            || on_off_attr(fld_char, "fldLock") == Some(true),
         ..FieldFrame::default()
     });
 }
@@ -10539,12 +10906,15 @@ fn separate_complex_field(
         let semantics = classify_complex_field(&frame.instruction);
         frame.field_type = semantics.field_type;
         frame.hyperlink_anchor = semantics.hyperlink_anchor;
-        if !frame.substitute {
-            complex_field_boundaries.push(complex_field_boundary(frame, "start", runs.len()));
-        }
         let anchor = (!frame.substitute)
             .then(|| frame.hyperlink_anchor.clone())
             .flatten();
+        if !frame.substitute {
+            complex_field_boundaries.push(complex_field_boundary(frame, "start", runs.len()));
+            if is_reference(&frame.field_type, &frame.instruction) {
+                field.reference_edge = complex_field_boundaries.len();
+            }
+        }
         if let Some(anchor) = anchor {
             field.result_anchors.push((index, anchor));
         }
@@ -10599,8 +10969,39 @@ fn end_complex_field(
                     link
                 },
             ));
-        } else if frame.past_separate && !frame.legacy_checkbox_nested {
-            complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
+        } else if !frame.legacy_checkbox_nested {
+            let start = complex_field_boundaries
+                .iter()
+                .rev()
+                .find(|start| start.occurrence_id == frame.occurrence_id)
+                .map(|start| start.run_index);
+            if frame.past_separate {
+                complex_field_boundaries.push(complex_field_boundary(&frame, "end", runs.len()));
+                if is_reference(&frame.field_type, &frame.instruction) {
+                    field.reference_edge = complex_field_boundaries.len();
+                }
+            }
+            // A STYLEREF whose stored result is absent or empty still shows
+            // the text of its style: a run without text holds its place.
+            // In the instruction of another field it is not shown.
+            if !frame.locked
+                && (!frame.past_separate || start == Some(runs.len()))
+                && field
+                    .stack
+                    .iter()
+                    .all(|outer| outer.past_separate && !outer.substitute)
+                && crate::style_references::is_field(&frame.instruction)
+            {
+                let fmt = frame.fmt.as_ref().unwrap_or(base_run);
+                runs.push(make_field_run(
+                    &frame.instruction,
+                    fmt,
+                    "",
+                    theme,
+                    revision,
+                    link,
+                ));
+            }
         }
     }
 }
@@ -10631,6 +11032,8 @@ fn handle_run_in_para(
 ) {
     let link_href = link.map(|link| link.href.clone());
     let link_anchor = link.and_then(|link| link.anchor.clone());
+    let preserve_comment_boundary =
+        preserve_comment_boundary || field.at_reference_edge(complex_field_boundaries, runs.len());
     // ECMA-376 §17.3.2.25 allows any combination of run content, while
     // §17.16.18 gives fldChar its position in that parent run. Word may serialize
     // the complete begin/instruction/separate/result/end sequence in one CT_R,
@@ -10703,9 +11106,13 @@ fn handle_run_in_para(
                 }
 
                 match attr_w(child, "fldCharType").as_deref() {
-                    Some("begin") => {
-                        begin_complex_field(field, r_node, &mut checkbox_cache, &mut control_fmt)
-                    }
+                    Some("begin") => begin_complex_field(
+                        field,
+                        r_node,
+                        child,
+                        &mut checkbox_cache,
+                        &mut control_fmt,
+                    ),
                     Some("separate") => {
                         separate_complex_field(field, runs, complex_field_boundaries)
                     }
@@ -10720,6 +11127,8 @@ fn handle_run_in_para(
                     ),
                     _ => {}
                 }
+                preserve_segment_boundary |=
+                    field.at_reference_edge(complex_field_boundaries, runs.len());
                 continue;
             }
 
@@ -10916,7 +11325,13 @@ fn complex_field_boundary(
         field_type: frame.field_type.clone(),
         instruction: frame.instruction.trim().to_string(),
         hyperlink_anchor: frame.hyperlink_anchor.clone(),
+        locked: frame.locked && is_reference(&frame.field_type, &frame.instruction),
     }
+}
+
+/// Whether layout computes the result of a complex field.
+fn is_reference(field_type: &str, instruction: &str) -> bool {
+    field_type == "pageRef" || crate::style_references::is_field(instruction)
 }
 
 fn extract_text_from_runs(node: roxmltree::Node) -> String {
@@ -11337,6 +11752,7 @@ fn make_field_run(
         highlight: fmt.highlight.clone(),
         emphasis_mark: fmt.emphasis_mark.clone(),
         typography_acquisition: Some(run_typography_wire(fmt, None, revision)),
+        locked: false,
     }))
 }
 
@@ -11793,6 +12209,7 @@ fn parse_run_inner(
                 if !text.is_empty() {
                     let this = TextRun {
                         text,
+                        character_style_id: None,
                         no_break_before: false,
                         no_break_after: false,
                         no_break_hyphen_offsets: Vec::new(),
@@ -11801,6 +12218,7 @@ fn parse_run_inner(
                         symbol_character: false,
                         space_advance_pt: None,
                         list_label: None,
+                        field_value: false,
                         bold,
                         italic,
                         underline,
@@ -11896,12 +12314,14 @@ fn parse_run_inner(
                 PARSED_SEPARATOR_MARKERS.with(|markers| markers.borrow_mut().push((kind, omitted)));
                 let this = TextRun {
                     text: String::new(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
                     space_advance_pt: None,
                     list_label: None,
+                    field_value: false,
                     bold,
                     italic,
                     underline,
@@ -11990,6 +12410,7 @@ fn parse_run_inner(
                         .or_else(|| font_family.clone());
                     runs.push(DocRun::Text(Box::new(TextRun {
                         text: c.to_string(),
+                        character_style_id: None,
                         no_break_before: false,
                         no_break_after: false,
                         no_break_hyphen_offsets: Vec::new(),
@@ -11998,6 +12419,7 @@ fn parse_run_inner(
                         symbol_character: true,
                         space_advance_pt: None,
                         list_label: None,
+                        field_value: false,
                         bold,
                         italic,
                         underline,
@@ -12064,6 +12486,7 @@ fn parse_run_inner(
                 // w:tab emits a horizontal tab character; layout handles tab stop alignment.
                 runs.push(DocRun::Text(Box::new(TextRun {
                     text: "\t".to_string(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
@@ -12072,6 +12495,7 @@ fn parse_run_inner(
                     symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
+                    field_value: false,
                     bold,
                     italic,
                     underline,
@@ -12201,6 +12625,7 @@ fn parse_run_inner(
                 // collapses to one run and the boundary vanishes entirely.
                 let optional = child.tag_name().name() == "softHyphen";
                 let this = TextRun {
+                    character_style_id: None,
                     text: if optional {
                         String::new()
                     } else {
@@ -12211,6 +12636,7 @@ fn parse_run_inner(
                     symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
+                    field_value: false,
                     // If the hyphen cannot merge with the previous text run,
                     // this provenance closes the otherwise breakable run
                     // boundary for every formatting/revision/comment reason.
@@ -12459,6 +12885,7 @@ fn parse_run_inner(
                 let id_str = attr_w(child, "id").unwrap_or_default();
                 runs.push(DocRun::Text(Box::new(TextRun {
                     text: id_str.clone(),
+                    character_style_id: None,
                     no_break_before: false,
                     no_break_after: false,
                     no_break_hyphen_offsets: Vec::new(),
@@ -12467,6 +12894,7 @@ fn parse_run_inner(
                     symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
+                    field_value: false,
                     bold,
                     italic,
                     underline,
@@ -12775,6 +13203,8 @@ struct InlineBlip {
     rotation: f64,
     flip_h: bool,
     flip_v: bool,
+    outline: Option<Box<PictureOutline>>,
+    geometry: Option<Box<PictureGeometry>>,
 }
 
 /// Resolve a single picture drawing: the first `<a:blip>` of the container's
@@ -12815,7 +13245,8 @@ fn resolve_inline_blip(
     // picture's orientation. wp:extent owns layout size, while these facts
     // own paint and rotWithShape=false inside the recursive blip evaluator.
     // Restrict lookup to this blip's picture, never a nested text-box drawing.
-    let (rotation, flip_h, flip_v) = picture_orientation(blip_fill.and_then(|fill| fill.parent()));
+    let picture = blip_fill.and_then(|fill| fill.parent());
+    let (rotation, flip_h, flip_v) = picture_orientation(picture);
     Some(InlineBlip {
         image_path,
         mime_type,
@@ -12829,6 +13260,8 @@ fn resolve_inline_blip(
         rotation,
         flip_h,
         flip_v,
+        outline: picture.and_then(|pic| picture_outline(pic, theme)),
+        geometry: picture.and_then(picture_geometry),
     })
 }
 
@@ -13423,6 +13856,7 @@ fn parse_drawing_container(
                         .filter(|degrees| *degrees != 0.0);
                     return vec![DocRun::Shape(Box::new(ShapeRun {
                         inline: true,
+                        inline_object_origin: Some(InlineObjectOrigin::DrawingMl),
                         inline_group_rotation: group_rotation,
                         width_pt,
                         height_pt,
@@ -13496,6 +13930,8 @@ fn parse_drawing_container(
             rotation,
             flip_h,
             flip_v,
+            outline,
+            geometry,
         } = match resolve_inline_blip(container, media_map, theme) {
             Some(b) => b,
             None => {
@@ -13545,6 +13981,8 @@ fn parse_drawing_container(
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline,
+            geometry,
         }))];
     }
 
@@ -13759,6 +14197,8 @@ fn parse_drawing_container(
         rotation,
         flip_h,
         flip_v,
+        outline,
+        geometry,
     } = match resolve_inline_blip(container, media_map, theme) {
         Some(b) => b,
         None => {
@@ -13815,6 +14255,8 @@ fn parse_drawing_container(
         anchor_y_relative_from: rel_v.clone(),
         anchor_acquisition: Some(anchor_acquisition),
         list_label: None,
+        outline,
+        geometry,
     }))]
 }
 
@@ -14991,6 +15433,8 @@ fn parse_group_pic(
             ..Default::default()
         }),
         list_label: None,
+        outline: picture_outline(pic, theme),
+        geometry: picture_geometry(pic),
     })
 }
 
@@ -15397,28 +15841,7 @@ fn parse_wsp_shape(
     let anchor_x_pt = anchor_pos_x + local_x_pt;
     let anchor_y_pt = anchor_pos_y + local_y_pt;
 
-    let (subpaths, subpath_paint, preset_geometry, adj_values) = if let Some(cg) = cust_geom {
-        let (subpaths, paint) = parse_custom_geometry_with_paint(cg, cx, cy);
-        (subpaths, paint, None, Vec::new())
-    } else {
-        // Defer prstGeom rendering to core's buildShapePath. Carry the preset
-        // name + adjustment values so the renderer can call into the shared
-        // catalog (matches pptx coverage: ellipse, roundRect, triangles,
-        // arrows, callouts, ribbons, …). Unknown presets are still passed
-        // through; buildShapePath falls back to rect for anything it doesn't
-        // recognize.
-        let prst_node = sp_pr
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "prstGeom");
-        let prst = prst_node
-            .and_then(|n| n.attribute("prst"))
-            .unwrap_or("rect")
-            .to_string();
-        let adj_values = prst_node
-            .map(ooxml_common::preset_geometry::parse_preset_adj)
-            .unwrap_or_default();
-        (Vec::new(), Vec::new(), Some(prst), adj_values)
-    };
+    let (subpaths, subpath_paint, preset_geometry, adj_values) = drawing_geometry(sp_pr, cx, cy);
     if subpaths.is_empty() && preset_geometry.is_none() {
         return None;
     }
@@ -15443,30 +15866,7 @@ fn parse_wsp_shape(
             })
             .and_then(|fr| resolve_fill_ref(fr, theme)),
     };
-    let style_line = style_node
-        .and_then(|st| {
-            st.children()
-                .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
-        })
-        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
-    let ln_node = sp_pr
-        .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "ln");
-    let effective_line = ln_node
-        .map(|line| {
-            let local = ooxml_common::line::parse_line_properties(
-                line,
-                &DocxSchemeResolver {
-                    theme,
-                    placeholder_color: None,
-                },
-                ooxml_common::color::TintMode::WordLiteral,
-            );
-            style_line
-                .as_ref()
-                .map_or_else(|| local.clone(), |style| local.with_fallback(style))
-        })
-        .or(style_line);
+    let effective_line = effective_drawing_line(sp_pr, style_node, theme);
     let line_wire = effective_line
         .as_ref()
         .map(docx_line_wire_properties)
@@ -15966,7 +16366,6 @@ fn extract_simple_paragraph_text(
     if let Some(rpr) = ppr_node.and_then(|ppr| child_w(ppr, "rPr")) {
         apply_run(&mut mark_run, &parse_run_fmt(rpr));
     }
-    let paragraph_style = style_map.resolve_paragraph_style_layer(style_id.as_deref());
     let direct_numbering = ppr_node.and_then(|ppr| child_w(ppr, "numPr")).is_some();
     let resolve_run_fmt = |rpr_node: Option<roxmltree::Node>| -> RunFmt {
         let mut fmt = base_run.clone();
@@ -16280,34 +16679,47 @@ fn extract_simple_paragraph_text(
     let level = numbering
         .as_ref()
         .and_then(|num| num_map.get_level(num.num_id, num.level));
-    let (indent_left, indent_first, indent_right) = if let Some(l) = level {
-        resolve_numbered_indent_axes(
+    // Boxed: ParaFmt is large, and this frame recurses.
+    let list_style_indents =
+        level.map(|_| Box::new(style_map.resolve_list_style_indents(style_id.as_deref())));
+    let unnumbered = (direct_ind.num_id.or(style_para.num_id) == Some(0)).then(|| {
+        Box::new(unnumbered_indents(
             &direct_ind,
-            &paragraph_style,
-            &style_para,
-            l,
             direct_numbering,
-        )
-    } else {
-        (
-            direct_ind
-                .indent_left
-                .or(style_para.indent_left)
-                .unwrap_or(0.0),
-            direct_ind
-                .indent_first
-                .or(style_para.indent_first)
-                .unwrap_or(0.0),
-            direct_ind
-                .indent_right
-                .or(style_para.indent_right)
-                .unwrap_or(0.0),
-        )
-    };
-    let chars = match level {
-        Some(l) => numbered_character_indents(
+            style_map,
+            style_id.as_deref(),
+        ))
+    });
+    let style_indents = unnumbered.as_deref().unwrap_or(&style_para);
+    let (indent_left, indent_first, indent_right) =
+        if let Some((l, list_style_indents)) = level.zip(list_style_indents.as_deref()) {
+            resolve_numbered_indent_axes(
+                &direct_ind,
+                list_style_indents,
+                &style_para,
+                l,
+                direct_numbering,
+            )
+        } else {
+            (
+                direct_ind
+                    .indent_left
+                    .or(style_indents.indent_left)
+                    .unwrap_or(0.0),
+                direct_ind
+                    .indent_first
+                    .or(style_indents.indent_first)
+                    .unwrap_or(0.0),
+                direct_ind
+                    .indent_right
+                    .or(style_indents.indent_right)
+                    .unwrap_or(0.0),
+            )
+        };
+    let chars = match level.zip(list_style_indents.as_deref()) {
+        Some((l, list_style_indents)) => numbered_character_indents(
             &direct_ind,
-            &paragraph_style,
+            list_style_indents,
             &style_para,
             l,
             direct_numbering,
@@ -16316,13 +16728,13 @@ fn extract_simple_paragraph_text(
             let mut chars = ParaFmt::default();
             chars.indent_left_chars = direct_ind
                 .indent_left_chars
-                .or(style_para.indent_left_chars);
+                .or(style_indents.indent_left_chars);
             chars.indent_right_chars = direct_ind
                 .indent_right_chars
-                .or(style_para.indent_right_chars);
+                .or(style_indents.indent_right_chars);
             chars.indent_first_chars = direct_ind
                 .indent_first_chars
-                .or(style_para.indent_first_chars);
+                .or(style_indents.indent_first_chars);
             chars
         }
     };
@@ -16926,6 +17338,8 @@ fn parse_vml_shape(
                 .or_else(|| spt.is_none().then(|| "rect".into())),
         }
     };
+    // A path, which replaces the preset below, decides by its own sides.
+    let mut is_rectangle = preset_geometry.as_deref() == Some("rect");
     let primitive = if !is_picture && matches!(shape.tag_name().name(), "curve" | "polyline") {
         Some(vml_geometry::primitive(shape)?)
     } else {
@@ -17005,6 +17419,9 @@ fn parse_vml_shape(
             height_pt * physical_scale.1,
         );
         geometry_unavailable = acquired.is_none();
+        is_rectangle = acquired
+            .as_ref()
+            .is_some_and(vml_geometry::Geometry::is_rectangle);
         acquired
     } else {
         None
@@ -17072,7 +17489,7 @@ fn parse_vml_shape(
         .and_then(|node| parse_vml_textpath(node, inherited_text_path_node, text_path_ok));
 
     // §19.1.2.19 style `rotation` — degrees clockwise (default 0).
-    let rotation = vml_css_length_pt(style, "rotation").unwrap_or(0.0);
+    let rotation = vml_css_rotation_deg(style);
 
     // §19.1.2.19 style positioning. `mso-position-horizontal/vertical` give the
     // alignment (absolute|left|center|right|inside|outside); their `-relative`
@@ -17086,6 +17503,7 @@ fn parse_vml_shape(
     // §19.1.2.19 style `z-index` — a negative value places the shape BEHIND the
     // document text (a watermark), matching wp:anchor behindDoc semantics.
     let behind_doc = vml_css_length_pt(style, "z-index").is_some_and(|z| z < 0.0);
+    let z_order = vml_word_z_order(style).1.unwrap_or(0);
 
     // Body blocks from <v:textbox><w:txbxContent>. VML and WPS share the same
     // CT_TxbxContent parser/wire; textPath still suppresses only the legacy
@@ -17232,13 +17650,15 @@ fn parse_vml_shape(
         anchor_x_pt,
         anchor_y_pt,
         anchor_x_from_margin: true,
-        anchor_y_from_para: !behind_doc,
+        // §19.1.2.19: mso-position-vertical-relative is `text` when it is
+        // omitted, in front of and behind the text.
+        anchor_y_from_para: true,
         anchor_x_align,
         anchor_y_align,
         anchor_x_relative_from,
         anchor_y_relative_from,
         behind_doc,
-        z_order: 0,
+        z_order,
         subpaths,
         subpath_paint,
         preset_geometry,
@@ -17293,15 +17713,14 @@ fn parse_vml_shape(
         stroke_dash: resolved_stroke.dash,
         stroke_cap: resolved_stroke.cap,
         // ECMA-376 Part 4 §19.1.2.21 specifies round when joinstyle is
-        // omitted. Library policy: retain the pre-existing miter paint fallback
-        // for omission; applying round regresses rectangle outlines against
-        // Word-exported PDF paths. MS-OE376 §§2.1.1707/.1708/.1712 and the
-        // corresponding MS-OI29500 Part 4 rect/roundrect/stroke notes do not
-        // document a join-default deviation, so this is not a general Office
-        // compatibility rule. Explicit instance/shapetype joins still win;
-        // standalone and grouped leaves share this acquisition path.
-        stroke_join: vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
-            .map(str::to_string),
+        // omitted. Word does so for every outline but a rectangle's, whose
+        // corners it keeps sharp, with or without a shape type number. A
+        // rectangle that is one path of several is round like the others.
+        stroke_join: Some(
+            vml_decoration_attr(shape, shape_type, "stroke", "joinstyle")
+                .unwrap_or(if is_rectangle { "miter" } else { "round" })
+                .to_string(),
+        ),
         // Part 4 §19.1.2.21: VML's miter limit defaults to eight.
         stroke_miter_limit: Some(
             vml_decoration_attr(shape, shape_type, "stroke", "miterlimit")
@@ -17776,6 +18195,19 @@ fn vml_css_length_pt(style: &str, prop: &str) -> Option<f64> {
     vml_css_str(style, prop).and_then(parse_vml_length_pt)
 }
 
+/// The style property `rotation` in degrees clockwise, 0 when absent
+/// (§19.1.2.19). Word writes a turn that is not a whole number of degrees
+/// with the suffix `fd`, in 1/65536 degree.
+fn vml_css_rotation_deg(style: &str) -> f64 {
+    let Some(raw) = vml_css_str(style, "rotation") else {
+        return 0.0;
+    };
+    match raw.strip_suffix("fd") {
+        Some(fixed) => fixed.trim().parse::<f64>().map_or(0.0, |n| n / 65536.0),
+        None => parse_vml_length_pt(raw).unwrap_or(0.0),
+    }
+}
+
 /// Return the last authored declaration for a VML style property. VML uses a
 /// CSS declaration list, and Word follows the CSS cascade for duplicates:
 /// MS-OE376 §2.1.1692(eee) ignores every declaration except the last one.
@@ -17970,16 +18402,13 @@ fn vml_word_anchor_wrap(
     let wrap = shape
         .children()
         .find(|child| child.is_element() && child.tag_name().name() == "wrap");
-    let authored = wrap.and_then(|node| {
-        node.attribute("type")
-            .or_else(|| vml_css_str(style, "mso-wrap-style"))
-    });
-    // Part 4 §19.3.2.6 is explicit: omitting `<w10:wrap>` means that no text
-    // wrapping is performed. When the element exists but omits `type`, Word's
-    // persisted `mso-wrap-style` supplies the value; otherwise its established
-    // VML default is square.
-    let effective = wrap.map(|_| authored.unwrap_or("square"));
-    let kind = match effective {
+    // Part 4 §19.3.2.6: without `<w10:wrap>` no text wrapping is performed.
+    // With the element but without `type`, which the specification leaves
+    // open, neither (`word-vml-untyped-wrap-none` in the renderer
+    // compatibility inventory). The style `mso-wrap-style` (§19.1.2.19) is
+    // about the text inside the shape.
+    let authored = wrap.and_then(|node| node.attribute("type"));
+    let kind = match authored {
         None => AnchorWrapKindWire::None,
         Some("none") => AnchorWrapKindWire::None,
         Some("square") => AnchorWrapKindWire::Square,
@@ -18021,7 +18450,7 @@ fn vml_word_anchor_wrap(
             .map(|value| vec![format!("vml:{value}")])
             .unwrap_or_else(|| {
                 vec![if wrap.is_some() {
-                    "vml:square-default".to_string()
+                    "vml:type-omitted".to_string()
                 } else {
                     "vml:wrap-omitted".to_string()
                 }]
@@ -18198,10 +18627,10 @@ fn vml_word_z_order(style: &str) -> (bool, Option<u32>, AnchorValueStatusWire) {
     };
     // ECMA-376 Part 4 §19.1.2.19 defines signed VML z-index ordering;
     // DrawingML §20.4.2.3 defines unsigned relativeHeight separately. Word
-    // writes comparable positive values for shapes in the same foreground
-    // layer, so retain those values for the shared page sorter. Negative VML
-    // shapes belong to its separate behind-document layer; bias only that
-    // range into u32 to preserve order within that layer.
+    // stacks both alike by these numbers in front of the text. Behind it, z-index
+    // is relativeHeight less 0x1E000000 where Word writes one shape in both
+    // forms, but documents with few shapes show every VML shape over every
+    // DrawingML one: bias the range to stand above it, in its own order.
     (
         signed < 0,
         Some(if signed < 0 {
@@ -18382,27 +18811,86 @@ fn vml_word_anchor_acquisition_in_frames(
 
 /// Resolve a VML color value (ECMA-376 Part 4 §19.1.2 — `fillcolor` /
 /// `strokecolor`, or a CSS color word) to the renderer's 6-hex form WITHOUT a
-/// leading `#`. Accepts `#rrggbb` / `rrggbb` hex and the CSS/VML named colors
-/// (`silver`, `black`, `red`, …) resolved through the shared
-/// `ooxml_common::theme::preset_color` table. `None` for an unrecognized value
-/// (e.g. `windowText`, a palette-relative token we don't model here).
+/// leading `#`. Accepts `#rrggbb` / `rrggbb` hex, the forms Office adds in
+/// MS-OI29500 §2.1.1893 — `#rgb` (d), `rgb(r,g,b)` (b) and the system palette
+/// entries (a) — and the CSS/VML named colors (`silver`, `black`, `red`, …)
+/// resolved through the shared `ooxml_common::theme::preset_color` table.
+/// `None` for an unrecognized value.
 ///
 /// Part 4 §20.1.2.3 ST_ColorType: "An optional index can be stored in square
 /// brackets following the color and a space" (Word writes e.g.
 /// `#4f81bd [3204]`). The index is application palette metadata; the colour
 /// before it is the value.
 fn vml_color_hex6(c: &str) -> Option<String> {
-    let c = match c.trim().split_once(' ') {
-        Some((color, index)) if index.trim().starts_with('[') && index.trim().ends_with(']') => {
-            color
-        }
+    let c = match c.trim().rsplit_once(' ') {
+        Some((color, index)) if index.starts_with('[') && index.ends_with(']') => color,
         _ => c,
     };
-    let s = c.trim().trim_start_matches('#');
-    if s.len() == 6 && s.chars().all(|ch| ch.is_ascii_hexdigit()) {
+    let c = c.trim();
+    let is_hex = |s: &str| s.chars().all(|ch| ch.is_ascii_hexdigit());
+    if let Some(short) = c.strip_prefix('#').filter(|s| s.len() == 3 && is_hex(s)) {
+        return Some(
+            short
+                .chars()
+                .flat_map(|digit| [digit.to_ascii_lowercase(); 2])
+                .collect(),
+        );
+    }
+    let s = c.trim_start_matches('#').trim();
+    if s.len() == 6 && is_hex(s) {
         return Some(s.to_ascii_lowercase());
     }
-    ooxml_common::theme::preset_color(s.trim()).map(|hex| hex.to_ascii_lowercase())
+    let lower = s.to_ascii_lowercase();
+    if let Some(channels) = lower
+        .strip_prefix("rgb(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let channels = channels
+            .split(',')
+            .map(|channel| channel.trim().parse::<u8>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        let [red, green, blue] = channels[..] else {
+            return None;
+        };
+        return Some(format!("{red:02x}{green:02x}{blue:02x}"));
+    }
+    // Colour names are matched without regard to case.
+    vml_system_color(&lower)
+        .map(str::to_string)
+        .or_else(|| ooxml_common::theme::preset_color(s))
+        .or_else(|| ooxml_common::theme::preset_color(&lower))
+        .map(|hex| hex.to_ascii_lowercase())
+}
+
+/// The palette entries of MS-OI29500 §2.1.1893(a), by lower-case name. The
+/// value belongs to the desktop of whoever opens the file; these are the
+/// defaults of Windows 10 and 11.
+fn vml_system_color(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "window" | "highlighttext" | "buttonhighlight" | "threedhighlight" => "ffffff",
+        "windowtext"
+        | "captiontext"
+        | "inactivecaptiontext"
+        | "buttontext"
+        | "infotext"
+        | "menutext"
+        | "background" => "000000",
+        "buttonface" | "threedface" | "menu" => "f0f0f0",
+        "buttonshadow" | "threedshadow" => "a0a0a0",
+        "threedlightshadow" => "e3e3e3",
+        "threeddarkshadow" => "696969",
+        "infobackground" => "ffffe1",
+        "highlight" => "0078d7",
+        "graytext" => "6d6d6d",
+        "activecaption" => "99b4d1",
+        "inactivecaption" => "bfcddb",
+        "activeborder" => "b4b4b4",
+        "inactiveborder" => "f4f7fc",
+        "appworkspace" => "ababab",
+        "scrollbar" => "c8c8c8",
+        "windowframe" => "646464",
+        _ => return None,
+    })
 }
 
 /// Parse a VML `<v:fill opacity>` value (§19.1.2.5). The opacity is a number in
@@ -18573,7 +19061,7 @@ fn vml_image_run(
         src_rect: vml_image_crop(imagedata),
         width_pt,
         height_pt,
-        rotation: vml_css_length_pt(style, "rotation").unwrap_or(0.0),
+        rotation: vml_css_rotation_deg(style),
         flip_h: vml_css_str(style, "flip").is_some_and(|value| value.contains('x')),
         flip_v: vml_css_str(style, "flip").is_some_and(|value| value.contains('y')),
         anchor,
@@ -18598,6 +19086,8 @@ fn vml_image_run(
         anchor_y_relative_from,
         anchor_acquisition,
         list_label: None,
+        outline: None,
+        geometry: None,
     };
     // Every VML picture path shares the effective imagedata effects.
     vml_image::apply_effects(&mut picture, shape, definition);
@@ -18831,10 +19321,8 @@ fn parse_shape_fill(
                 };
                 return FillSpec::Explicit(Box::new(ShapeFill::Image {
                     vml: None,
-                    // §20.1.8.14 xsd:unsignedInt; an unparsable value is absent.
-                    dpi: child
-                        .attribute("dpi")
-                        .and_then(|value| value.trim().parse::<u32>().ok()),
+                    // The dpi attribute stays unread: Office does not support it
+                    // ([MS-OI29500] §21.3.2.2(a)); the picture's own sizes a tile.
                     image_path,
                     mime_type,
                     svg_image_path,
@@ -18895,6 +19383,116 @@ fn resolve_wps_line_ref(
             .map(|color| ooxml_common::line::LinePaint::Solid { color: Some(color) });
     }
     Some(properties)
+}
+
+/// The `a:ln` of a `spPr`, completed by the theme line its `style` refers to.
+fn effective_drawing_line(
+    sp_pr: roxmltree::Node,
+    style_node: Option<roxmltree::Node>,
+    theme: &ThemeColors,
+) -> Option<ooxml_common::line::LineProperties> {
+    let style_line = style_node
+        .and_then(|st| {
+            st.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
+        })
+        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
+    let ln_node = sp_pr
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "ln");
+    ln_node
+        .map(|line| {
+            let local = ooxml_common::line::parse_line_properties(
+                line,
+                &DocxSchemeResolver {
+                    theme,
+                    placeholder_color: None,
+                },
+                ooxml_common::color::TintMode::WordLiteral,
+            );
+            style_line
+                .as_ref()
+                .map_or_else(|| local.clone(), |style| local.with_fallback(style))
+        })
+        .or(style_line)
+}
+
+/// The paths of a `spPr` with `a:custGeom`, else its preset (a rectangle when it
+/// states none) and adjustments.
+fn drawing_geometry(sp_pr: roxmltree::Node, cx: f64, cy: f64) -> DrawingGeometry {
+    let child = |name: &str| {
+        sp_pr
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+    };
+    if let Some(cg) = child("custGeom") {
+        let (subpaths, paint) = parse_custom_geometry_with_paint(cg, cx, cy);
+        return (subpaths, paint, None, Vec::new());
+    }
+    // The renderer reads the name and adjustments with the preset engine shared
+    // with PPTX, which draws a preset it does not know as a rectangle.
+    let prst_node = child("prstGeom");
+    let prst = prst_node
+        .and_then(|n| n.attribute("prst"))
+        .unwrap_or("rect")
+        .to_string();
+    let adj_values = prst_node
+        .map(ooxml_common::preset_geometry::parse_preset_adj)
+        .unwrap_or_default();
+    (Vec::new(), Vec::new(), Some(prst), adj_values)
+}
+
+type DrawingGeometry = (
+    Vec<Vec<PathCmd>>,
+    Vec<PathPaint>,
+    Option<String>,
+    Vec<Option<f64>>,
+);
+
+/// The geometry that cuts a `pic:pic`, or `None` for its whole box.
+fn picture_geometry(pic: roxmltree::Node) -> Option<Box<PictureGeometry>> {
+    let sp_pr = pic
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "spPr")?;
+    let size = |name: &str| {
+        sp_pr
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "ext" && n.has_attribute("cx"))
+            .and_then(|ext| ext.attribute(name)?.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    let (subpaths, subpath_paint, preset_geometry, adj_values) =
+        drawing_geometry(sp_pr, size("cx"), size("cy"));
+    if subpaths.is_empty() && preset_geometry.as_deref().is_none_or(|name| name == "rect") {
+        return None;
+    }
+    Some(Box::new(PictureGeometry {
+        subpaths,
+        subpath_paint,
+        preset_geometry,
+        adj_values,
+    }))
+}
+
+/// The painted outline of a `pic:pic`. Word draws it outside the picture and
+/// ignores `a:ln@algn`.
+fn picture_outline(pic: roxmltree::Node, theme: &ThemeColors) -> Option<Box<PictureOutline>> {
+    let child = |name: &str| {
+        pic.children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+    };
+    let line = effective_drawing_line(child("spPr")?, child("style"), theme)?;
+    let wire = docx_line_wire_properties(&line);
+    Some(Box::new(PictureOutline {
+        stroke: wire.stroke?,
+        stroke_width: wire.width,
+        stroke_fill: wire.fill,
+        stroke_dash: wire.dash,
+        stroke_custom_dash: wire.custom_dash,
+        stroke_cap: wire.cap,
+        stroke_join: wire.join,
+        stroke_miter_limit: wire.miter_limit,
+    }))
 }
 
 fn docx_line_end(end: &ooxml_common::line::LineEnd) -> Option<LineEnd> {
@@ -19425,6 +20023,7 @@ fn parse_docx_chart_with_style_parts_and_images(
         &mut false,
         None,
         None,
+        None,
     )
 }
 
@@ -19438,6 +20037,7 @@ fn parse_docx_chart_with_provenance(
     exact_chartex_root: &mut bool,
     limit_reporter: Option<&ooxml_common::package_session::PackageLimitReporter>,
     retention_key: Option<ooxml_common::chart::ChartRetentionKey<'_>>,
+    omitted_switches: Option<bool>,
 ) -> Option<ooxml_common::chart::ChartModel> {
     let doc = parse_guarded(chart_xml).ok()?;
     let root = doc.root_element();
@@ -19468,13 +20068,16 @@ fn parse_docx_chart_with_provenance(
     } else {
         let mut chart = ooxml_common::chart::parse_chart_part(
             root,
-            &ooxml_common::chart::ChartParseContext::new(
-                &resolver,
-                style_xml,
-                color_style_xml,
-                Some(image_resolver),
-                None,
-            ),
+            &ooxml_common::chart::ChartParseContext {
+                omitted_switches,
+                ..ooxml_common::chart::ChartParseContext::new(
+                    &resolver,
+                    style_xml,
+                    color_style_xml,
+                    Some(image_resolver),
+                    None,
+                )
+            },
         )?;
         apply_word_classic_chart_space_frame(&mut chart);
         Some(chart)
@@ -20011,7 +20614,26 @@ fn parse_table_with_diagnostics(
             keys.push("seCell");
         }
         let layers: Vec<&CondFmt> = keys.iter().filter_map(|k| tstyle.cond.get(*k)).collect();
-        merge_cond_layers(&layers)
+        let mut merged = merge_cond_layers(&layers);
+        if (is_first_row || is_last_row) && (is_first_col || is_last_col) {
+            // The borders of a corner cell come from its row before its
+            // column, against the order of §17.7.6. Windows Word 16.0.20625
+            // controls (word-table-corner-cell-borders in the renderer compatibility
+            // inventory) with the built-in Medium List 2 (tblLook 04A0 and
+            // 05E0, modes 14, 15 and none): the header row, which clears its
+            // side borders, has no vertical rule beside its first cell, and
+            // the last row keeps its top rule over the whole width, though
+            // the first and last column conditions state the opposite. The
+            // other properties were not in conflict there and keep the order.
+            for key in [
+                "firstRow", "lastRow", "nwCell", "neCell", "swCell", "seCell",
+            ] {
+                if let Some(cond) = keys.contains(&key).then(|| tstyle.cond.get(key)).flatten() {
+                    merge_raw_borders(&mut merged.borders, &cond.borders);
+                }
+            }
+        }
+        merged
     };
 
     let mut rows = vec![];
@@ -20032,11 +20654,7 @@ fn parse_table_with_diagnostics(
         let mut grid_col = 0usize;
         let mut cell_conds: Vec<CondFmt> = Vec::with_capacity(tc_nodes.len());
         for tc in &tc_nodes {
-            let span: usize = child_w(*tc, "tcPr")
-                .and_then(|p| child_w(p, "gridSpan"))
-                .and_then(|g| attr_w(g, "val"))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1);
+            let span = grid_span(child_w(*tc, "tcPr")) as usize;
             let cell_cnf = child_w(*tc, "tcPr")
                 .and_then(|p| child_w(p, "cnfStyle"))
                 .and_then(|c| attr_w(c, "val"));
@@ -20450,11 +21068,7 @@ fn parse_table_cell(
 ) -> DocTableCell {
     let tc_pr = child_w(node, "tcPr");
 
-    let col_span = tc_pr
-        .and_then(|p| child_w(p, "gridSpan"))
-        .and_then(|g| attr_w(g, "val"))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
+    let col_span = grid_span(tc_pr);
 
     // ECMA-376 §17.4.84: ST_Merge default is "continue", so a <w:vMerge/>
     // element with no val attribute means the cell continues the merged
@@ -20588,6 +21202,7 @@ fn parse_table_cell(
                 if style_map.keeps_space_of_same_style_in_tables {
                     paragraph.contextual_spacing = false;
                 }
+                paragraph.bookmarks_before = crate::loose_bookmarks::before_cell_paragraph(child);
                 content.push(CellElement::Paragraph(Box::new(paragraph)));
             }
             // A nested table resolves its OWN table style + conditional
@@ -20862,11 +21477,25 @@ fn apply_style_borders(dst: &mut TableBorders, src: &RawTblBorders) {
     }
 }
 
+/// Resource limit: every grid column takes memory in the layout, and a span
+/// can name billions of them. Word itself makes tables of up to 63 columns.
+const MAX_GRID_SPAN: u32 = 1000;
+
+/// ECMA-376 §17.4.17 `<w:gridSpan>` of a cell with the properties `tc_pr`.
+fn grid_span(tc_pr: Option<roxmltree::Node>) -> u32 {
+    tc_pr
+        .and_then(|p| child_w(p, "gridSpan"))
+        .and_then(|g| attr_w(g, "val"))
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1)
+        .min(MAX_GRID_SPAN)
+}
+
 fn parse_border_spec(node: roxmltree::Node) -> BorderSpec {
     let style = attr_w(node, "val").unwrap_or_else(|| "none".to_string());
     let width = attr_w(node, "sz")
         .map(|v| {
-            v.parse::<f64>().unwrap_or(4.0) / 8.0 // eighth-points → pt
+            v.parse::<f64>().unwrap_or(4.0).max(0.0) / 8.0 // eighth-points → pt
         })
         .unwrap_or(0.5);
     let color = attr_w(node, "color")
@@ -21043,6 +21672,7 @@ mod tests {
                             field_type: "other".into(),
                             instruction: String::new(),
                             hyperlink_anchor: None,
+                            locked: false,
                         });
                 }
                 // The previous normalizer plus `endsAtHardBreak` on every
@@ -22256,6 +22886,7 @@ mod tests {
             &mut run_revisions,
             &mut complex_field_boundaries,
             &mut comment_marks,
+            &mut None,
             None,
             None,
             &mut field,
@@ -23656,6 +24287,8 @@ mod tests {
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline: None,
+            geometry: None,
         };
         let cases: Vec<(DocRun, &str)> = vec![
             (DocRun::Text(Box::default()), "text"),
@@ -24639,6 +25272,190 @@ mod math_jc_tests {
         assert_eq!(first_math_jc(&p), Some(&None));
     }
 
+    #[test]
+    fn omath_alone_in_its_paragraph_is_a_display() {
+        let display = |around: &str| {
+            let om = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+            parse_p(&around.replace("OM", om))
+                .runs
+                .iter()
+                .find_map(|r| match r {
+                    DocRun::Math { display, .. } => Some(*display),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(display("OM"));
+        assert!(display(
+            r#"<w:pPr><w:jc w:val="left"/></w:pPr><w:bookmarkStart w:id="1" w:name="a"/>OM<w:bookmarkEnd w:id="1"/><w:r><w:rPr><w:b/></w:rPr></w:r>"#
+        ));
+        assert!(!display(
+            r#"OM<w:r><w:t xml:space="preserve"> </w:t></w:r>"#
+        ));
+        assert!(!display("<w:r><w:tab/></w:r>OM"));
+        assert!(display("OMOM"));
+        assert!(display(r#"<w:ins w:id="2" w:author="A">OM</w:ins>"#));
+        assert!(!display(r#"<w:hyperlink w:anchor="a">OM</w:hyperlink>"#));
+    }
+
+    #[test]
+    fn deleted_content_beside_an_equation_shows_only_with_markup() {
+        let paragraph = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:del w:id="1" w:author="A"><w:r><w:delText>gone</w:delText></w:r></w:del><m:oMath/></w:p>"#;
+        let document = roxmltree::Document::parse(paragraph).unwrap();
+        let equation = document.root_element().last_element_child().unwrap();
+        assert!(!crate::math::is_alone_in_paragraph(equation, false));
+        assert!(crate::math::is_alone_in_paragraph(equation, true));
+    }
+
+    #[test]
+    fn a_line_break_in_an_equation_starts_a_line_of_the_paragraph() {
+        let kinds = |inner: &str| {
+            let run = |r: &DocRun| match r {
+                DocRun::Math { nodes, .. } => crate::math::nodes_to_text(nodes),
+                DocRun::Break {
+                    break_type: BreakType::Line,
+                    ..
+                } => "/".to_string(),
+                _ => "?".to_string(),
+            };
+            parse_p(inner).runs.iter().map(run).collect::<String>()
+        };
+        let r = |x: &str| format!("<m:r>{x}</m:r>");
+        let (x, y, br) = (r("<m:t>x</m:t>"), r("<m:t>y</m:t>"), r("<w:br/>"));
+        let display =
+            format!("<m:oMathPara><m:oMath>{x}{br}</m:oMath><m:oMath>{y}</m:oMath></m:oMathPara>");
+        assert_eq!(kinds(&display), "x/y");
+        assert_eq!(
+            kinds(&format!("<m:oMath>{x}{br}{br}{y}{br}</m:oMath>")),
+            "x//y/"
+        );
+        assert_eq!(kinds(&format!("<m:oMath>{x}{y}</m:oMath>")), "xy");
+    }
+
+    #[test]
+    fn normal_text_in_an_equation_takes_bold_and_italic_of_its_run() {
+        let (_, nodes) = first_math(
+            r#"<m:oMath><m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:b/><w:i/></w:rPr><m:t>if</m:t></m:r></m:oMath>"#,
+        );
+        assert!(nodes.contains(r#""style":"boldItalic""#), "{nodes}");
+    }
+
+    fn first_math(inner: &str) -> (f64, String) {
+        parse_p(inner)
+            .runs
+            .iter()
+            .find_map(|r| match r {
+                DocRun::Math {
+                    nodes, font_size, ..
+                } => Some((*font_size, serde_json::to_string(nodes).unwrap())),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    // ECMA-376 §22.1.2.87 — a math run carries the w:rPr of a text run.
+    #[test]
+    fn omath_takes_the_size_and_colour_of_its_runs() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="36"/><w:color w:val="808080"/></w:rPr><m:t>x</m:t></m:r></m:oMath>"#,
+        );
+        assert_eq!(size, 18.0);
+        assert!(nodes.starts_with(r#"[{"kind":"group""#), "{nodes}");
+        assert!(nodes.ends_with(r#"],"__color":"808080"}]"#), "{nodes}");
+
+        // Plain equations keep their node list.
+        let (size, nodes) = first_math(r#"<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"#);
+        assert_eq!(size, DEFAULT_FONT_SIZE);
+        assert_eq!(nodes, r#"[{"kind":"run","text":"x","style":"italic"}]"#);
+    }
+
+    // §22.1.2.23 — a control without a size has the paragraph's, not the runs'.
+    #[test]
+    fn omath_control_characters_keep_their_own_size() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:d><m:dPr><m:ctrlPr/></m:dPr><m:e><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(nodes.contains(r#""__size":1.0"#), "{nodes}");
+        assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
+    }
+
+    #[test]
+    fn omath_objects_all_have_the_size_of_the_first_control() {
+        let fraction = |control: &str| {
+            format!(
+                r#"<m:f><m:fPr>{control}</m:fPr><m:num><m:r><w:rPr><w:sz w:val="24"/></w:rPr><m:t>a</m:t></m:r></m:num><m:den/></m:f>"#
+            )
+        };
+        let control =
+            |size: u8| format!(r#"<m:ctrlPr><w:rPr><w:sz w:val="{size}"/></w:rPr></m:ctrlPr>"#);
+        let nodes = |first: &str, second: &str| {
+            first_math(&format!(
+                "<m:oMath>{}{}</m:oMath>",
+                fraction(first),
+                fraction(second)
+            ))
+            .1
+        };
+        let (large, small) = (control(48), control(24));
+        let mixed = nodes(&large, &small);
+        assert_eq!(mixed.matches(r#""__size":2.0"#).count(), 2, "{mixed}");
+        let plain = nodes(&small, &large);
+        assert!(!plain.contains("__size"), "{plain}");
+        // Without a control, the size of the paragraph.
+        let paragraph = nodes("", &large);
+        assert!(!paragraph.contains(r#""__size":2.0"#), "{paragraph}");
+        // After a run, the size of that run.
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x=</m:t></m:r><m:f><m:num><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>a</m:t></m:r></m:num><m:den/></m:f></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(!nodes.contains("__size"), "{nodes}");
+        // Also where the object states another one, and from a tracked run.
+        let run = r#"<m:r><w:rPr><w:sz w:val="24"/></w:rPr><m:t>x</m:t></m:r>"#;
+        for before in [
+            run.to_string(),
+            format!(r#"<w:ins w:id="1" w:author="A">{run}</w:ins>"#),
+            format!(r#"<w:del w:id="1" w:author="A">{run}</w:del>"#),
+        ] {
+            let (size, nodes) =
+                first_math(&format!("<m:oMath>{before}{}</m:oMath>", fraction(&large)));
+            assert_eq!(size, 12.0);
+            assert!(!nodes.contains("__size"), "{nodes}");
+        }
+    }
+
+    #[test]
+    fn omath_objects_read_a_tracked_control() {
+        for (open, close) in [
+            (r#"<w:ins w:id="1" w:author="A">"#, "</w:ins>"),
+            (r#"<w:del w:id="1" w:author="A">"#, "</w:del>"),
+        ] {
+            let (size, _) = first_math(&format!(
+                r#"<m:oMath><m:f><m:fPr><m:ctrlPr>{open}<w:rPr><w:sz w:val="48"/></w:rPr>{close}</m:ctrlPr></m:fPr><m:num/><m:den/></m:f></m:oMath>"#
+            ));
+            assert_eq!(size, 24.0);
+        }
+    }
+
+    #[test]
+    fn omath_objects_without_control_properties_take_the_paragraph_size() {
+        let (size, nodes) = first_math(
+            r#"<m:oMath><m:d><m:e><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#,
+        );
+        assert_eq!(size, 20.0);
+        assert!(nodes.contains(r#""__size":1.0"#), "{nodes}");
+        assert!(nodes.ends_with(r#""__size":0.5}]"#), "{nodes}");
+        // A size of zero is none.
+        let (_, zero) = first_math(
+            r#"<m:oMath><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r><m:r><w:rPr><w:sz w:val="0"/></w:rPr><m:t>y</m:t></m:r></m:oMath>"#,
+        );
+        assert!(!zero.contains("__size"), "{zero}");
+        let (_, plain) =
+            first_math(r#"<m:oMath><m:d><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:oMath>"#);
+        assert!(!plain.contains("__size"), "{plain}");
+    }
+
     // ECMA-376 §17.13.6.2 — a `<w:bookmarkStart w:name>` at the head of a
     // paragraph is collected as an internal-link destination name.
     #[test]
@@ -24704,6 +25521,42 @@ mod math_jc_tests {
     }
 
     // ECMA-376 §22.1.2.30 `m:defJc` — document-wide default math justification in
+    // ECMA-376 §22.1.2.62: the settings part's m:mathPr applies to every equation.
+    #[test]
+    fn math_properties_of_the_settings_part_reach_the_equations() {
+        use std::io::{Cursor, Write};
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+        let mut bytes = Vec::new();
+        let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+        write_test_content_types(&mut archive);
+        for (path, xml) in [
+            (
+                "word/document.xml",
+                format!(
+                    r#"<w:document {NS}><w:body><w:p><m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath></m:oMathPara></w:p></w:body></w:document>"#
+                ),
+            ),
+            (
+                "word/settings.xml",
+                format!(
+                    r#"<w:settings {NS}><m:mathPr><m:naryLim m:val="subSup"/></m:mathPr></w:settings>"#
+                ),
+            ),
+        ] {
+            archive
+                .start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(xml.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+        let document = open_zip(bytes)
+            .unwrap()
+            .run_operation("math-settings", parse)
+            .unwrap();
+        let json = serde_json::to_string(&document.body).unwrap();
+        assert!(json.contains(r#""limLoc":"subSup""#), "{json}");
+    }
+
     // `word/settings.xml` `m:mathPr` surfaces as `math_def_jc`; absent ⇒ None.
     #[test]
     fn settings_defjc_surfaces() {
@@ -24844,6 +25697,19 @@ mod math_jc_tests {
             Some(false)
         );
         assert!(parse("").is_none());
+    }
+
+    // Part 4 §14.8.3.29 alone keeps the settings, as wpJustification does.
+    #[test]
+    fn settings_no_leading_surfaces() {
+        let parse = |element: &str| {
+            parse_document_settings(&format!(
+                r#"<w:settings xmlns:w="{W_NS}"><w:compat>{element}</w:compat></w:settings>"#
+            ))
+        };
+        assert!(parse("<w:noLeading/>").unwrap().no_leading);
+        assert!(parse(r#"<w:noLeading w:val="0"/>"#).is_none());
+        assert!(!parse("<w:useFELayout/>").unwrap().no_leading);
     }
 
     // Part 4 §14.8.3.56 alone keeps the settings; switched off it says nothing.
@@ -27330,6 +28196,100 @@ mod footnote_tests {
         );
     }
 
+    /// `word-list-style-indent-scope`: the indents of the nearest style with a
+    /// `w:numPr` and of the styles based on it beat those of the level, the
+    /// indents of its ancestors do not, each axis by itself, and `numId` 0 drops
+    /// them. Body and text box.
+    #[test]
+    fn only_the_style_that_states_the_list_and_its_descendants_keep_their_indents() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:docDefaults><w:pPrDefault><w:pPr><w:ind w:right="60"/></w:pPr></w:pPrDefault></w:docDefaults>
+              <w:style w:type="paragraph" w:default="1" w:styleId="Base">
+                <w:pPr><w:ind w:left="100" w:right="200" w:firstLine="720"/></w:pPr>
+              </w:style>
+              <w:style w:type="paragraph" w:styleId="List"><w:basedOn w:val="Base"/>
+                <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Left"><w:basedOn w:val="Base"/>
+                <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:ind w:left="400"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="LeftChild"><w:basedOn w:val="Left"/>
+                <w:pPr><w:ind w:firstLine="40"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="LeftLevel"><w:basedOn w:val="Left"/>
+                <w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="LeftAgain"><w:basedOn w:val="Left"/>
+                <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Off"><w:basedOn w:val="LeftChild"/>
+                <w:pPr><w:numPr><w:numId w:val="0"/></w:numPr><w:ind w:left="500"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="OffChild"><w:basedOn w:val="Off"/>
+                <w:pPr><w:ind w:firstLine="80"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{ns}"><w:abstractNum w:abstractNumId="1">
+              <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1"/>
+                <w:pPr><w:ind w:left="600" w:hanging="300"/></w:pPr></w:lvl>
+              <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/><w:lvlText w:val="%2"/>
+                <w:pPr><w:ind w:left="900" w:hanging="200"/></w:pPr></w:lvl>
+            </w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#,
+            ns = W_NS
+        );
+        // Left, first line and right in twips; no level states a right indent.
+        for (ppr, expected) in [
+            (r#"<w:pStyle w:val="List"/>"#, (600.0, -300.0, 200.0)),
+            (r#"<w:pStyle w:val="Left"/>"#, (400.0, -300.0, 200.0)),
+            (r#"<w:pStyle w:val="LeftChild"/>"#, (400.0, 40.0, 200.0)),
+            (r#"<w:pStyle w:val="LeftLevel"/>"#, (900.0, -200.0, 200.0)),
+            (r#"<w:pStyle w:val="LeftAgain"/>"#, (600.0, -300.0, 200.0)),
+            (
+                r#"<w:pStyle w:val="List"/><w:ind w:firstLine="0"/>"#,
+                (600.0, 0.0, 200.0),
+            ),
+            (
+                r#"<w:pStyle w:val="LeftChild"/><w:numPr><w:ilvl w:val="1"/></w:numPr>"#,
+                (900.0, -200.0, 200.0),
+            ),
+            // Numbering switched off, by the style and by the paragraph.
+            (r#"<w:pStyle w:val="Off"/>"#, (500.0, 0.0, 0.0)),
+            (r#"<w:pStyle w:val="OffChild"/>"#, (500.0, 80.0, 0.0)),
+            (
+                r#"<w:pStyle w:val="OffChild"/><w:ind w:left="70"/>"#,
+                (70.0, 80.0, 0.0),
+            ),
+            (
+                r#"<w:pStyle w:val="OffChild"/><w:numPr><w:numId w:val="0"/></w:numPr><w:ind w:right="90"/>"#,
+                (0.0, 0.0, 90.0),
+            ),
+            (
+                r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#,
+                (0.0, 0.0, 0.0),
+            ),
+        ] {
+            let body = format!("<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>");
+            let paragraph = first_para_with(&body, &styles, &numbering);
+            let xml = body.replacen("<w:p>", &format!(r#"<w:p xmlns:w="{W_NS}">"#), 1);
+            let mut num_map = NumberingMap::parse(&numbering, &HashMap::new());
+            let boxed = super::extract_simple_paragraph_text(
+                &StyleMap::parse(&styles),
+                &mut num_map,
+                roxmltree::Document::parse(&xml).unwrap().root_element(),
+                &ThemeColors::default(),
+                &HashMap::new(),
+            )
+            .unwrap();
+            for (left, first, right) in [
+                (
+                    paragraph.indent_left,
+                    paragraph.indent_first,
+                    paragraph.indent_right,
+                ),
+                (boxed.indent_left, boxed.indent_first, boxed.indent_right),
+            ] {
+                assert_eq!((left * 20.0, first * 20.0, right * 20.0), expected, "{ppr}");
+            }
+        }
+    }
+
     /// ECMA-376 §17.7.2: when `numPr` is direct formatting, the numbering
     /// definition and its associated paragraph properties are applied in the
     /// final direct-formatting layer. Its level indent therefore overrides
@@ -27501,6 +28461,92 @@ mod footnote_tests {
             "a direct hanging (240 twips → −12 pt) overrides the level's −18, got {}",
             direct_hang.indent_first
         );
+    }
+
+    /// §17.3.1.15, §17.3.1.20: an outline level, of a style or of the
+    /// paragraph, does not keep the paragraph with the next one.
+    #[test]
+    fn outline_level_does_not_imply_keep_next() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+              <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let keep_next = |ppr: &str| {
+            let para = first_para_with(
+                &format!(r#"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#),
+                &styles,
+                "",
+            );
+            (para.outline_level.is_some(), para.keep_next)
+        };
+        assert_eq!(keep_next(r#"<w:pStyle w:val="Heading1"/>"#), (true, false));
+        assert_eq!(keep_next(r#"<w:outlineLvl w:val="2"/>"#), (true, false));
+        assert_eq!(keep_next(r#"<w:pStyle w:val="Heading2"/>"#), (true, true));
+    }
+
+    /// A `w:br` that stands directly in the paragraph breaks the line.
+    #[test]
+    fn line_break_outside_a_run_breaks_the_line() {
+        for attributes in ["", r#" w:type="textWrapping""#] {
+            let para = first_para_with(
+                &format!(
+                    "<w:p><w:r><w:t>a</w:t></w:r><w:br{attributes}/><w:r><w:t>b</w:t></w:r></w:p>"
+                ),
+                "",
+                "",
+            );
+            assert!(
+                matches!(
+                    para.runs.as_slice(),
+                    [
+                        DocRun::Text(_),
+                        DocRun::Break {
+                            break_type: BreakType::Line,
+                            ..
+                        },
+                        DocRun::Text(_)
+                    ]
+                ),
+                "{attributes}: {:?}",
+                para.runs
+            );
+        }
+    }
+
+    /// §17.3.1.12: a numbering level without `w:ind` gives its paragraphs no
+    /// indent, whatever its depth, and leaves that of the paragraph style.
+    #[test]
+    fn numbering_level_without_ind_adds_no_indent() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{ns}">
+              <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+              <w:style w:type="paragraph" w:styleId="Clause"><w:name w:val="Clause"/><w:pPr><w:ind w:left="400" w:hanging="200"/></w:pPr></w:style>
+            </w:styles>"#,
+            ns = W_NS
+        );
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{ns}">
+              <w:abstractNum w:abstractNumId="21"><w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%3."/><w:pPr><w:jc w:val="left"/></w:pPr></w:lvl></w:abstractNum>
+              <w:num w:numId="4"><w:abstractNumId w:val="21"/></w:num>
+            </w:numbering>"#,
+            ns = W_NS
+        );
+        let numbered = |style: &str| {
+            let para = first_para_with(
+                &format!(
+                    r#"<w:p><w:pPr>{style}<w:numPr><w:ilvl w:val="2"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#
+                ),
+                &styles,
+                &numbering,
+            );
+            (para.indent_left, para.indent_first)
+        };
+        assert_eq!(numbered(""), (0.0, 0.0));
+        assert_eq!(numbered(r#"<w:pStyle w:val="Clause"/>"#), (20.0, -10.0));
     }
 
     /// ECMA-376 §17.3.1.12 — a numbering level's first-line indent keeps its SIGN:
@@ -27903,6 +28949,8 @@ mod svg_blip_tests {
             anchor_y_relative_from: None,
             anchor_acquisition: None,
             list_label: None,
+            outline: None,
+            geometry: None,
         };
         let json = serde_json::to_string(&run).expect("serialize");
         assert!(
@@ -28267,6 +29315,31 @@ mod svg_blip_tests {
         };
         assert_eq!(break_count(&separate), 3);
         assert_eq!(break_count(&nested), 1);
+
+        // The break stands before the field's result, so a heading before a
+        // style separator (§17.3.2.36) ends one run further on.
+        let mark = r#"<w:pPr><w:outlineLvl w:val="0"/><w:rPr><w:specVanish/></w:rPr></w:pPr>"#;
+        let heading = format!(
+            r#"<w:p>{mark}<w:r><w:t>A </w:t></w:r>{field}<w:r><w:t> B</w:t></w:r></w:p>
+<w:p><w:r><w:t>Text</w:t></w:r></w:p>{target}"#
+        );
+        let doc = parse_from_bytes_streamed_with_limits(
+            &build_docx_with_media(&heading),
+            None,
+            None,
+            "ref-test",
+        )
+        .expect("valid synthetic document");
+        let ends: Vec<Vec<usize>> = doc
+            .body
+            .iter()
+            .filter_map(|part| match part {
+                BodyElement::Paragraph(p) => p.heading_parts.as_ref(),
+                _ => None,
+            })
+            .map(|parts| parts.iter().map(|part| part.end).collect())
+            .collect();
+        assert_eq!(ends, [[1, 1], [2, 3]]);
     }
 
     /// End-to-end through `parse()`: an inline `<w:drawing>` whose `<a:blip>`
@@ -29667,6 +30740,42 @@ mod anchor_image_relative_from_tests {
         }
     }
 
+    /// Inline, anchored and grouped pictures all carry their outline and
+    /// geometry.
+    #[test]
+    fn every_drawingml_picture_carries_its_outline() {
+        let picture = r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="7" name="p"/><pic:cNvPicPr/></pic:nvPicPr>
+            <pic:blipFill><a:blip r:embed="rIdPng"/></pic:blipFill>
+            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 8594"/></a:avLst></a:prstGeom>
+            <a:ln><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></pic:spPr></pic:pic>"#;
+        let group = format!(
+            r#"<wpg:wgp><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="508000" cy="254000"/><a:chOff x="0" y="0"/><a:chExt cx="508000" cy="254000"/></a:xfrm></wpg:grpSpPr>{picture}</wpg:wgp>"#
+        );
+        let extent = r#"<wp:extent cx="508000" cy="254000"/>"#;
+        let anchor = r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>"#;
+        for (container, position, payload) in [
+            ("inline", "", picture),
+            ("anchor", anchor, picture),
+            ("anchor", anchor, group.as_str()),
+        ] {
+            let body = format!(
+                r#"<w:p><w:r><w:drawing><wp:{container} xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">{position}{extent}<wp:wrapNone/><wp:docPr id="7" name="d"/><a:graphic><a:graphicData uri="u">{payload}</a:graphicData></a:graphic></wp:{container}></w:drawing></w:r></w:p>"#
+            );
+            let doc = parse_from_bytes(&build_docx(&body)).expect("the picture parses");
+            let json = serde_json::to_string(&doc.body).unwrap();
+            assert!(
+                json.contains(r#""__outline":{"stroke":"00FF00","strokeWidth":0.75}"#),
+                "{container}: {json}"
+            );
+            assert!(
+                json.contains(
+                    r#""__geometry":{"presetGeometry":"roundRect","adjValues":[8594.0]}"#
+                ),
+                "{container}: {json}"
+            );
+        }
+    }
+
     #[test]
     fn text_box_story_anchors_flow_inline() {
         const NS: &str = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
@@ -30543,7 +31652,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chart run expected");
@@ -30772,7 +31881,7 @@ mod anchor_image_relative_from_tests {
         let document_xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="3000000"/><wp:docPr id="1" name="Chart 1"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#;
         let document_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
         let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
-        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
+        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Office Word</Application><AppVersion>12.0000</AppVersion></Properties>"#;
         let read = |office_2007: bool| {
             let mut bytes = Vec::new();
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
@@ -30971,7 +32080,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChartEx".to_string(), model);
+        chart_map.insert("rIdChartEx".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one chartex chart run expected");
@@ -31048,7 +32157,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let mut runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         prepend_anchor_host_metrics(
@@ -31168,7 +32277,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("model");
         let mut chart_map: ChartMap = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
 
         let runs = parse_inline_drawing(&style_map, drawing, &media, &chart_map, &theme);
         assert_eq!(runs.len(), 1, "one anchored chart run expected");
@@ -31262,7 +32371,7 @@ mod anchor_image_relative_from_tests {
         )
         .expect("chartex model");
         let mut m: ChartMap = ChartMap::default();
-        m.insert("rId8".to_string(), model);
+        m.insert("rId8".to_string(), model.into());
         Rc::make_mut(&mut m.renderable_chartex_rids).insert("rId8".to_string());
         m
     }
@@ -32216,6 +33325,95 @@ mod column_tests {
             }
         ));
         assert!(matches!(body[2], BodyElement::Paragraph(_)));
+    }
+
+    /// What is drawn beside a page or column break (§17.3.3.1) stays, also
+    /// where no letter stands with it, and blank runs alone still do not make
+    /// a paragraph.
+    #[test]
+    fn a_chunk_beside_a_break_stays_where_something_is_drawn_in_it() {
+        const MATH: &str = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+        const DRAWING: &str = r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="900000" cy="400000"/><wp:docPr id="1" name="c"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="missing"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#;
+        let run = |properties: &str, content: &str| {
+            format!("<w:r><w:rPr>{properties}</w:rPr>{content}</w:r>")
+        };
+        let ptab = |leader: &str| {
+            run(
+                "",
+                &format!(
+                    r#"<w:ptab w:alignment="right" w:relativeTo="margin" w:leader="{leader}"/>"#
+                ),
+            )
+        };
+        let underline = r#"<w:u w:val="single"/>"#;
+        let leader = r#"<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="4000"/></w:tabs>"#;
+        let cases = [
+            ("inline equation", "", MATH.to_string(), true),
+            (
+                "display equation",
+                "",
+                format!(
+                    r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{MATH}</m:oMathPara>"#
+                ),
+                true,
+            ),
+            ("chart without its part", "", DRAWING.to_string(), true),
+            ("underlined tab", "", run(underline, "<w:tab/>"), true),
+            (
+                "underlined no-break space",
+                "",
+                run(underline, "<w:t>\u{a0}</w:t>"),
+                true,
+            ),
+            ("tab with a leader", leader, run("", "<w:tab/>"), true),
+            ("absolute tab with a leader", "", ptab("dot"), true),
+            (
+                "ruby on a space",
+                "",
+                run(
+                    "",
+                    r#"<w:ruby><w:rubyPr><w:hps w:val="10"/></w:rubyPr><w:rt><w:r><w:t>r</w:t></w:r></w:rt><w:rubyBase><w:r><w:t xml:space="preserve"> </w:t></w:r></w:rubyBase></w:ruby>"#,
+                ),
+                true,
+            ),
+            ("tab", "", run("", "<w:tab/>"), false),
+            ("absolute tab", "", ptab("none"), false),
+            (
+                "space",
+                "",
+                run(underline, r#"<w:t xml:space="preserve"> </w:t>"#),
+                false,
+            ),
+            ("line break", "", run("", "<w:br/>"), false),
+        ];
+        for (name, properties, content, stays) in cases {
+            for kind in ["page", "column"] {
+                let hard_break = format!(r#"<w:r><w:br w:type="{kind}"/></w:r>"#);
+                let shape = |inner: String| -> String {
+                    body_from(&format!("<w:p><w:pPr>{properties}</w:pPr>{inner}</w:p>"))
+                        .iter()
+                        .map(|element| match element {
+                            BodyElement::Paragraph(paragraph) if paragraph.runs.is_empty() => '-',
+                            BodyElement::Paragraph(_) => 'P',
+                            _ => '|',
+                        })
+                        .collect()
+                };
+                let text = "<w:r><w:t>text</w:t></w:r>";
+                let before = shape(format!("{content}{hard_break}{text}"));
+                assert_eq!(
+                    before,
+                    if stays { "P|P" } else { "|P" },
+                    "{name} before a {kind} break"
+                );
+                let after = shape(format!("{text}{hard_break}{content}"));
+                assert_eq!(
+                    after,
+                    if stays { "P|P" } else { "P|" },
+                    "{name} after a {kind} break"
+                );
+            }
+        }
     }
 
     /// A plain leading column break preserves its own font for the depth
@@ -35535,6 +36733,65 @@ mod shape_preset_geometry_tests {
         assert_eq!(shape.stroke_width, 0.0);
     }
 
+    /// §20.1.2.2.24, §20.1.4.1.30: the painted outline of a picture, its own or
+    /// that of the theme; `algn` has no effect on it.
+    #[test]
+    fn picture_outline_takes_the_painted_line_of_the_picture() {
+        let outline = |line: &str, style: &str| {
+            let xml = format!(
+                r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <pic:spPr><a:prstGeom prst="rect"/>{line}</pic:spPr>{style}</pic:pic>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            picture_outline(doc.root_element(), &theme_with_complete_line_style())
+                .map(|line| serde_json::to_value(line).unwrap())
+        };
+        let styled =
+            r#"<pic:style><a:lnRef idx="1"><a:srgbClr val="FF0000"/></a:lnRef></pic:style>"#;
+        assert_eq!(
+            outline(
+                r#"<a:ln w="19050" algn="in"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="lgDash"/><a:round/></a:ln>"#,
+                ""
+            ),
+            Some(serde_json::json!({
+                "stroke": "FF0000", "strokeWidth": 1.5, "strokeDash": "lgDash", "strokeJoin": "round"
+            }))
+        );
+        assert_eq!(outline("", styled).unwrap()["strokeWidth"], 2.0);
+        for (line, style) in [
+            ("", ""),
+            (r#"<a:ln w="19050"/>"#, ""),
+            (r#"<a:ln><a:noFill/></a:ln>"#, styled),
+        ] {
+            assert_eq!(outline(line, style), None, "{line}");
+        }
+    }
+
+    /// §20.1.9: a picture is cut by its preset or its own paths; its box and a
+    /// geometry that is absent cut nothing.
+    #[test]
+    fn picture_geometry_is_absent_for_a_whole_box() {
+        let geometry = |xml: &str| {
+            let xml = format!(
+                r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="200" cy="100"/></a:xfrm>{xml}</pic:spPr></pic:pic>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            picture_geometry(doc.root_element()).map(|cut| serde_json::to_value(cut).unwrap())
+        };
+        assert_eq!(geometry(""), None);
+        assert_eq!(geometry(r#"<a:prstGeom prst="rect"/>"#), None);
+        assert_eq!(
+            geometry(r#"<a:prstGeom prst="ellipse"/>"#),
+            Some(serde_json::json!({ "presetGeometry": "ellipse" }))
+        );
+        let custom = geometry(
+            r#"<a:custGeom><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="5" y="0"/></a:moveTo><a:lnTo><a:pt x="10" y="10"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#,
+        )
+        .unwrap();
+        assert_eq!(custom["subpaths"][0][1]["y"], 1.0);
+    }
+
     #[test]
     fn unpainted_outline_keeps_its_authored_or_style_width() {
         let width = |line: &str, style: &str| {
@@ -35849,8 +37106,8 @@ mod inline_wps_shape_tests {
         assert_eq!(json["tile"]["sy"], 0.75);
         assert_eq!(json["tile"]["flip"], "xy");
         assert_eq!(json["tile"]["algn"], "ctr");
-        // §20.1.8.14 dpi is retained on the private wire.
-        assert_eq!(json["__dpi"], 192);
+        // Word sizes the tile by the picture's own resolution.
+        assert!(!json.to_string().contains("192"));
     }
 
     #[test]
@@ -35976,6 +37233,10 @@ mod inline_wps_shape_tests {
             panic!("expected one inline group flow object, got {runs:?}");
         };
         assert!(group.inline);
+        assert_eq!(
+            group.inline_object_origin,
+            Some(InlineObjectOrigin::DrawingMl)
+        );
         assert_eq!((group.width_pt, group.height_pt), (200.0, 50.0));
         let [TextBoxBlockWire::Body(BodyElement::Paragraph(paragraph))] =
             group.text_box_content.as_slice()
@@ -38404,6 +39665,62 @@ mod numbering_marker_font_tests {
         );
     }
 
+    // The corner cells take the borders of their row before those of their
+    // column (cell_cond), the other properties in the order of §17.7.6.
+    #[test]
+    fn corner_cell_borders_come_from_the_row() {
+        let borders = |names: [(&str, &str); 2]| {
+            names
+                .map(|(edge, style)| format!(r#"<w:{edge} w:val="{style}" w:sz="8"/>"#))
+                .concat()
+        };
+        let condition = |kind: &str, edges: String, color: &str| {
+            format!(
+                r#"<w:tblStylePr w:type="{kind}"><w:rPr><w:color w:val="{color}"/></w:rPr>
+                     <w:tcPr><w:tcBorders>{edges}</w:tcBorders></w:tcPr></w:tblStylePr>"#
+            )
+        };
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{ns}"><w:style w:type="table" w:styleId="List">{}{}{}</w:style></w:styles>"#,
+            condition(
+                "firstRow",
+                borders([("bottom", "single"), ("right", "nil")]),
+                "111111"
+            ),
+            condition(
+                "lastRow",
+                borders([("top", "single"), ("right", "nil")]),
+                "111111"
+            ),
+            condition(
+                "firstCol",
+                borders([("top", "nil"), ("right", "single")]),
+                "222222"
+            ),
+            ns = W_NS
+        ));
+        let row = "<w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr>";
+        let t = parse_tbl_styled(
+            &format!(
+                r#"<w:tblPr><w:tblStyle w:val="List"/><w:tblLook w:val="06E0"/></w:tblPr>
+                   <w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>{}"#,
+                row.repeat(3)
+            ),
+            &styles,
+        );
+        let style = |border: &Option<BorderSpec>| border.as_ref().map(|b| b.style.clone());
+        let first = |r: usize| &t.rows[r].cells[0].borders;
+        assert_eq!(style(&first(0).right).as_deref(), Some("nil"));
+        assert_eq!(style(&first(0).bottom).as_deref(), Some("single"));
+        assert_eq!(style(&first(1).right).as_deref(), Some("single"));
+        assert_eq!(style(&first(2).right).as_deref(), Some("nil"));
+        assert_eq!(style(&first(2).top).as_deref(), Some("single"));
+        assert_eq!(
+            cell_text_color(&t.rows[0].cells[0]).as_deref(),
+            Some("222222")
+        );
+    }
+
     // Corner = firstRow ∩ firstCol: when the style defines an nwCell condition it
     // overrides both firstRow and firstCol (highest precedence). Here nwCell sets
     // a distinct color so we can see it win.
@@ -39381,6 +40698,19 @@ mod ole_object_tests {
         assert!(vml_word_z_order("z-index:251668000").1 < Some(251669000));
     }
 
+    /// In front of the text `z-index` and `relativeHeight` count alike; behind
+    /// it VML shapes stand above DrawingML ones and keep their own order.
+    #[test]
+    fn vml_z_index_shares_the_numbering_of_relative_height_in_front() {
+        let order = |z_index: i32| vml_word_z_order(&format!("z-index:{z_index}"));
+        assert_eq!(
+            (order(251_659_264).0, order(251_659_264).1),
+            (false, Some(251_659_264))
+        );
+        assert!(order(-251_658_240).0 && order(-251_658_240).1 > Some(0x1E00_0000));
+        assert!(order(-251_658_240).1 < order(-251_657_216).1);
+    }
+
     /// When the `<v:shape>` carries no CSS `style` dimensions, the size falls
     /// back to `<w:object w:dxaOrig / w:dyaOrig>` (twentieths of a point,
     /// §17.3.3.19), so the image is never zero-sized.
@@ -39830,8 +41160,50 @@ mod vml_pict_tests {
 
         assert_eq!(shapes[2].stroke.as_deref(), Some("000000"));
         assert!((shapes[2].stroke_width - 1.0).abs() < 1e-6);
-        assert_eq!(shapes[2].stroke_join, None);
+        // An outline that states no join is round, a rectangle's sharp.
+        assert_eq!(shapes[0].stroke_join.as_deref(), Some("round"));
+        assert_eq!(shapes[2].stroke_join.as_deref(), Some("miter"));
         assert_eq!(shapes[2].stroke_miter_limit, Some(8.0));
+    }
+
+    #[test]
+    fn vml_outline_without_a_joinstyle_is_sharp_on_rectangles_only() {
+        let shape = |id: &str, spt: &str, path: &str, stroke: &str| {
+            format!(
+                r##"<w:p><w:r><w:pict>
+                  <v:shapetype id="{id}" coordsize="21600,21600" {spt} path="{path}">{stroke}</v:shapetype>
+                  <v:shape type="#{id}" style="width:20pt;height:30pt"/>
+                </w:pict></w:r></w:p>"##
+            )
+        };
+        let rectangle = "m,l,21600r21600,l21600,xe";
+        let triangle = "m10800,l,21600r21600,xe";
+        let diamond = "m10800,l21600,10800,10800,21600,,10800xe";
+        let two_rectangles = "m,l,21600r21600,l21600,xem2700,l2700,21600r2700,l5400,xe";
+        let body = format!(
+            "<w:document{VML_NS}><w:body>{}{}{}{}{}{}{}{}</w:body></w:document>",
+            shape("a", r#"o:spt="202""#, rectangle, ""),
+            shape("b", r#"o:spt="5""#, triangle, ""),
+            shape("c", "", triangle, ""),
+            shape(
+                "d",
+                r#"o:spt="5""#,
+                triangle,
+                r#"<v:stroke joinstyle="miter"/>"#
+            ),
+            shape("e", "", "m,l21600,r,21600l,21600xe", ""),
+            shape("f", r#"o:spt="109""#, rectangle, ""),
+            shape("g", "", diamond, ""),
+            shape("h", r#"o:spt="112""#, two_rectangles, ""),
+        );
+        let joins: Vec<_> = shape_runs(&body, &HashMap::new())
+            .into_iter()
+            .map(|shape| shape.stroke_join.unwrap())
+            .collect();
+        assert_eq!(
+            joins,
+            ["miter", "round", "round", "miter", "miter", "miter", "round", "round"]
+        );
     }
 
     #[test]
@@ -40020,8 +41392,7 @@ mod vml_pict_tests {
             AnchorAxisChoiceWire::Offset { value_pt: 0.0 }
         ));
         assert_eq!(acquisition.behavior.behind_doc, Some(false));
-        assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::Square);
-        assert_eq!(acquisition.wrap.side.as_deref(), Some("bothSides"));
+        assert_eq!(acquisition.wrap.kind, AnchorWrapKindWire::None);
         assert_eq!(acquisition.wrap.distances.left_pt, Some(9.0));
         assert_eq!(acquisition.wrap.distances.right_pt, Some(9.0));
         assert_eq!(acquisition.wrap.distances.top_pt, Some(0.0));
@@ -40034,6 +41405,30 @@ mod vml_pict_tests {
         assert_eq!(
             host.anchor_occurrence_id.as_deref(),
             Some(acquisition.occurrence_id.as_str()),
+        );
+    }
+
+    /// A `<w10:wrap>` that only names the position frames does not wrap, also
+    /// where `mso-wrap-style` says how the text inside the shape wraps.
+    #[test]
+    fn vml_wrap_without_type_wraps_no_text() {
+        let kind_for = |style: &str, wrap: &str| {
+            let xml = format!(
+                r##"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word" style="position:absolute{style}">{wrap}</v:shape>"##
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let shape = doc.root_element();
+            vml_word_anchor_wrap(shape, None, shape.attribute("style").unwrap()).kind
+        };
+        let untyped = r#"<w10:wrap anchorx="page" anchory="page"/>"#;
+        assert_eq!(kind_for("", untyped), AnchorWrapKindWire::None);
+        assert_eq!(
+            kind_for(";mso-wrap-style:square", untyped),
+            AnchorWrapKindWire::None
+        );
+        assert_eq!(
+            kind_for("", r#"<w10:wrap type="square" anchorx="page"/>"#),
+            AnchorWrapKindWire::Square
         );
     }
 
@@ -40290,6 +41685,87 @@ mod vml_pict_tests {
         assert_eq!(shapes.len(), 2);
         assert!(shapes.iter().all(|shape| shape.text_path.is_some()));
         assert!(shapes.iter().all(|shape| shape.inline));
+    }
+
+    #[test]
+    fn rotation_reads_degrees_and_fixed_degrees() {
+        for (style, degrees) in [
+            ("rotation:45", 45.0),
+            ("rotation:-90", -90.0),
+            ("rotation:4751360fd", 72.5),
+            ("rotation:-2949120fd", -45.0),
+            ("rotation:fd", 0.0),
+            ("width:4pt", 0.0),
+        ] {
+            assert_eq!(vml_css_rotation_deg(style), degrees, "{style}");
+        }
+    }
+
+    #[test]
+    fn color_forms_of_office_are_read() {
+        for (value, expected) in [
+            ("#ffc", Some("ffffcc")),
+            ("#F30 [2]", Some("ff3300")),
+            ("#4f81bd [3204]", Some("4f81bd")),
+            ("rgb(95,39,38)", Some("5f2726")),
+            ("rgb(95, 39, 38) [5]", Some("5f2726")),
+            ("rgb(95,39)", None),
+            ("Red", Some("ff0000")),
+            ("black [3213]", Some("000000")),
+            ("darkSeaGreen", Some("8fbc8f")),
+            ("window", Some("ffffff")),
+            ("buttonFace [67]", Some("f0f0f0")),
+            ("infoBackground", Some("ffffe1")),
+            ("#ff", None),
+        ] {
+            assert_eq!(vml_color_hex6(value).as_deref(), expected, "{value}");
+        }
+    }
+
+    /// ECMA-376 Part 4 §19.1.2.19: an omitted vertical frame is `text`, also for
+    /// a shape behind the text.
+    #[test]
+    fn vml_shape_without_a_vertical_frame_counts_from_its_paragraph() {
+        for z_index in [5, -5] {
+            let shapes = shape_runs(
+                &format!(
+                    r#"<w:document{ns}><w:body><w:p><w:r><w:pict><v:rect style="position:absolute;margin-top:12pt;width:10pt;height:10pt;z-index:{z_index}"/></w:pict></w:r></w:p></w:body></w:document>"#,
+                    ns = VML_NS
+                ),
+                &HashMap::new(),
+            );
+            assert_eq!(shapes[0].behind_doc, z_index < 0);
+            assert!(shapes[0].anchor_y_from_para);
+        }
+    }
+
+    /// Older Word files state no `mso-position-*-relative`; the z-index of such
+    /// a shape still orders it among all anchors of the page.
+    #[test]
+    fn a_shape_without_relative_frames_keeps_its_z_index() {
+        let body = format!(
+            r##"<w:document{ns}><w:body><w:p><w:r><w:pict>
+              <v:rect id="a" style="position:absolute;margin-left:5pt;margin-top:5pt;width:40pt;height:20pt;z-index:251666432"/>
+            </w:pict></w:r><w:r><w:pict>
+              <v:rect id="b" style="position:absolute;margin-left:5pt;margin-top:5pt;width:40pt;height:20pt;z-index:-251658240"/>
+            </w:pict></w:r></w:p></w:body></w:document>"##,
+            ns = VML_NS,
+        );
+        let shapes = shape_runs(&body, &HashMap::new());
+        let stacking = shapes
+            .iter()
+            .map(|shape| {
+                (
+                    shape.anchor_acquisition.is_none(),
+                    shape.behind_doc,
+                    shape.z_order,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            stacking,
+            [(true, false, 251_666_432), (true, true, 1_895_825_408)]
+        );
     }
 
     fn vml_docx(document_xml: &str) -> Vec<u8> {
@@ -42962,7 +44438,7 @@ mod nested_story_payload_tests {
         )
         .expect("chart model");
         let mut chart_map = ChartMap::default();
-        chart_map.insert("rIdChart".to_string(), model);
+        chart_map.insert("rIdChart".to_string(), model.into());
         chart_map
     }
 

@@ -1,6 +1,6 @@
 // Interval, angle and lines of category labels, as in the Word, PowerPoint and
 // Excel control exports dense-categories-r1 to -r3, label-height, label-share and hbar-skip.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChartModel } from '../types/chart';
 import { renderChart } from './renderer.js';
 import { flatLabelsBreak, planCategoryLabels, wrapCategoryLabel } from './shared/category-label-plan.js';
@@ -63,6 +63,19 @@ describe('dense category labels', () => {
     expect(plan(names(30), 5, { catAxisTickLabelSkip: 1, catAxisLabelRotation: 0 })).toEqual([1, 0]);
   });
 
+  it('are counted once for all the intervals', () => {
+    const passes = (axisPx: number): number => {
+      const categories = names(400);
+      const filter = vi.spyOn(Array.prototype, 'filter');
+      const skip = planCategoryLabels(context(), model(categories), categories, undefined, FONT, axisPx)?.catAxisTickLabelSkip;
+      const count = filter.mock.contexts.filter(list => (list as unknown[]).length === categories.length).length;
+      filter.mockRestore();
+      expect(skip).toBeGreaterThan(1);
+      return count;
+    };
+    expect(passes(24)).toBe(passes(2400));
+  });
+
   it('leave date axes, levels and hidden labels alone', () => {
     for (const over of [{ catAxisIsDate: true }, { catAxisHidden: true }, { catAxisTickLabelPos: 'none' }, { categoryLevels: [names(30), names(30)] }]) {
       expect(plan(names(30), 5, over as unknown as Partial<ChartModel>)).toEqual([1, 0]);
@@ -95,6 +108,7 @@ describe('dense category labels', () => {
     ['an authored interval', 12, { catAxisTickLabelSkip: 3 }, 3],
     ['an authored interval in reversed order', 12, { catAxisTickLabelSkip: 3, catAxisOrientation: 'maxMin' }, 3],
     ['the fewest at which the lines do not overlap', 40, {}, 3],
+    ['the same with an angle, as they are drawn flat', 40, { catAxisLabelRotation: 90 * 60_000 }, 3],
     ['every label where the file says so', 40, { catAxisTickLabelSkip: 1 }, 1],
   ])('beside horizontal bars show %s', (_name, count, over, skip) => {
     const texts: string[] = [];

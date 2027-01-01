@@ -95,8 +95,8 @@ export interface DocxDocumentModel {
    *  empty and this part-tagged error (e.g. `"word/document.xml: <detail>"`) is
    *  carried — so the viewer shows a visible placeholder page instead of
    *  throwing. Absent (`undefined`) for every healthy document. Input that is not
-   *  a WordprocessingML package (not a ZIP, no `[Content_Types].xml`, or no
-   *  `word/document.xml`) is rejected with `OoxmlError('not-ooxml')` instead.
+   *  a WordprocessingML package (not a ZIP, no `[Content_Types].xml`, or no main
+   *  document part) is rejected with `OoxmlError('not-ooxml')` instead.
    *  Also listed by `DocxDocument.partFailures` (#1974). */
   parseError?: string;
 }
@@ -1912,7 +1912,10 @@ export type WorkerResponse =
 
 // ===== Public API types =====
 
-/** Canonical structural identity shared by parsed anchors and rendered text runs. */
+/** Canonical structural identity shared by parsed anchors and rendered text runs.
+ * It names the document as written ({@link DocxDocument.document}) in both
+ * tracked-change views, also where the view without markup joins paragraphs
+ * or leaves some out. */
 export interface DocxStorySource {
   story: 'body' | 'header' | 'footer' | 'footnote' | 'endnote' | 'textbox';
   storyInstance: string;

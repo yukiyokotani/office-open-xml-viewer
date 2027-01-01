@@ -17,6 +17,10 @@
 //!   rotated-bounds swap; a 77-degree rotated brace only matches that way).
 //!
 //! Any adjusted shape type without such evidence is rejected, never guessed.
+//!
+//! The other types with a preset of the same name and orientation map to it by
+//! that name, without adjust rules. Not mapped: thickArrow, balloon, seal,
+//! arc, notchedCircularArrow and the 90-degree callouts, which have none.
 
 /// DrawingML preset for a legacy shape type, as PowerPoint converts it.
 #[cfg(any(feature = "direct-ppt", feature = "direct-doc", feature = "direct-xls"))]
@@ -31,6 +35,8 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         5 => "triangle",
         6 => "rtTriangle",
         7 => "parallelogram",
+        // msosptTrapezoid has its long side at the top.
+        8 => "flowChartManualOperation",
         9 => "hexagon",
         10 => "octagon",
         11 => "plus",
@@ -44,11 +50,18 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         20 => "line",
         21 => "plaque",
         22 => "can",
+        23 => "donut",
         // MS-ODRAW 2.4.24: distinct from msosptLine. Connectors convert to
         // p:cxnSp presets.
         32 => "straightConnector1",
+        33 => "bentConnector2",
         34 => "bentConnector3",
+        35 => "bentConnector4",
+        36 => "bentConnector5",
+        37 => "curvedConnector2",
         38 => "curvedConnector3",
+        39 => "curvedConnector4",
+        40 => "curvedConnector5",
         41 => "callout1",
         42 => "callout2",
         43 => "callout3",
@@ -65,6 +78,7 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         54 => "ribbon2",
         55 => "chevron",
         56 => "pentagon",
+        57 => "noSmoking",
         58 => "star8",
         59 => "star16",
         60 => "star32",
@@ -81,22 +95,32 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         71 => "irregularSeal1",
         72 => "irregularSeal2",
         73 => "lightningBolt",
+        74 => "heart",
+        76 => "quadArrow",
         77 => "leftArrowCallout",
         78 => "rightArrowCallout",
         79 => "upArrowCallout",
         80 => "downArrowCallout",
         81 => "leftRightArrowCallout",
+        82 => "upDownArrowCallout",
+        83 => "quadArrowCallout",
         84 => "bevel",
         85 => "leftBracket",
         86 => "rightBracket",
         87 => "leftBrace",
         88 => "rightBrace",
+        89 => "leftUpArrow",
+        90 => "bentUpArrow",
+        91 => "bentArrow",
         92 => "star24",
         93 => "stripedRightArrow",
         94 => "notchedRightArrow",
+        95 => "blockArc",
         96 => "smileyFace",
         97 => "verticalScroll",
         98 => "horizontalScroll",
+        99 => "circularArrow",
+        101 => "uturnArrow",
         102 => "curvedRightArrow",
         103 => "curvedLeftArrow",
         104 => "curvedUpArrow",
@@ -119,10 +143,12 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         121 => "flowChartPunchedCard",
         122 => "flowChartPunchedTape",
         123 => "flowChartSummingJunction",
+        124 => "flowChartOr",
         125 => "flowChartCollate",
         126 => "flowChartSort",
         127 => "flowChartExtract",
         128 => "flowChartMerge",
+        129 => "flowChartOfflineStorage",
         130 => "flowChartOnlineStorage",
         131 => "flowChartMagneticTape",
         132 => "flowChartMagneticDisk",
@@ -131,12 +157,25 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         135 => "flowChartDelay",
         176 => "flowChartAlternateProcess",
         177 => "flowChartOffpageConnector",
+        182 => "leftRightUpArrow",
         183 => "sun",
         184 => "moon",
         185 => "bracketPair",
         186 => "bracePair",
         187 => "star4",
         188 => "doubleWave",
+        189 => "actionButtonBlank",
+        190 => "actionButtonHome",
+        191 => "actionButtonHelp",
+        192 => "actionButtonInformation",
+        193 => "actionButtonForwardNext",
+        194 => "actionButtonBackPrevious",
+        195 => "actionButtonEnd",
+        196 => "actionButtonBeginning",
+        197 => "actionButtonReturn",
+        198 => "actionButtonDocument",
+        199 => "actionButtonSound",
+        200 => "actionButtonMovie",
         _ => return None,
     })
 }
@@ -207,22 +246,27 @@ fn rules(kind: u16) -> Option<&'static [Option<Rule>]> {
     Some(match kind {
         2 | 5 => &[Some(Scale(0))],
         // Only square or wide shapes are evidenced (short side = height).
-        7 | 9 => &[Some(Width(0))],
+        7 => &[Some(Width(0))],
+        // LibreOffice also states DrawingML's vf (115470) for a hexagon.
+        9 => &[Some(Width(0)), Some(Scale(1))],
         16 => &[Some(Scale(0))],
         // PowerPoint draws a bentConnector3 bend at a / 21600 of the width,
         // also far outside the frame and when flipped (its PDFs of a deck
         // with values from -68389 to 122382).
         34 => &[Some(Scale(0))],
         38 => &[Some(Midpoint(0))],
-        13 | 94 => &[None, Some(WidthComplement(0))],
+        // adjust2Value is the near edge of the shaft: 0 is a shaft of the
+        // whole width of the head and 10800 none. PowerPoint's PDF of a
+        // right arrow with 10800 has the head alone.
+        13 | 94 => &[Some(Band(1)), Some(WidthComplement(0))],
         15 | 55 => &[Some(WidthComplement(0))],
         58 => &[Some(Star(0))],
         61 | 62 | 63 | 106 => &[Some(Centred(0)), Some(Centred(1))],
         64 | 188 => &[Some(Scale(0))],
         65 => &[Some(Complement(0))],
-        66 => &[None, Some(Width(0))],
-        67 => &[None, Some(HeightComplement(0))],
-        68 => &[None, Some(Height(0))],
+        66 => &[Some(Band(1)), Some(Width(0))],
+        67 => &[Some(Band(1)), Some(HeightComplement(0))],
+        68 => &[Some(Band(1)), Some(Height(0))],
         69 => &[Some(Band(1)), Some(Width(0))],
         70 => &[None, Some(Height(1))],
         85 | 86 => &[Some(Height(0))],
@@ -740,6 +784,18 @@ mod tests {
     }
 
     #[test]
+    fn block_arrows_state_their_shaft_and_a_hexagon_its_factor() {
+        for kind in [13, 66, 67, 68, 94] {
+            // The default shaft is half as wide as the head.
+            close(adj(kind, &[(0, 16200), (1, 5400)], 200, 100)[0], 50_000.0);
+            close(adj(kind, &[(0, 10800), (1, 10800)], 200, 100)[0], 0.0);
+        }
+        let hexagon = adj(9, &[(0, 2700), (1, 24941)], 200, 100);
+        close(hexagon[0], 25_000.0);
+        close(hexagon[1], 115_468.0);
+    }
+
+    #[test]
     fn unadjusted_shapes_keep_defaults_and_unevidenced_values_fail_closed() {
         assert!(adjustments(43, &[None; 10], 10, 10).unwrap().is_none());
         // A 2.5 in by 1.5 in striped arrow: a head 0.625 in long.
@@ -752,9 +808,6 @@ mod tests {
         let mut legacy = [None; 10];
         legacy[0] = Some(-1800);
         assert!(adjustments(42, &legacy, 10, 10).is_err());
-        // rightArrow's shaft (adjust2Value) has no evidenced conversion.
-        legacy[1] = Some(5400);
-        assert!(adjustments(13, &legacy, 10, 10).is_err());
         let mut tall = [None; 10];
         tall[0] = Some(5400);
         assert!(adjustments(9, &tall, 100, 200).is_err());

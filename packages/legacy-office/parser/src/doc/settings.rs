@@ -24,6 +24,12 @@ pub(super) struct Properties {
     /// exports a DOC with the flag with every space between the paragraphs of
     /// a cell and its DOCX counterpart without the setting with none.
     pub space_of_same_style_in_tables: bool,
+    /// MS-DOC 2.7.13 Copts.fDontUseIndentAsNumberingTabStop (bit T, bit19),
+    /// ECMA-376 Part 4 14.8.3.16. None when the DOP predates Dop2000.
+    pub do_not_use_indent_as_numbering_tab_stop: Option<bool>,
+    /// MS-DOC 2.7.12 Copts80.fNoExtLeading, ECMA-376 Part 4 14.8.3.29
+    /// noLeading.
+    pub no_leading: bool,
     /// ECMA-376 Part 1 17.15.3.3 balanceSingleByteDoubleByteWidth, the
     /// inverse of MS-DOC 2.7.11 Copts60.fDntBlnSbDbWid.
     pub balance_single_byte_double_byte_width: bool,
@@ -33,6 +39,9 @@ pub(super) struct Properties {
     /// ECMA-376 Part 1 17.15.1.18 characterSpacingControl from MS-DOC 2.7.16
     /// DopTypography.iJustification; `None` when the DOP predates Dop97.
     pub character_spacing_control: Option<&'static str>,
+    /// ECMA-376 Part 1 17.15.1.57 mirrorMargins from MS-DOC 2.7.2
+    /// DopBase.fMirrorMargins.
+    pub mirror_margins: bool,
     /// MS-DOC 2.7.2 DopBase fRMView / fRMPrint.
     pub revision_markup: RevisionMarkup,
 }
@@ -163,7 +172,15 @@ pub(super) fn read(
     } else {
         None
     };
+    // MS-DOC 2.7.12 Copts80 ends Dop95 (88 bytes); bit D of the word after its
+    // Copts60. Dop2000 repeats the Copts80, equal in every file read.
+    let no_leading = dop.len() >= 88 && u32_at(dop, 84)? & (1 << 19) != 0;
     let space_of_same_style_in_tables = owns_copts && u32_at(dop, 512)? & (1 << 21) != 0;
+    let do_not_use_indent_as_numbering_tab_stop = if owns_copts {
+        Some(u32_at(dop, 512)? & (1 << 19) != 0)
+    } else {
+        None
+    };
     // MS-DOC 2.7.2 DopBase.copts60 (offset 8), 2.7.11 bit P.
     let balance_single_byte_double_byte_width = u16_at(dop, 8)? & (1 << 15) == 0;
     // 2.7.11 bit N, two bits before P.
@@ -180,8 +197,9 @@ pub(super) fn read(
     } else {
         None
     };
-    // DopBase second flag word (offset 4): h = fRMView (bit 27), i = fRMPrint
-    // (bit 28), counting from the least significant bit as for fpc above.
+    // DopBase second flag word (offset 4): b = fMirrorMargins (bit 21),
+    // h = fRMView (bit 27), i = fRMPrint (bit 28), counting from the least
+    // significant bit as for fpc above.
     let flags = u32_at(dop, 4)?;
     let revision_markup = RevisionMarkup {
         on_screen: flags & (1 << 27) != 0,
@@ -190,6 +208,7 @@ pub(super) fn read(
     };
     // MS-DOC 2.7.3 DopBase.fFacingPages explicitly maps to evenAndOddHeaders.
     Ok(Some(Properties {
+        mirror_margins: flags & (1 << 21) != 0,
         revision_markup,
         default_tab_twips: interval,
         even_and_odd_headers: dop[0] & 1 != 0,
@@ -199,6 +218,8 @@ pub(super) fn read(
         footnote_layout_like_ww8,
         do_not_use_html_paragraph_auto_spacing,
         space_of_same_style_in_tables,
+        do_not_use_indent_as_numbering_tab_stop,
+        no_leading,
         balance_single_byte_double_byte_width,
         do_not_expand_shift_return,
         character_spacing_control,
@@ -270,6 +291,16 @@ mod tests {
                 let (word, table) = fixture(size, interval);
                 assert_eq!(default_tab_twips(&word, &table).unwrap(), Some(interval));
             }
+        }
+    }
+
+    #[test]
+    fn mirror_margins_come_from_dopbase() {
+        for (flags, mirror) in [(0u32, false), (1 << 21, true), (!(1 << 21), false)] {
+            let (word, mut table) = fixture(84, 720);
+            table[7 + 4..7 + 8].copy_from_slice(&flags.to_le_bytes());
+            let settings = read(&word, &table).unwrap().unwrap();
+            assert_eq!(settings.mirror_margins, mirror, "{flags:#x}");
         }
     }
 
@@ -361,6 +392,23 @@ mod tests {
         assert!(do_not_expand(694, (1 << 12) | (1 << 14)).unwrap());
         // The DopBase prefix carries Copts60 in every DOP version.
         assert!(!do_not_expand(88, 1 << 13).unwrap());
+    }
+
+    #[test]
+    fn copts80_no_ext_leading_projects_no_leading() {
+        let no_leading = |size: u32, copts80: u32| {
+            let (word, mut table) = fixture(size, 720);
+            if size >= 88 {
+                table[7 + 84..7 + 88].copy_from_slice(&copts80.to_le_bytes());
+            }
+            read(&word, &table).unwrap().unwrap().no_leading
+        };
+        assert!(no_leading(694, 1 << 19));
+        assert!(no_leading(88, 1 << 19));
+        // Neighbouring bits C (fPrintBodyBeforeHdr) and E (fDontMakeSpaceForUL).
+        assert!(!no_leading(694, (1 << 18) | (1 << 20)));
+        // Copts80 begins with Dop95.
+        assert!(!no_leading(84, 0));
     }
 
     #[test]

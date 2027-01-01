@@ -2,6 +2,7 @@ import type {
   OoxmlResourceUsageSnapshot,
   ChartModel,
   MathNode,
+  Bullet,
   SpaceLine,
   Fill,
   ArrowEnd,
@@ -145,9 +146,10 @@ export interface Worksheet {
    *  §18.3.1.13) rather than a stored width. Omitted when false. */
   defaultColWidthIsUi?: boolean;
   defaultRowHeight: number;
-  /** `<sheetFormatPr customHeight>` (ECMA-376 §18.3.1.81). When true, rows
-   *  without their own `ht` use the manually authored sheet default instead of
-   *  display-time auto-fit. Omitted when false. */
+  /** `<sheetFormatPr customHeight>` (ECMA-376 §18.3.1.81). When true, the
+   *  manually authored default is the height of the rows without a `<row>`
+   *  element; `<row>` elements without `ht` are fitted to their cells either
+   *  way. Omitted when false. */
   defaultRowHeightCustom?: boolean;
   mergeCells: MergeCell[];
   freezeRows: number;
@@ -604,8 +606,9 @@ export interface ChartAnchor {
 /** Which DrawingML anchor element (ECMA-376 Part 1 §20.5.2) carried the
  *  object. This is a normative fact recorded from the actual XML element name
  *  and is never inferred from geometry. Absent means "not recorded" (older
- *  models, VML/OLE previews, producers without DrawingML anchors). */
-export type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor';
+ *  models, VML/OLE previews, producers without DrawingML anchors). An `absoluteAnchor` (§20.5.2.1) stores its
+ *  position and size as `from`/`to` offsets from the corner of cell A1. */
+export type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor' | 'absoluteAnchor';
 
 export interface ShapeAnchor {
   fromCol: number; fromColOff: number;
@@ -690,6 +693,13 @@ export interface ShapeText {
   /** `<a:normAutofit@lnSpcReduction>` — stored line-spacing reduction fraction
    *  (e.g. 0.20 for `lnSpcReduction="20000"`). Null/absent when unset. */
   lnSpcReduction?: number | null;
+  /** `<a:bodyPr@vertOverflow>` (ECMA-376 §20.1.10.84): `'overflow'` (the
+   *  default), `'ellipsis'` or `'clip'`. Absent when the source format has no
+   *  such setting. */
+  vertOverflow?: 'overflow' | 'ellipsis' | 'clip';
+  /** `<a:bodyPr@horzOverflow>` (§20.1.10.69): `'overflow'` (the default) or
+   *  `'clip'`. Absent when the source format has no such setting. */
+  horzOverflow?: 'overflow' | 'clip';
   /** `<a:bodyPr@lIns>` — left text inset in EMU (ECMA-376 §21.1.2.1.1). Always
    *  present; the spec default 91440 EMU (7.2 pt) when the attribute is absent.
    *  Same EMU convention as `ShapeParagraph.marL`. */
@@ -704,14 +714,16 @@ export interface ShapeText {
 }
 
 export interface ShapeParagraph {
-  /** `<a:pPr@algn>` — `l` (default) | `ctr` | `r` | `just` | `dist`. */
+  /** `<a:pPr@algn>` — `l` (default) | `ctr` | `r` (default when `rtl`) |
+   *  `just` | `dist`. */
   align: string;
   /** `<a:pPr@rtl>` — whether the paragraph reads right-to-left
    *  (ECMA-376 §21.1.2.2.7). Omitted (undefined) when false. */
   rtl?: boolean;
   /** `<a:pPr@marL>` — left margin in EMU (ECMA-376 §21.1.2.2.7,
-   *  `CT_TextParagraphProperties`). Direct attribute only — xlsx text boxes
-   *  have no lstStyle/level cascade. Omitted (undefined) when unset. */
+   *  `CT_TextParagraphProperties`), from the paragraph or its level in the
+   *  body's `a:lstStyle`, like the fields below. Omitted (undefined) when
+   *  unset. */
   marL?: number;
   /** `<a:pPr@marR>` — right margin in EMU (ECMA-376 §21.1.2.2.7).
    *  Omitted (undefined) when unset. */
@@ -723,15 +735,21 @@ export interface ShapeParagraph {
   defTabSz?: number;
   /** Authored `<a:pPr>/<a:tabLst>/<a:tab>` stops, in EMU. */
   tabStops?: { pos: number; algn: string }[];
-  /** `<a:pPr>/<a:lnSpc>` line spacing (ECMA-376 §21.1.2.2.5). Direct-only;
+  /** `<a:pPr>/<a:lnSpc>` line spacing (ECMA-376 §21.1.2.2.5);
    *  omitted when unset. */
   spaceLine?: SpaceLine | null;
-  /** `<a:pPr>/<a:spcBef>` space before the paragraph (ECMA-376 §21.1.2.2.10).
-   *  Direct-only; omitted when unset. */
+  /** `<a:pPr>/<a:spcBef>` space before the paragraph (ECMA-376 §21.1.2.2.10);
+   *  omitted when unset. */
   spaceBefore?: SpaceLine | null;
-  /** `<a:pPr>/<a:spcAft>` space after the paragraph (ECMA-376 §21.1.2.2.9).
-   *  Direct-only; omitted when unset. */
+  /** `<a:pPr>/<a:spcAft>` space after the paragraph (ECMA-376 §21.1.2.2.9);
+   *  omitted when unset. */
   spaceAfter?: SpaceLine | null;
+  /** The list marker (ECMA-376 §21.1.2.4), `char` or `autoNum`, from the
+   *  paragraph or its level in the body's `a:lstStyle`. `color` is a CSS
+   *  colour, as in the runs; `lvl` is `<a:pPr@lvl>`, the level the numbers
+   *  count on, omitted when 0. Without a marker it is omitted (undefined) on
+   *  the first level and `none` with its `lvl` on a deeper one. */
+  bullet?: Bullet & { lvl?: number };
   runs: ShapeTextRun[];
 }
 
@@ -768,14 +786,19 @@ export type ShapeTextRun =
        *  face of the run's F0-shifted (U+F020..U+F0FF) symbol codes. */
       fontFaceSym?: string;
     }
-  | { type: 'break' }
+  | {
+      type: 'break';
+      /** `<a:br>/<a:rPr@sz>` in points: the height of a line that holds only
+       *  this break. Omitted (undefined) when unset. */
+      fontSize?: number;
+    }
   | {
       type: 'math';
       /** OMML AST (shared `MathNode` model) for the equation. */
       nodes: MathNode[];
-      /** true = block (`m:oMathPara`), false = inline (`m:oMath`). */
+      /** true = alone on its line, false = beside text. */
       display: boolean;
-      /** Point size when the run carries an explicit `rPr@sz`; else inherit. */
+      /** Point size when the run carries an explicit `rPr@sz`; else 11. */
       fontSize?: number;
       color?: string;
     };
@@ -1066,10 +1089,11 @@ export type CellValue =
        *  `<phoneticPr>`. */
       phoneticPr?: PhoneticProperties;
       /** The line feeds of `text` are the boundaries of the cell's display
-       *  content (the paragraphs and line breaks of an OpenDocument cell),
-       *  which start a line whatever the cell's `wrapText`. Absent for a
-       *  SpreadsheetML string, whose line feeds break a line only under
-       *  `wrapText` (ECMA-376 §18.8.1). */
+       *  content (the paragraphs and line breaks of an OpenDocument cell, the
+       *  line breaks of a quoted CSV or TSV field), which start a line
+       *  whatever the cell's `wrapText`. Absent for a SpreadsheetML string,
+       *  whose line feeds break a line only under `wrapText` (ECMA-376
+       *  §18.8.1). */
       explicitBreaks?: boolean;
     }
   | { type: 'number'; number: number }
@@ -1163,6 +1187,10 @@ export interface SharedString {
 
 export interface NumFmt {
   numFmtId: number;
+  /** The format code. For an OpenDocument sheet a section may end in `[.]`,
+   *  which SpreadsheetML does not have: its decimal point shows only before a
+   *  decimal (`0.##[.]` writes 1 as `1`). One that ends in `[/]` shows the
+   *  nearest fraction, not the one Excel chooses. */
   formatCode: string;
   /** Per numeric section of `formatCode` (the text section excluded), the
    *  divisor applied to the value once the section is selected: an

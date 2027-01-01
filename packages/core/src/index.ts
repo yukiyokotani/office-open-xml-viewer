@@ -195,8 +195,8 @@ export { bindVertAliasSession, type VertAliasSession } from './fonts/vert-alias-
 export { createVertAliasSession, vertAliasRouteApplies } from './fonts/vert-feature-aliases';
 export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
 export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
-export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';
-export { canvasFontFaceBox, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
+export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork, type OwningFamily, type SentinelControls } from './fonts/route-sentinels';
+export { canvasFontFaceBox, faceDrawsAny, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
 export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
 // size is measured and painted at a reference em under a linear scale.
@@ -260,6 +260,7 @@ export {
   WINGDINGS_MAP,
   symbolFontToUnicode,
   isSymbolFontFamily,
+  convertedSymbolLineBox,
   symbolTextToUnicodeSegments,
   symbolFontKey,
   type SymbolFontKey,
@@ -323,7 +324,7 @@ export { measurePaintBounds } from './shape/measure-paint-bounds';
 export type { FillOutline } from './shape/path-gradient';
 export { buildShapePath } from './shape/preset';
 export { EM_BOX_CENTER_FALLBACK_EM, emBoxCenterAboveBaseline } from './text/em-box-center';
-export { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from './text/synthetic-em-box';
+export { MATH_LEADING_EM, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from './text/synthetic-em-box';
 export {
   paintDrawingMLShape,
   clipDrawingMLShape,
@@ -364,7 +365,7 @@ export {
   type SvgImageSource,
   type SvgImageDecodeOptions,
 } from './image/svg-image-by-path';
-export { decodeSvgBlobOnMainThread } from './image/svg-raster';
+export { boundedSvgRasterSize, decodeSvgBlobOnMainThread, svgScalesWithTarget } from './image/svg-raster';
 export type { SvgBlobDecoder, SvgDecodeTarget } from './image/svg-raster';
 // Shared per-document decoded-raster owner: one weighted LRU, decode gate and
 // render-pass lease covers base blips, media posters, and derived effects across
@@ -380,6 +381,7 @@ export {
   dropCachedDerivedBitmapNamespace,
   getCachedBitmapByPath,
   getCachedDerivedBitmap,
+  getCachedPaintSurface,
   inspectCachedRasterSource,
   resolvedCachedBitmapVariantKey,
   peekCachedBitmapByPath,
@@ -545,6 +547,7 @@ export {
   buildPresetGeometryPath,
   buildPresetGeometryFillPath,
   getPresetGeometryBounds,
+  getPresetTextRect,
   getConnectorAnchors,
   pathFillModeOverlay,
 } from './shape/preset-geometry';
@@ -567,9 +570,11 @@ export {
   createRasterCoveragePaint,
   rasterEffectCoverageBounds,
   applyOuterShadow,
-  applyInnerShadow,
+  applyGlow,
+  innerShadowPainter,
   applySoftEdge,
   applyReflection,
+  shadowBlurDeviation,
   createAuxCanvas,
   type PaintShape,
   type EffectBBox,
@@ -629,9 +634,9 @@ export {
   svgExtents,
   recolorSvg,
   rasterizeMathSvg,
-  sizeMathSvgForRaster,
   tintMathRaster,
   cachedTintedMathRaster,
+  drawMathRaster,
   type MathSvg,
   type MathRenderer,
   type RasterizedMathSvg,
@@ -796,6 +801,7 @@ export {
   selectFormatSection,
   splitFormatSections,
   textSectionIndex,
+  fractionWithin,
 } from './excel-number-format';
 export type { ParsedFormatSection, SelectedFormatSection } from './excel-number-format';
 export { highlightBox } from './text/highlight-box';

@@ -33,6 +33,11 @@ function measureContext(): CanvasRenderingContext2D {
 function largeSourceNote(paragraphs: number) {
   const model = noteContinuationModel();
   model.section.pageHeight = 60;
+  // The 40pt page must hold the reference line and one note line: a note that
+  // does not fit takes the overflow recovery, which shares one acquisition.
+  const reference = (model.body[0] as DocParagraph).runs[0]!;
+  if (reference.type !== 'text') throw new Error('Expected text fixture');
+  reference.fontSize *= 0.65;
   const content = model.footnotes![0]!.content;
   model.footnotes![0]!.content = Array.from({ length: paragraphs }, (_, index) => {
     const original = content[index % content.length] as DocParagraph;
@@ -51,6 +56,10 @@ describe('cumulative full-footnote acquisition work', () => {
     // one PAGE result. Keep geometry small while exercising a near-limit source.
     paragraph.runs.push({ ...run, type: 'field', fieldType: 'page',
       instruction: 'PAGE' + ' '.repeat(900_000), fallbackText: '1' });
+    // An anchored picture is placed on its page: each page lays the note out again.
+    paragraph.runs.push({ type: 'image', imagePath: 'word/media/image1.png', mimeType: 'image/png', widthPt: 3, heightPt: 3,
+      anchor: true, anchorXPt: 20, anchorYPt: 20, anchorXFromMargin: false, anchorYFromPara: false,
+      wrapMode: 'none' } as unknown as DocParagraph['runs'][number]);
     const services = createLayoutServices(model, {
       measureContext: measureContext(), allowFootnoteContinuation: true, localMetrics: presentTimes(),
     });

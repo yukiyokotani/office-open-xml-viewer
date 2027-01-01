@@ -29,7 +29,7 @@ mod tests {
             </c:valAx>"#
             );
             let d = root_of(&xml);
-            assert_eq!(axis_is_deleted(d.root_element()), expect, "val={val}");
+            assert_eq!(axis_is_deleted(d.root_element(), None), expect, "val={val}");
         }
     }
 
@@ -37,7 +37,7 @@ mod tests {
     fn axis_delete_default_false() {
         let xml = r#"<c:valAx xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#;
         let d = root_of(xml);
-        assert!(!axis_is_deleted(d.root_element()));
+        assert!(!axis_is_deleted(d.root_element(), None));
     }
 
     #[test]
@@ -226,7 +226,7 @@ mod tests {
         </c:valAx>"#;
         let d = root_of(xml);
         let (text, _sz, _b, color) =
-            extract_axis_title_with_props_resolved(d.root_element(), &StubResolver);
+            extract_axis_title_with_props_resolved(d.root_element(), &StubResolver, None, None);
         assert_eq!(text.as_deref(), Some("Value"));
         assert_eq!(color.as_deref(), Some("accent1"));
     }
@@ -240,7 +240,7 @@ mod tests {
         </c:valAx>"#;
         let d = root_of(xml);
         let (_text, _size, _bold, color) =
-            extract_axis_title_with_props_resolved(d.root_element(), &StubResolver);
+            extract_axis_title_with_props_resolved(d.root_element(), &StubResolver, None, None);
         assert_eq!(color.as_deref(), Some("000000"));
     }
 
@@ -534,6 +534,28 @@ mod tests {
             extract_axis_tick_label_rotation(root_of(&bare).root_element()),
             None
         );
+    }
+
+    #[test]
+    fn axis_tick_label_text_direction_is_a_right_angle() {
+        for (body, turn) in [
+            (r#"rot="0" vert="vert""#, 5_400_000),
+            (r#"rot="0" vert="eaVert""#, 5_400_000),
+            (r#"vert="wordArtVert""#, 5_400_000),
+            (r#"rot="0" vert="vert270""#, -5_400_000),
+            (r#"rot="-60000000" vert="vert270""#, -5_400_000),
+            (r#"rot="2700000" vert="horz""#, 2_700_000),
+            (r#"rot="0" vert="unknown""#, 0),
+        ] {
+            let xml = format!(
+                r#"<c:catAx xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:txPr><a:bodyPr {body}/></c:txPr></c:catAx>"#
+            );
+            assert_eq!(
+                extract_axis_tick_label_rotation(root_of(&xml).root_element()),
+                Some(turn),
+                "{body}"
+            );
+        }
     }
 
     #[test]
@@ -1434,19 +1456,19 @@ mod tests {
         let bare_xml = format!(r#"<c:catAx xmlns:c="{C_NS}"><c:delete/></c:catAx>"#);
         let bare = root_of(&bare_xml);
         assert!(
-            axis_is_deleted(bare.root_element()),
+            axis_is_deleted(bare.root_element(), None),
             "bare <c:delete/> ⇒ axis deleted"
         );
         let off_xml = format!(r#"<c:catAx xmlns:c="{C_NS}"><c:delete val="0"/></c:catAx>"#);
         let off = root_of(&off_xml);
         assert!(
-            !axis_is_deleted(off.root_element()),
+            !axis_is_deleted(off.root_element(), None),
             "val=\"0\" ⇒ not deleted"
         );
         let absent_xml = format!(r#"<c:catAx xmlns:c="{C_NS}"/>"#);
         let absent = root_of(&absent_xml);
         assert!(
-            !axis_is_deleted(absent.root_element()),
+            !axis_is_deleted(absent.root_element(), None),
             "no <c:delete> ⇒ axis shown"
         );
     }

@@ -339,6 +339,7 @@ function noteIdsInRetainedLines(
 ): readonly string[] {
   return Object.freeze([...new Set(lines.flatMap((line) => line.placements.flatMap((placement) => (
     (placement.kind === 'text' || placement.kind === 'anchor-host') && placement.noteReference?.kind === kind
+      && placement.noteReference.id !== ''
       ? [placement.noteReference.id]
       : []
   ))))]);
@@ -347,22 +348,19 @@ function noteIdsInRetainedLines(
 function tableNoteIds(
   table: TableLayout,
   kind: 'footnote' | 'endnote',
-  repeatedHeaderRefersOnce: boolean,
 ): readonly string[] {
-  return table.rows.flatMap((row) => repeatedHeaderRefersOnce
-    && 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells.flatMap(
-      (cell) => cell.blocks.flatMap((block) => noteIdsInRetainedSlice(block.layout, kind, repeatedHeaderRefersOnce)),
-    ));
+  return table.rows.flatMap((row) => 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells.flatMap(
+    (cell) => cell.blocks.flatMap((block) => noteIdsInRetainedSlice(block.layout, kind)),
+  ));
 }
 
 function noteIdsInRetainedSlice(
   slice: ParagraphLayout | TableLayout,
   kind: 'footnote' | 'endnote',
-  repeatedHeaderRefersOnce = false,
 ): readonly string[] {
   const ids = slice.kind === 'paragraph'
     ? noteIdsInRetainedLines(slice.lines, kind)
-    : tableNoteIds(slice, kind, repeatedHeaderRefersOnce);
+    : tableNoteIds(slice, kind);
   return Object.freeze([...new Set(ids)]);
 }
 
@@ -403,23 +401,22 @@ export function footnoteIdsInRetainedLines(lines: readonly LineLayout[]): readon
 }
 
 /** §17.11.21 / §17.18.34 assign the note to the physical page that paints its
- * reference; after splitting, parser-level paragraph/table identity is too broad. */
+ * reference; after splitting, parser-level paragraph/table identity is too broad.
+ *
+ * A header row repeated on a continuation page (§17.4.50) is a copy: its
+ * reference marks print again, but its notes are printed on the page of the
+ * source row alone (Windows Word, compatibility modes 14 and 15, one and two
+ * columns, notes of two lines and of more than a page). */
 export function footnoteIdsInRetainedSlice(
   slice: ParagraphLayout | TableLayout,
-  /** `word-vertical-section-upright-block-table` (library policy for the
-   * rows an upright block table continues with): a header row repeated on a
-   * continuation page (§17.4.50) is a copy, whose reference marks print
-   * again while its notes belong to the page of the source row and are not
-   * referred to a second time. Every other table refers to the notes of a
-   * repeated header row on each page that repeats it. */
-  repeatedHeaderRefersOnce = false,
 ): readonly string[] {
-  return noteIdsInRetainedSlice(slice, 'footnote', repeatedHeaderRefersOnce);
+  return noteIdsInRetainedSlice(slice, 'footnote');
 }
 
 interface FootnoteReferenceLineExtent {
   readonly ids: readonly string[];
   readonly aboveRowPt: number;
+  readonly opensRow: boolean;
   readonly abovePt: number;
   readonly belowPt: number;
 }
@@ -427,41 +424,67 @@ interface FootnoteReferenceLineExtent {
 /** Where the lines that refer to footnotes stand in a table fragment, from its
  * top: the least extent that ends the fragment above such a line, and the one
  * that ends it below the line. Both hold the bottom margins of the cells the
- * line is in. `aboveRowPt` ends it above the table row of the line. Rotated cells (§17.4.72) have no such line. */
+ * line is in. `aboveRowPt` ends it above the table row of the line. An
+ * exact row is not cut, so both extents of its lines are those of the row,
+ * or of the outermost exact row around it.
+ * `opensRow`: no line of the row is above. Rotated cells (§17.4.72) have no such line.
+ * `originPt`: where the fragment starts in the extent that is measured. */
 export function footnoteReferenceLineExtents(
   table: TableLayout,
-): readonly FootnoteReferenceLineExtent[] {
+  originPt = 0,
+): FootnoteReferenceLineExtent[] {
   const extents: FootnoteReferenceLineExtent[] = [];
-  const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number) => {
+  const visit = (current: TableLayout, topPt: number, marginsPt: number, outerRowPt?: number, outerExactRowPt?: number) => {
     if (!refersToFootnote(current)) return;
-    for (const cell of current.rows.flatMap((row) => row.cells)) {
+    for (const row of current.rows) for (const cell of 'ownership' in row && row.ownership === 'repeated-header' ? [] : row.cells) {
       if (cell.verticalText) continue;
       const cellTopPt = topPt + cell.flowBounds.yPt;
       const bottomPt = marginsPt + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt
         - (cell.contentBounds.yPt + cell.contentBounds.heightPt));
-      const aboveRowPt = outerRowPt ?? topPt + cell.contentBounds.yPt + bottomPt;
+      const ownRowPt = topPt + cell.contentBounds.yPt + bottomPt;
+      const aboveRowPt = outerRowPt ?? ownRowPt;
       for (const { layout, offsetPt } of cell.blocks) {
         const dyPt = cellTopPt + offsetPt;
         if (layout.kind === 'table') {
-          visit(layout, dyPt, bottomPt, aboveRowPt);
+          visit(layout, dyPt, bottomPt, aboveRowPt, outerExactRowPt ?? (cell.clipBounds ? ownRowPt : undefined));
           continue;
         }
         layout.lines.forEach((line, index) => {
           const ids = footnoteIdsInRetainedLines([line]);
           if (ids.length === 0) return;
           const lineTopPt = dyPt + line.bounds.yPt - layout.flowBounds.yPt;
+          const opensRow = lineTopPt + bottomPt <= aboveRowPt + 1e-6;
+          const exactEndPt = cellTopPt + cell.flowBounds.heightPt;
+          if (cell.clipBounds && (cell.verticalMerge === 'none' || lineTopPt >= exactEndPt)) {
+            extents.push(Object.freeze({ ids, aboveRowPt, opensRow, abovePt: outerExactRowPt ?? ownRowPt, belowPt: exactEndPt + marginsPt }));
+            return;
+          }
           extents.push(Object.freeze({
             ids,
             aboveRowPt,
+            opensRow,
             abovePt: lineTopPt + bottomPt,
-            belowPt: (index === layout.lines.length - 1 ? dyPt + layout.advancePt : lineTopPt + line.advancePt) + bottomPt,
+            // `offsetPt` is below the space before the paragraph.
+            belowPt: (index === layout.lines.length - 1 ? dyPt + layout.advancePt - layout.spacing.beforePt
+              : lineTopPt + line.advancePt) + bottomPt,
           }));
         });
       }
     }
   };
-  visit(table, -table.flowBounds.yPt, 0);
-  return Object.freeze(extents);
+  visit(table, originPt - table.flowBounds.yPt, 0);
+  return extents;
+}
+
+/** The extent from the top of a row that holds the first line of its cells. */
+export function firstLineExtentPt(row: TableLayout['rows'][number]): number {
+  return Math.max(0, ...row.cells.map((cell) => {
+    const first = cell.blocks[0];
+    if (!first) return 0;
+    const linePt = first.layout.kind === 'table' ? first.layout.advancePt : first.layout.lines[0]?.advancePt ?? 0;
+    return cell.flowBounds.yPt - row.flowBounds.yPt + first.offsetPt + linePt
+      + Math.max(0, cell.flowBounds.yPt + cell.flowBounds.heightPt - (cell.contentBounds.yPt + cell.contentBounds.heightPt));
+  }));
 }
 
 /** §17.18.22: unreferenced endnotes are not displayed. */

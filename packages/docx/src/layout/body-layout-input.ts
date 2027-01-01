@@ -170,6 +170,8 @@ export interface BodyParagraphSourceInput {
   readonly inkless?: boolean;
   /** Parser-established text/line-break-only content, including an empty mark; excludes objects. */
   readonly onlyTextualContent?: boolean;
+  /** At least one inline picture and nothing else but text. */
+  readonly onlyTextAndPictures?: true;
   /** WORD_PAGE_BREAK_LINE_OCCUPANCY: the paragraph follows a break paragraph
    * and its raw source holds only measured text runs (no break, no section
    * properties), with
@@ -186,11 +188,14 @@ export interface BodyParagraphSourceInput {
   /** Bookmarks (§17.13.6.2) of an inkless paragraph. A mark that is not laid
    * out (sectionMarkRole 'collapse-mark') leaves them to the next section. */
   readonly bookmarks?: readonly string[];
-  /** Mutually exclusive Word/LibreOffice section-mark interop role
+  /** WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT and WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT:
+   * the paragraph is laid out without extent; its authored space after, which
+   * folds as that of an empty section mark, and whether a section mark goes on
+   * to the next page with the paragraph it joins. */
+  readonly joinsNext?: Readonly<{ spaceAfterPt: number; movesWithNext: boolean }>;
+  /** The section mark takes no place
    * (WORD_CONTINUOUS_SECTION_MARK_SPACING, WORD_SECTION_MARK_PAGE_BREAK). */
-  readonly sectionMarkRole?:
-    | 'collapse-mark'
-    | 'drop-previous-after';
+  readonly sectionMarkRole?: 'collapse-mark';
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];
 }
 
@@ -344,9 +349,6 @@ export interface BodyLayoutInput {
     /** §17.11.21 footnote position of each body section, in section order
      * (WORD_FOOTNOTE_BENEATH_TEXT). */
     sectionFootnotePositions?: readonly string[];
-    /** Whether each body section's w15:footnoteColumns overrides the
-     * automatic note columns (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS). */
-    sectionFootnoteColumnsOverride?: readonly boolean[];
     endnotePosition: string;
     footnoteNumbering?: NoteNumberingInput;
     endnoteNumbering?: NoteNumberingInput;
@@ -405,9 +407,6 @@ export interface BodyLayoutAcquisitionInput {
   readonly noteLayoutSettings: Readonly<{
     footnotePosition: string;
     sectionFootnotePositions?: readonly string[];
-    /** Whether each body section's w15:footnoteColumns overrides the
-     * automatic note columns (WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS). */
-    sectionFootnoteColumnsOverride?: readonly boolean[];
     endnotePosition: string;
     footnoteNumbering?: NoteNumberingInput;
     endnoteNumbering?: NoteNumberingInput;
@@ -531,6 +530,18 @@ function sectionInput(
   });
 }
 
+/** WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT: a section mark that moves with the
+ * next paragraph is laid out in that paragraph's section, after its start, so
+ * that it is kept with it as any joining paragraph. */
+function moveJoiningSectionMarks(sequence: BodyLayoutSequenceEntry[]): void {
+  for (let index = sequence.length - 2; index >= 0; index -= 1) {
+    const mark = sequence[index]!;
+    if (mark.kind !== 'body-block' || mark.block.kind !== 'paragraph' || !mark.block.joinsNext?.movesWithNext) continue;
+    const next = sequence[index + 1]!;
+    if (next.kind === 'begin-section') [sequence[index], sequence[index + 1]] = [next, mark];
+  }
+}
+
 export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): BodyLayoutInput {
   const sections = new Map(acquired.sectionIndex.occurrences.map((occurrence) => [
     occurrence.sectionOccurrenceId,
@@ -547,6 +558,9 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
     )),
   );
   const markCollapses = acquired.compat.loneSectionMarkCollapses;
+  const markRole = (index: number) => acquired.compat.sectionEndKeepsEmptyParagraph
+    ? undefined : wordSectionMarkRole(
+      acquired.sequence, index, markCollapses, acquired.compat.sectionMarkBelowTableKeepsLine);
   const hiddenPageBreaks = wordHiddenParagraphPageBreakEntries(acquired.sequence);
   // The spacing role depends only on the authored section start type, already
   // present in the acquisition sequence. Resolve section owners and roles in
@@ -557,7 +571,7 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
       if (!section) throw new Error(`Missing body section owner: ${entry.section.sectionOccurrenceId}`);
       const mark = acquired.sequence[index - 1];
       if (mark?.kind === 'body-block' && mark.block.kind === 'paragraph' && mark.block.bookmarks
-        && wordSectionMarkRole(acquired.sequence, index - 1, markCollapses) === 'collapse-mark') {
+        && markRole(index - 1) === 'collapse-mark') {
         return Object.freeze({
           ...entry, section: Object.freeze({ ...section, openingBookmarks: mark.block.bookmarks }),
         });
@@ -576,7 +590,7 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
     }
     // Every role belongs to an inkless mark.
     if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph' || !entry.block.inkless) return entry;
-    const sectionMarkRole = wordSectionMarkRole(acquired.sequence, index, markCollapses);
+    const sectionMarkRole = markRole(index);
     if (sectionMarkRole === undefined) return entry;
     return Object.freeze({
       ...entry,
@@ -586,6 +600,7 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
       }),
     });
   });
+  moveJoiningSectionMarks(sequence);
   // Immutability boundary for this engine-acquired body input, not a trust
   // boundary: snapshotPlainData returns a frozen copy and reuses roots and
   // block layouts it has already processed. In production its explicit checks

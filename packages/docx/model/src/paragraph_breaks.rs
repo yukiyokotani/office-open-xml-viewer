@@ -1,12 +1,17 @@
 //! Shared paragraph hard-break normalization policy. Authoritative page and
 //! column breaks become body-level pieces; rendered-page cache hints are
-//! removed. Whitespace and line-break-only chunks are not visible paragraphs.
+//! removed. A chunk in which nothing is drawn is not a visible paragraph.
 //! Leading empty chunks are omitted, while trailing hard breaks are retained
 //! and marked as belonging to the source paragraph. splitPgBreakAndParaMark
 //! additionally retains the final paragraph mark after a terminal page break;
 //! a terminal column break always retains it.
 
-use crate::{BreakType, ComplexFieldBoundaryWire, DocParagraph, DocRun, RunRevision};
+use std::cmp::Ordering;
+
+use crate::origins::{ParagraphOrigin, RunOrigin};
+use crate::{
+    BreakType, ComplexFieldBoundaryWire, DocParagraph, DocRun, DocxCommentMark, RunRevision,
+};
 
 #[cfg(test)]
 thread_local! {
@@ -53,10 +58,14 @@ pub fn split_para_on_page_breaks(
 }
 
 /// Remove rendered-page cache hints (§17.3.3.13 lastRenderedPageBreak) from a
-/// paragraph, remapping complex-field boundaries onto the retained runs.
+/// paragraph, remapping complex-field boundaries, comment marks and heading
+/// parts onto the retained runs.
 /// Authored page and column breaks stay in place as runs.
 pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
-    if !para.complex_field_boundaries.is_empty() {
+    if !para.complex_field_boundaries.is_empty()
+        || !para.comment_marks.is_empty()
+        || para.heading_parts.is_some()
+    {
         let mut retained_prefix = Vec::with_capacity(para.runs.len() + 1);
         retained_prefix.push(0);
         for run in &para.runs {
@@ -75,6 +84,14 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
             work(1);
             boundary.run_index = retained_prefix[boundary.run_index.min(para.runs.len())];
         }
+        for mark in &mut para.comment_marks {
+            work(1);
+            mark.run_index = retained_prefix[(mark.run_index as usize).min(para.runs.len())] as u32;
+        }
+        for part in para.heading_parts.iter_mut().flatten() {
+            work(1);
+            part.end = retained_prefix[part.end.min(para.runs.len())];
+        }
     }
     if !para.run_revisions.is_empty() {
         let mut runs = para.runs.iter();
@@ -88,6 +105,22 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
             )
         });
         clear_absent_revisions(&mut para.run_revisions);
+    }
+    if let Some(origin) = &mut para.origin {
+        let mut retained = 0;
+        let index = para.runs.iter().map(|run| {
+            let hint = matches!(
+                run,
+                DocRun::Break {
+                    break_type: BreakType::RenderedPage,
+                    ..
+                }
+            );
+            retained += usize::from(!hint);
+            (!hint).then(|| retained - 1)
+        });
+        let index = index.collect::<Vec<_>>();
+        origin.renumber(|run| index[run]);
     }
     para.runs.retain(|run| {
         !matches!(
@@ -105,6 +138,16 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
 fn clear_absent_revisions(revisions: &mut Vec<Option<RunRevision>>) {
     if revisions.iter().all(Option::is_none) {
         *revisions = Vec::new();
+    }
+}
+
+/// A drawing out of the text flow (§20.4.2.3 anchor).
+fn is_floating_object(run: &DocRun) -> bool {
+    match run {
+        DocRun::Image(image) => image.anchor,
+        DocRun::Chart(chart) => chart.anchor,
+        DocRun::Shape(shape) => !shape.inline,
+        _ => false,
     }
 }
 
@@ -155,6 +198,10 @@ pub fn visit_para_on_page_breaks<E>(
     // entries of its own runs; a break's entry goes with the break.
     let mut revisions = std::mem::take(&mut para.run_revisions).into_iter();
     let has_revisions = revisions.len() != 0;
+    // The origins of the runs, with the index of each run in its chunk.
+    let origin = para.origin.take();
+    let mut origins = origin.iter().flat_map(|origin| &origin.runs).peekable();
+    let mut origin_chunks: Vec<Vec<RunOrigin>> = vec![Vec::new()];
     let run_count = runs.len();
     let mut boundaries_at =
         (!boundaries.is_empty()).then(|| (0..=run_count).map(|_| Vec::new()).collect::<Vec<_>>());
@@ -168,6 +215,25 @@ pub fn visit_para_on_page_breaks<E>(
         }
     }
 
+    // Each comment mark (§17.13.4), with its chunk: like a field boundary it
+    // stands in one piece only, before the run that it stood before.
+    let mut comment_marks = std::mem::take(&mut para.comment_marks)
+        .into_iter()
+        .peekable();
+    let mut placed_marks: Vec<(usize, DocxCommentMark)> = Vec::new();
+
+    // Each piece carries every paragraph of a line with style separators
+    // (§17.3.2.36), with the end of its runs in that piece: the rest of a
+    // heading behind a break is found under the same entry.
+    let heading_parts = para.heading_parts.take();
+    let mut heading_ends = heading_parts
+        .iter()
+        .flatten()
+        .map(|part| part.end)
+        .peekable();
+    // The chunk in which each of those paragraphs ends, with its place there.
+    let mut placed_heading_ends: Vec<(usize, usize)> = Vec::new();
+
     let mut chunks: Vec<Vec<DocRun>> = vec![Vec::new()];
     let mut boundary_chunks: Vec<Vec<ComplexFieldBoundaryWire>> = vec![Vec::new()];
     let mut revision_chunks: Vec<Vec<Option<RunRevision>>> = vec![Vec::new()];
@@ -175,6 +241,15 @@ pub fn visit_para_on_page_breaks<E>(
     for (index, run) in runs.into_iter().enumerate() {
         work(1);
         let local_index = chunks.last().map(Vec::len).unwrap_or(0);
+        while let Some(mut mark) = comment_marks.next_if(|mark| mark.run_index as usize <= index) {
+            work(1);
+            mark.run_index = local_index as u32;
+            placed_marks.push((chunks.len() - 1, mark));
+        }
+        while heading_ends.next_if(|end| *end <= index).is_some() {
+            work(1);
+            placed_heading_ends.push((chunks.len() - 1, local_index));
+        }
         if let Some(boundaries_at) = &mut boundaries_at {
             for mut boundary in std::mem::take(&mut boundaries_at[index]) {
                 boundary.run_index = local_index;
@@ -185,6 +260,21 @@ pub fn visit_para_on_page_breaks<E>(
             }
         }
         let revision = revisions.next().flatten();
+        let has_place = !matches!(
+            run,
+            DocRun::Break {
+                break_type: BreakType::RenderedPage,
+                ..
+            }
+        ) && !is_hard_break(&run);
+        while let Some(origin) = origins.next_if(|origin| origin.run as usize == index) {
+            if has_place {
+                origin_chunks.last_mut().expect("seeded").push(RunOrigin {
+                    run: local_index as u32,
+                    ..*origin
+                });
+            }
+        }
         match run {
             DocRun::Break {
                 break_type: BreakType::Page,
@@ -193,6 +283,7 @@ pub fn visit_para_on_page_breaks<E>(
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
                 revision_chunks.push(Vec::new());
+                origin_chunks.push(Vec::new());
                 seps.push(ParaPiece::PageBreak {
                     same_paragraph_as_previous: false,
                 });
@@ -204,6 +295,7 @@ pub fn visit_para_on_page_breaks<E>(
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
                 revision_chunks.push(Vec::new());
+                origin_chunks.push(Vec::new());
                 seps.push(ParaPiece::ColumnBreak);
             }
             DocRun::Break {
@@ -218,7 +310,42 @@ pub fn visit_para_on_page_breaks<E>(
             }
         }
     }
+    // Floating objects alone after the last page break do not take the
+    // paragraph mark to the next page (word-anchor-after-terminal-page-break
+    // in the renderer compatibility inventory): they stand before the break.
+    if !split_pg_break_and_para_mark
+        && matches!(seps.last(), Some(ParaPiece::PageBreak { .. }))
+        && chunks.last().is_some_and(|runs| {
+            runs.iter().any(is_floating_object)
+                && runs
+                    .iter()
+                    .all(|run| is_floating_object(run) || matches!(run, DocRun::AnchorHost(_)))
+        })
+    {
+        let before = chunks.len() - 2;
+        let first = chunks[before].len() as u32;
+        for (chunk, end) in &mut placed_heading_ends {
+            if *chunk == before + 1 {
+                (*chunk, *end) = (before, first as usize + *end);
+            }
+        }
+        let objects = std::mem::take(&mut origin_chunks[before + 1]);
+        origin_chunks[before].extend(objects.into_iter().map(|origin| RunOrigin {
+            run: first + origin.run,
+            ..origin
+        }));
+        let objects = std::mem::take(&mut chunks[before + 1]);
+        chunks[before].extend(objects);
+        let objects = std::mem::take(&mut revision_chunks[before + 1]);
+        revision_chunks[before].extend(objects);
+    }
     let local_index = chunks.last().map(Vec::len).unwrap_or(0);
+    placed_marks.extend(comment_marks.map(|mut mark| {
+        work(1);
+        mark.run_index = local_index as u32;
+        (chunks.len() - 1, mark)
+    }));
+    placed_heading_ends.extend(heading_ends.map(|_| (chunks.len() - 1, local_index)));
     if let Some(boundaries_at) = &mut boundaries_at {
         for mut boundary in std::mem::take(&mut boundaries_at[run_count]) {
             boundary.run_index = local_index;
@@ -226,13 +353,25 @@ pub fn visit_para_on_page_breaks<E>(
         }
     }
 
+    // Of blank text, a line to fill in (an underlined tab or no-break space, a
+    // tab with a leader) and a ruby are drawn.
+    let tab_leader = para.tab_stops.iter().any(|stop| stop.leader != "none");
     let has_visible = |runs: &[DocRun]| {
-        runs.iter().any(|run| {
-            matches!(run, DocRun::Text(text) if !text.text.trim().is_empty())
-                || matches!(
-                    run,
-                    DocRun::Field(_) | DocRun::Image(_) | DocRun::Chart(_) | DocRun::Shape(_)
-                )
+        runs.iter().any(|run| match run {
+            DocRun::Text(text) => {
+                !text.text.trim().is_empty()
+                    || text.ruby.is_some()
+                    || (text.underline && text.text.contains(['\t', '\u{a0}']))
+                    || (tab_leader && text.text.contains('\t'))
+            }
+            DocRun::PTab { leader, .. } => leader != "none",
+            DocRun::Field(_)
+            | DocRun::Image(_)
+            | DocRun::UnavailableDrawing(_)
+            | DocRun::Chart(_)
+            | DocRun::Shape(_)
+            | DocRun::Math { .. } => true,
+            DocRun::AnchorHost(_) | DocRun::Break { .. } => false,
         })
     };
     let mut retained_chunks = chunks.len();
@@ -260,6 +399,16 @@ pub fn visit_para_on_page_breaks<E>(
     }
 
     let visibility: Vec<bool> = chunks.iter().map(|runs| has_visible(runs)).collect();
+    // The marks of a chunk that is not kept move to the nearest place that is.
+    for (chunk, mark) in &mut placed_marks {
+        if *chunk >= retained_chunks {
+            (*chunk, mark.run_index) = (retained_chunks - 1, end as u32);
+        }
+        if *chunk == 0 && !visibility[0] {
+            (*chunk, mark.run_index) = (1, 0);
+        }
+    }
+    let mut placed_marks = placed_marks.into_iter().peekable();
     let mut emitted = false;
     let mut emitted_paragraph = false;
     // §17.3.1.23 pageBreakBefore starts the paragraph on a new page; when its
@@ -287,13 +436,34 @@ pub fn visit_para_on_page_breaks<E>(
             })?;
         }
         let mut chunk = para.clone();
+        chunk.heading_parts = heading_parts.as_ref().map(|parts| {
+            let mut parts = parts.clone();
+            for (part, (at, end)) in parts.iter_mut().zip(&placed_heading_ends) {
+                work(1);
+                part.end = match at.cmp(&index) {
+                    Ordering::Less => 0,
+                    Ordering::Equal => *end,
+                    Ordering::Greater => runs.len(),
+                };
+            }
+            parts
+        });
         chunk.runs = runs;
         chunk.run_revisions = std::mem::take(&mut revision_chunks[index]);
         clear_absent_revisions(&mut chunk.run_revisions);
+        chunk.origin = origin.as_ref().map(|origin| {
+            Box::new(ParagraphOrigin {
+                element: origin.element,
+                runs: std::mem::take(&mut origin_chunks[index]),
+            })
+        });
         if emitted_paragraph {
             chunk.continues_paragraph = Some(true);
         }
         chunk.complex_field_boundaries = std::mem::take(&mut boundary_chunks[index]);
+        while let Some((_, mark)) = placed_marks.next_if(|(chunk, _)| *chunk == index) {
+            chunk.comment_marks.push(mark);
+        }
         // A break follows this piece: an interior separator, or a trailing one
         // after the last retained chunk.
         if index < seps.len() || (index + 1 == retained_chunks && !trailing.is_empty()) {
@@ -327,7 +497,6 @@ pub fn visit_para_on_page_breaks<E>(
             para.numbering = None;
             para.paragraph_id = None;
             para.bookmarks.clear();
-            para.comment_marks.clear();
             para.borders = None;
             para.paragraph_typography_acquisition = None;
             para.shading = None;
@@ -335,12 +504,20 @@ pub fn visit_para_on_page_breaks<E>(
             para.outline_level = None;
             para.page_break_before = false;
         } else {
-            // The mark is the only paragraph left: its runs moved out, so its
-            // run-indexed metadata points at the (empty) paragraph start.
-            for mark in &mut para.comment_marks {
-                mark.run_index = 0;
-            }
+            para.heading_parts = heading_parts.map(|mut parts| {
+                parts.iter_mut().for_each(|part| part.end = 0);
+                parts
+            });
         }
+        // The comment marks that no emitted piece took stay with the mark, at
+        // the start of its empty paragraph.
+        para.comment_marks = placed_marks.map(|(_, mark)| mark).collect();
+        para.origin = origin.as_ref().map(|origin| {
+            Box::new(ParagraphOrigin {
+                element: origin.element,
+                runs: Vec::new(),
+            })
+        });
         if emitted_paragraph {
             para.continues_paragraph = Some(true);
         }
@@ -370,6 +547,43 @@ mod tests {
         let result = operation();
         let work = WORK.with(|value| value.get());
         (result, work)
+    }
+
+    #[test]
+    fn floating_objects_after_a_terminal_page_break_stay_before_it() {
+        let shape = |inline| {
+            DocRun::Shape(Box::new(crate::ShapeRun {
+                inline,
+                ..Default::default()
+            }))
+        };
+        let pieces = |tail: Vec<DocRun>, split| {
+            let mut runs = vec![DocRun::Break {
+                break_type: BreakType::Page,
+                clear: None,
+                font_facts: None,
+            }];
+            runs.extend(tail);
+            split_para_on_page_breaks(
+                DocParagraph {
+                    runs,
+                    ..Default::default()
+                },
+                split,
+            )
+            .into_iter()
+            .map(|piece| match piece {
+                ParaPiece::Para(para) => format!("P{}", para.runs.len()),
+                _ => "|".into(),
+            })
+            .collect::<String>()
+        };
+        assert_eq!(pieces(vec![shape(false)], false), "P1|");
+        // Content in the line opens the next page, with the objects beside it.
+        assert_eq!(pieces(vec![shape(true)], false), "|P1");
+        assert_eq!(pieces(vec![shape(false), shape(true)], false), "|P2");
+        // splitPgBreakAndParaMark (Part 4 §14.8.3.38) moves the mark.
+        assert_eq!(pieces(vec![shape(false)], true), "|P1");
     }
 
     #[test]
@@ -502,6 +716,7 @@ mod tests {
             field_type: "other".into(),
             instruction: "PAGE".into(),
             hyperlink_anchor: None,
+            locked: false,
         };
         for runs in [
             vec![
@@ -602,6 +817,170 @@ mod tests {
         );
         for hard in [BreakType::Page, BreakType::Column] {
             assert_eq!(pieces(hard), [vec![true], vec![false, true, false]]);
+        }
+    }
+
+    /// §17.13.4: a comment mark stands once, before the run it was written
+    /// before, whichever breaks and page hints stand around it.
+    #[test]
+    fn comment_marks_stay_with_their_runs() {
+        // A letter is a text run, ' ' a blank one, '|' the break, '~' a
+        // rendered-page hint; '[', ']' and '^' are the marks of a comment.
+        let split = |written: &str, hard: BreakType| {
+            let mut para = DocParagraph::default();
+            for character in written.chars() {
+                let kind = match character {
+                    '[' => "rangeStart",
+                    ']' => "rangeEnd",
+                    '^' => "reference",
+                    _ => {
+                        let stop = match character {
+                            '|' => Some(hard.clone()),
+                            '~' => Some(BreakType::RenderedPage),
+                            _ => None,
+                        };
+                        para.runs.push(match stop {
+                            Some(break_type) => DocRun::Break {
+                                break_type,
+                                clear: None,
+                                font_facts: None,
+                            },
+                            None => DocRun::Text(Box::new(crate::TextRun {
+                                text: character.into(),
+                                ..Default::default()
+                            })),
+                        });
+                        continue;
+                    }
+                };
+                para.comment_marks.push(DocxCommentMark {
+                    id: "0".into(),
+                    kind: kind.into(),
+                    run_index: para.runs.len() as u32,
+                });
+            }
+            let mut shown = String::new();
+            for piece in split_para_on_page_breaks(para, false) {
+                let ParaPiece::Para(para) = piece else {
+                    shown.push('|');
+                    continue;
+                };
+                for index in 0..=para.runs.len() {
+                    for mark in &para.comment_marks {
+                        if mark.run_index as usize == index {
+                            shown.push(match mark.kind.as_str() {
+                                "rangeStart" => '[',
+                                "rangeEnd" => ']',
+                                _ => '^',
+                            });
+                        }
+                    }
+                    if let Some(DocRun::Text(text)) = para.runs.get(index) {
+                        shown.push_str(&text.text);
+                    }
+                }
+            }
+            shown
+        };
+        for hard in [BreakType::Page, BreakType::Column] {
+            for (written, expected) in [
+                ("a[x]^b", "a[x]^b"),
+                ("a~b[x]^c", "ab[x]^c"),
+                ("a[x~y]^~b", "a[xy]^b"),
+                ("a[x]^|b", "a[x]^|b"),
+                ("a|b[x]^c", "a|b[x]^c"),
+                ("a|[x]^", "a|[x]^"),
+                ("|[x]^b", "|[x]^b"),
+                ("a[x|y]^b", "a[x|y]^b"),
+                ("a[x]|^b", "a[x]|^b"),
+                ("a|b[x]^c|d", "a|b[x]^c|d"),
+                ("a[x|y|z]^b", "a[x|y|z]^b"),
+                ("a|b|c[x]^", "a|b|c[x]^"),
+                ("~a~|~b[~x]^c", "a|b[x]^c"),
+                // The part before the first or after the last break goes
+                // where nothing is drawn in it.
+                ("[ |x]^b", "|[x]^b"),
+                ("a[x| ]^", "a[x]^|"),
+                ("a[x||]^", "a[x]^||"),
+            ] {
+                assert_eq!(split(written, hard.clone()), expected, "{written}");
+            }
+        }
+    }
+
+    /// The paragraphs that style separators join (§17.3.2.36) keep their runs
+    /// in every piece, whichever breaks and page hints stand in the line.
+    #[test]
+    fn heading_parts_keep_their_runs() {
+        // A letter is a text run, '|' the break, '~' a rendered-page hint and
+        // '/' the end of a paragraph that a style separator joins to the next.
+        let split = |written: &str| {
+            let mut para = DocParagraph::default();
+            let mut parts = Vec::new();
+            for character in written.chars() {
+                let stop = match character {
+                    '/' => {
+                        parts.push(para.runs.len());
+                        continue;
+                    }
+                    '|' => Some(BreakType::Page),
+                    '~' => Some(BreakType::RenderedPage),
+                    _ => None,
+                };
+                para.runs.push(match stop {
+                    Some(break_type) => DocRun::Break {
+                        break_type,
+                        clear: None,
+                        font_facts: None,
+                    },
+                    None => DocRun::Text(Box::new(crate::TextRun {
+                        text: character.into(),
+                        ..Default::default()
+                    })),
+                });
+            }
+            parts.push(para.runs.len());
+            para.heading_parts = Some(
+                parts
+                    .into_iter()
+                    .map(|end| crate::HeadingPart {
+                        end,
+                        ..Default::default()
+                    })
+                    .collect(),
+            );
+            let mut shown = String::new();
+            for piece in split_para_on_page_breaks(para, false) {
+                let ParaPiece::Para(para) = piece else {
+                    shown.push('|');
+                    continue;
+                };
+                let mut start = 0;
+                for part in para.heading_parts.expect("every piece has the parts") {
+                    for run in &para.runs[start..part.end] {
+                        if let DocRun::Text(text) = run {
+                            shown.push_str(&text.text);
+                        }
+                    }
+                    start = part.end;
+                    shown.push('/');
+                }
+                assert_eq!(start, para.runs.len(), "{written}");
+            }
+            shown
+        };
+        for (written, expected) in [
+            ("a/b", "a/b/"),
+            ("~a/b", "a/b/"),
+            ("a~/~b/~c~", "a/b/c/"),
+            ("|a/b", "|a/b/"),
+            ("a|b/c", "a//|b/c/"),
+            ("a/|b", "a//|/b/"),
+            ("a|/b", "a//|/b/"),
+            ("~a|~b/c~d/e", "a///|b/cd/e/"),
+            ("a/b|", "a/b/|"),
+        ] {
+            assert_eq!(split(written), expected, "{written}");
         }
     }
 
@@ -732,6 +1111,7 @@ mod tests {
                     field_type: "other".into(),
                     instruction: String::new(),
                     hyperlink_anchor: None,
+                    locked: false,
                 });
         }
         let mut count = 0;
@@ -770,6 +1150,7 @@ mod tests {
                     field_type: "other".into(),
                     instruction: String::new(),
                     hyperlink_anchor: None,
+                    locked: false,
                 });
         }
         let (_, work) = measured(|| split_para_on_page_breaks(para, false));
@@ -793,6 +1174,7 @@ mod tests {
                     field_type: "other".into(),
                     instruction: String::new(),
                     hyperlink_anchor: None,
+                    locked: false,
                 });
         }
         let (_, work) = measured(|| split_para_on_page_breaks(para, false));

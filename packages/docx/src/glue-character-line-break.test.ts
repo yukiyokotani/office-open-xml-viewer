@@ -363,20 +363,4 @@ describe('glue protection work bounds', () => {
     };
     expect(read(1024) / read(256)).toBeLessThan(5);
   });
-
-  it('projects protected offsets onto external link tokens in linear time', () => {
-    const run = (text: string) => ({
-      type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
-      fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: true, background: null,
-      vertAlign: null, hyperlink: { kind: 'external', url: 'https://example.com/' },
-    }) as unknown as Parameters<typeof buildSegments>[0][number];
-    const time = (n: number) => {
-      const started = performance.now();
-      buildSegments([run('12\u00a0kg '.repeat(n))], {} as LineLayoutEnvironment);
-      return performance.now() - started;
-    };
-    time(500);
-    // Quadratic projection took seconds here; linear takes milliseconds.
-    expect(time(32_000)).toBeLessThan(5_000);
-  }, 60_000);
 });

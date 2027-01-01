@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::text::{parse_body_pr, BodyPrDefaults};
 use crate::units::coordinate32_to_emu;
+use crate::xstring::{decode_xstring, xstring, xstring_attr};
 
 mod classic_style;
 
@@ -137,9 +138,9 @@ pub use classic_style::vary_pattern_set;
 pub use labels::*;
 pub use model::*;
 pub use related_parts::{
-    load_chart_related_parts, load_chart_user_shapes_xml, ChartRelatedParts, Office2007Omissions,
+    load_chart_related_parts, load_chart_user_shapes_xml, omitted_chart_switches, ChartRelatedParts,
 };
-pub use retained::RetainedBytes;
+pub use retained::{cloned_heap_bytes, RetainedBytes};
 use style::*;
 
 #[cfg(test)]
@@ -199,6 +200,10 @@ pub struct ChartParseContext<'a> {
     pub color_style_xml: Option<&'a str>,
     pub images: Option<&'a dyn ChartImageResolver>,
     pub references: std::cell::Cell<Option<&'a mut dyn ChartReferenceResolver>>,
+    /// Whether a switch (`CT_Boolean` element) that a classic chart omits is on
+    /// ([`omitted_chart_switches`]). `None`: the package names no writer, and
+    /// each switch has the fallback of the parser.
+    pub omitted_switches: Option<bool>,
 }
 
 impl<'a> ChartParseContext<'a> {
@@ -220,6 +225,7 @@ impl<'a> ChartParseContext<'a> {
             color_style_xml,
             images,
             references: std::cell::Cell::new(references),
+            omitted_switches: None,
         }
     }
 }
@@ -240,7 +246,21 @@ pub fn parse_chart_part(root: Node, context: &ChartParseContext<'_>) -> Option<C
         );
         return None;
     }
-    parse_part(root, context, parse_classic_impl)
+    parse_part(
+        root,
+        context,
+        |root, colors, style, color_style, references, images| {
+            parse_classic_impl(
+                root,
+                colors,
+                style,
+                color_style,
+                references,
+                images,
+                context.omitted_switches,
+            )
+        },
+    )
 }
 
 /// Total cache slots one classic chart part may declare: four full-height

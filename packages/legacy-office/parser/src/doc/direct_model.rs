@@ -5,8 +5,9 @@ use super::{unsupported, AcquiredDoc, Fields};
 use docx_model::paragraph_breaks::ParaPiece;
 use docx_model::{
     BodyElement, CellElement, DocRun, Document, DocumentSettings, DocumentTypographySettingsWire,
-    HeadersFooters, ParseDiagnostic, PARSE_DIAGNOSTIC_CODE_NESTED_CELL_FRAME_FLOW,
-    PARSE_DIAGNOSTIC_PART_NESTED_CELL_FRAME_FLOW, PARSE_DIAGNOSTIC_SEVERITY_NESTED_CELL_FRAME_FLOW,
+    HeadersFooters, PageLayoutSettingsWire, ParseDiagnostic,
+    PARSE_DIAGNOSTIC_CODE_NESTED_CELL_FRAME_FLOW, PARSE_DIAGNOSTIC_PART_NESTED_CELL_FRAME_FLOW,
+    PARSE_DIAGNOSTIC_SEVERITY_NESTED_CELL_FRAME_FLOW,
 };
 
 #[cfg(test)]
@@ -75,9 +76,12 @@ pub(super) fn build(
             split_pg_break_and_para_mark: settings.split_pg_break_and_para_mark,
             footnote_layout_like_ww8: settings.footnote_layout_like_ww8,
             do_not_use_html_paragraph_auto_spacing: settings.do_not_use_html_paragraph_auto_spacing,
+            do_not_use_indent_as_numbering_tab_stop: settings
+                .do_not_use_indent_as_numbering_tab_stop,
             balance_single_byte_double_byte_width: Some(
                 settings.balance_single_byte_double_byte_width,
             ),
+            no_leading: settings.no_leading,
             do_not_expand_shift_return: Some(settings.do_not_expand_shift_return),
             character_spacing_control: settings.character_spacing_control.map(str::to_string),
             compatibility_mode: Some(11),
@@ -111,7 +115,7 @@ pub(super) fn build(
             "Word story structure budget exceeded",
         ));
     }
-    let note_layout_settings = notes::validate(
+    let mut note_layout_settings = notes::validate(
         &facts.note_stories,
         &mut facts.note_references,
         facts.effective_nfib,
@@ -223,7 +227,10 @@ pub(super) fn build(
             &mut table_sequence,
         )?;
 
-        if let Some(ending) = ending {
+        if let Some(mut ending) = ending {
+            if facts.formatting.names_sources {
+                ending.placement.origin = facts.sections[section_index].end as u64;
+            }
             budget.charge(payload::ending_section(
                 &ending.kind,
                 ending.columns.as_ref(),
@@ -273,23 +280,31 @@ pub(super) fn build(
         )?;
     }
 
+    if let Some(settings) = note_layout_settings
+        .as_mut()
+        .filter(|_| !footnotes.is_empty())
+    {
+        settings.footnote_continuation_notice_story = header_resolver
+            .footnote_continuation_notice(
+                &mut facts.formatting,
+                &mut facts.pictures,
+                &mut facts.floating,
+                &mut budget,
+                &mut table_sequence,
+            )?;
+    }
+
     if facts.formatting.unsupported_character_properties
         || facts.formatting.unsupported_paragraph_properties
         || facts.formatting.unsupported_piece_properties
         || facts.formatting.unsupported_table_properties
     {
-        return Err(unsupported(
-            "direct DOC model encountered unsupported formatting",
-        ));
+        // The property was left out where it was met; the text is complete.
+        crate::rejection::skipped("direct DOC model encountered unsupported formatting");
     }
-    facts
-        .pictures
-        .omitted
-        .admit("direct DOC model encountered omitted drawing content")?;
     if facts.floating.omitted {
-        return Err(unsupported(
-            "direct DOC model encountered omitted drawing content",
-        ));
+        // The other drawings and the text do not depend on the missing one.
+        crate::rejection::skipped("direct DOC model encountered omitted drawing content");
     }
 
     let mut document = Document {
@@ -302,6 +317,14 @@ pub(super) fn build(
         footnotes,
         endnotes,
         note_layout_settings,
+        page_layout_settings: facts
+            .document_settings
+            .as_ref()
+            .filter(|settings| settings.mirror_margins)
+            .map(|_| PageLayoutSettingsWire {
+                mirror_margins: Some(true),
+                ..PageLayoutSettingsWire::default()
+            }),
         ..Document::default()
     };
     let font_records = std::mem::take(&mut facts.formatting.font_records);
@@ -2030,31 +2053,45 @@ mod tests {
         let mut table = table;
         table[art + 8] = 1; // Relabel the drawing container as the header's.
         let relabeled = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
-        assert!(
+        let document =
             super::super::direct_model(&CompoundFile::open(&relabeled).unwrap(), 1024 * 1024)
-                .unwrap_err()
-                .contains("omitted drawing content")
-        );
+                .unwrap()
+                .document;
+        assert!(matches!(
+            &document.body[0],
+            BodyElement::Paragraph(paragraph)
+                if !paragraph.runs.iter().any(|run| matches!(run, DocRun::Shape(_)))
+        ));
     }
 
     #[test]
-    fn foreign_textbox_owner_fails_closed() {
+    fn a_shape_shows_the_text_it_names_whatever_shape_owns_it() {
         let bytes = drawing_shape_source(Some("Inside\r"), false);
         let cfb = CompoundFile::open(&bytes).unwrap();
         let word = cfb.stream("WordDocument").unwrap();
         let mut table = cfb.stream("0Table").unwrap();
-        // Point the FTXBXS at another shape identifier.
+        // Point the FTXBXS at another shape identifier, as for the second of
+        // two header shapes that share one text.
         let ftxbxs = u32::from_le_bytes(word[0x25a..0x25e].try_into().unwrap()) as usize;
         table[ftxbxs + 12 + 14] = 3;
         let foreign = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
-        assert!(
-            super::super::direct_model(&CompoundFile::open(&foreign).unwrap(), 1024 * 1024)
-                .unwrap_err()
-                .contains("another shape")
-        );
+        let body = |bytes: &[u8]| {
+            let cfb = CompoundFile::open(bytes).unwrap();
+            let document = super::super::direct_model(&cfb, 1024 * 1024)
+                .unwrap()
+                .document;
+            serde_json::to_value(&document.body).unwrap()
+        };
+        assert!(body(&bytes).to_string().contains("Inside"));
+        assert_eq!(body(&foreign), body(&bytes));
     }
 
     pub(super) fn passive_special_source(source: &[u8]) -> Vec<u8> {
+        special_source_with_chpx(source, &[])
+    }
+
+    /// Every character special (sprmCFSpec) with the properties `chpx`.
+    pub(super) fn special_source_with_chpx(source: &[u8], chpx: &[u8]) -> Vec<u8> {
         let cfb = CompoundFile::open(source).unwrap();
         let mut word = cfb.stream("WordDocument").unwrap();
         let table = cfb.stream("0Table").unwrap();
@@ -2062,8 +2099,11 @@ mod tests {
         let page_number = u32::from_le_bytes(table[bte + 8..bte + 12].try_into().unwrap()) as usize;
         let page = &mut word[page_number * 512..(page_number + 1) * 512];
         page[8] = 32;
-        page[64..68].copy_from_slice(&[3, 0x55, 0x08, 1]);
-        build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
+        let chpx = [&[0x55, 0x08, 1], chpx].concat();
+        page[64] = chpx.len() as u8;
+        page[65..65 + chpx.len()].copy_from_slice(&chpx);
+        let data = cfb.stream("Data").unwrap_or_default();
+        build_scoped_cfb(&[("WordDocument", word), ("0Table", table), ("Data", data)])
     }
 
     fn make_normal_style_self_referential(bytes: &[u8]) -> Vec<u8> {
@@ -2336,7 +2376,7 @@ mod tests {
         assert_eq!(header_markers, ["1.", "1."]);
     }
 
-    const INLINE_PICTURE_RUN: &str = r#"{"allowOverlap":true,"anchor":false,"anchorXFromMargin":false,"anchorXPt":0.0,"anchorYFromPara":false,"anchorYPt":0.0,"colorReplaceFrom":null,"flipH":true,"flipV":true,"heightPt":72.0,"imagePath":"legacy-doc/image/0","mimeType":"image/png","rotation":90.0,"srcRect":{"b":0.25,"l":0.375,"r":0.5,"t":0.125},"type":"image","widthPt":36.0}"#;
+    const INLINE_PICTURE_RUN: &str = r#"{"__inlineObjectOrigin":"drawingml","allowOverlap":true,"anchor":false,"anchorXFromMargin":false,"anchorXPt":0.0,"anchorYFromPara":false,"anchorYPt":0.0,"colorReplaceFrom":null,"flipH":true,"flipV":true,"heightPt":36.0,"imagePath":"legacy-doc/image/0","mimeType":"image/png","rotation":90.0,"srcRect":{"b":0.25,"l":0.375,"r":0.5,"t":0.125},"type":"image","widthPt":72.0}"#;
 
     fn image_runs(document: &Document) -> Vec<&docx_model::ImageRun> {
         document
@@ -2355,6 +2395,53 @@ mod tests {
     }
 
     #[test]
+    fn an_inline_drawing_moves_with_its_character() {
+        let model = |bytes: &[u8]| {
+            let cfb = CompoundFile::open(bytes).unwrap();
+            super::super::direct_model(&cfb, 1024 * 1024).unwrap()
+        };
+        // sprmCHpsPos -10: 5 pt below the baseline.
+        let picture = special_source_with_chpx(
+            &picture_source("\u{1}\r", false),
+            &[0x03, 0x6a, 0, 0, 0, 0, 0x45, 0x48, 0xf6, 0xff],
+        );
+        let result = model(&picture);
+        assert_eq!(image_runs(&result.document)[0].inline_position, Some(-5.0));
+
+        // The same shape anchored, then pseudo-inline at its character.
+        let anchored = drawing_shape_source(None, false);
+        let cfb = CompoundFile::open(&anchored).unwrap();
+        let word = cfb.stream("WordDocument").unwrap();
+        let mut table = cfb.stream("0Table").unwrap();
+        let spa = u32::from_le_bytes(word[0x1da..0x1de].try_into().unwrap()) as usize + 12;
+        for (at, value) in [0i32, 0, 2000, 1000].iter().enumerate() {
+            table[spa + at * 4..][..4].copy_from_slice(&value.to_le_bytes());
+        }
+        let fill = [&0x181u16.to_le_bytes()[..], &0x00ff_0000u32.to_le_bytes()].concat();
+        let options = table.windows(6).position(|bytes| bytes == fill).unwrap();
+        for (at, (key, value)) in [(0x390u16, 3u32), (0x392, 3), (0x53f, 0x1_0001)]
+            .iter()
+            .enumerate()
+        {
+            table[options + at * 6..][..2].copy_from_slice(&key.to_le_bytes());
+            table[options + at * 6 + 2..][..4].copy_from_slice(&value.to_le_bytes());
+        }
+        let inline = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
+        for (bytes, expected) in [(&anchored, None), (&inline, Some(5.0))] {
+            let raised = special_source_with_chpx(bytes, &[0x45, 0x48, 10, 0]);
+            let result = model(&raised);
+            let BodyElement::Paragraph(paragraph) = &result.document.body[0] else {
+                panic!("body paragraph")
+            };
+            let Some(DocRun::Shape(shape)) = paragraph.runs.last() else {
+                panic!("shape: {:?}", paragraph.runs)
+            };
+            assert_eq!(shape.inline, expected.is_some());
+            assert_eq!(shape.inline_position, expected);
+        }
+    }
+
+    #[test]
     fn inline_picture_result_owns_one_resource_and_preserves_model_geometry() {
         let bytes = picture_source("\u{1}\u{1}\r", false);
         let result = {
@@ -2367,7 +2454,7 @@ mod tests {
         assert_eq!(result.resources.len(), 1);
         assert_eq!(images[0].image_path, result.resources[0].key);
         assert_eq!(images[0].mime_type, "image/png");
-        assert_eq!((images[0].width_pt, images[0].height_pt), (36.0, 72.0));
+        assert_eq!((images[0].width_pt, images[0].height_pt), (72.0, 36.0));
         assert_eq!(images[0].rotation, 90.0);
         assert!(images[0].flip_h && images[0].flip_v);
         assert_eq!(images[0].src_rect.as_ref().unwrap().l, 0.375);
@@ -2647,17 +2734,7 @@ mod tests {
                     None,
                     None,
                 );
-                let cfb = CompoundFile::open(&bytes).unwrap();
-                let mut word = cfb.stream("WordDocument").unwrap();
-                let mut table = cfb.stream("0Table").unwrap();
-                if modern {
-                    word[0x98..0x9a].copy_from_slice(&0x006cu16.to_le_bytes());
-                    word[0x3fa..0x3fc].copy_from_slice(&2u16.to_le_bytes());
-                    word[0x3fc..0x3fe].copy_from_slice(&0x00d9u16.to_le_bytes());
-                }
-                let dop = fib_dop_owner_dop(544, if enabled { 1 << 27 } else { 0 });
-                append_table_part(&mut word, &mut table, 0x192, &dop);
-                let bytes = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
+                let bytes = with_copts(&bytes, if enabled { 1 << 27 } else { 0 }, modern);
                 let document =
                     super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
                         .unwrap()
@@ -2679,6 +2756,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `bytes` with a Dop2000 holding the Copts `flags`, owned by a FIB of
+    /// Word 2000 when `modern`.
+    fn with_copts(bytes: &[u8], flags: u32, modern: bool) -> Vec<u8> {
+        let cfb = CompoundFile::open(bytes).unwrap();
+        let mut word = cfb.stream("WordDocument").unwrap();
+        let mut table = cfb.stream("0Table").unwrap();
+        if modern {
+            word[0x98..0x9a].copy_from_slice(&0x006cu16.to_le_bytes());
+            word[0x3fa..0x3fc].copy_from_slice(&2u16.to_le_bytes());
+            word[0x3fc..0x3fe].copy_from_slice(&0x00d9u16.to_le_bytes());
+        }
+        append_table_part(&mut word, &mut table, 0x192, &fib_dop_owner_dop(544, flags));
+        build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
+    }
+
+    #[test]
+    fn settings_state_whether_the_hanging_indent_is_the_tab_stop_of_a_number() {
+        let ignored = |flags, modern| {
+            let bytes = with_copts(&source("A\r"), flags, modern);
+            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+                .unwrap()
+                .document
+                .settings
+                .unwrap()
+                .do_not_use_indent_as_numbering_tab_stop
+        };
+        assert_eq!(ignored(1 << 19, true), Some(true));
+        assert_eq!(ignored(!(1 << 19), true), Some(false));
+        assert_eq!(ignored(1 << 19, false), None);
     }
 
     fn fib_dop_owner_dop(size: usize, flags: u32) -> Vec<u8> {
@@ -2830,7 +2938,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clearing_line_break_keeps_only_the_both_sides_clear() {
+    fn a_clearing_line_break_keeps_its_side() {
         fn break_clear(value: &serde_json::Value) -> Option<Option<serde_json::Value>> {
             match value {
                 serde_json::Value::Object(map)
@@ -2870,21 +2978,13 @@ mod tests {
             break_clear(&document).expect("the line break is projected")
         };
         for rtl in [false, true] {
-            // MS-DOC 2.9.129 lbrBoth is ECMA-376 17.18.3 `all`.
-            best_effort();
-            assert_eq!(
-                project(&[0x79, 0x28, 3], rtl),
-                Some(serde_json::json!("all"))
-            );
-            assert!(best_effort().is_empty());
-            // lbrLeft/lbrRight have no ST_BrClear equivalent.
-            for lbc in [1u8, 2] {
+            for (lbc, clear) in [(1u8, "left"), (2, "right"), (3, "all")] {
                 best_effort();
-                assert_eq!(project(&[0x79, 0x28, lbc], rtl), None, "{lbc} {rtl}");
                 assert_eq!(
-                    best_effort(),
-                    ["Word line break that clears floating objects on one side shown as a plain line break"]
+                    project(&[0x79, 0x28, lbc], rtl),
+                    Some(serde_json::json!(clear))
                 );
+                assert!(best_effort().is_empty());
             }
             // lbrNone is an ordinary break.
             best_effort();
@@ -3421,12 +3521,12 @@ mod tests {
         let slots = [None, Some("\u{8}\r"), None, None, None, None];
         let header_float = source_with_typography("B\r", &sections, None, None, None, Some(&slots));
         let header_float = passive_special_source(&header_float);
+        // A float character without its anchor leaves only the drawing out.
         assert!(super::super::direct_model(
             &CompoundFile::open(&header_float).unwrap(),
             1024 * 1024,
         )
-        .unwrap_err()
-        .contains("omitted drawing content"));
+        .is_ok());
         let bytes = source(&format!("{}\r", "x".repeat(100)));
         let cfb = CompoundFile::open(&bytes).unwrap();
         assert!(super::super::direct_model(&cfb, 64 * 1024).is_ok());
@@ -3567,7 +3667,7 @@ mod tests {
     fn incomplete_acquisition_never_returns_a_successful_partial_document() {
         let bytes = source("Visible\r");
         let cfb = CompoundFile::open(&bytes).unwrap();
-        for case in 0..8 {
+        for case in 0..3 {
             let result = super::super::with_acquired_doc(&cfb, |mut facts| {
                 match case {
                     0 => facts.sections.clear(),
@@ -3575,11 +3675,6 @@ mod tests {
                         .sections
                         .push(super::super::sections::Section::for_test(8, 0)),
                     2 => facts.formatting.missing_tables = true,
-                    3 => facts.formatting.unsupported_character_properties = true,
-                    4 => facts.formatting.unsupported_paragraph_properties = true,
-                    5 => facts.formatting.unsupported_piece_properties = true,
-                    6 => facts.pictures.omitted.defer("test"),
-                    7 => facts.floating.omitted = true,
                     _ => unreachable!(),
                 }
                 build(facts, 1024 * 1024)
@@ -4089,6 +4184,7 @@ mod tests {
                 let mut numbering = docx_model::NumberingInfo {
                     num_id: 1,
                     abstract_num_id: None,
+                    reference_numbers: Vec::new(),
                     level: 0,
                     format: "bullet".into(),
                     text: "•".into(),
@@ -4244,8 +4340,9 @@ mod tests {
             assert_eq!(before - facts.pictures.remaining_media_bytes(), charged);
             // Shape 100 stays outside the inline picture-frame class.
             let mut model_budget = 1024;
+            crate::rejection::take_best_effort();
             assert_eq!(facts.pictures.direct_inline(0, &mut model_budget)?, None);
-            assert!(facts.pictures.omitted.is_pending());
+            assert_eq!(crate::rejection::take_best_effort().len(), 1);
             assert!(!facts.pictures.has_selected_direct_resources());
 
             // A failed acquisition commits neither budget nor a cache entry.
@@ -4777,6 +4874,78 @@ mod field_revision_tests {
             ("two", "\r", after(6), false, false),
         ]));
         assert_eq!(last.unwrap(), ["one[x][y]two after 6"]);
+    }
+
+    /// The places of the final view in the markup view, not what they say:
+    /// the text repeats itself.
+    #[test]
+    fn the_final_view_says_where_its_content_was_authored() {
+        use docx_model::origins::{FinalViewPlaces, OriginIndex};
+        let places = |source: &[u8]| {
+            let cfb = CompoundFile::open(source).unwrap();
+            let result = crate::doc::direct_model(&cfb, 1024 * 1024).unwrap();
+            let mut index = OriginIndex::default();
+            index.read_body(&result.document.body, 0);
+            index.read_document(&result.document);
+            let mut places = FinalViewPlaces::default();
+            let last = result.final_view.unwrap();
+            index.locate_body(&last.body, 0, &mut places);
+            index.locate_document(&last, &mut places);
+            serde_json::to_string(&places).unwrap()
+        };
+        let body = |paragraphs: &str| {
+            format!(
+                r#"{{"sections":[],"stories":[{{"story":"body","storyInstance":"body","paragraphs":[{paragraphs}]}}]}}"#
+            )
+        };
+        let joined = marked_source(&[
+            ("x", &[]),
+            ("\r", DELETED),
+            ("x\r", &[]),
+            ("x\r", DELETED),
+            ("x\r", &[]),
+        ]);
+        // Two joined runs; then the placeholder of the deleted paragraph,
+        // before the run of the one after it.
+        assert_eq!(
+            places(&joined),
+            body("[[0],[1],[[0,0,[[0],0]],[1,0,[[1],0]]]],[[1],[3],[[0,0,[[2],0]],[1,0,[[3],0]]]]")
+        );
+        const C: &str = "\u{7}";
+        let row = |gone| {
+            [
+                ("x", C, cell(1), gone, gone),
+                ("x", C, cell(1), gone, gone),
+                ("", C, row_end(), false, gone),
+            ]
+        };
+        let end = [("x", "\r", vec![0x16, 0x24, 0], false, false)];
+        let table = marked_paragraphs(&[&row(false)[..], &row(true), &row(false), &end].concat());
+        // The row before the deleted one keeps its place. The paragraph after
+        // the table starts with the deleted text of the row.
+        assert_eq!(
+            places(&table),
+            body(concat!(
+                "[[0,1,0,0],[0,2,0,0],[[0,0,[[0,2,0,0],0]]]],",
+                "[[0,1,1,0],[0,2,1,0],[[0,0,[[0,2,1,0],0]]]],",
+                "[[1],[1],[[0,0,[[0,1,0,0],0]],[1,0,[[0,1,1,0],0]],[2,0,[[1],0]]]]"
+            ))
+        );
+        // A section after a deleted one follows its own break.
+        let segments: [(&str, &[u8]); 5] = [
+            ("x", &[]),
+            ("\u{c}", DELETED),
+            ("x\r", &[]),
+            ("\u{c}", &[]),
+            ("x\r", &[]),
+        ];
+        let sections = [
+            (2, 2, 12240, 15840, 1, 720),
+            (5, 2, 10000, 15840, 2, 720),
+            (7, 0, 12240, 15840, 1, 720),
+        ];
+        assert!(places(&marked_sections(&segments, &sections, None))
+            .starts_with(r#"{"sections":[[2,4]],"#));
     }
 
     /// Kept text stays on the page before a paragraph that starts one.

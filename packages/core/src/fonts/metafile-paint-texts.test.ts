@@ -140,6 +140,19 @@ describe('metafile text demand covers what the players measure and paint', () =>
     expect(readsUntilStop(100)).toEqual(first);
   });
 
+  it('both the font-coded text and the substitute text of a symbol face without a published encoding', () => {
+    const wmf = wmfFixture([
+      r.setWindowExt(1000, 1000),
+      r.createFont('Private Symbols', { charset: 2, pitchAndFamily: 0x12 }), // 0: Symbol
+      r.createFont('Private Symbols', { charset: 2 }), // 1: Wingdings
+      r.selectObject(0), r.textOut(bytes(0x30, 0x62)),
+      r.selectObject(1), r.textOut(bytes(0x30, 0x20, 0x62)),
+    ]);
+    expect(missing(wmf)).toEqual([]);
+    const demanded = scalarsOf(wmf) as Set<number>;
+    for (const ch of '\uf030\uf0620β\u{1f5c0} ♌') expect(demanded.has(ch.codePointAt(0)!), ch).toBe(true);
+  });
+
   it('excludes sentinel-only text from ANSI EMF font demand', () => {
     const demand = scalarsOf(emfTextFixture('Arial', ['\uf001'], { charset: 0 }));
     expect(demand).toContain(0xf001);

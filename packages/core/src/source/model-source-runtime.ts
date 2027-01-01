@@ -9,7 +9,8 @@ import { createAbortError, throwIfAborted } from '../internal/abort.js';
 import { detachWasmBindgenResource, isWasmTrap, WasmTrapError } from '../worker/wasm-guard.js';
 
 interface RuntimeHandle { invalidate(): void }
-interface TrapDomain { failure?: WasmTrapError; live: Set<RuntimeHandle> }
+/** `failure`: the trap, or the browser's own error for a failed start. */
+interface TrapDomain { failure?: Error; live: Set<RuntimeHandle> }
 const trapDomains = new WeakMap<object, TrapDomain>();
 
 const SUPPORTED_WASM_PROTOCOLS = new Set(['http:', 'https:', 'file:', 'blob:', 'data:']);
@@ -72,9 +73,8 @@ export function createDirectSourceRuntime<
   const abortMessage = `${config.label} direct source was aborted`;
   let initialized: Promise<G> | undefined;
   let initializedUrl: string | undefined;
-  let initializationPoison: WasmTrapError | undefined;
   let domain: TrapDomain | undefined;
-  const failure = (): WasmTrapError | undefined => initializationPoison ?? domain?.failure;
+  const failure = (): Error | undefined => domain?.failure;
   const failTrap = (error: unknown): never => {
     if (!isWasmTrap(error)) throw asError(error);
     const normalized = failure() ?? new WasmTrapError(`${config.label} WASM runtime trapped and is unavailable`);
@@ -82,7 +82,7 @@ export function createDirectSourceRuntime<
       domain.failure ??= normalized;
       for (const handle of domain.live) handle.invalidate();
       domain.live.clear();
-    } else initializationPoison = normalized;
+    }
     throw normalized;
   };
   const runNative = <T>(operation: () => T): T => {
@@ -112,7 +112,12 @@ export function createDirectSourceRuntime<
         const wasm = await config.resolveWasm(wasmUrl);
         await glue.default({ module_or_path: wasm });
       } catch (error) {
-        return failTrap(error);
+        // No parser code has run, so this is no trap: pass on the error of
+        // the browser, for example its RangeError when it has no memory left
+        // for another instance. An error of this class is kept for every
+        // runtime of this glue, so that the glue is not started again.
+        if (isWasmTrap(error)) domain.failure = error as Error;
+        throw asError(error);
       }
       return glue;
     });
@@ -125,12 +130,7 @@ export function createDirectSourceRuntime<
       if (poisoned) throw poisoned;
       const validatedUrl = validateDirectWasmUrl(wasmUrl, config.label);
       throwIfAborted(signal, abortMessage);
-      let glue: G;
-      try {
-        glue = await waitForInitialization(initialize(validatedUrl), signal, abortMessage);
-      } catch (error) {
-        return failTrap(error);
-      }
+      const glue = await waitForInitialization(initialize(validatedUrl), signal, abortMessage);
       domain = trapDomains.get(glue as object);
       if (!domain) throw new Error(`${config.label} source runtime identity is unavailable`);
       if (domain.failure) throw domain.failure;

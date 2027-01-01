@@ -80,8 +80,11 @@ function canvas(texts: Array<{ text: string; x: number; y: number }>): HTMLCanva
   return { width: 0, height: 0, style: {}, offsetWidth: 960, getContext: () => context } as unknown as HTMLCanvasElement;
 }
 
-async function labelOrigin(xml: string, runs: PptxTextRunInfo[] = []): Promise<{ x: number; y: number }> {
+async function labelOrigin(
+  xml: string, runs: PptxTextRunInfo[] = [], edit: (pres: Presentation) => void = () => {},
+): Promise<{ x: number; y: number }> {
   const pres = parse(xml);
+  edit(pres);
   const texts: Array<{ text: string; x: number; y: number }> = [];
   await renderSlide(canvas(texts), pres.slides[0]!, pres.slideWidth, pres.slideHeight, { width: 960, dpr: 1 },
     (run) => { runs.push(run); });
@@ -127,12 +130,38 @@ describe('custGeom a:rect text rectangle (#2634)', () => {
     expect(y).toBeLessThan(px(OFF_Y + CY / 2));
   });
 
-  it('keeps a preset text rectangle in the shaft of a flipped rightArrow', async () => {
+  it('mirrors the text rectangle of a flipped rightArrow', async () => {
     const arrow = shape('', ' flipH="1"').replace(/<a:custGeom>.*<\/a:custGeom>/,
       '<a:prstGeom prst="rightArrow"><a:avLst><a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 50000"/></a:avLst></a:prstGeom>');
     const { x } = await labelOrigin(arrow);
-    // Shaft = the frame less the arrowhead (ss * 50 % = CY / 2) on the far side.
-    expect(x).toBeCloseTo(px(OFF_X + CY / 2), 0);
+    // x2 reaches halfway into the arrowhead (ss * 50 % = CY / 2), where the
+    // 50 % shaft height still fits.
+    expect(x).toBeCloseTo(px(OFF_X + CY / 4), 0);
+  });
+
+  it('takes the rectangle of a preset named beside custom paths', async () => {
+    const { x } = await labelOrigin(shape(''), [], (pres) => {
+      Object.assign(pres.slides[0]!.elements[0]!, { geometry: 'round2SameRect', adj: 50000, adj2: 0 });
+    });
+    // il = the larger radius (ss / 2) * 29289 / 100000.
+    expect(x).toBeCloseTo(px(OFF_X + (CY / 2) * 0.29289), 0);
+  });
+
+  // §20.1.9.22 rect of the presets, the default adjustments included.
+  it.each([
+    ['round2SameRect', '<a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 0"/>',
+      (CY / 2) * 0.29289, (CY / 2) * 0.29289],
+    // il = w * (1 + 5 * a / max) / 12 with a = 25000 and max = 100000 * w / ss.
+    ['parallelogram', '', (CX * (1 + (1.25 * CY) / CX)) / 12, (CY * (1 + (1.25 * CY) / CX)) / 12],
+    ['diamond', '', CX / 4, CY / 4],
+    ['rect', '', 0, 0],
+  ])('lays text out in the text rectangle of %s', async (prst, adjust, left, top) => {
+    const origin = async (geometry: string) => labelOrigin(
+      shape('').replace(/<a:custGeom>.*<\/a:custGeom>/, geometry));
+    const box = await origin('<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>');
+    const own = await origin(`<a:prstGeom prst="${prst}"><a:avLst>${adjust}</a:avLst></a:prstGeom>`);
+    expect(own.x - box.x).toBeCloseTo(px(left), 0);
+    expect(own.y - box.y).toBeCloseTo(px(top), 0);
   });
 
   it('places the overlay run frame where the rotated text is painted', async () => {

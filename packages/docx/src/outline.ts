@@ -1,6 +1,7 @@
 import { firstPagesOfSources } from './layout/text-index.js';
 import { sourceKey } from './layout/source-key.js';
-import { layoutViewSource } from './layout/final-view-source.js';
+import { authoredLocationsOf } from './layout/authored-locations.js';
+import { finalViewSourceOfLayout } from './layout/final-view-source.js';
 import type { LayoutSourceStore, LayoutStoryBlock } from './layout/layout-source-store.js';
 import type { DeepReadonly, DocumentLayout, LayoutServices, SourceRef } from './layout/types.js';
 import { layoutOptionsForRender, type LayoutRenderSelectionInput } from './layout/options.js';
@@ -12,9 +13,14 @@ type OutlineHeading = {
   text: string;
   paragraphId?: string;
   source: SourceRef;
+  /** It follows another heading on its line, so `source` is that one's. */
+  runsOn?: true;
   /** Every paragraph piece of the heading's source paragraph, for its page. */
   pieces: readonly SourceRef[];
 };
+
+/** One paragraph of a line with style separators (parser: HeadingPart). */
+type HeadingPart = Readonly<{ end: number; level?: number; paragraphId?: string }>;
 
 /** Headings depend only on the sealed source; pages on the layout. Both are
  * immutable per document / per publication, so each is computed once. */
@@ -31,7 +37,9 @@ function paragraphText(runs: Extract<LayoutStoryBlock, { type: 'paragraph' }>['r
     const kind = 'revision' in run ? run.revision?.kind : undefined;
     if (kind === 'deletion' || kind === 'moveFrom') continue;
     if (run.type === 'text') {
-      if (!('noteRef' in run && run.noteRef)) text += run.text;
+      // A list label can be a run of its paragraph (`listLabel`); a Word
+      // list's is not. Neither belongs to the heading's text.
+      if (!('noteRef' in run && run.noteRef) && !('listLabel' in run && run.listLabel)) text += run.text;
     } else if (run.type === 'field') {
       text += run.fallbackText;
     } else if (run.type === 'break' || run.type === 'ptab') {
@@ -53,38 +61,45 @@ function collectHeadings(source: LayoutSourceStore): readonly OutlineHeading[] {
     // every piece after the first `continuesParagraph`. The pieces of one
     // source paragraph are one heading: its level and id are the first
     // piece's (every piece carries the same), its text joins theirs.
-    let open: { level: number | undefined; paragraphId?: string; texts: string[]; pieces: SourceRef[] } | undefined;
+    // A line with style separators (§17.3.2.36) holds several paragraphs,
+    // each a heading or none; every piece has them all, with its own runs.
+    let open: { level: number | undefined; paragraphId?: string; texts: string[]; pieces: SourceRef[] }[] = [];
     const close = (): void => {
-      if (!open) return;
-      const { level, paragraphId, texts, pieces } = open;
-      open = undefined;
-      if (level === undefined || level < 0 || level > 8) return;
-      const text = texts.join(' ').replace(/\s+/g, ' ').trim();
-      if (text === '') return;
-      headings.push({
-        level: level + 1,
-        text,
-        ...(paragraphId !== undefined ? { paragraphId } : {}),
-        source: pieces[0]!,
-        pieces,
+      open.forEach(({ level, paragraphId, texts, pieces }, at) => {
+        if (level === undefined || level < 0 || level > 8) return;
+        const text = texts.join(' ').replace(/\s+/g, ' ').trim();
+        if (text === '') return;
+        headings.push({
+          level: level + 1,
+          text,
+          ...(paragraphId !== undefined ? { paragraphId } : {}),
+          ...(at > 0 ? { runsOn: true } : {}),
+          source: pieces[0]!,
+          pieces,
+        });
       });
+      open = [];
     };
     blocks.forEach((block, index) => {
       const path = [...prefix, index];
       if (block.type === 'paragraph') {
         const piece = Object.freeze({ story: 'body', storyInstance: 'body', path: Object.freeze(path) }) as SourceRef;
-        if (block.continuesParagraph === true && open) {
-          open.texts.push(paragraphText(block.runs));
-          open.pieces.push(piece);
-          return;
+        const { __headingParts: parts } = block as { __headingParts?: readonly HeadingPart[] };
+        if (block.continuesParagraph !== true || open.length === 0) {
+          close();
+          open = (parts ?? [{ level: block.outlineLevel, paragraphId: block.paragraphId }])
+            .map(({ level, paragraphId }) => ({
+              level, ...(paragraphId !== undefined ? { paragraphId } : {}), texts: [], pieces: [],
+            }));
         }
-        close();
-        open = {
-          level: block.outlineLevel,
-          ...(block.paragraphId !== undefined ? { paragraphId: block.paragraphId } : {}),
-          texts: [paragraphText(block.runs)],
-          pieces: [piece],
-        };
+        open.forEach((heading, at) => {
+          const text = paragraphText(parts ? block.runs.slice(parts[at - 1]?.end ?? 0, parts[at]?.end) : block.runs);
+          // Several paragraphs share a line: a piece without text of this one
+          // is not where it begins.
+          if (open.length > 1 && text === '') return;
+          heading.texts.push(text);
+          heading.pieces.push(piece);
+        });
       } else if (block.type === 'table') {
         close();
         block.rows.forEach((row, rowIndex) => row.cells.forEach((cell, cellIndex) => {
@@ -115,15 +130,21 @@ export function documentOutline(
   const pages = headings.length === 0
     ? new Map<string, number>()
     : firstPagesOfSources(layout as DocumentLayout, new Set(keys.flat()));
-  const outline = Object.freeze(headings.map(({ pieces: _pieces, ...heading }, index) => {
+  const locations = authoredLocationsOf(source);
+  const outline = Object.freeze(headings.map((heading, index) => {
     // The page the heading begins on: the first page holding any of its pieces.
     let pageIndex: number | undefined;
     for (const key of keys[index]!) {
       const page = pages.get(key);
       if (page !== undefined && (pageIndex === undefined || page < pageIndex)) pageIndex = page;
     }
+    const { source: place, paragraphId: located } = locations?.locate(heading.pieces[0]!) ?? heading;
+    const paragraphId = heading.runsOn ? heading.paragraphId : located;
     return Object.freeze({
-      ...heading,
+      level: heading.level,
+      text: heading.text,
+      ...(paragraphId !== undefined ? { paragraphId } : {}),
+      source: place,
       ...(pageIndex !== undefined ? { pageIndex } : {}),
     }) as DocxOutlineEntry;
   }));
@@ -141,5 +162,5 @@ export function documentOutlineForView(
   const store = layoutVariantStoreOf(services);
   if (!source || !store) throw new Error('Document layout services are not initialized');
   const layout = store.layoutFor(layoutOptionsForRender(input));
-  return documentOutline(layoutViewSource(layout, source), layout);
+  return documentOutline(finalViewSourceOfLayout(layout) ?? source, layout);
 }

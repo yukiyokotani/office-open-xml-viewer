@@ -260,6 +260,7 @@ fn read_documents<'a>(
         story: Story::Body,
         blocks: Vec::new(),
         pending_anchors: Vec::new(),
+        breaking_frames: Vec::new(),
         section_indent: (0.0, 0.0),
         current_master: initial.to_string(),
         sections: Vec::new(),
@@ -279,6 +280,7 @@ fn read_documents<'a>(
         intrinsic: HashMap::new(),
         page_objects: BTreeMap::new(),
         group_anchor: None,
+        backdrop: None,
         group_depth: 0,
         page_object_nodes: HashSet::new(),
         rejected_images: HashSet::new(),
@@ -340,10 +342,15 @@ fn read_documents<'a>(
         // (LIBREOFFICE_FONT_LINE_BOX).
         libre_office_ms_word_grid_metrics: reader.settings.word_grid_metrics,
         libre_office_no_external_leading: reader.settings.no_external_leading,
+        // AdjustTableLineHeightsToGridHeight: a page's line grid reaches the
+        // lines in table cells, as adjustLineHeightInTable does (§17.15.3.1).
+        adjust_line_height_in_table: Some(!reader.settings.no_table_grid),
         // fo:keep-together on a row maps to cantSplit; what Word does with
         // such a row past the page, and with header rows above it, was
         // measured in Word documents only.
         plain_table_row_pagination: true,
+        // LIBREOFFICE_BREAKING_FRAME.
+        page_tables_pass_margin: reader.settings.frames_pass_margin,
         ..DocumentSettings::default()
     });
     document.footnotes = std::mem::take(&mut reader.footnotes);
@@ -391,6 +398,9 @@ struct Collected {
     area: u32,
     page_break_after: bool,
     column_break_after: bool,
+    /// Breaking frames anchored to the paragraph (`Reader::breaking_frame`):
+    /// a DOCX floating table precedes the paragraph it is anchored to.
+    floating: Vec<DocTable>,
 }
 
 /// A table with the vertical margins it keeps outside its rows (§20.204 et
@@ -438,6 +448,8 @@ struct Reader<'a> {
     blocks: Vec<Block>,
     /// Page-anchored frames waiting for the next paragraph to carry them.
     pending_anchors: Vec<DocRun>,
+    /// Breaking frames waiting for the paragraph that anchors them.
+    breaking_frames: Vec<DocTable>,
     /// Indents of the enclosing `text:section`s (§20.204 on section
     /// properties), added to their paragraphs.
     section_indent: (f64, f64),
@@ -474,8 +486,11 @@ struct Reader<'a> {
     level_cache: HashMap<(Scope, String, u32), list::Level<'a>>,
     /// Each master page's own region stories, built once.
     region_cache: HashMap<String, Rc<page::MasterStories>>,
-    /// The anchor type of the enclosing drawing group (its members take it).
-    group_anchor: Option<&'static str>,
+    /// The anchor of the enclosing drawing group (its members take it).
+    group_anchor: Option<Rc<draw::GroupAnchor<'a>>>,
+    /// The colour behind the text of the enclosing shape or frame
+    /// (`backdrop_of`), where its paragraphs have none of their own.
+    backdrop: Option<String>,
     /// Drawing groups enclosing the current drawing: their members are not
     /// anchored objects of their own (never page objects).
     group_depth: usize,
@@ -700,17 +715,19 @@ impl<'a> Reader<'a> {
         node: roxmltree::Node<'a, 'a>,
         width: f64,
     ) -> Result<Vec<BodyElement>, String> {
-        self.contained_story_in(node, width, Rc::from(Vec::new()))
+        self.contained_story_in(node, width, Rc::from(Vec::new()), false)
     }
 
     /// [`Self::contained_story`] for a story whose paragraphs continue
     /// their property search in `container` (a table cell's or a drawing
-    /// shape's styles, §16.2).
+    /// shape's styles, §16.2). `end_margin` keeps the last paragraph's bottom
+    /// margin, which LibreOffice drops in frames and notes.
     fn contained_story_in(
         &mut self,
         node: roxmltree::Node<'a, 'a>,
         width: f64,
         container: Rc<[StyleRef<'a>]>,
+        end_margin: bool,
     ) -> Result<Vec<BodyElement>, String> {
         let saved_container = std::mem::replace(&mut self.container, container);
         let saved_blocks = std::mem::take(&mut self.blocks);
@@ -719,6 +736,7 @@ impl<'a> Reader<'a> {
         let saved_width = std::mem::replace(&mut self.text_width, width.max(1.0));
         let saved_indent = std::mem::replace(&mut self.section_indent, (0.0, 0.0));
         let saved_anchors = std::mem::take(&mut self.pending_anchors);
+        let saved_frames = std::mem::take(&mut self.breaking_frames);
         // A contained story (a text box in a group) anchors on its own.
         let saved_group_anchor = self.group_anchor.take();
         let saved_group_depth = std::mem::replace(&mut self.group_depth, 0);
@@ -732,6 +750,7 @@ impl<'a> Reader<'a> {
         let blocks = std::mem::replace(&mut self.blocks, saved_blocks);
         self.section_markers = saved_markers;
         self.story = saved_story;
+        self.breaking_frames = saved_frames;
         self.group_anchor = saved_group_anchor;
         self.group_depth = saved_group_depth;
         self.text_width = saved_width;
@@ -740,7 +759,7 @@ impl<'a> Reader<'a> {
         let orphans = std::mem::replace(&mut self.pending_anchors, saved_anchors);
         self.list_paragraph = saved_list;
         walked?;
-        let mut elements = self.finish_story(blocks)?;
+        let mut elements = self.finish_story(blocks, end_margin)?;
         if !orphans.is_empty() {
             elements.push(BodyElement::Paragraph(Box::new(anchor_paragraph(orphans))));
         }
@@ -839,6 +858,7 @@ impl<'a> Reader<'a> {
                     styles,
                     parent: Some(0),
                     link: None,
+                    field_in: None,
                 });
                 (inline.contexts.len() - 1) as u32
             }
@@ -857,7 +877,17 @@ impl<'a> Reader<'a> {
         }
 
         self.inline(node, 0, &mut inline, 0)?;
+        collected.floating = std::mem::take(&mut self.breaking_frames);
         self.emit_runs(&mut inline, &mut collected.paragraph)?;
+        // An empty line of a page with a line grid (LayoutFlags::
+        // asian_empty_lines): its height is that of the Asian text.
+        let grid_page = self.page_writing.1 && !self.page_writing.0;
+        if self.settings.asian_empty_lines && grid_page && collected.paragraph.runs.is_empty() {
+            let family = mark_asian.family.to_string();
+            collected.paragraph.default_font_size = Some(mark_asian.size);
+            collected.paragraph.default_font_family = Some(family);
+            collected.paragraph.paragraph_mark_font_facts = Some(mark_asian.font_facts());
+        }
         let mut drop_cap = self.drop_cap(
             &properties,
             inline.contexts[0].styles.clone(),
@@ -869,7 +899,11 @@ impl<'a> Reader<'a> {
             Some(cap) => dotted_circle_base(&mut cap.runs),
             None => dotted_circle_base(&mut collected.paragraph.runs),
         }
-        if let Some(label) = list.and_then(|list| list.label) {
+        // A paragraph that shows nothing and whose mark is hidden is no line of
+        // its own (LibreOffice counts it in the list and draws no label).
+        let shown =
+            !mark.hidden || !collected.paragraph.runs.is_empty() || !collected.floating.is_empty();
+        if let Some(label) = list.and_then(|list| list.label).filter(|_| shown) {
             self.list_label(label, &mut inline.contexts, &mut collected.paragraph)?;
         }
         // Anchored frames whose anchor is this paragraph's page or an
@@ -885,16 +919,23 @@ impl<'a> Reader<'a> {
             }
             collected.paragraph.runs.splice(0..0, hosted);
         }
-        if let Some(shading) = collected.paragraph.shading.clone() {
+        let shading = collected.paragraph.shading.as_ref();
+        if let Some(ground) = shading.or(self.backdrop.as_ref()) {
             // §20.395 automatic colour (also an unset colour) over the
-            // paragraph background, resolved as LibreOffice paints it.
-            let resolved = text::libreoffice_automatic_color(&shading);
-            for run in &mut collected.paragraph.runs {
-                if let DocRun::Text(text) = run {
-                    if text.color.is_none() && text.background.is_none() {
+            // paragraph background, else over the fill of the shape or
+            // frame, resolved as LibreOffice paints it.
+            let resolved = text::libreoffice_automatic_color(ground);
+            let cap = drop_cap.iter_mut().flat_map(|cap| &mut cap.runs);
+            for run in collected.paragraph.runs.iter_mut().chain(cap) {
+                match run {
+                    DocRun::Text(text) if text.color.is_none() && text.background.is_none() => {
                         text.color = Some(resolved.to_string());
                         text.color_auto = false;
                     }
+                    DocRun::Field(field) if field.color.is_none() && field.background.is_none() => {
+                        field.color = Some(resolved.to_string());
+                    }
+                    _ => {}
                 }
             }
         }
@@ -910,6 +951,7 @@ impl<'a> Reader<'a> {
                 area: collected.area,
                 page_break_after: false,
                 column_break_after: false,
+                floating: std::mem::take(&mut collected.floating),
             };
             collected.top = 0.0;
             collected.paragraph.page_break_before = false;
@@ -1021,11 +1063,13 @@ impl<'a> Reader<'a> {
                     styles: paragraph_chain,
                     parent: None,
                     link: None,
+                    field_in: None,
                 },
                 TextContext {
                     styles: chain,
                     parent: Some(0),
                     link: None,
+                    field_in: None,
                 },
             ]
         });
@@ -1085,6 +1129,19 @@ impl<'a> Reader<'a> {
     /// (O(1): the markers in it are counted as they are pushed).
     fn has_body_content(&self) -> bool {
         self.blocks.len() > self.section_markers
+    }
+
+    /// The width of every text column at the current block, or None where the
+    /// columns differ: the column a block falls in is known to the layout only.
+    fn column_width(&self) -> Option<f64> {
+        let columns = self.sections.last().and_then(|s| s.columns.as_ref());
+        match columns.map(|columns| columns.cols.as_slice()) {
+            None | Some([]) => Some(self.text_width),
+            Some([first, rest @ ..]) => rest
+                .iter()
+                .all(|column| (column.width_pt - first.width_pt).abs() < 0.05)
+                .then_some(first.width_pt),
+        }
     }
 
     /// Text area of the current master page.
@@ -1340,9 +1397,15 @@ impl<'a> Reader<'a> {
                 },
             }
         }
-        // style:join-border (default true) merges equal borders of
-        // consecutive paragraphs, as DOCX does for identical borders.
-        if any_border && borders.top.is_some() && borders.bottom.is_some() {
+        // style:join-border (default true) draws one box around consecutive
+        // paragraphs with equal borders, without a line between them, as the
+        // DOCX layout does for identical borders. Boxes that are not joined
+        // keep a line between them.
+        if any_border
+            && borders.top.is_some()
+            && borders.bottom.is_some()
+            && cascade.get(NS_STYLE, "join-border") == Some("false")
+        {
             borders.between = borders.bottom.clone();
         }
         let autospace = cascade.get(NS_STYLE, "text-autospace").map(|v| v != "none");
@@ -1418,6 +1481,7 @@ impl<'a> Reader<'a> {
             page_break_after: breaking("break-after") == Some("page") && self.story == Story::Body,
             column_break_after: breaking("break-after") == Some("column")
                 && self.story == Story::Body,
+            floating: Vec::new(),
         })
     }
 
@@ -1564,13 +1628,28 @@ impl<'a> Reader<'a> {
     }
 
     /// Paragraph gaps (measured against LibreOffice): the previous block's
-    /// bottom margin and the next one's top margin add; `style:contextual-
-    /// spacing` on two paragraphs of one named style in one content area
-    /// removes the gap (LibreOffice decides by the previous paragraph's
-    /// flag). The gap is emitted as the next paragraph's space before with
+    /// bottom margin and the next one's top margin add, or the larger one
+    /// applies (settings.xml AddParaTableSpacing). `style:contextual-spacing`
+    /// works between paragraphs of one named style in one content area: on
+    /// both it removes the gap, on the first alone its bottom margin, and on
+    /// the second alone its top margin, but only where the larger margin
+    /// applies. The gap is emitted as the next paragraph's space before with
     /// space after 0, so the DOCX max(after, before) rule reproduces it; a
-    /// gap above a table goes to the preceding paragraph's space after.
-    fn finish_blocks(&mut self, blocks: Vec<Block>) -> Result<Vec<Finished>, String> {
+    /// gap above a table goes to the preceding paragraph's space after, as does
+    /// the last paragraph's own bottom margin where `end_margin` keeps it.
+    fn finish_blocks(
+        &mut self,
+        blocks: Vec<Block>,
+        end_margin: bool,
+    ) -> Result<Vec<Finished>, String> {
+        let larger = self.settings.larger_margin;
+        let gap = |bottom: f64, top: f64| {
+            if larger {
+                bottom.max(top)
+            } else {
+                bottom + top
+            }
+        };
         let mut out: Vec<Finished> = Vec::with_capacity(blocks.len());
         // The previous flow block's bottom margin and contextual identity.
         let mut previous: Option<(f64, bool, Option<*const Style>, u32)> = None;
@@ -1590,10 +1669,11 @@ impl<'a> Reader<'a> {
                             let same = area == collected.area
                                 && named.is_some()
                                 && named == collected.named_style;
-                            if same && contextual {
-                                0.0
-                            } else {
-                                bottom + collected.top
+                            match (same && contextual, same && collected.contextual) {
+                                (true, true) => 0.0,
+                                (true, false) => collected.top,
+                                (false, true) if larger => bottom,
+                                _ => gap(bottom, collected.top),
                             }
                         }
                     };
@@ -1607,6 +1687,18 @@ impl<'a> Reader<'a> {
                         .min((self.text_height - line).max(0.0));
                     paragraph.space_after = 0.0;
                     paragraph.contextual_spacing = false;
+                    if let (false, false, Some((bottom, ..))) =
+                        (collected.floating.is_empty(), restart, previous)
+                    {
+                        // A frame is placed below the bottom margin above it,
+                        // not below the top margin of its own paragraph. No
+                        // spaces fold across the table, so the gap is split
+                        // and the paragraph itself stays.
+                        if let Some(Finished::Element(BodyElement::Paragraph(p))) = out.last_mut() {
+                            p.space_after = bottom.min(paragraph.space_before);
+                            paragraph.space_before -= p.space_after;
+                        }
+                    }
                     break_pending = collected.page_break_after;
                     column_pending = false;
                     previous = Some((
@@ -1615,6 +1707,25 @@ impl<'a> Reader<'a> {
                         collected.named_style,
                         collected.area,
                     ));
+                    if !collected.floating.is_empty() && paragraph.page_break_before {
+                        // The break comes before the frame, as the property
+                        // it is: a page that starts there satisfies it.
+                        paragraph.page_break_before = false;
+                        let mut start = page_break();
+                        if let BodyElement::PageBreak {
+                            page_break_before, ..
+                        } = &mut start
+                        {
+                            *page_break_before = Some(true);
+                        }
+                        out.push(Finished::Element(start));
+                    }
+                    out.extend(
+                        collected
+                            .floating
+                            .into_iter()
+                            .map(|table| Finished::Element(BodyElement::Table(Box::new(table)))),
+                    );
                     out.push(Finished::Element(BodyElement::Paragraph(Box::new(
                         paragraph,
                     ))));
@@ -1634,14 +1745,7 @@ impl<'a> Reader<'a> {
                         page_break_after,
                     } = *table;
                     if page_break_before || break_pending {
-                        out.push(Finished::Element(BodyElement::PageBreak {
-                            origin: None,
-                            parity: None,
-                            same_paragraph_as_previous: None,
-                            page_break_before: None,
-                            break_line: None,
-                            break_line_split_mark: None,
-                        }));
+                        out.push(Finished::Element(page_break()));
                     } else if let Some((bottom_before, ..)) = previous {
                         // The gap above the table: carried by the preceding
                         // paragraph's space after.
@@ -1650,7 +1754,7 @@ impl<'a> Reader<'a> {
                             .rev()
                             .find(|f| !matches!(f, Finished::Section(_)))
                         {
-                            p.space_after = bottom_before + top;
+                            p.space_after = gap(bottom_before, top);
                         }
                     }
                     break_pending = page_break_after;
@@ -1667,23 +1771,27 @@ impl<'a> Reader<'a> {
                 Block::Section(index) => out.push(Finished::Section(index)),
             }
         }
+        if end_margin {
+            if let (Some((bottom, ..)), Some(Finished::Element(BodyElement::Paragraph(p)))) =
+                (previous, out.last_mut())
+            {
+                p.space_after = bottom;
+            }
+        }
         if break_pending && self.story == Story::Body {
-            out.push(Finished::Element(BodyElement::PageBreak {
-                origin: None,
-                parity: None,
-                same_paragraph_as_previous: None,
-                page_break_before: None,
-                break_line: None,
-                break_line_split_mark: None,
-            }));
+            out.push(Finished::Element(page_break()));
         }
         Ok(out)
     }
 
     /// A contained story's elements (section marks do not occur there).
-    fn finish_story(&mut self, blocks: Vec<Block>) -> Result<Vec<BodyElement>, String> {
+    fn finish_story(
+        &mut self,
+        blocks: Vec<Block>,
+        end_margin: bool,
+    ) -> Result<Vec<BodyElement>, String> {
         Ok(self
-            .finish_blocks(blocks)?
+            .finish_blocks(blocks, end_margin)?
             .into_iter()
             .filter_map(|finished| match finished {
                 Finished::Element(element) => Some(element),
@@ -1708,7 +1816,7 @@ impl<'a> Reader<'a> {
         &mut self,
         blocks: Vec<Block>,
     ) -> Result<(Vec<BodyElement>, SectionMarks), String> {
-        let finished = self.finish_blocks(blocks)?;
+        let finished = self.finish_blocks(blocks, false)?;
         let mut body = Vec::with_capacity(finished.len());
         // (body index before which a section starts, section index)
         let mut marks = Vec::new();
@@ -1732,6 +1840,17 @@ type SectionMarks = Vec<(usize, usize)>;
 enum Finished {
     Element(BodyElement),
     Section(usize),
+}
+
+fn page_break() -> BodyElement {
+    BodyElement::PageBreak {
+        origin: None,
+        parity: None,
+        same_paragraph_as_previous: None,
+        page_break_before: None,
+        break_line: None,
+        break_line_split_mark: None,
+    }
 }
 
 /// An empty paragraph carrying drawings left without a following paragraph.

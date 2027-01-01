@@ -20,6 +20,7 @@ import { imageNaturalSize } from './crop';
 import { MAX_IMAGE_EFFECT_BASE_PIXELS, MAX_RASTER_PIXELS } from './pixel-budget.js';
 import { decodedBitmapTargetResizeOptions } from './raster-target.js';
 import { carryIncompleteMetafileReport } from './raster-or-metafile.js';
+import { blipResolution, recordRasterResolution } from './raster-resolution.js';
 
 type FetchImage = (path: string, mime: string) => Promise<Blob>;
 
@@ -27,7 +28,7 @@ type FetchImage = (path: string, mime: string) => Promise<Blob>;
 export interface BitmapPixelTransform {
   readonly key: string;
   readonly strict: boolean;
-  preflight(pixels: number, width?: number, height?: number): void;
+  preflight(pixels: number, base?: ImageBitmap): void;
   prepare?(base: ImageBitmap): Promise<void>;
   apply(base: ImageBitmap, options: import('./duotone.js').ImageTransformOptions): Promise<CanvasImageSource>;
 }
@@ -112,7 +113,7 @@ export async function getCachedPixelTransformBitmapByPath(
     // No duotone → return the base directly (no second-layer entry). A `null`
     // (unsupported metafile) propagates unchanged.
     if (!duotone || !base) return base;
-    duotone.preflight(base.width * base.height, base.width, base.height);
+    duotone.preflight(base.width * base.height, base);
     // Strict and compatibility callers must not share a derived cache entry: a
     // compatibility pass-through must never make a later strict lookup succeed.
     const resolvedBaseKey = await resolvedCachedBitmapVariantKey(
@@ -178,6 +179,7 @@ export async function getCachedPixelTransformBitmapByPath(
           }
           const resized = await createImageBitmap(base, resizeOptions);
           carryIncompleteMetafileReport(base, resized);
+          recordRasterResolution(resized, blipResolution(base));
           return { bitmap: resized, owned: resized !== base };
         }
         const bitmap = recoloured as ImageBitmap;
@@ -185,6 +187,7 @@ export async function getCachedPixelTransformBitmapByPath(
         // resample; the derived entry (and every later cache hit on it) keeps
         // the base picture's report.
         carryIncompleteMetafileReport(base, bitmap);
+        recordRasterResolution(bitmap, blipResolution(base));
         return { bitmap, owned: bitmap !== base };
       },
       epoch,

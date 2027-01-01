@@ -76,19 +76,25 @@ impl RetainedBytes for CfRule {
                 color,
                 min,
                 max,
+                lengths,
+                axis,
                 priority,
                 gradient,
                 active_formula,
                 ext_threshold_formula,
+                hide_value,
                 stop_if_true,
             } => 0u64
                 .saturating_add(color.heap_bytes())
                 .saturating_add(min.heap_bytes())
                 .saturating_add(max.heap_bytes())
+                .saturating_add(lengths.heap_bytes())
+                .saturating_add(axis.heap_bytes())
                 .saturating_add(priority.heap_bytes())
                 .saturating_add(gradient.heap_bytes())
                 .saturating_add(active_formula.heap_bytes())
                 .saturating_add(ext_threshold_formula.heap_bytes())
+                .saturating_add(hide_value.heap_bytes())
                 .saturating_add(stop_if_true.heap_bytes()),
             Self::Top10 {
                 top,
@@ -125,6 +131,7 @@ impl RetainedBytes for CfRule {
                 priority,
                 custom_icons,
                 active_formula,
+                hide_value,
                 stop_if_true,
             } => 0u64
                 .saturating_add(icon_set.heap_bytes())
@@ -133,6 +140,7 @@ impl RetainedBytes for CfRule {
                 .saturating_add(priority.heap_bytes())
                 .saturating_add(custom_icons.heap_bytes())
                 .saturating_add(active_formula.heap_bytes())
+                .saturating_add(hide_value.heap_bytes())
                 .saturating_add(stop_if_true.heap_bytes()),
             Self::Other {
                 kind,
@@ -151,6 +159,15 @@ impl RetainedBytes for CfRule {
 retained_struct!(CfStop { kind, value, color });
 
 retained_struct!(CfValue { kind, value });
+
+retained_struct!(DataBarAxis {
+    position,
+    color,
+    negative_color,
+    border,
+    negative_border,
+    direction
+});
 
 retained_struct!(ChartAnchor {
     z_order,
@@ -327,6 +344,7 @@ retained_struct!(PathInfo {
     h,
     fill,
     stroke,
+    even_odd,
     commands
 });
 
@@ -584,8 +602,44 @@ retained_struct!(ShapeParagraph {
     space_line,
     space_before,
     space_after,
+    bullet,
     runs
 });
+
+impl RetainedBytes for ShapeBullet {
+    fn heap_bytes(&self) -> u64 {
+        let Self { bullet, lvl: _ } = self;
+        match bullet {
+            Bullet::None | Bullet::Inherit => 0,
+            Bullet::Char {
+                ch: text,
+                color,
+                size_pct: _,
+                size_pts: _,
+                font_family,
+            }
+            | Bullet::AutoNum {
+                num_type: text,
+                start_at: _,
+                color,
+                size_pct: _,
+                size_pts: _,
+                font_family,
+            } => text
+                .heap_bytes()
+                .saturating_add(color.heap_bytes())
+                .saturating_add(font_family.heap_bytes()),
+            Bullet::Blip {
+                image_path,
+                mime_type,
+                size_pct: _,
+                size_pts: _,
+            } => image_path
+                .heap_bytes()
+                .saturating_add(mime_type.heap_bytes()),
+        }
+    }
+}
 
 impl RetainedBytes for ShapeStrokeFill {
     fn heap_bytes(&self) -> u64 {
@@ -629,6 +683,8 @@ retained_struct!(ShapeText {
     auto_fit,
     font_scale,
     ln_spc_reduction,
+    vert_overflow,
+    horz_overflow,
     l_ins,
     t_ins,
     r_ins,
@@ -663,11 +719,13 @@ impl RetainedBytes for ShapeTextRun {
                 .saturating_add(font_face_ea.heap_bytes())
                 .saturating_add(font_face_cs.heap_bytes())
                 .saturating_add(font_face_sym.heap_bytes()),
-            Self::Break => 0,
+            Self::Break { .. } => 0,
             Self::Math {
                 nodes,
                 color,
+                jc,
                 display: _,
+                continues: _,
                 font_size: _,
             } => {
                 // Nonempty OMML trees cannot receive a bounded-copy admission
@@ -676,7 +734,7 @@ impl RetainedBytes for ShapeTextRun {
                 // RetainedBytes resource policy; parsing, rendering and
                 // serialization do not use this estimate to reject math.
                 if nodes.is_empty() {
-                    color.heap_bytes()
+                    color.heap_bytes().saturating_add(jc.heap_bytes())
                 } else {
                     u64::MAX
                 }

@@ -3,7 +3,8 @@ import type { ShapeElement } from '../types';
 import {
   usesPathShade, trackPaintPath, resolveArrowPaint, buildShapePath, EMU_PER_INCH,
   EMU_PER_PT as PT_TO_EMU, renderPresetShape, pathFillModeOverlay, hasPreset,
-  buildPresetGeometryFillPath, getPresetGeometryBounds, getCustomGeometryBounds,
+  buildPresetGeometryFillPath, getPresetGeometryBounds, getPresetTextRect,
+  getCustomGeometryBounds,
   getConnectorAnchors, getCustGeomEndpoints, drawArrowHead, lineEndPaintExtent, lineEndRetract,
   traceTrimmedPath, trimGeometryPathEnds, hasPresetLineEnds, planPresetLeader,
   tracePlannedPresetLeader, drawPresetLineEndArrows, isScene3dNonIdentity,
@@ -12,9 +13,9 @@ import { type RenderContext, type TextRunCallback, emuToPx, type FetchImage } fr
 import {
   shapeFillKey, shapeImageFillModeIsPaintable, paintPreparedShapeImageFill,
 } from './image-fill.js';
-import { resolveShapeFill, buildCustomPath, drawCompoundLine, applyStroke } from './stroke.js';
+import { resolveShapeFill, buildCustomPath, drawCompoundLine, applyStroke, strokeFrame } from './stroke.js';
 import {
-  applyGlow, clearShadow, transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor,
+  clearShadow, transformedEffectBounds, type EffectPaint, authoredAlignmentAnchor,
   projectedEffectGeometry, cacheDevicePaint, paintWithRasterEffects,
 } from './effects.js';
 import {
@@ -22,57 +23,7 @@ import {
   projectScene3dPaint, paintBeveledFlat,
 } from './scene3d.js';
 import { shapeDefaultTextColor, renderTextBody } from './text-body.js';
-
-/**
- * Geometry text rectangle (ECMA-376 §20.1.9.22 `<a:rect>`; the presets'
- * presetTextRectangle, §20.1.9.21), as an absolute sub-rect of the shape bbox.
- * A custom geometry carries its own rect, resolved by the parser against the
- * shape's guides into frame fractions (`custGeomTextRect`). PowerPoint
- * lays text out inside this rect (then applies the `lIns/tIns/rIns/bIns`
- * insets), NOT in the full bounding box. For arrows the text rect is the shaft
- * (left of the arrowhead), so centered text sits in the body — without this a
- * `rightArrow`'s label drifts right into the arrowhead. Returns null when the
- * geometry's text rect is the whole bbox (the common case).
- *
- * Arrowhead length uses `ss = min(w, h)` per the spec's `dx1 = ss * adj2`.
- */
-function presetTextRect(
-  geom: string,
-  x: number, y: number, w: number, h: number,
-  adj1?: number | null, adj2?: number | null,
-  custTextRect?: readonly [number, number, number, number],
-): { tx: number; ty: number; tw: number; th: number } | null {
-  const ss = Math.min(w, h);
-  switch (geom) {
-    case 'custgeom': {
-      if (!custTextRect) return null;
-      const [l, t, r, b] = custTextRect;
-      return { tx: x + w * l, ty: y + h * t, tw: w * (r - l), th: h * (b - t) };
-    }
-    case 'rightarrow':
-    case 'leftarrow': {
-      const a1 = Math.min(Math.max(adj1 ?? 50000, 0), 100000); // shaft height fraction
-      const a2 = Math.min(Math.max(adj2 ?? 50000, 0), 100000); // arrowhead length fraction
-      const dx = (ss * a2) / 100000;        // arrowhead length (ss-based, ECMA dx1)
-      const dy = (h * a1) / 200000;          // shaft half-height about the center
-      const ty = y + h / 2 - dy;
-      const th = 2 * dy;
-      const tw = Math.max(0, w - dx);
-      return geom === 'rightarrow'
-        ? { tx: x, ty, tw, th }              // shaft on the left, arrowhead on the right
-        : { tx: x + dx, ty, tw, th };        // leftarrow: arrowhead on the left
-    }
-    case 'roundrect': {
-      // Text rect inset from the rounded corners: il = radius * (1 - 1/√2),
-      // radius = ss * adj / 100000 (ECMA roundRect adj default 16667).
-      const a = Math.min(Math.max(adj1 ?? 16667, 0), 100000) as number;
-      const il = (ss * a) / 100000 * (1 - 1 / Math.SQRT2);
-      return { tx: x + il, ty: y + il, tw: Math.max(0, w - 2 * il), th: Math.max(0, h - 2 * il) };
-    }
-    default:
-      return null;
-  }
-}
+import { createLineFaces } from './font-stack.js';
 
 /**
  * Resolve the rotation PowerPoint uses for text in a singly-reflected shape.
@@ -119,25 +70,6 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
   const shapeTextRunCallback: TextRunCallback | undefined = onTextRun && el.id !== undefined
     ? (run) => onTextRun({ ...run, shapeId: el.id })
     : onTextRun;
-
-  // anchor="b" + h=0: shape grows upward from y; render stroke as bottom border,
-  // then let renderTextBody handle positioning.
-  if (h === 0 && el.textBody?.verticalAnchor === 'b') {
-    if (el.stroke) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + w, y);
-      applyStroke(ctx, el.stroke, scale, { x, y, w, h: 1 }, el.rotation);
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (el.textBody) {
-      const defaultTextColor = shapeDefaultTextColor(el, rc);
-      renderTextBody(ctx, el.textBody, x, y, w, h, scale, defaultTextColor, el.rotation, el.flipH, el.flipV, themeDefaultColor, slideNumber, rc, shapeTextRunCallback, false, fetchImage);
-    }
-    return;
-  }
 
   // ── scene3d camera projection for p:sp (ECMA-376 §20.1.5.5, Phase B) ──────
   // A text-bearing shape with a non-identity 3-D camera uses local offscreens:
@@ -348,7 +280,9 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
     ctx.translate(-(x + w / 2), -(y + h / 2));
   }
 
-  const geom = el.geometry.toLowerCase();
+  // Custom paths are the outline whatever the geometry is called; a preset
+  // name beside them only selects the text rectangle below.
+  const geom = el.custGeom ? 'custgeom' : el.geometry.toLowerCase();
   const fillOutline: import('@silurus/ooxml-core').FillOutline = (target, bx, by, bw, bh) => {
     if (el.custGeom) {
       const paths = el.custGeomPaint?.length === el.custGeom.length
@@ -370,13 +304,6 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
     ? rc.shapeFillImages?.get(shapeFillKey(imageFill, el.width, el.height, el))
     : undefined;
   const hasPreparedImageFill = Boolean(imageFill && preparedImageFill);
-
-  // The Canvas API exposes a single shadow slot, so when both an outer shadow
-  // and a glow are configured we let the outer shadow win (visually dominant)
-  // and fall back to the glow only when no outer shadow is present. The outer
-  // shadow itself is composited from the complete fill+stroke silhouette below;
-  // applying native shadow state here makes each path cast a separate shadow.
-  if (!el.shadow) applyGlow(ctx, el.glow ?? null, scale);
 
   // Connector / callout leaders and their head/tail decorations follow the
   // shared core policy (preset-line-ends.ts): a retractable (straight / bent /
@@ -567,7 +494,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
   // geometry bounds so those protrusions participate in the shadow/reflection
   // instead of being clipped before compositing.
   const needsRasterEffectBounds = Boolean(
-    el.shadow || el.reflection || el.softEdge || el.innerShadow,
+    el.shadow || el.glow || el.reflection || el.softEdge || el.innerShadow,
   );
   const adjustedGeometryBounds = needsRasterEffectBounds
     ? usePresetEngine
@@ -660,7 +587,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
           );
         }
       }
-      drawPresetLineEndArrows(target, anchors, el.stroke, scale, PT_TO_EMU, { x, y, w, h }, el.rotation, scale * PT_TO_EMU);
+      drawPresetLineEndArrows(target, anchors, el.stroke, scale, PT_TO_EMU, strokeFrame(el.stroke, { x, y, w, h }, scale), el.rotation, scale * PT_TO_EMU);
       return;
     }
 
@@ -684,7 +611,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
         scale,
         PT_TO_EMU,
         resolveArrowPaint(target, el.stroke, scale, PT_TO_EMU, x + start.x * w, y + start.y * h,
-          Math.atan2(start.dy * h, start.dx * w), el.stroke.headEnd, { x, y, w, h }, el.rotation, scale * PT_TO_EMU),
+          Math.atan2(start.dy * h, start.dx * w), el.stroke.headEnd, strokeFrame(el.stroke, { x, y, w, h }, scale), el.rotation, scale * PT_TO_EMU),
       );
     }
     if (end && el.stroke.tailEnd && el.stroke.tailEnd.type !== 'none') {
@@ -698,7 +625,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
         scale,
         PT_TO_EMU,
         resolveArrowPaint(target, el.stroke, scale, PT_TO_EMU, x + end.x * w, y + end.y * h,
-          Math.atan2(end.dy * h, end.dx * w), el.stroke.tailEnd, { x, y, w, h }, el.rotation, scale * PT_TO_EMU),
+          Math.atan2(end.dy * h, end.dx * w), el.stroke.tailEnd, strokeFrame(el.stroke, { x, y, w, h }, scale), el.rotation, scale * PT_TO_EMU),
       );
     }
   };
@@ -773,7 +700,12 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
     // (the maximum-area rectangle that fits inside the ellipse: sides = a/√2, b/√2).
     // This only affects non-ctr anchors; ctr anchor is invariant to this inset.
     let tx = x, ty = y, tw = w, th = h;
+    let bodyRc = rc;
     if (el.textRect) {
+      if (el.textBody.compatLnSpc === false) {
+        rc.lineFaces ??= createLineFaces();
+        bodyRc = { ...rc, naturalLines: 'fitted' };
+      }
       // SmartArt drawings carry an explicit text frame (<dsp:txXfrm>) that
       // PowerPoint pre-computed against the actual layout — e.g. an arrow's
       // label sits past an overlapping circle node, a roundRect's label avoids
@@ -782,26 +714,28 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
       ty = emuToPx(el.textRect.y, scale);
       tw = emuToPx(el.textRect.width, scale);
       th = emuToPx(el.textRect.height, scale);
-    } else if (geom === 'ellipse') {
-      const insetX = w * (1 - 1 / Math.SQRT2) / 2;
-      const insetY = h * (1 - 1 / Math.SQRT2) / 2;
-      tx = x + insetX; ty = y + insetY;
-      tw = w / Math.SQRT2; th = h / Math.SQRT2;
     } else {
-      // Preset text rectangle (ECMA-376 §20.1.9.21): e.g. an arrow's label sits
-      // in the shaft, not the full bbox. Insets (lIns/…) apply within this rect.
-      const tr = presetTextRect(geom, x, y, w, h, el.adj, el.adj2, el.custGeomTextRect);
-      if (tr) {
-        tw = tr.tw; th = tr.th;
-        // The text rectangle is part of the geometry (§20.1.9.21/22), so the
-        // shape's flips (§20.1.7.6) move it with the outline: a flipped
-        // rightArrow keeps its label in the shaft. The text itself is drawn
+      // The text rectangle is part of the geometry, a preset's (ECMA-376
+      // §20.1.9.22) or a custom geometry's (frame fractions,
+      // `custGeomTextRect`): e.g. an arrow's label sits in the shaft and a
+      // parallelogram's between its slanted sides. The insets (lIns/…) apply
+      // within it.
+      const custom = geom === 'custgeom' ? el.custGeomTextRect : undefined;
+      const rect = custom
+        ? [custom[0] * w, custom[1] * h, custom[2] * w, custom[3] * h]
+        : getPresetTextRect(el.geometry.toLowerCase(), w, h,
+          [el.adj, el.adj2, el.adj3, el.adj4, el.adj5, el.adj6, el.adj7, el.adj8]);
+      if (rect) {
+        const [left, top, right, bottom] = rect;
+        tw = Math.max(0, right - left); th = Math.max(0, bottom - top);
+        // The shape's flips (§20.1.7.6) move the rectangle with the outline: a
+        // flipped rightArrow keeps its label off the tail end. The text itself is drawn
         // unmirrored and turned by `textRotation`, which differs from the
         // shape rotation by a multiple of 180° (shapeTextRotation), so the
         // rect's offset from the centre is mirrored by the flips and then
         // negated for each odd half turn. Its size is unchanged.
-        let dx = tr.tx + tw / 2 - (x + w / 2);
-        let dy = tr.ty + th / 2 - (y + h / 2);
+        let dx = left + tw / 2 - w / 2;
+        let dy = top + th / 2 - h / 2;
         if (el.flipH) dx = -dx;
         if (el.flipV) dy = -dy;
         if (Math.round((el.rotation - textRotation) / 180) % 2 !== 0) { dx = -dx; dy = -dy; }
@@ -824,7 +758,7 @@ export function renderShape(ctx: CanvasRenderingContext2D, el: ShapeElement, sca
       const emit = textRunCallback;
       textRunCallback = (run) => emit({ ...run, shapeX: run.shapeX + shiftX, shapeY: run.shapeY + shiftY });
     }
-    renderTextBody(ctx, el.textBody, tx, ty, tw, th, scale, defaultTextColor, textRotation, false, false, themeDefaultColor, slideNumber, rc, textRunCallback, false, fetchImage);
+    renderTextBody(ctx, el.textBody, tx, ty, tw, th, scale, defaultTextColor, textRotation, false, false, themeDefaultColor, slideNumber, bodyRc, textRunCallback, false, fetchImage);
     ctx.restore();
   }
 

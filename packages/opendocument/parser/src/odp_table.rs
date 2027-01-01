@@ -27,6 +27,8 @@ pub fn table<'a>(
     base: &'a str,
     placed: &Placed,
     frame_styles: &ObjectStyles<'a>,
+    // The slide's colour, behind the text of a cell without a fill.
+    slide_color: Option<&str>,
     slide_index: usize,
     slide_count: usize,
     pages: &HashMap<String, usize>,
@@ -96,9 +98,15 @@ pub fn table<'a>(
                         .len()
                         .saturating_add(crate::odp_style::props_cost(&rp)),
                 )?;
+                // A row without a height, or with the optimal one (Part 3
+                // §20.394), stays 0: the renderer gives it the height of its
+                // content and its part of the frame. LibreOffice ignores the
+                // height beside an optimal one.
+                let optimal = rp.get(NS_STYLE, "use-optimal-row-height") == Some("true");
                 let height = rp
                     .get(NS_STYLE, "row-height")
                     .or_else(|| rp.get(NS_STYLE, "min-row-height"))
+                    .filter(|_| !optimal)
                     .and_then(length_emu)
                     .unwrap_or(0.0);
                 row_heights.insert(row.id(), height);
@@ -158,6 +166,7 @@ pub fn table<'a>(
                     scope,
                     base,
                     frame_styles,
+                    slide_color,
                     slide_index,
                     slide_count,
                     pages,
@@ -256,8 +265,7 @@ pub fn table<'a>(
             }
         }
     }
-    // Columns without widths share the frame width; rows without heights
-    // share the remaining height.
+    // Columns without widths share the frame width.
     let ncols = rows
         .iter()
         .map(|r| r.cells.len())
@@ -274,16 +282,6 @@ pub fn table<'a>(
         let share = ((placed.w.round() as i64).saturating_sub(known).max(0)) / unknown;
         for w in cols.iter_mut().filter(|w| **w == 0) {
             *w = share;
-        }
-    }
-    let known_h: i64 = rows
-        .iter()
-        .fold(0i64, |sum, r| sum.saturating_add(r.height));
-    let unknown_h = rows.iter().filter(|r| r.height == 0).count() as i64;
-    if unknown_h > 0 {
-        let share = ((placed.h.round() as i64).saturating_sub(known_h).max(0)) / unknown_h;
-        for r in rows.iter_mut().filter(|r| r.height == 0) {
-            r.height = share;
         }
     }
     let table = TableElement {
@@ -635,6 +633,10 @@ fn build_cell<'a>(
     scope: Scope,
     base: &'a str,
     frame_styles: &ObjectStyles<'a>,
+    // The slide's colour, behind the text of a cell without a fill.
+    // LibreOffice 26.8 contrasts the automatic text of cells too; 24.2 and
+    // 26.2 export it black on every fill.
+    slide_color: Option<&str>,
     slide_index: usize,
     slide_count: usize,
     pages: &HashMap<String, usize>,
@@ -674,10 +676,12 @@ fn build_cell<'a>(
     } else {
         paint::background_color(&cell_props).map(|c| pptx_model::Fill::Solid { color: c })
     };
-    let background = match &fill {
-        Some(pptx_model::Fill::Solid { color }) => Some(color[..6.min(color.len())].to_string()),
-        _ => None,
-    };
+    let background = if paint::has_fill_attribute(&graphic) {
+        paint::text_ground(&graphic, sheet)
+    } else {
+        paint::background_color(&cell_props)
+    }
+    .or_else(|| slide_color.map(str::to_string));
     let mut object = frame_styles.clone();
     let mut cell_chain = chain.to_vec();
     cell_chain.extend(object.chain.iter().copied());
@@ -703,6 +707,11 @@ fn build_cell<'a>(
     } else {
         text::text_body(cell, &env, media, &graphic)?
     };
+    // The empty line keeps the height of its row.
+    let empty = body.is_none() && !covered;
+    if empty {
+        body = Some(text::empty_body(cell, &env, media, &graphic)?);
+    }
     if let Some(body) = &mut body {
         if let Some(anchor) = cell_props.get(NS_STYLE, "vertical-align") {
             body.vertical_anchor = match anchor {
@@ -757,7 +766,11 @@ fn build_cell<'a>(
         if let Some(v) = padding("padding-bottom") {
             body.b_ins = v;
         }
+        text::insets_to_shape_sides(body);
     }
+    // An empty line across the row has no length: LibreOffice gives the row the
+    // height of its other cells.
+    let body = body.filter(|b| !empty || b.vert == "horz");
     Ok(TableCell {
         text_body: body,
         horz_overflow: None,

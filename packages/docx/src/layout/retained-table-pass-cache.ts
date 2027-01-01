@@ -3,6 +3,7 @@ import {
   paragraphAcquisitionCacheOf,
   type ParagraphAcquisitionRuntimeCache,
 } from './runtime-state.js';
+import { hasReferenceField } from './reference-fields.js';
 import type { RetainedTableAcquisition } from './table-acquisition.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
 import type { LayoutServices } from './types.js';
@@ -191,6 +192,8 @@ function computeTablePassKeyDependencies(table: TableLayoutSource): TablePassKey
         if (element.type !== 'paragraph' || element.framePr != null) {
           return Object.freeze({ keysPageFields: true, keysNotes: true });
         }
+        // A reference field reads the texts that the pass's service view holds.
+        if (hasReferenceField(element)) hasField = true;
         // Same conservative run boundary as paragraphAcquisitionKey (paragraph.ts):
         // only plain text (without noteRef), break and ptab runs are guaranteed
         // not to read page fields, dates, note numbers or nested story/anchor state.

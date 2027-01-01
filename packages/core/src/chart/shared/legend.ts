@@ -16,8 +16,8 @@ import { classicDataPointFillDecision, classicDataPointLineStyle } from '../clas
 import {
   chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
-import { layoutOfficeLegend, layoutSizedLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT } from '../office-legend.js';
-import type { OfficeLegendInput, OfficeLegendLayout } from '../office-legend.js';
+import { OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT } from '../office-legend.js';
+import type { OfficeLegendLayout } from '../office-legend.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { paintLegendFrame } from '../legend-frame.js';
@@ -25,14 +25,15 @@ import { CHART_PALETTE, chartColor, chartExSeriesFormatIndex, piePointStyleIndex
 import { bubblePointFill, bubblePointLine } from './bubble-paint.js';
 import { drawMarker } from './markers.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
-import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
+import { chartFaceWithFallback, resolveThemeFontRef, textLineBox } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
-import { filledLegendKey, legendLineHeights, legendSlotPlaces, legendTextInput, paintLegendCells } from './legend-cells.js';
+import { classicLegendReserve, filledLegendKey, layoutClassicLegend, legendLineHeights, paintLegendCells } from './legend-cells.js';
 import type { LegendCells, LegendEntryText, OfficeLegendKey } from './legend-cells.js';
 import { officeTitleBand } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
+import { canvasLineJoin } from '../../draw/line-join';
 
 
 /** Line-shaped legend swatch styles match Excel's actual chart-type
@@ -255,7 +256,9 @@ export function classicPointLegendMarker(
   const seriesVisible = seriesLegendMarkerIsVisible(
     family, scatterStyle, series, radarStyle,
   );
-  const symbol = effectiveMarkerSymbol(series, point, 'circle', seriesVisible);
+  const symbol = effectiveMarkerSymbol(
+    series, point, 'circle', seriesVisible,
+  );
   if (symbol === 'none') return null;
 
   const fallback = chartColor(sourceSeriesIndex, series).replace(/^#/, '');
@@ -475,12 +478,10 @@ function drawLegendSwatchBody(
       ? axisLineWidthPx(outlineWidthEmu, ptToPx)
       : Math.max(1.5, h * 0.15);
     ctx.setLineDash(drawingmlLineDashArray(
-      outlineCustomDash, outlineDash, ctx.lineWidth,
+      outlineCustomDash, outlineDash, ctx.lineWidth, outlineCap,
     ));
     ctx.lineCap = outlineCap === 'rnd' ? 'round' : outlineCap === 'sq' ? 'square' : 'butt';
-    ctx.lineJoin = outlineJoin === 'round' || outlineJoin === 'bevel'
-      ? outlineJoin
-      : 'miter';
+    ctx.lineJoin = canvasLineJoin(outlineJoin);
     ctx.beginPath();
     const ly = y + h / 2;
     ctx.moveTo(x, ly);
@@ -502,12 +503,10 @@ function drawLegendSwatchBody(
       ctx.strokeStyle = resolvedOutline;
       ctx.lineWidth = outlineWidth;
       ctx.setLineDash(drawingmlLineDashArray(
-        outlineCustomDash, outlineDash, ctx.lineWidth,
+        outlineCustomDash, outlineDash, ctx.lineWidth, outlineCap,
       ));
       ctx.lineCap = outlineCap === 'rnd' ? 'round' : outlineCap === 'sq' ? 'square' : 'butt';
-      ctx.lineJoin = outlineJoin === 'round' || outlineJoin === 'bevel'
-        ? outlineJoin
-        : 'miter';
+      ctx.lineJoin = canvasLineJoin(outlineJoin);
       ctx.strokeRect(
         x + outlineWidth / 2,
         y + outlineWidth / 2,
@@ -546,6 +545,7 @@ export interface LegendEntry {
   textOverride: ChartLegendEntryOverride | null;
   /** The owning chart group; absent for a trendline entry. */
   group?: ChartPlotGroup;
+  trendline?: boolean;
 }
 
 
@@ -573,19 +573,20 @@ export function legendReversesGroup(chart: ChartModel, group: ChartPlotGroup | u
 
 
 /** Entries in the order the legend box lists them. `<c:legendEntry idx>` is
- * resolved before, against the file order. A trendline follows its series. */
+ * resolved before, against the file order. The trendlines stay behind all series
+ * in the order of the file, also where the series are reversed (Excel control
+ * export of final-charts-r2). */
 function legendDisplayOrder(
   chart: ChartModel | undefined,
   entries: LegendEntry[],
 ): LegendEntry[] {
   if (!chart) return entries;
-  // Each series with its trendlines, by group.
-  const groups: Array<{ group?: ChartPlotGroup; series: LegendEntry[][] }> = [];
+  const groups: Array<{ group?: ChartPlotGroup; series: LegendEntry[] }> = [];
   for (const entry of entries) {
+    if (entry.trendline) continue;
     const last = groups.at(-1);
-    if (last && !entry.group && chart.plotGroups?.length) last.series.at(-1)!.push(entry);
-    else if (last && last.group === entry.group) last.series.push([entry]);
-    else groups.push({ group: entry.group, series: [[entry]] });
+    if (last && last.group === entry.group) last.series.push(entry);
+    else groups.push({ group: entry.group, series: [entry] });
   }
   if (legendFollowsFamilyOrder(chart)) {
     const family = ({ group }: { group?: ChartPlotGroup }): number =>
@@ -595,8 +596,12 @@ function legendDisplayOrder(
         && (group.barDirection === 'bar' || usesVisibleSecondaryCategories(chart, group)) ? 1 : 0;
     groups.sort((a, b) => family(a) - family(b) || pair(a) - pair(b));
   }
-  return groups.flatMap(({ group, series }) =>
-    (legendReversesGroup(chart, group) ? series.reverse() : series).flat());
+  return [
+    // The points of a series coloured by point have no group.
+    ...groups.flatMap(({ group, series }) =>
+      (group || !chart.plotGroups?.length) && legendReversesGroup(chart, group) ? series.reverse() : series),
+    ...entries.filter(entry => entry.trendline),
+  ];
 }
 
 
@@ -768,6 +773,7 @@ export function buildLegendEntries(
     // A combo chart has multiple chart groups under one plotArea. The legend
     // key describes the individual series' group, not the first/primary group.
     const sourceSeriesIndex = chart ? chartSeriesSourceIndex(chart, s, i) : i;
+    const trendline = chart != null && chartSeriesSourceIndex(chart, s) < 0;
     const group = chart ? chartPlotGroupForSeries(chart, sourceSeriesIndex) : undefined;
     const family = group?.kind === 'bubble' ? 'bubble' : s.seriesType ?? chartType;
     const lineVisible = s.lineHidden !== true;
@@ -825,7 +831,8 @@ export function buildLegendEntries(
       directEffectIndex: styleIndex,
       fallbackEffectIndex: styleIndex,
       textOverride: null,
-      group: chart && chartSeriesSourceIndex(chart, s) >= 0 ? group : undefined,
+      group: trendline ? undefined : group,
+      trendline,
     };
   });
   return applyLegendEntryOverrides(entries, entryOverrides);
@@ -932,6 +939,12 @@ const LEGEND_HORIZONTAL_INSET = 4;
 const LEGEND_HORIZONTAL_PADDING = LEGEND_HORIZONTAL_INSET * 2;
 
 const LEGEND_VERTICAL_PADDING = 4;
+
+/** Automatic legend above the plot of a ChartEx chart, in pt: its line starts
+ *  `top` below the title band, and the band is `band` and the line high. Measured
+ *  in the PDFs of CHART_EX_TITLE_PT (title.ts) with one row of 9 and 12 pt text;
+ *  further rows keep our pitch. */
+const CHART_EX_TOP_LEGEND_PT = { top: 6.5, band: 17 } as const;
 
 const LEGEND_SIDE_PADDING = 8;
 
@@ -1088,24 +1101,9 @@ function measureOfficeLegend(
 ): OfficeLegend {
   const lineHeights = legendLineHeights(ctx, texts);
   const key = officeLegendKey(entries, lineHeights, ptToPx);
-  const input: OfficeLegendInput = {
-    ...legendTextInput(ctx, chart, texts, ptToPx), ...key, lineHeights,
-    topRight: chart.legendPos === 'tr',
-    w, h,
-    titleH: officeTitleBand(ctx, chart, w, h, ptToPx).bandH,
-  };
-  const layout = layoutOfficeLegend(input);
-  const manual = chart.legendManualLayout;
-  const { box } = layout;
-  const sized = manual && (manual.w != null || manual.h != null)
-    ? resolveManualLayoutRect(manual, { x: 0, y: 0, w, h }, box) : null;
+  const titleH = officeTitleBand(ctx, chart, w, h, ptToPx).bandH;
   return {
-    ...layout, ...legendSlotPlaces(key, ptToPx),
-    // `box` stays the automatic place, from which the authored one is resolved.
-    ...(sized ? {
-      cells: layoutSizedLegend(input, sized)
-        .map(cell => ({ ...cell, x: box.x + cell.x, y: box.y + cell.y })),
-    } : {}),
+    ...layoutClassicLegend(ctx, chart, texts, lineHeights, key, { w, h, titleH }, ptToPx),
     keyHeights: lineHeights.map(lineH => lineH * OFFICE_LEGEND_KEY_EM),
     // Office cuts markers at 4, 6 and 12 pt beside 8, 10 and 20 pt Arial. A
     // bubble has no size of its own and gets that of a filled key.
@@ -1162,6 +1160,10 @@ export function measuredLegendReserve(
     return { label, font: ctx.font, fontPx, width: measureAuthoredTextWidth(ctx, label) };
   });
   const textWidths = texts.map(({ width }) => width);
+  const lineHeights = chartModelIsChartEx(chart) && chart.legendPos === 't'
+    ? texts.map(({ label, font, fontPx }) =>
+      (textLineBox(ctx, font).height + authoredLineCount(label) - 1) * fontPx)
+    : [];
   const office = chartModelIsChartEx(chart) ? undefined : measureOfficeLegend(ctx, chart, w, h, ptToPx, entries, texts);
   ctx.restore();
   const swatches = entries.map((entry, index) =>
@@ -1170,14 +1172,7 @@ export function measuredLegendReserve(
     swatches[index] + (office?.gap ?? LEGEND_SWATCH_TEXT_GAP) + textWidths[index]);
   const pos = chart.legendPos ?? 'r';
   const horizontal = pos === 't' || pos === 'b';
-  const reserve = office ? {
-    side: horizontal || pos === 'l' ? pos as 't' | 'b' | 'l' : 'r' as const,
-    reserveW: office.reserveW,
-    reserveH: office.reserveH,
-    // A legend moved by hand is not above the plot any more (unmeasured).
-    ...(chart.legendManualLayout ? {} : { topH: office.topH, bottomH: office.bottomH }),
-    plotMarginW: OFFICE_LEGEND_PT.plotMargin * ptToPx,
-  } : chartLegendReserve(chart, w, h, {
+  const reserve = office ? classicLegendReserve(chart, office, ptToPx) : chartLegendReserve(chart, w, h, {
     itemWidths,
     // A top/bottom row is as tall as its tallest entry; an entry with authored
     // breaks stacks its lines at one font-size interval.
@@ -1186,6 +1181,17 @@ export function measuredLegendReserve(
     horizontalPadding: horizontal ? LEGEND_HORIZONTAL_PADDING : LEGEND_SIDE_PADDING,
     verticalPadding: LEGEND_VERTICAL_PADDING,
   });
+  if (reserve && !office && pos === 't') {
+    const boxH = reserve.reserveH;
+    const rowH = legendRowHeight(entries, fontSizes);
+    const lineH = Math.max(0, ...lineHeights);
+    reserve.reserveH = Math.max(boxH, Math.min(
+      h * 0.3, boxH - LEGEND_VERTICAL_PADDING - rowH + lineH + CHART_EX_TOP_LEGEND_PT.band * ptToPx,
+    ));
+    reserve.boxH = boxH;
+    reserve.boxTop = Math.min(reserve.reserveH - boxH, Math.max(0,
+      CHART_EX_TOP_LEGEND_PT.top * ptToPx + (lineH - rowH - LEGEND_VERTICAL_PADDING) / 2));
+  }
   return reserve ? {
     ...reserve,
     ...(office ? { office } : {}),
@@ -1290,7 +1296,7 @@ export function drawLegend(
     // The automatic band shows exactly the rows its reserve counted; any
     // other box (manual layout, re-measured labels) keeps the strict fit.
     const reservedRows = automatic && canReuseMeasure && measured.rowCount != null
-      && lh === measured.reserveH ? measured.rowCount : null;
+      && lh === (measured.boxH ?? measured.reserveH) ? measured.rowCount : null;
     const visibleRows = rows.slice(
       0,
       reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
@@ -1454,9 +1460,9 @@ export function drawLegendForLayout(
         }
       : {
           x: x + LEGEND_HORIZONTAL_INSET,
-          y: leg.side === 't' ? y + topBand : y + h - leg.reserveH,
+          y: leg.side === 't' ? y + topBand + (leg.boxTop ?? 0) : y + h - leg.reserveH,
           w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
-          h: leg.reserveH,
+          h: leg.boxH ?? leg.reserveH,
         };
   const defaultOrientation = leg.side === 't' || leg.side === 'b' ? 'horizontal' : 'vertical';
   // `<c:legend><c:manualLayout>` (§21.2.2.31) wins over the side-based

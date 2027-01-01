@@ -43,6 +43,7 @@ use crate::doc::{
 };
 use docx_model::{
     DocxNote, NoteLayoutSettingsWire, ReservedNoteSeparatorStoriesWire, ReservedNoteSeparatorsWire,
+    SectionNoteNumberingWire,
 };
 
 mod separators;
@@ -109,15 +110,29 @@ pub(super) fn validate(
     };
     let footnote_numbering = number(footnotes)?;
     let endnote_numbering = number(endnotes)?;
+    let section_note_numbering: Vec<_> = footnote_numbering
+        .iter()
+        .flat_map(|numbering| &numbering.sections)
+        .map(|numbering| SectionNoteNumberingWire {
+            footnote: Some(numbering.clone()),
+            ..Default::default()
+        })
+        .collect();
+    budget.charge(section_note_numbering.len() * size_of::<SectionNoteNumberingWire>())?;
     let mut settings = NoteLayoutSettingsWire {
         footnote_number_format: footnote_numbering
             .as_ref()
             .map(|numbering| numbering.format.to_string()),
         footnote_number_start: footnote_numbering.as_ref().map(|numbering| numbering.start),
+        footnote_number_restart: footnote_numbering
+            .as_ref()
+            .filter(|numbering| numbering.each_page)
+            .map(|_| "eachPage".to_string()),
         endnote_number_format: endnote_numbering
             .as_ref()
             .map(|numbering| numbering.format.to_string()),
         endnote_number_start: endnote_numbering.as_ref().map(|numbering| numbering.start),
+        section_note_numbering,
         ..NoteLayoutSettingsWire::default()
     };
     // MS-DOC 2.7.2 DopBase.fpc and 2.6.4 sprmSFpc: 0 end of section, 1 bottom
@@ -197,6 +212,11 @@ pub(super) fn validate(
             && [&ordinary, &continuation, &notice]
                 .iter()
                 .all(|story| story.metric_only());
+        // The text of a footnote notice is its own story in the model
+        // (headers::Resolver::footnote_continuation_notice), which the layout
+        // takes only without the reserved shapes below.
+        let own_notice =
+            base == 0 && !matches!(headers.separator_text(base + 2), "" | "\r" | "\r\r");
         // MS-DOC 2.3.3 explicitly permits zero-length reserved stories. The
         // shared native-story consumer already represents empty stories with
         // no ink or flow. Preserve the equal CPs and explicit None mark;
@@ -204,13 +224,17 @@ pub(super) fn validate(
         // A paragraph-only story (one empty paragraph, no rule) reserves
         // that paragraph without ink in the shared reserved-story consumer.
         // Endnote continuation keeps its existing envelope (see above).
-        if !(ordinary.standard_rule(separators::RuleKind::Short)
+        let standard_rules = (ordinary.standard_rule(separators::RuleKind::Short)
             || ordinary.empty_story()
             || ordinary.paragraph_only())
-            || !(continuation.standard_rule(separators::RuleKind::Full)
+            && (continuation.standard_rule(separators::RuleKind::Full)
                 || short_continuation
                 || continuation.empty_story()
-                || (base == 0 && continuation.paragraph_only()))
+                || (base == 0 && continuation.paragraph_only()));
+        if own_notice && standard_rules {
+            continue;
+        }
+        if !standard_rules
             || !matches!(headers.separator_text(base + 2), "" | "\r\r")
             || !(ordinary.wire_shape() && continuation.wire_shape() && notice.wire_shape())
         {
@@ -414,14 +438,26 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests {
     use super::super::tests::{
-        default_note_dop, passive_special_source, source_with_stories, NotesFixture,
+        default_note_dop, passive_special_source, source_with_stories, special_source_with_chpx,
+        NotesFixture,
     };
     use crate::cfb::CompoundFile;
     use docx_model::{BodyElement, DocRun, Document};
 
     const SEPARATORS: [&str; 6] = ["\u{3}\r\r", "\u{4}\r\r", "", "", "", ""];
 
+    /// sprmCIss 1, as the note reference styles of Word write it.
+    const SUPERSCRIPT: &[u8] = &[0x48, 0x2a, 1];
+
     fn document(text: &str, fixture: &NotesFixture<'_>) -> Result<Document, String> {
+        document_with_marks(text, fixture, SUPERSCRIPT)
+    }
+
+    fn document_with_marks(
+        text: &str,
+        fixture: &NotesFixture<'_>,
+        marks: &[u8],
+    ) -> Result<Document, String> {
         let sections = [(text.encode_utf16().count(), 2, 12_240, 15_840, 1, 720)];
         let slots = [None; 6];
         let bytes = source_with_stories(
@@ -434,7 +470,7 @@ mod tests {
             Some(fixture),
         );
         // MS-DOC 2.3.2: note references and numbers are special characters.
-        let bytes = passive_special_source(&bytes);
+        let bytes = special_source_with_chpx(&bytes, marks);
         super::super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
             .map(|result| result.document)
     }
@@ -741,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn main_story_frame_classes_stay_refused_in_notes() {
+    fn main_story_frame_classes_stay_unprojected_in_notes() {
         let notes = ["\u{2} one\r"];
         let references = [(1, true)];
         let sections = [(3, 2, 12_240, 15_840, 1, 720)];
@@ -766,19 +802,22 @@ mod tests {
         ];
         for frame in [anchorless, left] {
             let project = |main: &[u8], note: &[u8]| {
-                let bytes = super::super::table_tests::with_papx(
+                super::super::table_tests::with_papx(
                     &bytes,
                     &[
                         (0, 3, main.to_vec()),
                         (3, 9, note.to_vec()),
                         (9, end, Vec::new()),
                     ],
-                );
-                super::super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+                )
             };
-            assert!(project(&frame, &[]).is_ok());
-            let error = project(&[], &frame).expect_err("a note frame stays refused");
-            assert!(error.contains("unsupported formatting"), "{error}");
+            let main = project(&frame, &[]);
+            assert!(super::super::super::direct_model(
+                &CompoundFile::open(&main).unwrap(),
+                1024 * 1024
+            )
+            .is_ok());
+            super::super::table_tests::assert_formatting_left_out(&project(&[], &frame));
         }
     }
 
@@ -839,7 +878,12 @@ mod tests {
         assert_eq!(notes_refs, [true, false]);
         assert_eq!(
             runs(&projected.body[0]),
-            ["A", "footnote:1:1:", "\u{2020}BC", "footnote:2:2:super"]
+            [
+                "A",
+                "footnote:1:1:super",
+                "\u{2020}BC",
+                "footnote:2:2:super"
+            ]
         );
         assert_eq!(
             runs(&projected.footnotes[0].content[0]),
@@ -856,7 +900,7 @@ mod tests {
             document("*\u{2020}\r", &fixture(&notes, &[(0, false), (1, false)])).unwrap();
         assert_eq!(
             runs(&projected.body[0]),
-            ["footnote:1:1:", "*", "footnote:2:2:", "\u{2020}"]
+            ["footnote:1:1:super", "*", "footnote:2:2:super", "\u{2020}"]
         );
         // A custom mark must still be a displayed character.
         let reject = |fixture: NotesFixture<'_>, text: &str| document(text, &fixture).unwrap_err();
@@ -936,6 +980,45 @@ mod tests {
     }
 
     #[test]
+    fn a_note_mark_is_superscript_only_by_its_own_character_properties() {
+        let notes = ["\u{2} one\r"];
+        // sprmCHpsPos: raised by 3 pt at full size.
+        let raised = [0x45, 0x48, 6, 0];
+        for (format, body) in [(0, "footnote:1:1:"), (9, "footnote:1:1:")] {
+            let mut properties = fixture(&notes, &[(1, true)]);
+            properties.dop.as_mut().unwrap()[492] = format;
+            let document = document_with_marks("A\u{2}\r", &properties, &raised).unwrap();
+            assert_eq!(runs(&document.body[0])[1], body);
+            for element in [&document.body[0], &document.footnotes[0].content[0]] {
+                let BodyElement::Paragraph(paragraph) = element else {
+                    panic!()
+                };
+                for run in &paragraph.runs {
+                    let DocRun::Text(run) = run else { panic!() };
+                    assert_eq!(run.vert_align, None);
+                    assert_eq!(run.position, Some(3.0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mirrored_margins_reach_the_page_layout_settings() {
+        let settings = |mirror: u8| {
+            with_dop(&["\u{2} one\r"], &[(1, true)], "A\u{2}\r", |dop| {
+                dop[6] |= mirror
+            })
+            .page_layout_settings
+            .map(|settings| serde_json::to_value(settings).unwrap())
+        };
+        assert_eq!(settings(0), None);
+        assert_eq!(
+            settings(1 << 5),
+            Some(serde_json::json!({ "mirrorMargins": true }))
+        );
+    }
+
+    #[test]
     fn symbol_numbering_is_projected_as_the_text_of_each_mark() {
         // nfcFtnRef 9 (chicago): the shared renderer has no such numbering,
         // so the reader numbers the notes.
@@ -945,10 +1028,17 @@ mod tests {
         let document = with_dop(&notes, &references, "A\u{2}B\u{2}\r", |dop| dop[492] = 9);
         assert_eq!(
             runs(&document.body[0]),
-            ["A", "footnote:1:1:", "*", "B", "footnote:2:2:", "\u{2020}"]
+            [
+                "A",
+                "footnote:1:1:super",
+                "*",
+                "B",
+                "footnote:2:2:super",
+                "\u{2020}"
+            ]
         );
         // The reference host is the custom-mark shape; the mark follows as
-        // superscript text, in the body and inside the note.
+        // text with the reference's properties, in the body and inside the note.
         let BodyElement::Paragraph(paragraph) = &document.body[0] else {
             panic!()
         };
@@ -966,7 +1056,7 @@ mod tests {
     }
 
     #[test]
-    fn per_page_restart_counts_continuously() {
+    fn per_page_restart_is_left_to_the_layout() {
         let notes = ["\u{2} one\r", "\u{2} two\r"];
         let references = [(1, true), (3, true)];
         best_effort();
@@ -978,6 +1068,19 @@ mod tests {
             runs(&document.body[0]),
             ["A", "footnote:1:1:super", "B", "footnote:2:2:super"]
         );
+        assert!(best_effort().is_empty());
+        let settings = document.note_layout_settings.unwrap();
+        assert_eq!(
+            settings.footnote_number_restart.as_deref(),
+            Some("eachPage")
+        );
+        // Symbols, which the layout does not count, stay numbered here.
+        let document = with_dop(&notes, &references, "A\u{2}B\u{2}\r", |dop| {
+            dop[2..4].copy_from_slice(&(2u16 | (1 << 2)).to_le_bytes());
+            dop[492] = 9;
+        });
+        let settings = document.note_layout_settings.unwrap();
+        assert_eq!(settings.footnote_number_restart, None);
         assert_eq!(
             best_effort(),
             ["Word per-page note numbering restart counts continuously"]
@@ -1067,6 +1170,27 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_a_continuation_notice_is_its_own_story() {
+        let notes = ["\u{2} one\r"];
+        let references = [(1, true)];
+        let mut properties = fixture(&notes, &references);
+        properties.separators[2] = "Continued\r\r";
+        best_effort();
+        let settings = document("A\u{2}\r", &properties)
+            .unwrap()
+            .note_layout_settings
+            .unwrap();
+        assert!(best_effort().is_empty());
+        let story = settings.footnote_continuation_notice_story.unwrap();
+        assert_eq!(story.len(), 1);
+        let DocRun::Text(text) = &story[0].runs[0] else {
+            panic!("text expected");
+        };
+        assert_eq!(text.text, "Continued");
+        assert!(settings.reserved_separators.unwrap().footnote.is_none());
+    }
+
+    #[test]
     fn missing_properties_and_custom_separators() {
         let notes = ["\u{2} one\r"];
         let references = [(1, true)];
@@ -1078,7 +1202,7 @@ mod tests {
         for separators in [
             ["\u{3}\r\r\r", "\u{4}\r\r", "", "", "", ""],
             ["\u{4}\r\r", "\u{3}\r\r", "", "", "", ""],
-            ["\u{3}\r\r", "\u{4}\r\r", "x\r\r", "", "", ""],
+            ["\u{3}\r\r", "x\r\r", "\r\r", "", "", ""],
         ] {
             let mut properties = fixture(&notes, &references);
             properties.separators = separators;

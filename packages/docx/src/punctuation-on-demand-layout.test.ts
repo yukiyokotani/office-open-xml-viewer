@@ -114,7 +114,9 @@ let inkEndsEarly = /[、）]$/u;
 /** With this set, ` .,i` have a quarter of an em and a lone opening bracket
  * or ・：； the blank of a Japanese face before its ink. */
 let narrowLatin = false;
-const blankBeforeInk = (text: string) => !narrowLatin ? 0
+/** With this set, ・：； stand in the middle of their cell. */
+let centredMarks = false;
+const blankBeforeInk = (text: string) => centredMarks && /^[・：；]$/u.test(text) ? 0.375 : !narrowLatin ? 0
   : /^[（「『【［｛〔〈《“‘]$/u.test(text) ? 0.5 : /^[・：；]$/u.test(text) ? 0.375 : 0;
 
 /** Ideographs and marks a full em, ASCII half an em; the ink of a trailing 、
@@ -432,12 +434,12 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
 describe('WORD_LINE_END_PUNCTUATION_OVERHANG', () => {
   /** The text of the first line of `cells` and 丁, `overflow` short of the
    * natural 10pt cells of `cells` (5pt for ASCII), and that line's advance. */
-  const first = (cells: string, overflow: number, { mode = 14, jc = 'both', control = 'compressPunctuation', gapPt = 0 } = {}) => {
+  const first = (cells: string, overflow: number, { mode = 14, jc = 'both', control = 'compressPunctuation', gapPt = 0, after = '丁丁丁丁丁', sectPr = '' } = {}) => {
     const natural = [...cells].reduce((sum, cell) => sum + (cell < '\x80' ? 5 : 10), gapPt);
-    const body = paragraph(run10(`${cells}丁丁丁丁丁`), {
-      bandPt: natural - overflow, jc, pPr: gapPt > 0 ? '' : '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>',
+    const body = paragraph(run10(`${cells}${after}`), {
+      bandPt: natural - overflow, jc, pPr: '<w:adjustRightInd w:val="0"/>' + (gapPt > 0 ? '' : '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>'),
     });
-    const node = layout(body, '', settings(control, mode))[0]!.layers.body.find((item) => item.kind === 'paragraph');
+    const node = layout(body, sectPr, settings(control, mode))[0]!.layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('');
   };
@@ -464,9 +466,62 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG', () => {
       expect(first(text, 5.5, { jc }), jc).not.toBe(text);
     }
     for (const mode of [11, 12]) expect(first(text, 5.5, { mode })).not.toBe(text);
-    expect(first(text, 5.5, { mode: 15 })).toBe(text);
+    // A later mode is taken with 15.
+    for (const mode of [15, 16]) {
+      expect(first(text, 5.5, { mode })).toBe(text);
+      expect(first(text, 1, { mode, jc: 'left' })).not.toBe(text);
+    }
     expect(first(text, 1, { control: 'doNotCompress' })).not.toBe(text);
   });
+
+  /** Runs `check` with the ink of real faces: ・ in the middle of its cell, 」。 in its first quarter. */
+  const withInk = (check: () => void) => {
+    inkEndsEarly = /[、）」。・]$/u;
+    centredMarks = true;
+    try {
+      check();
+    } finally {
+      inkEndsEarly = /[、）]$/u;
+      centredMarks = false;
+    }
+  };
+  const GRID = '<w:docGrid w:type="linesAndChars" w:linePitch="360"/>';
+
+  it.each([['no grid', ''], ['a linesAndChars grid', GRID]])(
+    'adds the half cell of an East Asian mark to the Latin mark that hangs after it, on %s', (_, sectPr) => withInk(() => {
+      for (const mark of ['・', '」', '、', '。']) {
+        for (const latin of ['.', ',']) {
+          const text = `${'甲'.repeat(16)}${mark}${latin}`;
+          for (const jc of ['left', 'both']) {
+            expect(first(text, 9.5, { jc, sectPr }), `${text} ${jc}`).toBe(text);
+            expect(first(text, 10.5, { jc, sectPr }), `${text} ${jc}`).not.toContain(latin);
+          }
+        }
+      }
+      // Beside an ideograph it hangs alone.
+      expect(first(`${'甲'.repeat(17)}.`, 5.5, { sectPr })).not.toContain('.');
+      // At the end of the paragraph it stays inside.
+      const last = `${'甲'.repeat(16)}・.`;
+      expect(first(last, 4.5, { after: '', sectPr })).toBe(last);
+      expect(first(last, 5.5, { after: '', sectPr })).not.toContain('.');
+    }));
+
+  it('takes the half cell of a ・ for the bracket that must follow it', () => withInk(() => {
+    // A bracket of 6pt is narrower (3pt) than the half cell, so the ・ is over the line end itself.
+    const kept = (overflow: number, following: string) => {
+      const body = paragraph(run10(`${'甲'.repeat(16)}・`) + run10(following).replace('w:sz w:val="20"', 'w:sz w:val="12"') + run10('丁丁丁'), {
+        bandPt: 173 - overflow, jc: 'left', pPr: '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>',
+      });
+      const node = layout(body, '', settings('compressPunctuation', 14))[0]!.layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('').slice(16);
+    };
+    expect(kept(3, ')')).toBe('・)');
+    expect(kept(4.5, ')')).toBe('・)');
+    expect(kept(5.5, ')')).toBe('');
+    // Where the line may end after it, it gives nothing.
+    expect(kept(4.5, '1')).toBe('');
+  }));
 
   it('keeps no more of a word behind an automatic gap', () => {
     // The gap before 1234 is a quarter of the em; the first digit must stand
@@ -495,7 +550,13 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     const node = layout(paragraph(runs, { bandPt, ...options }), '', settings(options.control), options.styles)[0]!
       .layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
-    return node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [{ text: piece.text, x: piece.origin.xPt }] : []);
+    const pieces = node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [piece] : []);
+    // What the fit took is given: only a mark that ends the line passes the band.
+    const last = pieces.filter((piece) => piece.text.trim() !== '').at(-1)!;
+    const cell = last.clusters.filter((cluster) => last.text.slice(cluster.range.start - last.range.start, cluster.range.end - last.range.start) !== ' ').at(-1)!;
+    const markPt = /[、）]\s*$/u.test(last.text) ? 12 : 0;
+    expect(last.origin.xPt + cell.offset.xPt + cell.advancePt - markPt, `${last.text} ${bandPt}`).toBeLessThanOrEqual(72 + bandPt + 1e-6);
+    return pieces.map((piece) => ({ text: piece.text, x: piece.origin.xPt }));
   };
   const keeps = (text: string, overPt: number, options?: Parameters<typeof firstLine>[2], runs = run12(`${text}\u5348\u672a\u7533\u9149`)) =>
     firstLine(runs, naturalPt(text) - overPt, options).map((piece) => piece.text).join('').trimEnd() === text;
@@ -647,6 +708,45 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     expect(gapped(text, 2.75)).toBe(false);
     expect(gapped(text, 1.25, ' 東西南北')).toBe(true);
     expect(gapped(text, 1.5, ' 東西南北')).toBe(false);
+  });
+
+  // Windows Word, 825 lines with East Asian and 192 with Latin text only: the
+  // text after the tab stands on the stop, and it breaks and is narrowed as
+  // after a head without gaps and spaces. 1 has a gap of 3pt on each side.
+  it.each([
+    ['第一条', ['第1条', '第 一 条', '第1条 '], '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥'],
+    ['第一条', ['第1条', '第 一 条', '第1条 '], '甲乙丙丁 戊己庚、辛壬癸 子丑寅12卯辰巳午未申酉戌亥'],
+    ['第一条\t乙', ['第 1 条\t乙', '第一条\t1 乙'], '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥'],
+    ['Art1', ['A 1 b 2'], 'determination and representations of classifications'],
+  ])('takes nothing from what stands before the last tab (%j, %j, %s)', (plain, heads, tail) => {
+    const tab = '<w:r><w:tab/></w:r>';
+    const pPr = '<w:tabs><w:tab w:val="left" w:pos="1200"/><w:tab w:val="left" w:pos="2000"/></w:tabs>';
+    const stop = 72 + (plain.includes('\t') ? 100 : 60);
+    for (let bandPt = 200; bandPt < 224; bandPt += 0.75) {
+      const after = (head: string) => {
+        const line = firstLine(head.split('\t').map((part) => run12(part) + tab).join('') + run12(tail), bandPt, { pPr });
+        return line.slice(line.findIndex((piece) => piece.x >= stop - 6));
+      };
+      const expected = after(plain);
+      expect(expected[0]!.x).toBeCloseTo(stop, 6);
+      for (const head of heads) expect.soft(after(head), `${head} ${tail} ${bandPt}`).toEqual(expected);
+    }
+  }, 20_000);
+
+  it('narrows no cell of an aligned tab that reaches past the right indent', () => {
+    // The line ends at the text margin there, so a last line stays as it is.
+    const text = '甲乙 丙丁戊己 庚辛壬癸子丑寅卯辰巳）';
+    for (const alignment of ['right', 'center', 'decimal']) {
+      for (const overPt of [1, 3, 9]) {
+        const node = layout(paragraph(run12('一') + '<w:r><w:tab/></w:r>' + run12(text), {
+          bandPt: 12 + naturalPt(text) - overPt, pPr: `<w:tabs><w:tab w:val="${alignment}" w:pos="1200"/></w:tabs>`,
+        }), '', settings())[0]!.layers.body.find((item) => item.kind === 'paragraph');
+        if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+        expect(node.lines).toHaveLength(1);
+        const pieces = node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [[piece.text, piece.origin.xPt]] : []);
+        expect(pieces, `${alignment} ${overPt}`).toEqual([['一', 72], ['甲乙', 84], [' ', 108], ['丙丁戊己', 114], [' ', 162], ['庚辛壬癸子丑寅卯辰巳）', 168]]);
+      }
+    }
   });
 
   // Hanging or not, the overflow, and Word's x of 丙, of the second U+0020 and

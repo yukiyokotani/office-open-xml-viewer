@@ -211,3 +211,33 @@ describe('grouped shape text', () => {
     expect(got.glyph.y).toBeCloseTo(direct.glyph.y);
   });
 });
+
+describe('XLSX shape text rectangle (§20.1.9.22), as Excel places it', () => {
+  // rtTriangle: 1/12 to 7/12 of the width, 7/12 to 11/12 of the height. The
+  // pen starts at its left edge, or at its right edge where flipV turns the text.
+  it.each([
+    ['none', 1 / 12, 1], ['flipH', 5 / 12, 1], ['flipV', 7 / 12, -1], ['both', 11 / 12, -1],
+  ] as const)('of an rtTriangle, %s', (name, left, half) => {
+    const [rot, flipH, flipV] = TRANSFORMS[name];
+    const text = { ...body('horz'), lIns: 0, tIns: 0, rIns: 0, bIns: 0 };
+    const { glyph } = paint(sheetWith([{ ...shape('horz', rot, flipH, flipV), text,
+      geom: { type: 'preset', name: 'rtTriangle' } } as Partial<ShapeInfo>]));
+    const xs = glyph.outline.map((p) => p[0]), ys = glyph.outline.map((p) => p[1]);
+    const x0 = Math.min(...xs), w = Math.max(...xs) - x0;
+    const y0 = Math.min(...ys), h = Math.max(...ys) - y0;
+    expect((glyph.x - x0) / w).toBeCloseTo(left, 3);
+    // The text starts in the lower half, or the upper one when flipped over.
+    expect(Math.sign(glyph.y - (y0 + h / 2))).toBe(half);
+  });
+
+  it('shows no text in a box squashed by hidden rows', () => {
+    const { ctx, glyphs } = record();
+    const ws = sheetWith([shape('horz', 0, false, false)]);
+    renderViewport(ctx, ws, STYLES, { row: 1, col: 1, rows: 20, cols: 10 });
+    expect(glyphs.some((g) => g.text.startsWith('Z'))).toBe(true);
+    glyphs.length = 0;
+    const hidden = { ...ws, rowHeights: Object.fromEntries([2, 3, 4, 5, 6, 7, 8].map((r) => [r, r === 2 ? 3 : 0])) };
+    renderViewport(ctx, hidden as Worksheet, STYLES, { row: 1, col: 1, rows: 20, cols: 10 });
+    expect(glyphs.some((g) => g.text.startsWith('Z'))).toBe(false);
+  });
+});

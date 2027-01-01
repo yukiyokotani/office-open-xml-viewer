@@ -202,6 +202,15 @@ describe('section divisors (OpenDocument display factor)', () => {
     expect(formatChartValWithCode(-5, '[<0]\\-0.0;0', false)).toBe('-5.0');
     expect(formatChartValWithCode(5, '[<0]0;[>10]0', false)).toBe('#');
   });
+  it('puts no minus before a number that rounds to zero, as worksheet cells do', () => {
+    expect(['0', '0.0', '#,##0', '0%', '$0', '0.0E+00', '"N/A"', '0;-0', '# ?/?'].map((code) => formatChartValWithCode(-0.25, code)))
+      .toEqual(['0', '-0.3', '0', '-25%', '$0', '-2.5E-01', '-N/A', '-0', '-1/4']);
+    expect(formatChartValWithCode(-0.04, '?/?')).toBe('0/1');
+    // The percentage overflows: the label must still end.
+    expect(typeof formatChartValWithCode(1.7e308, '# ?/?%')).toBe('string');
+    expect(formatChartValWithCode(-40, '0.0,"K"')).toBe('0.0K');
+    expect(formatChartValWithCode(-5, '[<1000]0;0.0,"K"')).toBe('-5');
+  });
   it('reads a condition value with an explicit plus sign', () => {
     expect(formatChartValWithCode(1, '[>=+2]0;0.00')).toBe('1.00');
     expect(formatChartValWithCode(3, '[>=+2]0;0.00')).toBe('3');
@@ -315,5 +324,33 @@ describe('raw category text paints the host decimal separator (#2346)', () => {
       numericRaw: '1.500', textRaw: '1.500', unknownRaw: '1.2', numericListText: 'v1.2', exponent: '1E+20',
       numericCode: '1.20', textCode: '1.20',
     });
+  });
+});
+
+// ECMA-376 §18.8.30: `#` shows no insignificant zero, `?` a space for it. The
+// point stays (Windows Excel PDF of cells and data labels).
+describe('optional decimals', () => {
+  it.each([
+    [1, '0.##', '1.'], [0, '#.##', '.'], [1.5, '0.##', '1.5'], [0.25, '0.##', '0.25'], [1, '0.0#', '1.0'], [12, '#.0#', '12.0'],
+    [8.9, '0.0?', '8.9 '], [1, '0.??', '1.  '], [1200, '#,##0.##', '1,200.'], [0.5, '0.#%', '50.%'],
+    [1, '#.##E+00', '1.E+00'], [1.5, '#.##E+00', '1.5E+00'], [1, '0.??E+00', '1.  E+00'], [9.999, '0.##E+0', '1.E+1'],
+    [1, '??0', '  1'], [1234, '??0', '1234'], [5, '0 р.', '5 р.'],
+    // `[.]`, written by a reader: the point only before a decimal.
+    [5, '0.##[.]', '5'], [0, '#.##[.]', ''], [1.5, '0.##[.]', '1.5'], [1, '0.##[.]%', '100%'], [1, '0.##[.]E+00', '1E+00'],
+    [-2, '#,##0.##[.]" kg"', '-2 kg'],
+  ])('shows %d in %s as %j', (value, code, text) => {
+    expect(formatChartValWithCode(value, code, false, undefined, 'en-US')).toBe(text);
+  });
+});
+
+describe('a zero without a 0 placeholder', () => {
+  it('shows no digit', () => {
+    const accounting = '_(* #,##0.0_);_(* \\(#,##0.0\\);_(* "-"??_);_(@_)';
+    expect(formatChartValWithCode(0, accounting, false, undefined, 'en-US').trim()).toBe('-');
+    expect(formatChartValWithCode(1, accounting, false, undefined, 'en-US').trim()).toBe('1.0');
+    expect(formatChartValWithCode(0, '#,###', false, undefined, 'en-US')).toBe('');
+    // A cell keeps the zero of a mantissa too.
+    expect(formatChartValWithCode(0, '#E+0', false, undefined, 'en-US')).toBe('0E+0');
+    expect(formatChartValWithCode(1234, '#,###', false, undefined, 'en-US')).toBe('1,234');
   });
 });

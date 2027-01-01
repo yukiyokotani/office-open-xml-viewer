@@ -23,7 +23,7 @@ export const WORD_NOTE_SEPARATOR_GEOMETRY = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §§17.11.1/17.11.23 give the continuation mark the main-story width and the ordinary mark a shorter, unspecified width; §17.11.3/.9 select the special notes listed in settings. Word draws the ordinary (short) rule min(144pt, note-area width) long from the area start (a column in per-column note bands, the page-wide area in compatibility mode 15), the rule is font size / 20 thick, and its centre lies an eighth of the separator mark font size below the middle of the separator line box. For a missing separator, the default band uses one Normal-style mark-only line, single-spaced with no space after whatever the Normal spacing. A continued Word DOCX footnote uses the ordinary separator story when the continuation role is unlisted or its listed story consists of a bare continuation mark with an optional plain caption after it. The 468pt listed-story control used the ordinary 144pt rule and omitted the caption after the continuation mark. The corresponding endnote drew the full 468pt rule and kept the caption. Richer listed stories retain their own role. Listed stories take precedence over typed conventional stories as described by word-note-separator-off-grid. The rule starts at the separator paragraph\'s start edge (the right edge of a bidi separator paragraph, the left edge otherwise, whatever the section direction; a mode-15 page-wide area in a right-to-left two-column section still starts at its left edge). A selected story may hold text runs around the mark run: the short mark lays out inline as a 144pt object between them and the rule is drawn at its position, the continuation mark owns its own line (text before and after it takes the lines around it), and the mark run\'s own font size sets the line and rule (a 20pt mark run in a 10pt paragraph gives a 23pt line with a 1pt rule) while an East Asian hint on the mark changes nothing. Evidence: Windows Word 16.0.20625 PDF exports. 21 controls vary listed and unlisted stories, the mark size (6/10/20pt), the separator paragraph spacing and line rule, the Normal font (Times New Roman/Arial) and size (10/14pt), an empty story, a missing story and the note number format. 14 controls vary the text width (100, 144, 200 and 468pt), two 120pt columns in modes 14 and 15, and multi-page footnotes and endnotes at 468 and 200pt. 22 further controls place text before and after the mark, a continuation mark followed by text, a 20pt mark run, an East Asian hinted mark, bidi and non-bidi separator paragraphs in right-to-left and left-to-right sections, two right-to-left 120pt columns in modes 14 and 15 and a 200pt right-to-left continuation, for footnotes and endnotes; 20 more vary the Normal spacing after (0 and 12pt) under unlisted stories. A public specimen exports a 144pt rule at a 467.7pt column with a 9pt exact-12pt separator line (Windows and Mac). Measured rule centres lie 7.0pt (10pt mark, 11.5pt line), 14.0pt (20pt mark, 23pt line), 9.8pt (14pt mark, 16.1pt line) and 7.0pt (9pt mark, exact 12pt line) below the band top.',
+  description: 'ECMA-376 §§17.11.1/17.11.23 give the continuation mark the main-story width and the ordinary mark a shorter, unspecified width; §17.11.3/.9 select the special notes listed in settings. Word draws the ordinary (short) rule min(144pt, note-area width) long from the area start (a column in per-column note bands, the page-wide area in compatibility mode 15), the rule is font size / 20 thick, and its centre lies an eighth of the separator mark font size below the middle of the separator line box. A story that settings do not list is not used, whatever its w:type and id: as for a missing separator, the default band uses one Normal-style mark-only line, single-spaced with no space after whatever the Normal spacing. Windows PDFs of 12 footnote documents (12pt Times New Roman, exact 12pt lines, 41 heights of the free band): unlisted -1/0 stories in modes 14 and 15, 0/1 stories, a story with an exact 20pt line, Normal with 6pt after, exact spacing in the Normal style, and no story at 13.75pt free do not fit and at 14pt fit; listed stories fit at 12, 18 (6pt after) and 20pt (exact 20pt). Four endnote documents show the same: 13.8pt unlisted, whatever the story, 12 and 20pt listed. A continued Word DOCX footnote uses the ordinary separator story when the continuation role is unlisted or its listed story consists of a bare continuation mark with an optional plain caption after it. The 468pt listed-story control used the ordinary 144pt rule and omitted the caption after the continuation mark. The corresponding endnote drew the full 468pt rule and kept the caption. Richer listed stories retain their own role. The rule starts at the separator paragraph\'s start edge (the right edge of a bidi separator paragraph, the left edge otherwise, whatever the section direction; a mode-15 page-wide area in a right-to-left two-column section still starts at its left edge). A selected story may hold text runs around the mark run: the short mark lays out inline as a 144pt object between them and the rule is drawn at its position, the continuation mark owns its own line (text before and after it takes the lines around it), and the mark run\'s own font size sets the line and rule (a 20pt mark run in a 10pt paragraph gives a 23pt line with a 1pt rule) while an East Asian hint on the mark changes nothing. Evidence: Windows Word 16.0.20625 PDF exports. 21 controls vary listed and unlisted stories, the mark size (6/10/20pt), the separator paragraph spacing and line rule, the Normal font (Times New Roman/Arial) and size (10/14pt), an empty story, a missing story and the note number format. 14 controls vary the text width (100, 144, 200 and 468pt), two 120pt columns in modes 14 and 15, and multi-page footnotes and endnotes at 468 and 200pt. 22 further controls place text before and after the mark, a continuation mark followed by text, a 20pt mark run, an East Asian hinted mark, bidi and non-bidi separator paragraphs in right-to-left and left-to-right sections, two right-to-left 120pt columns in modes 14 and 15 and a 200pt right-to-left continuation, for footnotes and endnotes; 20 more vary the Normal spacing after (0 and 12pt) under unlisted stories. A public specimen exports a 144pt rule at a 467.7pt column with a 9pt exact-12pt separator line (Windows and Mac). Measured rule centres lie 7.0pt (10pt mark, 11.5pt line), 14.0pt (20pt mark, 23pt line), 9.8pt (14pt mark, 16.1pt line) and 7.0pt (9pt mark, exact 12pt line) below the band top.',
 });
 
 /** Length of Word's ordinary (short) note separator rule. */
@@ -116,9 +116,9 @@ export const WORD_CONTINUOUS_SECTION_MARK_SPACING = defineCompatibilityRule({
   id: 'word-continuous-section-mark-spacing',
   evidence: {
     kind: 'regression-test',
-    reference: 'packages/docx/src/body-layout-input.test.ts#projects mutually exclusive collapsed-mark and drop-previous-after roles',
+    reference: 'packages/docx/src/body-layout-input.test.ts#gives the collapsed role to the section mark alone',
   },
-  description: 'ECMA-376 §17.6.22 defines the continuous section start and §17.3.1.33 paragraph spacing; neither gives the empty paragraph that carries the section properties any height. Word gives an inkless paragraph mark (no text, no object) that is immediately followed by a continuous section start no line at all: neither its line nor its space before or after is laid out, and across it the previous paragraph keeps its space after (and full bottom-border reservation) while the first paragraph of the new section keeps its space before, added rather than folded (the section start resets paragraph-gap folding). Evidence: Windows Word 16.0.20625 PDF exports of 21 synthetic controls (#2405) varying, one at a time, the mark space before (0, 22, 50pt), space after (0, 10pt), an exact 30pt line and a 24pt mark size, a one- to two-, one- to one- and two- to one-column change, compatibility modes 14 and 15, the previous paragraph space after (0, 20pt), an empty previous paragraph, a bottom-bordered previous paragraph and the follower space before (0, 12, 30pt): every inkless mark took no space, and the follower sat at previous after + follower before below the previous line. Six further controls put a list number, top and bottom borders, yellow shading, pageBreakBefore or keepNext on the spaced mark: Word paints none of them (no number, border or shading) and starts no page, and the follower sits exactly as for the plain mark, so the collapse needs only the inkless test. A mark with text kept its line and spacing like an ordinary paragraph; a nextPage start moved the follower to the next page top either way. Not measured: frames, a mark at a page or column bottom, and document grids other than linePitch 360 without a grid type. The drop-previous-after role (an empty paragraph before a zero-before empty mark drops the space after above it) is the earlier corpus observation of PR #595, where Word and LibreOffice agree, and is not covered by these controls.',
+  description: 'ECMA-376 §17.6.22 defines the continuous section start and §17.3.1.33 paragraph spacing; neither gives the empty paragraph that carries the section properties any height. Word gives an inkless paragraph mark (no text, no object) that is immediately followed by a continuous section start no line at all: neither its line nor its space before is laid out, and across it the previous paragraph keeps its space after (and full bottom-border reservation) while the first paragraph of the new section adds its space before, less the space after of the mark, which it folds with. Evidence: Windows Word 16.0.20625 PDF exports of 21 synthetic controls (#2405) varying, one at a time, the mark space before (0, 22, 50pt), space after (0, 10pt), an exact 30pt line and a 24pt mark size, a one- to two-, one- to one- and two- to one-column change, compatibility modes 14 and 15, the previous paragraph space after (0, 20pt), an empty previous paragraph, a bottom-bordered previous paragraph and the follower space before (0, 12, 30pt): every inkless mark took no space, and the follower sat at previous after + follower before below the previous line. Six further controls put a list number, top and bottom borders, yellow shading, pageBreakBefore or keepNext on the spaced mark: Word paints none of them (no number, border or shading) and starts no page, and the follower sits exactly as for the plain mark, so the collapse needs only the inkless test. A mark that is all its section shows keeps its line and its space: in modes 14 and 15 the empty mark of a section of its own puts the next text one line (20pt) lower, also as the first paragraph of the document, before and after sections of one or two columns, before a table, at the top of a page its section opens, with a floating box, and behind a paragraph with hidden text or a hidden mark, which joins it; spaces of 15 and 10pt fold with their neighbours as those of any paragraph, and pageBreakBefore starts a page (23 cases per mode). Two real documents agree, one in mode 15 and one without a compatibility mode. Word paints the shading of such a mark, which is left out (section_end_mark_alone in the parser), and no number or border. Where the mark is itself hidden Word draws the next paragraph twice, on the line of the mark and below it; it is drawn once here, on the first. In mode 15 the mark below a table, floating or not and past a hidden paragraph, keeps its line and its space too, in mode 14 it does not (11 cases per mode); a real mode-15 document has its last page from it. A mark that keeps its line never starts a page: where the page has less room it takes what is left, its spaces included, and the next section starts at the top of the next page as after a mark that just fits (10 cases of a lone mark in modes 14 and 15 and 9 below a table in mode 15: a 20pt mark with 0, 10, 19, 20 and 30pt left, a 40pt one with 30pt left, one with 15pt before and one with 10pt after, two such marks, a table after the mark; and in mode 15 two marks below a table that ends the page, with and without a footnote there). A mark with text kept its line and spacing like an ordinary paragraph; a nextPage start moved the follower to the next page top either way. Not measured: frames, a mark at the bottom of a column other than the last, and document grids other than linePitch 360 without a grid type. 58 further cases per file, modes 14 and 15 (previous space after 0, 6, 10 and 12pt; none, one or two empty paragraphs between, the one with a space after of 0 or 8pt; mark space after 0, 6 and 14pt; follower space before 0, 6 and 12pt), settle the space after of the mark: the follower stands at the previous space after plus its own space before less the space after of the mark, never less than nothing, within 0.2pt. A paragraph with text that ends the section folds with the next section in the same way: public specimen docx-097-column-top-spacing (Windows and macOS PDF exports, a space after of 12, 72 and 96pt before a heading with 12pt before) puts the heading at the region top; a space after smaller than the space before is not measured there and takes the same §17.3.1.33 maximum. The fold also holds when the section starts a page: Windows Word controls in modes 14 and 15 (a last paragraph with text or empty, 0, 10 or 30pt after, 24pt before) keep 24, 14 and 0pt at the page top after a nextPage start, after a continuous start with another page height, and after a continuous start whose first paragraph has pageBreakBefore; a real document folds likewise after a page break and an empty mark. The oddPage, evenPage and nextColumn starts are not measured and do not fold. The section itself does not start higher: in a real two-column document a second column that opens with text without space before stays in place. Not measured, and left without this fold: doNotUseHTMLParagraphAutoSpacing, which adds paragraph spaces instead of folding them, and a table or a frame that opens the section. The paragraphs that open its later columns do not fold with the mark (word-automatic-column-top-spacing).',
 });
 
 export const WORD_SECTION_MARK_PAGE_BREAK = defineCompatibilityRule({
@@ -176,6 +176,19 @@ export const WORD_KEEP_NEXT_SPLIT = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.1.15 asks that a paragraph with w:keepNext is at least partly on the page of the next paragraph, so a page may end within it. Word does that in 20 cases per mode (12, 14, 15) and 19 more in modes 14 and 15, of 1 to 32 lines on a page of 32: a kept paragraph that does not fit is cut where any paragraph is, by its own widow control, and the paragraphs kept before it stay above it. One that fits, with a next paragraph that does not, moves whole in modes 12 and 14; in mode 15 only its last line moves, or the last lines its widow control asks for (5 lines: 3 and 2). In a run of kept paragraphs mode 15 cuts the last one above the end of the page that can be cut, and everything after the cut moves (a kept line between it and the next paragraph, or a kept paragraph of 3 lines, which widow control does not cut). A next paragraph that moves on because a float it anchors crosses the page end counts as one that does not fit (mode 15, square and top-and-bottom floats of 60 and 200 pt, 18 cases), and the same cuts hold at automatic 1.15 and 2.0 spacing, on and off an 18 pt line grid. The same holds above an empty paragraph, a table, a paragraph kept whole and at the end of a column. The lines that come to the next column of the same page are judged there again as a paragraph of their own: mode 15 cuts them once more, or moves them on where they are too few to cut, even past an empty column to the next page, and modes 12 and 14 move them whole (two and three columns of 4 and 6 lines below other text, 4 to 10 kept lines, with and without floats of 60 pt: 166 of 168 cases in mode 15; 116 of 168 in mode 14, where most of the others have a top-and-bottom float, or balanced columns, on the page after the cut; mode 12 is taken as mode 14). With w:keepLines, or too few lines to cut, the run moves whole as before. Not applied: in mode 15 to a kept paragraph that starts its page and fills it, or before text that no page holds with it (Word cuts the former too), where nothing moved before either; above rows that start the next page rather than the next column (word-keep-next-row); in vertical text, not measured.',
 });
 
+/** Consumed by the keep set of body-paginator.ts (DocxCompatProfile.keepNextSplit). */
+export const WORD_LONG_KEEP_NEXT_RUN = defineCompatibilityRule({
+  id: 'word-long-keep-next-run',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'kept-run-longer-than-a-page',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.15 keeps a paragraph on the page of the next one and does not say what a run of such paragraphs does that no page holds. In Word it starts a new page where the rest of its page cannot hold it, as a run does that fits, and from there fills the pages as ordinary text: no later paragraph of the run moves on for the sake of what is left of it. Windows Word PDFs of 64 controls in compatibility modes 14 and 15: runs of 6 to 83 one-line paragraphs after 2, 5 or 10 lines of text on pages of 10 and 38 paragraphs, with and without a footnote above, in or after the run. Applied to paragraphs that a page cannot end within (one line, w:keepLines, or fewer lines than widow control cuts) before a paragraph; runs with a longer paragraph follow word-keep-next-split and those with a table word-keep-next-row. Not measured, and left alone: a next paragraph with w:keepLines, and vertical text.',
+});
+
 export const WORD_AUTOMATIC_KEEP_NEXT_START_SPACING = defineCompatibilityRule({
   id: 'word-automatic-keep-next-start-spacing',
   evidence: {
@@ -197,7 +210,7 @@ export const WORD_AUTOMATIC_PARAGRAPH_TOP_SPACING = defineCompatibilityRule({
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'trr3 family C controls: before=0/15pt pairs put After at the same position after automatic page overflow for empty, visible-text and line-break-only paragraphs, in modes 14/15 with keepNext off/on. This supersedes the earlier Mac empty-mark inference. ECMA-376 §17.3.1.33 defines the authored spacing, not this page-top suppression. Image-only and mixed-object paragraphs remain outside the controls and keep their existing ordinary-overflow spacing. Keep-next groups, table/float overflow, same-page columns and continuations have separate ownership. The auto=1.15/grid pitch discrepancies in these controls are not settled by the spacing pairs.',
+  description: 'trr3 family C controls: before=0/15pt pairs put After at the same position after automatic page overflow for empty, visible-text and line-break-only paragraphs, in modes 14/15 with keepNext off/on. This supersedes the earlier Mac empty-mark inference. ECMA-376 §17.3.1.33 defines the authored spacing, not this page-top suppression. Windows Word 16.0.20625 controls add a paragraph of one inline picture, alone and with text beside it (before=0, 6 and 24pt, modes 11 and 15): the picture and the paragraph after it are at the same height in all of them, so the spacing is dropped there too. Paragraphs with other objects (shapes, charts, text boxes, anchored drawings, equations) remain outside the controls and keep their ordinary-overflow spacing. Keep-next groups, table/float overflow, same-page columns and continuations have separate ownership. The auto=1.15/grid pitch discrepancies in these controls are not settled by the spacing pairs.',
 });
 
 export const WORD_AUTOMATIC_COLUMN_TOP_SPACING = defineCompatibilityRule({
@@ -209,7 +222,7 @@ export const WORD_AUTOMATIC_COLUMN_TOP_SPACING = defineCompatibilityRule({
     version: 'not recorded (PDF exports of 2026-11-19)',
     platform: 'Windows and macOS',
   },
-  description: 'The automatic overflow suppression of word-automatic-paragraph-top-spacing and word-automatic-keep-next-start-spacing also applies when overflow moves the paragraph to the next column of the same page. Public specimen docx-019-mixed-columns: in a two-column continuous section with exact 12pt lines, the paragraph "C0 measures ..." (w:spacing w:before="240") overflows into column 2 of page 2 and its first line sits on the first line of column 1 (Windows and macOS PDF exports, both 56.6pt from the page top), so column 2 holds 52 lines. ECMA-376 §17.3.1.33 defines the authored spacing, not this suppression. The suppression needs a column that overflowed at the end of its region. A continuous section balanced on its page keeps the space before at a balance cut: in docx-004-section-columns (same exports) the paragraph "At 9 point, ..." (w:before="240") opens column 2 of the balanced section 12pt below the first line of column 1. The column top must also be the top of the page body: a region that a continuous section opens below earlier content on the same page keeps the space before at the column tops overflow opens. Word for Microsoft 365 PDF exports of two non-redistributable two-column documents (compatibility modes 14 and 15) show this for an empty paragraph (w:before="240") and for a keepNext heading (w:before="200"), each moved by overflow to the top of column 2 of a region opened mid-page; both stay one space before below the region top, level with the paragraph that opens column 1. Public specimen docx-097-column-top-spacing builds both cases and a text paragraph without keepNext; its Windows and macOS PDF exports (2026-12-01) keep the space before for all three at the top of column 2 of a region opened mid-page (the first line of the plain paragraph sits at 188.6pt on page 3, level with the second line of column 1) and drop it for the same plain paragraph when the region opens at the page body top (page 4, 56.6pt). Only overflow opens such a column start: an authored column break (word-column-break-mark-next-column) and a nextColumn section start keep their own rules. docx-019 shows only a text paragraph without keepNext at a column top that is the page body top; keep-with-next sets and empty marks follow the page rules there without a column measurement of their own, and image-only and mixed-object paragraphs keep their spacing as on a page. Column balancing solves the retained extents, so a paragraph that the unbalanced pass moved to an overflow column top is solved without its space before.',
+  description: 'The automatic overflow suppression of word-automatic-paragraph-top-spacing and word-automatic-keep-next-start-spacing also applies when overflow moves the paragraph to the next column of the same page. Public specimen docx-019-mixed-columns: in a two-column continuous section with exact 12pt lines, the paragraph "C0 measures ..." (w:spacing w:before="240") overflows into column 2 of page 2 and its first line sits on the first line of column 1 (Windows and macOS PDF exports, both 56.6pt from the page top), so column 2 holds 52 lines. ECMA-376 §17.3.1.33 defines the authored spacing, not this suppression. The suppression needs a column that overflowed at the end of its region. A continuous section balanced on its page keeps the space before at a balance cut: in docx-004-section-columns (same exports) the paragraph "At 9 point, ..." (w:before="240") opens column 2 of the balanced section 12pt below the first line of column 1. The column top must also be the top of the page body: a region that a continuous section opens below earlier content on the same page keeps the space before at the column tops overflow opens. Word for Microsoft 365 PDF exports of two non-redistributable two-column documents (compatibility modes 14 and 15) show this for an empty paragraph (w:before="240") and for a keepNext heading (w:before="200"), each moved by overflow to the top of column 2 of a region opened mid-page; both stay one space before below the region top, level with the paragraph that opens column 1. Public specimen docx-097-column-top-spacing builds both cases and a text paragraph without keepNext; its Windows and macOS PDF exports (2026-12-01) keep the space before for all three at the top of column 2 of a region opened mid-page (the first line of the plain paragraph sits at 188.6pt on page 3, level with the second line of column 1) and drop it for the same plain paragraph when the region opens at the page body top (page 4, 56.6pt). What stays there is the space before less the space after of the paragraph that ends the column above, never less than nothing, as if the two still folded: Windows Word controls of 15 pages each in modes 14 and 15 (text and empty openers with a space before of 0 and 12pt, a space after of 0, 6, 10 and 14pt at the end of column 1, a section mark space after of 0, 6 and 14pt) place every column 2 there within 0.1pt, whatever the mark carries, and also where the column bottom cuts the space after. At a balance cut this fold is not measured and not applied. Only overflow opens such a column start: an authored column break (word-column-break-mark-next-column) and a nextColumn section start keep their own rules. docx-019 shows only a text paragraph without keepNext at a column top that is the page body top; keep-with-next sets and empty marks follow the page rules there without a column measurement of their own, and paragraphs with other objects than inline pictures keep their spacing as on a page. Column balancing solves the retained extents, so a paragraph that the unbalanced pass moved to an overflow column top is solved without its space before.',
 });
 
 export const WORD_PAGE_BREAK_LINE_OCCUPANCY = defineCompatibilityRule({
@@ -233,7 +246,7 @@ export const WORD_STANDALONE_HARD_PAGE_BREAK_TOP_SPACING = defineCompatibilityRu
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Windows trr3 family C before=0/15pt pairs (empty, visible text, line-break-only; modes 14/15; keepNext off/on) confirm suppression after a standalone hard page break. pageBreakBefore retains before-spacing in mode 14 and suppresses it in mode 15; the latter is selected only for that explicit mode. Without pageBreakBefore, the first paragraph of a document or a new section retains before-spacing. Standalone suppression applies only to parser-proven authored breaks, excluding synthetic Cover Pages breaks and parity section breaks; word-inline-break-continuation covers a break that ends a paragraph with text. Word caret Y is not paragraph top: the paired After positions establish the spacing effect; these controls do not establish exact twip rounding or automatic grid pitch.',
+  description: 'Windows trr3 family C before=0/15pt pairs (empty, visible text, line-break-only; modes 14/15; keepNext off/on) confirm suppression after a standalone hard page break. pageBreakBefore retains before-spacing in mode 14, less the space after of the paragraph before it (Windows Word controls with 0, 10 and 30pt after and 24pt before keep 24, 14 and 0pt), and suppresses it in mode 15; the latter is selected only for that explicit mode, and not for the first paragraph of a continuous section, which keeps what it has in mode 14. Without pageBreakBefore, the first paragraph of a document or a new section retains before-spacing (less the fold of word-continuous-section-mark-spacing). Standalone suppression applies only to parser-proven authored breaks, excluding synthetic Cover Pages breaks and parity section breaks; word-inline-break-continuation covers a break that ends a paragraph with text. Word caret Y is not paragraph top: the paired After positions establish the spacing effect; these controls do not establish exact twip rounding or automatic grid pitch.',
 });
 
 export const WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION = defineCompatibilityRule({
@@ -243,6 +256,18 @@ export const WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION = defineCompatibilityRule({
     reference: 'packages/docx/src/layout/paragraph-pagination.test.ts#admits final visible content when only authored spaceAfter crosses the region edge',
   },
   description: 'Admit the final visible paragraph content at a flow-region edge when only its authored trailing space crosses the edge, while retaining that space for placement and paint. Library policy, no Office measurement: trailing space-after admission assumption from PR #1080; nothing measured.',
+});
+
+export const WORD_SPACE_AFTER_ABOVE_FOOTNOTES = defineCompatibilityRule({
+  id: 'word-space-after-above-footnotes',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'gap-docx-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.3.1.33 does not say whether the space after the last paragraph of a page must fit on it. At a page end without footnotes Word lets it cross the edge (word-trailing-space-after-fit-admission). Above footnotes it must fit, or the paragraph moves on, with what is kept with it: in compatibility mode 15 on any page that has a footnote, in earlier modes only where the lines that end the paragraph together (its last line, two lines under widow control, all under keepLines) refer to one. If those lines are the whole paragraph, that note must also be the only one of the page. Windows Word PDFs of 270 one-paragraph page ends (6 and 12pt after, -1 to 13pt free, the note referred to above, by the paragraph, or none) and 112 ends of a keepNext paragraph and a last paragraph of one or two lines, modes 14 and 15, and of 54 ends of paragraphs of one to five lines with the reference on each line, widow control on and off, a second note above or in the paragraph, modes 11, 12, 14 and 15, agree with this at every point. Derived for earlier modes: keepLines, and a note above a longer paragraph without widow control. Space that contextualSpacing suppresses does not count; that of the paragraph after it does. Not measured, and as without the rule: more than one column, vertical sections, the last paragraph of a section, and paragraphs kept with a later one.',
 });
 
 export const WORD_INLINE_BREAK_CONTINUATION = defineCompatibilityRule({
@@ -290,21 +315,23 @@ export const WORD_GRID_LINE_CONTENT_FIT_ADMISSION = defineCompatibilityRule({
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Windows Word 16.0 build 20430 admits a centered text box inside a 20pt line-grid cell when the natural box ends inside the body, even when the cell overhangs the bottom margin. A later-positioned caption whose natural box crosses the body bottom moves to the next page. These inside/outside observations support content-box admission, not baseline-only admission or a fixed overhang tolerance. ECMA-376 §§17.6.5 and 17.3.1.32 define grid participation, not this page-edge rule. trr3 family D further observes the same page boundary for 11pt MS Mincho empty marks and single-character paragraphs on a 16.4pt grid (modes 14/15, lines/linesAndChars, zero/one preceding empty mark): 15pt moves and 15.5pt stays. Empty marks carry the equivalent metric-only allowance through word-trailing-empty-mark-baseline-admission. The natural box is centred in the line\'s whole grid allocation, automatic multiples included, so the line needs (advance + natural line) / 2 above the bottom: Windows Word 16.0.20625 page-fit controls (42 page starts each, about 1pt apart; pitches 12, 15.6, 18, 20 and 24pt; automatic 1.0, 1.15, 1.5 and 2.0; Calibri 11 and 20pt, Times New Roman 12pt, MS Mincho 10.5pt; modes 14 and 15; one-line paragraphs and one long paragraph; lines and linesAndChars) end every page at that line, while the natural line, the whole cell and the whole advance each miss pages. The same holds in a two-column section, for trailing empty marks, and at a body bottom that a tall footer raised. An authored atLeast minimum remains charged (one control, 25pt on an 18pt grid, let half of the 18pt cell\'s own leading hang; other minima are unmeasured), and so do multiples of positioned lines. Paint on the line does not change it: controls of the same kind (Calibri 11pt at 1.5 on a 24pt grid, 20 page starts each) with paragraph shading, a single underline, a box border around the run of paragraphs, or a tab end all 80 pages at that line too (the whole cell misses 25 of them). So do highlight, strike and dot leaders at 1.15 and 1.5, and decimal and bullet labels with a tab or a space after them at 1.0, 1.15 and 1.5 (18pt grid, 20 page starts each); a label taller than the text counts in the natural line (WORD_NUMBERING_MARKER_FIRST_LINE_UNION). Run shading, bar tabs and between borders are taken as those are, not measured. The allowance is a positive whitelist: a paragraph\'s own bottom border, run borders, emphasis marks, ruby, fields, objects and unknown retained content retain the full cell (ruby measured only as following another rule). The issue #2099 restriction removes grid-leading relief only for whole source paragraphs with no placements on any acquired line (break-only/empty-line-only, bookmarks allowed), retaining full-box admission. Placements include text, tabs, anchor hosts, resources and drawings. Mixed paragraphs are unmeasured and keep v0.89 behaviour, including blank candidate prefixes and blank-only continuations after earlier placements; the trr3 family C counterexamples and evidence limits are recorded beside the predicate. Off-grid and exact lines retain full-box admission. This observation applies only at the physical body bottom, or the one a tall footer raised, with no note on the page; note bands and shortened column regions retain the whole grid cell, and so does a line that a wrap exclusion overlaps. In a tbRl section the pages end at the left margin, and the rule is the same there: Windows Word 16.0.20625 controls (left margin or gutter growing over 20 page starts each; 18 and 24pt pitches; 1.0, 1.15, 1.5 and 2.0; Calibri, Times New Roman and MS Mincho; modes 14 and 15; one-line and long paragraphs, two columns, lines and linesAndChars, a tall footer) end all 560 pages at that line, where the whole cell misses 117, and pages with a footnote keep the whole cell (80 of 80). In compatibility mode 15 a wrap exclusion beside the line leaves the allowance too: Windows Word 16.0.20625 line1 L1b and line2 L2a controls (20pt grid, 16.5pt left, a square float beside a trailing empty Noto Sans 9pt or Times New Roman 11pt mark or a one-word text line, float inside the body or ending 0.5pt inside it, paragraph-, margin- or page-relative) keep the line on the page, while the same mode-14 controls move it; a mode-14 float that starts exactly at the body bottom still lies beside the line\'s cell and moves it (line2 028 and 030: a square or topAndBottom float whose top is the 776.7pt body bottom moves the following 760.2pt grid line to the next page, while the wrapNone control 032 keeps it). In mode 15 a snapped automatic single grid line also meets floats with its centred content box rather than its whole cell: a square or topAndBottom float that reaches only the line\'s trailing grid leading neither narrows nor pushes it (Windows Word line2 and line3 controls: the float\'s own anchor line and the following line, 9pt Noto Sans on a 20pt grid, float tops 1-3pt above a cell bottom leave the line, 4pt above push it); leading above the content box is unmeasured and still counts. A wrap exclusion elsewhere on the page leaves the allowance: Windows Word 16.0.20527 controls (mode 14, 20pt lines grid, 16.5pt left for a trailing empty mark) keep the mark on the page with a square-wrapped float higher on the page (one or two empty marks) and with a wrapNone float, and move it to the next page when the square float lies beside the mark (16.5 and 17.5pt left) or when only 16.0pt is left. Evidence: issue #1674 / PR #1796 controls; issue #2099.',
+  description: 'Windows Word 16.0 build 20430 admits a centered text box inside a 20pt line-grid cell when the natural box ends inside the body, even when the cell overhangs the bottom margin. A later-positioned caption whose natural box crosses the body bottom moves to the next page. These inside/outside observations support content-box admission, not baseline-only admission or a fixed overhang tolerance. ECMA-376 §§17.6.5 and 17.3.1.32 define grid participation, not this page-edge rule. trr3 family D further observes the same page boundary for 11pt MS Mincho empty marks and single-character paragraphs on a 16.4pt grid (modes 14/15, lines/linesAndChars, zero/one preceding empty mark): 15pt moves and 15.5pt stays. Empty marks carry the equivalent metric-only allowance through word-trailing-empty-mark-baseline-admission. The natural box is centred in the line\'s whole grid allocation, automatic multiples included, so the line needs (advance + natural line) / 2 above the bottom: Windows Word 16.0.20625 page-fit controls (42 page starts each, about 1pt apart; pitches 12, 15.6, 18, 20 and 24pt; automatic 1.0, 1.15, 1.5 and 2.0; Calibri 11 and 20pt, Times New Roman 12pt, MS Mincho 10.5pt; modes 14 and 15; one-line paragraphs and one long paragraph; lines and linesAndChars) end every page at that line, while the natural line, the whole cell and the whole advance each miss pages. The same holds in a two-column section, for trailing empty marks, and at a body bottom that a tall footer raised. An authored atLeast minimum remains charged (one control, 25pt on an 18pt grid, let half of the 18pt cell\'s own leading hang; other minima are unmeasured), and so do multiples of positioned lines. Paint on the line does not change it: controls of the same kind (Calibri 11pt at 1.5 on a 24pt grid, 20 page starts each) with paragraph shading, a single underline, a box border around the run of paragraphs, or a tab end all 80 pages at that line too (the whole cell misses 25 of them). So do highlight, strike and dot leaders at 1.15 and 1.5, and decimal and bullet labels with a tab or a space after them at 1.0, 1.15 and 1.5 (18pt grid, 20 page starts each); a label taller than the text counts in the natural line (WORD_NUMBERING_MARKER_FIRST_LINE_UNION). Run shading, bar tabs and between borders are taken as those are, not measured. The allowance is a positive whitelist: a paragraph\'s own bottom border, run borders, emphasis marks, ruby, fields, equations, charts and unknown retained content retain the full cell (ruby measured only as following another rule). Inline pictures, inline shapes and anchor characters follow the rule too: Windows Word controls on an 18pt lines grid, modes 14 and 15 alike: pictures of 20, 40 and 56pt, alone, after letters, before letters with a taller mark and with an anchor, and an inline shape of 40pt need half the sum of their cells and their own height (28, 47 and 64pt for the pictures alone; page starts 1 to 2pt apart); a paragraph of one or two anchors needs what an empty one needs (16.4 and 18pt grids), and text with an anchor what text needs. A square drawing beside the line keeps the full cell before mode 15 only (compat.gridEdgeBesideFloatKeepsRelief). Known to differ: a picture paragraph with its own bottom border has the allowance in Word (two cases), and a line below a topAndBottom drawing of its own paragraph moves with up to 20pt left, whatever its leading. The issue #2099 restriction removes grid-leading relief only for whole source paragraphs with no placements on any acquired line (break-only/empty-line-only, bookmarks allowed), retaining full-box admission. Placements include text, tabs, anchor hosts, resources and drawings. Mixed paragraphs are unmeasured and keep v0.89 behaviour, including blank candidate prefixes and blank-only continuations after earlier placements; the trr3 family C counterexamples and evidence limits are recorded beside the predicate. Off-grid and exact lines retain full-box admission. This observation applies only at the physical body bottom, or the one a tall footer raised, with no note on the page; note bands and shortened column regions retain the whole grid cell, and so does a line that a wrap exclusion overlaps. In a tbRl section the pages end at the left margin, and the rule is the same there: Windows Word 16.0.20625 controls (left margin or gutter growing over 20 page starts each; 18 and 24pt pitches; 1.0, 1.15, 1.5 and 2.0; Calibri, Times New Roman and MS Mincho; modes 14 and 15; one-line and long paragraphs, two columns, lines and linesAndChars, a tall footer) end all 560 pages at that line, where the whole cell misses 117, and pages with a footnote keep the whole cell (80 of 80). In compatibility mode 15 a wrap exclusion beside the line leaves the allowance too: Windows Word 16.0.20625 line1 L1b and line2 L2a controls (20pt grid, 16.5pt left, a square float beside a trailing empty Noto Sans 9pt or Times New Roman 11pt mark or a one-word text line, float inside the body or ending 0.5pt inside it, paragraph-, margin- or page-relative) keep the line on the page, while the same mode-14 controls move it; a mode-14 float that starts exactly at the body bottom still lies beside the line\'s cell and moves it (line2 028 and 030: a square or topAndBottom float whose top is the 776.7pt body bottom moves the following 760.2pt grid line to the next page, while the wrapNone control 032 keeps it). In mode 15 a snapped automatic single grid line also meets floats with its centred content box rather than its whole cell: a square or topAndBottom float that reaches only the line\'s trailing grid leading neither narrows nor pushes it (Windows Word line2 and line3 controls: the float\'s own anchor line and the following line, 9pt Noto Sans on a 20pt grid, float tops 1-3pt above a cell bottom leave the line, 4pt above push it); leading above the content box is unmeasured and still counts. A wrap exclusion elsewhere on the page leaves the allowance: Windows Word 16.0.20527 controls (mode 14, 20pt lines grid, 16.5pt left for a trailing empty mark) keep the mark on the page with a square-wrapped float higher on the page (one or two empty marks) and with a wrapNone float, and move it to the next page when the square float lies beside the mark (16.5 and 17.5pt left) or when only 16.0pt is left. Evidence: issue #1674 / PR #1796 controls; issue #2099.',
 });
 
 // Positive paint whitelist for the bounded plain-caption observation. Unknown
 // retained properties fail closed: adding a property must not silently widen
 // this compatibility rule. Geometry, source ownership, glyph paint, tabs and
 // paint that takes no height (shading, highlight, underline, strike, side and
-// between borders, bar tabs) are safe. Run borders (§17.3.2.4), emphasis marks,
-// ruby, fields and objects may take height and are outside the evidence.
+// between borders, bar tabs) are safe, and so are the drawings of anchors, which
+// take none, and inline ones, whose height is in the line's own box. Run borders
+// (§17.3.2.4), emphasis marks, ruby, fields and other objects may take height
+// and are outside the evidence.
 const GRID_PLAIN_PARAGRAPH_KEYS = new Set([
   'kind', 'id', 'source', 'flowDomainId', 'ordinaryFlow', 'sectionFlowOwnership',
   'flowBounds', 'inkBounds', 'clipBounds', 'advancePt', 'diagnostics',
   'paragraphId', 'styleId', 'bookmarkStarts', 'spacing', 'contextualSpacing', 'additiveParagraphGap',
   'lines', 'resources', 'events', 'exclusions', 'cellContainmentBounds', 'anchorCollisions',
-  'anchorFrames',
+  'anchorFrames', 'drawings', 'textBoxes',
   'continuation', 'shading',
   // A tbLrV line strip paints as a tbRl strip (word-section-tblrv-line-strip);
   // its reflection does not move ink across the strip's block edges.
@@ -356,13 +383,13 @@ function wordGridLineHasPlainPaint(paragraph: ParagraphLayout, line: LineLayout)
   // not establish automatic grid pitch, caret-to-line geometry or other faces.
   return Object.entries(paragraph).every(([key, value]) => value === undefined
     || GRID_PLAIN_PARAGRAPH_KEYS.has(key)
-    || (['drawings', 'textBoxes'].includes(key)
-      && Array.isArray(value) && value.length === 0)
     // A bottom border lies below the whole cell, where the paragraph ends.
     || (key === 'borders' && paragraph.borders.every(border => border.edge !== 'bottom')))
     && Object.entries(line).every(([key, value]) => value === undefined
       || GRID_PLAIN_LINE_KEYS.has(key))
-    && line.placements.every(placement => placement.kind === 'tab' || placement.kind === 'text'
+    && line.placements.every(placement => placement.kind === 'tab' || placement.kind === 'anchor-host'
+      || placement.kind === 'drawing' || (placement.kind === 'resource' && placement.resourceKind === 'image')
+      || placement.kind === 'text'
       && Object.entries(placement).every(([key, value]) => value === undefined
         || GRID_PLAIN_TEXT_KEYS.has(key)
         || ((key === 'paintOps' || key === 'basePaintOps') && Array.isArray(value)
@@ -444,28 +471,44 @@ export const WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION = defineCompatibilit
   description: 'In a vertical-rl section, Word admits the final visible text column when its transformed baseline and retained visible ink remain inside the block-end edge even if the complete logical line box crosses that edge. The complete retained advance remains authoritative after admission. Windows Word 16.0.20625 does not admit such columns of upright vertical text (vert2 position controls: final 10.5pt Meiryo and 14pt MS Mincho exact-24pt columns whose line boxes crossed the edge by 1.7 and 2.2pt while their axes and glyph ink stayed inside moved to the next page), and the library follows Windows: lines of vertical runs, whose boxes are centred (WORD_VERTICAL_LINE_CENTRED_BOX), keep the whole line box as their extent.',
 });
 
-export const WORD_LOWERED_DROP_CAP_ANCHOR_LEADING = defineCompatibilityRule({
-  id: 'word-lowered-drop-cap-anchor-leading',
+export const WORD_DROP_CAP_ANCHOR = defineCompatibilityRule({
+  id: 'word-drop-cap-anchor',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'lowered-drop-cap-anchor-leading',
+    syntheticFixtureId: 'margin-caps',
     application: 'Microsoft Word',
-    version: '16.111.1',
-    platform: 'macOS 26.5.2',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'Word keeps the following anchor text below a baseline-lowered drop-cap glyph while preserving the drop cap exclusion height authored by framePr lines. ECMA-376 specifies those two inputs independently but does not prescribe this interaction.',
+  description: 'ECMA-376 §17.18.20 places a drop cap of w:dropCap="margin" outside the text margin and one of w:dropCap="drop" inside it; §17.3.1.11 does not say what w:hAnchor does to either. Word goes by the anchor alone. w:hAnchor="page", which Word writes for a cap in the margin, ends the frame w:hSpace before the left text margin of the page, also for w:dropCap="drop" and for a paragraph in the second column. w:hAnchor="text" or "margin" starts the frame at the text of its column, also for w:dropCap="margin". The text stands to the right of a cap in the text, never to its left, and is not kept out of the page margin by a cap there. Evidence: with a left margin of 70.8pt a cap 32.6pt wide starts at 38.2, 31.0 and 16.6pt for a w:hSpace of 0, 7.2 and 21.6pt, and at 70.8pt, or 340.8pt in the second column, for the other anchors; a frame of w:w 60pt starts at 10.8pt. A cap wider than the margin starts at the page edge, and the text after it. With either value of w:dropCap in the modes 14 and 15, caps of the anchors text and margin start at 70.8 and 340.8pt in two columns and at 70.8, 238.8 and 406.8pt in three, and text with a left indent of -36pt starts at 34.8pt beside a cap in the page margin and at 103.6pt, right of the cap, beside one in the text. Not reproduced: before mode 15 Word sets two caps of different columns that meet in the page margin below each other, and it does not print a cap that a negative indent takes out of its frame. Indents of the text and right-to-left paragraphs or sections change nothing. Modes 11, 12, 14 and 15 and no mode are alike.',
 });
 
-/** Compatibility projection governed by
- * {@link WORD_LOWERED_DROP_CAP_ANCHOR_LEADING}. */
-export function wordLoweredDropCapAnchorLeadingPt(
-  maximumBaselineLoweringPt: number,
-): number {
-  return Math.max(0, maximumBaselineLoweringPt);
-}
+export const WORD_DROP_CAP_MOVES_WITH_PARAGRAPH = defineCompatibilityRule({
+  id: 'word-drop-cap-moves-with-paragraph',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'cap-page-end',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.11 anchors a drop cap to the paragraph after it and does not say what happens where that paragraph starts on the next page. In every mode a cap whose lines do not all fit starts the next column or page, and its paragraph with it. In mode 15 a cap also leaves a place where all of it fits when no line of its paragraph stays there. In mode 14 Word leaves the cap behind alone, and so does this library. Evidence: Windows Word PDFs in the modes 14 and 15 of a page with room for 0 to 8 lines before a cap of 2, 3 or 5 lines, in the text and in the page margin, and a paragraph of 8 lines, plain, with w:keepLines, with w:keepNext or without widow control, 216 cases in one column and 54 in two; 12 cases of a cap without w:keepNext are alike. A kept paragraph with room for 3 to 7 lines beside a cap of three starts the next page together with the cap in mode 15 and without it in mode 14. Not measured: other earlier modes and no mode, which follow mode 14; a paragraph that widow control moves whole, which follows the kept one; consecutive caps with different frames, which move together; and a paragraph that finds no place beside its cap at the top of a column either, for example above a long footnote, whose cap stays there. A producer whose format makes the cap the first letters of its paragraph (ProducerDocumentSettings.__plainTableRowPagination) never parts the two: LibreOffice 26.8.2.2 moves both to the next page for a kept paragraph of 8 lines with room for 2 to 7 beside a cap of three, and for one of 4 lines that must not be cut with room for 3.',
+});
+
+export const WORD_LOWERED_DROP_CAP_BOX = defineCompatibilityRule({
+  id: 'word-lowered-drop-cap-box',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'lowered-drop-cap-box',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'The glyph of a drop cap is lowered by the w:position of its run. ECMA-376 does not say whether that grows its line or moves the paragraph beside it. Word does neither: the first line of that paragraph stands where it would stand without the drop cap, and w:lines gives the height of the cap. Evidence: a Windows control with caps of 2, 3 and 4 lines in the text and in the margin, lowered by 0, 3, 7 and 12pt and raised by 5pt, with an exact and an automatic line, below a paragraph with and without space after and at the page top, without a grid and on lines and linesAndChars grids, in modes 14 and 15; and the Word PDFs of docx-046 for Windows and Mac.',
+});
 
 /** Whether a framed paragraph's baseline shift contributes to its line box.
- * Only the observed lowered-drop-cap interaction suppresses that contribution;
+ * Only a drop cap suppresses that contribution ({@link WORD_LOWERED_DROP_CAP_BOX});
  * an ordinary `w:framePr` remains governed by §17.3.2.24 metrics. */
 export function wordFramePositionExtendsLineBox(dropCap: string): boolean {
   return dropCap === 'none';
@@ -481,6 +524,18 @@ export const LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT = defineCompatibilityRule({
     platform: 'macOS (headless PDF export)',
   },
   description: 'A producer laying lines out as LibreOffice does (DocumentSettings.__libreOfficeLineBoxes; DOCX never sets it) keeps a line with proportional spacing on a page when its natural line (LIBREOFFICE_FONT_LINE_BOX, before the multiple) fits above the bottom of the text area; the multiple\'s extra space below it may extend past the margin, and the next line starts the next page. Evidence: odt-proportional-line-page-fit controls, A4 with 2 cm margins (text area bottom 785.20 pt), a filler paragraph whose spacing after was bisected to 0.02 pt, then a probe paragraph of 1, 2 or 3 lines (manual line breaks, no widow or orphan control) at 100, 120, 150, 200 and 300%: in 12 pt Liberation Serif (natural line 13.79 pt) the last line kept on the first page starts at most 13.78 pt above the bottom for every multiple (771.41 pt), the first of two lines at 120/150/200/300% leaves 30.34/34.49/41.38/55.19 pt (its full advance plus one natural line), and the middle line of three lines follows the same rule (743.82 and 730.01 pt at 200 and 300%); in 12 pt Hiragino Sans the single line keeps 18.00 pt (its natural line with the 0.5 em gap) at 100 to 300%. An empty paragraph needs its natural line too, also at 100% (an empty 12 pt Liberation Serif paragraph stays with 13.78 pt left at 100 and 200%), so Word\'s below-baseline empty-mark allowance does not apply. The line that moves starts the next page at its top. A footnote area is a bottom of the same kind: with 10 pt Liberation Serif footnotes (separator 0.1 cm before and after, 0.018 cm line) the 200% threshold moved by exactly the area height (17.58 pt for one note line, 40.66 pt for three, against 17.67 and 40.65 pt), whether the reference sits in an earlier paragraph or on the kept line itself, so the kept line\'s natural line ends above the area and its extra space hangs into it (a one-line note: line top 753.66 pt, natural end 767.45 pt, area top 767.53 pt); the body\'s flow charge therefore ends at the area, as it ends at the margin. Only proportional multiples above 100% on unsnapped lines are covered; other trailing extents keep their own admission rules.',
+});
+
+export const WORD_UNSTYLED_PARAGRAPH_WIDOW_CONTROL = defineCompatibilityRule({
+  id: 'word-unstyled-paragraph-widow-control',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'unstyled-paragraph-widow-control',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365 (16.0.20625)',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.44 prevents a single line of a paragraph on its own page when w:widowControl is never specified in the style hierarchy. Word does so only for a paragraph that has a paragraph style. A paragraph without one (no w:pStyle, in a file with neither a default paragraph style nor a style named Normal) leaves single lines on a page, whatever w:docDefaults says, a w:widowControl of 1 in w:pPrDefault included; only its own w:widowControl turns widow control on. Evidence: 64 Windows Word PDF controls (27 forms of the styles part, each without a compatibility mode and in mode 15, eight also in mode 14, two also without a settings part), each with 16 paragraphs of three to six lines on pages of ten lines, in every section seven page ends that leave a single line without widow control and none with it (three in two columns). Single lines stay with no styles part, an empty one, w:latentStyles, a default character style, w:docDefaults empty or with w:rPrDefault, and w:pPrDefault empty, with spacing or with w:widowControl 1, 0 or no value; also for a paragraph without w:pStyle when the file has other paragraph styles. They move with a default paragraph style of any name, with or without w:pPr, with a style named Normal that is not marked as default, and in paragraphs whose w:pStyle names a style, based on another or not, in a file without a default one. The two-column and tbRl sections, and paragraphs beside w:keepNext, follow the same rule. w:widowControl of the style or of the paragraph is followed as written. A w:pStyle that names no style in the file counts as absent; that case is not measured. Implementation: StyleMap::resolve_para_cond in the parser..',
 });
 
 export const WORD_AUTO_MULTIPLE_LINE_PAGE_FIT = defineCompatibilityRule({
@@ -559,22 +614,13 @@ export function libreOfficeProportionalLineAdmittedExtentPt(
   return Math.min(admittedBlockExtentPt, Math.max(admissionExtentPt, availableBlockExtentPt - reservePt));
 }
 
-/** {@link LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT} and
- * {@link WORD_AUTO_MULTIPLE_LINE_PAGE_FIT}: the part of a fragment's
- * retained space after that remains inside a flow charge shorter than its
- * advance. The space after follows the last line's extra space, so the region
- * bottom (margin or footnote area) cuts it first: content-owned bounds keep
- * the hanging line, and a following paragraph's spacing collapse cannot rewind
- * the cursor into that line. Fragments without an admitted overhang keep their
- * whole retained space after. */
-export function libreOfficeProportionalLineRetainedSpaceAfterPt(
-  fragment: ParagraphLayout,
-  chargePt: number,
-  pageBottomIsNoteFree: boolean,
-): number {
+/** The part of a fragment's retained space after that remains inside a flow
+ * charge shorter than its advance. The space after follows the last line, so
+ * the region bottom (margin or footnote area) cuts it first: a line that hangs
+ * over the bottom keeps its bounds, and the spacing collapse or contextual
+ * spacing of the next paragraph cannot rewind the cursor into the last line. */
+export function regionRetainedSpaceAfterPt(fragment: ParagraphLayout, chargePt: number): number {
   const afterPt = fragment.spacing.afterPt;
-  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsNoteFree);
-  if (!(overhangPt > 0)) return afterPt;
   return Math.max(0, Math.min(afterPt, afterPt - (fragment.advancePt - chargePt)));
 }
 
@@ -734,25 +780,58 @@ export function wordSectionMarkRole(
   sequence: SectionStartSequence,
   index: number,
   markCollapses: boolean,
+  keepsLineBelowTable = false,
 ): BodyParagraphSourceInput['sectionMarkRole'] {
   const entry = sequence[index];
   if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph') return undefined;
   const next = sequence[index + 1];
-  const afterNext = sequence[index + 2];
+  // A mark that is all its section shows keeps its line, and in mode 15 one
+  // below a table does.
+  let before = index - 1;
+  while (sequence[before]?.kind === 'consume-source') before -= 1;
+  const previous = sequence[before];
   const suppressBefore = entry.block.inkless === true
+    && previous !== undefined && previous.kind !== 'begin-section'
+    && !(keepsLineBelowTable && previous.kind === 'body-block' && previous.block.kind === 'table')
     && next?.kind === 'begin-section'
     && next.section.startType === 'continuous';
   if (suppressBefore) return 'collapse-mark';
-  if (markCollapses && takesPageOfLoneMark(sequence, index + 1)) return 'collapse-mark';
-  return entry.block.inkless === true
-    && next?.kind === 'body-block'
-    && next.block.kind === 'paragraph'
-    && next.block.inkless === true
-    && next.block.spaceBeforePt === 0
-    && afterNext?.kind === 'begin-section'
-    && afterNext.section.startType === 'continuous'
-    ? 'drop-previous-after'
-    : undefined;
+  return markCollapses && takesPageOfLoneMark(sequence, index + 1) ? 'collapse-mark' : undefined;
+}
+
+export const WORD_SECTION_MARK_OUTSIDE_BALANCE = defineCompatibilityRule({
+  id: 'word-section-mark-outside-balance',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'balance-mark',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF export',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.18.77 balances the columns above a continuous section start and does not say whether the paragraph mark that carries the section properties counts. In compatibility mode 15 the empty mark below a table keeps its line there (WORD_CONTINUOUS_SECTION_MARK_SPACING), but Word divides the rows as if it had none, and the line then lengthens the last column alone. Windows Word PDF, tables of 4 to 10 rows of 14pt over two and three columns: with marks of 10 and of 24pt, 6 rows divide 3+3 and 8 rows 4+4, also with a rule of 6pt under the last row, where counting the line gives 4+2 and 5+3; a mark with text, or a paragraph with text before it, counts. 45 of the 54 divisions above an empty mark follow; the others have a rule of 6pt and one row more in the first column than the lowest height needs, or one less. Below a last row kept with the next paragraph (w:keepNext) the line counts, since the row goes with it (keep-rows-balance controls). LibreOffice has a paragraph there, which counts.',
+});
+
+/** {@link WORD_SECTION_MARK_OUTSIDE_BALANCE}: whether the entry at `index`,
+ * which follows a balanced table row, is the empty mark of a section. */
+export function wordSectionMarkOutsideBalance(sequence: SectionStartSequence, index: number): boolean {
+  void WORD_SECTION_MARK_OUTSIDE_BALANCE;
+  const entry = sequence[index];
+  return entry?.kind === 'body-block' && entry.block.kind === 'paragraph' && entry.block.inkless === true
+    && sequence[index + 1]?.kind === 'begin-section';
+}
+
+/** {@link WORD_CONTINUOUS_SECTION_MARK_SPACING}: how much of the space before
+ * of the paragraph that opens a continuous or nextPage section lies within the
+ * space after of the paragraph at `index` that ends the section before it. */
+export function wordSectionMarkSpaceAfterFoldPt(sequence: SectionStartSequence, index: number): number {
+  const mark = sequence[index];
+  const start = sequence[index + 1];
+  const opening = sequence[index + 2];
+  return mark?.kind === 'body-block' && mark.block.kind === 'paragraph'
+    && start?.kind === 'begin-section'
+    && (start.section.startType === 'continuous' || start.section.startType === 'nextPage')
+    && opening?.kind === 'body-block' && opening.block.kind === 'paragraph' && !opening.block.framed
+    ? Math.max(0, Math.min(mark.block.joinsNext?.spaceAfterPt ?? mark.block.spaceAfterPt, opening.block.spaceBeforePt)) : 0;
 }
 
 export const WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK = defineCompatibilityRule({
@@ -775,6 +854,33 @@ export const WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT = defineCompatibilityRule({
   },
   description: 'A vanished paragraph mark (§17.3.2.41) joins its paragraph to the next one; ECMA-376 does not say where floating drawings (§20.4.2.3) anchored in the joined paragraph go. Public corpus specimen docx-073-hidden-anchor-paragraph (a paragraph whose mark is vanished and whose only content is a wrapNone rectangle positioned 0 from the paragraph, Word for Microsoft 365 PDF exports on Windows and macOS): before an ordinary paragraph the hidden paragraph takes no line, the following text keeps its position and the rectangle stands beside its first line; when that paragraph (keepLines, two lines) moves to the next page by an automatic break, the rectangle moves with it; inside a splittable table row the hidden paragraphs take no line and the rectangle before the page-final cell line stays beside it on that page. Before a paragraph that starts with a column break, or that has pageBreakBefore (§17.3.1.23), the rectangle stays before the break. So a hidden paragraph whose only content is floating drawings, followed by a paragraph it can join, owns no line, spacing or page of its own and is kept with that paragraph; where it cannot join (a table, a framed paragraph, an explicit break, pageBreakBefore, the end of the story or cell) it keeps its own layout. Hidden empty paragraphs between them join too. Not measured: wrapping drawings (library choice: they join as well and keep their own wrap), numbered, framed, bordered or shaded hidden paragraphs (they keep their layout), hidden paragraphs that also hold text, and paragraph spacing around the joined pair (the joining paragraph takes none; the previous and next paragraphs keep their own spacing rather than folding with each other).',
 });
+
+export const WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT = defineCompatibilityRule({
+  id: 'word-section-mark-drawings-join-next',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'section-mark-anchor',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.6.17 puts the section properties into the last paragraph of the section and does not say whether that paragraph takes a line when it holds only floating drawings (§20.4.2.3). Before a continuous section start Word gives it none before compatibility mode 15, as it does an empty one (word-continuous-section-mark-spacing): the first paragraph of the next section takes its place, its space before is not laid out, its space after folds into the space before of that paragraph, and the drawings stand at that paragraph. In mode 15 it keeps its line, unless its mark is hidden. Windows Word, modes 14 and 15. A first control, 15 cases each: a wrapNone text box at the mark, 60pt above it and placed on the page, wrapSquare, wrapTopAndBottom (the next section starts below the box), a VML box, two boxes, spacing of 20pt before and 10pt after, a change to two columns. In both modes the paragraph keeps its line with one space in it and after a page break, and so does a paragraph before the mark that holds the box. A second one, 21 cases each: spacing pairs of 0, 10 and 20pt around the mark; two and three marks in a row, of which only the one that ends a section with other content loses its line; and marks where the page is full or has one line left. There a wrapNone drawing stays on the old page, at the mark, past the text area if need be, while the next section goes on (before a paragraph, a table or two columns, and for keepLines and keepNext); a hidden mark, and a drawing with square wrap, go to the next page with the text. An omitted mode follows mode 14, as one real Japanese document without compatSettings shows. Accepted differences: where the page is full, Word gives the mark with a square-wrap drawing its line on the next page, and in mode 15 leaves a mark with a wrapNone drawing on the old page, where it moves on here. Library choice: the other wraps go with the text as square does. Not measured: numbered, framed, bordered and shaded marks, which keep their line.',
+});
+
+export const WORD_STYLEREF_RESULT = defineCompatibilityRule({
+  id: 'word-styleref-result',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-184-page-and-style-references',
+    application: 'Microsoft Word for Microsoft 365',
+    version: '16.0',
+    platform: 'Windows 11',
+  },
+  description: 'What a STYLEREF field (ECMA-376 §17.16.5.59) in a header or footer shows where the specification is silent. Measured in Word for Microsoft 365 PDF exports of synthetic probes. Search: a style that occurs only after the page shows its first paragraph of the document; paragraphs in table cells count, those in text boxes and footnotes do not; an empty paragraph counts and shows nothing; a paragraph that goes on from the page before counts. Name: compared without regard to case; w:name and each of w:aliases count, the style id does not; 1 to 9, quoted or not, always name the built-in headings; an unquoted name ends at the first space. Text: at most 255 characters, with tabs, without note references, hidden text, deletions and w:sym characters (measured with one of the Symbol font), in the format of the field; consecutive runs of one character style are one text. Number: \\r is the full context as \\w; the full context puts the number of each level that the level text leaves out before it; trailing periods are dropped, at the end and before punctuation; \\t removes the words of the level text; \\s removes the punctuation around the rest as well; a paragraph without a number shows 0. \\p shows the text. Where Word prints an error the stored result stays. Library choices: a built-in style under its name in another language is found by the style id that such a program makes from the name; a line break is shown as a space (Word breaks the line); a period between two numbers stays (not measured); a bullet keeps the stored result.',
+});
+
+/** The longest text that {@link WORD_STYLEREF_RESULT} shows. */
+export const WORD_STYLEREF_TEXT_UNITS = 255;
 
 /** One flow item for {@link wordHiddenParagraphRetainedBreaks}: a hidden
  * (swallowed) paragraph, or any other item, which may block the join. */
@@ -941,7 +1047,8 @@ export function wordParagraphFootnoteMayContinue(input: Readonly<{
  * Library policy: at each line that first references notes on the page, the
  * paginator takes one immutable note plan from that line's remaining capacity
  * (earlier plans already charged; preceding new notes whole, only the last
- * new note partitionable to at least one real line plus any native notice).
+ * new note partitionable to at least one real line plus any native notice;
+ * {@link WORD_FOOTNOTES_OF_LINE_WAIT} where that does not fit).
  * Later lines of the paragraph are admitted only beside the committed plans.
  * A later reference line can add reserve but never repartition, shrink or
  * drop an earlier plan; if its own plan does not fit, that line and every
@@ -956,6 +1063,60 @@ export function wordParagraphFootnoteMayContinue(input: Readonly<{
  * paragraph also moved the body line after the note head. Extending the same
  * commitment to later reference lines is owner-approved library policy.
  */
+export const WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL = defineCompatibilityRule({
+  id: 'word-footnote-paragraph-widow-control',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-minimum-beside-footnote-start',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.44 widow control, on by default, also holds where a footnote continues on the next page: a paragraph of the note leaves at least two lines on the page and takes at least two to the next one, so one of two or three lines stays whole. Where that leaves no line of the note on the page, the line of its reference moves too. Windows Word PDFs of the same page ends with a note of 8 lines, mode 15: as eight paragraphs of one line it breaks 1/7, 2/6, 3/5, 5/3 and 7/1, as one paragraph 2/6, 3/5, 5/3 and 6/2, never 1/7 or 7/1; a note of two lines breaks 1/1 as two paragraphs and stays whole as one. Two Windows Word PDFs of real documents of 17 and 286 pages, modes 14 and none, break notes 3/2, 8/5, 2/8 and 3/3, none with one line on a side. The exact-line controls of word-reference-line-footnote-allocation and word-paragraph-footnote-continuation that keep one line of a note switch widow control off in the note. Library limits: a paragraph of three lines was not measured on its own; endnotes keep their breaks; on a page that cannot hold two lines of a note at all, one line is kept, and so it is in a note that no page took (content-retention policy). Not applied to OpenDocument models.',
+});
+
+/** Governed by {@link WORD_FOOTNOTE_PARAGRAPH_WIDOW_CONTROL}: where the lines
+ * `lineStart` to `lineEnd` of a paragraph of `total` lines may end instead,
+ * the nearest place with fewer lines (`lineStart` when there is none) or,
+ * with `grow`, with more. */
+export function wordFootnoteParagraphLineEnd(
+  lineStart: number,
+  lineEnd: number,
+  total: number,
+  continuesFromPrevious: boolean,
+  grow: boolean,
+): number {
+  const legal = (end: number) => end === total
+    || (total - end > 1 && (continuesFromPrevious || end - lineStart > 1));
+  let end = lineEnd;
+  while (end > lineStart && !legal(end)) end += grow ? 1 : -1;
+  return end;
+}
+
+export const WORD_SPLIT_FOOTNOTE_ENDS_TEXT = defineCompatibilityRule({
+  id: 'word-split-footnote-ends-text',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'gap-docx-notes',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.11 does not say what a page holds beside a note that continues on the next page. The widow control of the note can leave a line of the page unused (word-footnote-paragraph-widow-control: a note of four lines breaks 2/2 where three fit). Word leaves that line empty: the paragraph after the reference starts the next page, or the next column where each column has its own notes. Windows Word PDFs of 12 controls, compatibility modes 14 and 15: a note of 4, 5 or 6 lines with room for all but one, widow control stated and by default, also as the second note of the page, after a continued note and as a note of two paragraphs; and mode 14 at the end of a column. A paragraph of nothing but a page break also moves, so the page after the reference holds only the rest of the note (5 controls, both modes); a break after the reference, or before the text of the next paragraph, does not. Known difference: in mode 15 a pageBreakBefore paragraph also starts after the rest of the note (3 controls); here it shares that page. Not measured, and laid out as before: further lines of the paragraph with the reference, vertical sections, and columns that share one note area without compatibility mode 15.',
+});
+
+export const WORD_FOOTNOTES_OF_LINE_WAIT = defineCompatibilityRule({
+  id: 'word-footnotes-of-line-wait',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-note-order',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows (PDF export)',
+  },
+  description: 'ECMA-376 §17.11 does not say what happens to a footnote when the one before it continues on the next page. Word prints footnotes in order, one after the other. Windows Word PDFs of two references on one line, 24 cases each in compatibility modes 14 and 15 (notes of 1, 3, 5 and 30 lines, at the top and near the end of a page; in a paragraph, before further text and in a table cell). Mode 14: the first note takes the room that is left and continues; the second starts behind its last line, on a later page than its reference. Mode 15: the line moves to the next page when its last note cannot start on this one; where the notes exceed a page, the first fills that page and the second waits as in mode 14. Both: a first note that fits leaves the second to continue; the line moves when the first cannot start. 45 more cases each in modes 12, 14 and 15 (references on one, two and three lines, widow control, keepLines, a first note that just fits, a following paragraph or continuous section) give the same for lines that are kept together, each with a note: in mode 15 they move together, in mode 14 the later note waits, except that keepLines moves on where the first note fits and the later one cannot start. A later reference outside those lines never stands on a page on which a note is cut or waits, not even in a line that widow control leaves free. OpenDocument models follow mode 15, not measured. Measured, and laid out as before: table rows whose notes fit one page, which mode 14 cuts like a paragraph line (2 cases; here the row moves). A page, or in mode 14 a column with its own notes, that holds only the middle of a note has no text above it either, also where widow control leaves a line free: Windows Word, 48 cases per mode on pages of one column and 48 in mode 14 in two, notes of 18 to 45 lines on pages of 19. Not measured, and laid out as before: beside a middle of a note whose next line is too tall for the rest of the page. Known difference: Word keeps the paragraphs of a note that have keepLines whole (10 of those cases in each set).',
+});
+
 export const WORD_REFERENCE_LINE_FOOTNOTE_ALLOCATION = defineCompatibilityRule({
   id: 'word-reference-line-footnote-allocation',
   evidence: {
@@ -1079,24 +1240,22 @@ export const WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS = defineCompatibilityRule({
     version: 'Microsoft 365',
     platform: 'Windows and macOS (PDF export)',
   },
-  description: 'ECMA-376 section17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. In the docx-077 public specimen (compatibility mode 15, no section footnotePr, no w15:footnoteColumns) a two-column section ends on a page whose long note 4 continues, and an authored nextPage one-column section follows. Windows and Mac Word PDFs both give the tail the following page in the outgoing section (laid out in its two note columns), with no body text above it although half the page is free, and start the new section on the page after. Handled case only: compatibility mode 15, where the note area follows the body columns (WORD_PAGE_WIDE_FOOTNOTE_AREA); a nextPage section break, whether w:type says nextPage or is omitted (section17.6.22 makes nextPage the default, and the two are one value, so the rule does not ask which); an outgoing section that began on a page of its own (the first section, or a nextPage start), so every page that laid out the waiting tails is its page; neither section overriding the automatic note columns with w15:footnoteColumns, read after Markup Compatibility processing (Part 3 section9; MS-DOCX section2.5.1.8 makes a value of 0 automatic, as an absent element); and horizontal text (lrTb) in both sections; and a different body column count on the two sides. The waiting tails are then laid out on pages of the outgoing section until none is left. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Not verified, and left to the earlier behaviour (the incoming page takes the waiting tails): an omitted compatibility mode, whose one page band does not change with the body columns, and modes 11 to 14; the same column count; oddPage and evenPage breaks (any section padding before nextPage, oddPage or evenPage carries no notes); a continuous break promoted to a new page; an outgoing section that began continuously or at a column break, including one between a multi-column section and the nextPage break; a section whose w15:footnoteColumns is not 0; a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page); a change of footnotePr position or numbering alone. Continuous and nextColumn sections keep their own note policies.',
+  description: 'ECMA-376 §17.11 defines continued notes and their continuation separator but not how a continued note meets a section break. Word prints the rest of the note first, on pages of the outgoing section with its columns and without body text, and starts a nextPage, oddPage or evenPage section on the page after (an omitted w:type is nextPage, §17.6.22); the empty page of a parity start comes after the note. Windows Word PDFs of 48 controls: compatibility modes 14 and 15, each start type and the omitted one, one and two columns on either side in all four combinations, 16 of them with an outgoing section that began continuously; and the public specimens docx-077 (two columns to one, also Mac Word) and docx-173 (one to one). The number of columns makes no difference, so w15:footnoteColumns is not asked. A note laid out this way was printed whole before the section, so no later reference to it prints it again (Word rejects a second reference to one note as corrupt; library policy). Left to the earlier behaviour, where the incoming page takes the waiting tails: a vertical section (docx-074: the Word PDFs of its two-column to one-column tbRl break show no tail page). Not measured, and left there too: a continuous break promoted to a new page. Continuous and nextColumn sections keep their own note policies, and OpenDocument models are left out.',
 });
+
+/** Whether a section of this start type begins on a new page (§17.18.77). */
+export function startsOnNewPage(startType: string): boolean {
+  return startType === 'nextPage' || startType === 'oddPage' || startType === 'evenPage';
+}
 
 /** Gate of {@link WORD_PAGE_SECTION_AFTER_FOOTNOTE_TAILS}: whether a section
  * start drains the waiting note tails first. */
-export function wordNextPageSectionDrainsFootnoteTails(
-  compat: Pick<DocxCompatProfile, 'pageWideFootnoteArea'>,
-  effectiveStartType: string,
-  outgoing: Readonly<{
-    footnoteColumnsOverride: boolean; bodyColumnCount: number; beganOnOwnPage: boolean; horizontal: boolean;
-  }>,
-  incoming: Readonly<{ footnoteColumnsOverride: boolean; bodyColumnCount: number; horizontal: boolean }>,
+export function wordPageSectionDrainsFootnoteTails(
+  compat: Pick<DocxCompatProfile, 'wordFootnotePageEnds'>,
+  startType: string,
+  horizontal: boolean,
 ): boolean {
-  return compat.pageWideFootnoteArea && effectiveStartType === 'nextPage'
-    && outgoing.horizontal && incoming.horizontal
-    && outgoing.beganOnOwnPage
-    && !outgoing.footnoteColumnsOverride && !incoming.footnoteColumnsOverride
-    && outgoing.bodyColumnCount !== incoming.bodyColumnCount;
+  return compat.wordFootnotePageEnds && horizontal && startsOnNewPage(startType);
 }
 
 export const WORD_FRAME_MEMBER_PAGE_BREAK_SPLITS_FRAME = defineCompatibilityRule({
@@ -1145,4 +1304,36 @@ export const WORD_BALANCE_BESIDE_NOTES = defineCompatibilityRule({
     platform: 'Windows (PDF export)',
   },
   description: 'ECMA-376 §17.18.77 balances the columns of the section above a continuous section start; it does not say what the footnotes of the page do to the balance. Word balances each section on its own body content: notes of the section itself, of another section of the page or of a later one do not change the height it aims at, and only bound the bottom of a column. Evidence: Word PDF exports of 8 documents with 22 cases each (compatibility modes 14 and 15, two and three columns, one-line and longer paragraphs; notes in the first or the last column, one or several, long ones, in the section itself or a later one, several such sections on a page).',
+});
+
+export const WORD_ANCHOR_AFTER_TERMINAL_PAGE_BREAK = defineCompatibilityRule({
+  id: 'word-anchor-after-terminal-page-break',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'anchor-after-terminal-page-break',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.3.1 starts the next page at a page break and does not say where the anchors of floating objects stand that follow the last break of a paragraph with nothing else behind it. Word keeps the paragraph mark on the page of such a break (§17.3.1.27, Part 4 §14.8.3.38 splitPgBreakAndParaMark), and the objects with it: they are drawn on the page before the break. Evidence: Word PDF exports of 5 documents in modes 14 and 15 with text boxes or pictures behind the break. An inline object or text behind the break takes the objects to the next page with it. With splitPgBreakAndParaMark the mark and, unmeasured, the objects stand on the next page.',
+});
+
+/** Applied by the parser (`FramePrFacts::resolve`). */
+export const WORD_FRAME_PLACEMENT_DEFAULTS = defineCompatibilityRule({
+  id: 'word-frame-placement-defaults',
+  evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
+  description: 'ECMA-376 §17.3.1.11 gives a frame without w:vAnchor the page as its vertical base, and [MS-OI29500] §2.1.43 names the text. Windows Word places such a frame from the top margin (modes 14 and 15). Before mode 15 a frame whose w:y is 0 or missing, with w:yAlign absent or inline, stands at its paragraph whatever its w:vAnchor; in mode 15 it takes 0 as the position. Drop caps (w:dropCap) stand at their text and were not part of the controls.',
+});
+
+export const WORD_STYLE_SEPARATOR_PARAGRAPH = defineCompatibilityRule({
+  id: 'word-style-separator-paragraph',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'style-separator-paragraph',
+    application: 'Microsoft Word',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.3.2.36 says that a paragraph mark with w:specVanish never ends its paragraph for display; it does not say which properties the resulting paragraph has. In Word it takes the indents, the space before, the tabs, the number, the outline level, the alignment and the borders of the first paragraph, and the line spacing, the space after and the keep with next of the last. Evidence: Word PDF exports of 2 documents with 131 style separators (a run-in heading and its text): a second paragraph with 12pt before leaves no such space; 2pt after and an automatic multiple of 1.15 of the second hold, not the values of the first. The specimen docx-176 varies one property each: the indent, the tab stop, the alignment and the border are those of the first paragraph, and a number of the second is not shown. The heading in an outline is the text of the first paragraph. Joined are neighbouring paragraphs of the main text, as many as separators connect; a paragraph with section properties or a deleted mark, and table cells, headers, footers and notes, keep their blocks. Not measured, and kept as paragraphs of their own rather than losing the property: a second paragraph that starts a page or is framed, or a first one that is framed.',
 });

@@ -1,6 +1,7 @@
 import type { Fill } from '../types/common.js';
 import type { BlipEffectFill } from './blip-effects.js';
 import type { EffectBuffer } from './blip-blur.js';
+import { blipResolution } from './raster-resolution.js';
 import { imageEffectFrame } from './image-effect-frame.js';
 import { hexRgb } from '../shape/hex-rgb.js';
 import { resolveFill } from '../shape/paint.js';
@@ -58,8 +59,7 @@ function effectTilePlan(fill: Extract<BlipEffectFill, { fillType: 'image' }>, im
   const tile = fill.tile as NonNullable<typeof fill.tile>, natural = imageNaturalSize(image);
   finiteGeometry(fill.dpi ?? 96);
   // §20.1.8.58. Missing placement facts use the shared image painter's
-  // top-left, unscaled grid. The source's nominal 96 dpi is the existing
-  // decoder policy when embedded DPI is unavailable.
+  // top-left, unscaled grid.
   const frame = imageEffectFrame(image) ?? { x: 0, y: 0, width: natural.w, height: natural.h };
   // §20.1.8.58 repeats the authored image frame, windowed by srcRect
   // (§20.1.8.55; Annex L.4.8.4.3: the source rectangle is the content that
@@ -71,8 +71,9 @@ function effectTilePlan(fill: Extract<BlipEffectFill, { fillType: 'image' }>, im
   // A crop with no positive extent selects no content: nothing is tiled.
   if (!(cropW > 0 && cropH > 0)) return null;
   const periodW = frame.width * cropW, periodH = frame.height * cropH;
-  const tw = periodW * 72 / (fill.dpi || 96) * (tile.sx ?? 1);
-  const th = periodH * 72 / (fill.dpi || 96) * (tile.sy ?? 1);
+  const embedded = blipResolution(image);
+  const tw = periodW * 72 / (fill.dpi || embedded.dpiX) * (tile.sx ?? 1);
+  const th = periodH * 72 / (fill.dpi || embedded.dpiY) * (tile.sy ?? 1);
   finiteGeometry(tw, th);
   if (!(tw > 0 && th > 0)) rejectFillGeometry();
   // An off-frame tile can still paint into the fill through its effect

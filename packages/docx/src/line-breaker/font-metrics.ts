@@ -3,13 +3,14 @@ import { localFontMetricShare, normalizeFontMetricFamily } from '@silurus/ooxml-
 import { officeFarEastMeasuredBox } from '@silurus/ooxml-core/internal/office-auto-line';
 import type { FontResolution } from '../layout/font-service.js';
 import { EAST_ASIAN_RE, type TextLayoutService } from '../layout/text.js';
-import { libreOfficeLineBox, LIBRARY_ABSENT_FAR_EAST_FACE_LINE, WORD_FAR_EAST_SINGLE_LINE_FACTOR, WORD_MISSING_GLYPH_LINE, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
+import { libreOfficeLineBox, LIBRARY_ABSENT_FAR_EAST_FACE_LINE, WORD_FAR_EAST_SINGLE_LINE_FACTOR, WORD_MISSING_GLYPH_LINE, WORD_NO_LEADING_LINE, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
 
-/** How a face's tables become a line box: Word's projection (OOXML), the
+/** How a face's tables become a line box: Word's projection (OOXML), the same
+ * without the face's line gap (WORD_NO_LEADING_LINE), the
  * plain hhea box of a producer's grid-snapped lines (`plainLineBoxes`), or
- * LIBREOFFICE_FONT_LINE_BOX for a producer's unsnapped lines
+ * LIBREOFFICE_FONT_LINE_BOX for a producer's horizontal lines, snapped or not
  * (`libreOfficeLineBoxes`). */
-export type FontLineBoxProjection = 'word' | 'plain' | 'libreoffice' | 'libreoffice-no-leading'
+export type FontLineBoxProjection = 'word' | 'word-no-leading' | 'plain' | 'libreoffice' | 'libreoffice-no-leading'
   | 'libreoffice-ms-word-grid' | 'libreoffice-ms-word-grid-no-leading';
 
 /** The LIBREOFFICE_FONT_LINE_BOX options a projection names, or undefined
@@ -30,22 +31,26 @@ export function wordLineBoxes(
   return text?.libreOfficeLineBoxes !== true && text?.plainLineBoxes !== true;
 }
 
-/** The projection of a producer's line boxes: grid-snapped lines of a
- * `plainLineBoxes` producer take the plain box, unsnapped lines of a
- * `libreOfficeLineBoxes` producer LIBREOFFICE_FONT_LINE_BOX; OOXML keeps
- * Word's projection. */
+/** The projection of a producer's line boxes: horizontal lines of a
+ * `libreOfficeLineBoxes` producer take LIBREOFFICE_FONT_LINE_BOX, other
+ * grid-snapped lines of a `plainLineBoxes` producer the plain box; OOXML keeps
+ * Word's projection, without the line gap under WORD_NO_LEADING_LINE. */
 export function fontLineBoxProjection(
   service: Pick<TextLayoutService, 'plainLineBoxes' | 'libreOfficeLineBoxes' | 'libreOfficeMsWordGridMetrics'
-    | 'libreOfficeNoExternalLeading'> | undefined,
+    | 'noExternalLeading'> | undefined,
   lineGridActive: boolean,
   /** Vertical text keeps Word's projection: LIBREOFFICE_FONT_LINE_BOX was
    * measured on horizontal lines only. */
   vertical = false,
 ): FontLineBoxProjection {
-  if (lineGridActive) return service?.plainLineBoxes === true ? 'plain' : 'word';
-  if (service?.libreOfficeLineBoxes !== true || vertical) return 'word';
-  const leading = service.libreOfficeNoExternalLeading === true ? '-no-leading' : '';
-  return service.libreOfficeMsWordGridMetrics === true
+  if (service?.noExternalLeading === true && wordLineBoxes(service)) return 'word-no-leading';
+  const ownLines = service?.libreOfficeLineBoxes === true && !vertical;
+  if (lineGridActive && !ownLines) return service?.plainLineBoxes === true ? 'plain' : 'word';
+  if (!ownLines) return 'word';
+  const leading = service.noExternalLeading === true ? '-no-leading' : '';
+  // LIBREOFFICE_GRID_LINE_CELLS: a snapped line has the same box, without the
+  // share that MsWordCompGridMetrics adds off the grid.
+  return !lineGridActive && service.libreOfficeMsWordGridMetrics === true
     ? `libreoffice-ms-word-grid${leading}` : `libreoffice${leading}`;
 }
 
@@ -68,6 +73,29 @@ function wordFarEastResourceMetric(metric: ResolvedFontMetric): ResolvedFontMetr
       ...(metric.eastAsianLineHeightRatio === undefined ? {} : { eastAsianLineHeightRatio: metric.wordLineHeightRatio }),
     });
     wordFarEastResourceMetrics.set(metric, projected);
+  }
+  return projected;
+}
+
+const noLeadingMetrics = new WeakMap<ResolvedFontMetric, ResolvedFontMetric>();
+
+/** WORD_NO_LEADING_LINE: a face's line without the line gap that its ascent
+ * holds. A Far East face's line (1.3 x its usWin box) holds none. */
+function noLeadingMetric(metric: ResolvedFontMetric): ResolvedFontMetric {
+  void WORD_NO_LEADING_LINE;
+  const gap = metric.lineGapRatio ?? 0;
+  if (metric.farEastCodePage === true || !(gap > 0) || metric.designAscentRatio === undefined
+    || metric.lineHeightRatio === undefined) return metric;
+  let projected = noLeadingMetrics.get(metric);
+  if (!projected) {
+    const lineHeightRatio = metric.lineHeightRatio - gap;
+    projected = Object.freeze({
+      ...metric,
+      lineHeightRatio,
+      designAscentRatio: metric.designAscentRatio - gap,
+      ...(metric.eastAsianLineHeightRatio === undefined ? {} : { eastAsianLineHeightRatio: lineHeightRatio }),
+    });
+    noLeadingMetrics.set(metric, projected);
   }
   return projected;
 }
@@ -106,6 +134,7 @@ export function projectedResourceMetric(
   // Word's projection: a LibreOffice producer's Far East resource keeps its
   // Word box apart from its plain base (OOXML resources carry none).
   if (projection === 'word') return metric && wordFarEastResourceMetric(metric);
+  if (projection === 'word-no-leading') return metric && noLeadingMetric(metric);
   // A producer whose layout uses every face's own box (plain) never takes
   // Word's Far East 1.3 × projection of a measured line.
   if (projection === 'plain') return metric && plainMeasuredMetric(metric);
@@ -308,14 +337,19 @@ export function metricMatchesSelectedFont(
 
 /** Multiple resources may be registered under one CSS family/style. The
  * authored alias does not control Canvas's choice among overlapping faces;
- * only geometry shared by every covering resource is safe to admit. */
+ * only geometry shared by every covering resource is safe to admit.
+ *
+ * A metric names an East Asian line only when its own cmap has East Asian
+ * characters, and readers take the ordinary line without one. The
+ * `unicode-range` slices of one East Asian web font overlap on Latin text and
+ * differ in exactly that, so the lines are compared, not their presence. */
 export function sameResourceGeometry(a: ResolvedFontMetric, b: ResolvedFontMetric): boolean {
   return a.farEastCodePage === b.farEastCodePage
     && a.lineHeightRatio === b.lineHeightRatio
     && a.designAscentRatio === b.designAscentRatio
     && a.designDescentRatio === b.designDescentRatio
     && a.lineGapRatio === b.lineGapRatio
-    && a.eastAsianLineHeightRatio === b.eastAsianLineHeightRatio
+    && (a.eastAsianLineHeightRatio ?? a.lineHeightRatio) === (b.eastAsianLineHeightRatio ?? b.lineHeightRatio)
     && a.fontBoxRatio === b.fontBoxRatio
     && sameOtherClassLine(a.otherClassLine, b.otherClassLine);
 }

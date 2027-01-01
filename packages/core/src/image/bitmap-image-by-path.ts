@@ -38,6 +38,7 @@
 
 import {
   decodeRasterOrMetafile,
+  assertSourceRasterBudget,
   decodeRasterOrMetafileWithInspection,
   type IncompleteMetafilePolicy,
 } from './raster-or-metafile.js';
@@ -57,6 +58,7 @@ import {
 } from './adaptive-image-budget.js';
 import type { TiffRenderer } from './tiff-contract.js';
 import { wmfRasterTarget } from './wmf.js';
+import { recordRasterResolution } from './raster-resolution.js';
 import { assertSvgRasterCoverage, type SvgBlobDecoder } from './svg-raster.js';
 
 type FetchImage = (path: string, mime: string) => Promise<Blob>;
@@ -993,6 +995,46 @@ export function getCachedDerivedBitmap(
   );
 }
 
+/**
+ * Synchronous {@link getCachedDerivedBitmap} for a surface that can only be
+ * composed while painting (its size follows from the paint's geometry). It
+ * uses what the ceilings leave free after the document's pictures: it evicts
+ * only other surfaces of its namespace, and is returned uncached when it does
+ * not fit.
+ */
+export function getCachedPaintSurface<T extends { readonly width: number; readonly height: number }>(
+  namespace: string,
+  cacheKey: string,
+  owner: DecodedBitmapCacheOwner,
+  create: () => T,
+): T {
+  const state = bitmapCacheFor(owner);
+  const prefix = `${DERIVED_CACHE_PREFIX}${namespace}:`;
+  const key = prefix + cacheKey;
+  const existing = state.entries.get(key);
+  if (existing?.bitmap) {
+    state.entries.delete(key);
+    state.entries.set(key, existing);
+    return existing.bitmap as unknown as T;
+  }
+  const surface = create();
+  const bitmap = surface as unknown as ImageBitmap;
+  const weight = bitmapWeight(bitmap);
+  const full = () => state.retainedBytes + weight > state.retainedLimit || state.entries.size >= IMAGE_BITMAP_CACHE_MAX;
+  if (weight > state.retainedLimit) return surface;
+  for (const [candidate, entry] of state.entries) {
+    if (!full()) break;
+    if (!candidate.startsWith(prefix)) continue;
+    state.entries.delete(candidate);
+    state.retainedBytes -= entry.weight;
+  }
+  if (full()) return surface;
+  const promise = Promise.resolve(bitmap);
+  state.entries.set(key, { promise, ownedPromise: promise, bitmap, weight });
+  state.retainedBytes += weight;
+  return surface;
+}
+
 /** Drop one derived-surface namespace without disturbing base blips or sibling
  * transformations. Used by format teardown methods retained for compatibility. */
 export function dropCachedDerivedBitmapNamespace(
@@ -1034,7 +1076,8 @@ export function dropCachedDerivedBitmapNamespace(
  * The cache is bounded by count and decoded RGBA weight. Decodes are also
  * concurrency-limited, and one render-pass lease cannot accumulate more than
  * the shared active decoded-byte ceiling. Quota crossings reject with
- * `OoxmlDecodedImageLimitError`; they are never converted to a silent omission.
+ * `OoxmlDecodedImageLimitError`; `isTerminalImageAcquisitionError` says which of
+ * them a renderer passes on and which leave only the picture out.
  * `owner` defaults to the loader identity. Supplying it explicitly lets a
  * document unite resources obtained through different byte APIs (for example
  * PPTX picture parts and media-poster parts) under one cache, queue and budget.
@@ -1066,6 +1109,7 @@ export function getCachedBitmapByPath(
         const bitmap = await svgDecoder(await fetchImage(imagePath, mimeType), {
           targetWidthPx,
           targetHeightPx,
+          maxPixels: maxRetainedPixels,
         });
         // The host decoder has the ordinary image ceiling; effect callers can
         // require a smaller base because several pixel surfaces coexist. Check
@@ -1073,9 +1117,9 @@ export function getCachedBitmapByPath(
         // Targets are aspect-preserving coverage minimums for SVG (see
         // svg-raster.ts), so the admitted grid is the coverage grid of the
         // SVG's own aspect, not the target box: a square SVG for a 96x87 box is
-        // 96x96 in every realm. The hard quota runs first so malformed
-        // dimensions keep their terminal quota classification; the coverage
-        // check then rejects a surface beyond every requested axis. It trusts
+        // 96x96 in every realm, or 96x87 where the pixel limit holds no more.
+        // The hard quota runs first so malformed dimensions keep their terminal
+        // quota classification; the coverage check then rejects a surface beyond every requested axis. It trusts
         // the returned aspect ratio (the authored SVG's intrinsic size is not
         // visible here), so the hard quota remains the bound for that axis.
         try {
@@ -1096,11 +1140,12 @@ export function getCachedBitmapByPath(
   }
   const decode = (
     cacheKey: string,
-    initial?: RasterSourceProfile,
+    initial: RasterSourceProfile | undefined,
     resizeToTarget = true,
     options = normalized,
   ) => {
     const initialBlob = initial?.initialBlob;
+    const resolution = initial?.inspection.resolution;
     if (initial) initial.initialBlob = undefined;
     return getCachedDecodedBitmap(
       BASE_CACHE_NAMESPACE,
@@ -1121,6 +1166,7 @@ export function getCachedBitmapByPath(
         const bitmap = initial
           ? await decodeRasterOrMetafileWithInspection(blob, decodeOpts, initial.inspection)
           : await decodeRasterOrMetafile(blob, decodeOpts);
+        recordRasterResolution(bitmap, resolution);
         return { bitmap, owned: true };
       },
     ).then((bitmap) => enforceCachedRetainedBudget(bitmap, options));
@@ -1165,6 +1211,14 @@ export function getCachedBitmapByPath(
         assertCurrentCacheGeneration(owner, generation);
         return play(withOwnerFontFamilies(normalizedBitmapOptions(opts), owner));
       });
+    }
+    try {
+      // The kept inspection answers every later render of the picture without
+      // reading its bytes, which can be tens of megabytes, once more.
+      assertSourceRasterBudget(profile.inspection.dimensions);
+    } catch (error) {
+      profile.initialBlob = undefined;
+      throw error;
     }
     if (!targetWidthPx && !targetHeightPx) {
       return decode(cachedBitmapVariantKey(imagePath), profile, false);

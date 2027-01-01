@@ -35,16 +35,16 @@ import { chartDateAxisPlan, drawAxisTitles, drawCategoryTickLabel } from '../sha
 import { categoryPlotSpace } from '../shared/category-plot.js';
 import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, valueGridOrAxisVisible, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
-import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
+import { chartExTitleBand, drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { drawLineGroupDecorations, categoryAxisCrossingValue } from '../shared/line-decorations.js';
+import { drawLineGroupDecorations, categoryAxisCrossingValue, markersAboveUpDownBars } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
@@ -231,7 +231,7 @@ export function renderLineChart(
   else if (axisIsPercent && dataMax < 0) dataMax = 0;
 
   // Shared frame bands, see officeTitleBand and OFFICE_AXIS_PT.
-  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = (isChartEx ? chartExTitleBand : officeTitleBand)(ctx, chart, w, h, ptToPx);
   const titleFontPx = titleBand.fontPx;
   const titleTopPad = titleBand.topPad;
   const titleH = titleBand.bandH;
@@ -378,7 +378,7 @@ export function renderLineChart(
 
   const valueAxisX = px0 + valueAxis.axis * pw;
   const valueAxisRight = valueAxis.axis === 1;
-  if (!chart.valAxisHidden) {
+  if (valueGridOrAxisVisible(chart)) {
     ctx.font = chartFontCss(
       valAxFontPx,
       chartFontFamily(chart, chart.valAxisFontFace, 'minor'),
@@ -393,11 +393,11 @@ export function renderLineChart(
     // labels. Minor lines are only populated when the file declares them.
     for (const v of plan.minorLines) strokeValueGridlineH(ctx, px0, pw, toY(v), false, minorGrid);
     const drawMajorGrid = drawValMajorGridlines(chart);
-    const drawLabels = chart.valAxisTickLabelPos !== 'none';
+    const drawLabels = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
     for (const v of plan.majorLines) {
       const gy = toY(v);
       if (drawMajorGrid) strokeValueGridlineH(ctx, px0, pw, gy, v === 0, grid);
-      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', valueAxisX, gy, primaryValTickColor, primaryValTickWidth, valueAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, valLabelAscentPx);
+      if (!chart.valAxisHidden) drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', valueAxisX, gy, primaryValTickColor, primaryValTickWidth, valueAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, valLabelAscentPx);
       if (drawLabels) {
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         ctx.textAlign = valueAxis.labelsFar ? 'left' : 'right';
@@ -408,7 +408,7 @@ export function renderLineChart(
         );
       }
     }
-    if (chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
+    if (!chart.valAxisHidden && chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
       for (const value of plan.minorTicks) {
         drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', valueAxisX, toY(value), primaryValTickColor, primaryValTickWidth, valueAxisRight, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash, valLabelAscentPx);
       }
@@ -491,6 +491,7 @@ export function renderLineChart(
   // series geometry, so collect the label painters and flush them only after
   // every line, error bar, marker, and trendline has been painted.
   const deferredDataLabels: Array<() => void> = [];
+  const markersAboveBars: Array<() => void> = [];
   for (let si = 0; si < chart.series.length; si++) {
     const s = chart.series[si];
     const seriesStacked = stackedBySeries[si];
@@ -545,7 +546,6 @@ export function renderLineChart(
       ));
     }
 
-    ctx.fillStyle = color;
     // ECMA-376 §21.2.2.32 — when the series resolves to no marker, skip the
     // data-point dots but keep data labels. Markers / labels pin to the plotted
     // (cumulative) value so they ride the stacked line, not the raw datum.
@@ -601,32 +601,37 @@ export function renderLineChart(
         );
       });
     }
-    for (let ci = 0; ci < n; ci++) {
-      if (s.sourceHidden?.[ci] === true) continue;
-      // A null point gets a marker/label only in "zero" mode (plotted at 0);
-      // "gap"/"span" leave the hole empty.
-      if (!seriesStacked && s.values[ci] == null && dispBlanks !== 'zero') continue;
-      const pv = plotted(si, ci);
-      if (drawMarkers && !leavesPlot(yOf(pv), py0, ph) && !leavesPlot(toX(ci), px0, pw)) {
-        const dpt = pointOverrides.get(ci);
-        if (hasMarkerDetail || pointHasMarkerDetail(dpt)) {
-          const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
-          if (symbol !== 'none') {
-            const sizePt = dpt?.markerSize ?? s.markerSize ?? 5;
-            const fill = markerFillColorFor(s, dpt, ci, color);
-            const line = dpt?.markerLine ?? s.markerLine ?? null;
-            const lineWidthEmu = dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu;
-            drawChartMarker(
-              ctx, chart, s, dpt, ci, toX(ci), yOf(pv), symbol, sizePt, fill, line, ptToPx,
-              lineWidthEmu != null ? axisLineWidthPx(lineWidthEmu, ptToPx) : undefined,
-              markerFillPaintFor(s, dpt, ci), shapeRotationDeg,
-            );
+    const paintMarkers = (): void => {
+      ctx.fillStyle = color;
+      for (let ci = 0; ci < n; ci++) {
+        if (s.sourceHidden?.[ci] === true) continue;
+        // A null point gets a marker/label only in "zero" mode (plotted at 0);
+        // "gap"/"span" leave the hole empty.
+        if (!seriesStacked && s.values[ci] == null && dispBlanks !== 'zero') continue;
+        const pv = plotted(si, ci);
+        if (drawMarkers && !leavesPlot(yOf(pv), py0, ph) && !leavesPlot(toX(ci), px0, pw)) {
+          const dpt = pointOverrides.get(ci);
+          if (hasMarkerDetail || pointHasMarkerDetail(dpt)) {
+            const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
+            if (symbol !== 'none') {
+              const sizePt = dpt?.markerSize ?? s.markerSize ?? 5;
+              const fill = markerFillColorFor(s, dpt, ci, color);
+              const line = dpt?.markerLine ?? s.markerLine ?? null;
+              const lineWidthEmu = dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu;
+              drawChartMarker(
+                ctx, chart, s, dpt, ci, toX(ci), yOf(pv), symbol, sizePt, fill, line, ptToPx,
+                lineWidthEmu != null ? axisLineWidthPx(lineWidthEmu, ptToPx) : undefined,
+                markerFillPaintFor(s, dpt, ci), shapeRotationDeg,
+              );
+            }
+          } else {
+            ctx.beginPath(); ctx.arc(toX(ci), yOf(pv), markerR, 0, Math.PI * 2); ctx.fill();
           }
-        } else {
-          ctx.beginPath(); ctx.arc(toX(ci), yOf(pv), markerR, 0, Math.PI * 2); ctx.fill();
         }
       }
-    }
+    };
+    if (markersAboveUpDownBars(chart, s, styleIndex)) markersAboveBars.push(paintMarkers);
+    else paintMarkers();
 
     if (chart.showDataLabels && !perPointLabels) {
       deferredDataLabels.push(() => {
@@ -682,6 +687,7 @@ export function renderLineChart(
     },
     decorationSlotWidth, ptToPx, shapeRotationDeg, 'foreground',
   ));
+  for (const paintMarkers of markersAboveBars) paintMarkers();
 
   for (const drawLabels of deferredDataLabels) drawLabels();
 

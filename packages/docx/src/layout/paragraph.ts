@@ -6,8 +6,8 @@ import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-c
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
 import { verticalGlyphFlow } from '../line-breaker/segment-builder.js';
-import { symbolTextTurns } from '../line-breaker/vertical-text.js';
-import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
+import { symbolTextCenterPt, symbolTextTurns } from '../line-breaker/vertical-text.js';
+import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordAlignedLineOffsetPt, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
   countedSpacingAdvance,
@@ -36,7 +36,7 @@ import { revisionIsOmitted } from './revision-visibility.js';
 import { trackedCursivePieces } from './cursive-tracking.js';
 import { WORD_NUMBERING_MARKER_POSITION, wordArabicTextKerned, wordEarlierJustifiedSpaceMaximumPt, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordMode15JustifiedSpaceMaximumPt, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
 import type { LineGapModel } from '../line-breaker/line-gaps.js';
-import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend } from '@silurus/ooxml-core';
+import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, getPresetTextRect, graphemeClusterOffsets, isSeaGraphemeExtend } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
 import { WORD_SQUARE_WRAP_LEAST_GAP_PT, wordTextBoxVerticalMode } from './compatibility.js';
 import { wordCellContentClipEscapesInlinePicture, wordExactRowDrawingKeepsBlockIntervalOnly } from './table-compatibility.js';
@@ -88,7 +88,7 @@ import {
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
-import { WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { WORD_FLIPPED_SHAPE_TEXT, WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordAutoTextOnShading, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -145,6 +145,7 @@ import {
 } from './paragraph-border-adjacency.js';
 import {
   centeredLeaderGlyphOrigins,
+  clampedRuleProbe,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
   retainedTextDecorations,
@@ -180,8 +181,10 @@ import {
 } from './paragraph-wrap-registry.js';
 import {
   paragraphAcquisitionCacheOf,
+  referenceResultsOf,
   type ParagraphAcquisitionRuntimeCache,
 } from './runtime-state.js';
+import { withReferenceResults } from './reference-fields.js';
 import {
   wordLayoutInCellOwnsRowContainment,
   wordRotatedCellPictureFrames,
@@ -295,6 +298,7 @@ export type MeasuredTextPlanSegment = Readonly<
     rtl?: boolean;
     digitsAsAN?: boolean;
     runIsolate?: 'own' | 'ltr';
+    bidiSpan?: LayoutTextSeg['bidiSpan'];
     /** A fitText region, a character-grid cell or a horizontal-in-vertical
      * cell is an atom for paragraph justification. */
     fixedPitch?: boolean;
@@ -522,6 +526,9 @@ export interface PlanLineInput {
   readonly availableWidthPt: number;
   readonly alignment?: string;
   readonly baseRtl: boolean;
+  /** The line of an unwrapped text box (ParagraphPlacement.noWrap), whose band
+   * does not hold its lines: WORD_WIDE_LINE_STARTS_AT_EDGE is not for it. */
+  readonly unwrapped?: boolean;
   readonly isFirstLine: boolean;
   /** Width an end- or centre-aligned list label starts before the label
    * position on this line (LayoutLine.listLabelShiftPx). */
@@ -567,6 +574,8 @@ export interface PlanLineInput {
   readonly decimalAutoTabPt?: number;
   /** Effective m:jc for a one-display-math line. Absolute, never bidi-flipped. */
   readonly displayMathJustification?: string;
+  /** WORD_EQUATION_LINE_GROUP: the width of the widest `centerGroup` line. */
+  readonly displayMathGroupWidthPt?: number;
   readonly line: MeasuredLinePlanInput;
 }
 
@@ -578,6 +587,12 @@ function displayMathEdge(justification: string): 'left' | 'right' | 'center' {
     case 'centerGroup':
     default: return 'center';
   }
+}
+
+/** The first equation of a line that holds nothing but display equations. */
+function displayMathOf({ segments }: Pick<LayoutLine, 'segments'>): LayoutMathSeg | undefined {
+  return segments.length > 0 && segments.every((segment) => 'math' in segment && segment.display)
+    ? segments[0] as LayoutMathSeg : undefined;
 }
 
 function segmentWidth(segment: MeasuredLinePlanSegment): number {
@@ -1649,7 +1664,6 @@ function hangingSpaceVisibleLength(
 function withoutHangingSpaceDecoration(
   placement: TextPlacement,
   visible: number,
-  keepUnderline: boolean,
 ): TextPlacement {
   const trimPt = placement.clusters
     .filter((cluster) => cluster.range.start >= placement.range.start + visible)
@@ -1657,7 +1671,7 @@ function withoutHangingSpaceDecoration(
     + (placement.ownedTrailingSlackPt ?? 0);
   if (trimPt <= 0) return placement;
   const kept = (decoration: TextDecorationLayout): boolean =>
-    decoration.kind === 'overline' || (keepUnderline && decoration.kind === 'underline');
+    decoration.kind === 'overline';
   // A piece in several paints (paintSpans) holds a rule and a background per
   // stretch: each ends where the one rule of the same text in one run does.
   const endPt = placement.paintSpans
@@ -2033,7 +2047,11 @@ export function planLine(input: PlanLineInput): LineLayout {
   const effectiveAvailableWidthPt = input.baseRtl
     ? availableWidthPt - logicalStartOffsetPt
     : availableWidthPt;
-  let lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt - naturalWidthPt;
+  let lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt
+    - Math.max(naturalWidthPt, input.displayMathGroupWidthPt ?? 0);
+  // Library policy: an equation wider than its line runs out at its end only,
+  // so that its start can be read.
+  if (input.displayMathJustification !== undefined) lineSlackPt = Math.max(0, lineSlackPt);
   const edge = input.displayMathJustification === undefined
     ? resolveAlignEdge(input.alignment, input.baseRtl)
     : displayMathEdge(input.displayMathJustification);
@@ -2062,7 +2080,10 @@ export function planLine(input: PlanLineInput): LineLayout {
   const chargedNativeUnits = segments[0]?.kind === 'text'
     && segments[0].nativeBaseDirection !== undefined
     && segments.every(segment => segment.kind === 'text' && segment.nativeBaseDirection !== undefined);
-  if (bidi && !characterSpreadBidi && !input.runDirectionUnauthored
+  // (Compatibility shape text keeps its established gaps; text ordered with its
+  // paragraph, LIBREOFFICE_PARAGRAPH_BIDI, justifies as authored text does.)
+  if (bidi && !characterSpreadBidi && (!input.runDirectionUnauthored
+    || segments.some((segment) => segment.kind === 'text' && segment.bidiSpan !== undefined))
     && (justification === 'word' || justification === 'word-or-centre'
       || chargedNativeUnits)
     && kashidaLevel(input.alignment) === null
@@ -2089,6 +2110,7 @@ export function planLine(input: PlanLineInput): LineLayout {
     return {
       text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN, runIsolate: segment.runIsolate,
       ...(segment.rubyBasePiece ? { rubyCell } : {}),
+      ...(segment.bidiSpan ? { bidiSpan: segment.bidiSpan } : {}),
     };
   });
   const hasChargedNativeSpace = chargedNativeUnits
@@ -2282,6 +2304,12 @@ export function planLine(input: PlanLineInput): LineLayout {
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;
     distributedWidthPt = distributedDelta(distribution);
+    // A character by itself, in Word's layout (runDirectionUnauthored is
+    // LibreOffice's) and without a list label.
+    centreUnjustified = input.alignment === 'distribute' && distributedWidthPt <= 0 && justifySlackPt > 0
+      && !input.runDirectionUnauthored && !input.numbering
+      && segments.every((segment) => segment.kind === 'text' || segment.kind === 'anchor-host')
+      && /^\s*\S\s*$/u.test(segments.map((segment) => segment.kind === 'text' ? segment.text : '').join(''));
   } else if (line.justifiedCompressionPt !== undefined
     && (line.justifiedCompressionPt > 0
       || (input.alignment !== 'distribute' && input.alignment !== 'lowKashida'
@@ -2304,7 +2332,9 @@ export function planLine(input: PlanLineInput): LineLayout {
         : visibleSlackPt;
       // A line ended by a manual break, or a final distribute line, is
       // justified only after its last tab (WORD_LINE_END_JUSTIFICATION).
-      // A compressed line keeps the opportunities its accepted fit used.
+      // A compressed line keeps the opportunities its accepted fit used. If they
+      // give less than the fit took, the line runs past the band by the rest;
+      // the layout tests check where a narrowed line ends.
       const afterTab = line.justifiedCompressionPt > 0 ? 0 : afterLastTab;
       const gaps = afterTab > 0 ? plan.gaps.filter((gap) => gap.segIndex >= afterTab) : plan.gaps;
       const distribution = keepGraphemeSafeCuts(distributeProportionalSlack([], justifySlackPt, {
@@ -2320,10 +2350,6 @@ export function planLine(input: PlanLineInput): LineLayout {
       }), segments);
       stretchByIndex = distribution?.perSeg ?? null;
       distributedWidthPt = distributedDelta(distribution);
-      if (line.justifiedCompressionPt > 0
-        && Math.abs(distributedWidthPt + line.justifiedCompressionPt) > 1e-7) {
-        throw new Error(`Justified fit and retained paint disagree: delta=${distributedWidthPt}, C=${line.justifiedCompressionPt}, slack=${lineSlackPt}, visible=${plan.visibleWidthPx}, end=${plan.lineEndSeparatorPx}`);
-      }
     }
     if (mixedLineEnd) {
       naturalWidthPt += rtlInteriorPt;
@@ -2442,7 +2468,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
   const drawnWidthPt = naturalWidthPt + distributedWidthPt;
   const alignmentSlackPt = lineSlackPt - distributedWidthPt + trailingSeparatorPt;
-  const naturalAlignmentOffsetPt = edge === 'right'
+  const authoredAlignmentOffsetPt = edge === 'right'
     ? alignmentSlackPt + looseRightPt
     : edge === 'center' || centreUnjustified
       ? (alignmentSlackPt + looseRightPt - looseLeftPt) / 2
@@ -2454,6 +2480,8 @@ export function planLine(input: PlanLineInput): LineLayout {
         // keeps it (blk-0898-kfit6 final lines keep their space inside).
         ? alignmentSlackPt + rtlRightHangPt
         : -looseLeftPt;
+  const naturalAlignmentOffsetPt = input.baseRtl || input.unwrapped ? authoredAlignmentOffsetPt
+    : wordAlignedLineOffsetPt(authoredAlignmentOffsetPt, -looseLeftPt);
   const lineStartPt = lineLeftPt + physicalStartOffsetPt;
   const alignmentOffsetPt = input.decimalAutoTabPt === undefined
     ? naturalAlignmentOffsetPt
@@ -2583,6 +2611,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         rtl: _rtl,
         digitsAsAN: _digitsAsAN,
         runIsolate: _runIsolate,
+        bidiSpan: _bidiSpan,
         fixedPitch: _fixedPitch,
         listLabel: _listLabel,
         widestSpacePt: _widestSpacePt,
@@ -2905,10 +2934,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   joinRaisedUnderlines(placements, shiftedUnderlines);
   // WORD_LINE_END_SPACE_HANGS: no decoration over the hanging line-end
   // spaces; with ulTrailSpace (§17.15.3.8) they keep every decoration up to
-  // the line's band edge. A snapToChars underline keeps
-  // WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE.
-  const keepUnderline = segments.some((segment) =>
-    segment.kind === 'text' && segment.decorationTerminalAdvancePt !== undefined);
+  // the line's band edge.
   if (hangingLineEndSpacePt > 0) {
     const bandEndPt = lineLeftPt + availableWidthPt;
     for (let index = placements.length - 1; index >= 0; index -= 1) {
@@ -2918,7 +2944,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       const visible = hangingSpaceVisibleLength(placement.text);
       placements[index] = input.ulTrailSpace === true
         ? withDecorationClippedAt(placement, bandEndPt)
-        : withoutHangingSpaceDecoration(placement, visible, keepUnderline);
+        : withoutHangingSpaceDecoration(placement, visible);
       if (visible > 0) break;
     }
   }
@@ -3292,6 +3318,11 @@ export interface ParagraphAcquisitionOptions {
    * (DrawingLayout.anchorLayer.cellTopVertical).
    */
   readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
+  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header: the block
+   * translation its flow still receives, through which the exclusion of a
+   * page-placed drawing is stated in the story; or the drawings that the text
+   * of the story is laid out over (DocxCompatProfile.headerTextOverDrawings). */
+  readonly headerWrapBand?: number | 'topAndBottom' | 'every';
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -3764,10 +3795,8 @@ function plannedBaselinePt(
   // Windows Word 16.0 #1885 controls: ruby lines under automatic multiples
   // keep the same top-pinned baseline as text lines (the guide's top is part
   // of the line's natural box, WORD_RUBY_LINE_ASCENT).
-  // Lines without ruby in a ruby paragraph (its uniform reserve) are
-  // unmeasured and stay centred.
   const autoMultiple = context.lineSpacing?.rule === 'auto'
-    && (!context.hasRuby || measuredRubyLine(raw))
+    && (raw.hasRuby !== true || measuredRubyLine(raw))
     && !context.lineGrid.active;
   const compressedAuto = autoMultiple && (context.lineSpacing?.value ?? 1) < 1;
   const centerBoxPt = autoMultiple && !compressedAuto
@@ -4093,7 +4122,10 @@ function lineWithInsertedNumber(
       }) };
   }
   const input = paragraph.numberingMarkerShapeInput;
-  const probe = input && shapeNumberingMarkerText(input, '_', 1, options.environment.layoutServices?.text)?.shape.spans[0];
+  const glyphProbe = (glyph: string) =>
+    input && shapeNumberingMarkerText(input, glyph, 1, options.environment.layoutServices?.text)?.shape.spans[0];
+  const measured = glyphProbe('_');
+  const probe = measured && clampedRuleProbe('_', measured, () => glyphProbe('-') ?? measured, input!.fontSizePt);
   if (!probe || !plan.shape) return { ...line, placements };
   const fromPt = baseRtl ? Math.min(textEdgePt, leftPt) : leftPt;
   const rules = retainedTextDecorations({
@@ -4118,21 +4150,17 @@ function retainEffectiveTextBackground(
   paragraphShading: string | null | undefined,
   containerShading: string | null | undefined,
 ): readonly LineLayout[] {
-  const paragraphBackground = retainedHexColor(paragraphShading);
-  const containerBackground = retainedHexColor(containerShading);
+  // `word-auto-text-contrast-effective-background`
+  const behind = retainedHexColor(paragraphShading) ?? retainedHexColor(containerShading);
+  const contrast = (own: string | undefined): TextPlacement['color'] => own
+    ? { kind: 'auto', background: own }
+    : { kind: 'explicit', color: wordAutoTextOnShading(behind!) };
   return lines.map((line) => {
     let changed = false;
     const placements = line.placements.map((placement) => {
       if (placement.kind !== 'text') return placement;
-      // `word-auto-text-contrast-effective-background`
-      // The highlight paints over the run shading, so it is the visible colour.
-      const effectiveBackground = placement.highlight
-        ?? placement.background
-        ?? paragraphBackground
-        ?? containerBackground;
       if (placement.paintSpans) {
         // Each stretch of the piece contrasts with what is behind it.
-        const behind = paragraphBackground ?? containerBackground;
         if (!placement.paintSpans.some((span) => (span.background ?? behind) && span.color.kind !== 'explicit')) {
           return placement;
         }
@@ -4140,16 +4168,15 @@ function retainEffectiveTextBackground(
         return {
           ...placement,
           paintSpans: placement.paintSpans.map((span) => (span.background ?? behind) && span.color.kind !== 'explicit'
-            ? { ...span, color: { kind: 'auto' as const, background: (span.background ?? behind)! } }
+            ? { ...span, color: contrast(span.background) }
             : span),
         } satisfies TextPlacement;
       }
-      if (!effectiveBackground || placement.color.kind === 'explicit') return placement;
+      // The highlight paints over the run shading, so it is the visible colour.
+      const own = placement.highlight ?? placement.background;
+      if (!(own ?? behind) || placement.color.kind === 'explicit') return placement;
       changed = true;
-      return {
-        ...placement,
-        color: { kind: 'auto', background: effectiveBackground },
-      } satisfies TextPlacement;
+      return { ...placement, color: contrast(own) } satisfies TextPlacement;
     });
     // An unchanged line keeps its identity: planLine sealed it as a deeply
     // frozen root, which the paragraph freeze walk skips. A copy would make
@@ -4268,6 +4295,8 @@ function retainedGeometryPlan(
       ...(span.inkBounds ? { inkBounds: span.inkBounds } : {}),
     };
   };
+  const ruleProbe = (glyph: '_' | '-') =>
+    clampedRuleProbe(glyph, glyphProbe(glyph), () => glyphProbe('-'), fontSizePt);
   const fontBox = segment.selectedFaceFontBox;
   if (!fontBox || !segment.selectedFaceInkBounds) {
     throw new Error('Retained typography geometry requires authoritative selected-face metrics');
@@ -4281,10 +4310,10 @@ function retainedGeometryPlan(
   };
   const underline = rules.underline ? {
     ...rules.underline,
-    probe: glyphProbe('_'),
+    probe: ruleProbe('_'),
     ...(segment.vertAlign ? { vertAlign: segment.vertAlign } : {}),
   } : undefined;
-  const strike = rules.strike ? { ...rules.strike, probe: glyphProbe('-') } : undefined;
+  const strike = rules.strike ? { ...rules.strike, probe: ruleProbe('-') } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);
     // The mark is generated text that is painted: its route language is
@@ -4544,6 +4573,7 @@ function textPlanSegment(
   const verticalCells = segment.verticalRun && verticalGlyphMeasurement
     ? verticalGlyphMeasurement.planRun({
         turned: symbolTextTurns(segment.symbolFontText, segment.text),
+        turnedCenterPt: symbolTextCenterPt(segment, projected.fontSizePt),
         text: segment.text,
         font: canvasFontString(
           projected.fontRoute,
@@ -4569,6 +4599,7 @@ function textPlanSegment(
     && condensedSpacingMayFloor(segment, characterGrid, 1)) {
     const planned = verticalGlyphMeasurement.planRun({
       turned: symbolTextTurns(segment.symbolFontText, segment.text),
+      turnedCenterPt: symbolTextCenterPt(segment, projected.fontSizePt),
       text: segment.text,
       font: canvasFontString(
         projected.fontRoute,
@@ -5162,6 +5193,7 @@ function textPlanSegment(
     rtl: segment.rtl,
     digitsAsAN: segment.digitsAsAN,
     ...(segment.runIsolate ? { runIsolate: segment.runIsolate } : {}),
+    ...(segment.bidiSpan ? { bidiSpan: segment.bidiSpan } : {}),
     fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined
       || segment.tateChuYoko === true,
     ...(segment.listLabel !== undefined ? { listLabel: true as const } : {}),
@@ -5304,6 +5336,7 @@ function planMeasuredLines(
   uprightTableWrapExclusions?: readonly WrapExclusion[],
   /** {@link wordAutoMultipleOverhangScope} of the acquisition. */
   wordOverhangScope = false,
+  unwrapped = false,
 ): readonly LineLayout[] {
   const { ulTrailSpace, doNotExpandShiftReturn } = compat;
   const clearOfOtherExclusions = (raw: MeasuredParagraph['lines'][number]['layout']): boolean => {
@@ -5368,11 +5401,12 @@ function planMeasuredLines(
     && textService?.libreOfficeLineBoxes !== true
     && !nonHorizontalContainerFlow
     && (flow.pageWritingMode === 'vertical-rl' || (!verticalPageFrame && flow.verticalCJK !== true))
-    && !context.lineGrid.active && context.sectionDocumentGrid !== true && !context.hasRuby
+    && !context.lineGrid.active && context.sectionDocumentGrid !== true
     && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1;
   const exactWordLineBoxes = exactLineBaselinePt !== undefined
     && (textService?.libreOfficeLineBoxes !== true
       || keepsWordLineBoxes(paragraph.runs as readonly import('./text.js').ParagraphLayoutRun[]));
+  let mathGroupWidthPt: number | undefined;
   return retainPhysicalLines(measured.lines.map((measuredLine, lineIndex) => {
     const raw = measuredLine.layout;
     // The measured allocation's first-line marker union (paragraph-measure.ts):
@@ -5396,7 +5430,7 @@ function planMeasuredLines(
     // centres text when the exact line is taller than its content).
     const exactTextLine = exactWordLineBoxes && !nonHorizontalContainerFlow
       && (!verticalPageFrame || (flow.verticalCJK === true && compat.verticalExactLineAxisMode15))
-      && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
+      && (!verticalPageFrame || raw.wrapAffected !== true || clearOfOtherExclusions(raw))
       && !raw.segments.some((segment) => 'math' in segment);
     const horizontalExactWordLine = exactTextLine && !verticalPageFrame;
     const exactObjectClass = wordInlineObjectExactLineApplies({
@@ -5404,13 +5438,12 @@ function planMeasuredLines(
       wrapOrigin: (verticalPageFrame || nonHorizontalContainerFlow ? raw.topY !== undefined : raw.wrapAffected === true)
         && !clearOfOtherExclusions(raw),
       hasInlineObject: raw.segments.some((segment) => 'imagePath' in segment && !segment.anchor
-        && (segment.inlinePicture === true || (horizontalExactWordLine && segment.chart === true))),
+        && (segment.chart === true ? horizontalExactWordLine : segment.inlinePicture === true)),
     });
     // Table cells and text boxes apply their own content clips.
     const exactObjectClips = exactObjectClass && source.story !== 'textbox' && source.path.length === 1;
     // WORD_EXACT_LINE_BASELINE: the baseline or centred vertical axis sits
-    // four fifths down an exact line. Float-conditioned lines keep their
-    // partition (WORD_SPECIFIED_TEXT_LINE_BOX's side-gap counterexample). Fixed lines of
+    // four fifths down an exact line, beside a float too. Fixed lines of
     // a LibreOffice producer (`libreOfficeLineBoxes`) take their own placement
     // (`__lineExtraAbove` below, else the centred box); only their
     // inline-object lines retain WORD_INLINE_OBJECT_EXACT_LINE.
@@ -5433,7 +5466,6 @@ function planMeasuredLines(
     void WORD_RUBY_LINE_ASCENT;
     const atLeastRubyLine = !specified && measuredRubyLine(raw)
       && context.lineSpacing?.rule === 'atLeast'
-      && compat.specifiedTextLineBoxMode15
       && !context.lineGrid.active && raw.topY === undefined;
     // WORD_VERTICAL_LINE_CENTRED_BOX: an off-grid atLeast line of an upright
     // vertical section keeps its centred box at the tail and puts the added
@@ -5457,14 +5489,15 @@ function planMeasuredLines(
     // the whole line; half of the space the minimum adds moves it down. A
     // line above its minimum got none: its height may be its mark's cells.
     void WORD_AT_LEAST_LINE_LEADING_BEFORE;
-    const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast' && !context.hasRuby
+    const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast'
       && measuredLine.advancePt <= context.lineSpacing.value
-      && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
+      && (!verticalPageFrame || raw.objectGridCellsPt !== undefined)
+      && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
       && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
-      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(
+      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, raw.objectGridCellsPt ?? 0, lineBoxHeight(
         null, raw.ascent, raw.descent, 1,
         context.lineGrid.active ? { type: 'lines', linePitchPt: context.lineGrid.pitchPt } : undefined,
-        false, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
+        raw.hasRuby === true, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
       ))) / 2
       : 0;
     const flowBaselinePt = extraAboveLine
@@ -5479,7 +5512,8 @@ function planMeasuredLines(
       ? measuredLine.topYPt + specified.baselineOffsetPt
       : atLeastRubyLine || atLeastVerticalLine
           ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
-          : plannedBaselinePt(measuredLine, context, libreOfficeLines) + atLeastLeadingShiftPt;
+          : plannedBaselinePt(measuredLine, context, libreOfficeLines)
+            + (blockReflectedLines ? -atLeastLeadingShiftPt : atLeastLeadingShiftPt);
     // WORD_VERTICAL_LINE_CENTRED_BOX: the space an automatic multiple adds
     // after the line and an atLeast minimum adds before it follow the strip
     // order. A tbLrV line is reflected across its band at paint, so its extra
@@ -5577,7 +5611,8 @@ function planMeasuredLines(
         const rules = runRules(richRun ?? {}, markup,
           markup?.color ?? (textSource?.color ? `#${textSource.color}` : '#000000'));
         if (rules.underline) {
-          underline = { base: selectedMetric('M'), probe: selectedMetric('_'), ...rules.underline };
+          underline = { base: selectedMetric('M'), ...rules.underline,
+            probe: clampedRuleProbe('_', selectedMetric('_'), () => selectedMetric('-'), tab.fontSize) };
         }
         if (leader !== 'none') {
           if (!textService) {
@@ -5757,12 +5792,15 @@ function planMeasuredLines(
       }
       sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);
     }
-    const onlyMath = raw.segments.length === 1 && 'math' in (raw.segments[0] ?? {} as object)
-      ? raw.segments[0] as LayoutMathSeg
-      : undefined;
+    const onlyMath = displayMathOf(raw);
+    const mathJc = onlyMath && (onlyMath.jc ?? context.mathDefJc ?? 'centerGroup');
+    if (mathJc === 'centerGroup' && measured.lines.length > 1) {
+      mathGroupWidthPt ??= Math.max(...measured.lines.map(({ layout }) => (displayMathOf(layout)
+        ? layout.segments.reduce((sum, segment) => sum + (segment as LayoutMathSeg).measuredWidth, 0) : 0)));
+    }
     const planned = planLine({
       paragraphXPt, availableWidthPt, alignment: paragraph.alignment,
-      baseRtl: context.baseRtl,
+      baseRtl: context.baseRtl, unwrapped,
       // A list label's lines keep the first-line indent through the body's
       // first line (LayoutLine.listLabelFirstIndent).
       isFirstLine: lineIndex === 0 || raw.listLabelFirstIndent === true,
@@ -5783,13 +5821,14 @@ function planMeasuredLines(
       ...(paragraph.alignment === 'thaiDistribute' && compat.thaiDistributeProportionalSpread
         && !context.characterGrid.active ? { thaiProportionalSpread: true } : {}),
       ...(context.wordWrap === false ? { wordWrap: false } : {}),
-      firstLineIndentPt: context.firstIndentPt,
+      firstLineIndentPt: raw.withoutFirstIndent ? 0 : context.firstIndentPt,
       ...(lineIndex === 0 && numberingPlan
         ? { numbering: { bodyOffsetPt: raw.numberingFirstLine?.lineStartOffsetPx ?? numberingPlan.bodyOffsetPt } }
         : {}),
       ...(decimalAutoTabPt === undefined ? {} : { decimalAutoTabPt }),
-      ...(onlyMath?.display ? {
-        displayMathJustification: onlyMath.jc ?? context.mathDefJc ?? 'centerGroup',
+      ...(onlyMath ? {
+        displayMathJustification: mathJc,
+        ...(mathJc === 'centerGroup' ? { displayMathGroupWidthPt: mathGroupWidthPt } : {}),
       } : {}),
       line: {
         range: {
@@ -5820,7 +5859,7 @@ function planMeasuredLines(
     const ownSpacing = context.lineSpacing?.rule === 'auto' && !raw.positionAuto && !raw.sharedPosition
       ? null : context.lineSpacing;
     const ownHeightPt = context.lineGrid.active ? lineBoxHeight(
-      ownSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
+      ownSpacing, raw.ascent, raw.descent, 1, undefined, raw.hasRuby === true,
       raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined,
       raw.positionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
     ) : measuredLine.advancePt;
@@ -5830,7 +5869,7 @@ function planMeasuredLines(
     const pageEdgeOverhangPt = !context.lineGrid.active && libreOfficeLines
       && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1
       ? Math.max(0, measuredLine.advancePt - lineBoxHeight(
-        null, raw.ascent, raw.descent, 1, undefined, context.hasRuby, raw.intendedSingle,
+        null, raw.ascent, raw.descent, 1, undefined, raw.hasRuby === true, raw.intendedSingle,
         raw.eastAsian, raw.gridCountSingle,
       ))
       : 0;
@@ -5839,7 +5878,7 @@ function planMeasuredLines(
     // plannedBaselinePt) may hang. Only lines whose advance is the single
     // line times the multiple (§17.3.1.33): an inline picture's or a
     // uniformly positioned line's allocation is unmeasured here.
-    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.sharedPosition
+    const wordSingleLinePt = wordAutoMultipleOverhang && raw.hasRuby !== true && !raw.sharedPosition
       && !((raw.inlinePictureTextSingle ?? 0) > 0)
       ? lineBoxHeight(null, raw.ascent, raw.descent, 1, undefined, false, raw.intendedSingle)
       : undefined;
@@ -5877,11 +5916,11 @@ function planMeasuredLines(
  * edge is the resolved start (the marker sits there), so shading stays out
  * of the float's exclusion. */
 function firstLineWrapShiftPt(
-  raw: Readonly<{ numberingFirstLine?: unknown }>,
+  raw: Readonly<{ numberingFirstLine?: unknown; withoutFirstIndent?: true }>,
   lineIndex: number,
   context: ParagraphLayoutContext,
 ): number {
-  return lineIndex === 0 && raw.numberingFirstLine === undefined ? Math.min(0, context.firstIndentPt) : 0;
+  return lineIndex === 0 && raw.numberingFirstLine === undefined && !raw.withoutFirstIndent ? Math.min(0, context.firstIndentPt) : 0;
 }
 
 /** Retain §17.18.84 bar-tab rules for every laid-out line. A bar is measured
@@ -7201,14 +7240,24 @@ function acquireAnchorOccurrence(
     ...(textBoxIds.length ? { textBoxIds } : {}),
   };
   const wrapBounds = effectiveResult.geometry.wrapBounds;
-  const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none' ? {
+  const wrapOwnership = anchorAxisOwnership(
+    effectiveResult,
+    'vertical',
+    behavior.layoutInCell && options.anchorCellBounds !== undefined,
+  );
+  const { headerWrapBand } = options;
+  const storyShiftPt = typeof headerWrapBand === 'number' && wrapOwnership === 'page' ? -headerWrapBand : 0;
+  const wrapPolygon = wrapBounds ? effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds) : [];
+  const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none'
+    && headerWrapBand !== 'every' && headerWrapBand !== effectiveResult.geometry.wrap.kind ? {
     id: `${options.id}:anchor-exclusion:${occurrenceId}`,
     wrap: effectiveResult.geometry.wrap.kind,
     ...(effectiveResult.geometry.wrap.side
       ? { wrapSide: effectiveResult.geometry.wrap.side }
       : {}),
-    bounds: wrapBounds,
-    polygon: effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds),
+    bounds: storyShiftPt === 0 ? wrapBounds : { ...wrapBounds, yPt: wrapBounds.yPt + storyShiftPt },
+    polygon: storyShiftPt === 0 ? wrapPolygon
+      : wrapPolygon.map((point) => ({ ...point, yPt: point.yPt + storyShiftPt })),
     anchorOccurrenceId: occurrenceId,
     ...(options.anchorLineExemptions?.has(occurrenceId)
       ? { anchorLineExemptTopPt: options.anchorLineExemptions.get(occurrenceId)! }
@@ -7217,11 +7266,8 @@ function acquireAnchorOccurrence(
       && compatOf(options.environment).mode14TightAnchor
       ? { wordMode14TightAnchor: true }
       : {}),
-    verticalOwnership: anchorAxisOwnership(
-      effectiveResult,
-      'vertical',
-      behavior.layoutInCell && options.anchorCellBounds !== undefined,
-    ),
+    // Stated in the story, it moves with the story.
+    verticalOwnership: storyShiftPt === 0 ? wrapOwnership : 'host',
   } satisfies WrapExclusion : undefined;
   const collision: DrawingMLCollisionEntryPt = {
     occurrenceId,
@@ -7365,6 +7411,14 @@ function textBoxAnchorOffsetPt(
   if (anchor === 'b') return remainingPt;
   if (anchor === 'ctr') return remainingPt / 2;
   return 0;
+}
+
+/** WORD_FLIPPED_SHAPE_TEXT. Stacked WordArt was measured in issue #1668. */
+function turnsTextUpsideDown(shape: TextBoxShape): boolean {
+  void WORD_FLIPPED_SHAPE_TEXT;
+  return Boolean(shape.flipV) && !shape.vmlTextBox && !shape.textUpright
+    && (retainedTextBoxVerticalMode(shape.textVert) === undefined
+      || shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl');
 }
 
 type TextBoxInsets = { topPt: number; rightPt: number; bottomPt: number; leftPt: number };
@@ -7542,7 +7596,7 @@ function translateTextBoxStory(
 
 
 /**
- * Translation that keeps an aligned anchor's `wp:align` values when spAutoFit
+ * Translation that keeps an aligned anchor's `wp:align` values when a fit
  * gives a text box a fitted extent different from its authored one
  * (ECMA-376 §20.4.2.2 wp:align / §20.4.3.2 ST_AlignV, §21.1.2.1.3 spAutoFit): the aligned edge
  * belongs to the drawn extent. A trailing value (`right`/`bottom`, or
@@ -7624,6 +7678,31 @@ export function acquireShapeTextBoxLayout(
   rect: LayoutRect,
   options: ShapeTextBoxAcquisitionOptions,
 ): TextBoxLayout | undefined {
+  if (!shape.textUpright || Math.abs((shape.rotation ?? 0) % 180) !== 90) {
+    return acquireShapeTextBoxLayoutInFrame(shape, rect, options);
+  }
+  // ECMA-376 §20.4.2.22 bodyPr@upright: the text does not turn with its shape.
+  // Word sets it in the box that the quarter-turned shape covers on the page;
+  // the shape keeps its own box.
+  const layout = acquireShapeTextBoxLayoutInFrame(shape, quarterTurnedRect(rect), options);
+  if (!layout) return undefined;
+  const flowBounds = quarterTurnedRect(layout.flowBounds);
+  return Object.freeze({ ...layout, flowBounds, inkBounds: flowBounds });
+}
+
+/** The box that `rect` covers after a quarter turn about its centre. */
+function quarterTurnedRect(rect: import('./types.js').DeepReadonly<LayoutRect>): LayoutRect {
+  const half = (rect.widthPt - rect.heightPt) / 2;
+  return Object.freeze({
+    xPt: rect.xPt + half, yPt: rect.yPt - half, widthPt: rect.heightPt, heightPt: rect.widthPt,
+  });
+}
+
+function acquireShapeTextBoxLayoutInFrame(
+  shape: TextBoxShape,
+  rect: LayoutRect,
+  options: ShapeTextBoxAcquisitionOptions,
+): TextBoxLayout | undefined {
   const stackedWordArt = shape.textVert === 'wordArtVert' || shape.textVert === 'wordArtVertRtl';
   // ECMA-376 §21.1.2.1.1 bodyPr@wrap, §20.1.10.85 ST_TextWrappingType: `none`
   // keeps lines unbroken ("words spill out of the bounding rectangle"); an
@@ -7642,15 +7721,12 @@ export function acquireShapeTextBoxLayout(
   // box's inline insets. Each paragraph decides for itself
   // (ParagraphPlacement.noWrapMaximumWidthPt): one whose unbroken lines fit
   // that extent keeps the box's inset band, so a long paragraph does not move
-  // the lines of a short one. §21.1.2.1.4 spAutoFit (the shape is resized to
-  // contain its text) grows the box's inline extent to the widest line plus
-  // both inline insets as well as its block extent, to the container's
-  // extent when a paragraph broke there; the box keeps its start edge and
-  // only grows, and an aligned anchor re-aligns it
-  // (alignedAutofitTranslation). Library policy, unmeasured (public specimen
-  // docx-106): the inset band stays the alignment band of a fixed box, and a
-  // paragraph that must break is set in a band of the container's extent
-  // from the box's start edge.
+  // the lines of a short one. WORD_UNWRAPPED_TEXT_BOX_EXTENT: the box takes
+  // the inline extent of its widest line plus both inline insets, wider or
+  // narrower than the stored one, and the container's extent when a paragraph
+  // broke there; it keeps its start edge, and an aligned anchor re-aligns it
+  // (alignedAutofitTranslation). A box outside that rule only grows, and only
+  // under §21.1.2.1.4 spAutoFit.
   const vertical = retainedTextBoxVerticalMode(shape.textVert) !== undefined;
   const pass = (): UnwrappedTextBoxPass => ({
     inlineBandPt: 0, inlineInsetsPt: 0, lines: [],
@@ -7669,22 +7745,60 @@ export function acquireShapeTextBoxLayout(
     return layout ? { extentPt, layout, found } : undefined;
   };
   const authored = layOut(inlineExtentOf(rect));
-  if (!authored || shape.textAutofit !== 'sp') return authored?.layout;
-  // spAutoFit: the box holds the band its lines need and both inline insets.
+  const takesTextExtent = unwrappedBoxTakesTextExtent(shape);
+  if (!authored || (!takesTextExtent && shape.textAutofit !== 'sp')) return authored?.layout;
+  // The box holds the band its lines need and both inline insets.
   // The band grows to the container's extent at most (a line that cannot
   // break there runs out of the fitted box), and that extent is where the
   // fit settles when a paragraph broke there. A box of the container's
   // extent has no room to grow, so fitting it leaves it as it is.
   if (authored.found.brokenAtMaximum) return (unwrappedTextBoxContainerFit(authored, layOut) ?? authored).layout;
-  const fitted = unwrappedTextBoxFit(authored, layOut);
+  const base = (takesTextExtent ? unwrappedTextBoxShrunk(authored, layOut) : undefined) ?? authored;
+  const fitted = unwrappedTextBoxFit(base, layOut);
   // A fitted extent is settled only when fitting it again returns it.
-  if (fitted === authored || (!fitted.found.brokenAtMaximum && unwrappedTextBoxFit(fitted, layOut) === fitted)) {
+  if (fitted === base || (!fitted.found.brokenAtMaximum && unwrappedTextBoxFit(fitted, layOut) === fitted)) {
     return fitted.layout;
   }
   return (unwrappedTextBoxContainerFit(authored, layOut) ?? authored).layout;
 }
 
 type UnwrappedTextBoxFit = Readonly<{ extentPt: number; layout: TextBoxLayout; found: UnwrappedTextBoxPass }>;
+
+/** Whether a shape's outline is its whole box: the rect preset, or the path
+ * through the four corners that a VML text box writes. */
+function outlineIsBox(shape: TextBoxShape): boolean {
+  if (shape.presetGeometry) return shape.presetGeometry === 'rect';
+  const corners = new Set<string>();
+  for (const command of shape.subpaths.length === 1 ? shape.subpaths[0]! : []) {
+    if (command.cmd === 'close') continue;
+    if ((command.cmd !== 'moveTo' && command.cmd !== 'lineTo')
+      || (command.x !== 0 && command.x !== 1) || (command.y !== 0 && command.y !== 1)) return false;
+    corners.add(`${command.x} ${command.y}`);
+  }
+  return corners.size === 4;
+}
+
+/** WORD_UNWRAPPED_TEXT_BOX_EXTENT: whether an unwrapped box takes the extent
+ * of its text whatever its autofit. Another outline than a rectangle, and a
+ * vertical, turned or grouped box, is not measured. */
+function unwrappedBoxTakesTextExtent(shape: TextBoxShape): boolean {
+  return outlineIsBox(shape) && retainedTextBoxVerticalMode(shape.textVert) === undefined && !shape.rotation
+    && !(shape as Partial<Pick<ParagraphShapeRun, 'anchorAcquisitionInput'>>).anchorAcquisitionInput?.group;
+}
+
+/** The box laid out at the extent of its widest line, or undefined when it is
+ * no wider than that, or holds a table, a tab or no text. */
+function unwrappedTextBoxShrunk(
+  from: UnwrappedTextBoxFit,
+  layOut: (extentPt: number) => UnwrappedTextBoxFit | undefined,
+): UnwrappedTextBoxFit | undefined {
+  const linePt = from.found.lines.reduce((widest, [startPt, endPt]) => Math.max(widest, endPt - startPt), 0);
+  const extentPt = linePt + from.found.inlineInsetsPt;
+  if (linePt <= UNWRAPPED_FIT_TOLERANCE_PT || extentPt >= from.extentPt - UNWRAPPED_FIT_TOLERANCE_PT
+    || from.layout.story.blocks.some((block) => block.kind !== 'paragraph'
+      || block.lines.some((line) => line.placements.some((placement) => placement.kind === 'tab')))) return undefined;
+  return layOut(extentPt);
+}
 
 /** The layout of the box at its container's extent, or undefined when it has
  * no container or already reaches that extent. */
@@ -7703,7 +7817,7 @@ function unwrappedTextBoxOverhangs(fit: UnwrappedTextBoxFit): (readonly [number,
   ] as const);
 }
 
-/** The inline extent spAutoFit gives an unwrapped text box laid out as
+/** The inline extent of an unwrapped text box laid out as
  * `base`: one of the layouts it laid out, `base` included. In order:
  * 1. the smallest extent tried, from `base` up, whose layout holds every
  *    line in its band;
@@ -7784,13 +7898,14 @@ const UNWRAPPED_FIT_EXTRA_LAYOUTS = 3;
 /** Inline shape runs whose text box fitInlineUnwrappedTextBoxes fitted. */
 const settledInlineTextBoxes = new WeakSet<object>();
 
-/** Whether a shape is an unwrapped spAutoFit text box, whose fitted extent
+/** Whether a shape is an unwrapped text box whose fitted extent
  * (acquireShapeTextBoxLayout) an inline drawing must take before its line is
  * laid out (fitInlineUnwrappedTextBoxes). */
-function unwrappedAutofitTextBox(run: ParagraphAcquisitionInput['runs'][number]): boolean {
+function fittedUnwrappedTextBox(run: ParagraphAcquisitionInput['runs'][number]): boolean {
   return run.type === 'shape' && run.inline === true && run.textWrap === 'none'
     && (run as import('./types.js').ShapeTextBodyAcquisitionFacts).textVertOverflow !== 'ellipsis'
-    && run.textAutofit === 'sp' && run.textVert !== 'wordArtVert' && run.textVert !== 'wordArtVertRtl'
+    && (run.textAutofit === 'sp' || unwrappedBoxTakesTextExtent(run))
+    && run.textVert !== 'wordArtVert' && run.textVert !== 'wordArtVertRtl'
     && (run.textBoxInput?.kind === 'complete' ? run.textBoxInput.blockCount > 0
       : (run.textBoxInput?.paragraphs.length ?? run.textBlocks?.length ?? 0) > 0);
 }
@@ -7808,7 +7923,7 @@ const fittedInlineTextBoxProjections = new WeakMap<ParagraphAcquisitionInput, Ma
 const FITTED_INLINE_EXTENT_KEYS_PER_PARAGRAPH = 64;
 
 /** ECMA-376 §21.1.2.1.4: an inline drawing (wp:inline) whose text box is
- * unwrapped and spAutoFit is resized to contain its text before the line
+ * unwrapped and fitted is resized to contain its text before the line
  * that holds it is laid out, so the line reserves, and the drawing paints,
  * the fitted extent (a wrapped spAutoFit inline box keeps its authored
  * extent as before). The fit is keyed by the paragraph acquisition key with
@@ -7821,7 +7936,7 @@ function fitInlineUnwrappedTextBoxes(
   paragraph: ParagraphAcquisitionInput,
   options: ParagraphAcquisitionOptions,
 ): ParagraphAcquisitionInput {
-  if (!paragraph.runs.some(unwrappedAutofitTextBox)) return paragraph;
+  if (!paragraph.runs.some(fittedUnwrappedTextBox)) return paragraph;
   const column = options.anchorFrames?.column;
   const cache = options.environment.layoutServices
     ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
@@ -7838,7 +7953,7 @@ function fitInlineUnwrappedTextBoxes(
   let extents = fitKey === undefined ? undefined : byKey?.get(fitKey);
   if (!extents) {
     extents = paragraph.runs.map((run, runIndex): FittedInlineExtent => {
-      if (!unwrappedAutofitTextBox(run) || run.type !== 'shape') return null;
+      if (!fittedUnwrappedTextBox(run) || run.type !== 'shape') return null;
       const box = acquireShapeTextBoxLayout(run, { xPt: 0, yPt: 0, widthPt: run.widthPt, heightPt: run.heightPt }, {
         id: `${options.id}:textbox-fit:${runIndex}`,
         source: runSource(options.source, runIndex),
@@ -7954,6 +8069,19 @@ function acquireShapeTextBoxLayoutIn(
     topPt: (shape.textInsetT ?? 0) + outlineHalfPt, rightPt: (shape.textInsetR ?? 0) + outlineHalfPt,
     bottomPt: (shape.textInsetB ?? 0) + outlineHalfPt, leftPt: (shape.textInsetL ?? 0) + outlineHalfPt,
   };
+  // ECMA-376 §20.1.9.22: the insets apply within the text rectangle of the
+  // preset, flipped with its outline (§20.1.7.6). WORD_FLIPPED_SHAPE_TEXT then
+  // turns the whole frame. An unwrapped body was measured in rectangles only
+  // and keeps the box.
+  const presetRect = shape.vmlTextBox || !shape.presetGeometry || unwrapped ? null
+    : getPresetTextRect(shape.presetGeometry, rect.widthPt, rect.heightPt, [...(shape.adjValues ?? [])]);
+  if (presetRect) {
+    const [left, top, right, bottom] = presetRect;
+    physicalInsets.leftPt += shape.flipH ? rect.widthPt - right : left;
+    physicalInsets.rightPt += shape.flipH ? left : rect.widthPt - right;
+    physicalInsets.topPt += shape.flipV ? rect.heightPt - bottom : top;
+    physicalInsets.bottomPt += shape.flipV ? top : rect.heightPt - bottom;
+  }
   const insets = textBoxLogicalInsets(physicalInsets, stackedWordArt ? 'vert' : verticalMode);
   if (textRect) {
     insets.leftPt += textRect[0]*contentBounds.widthPt;
@@ -8226,7 +8354,7 @@ function acquireShapeTextBoxLayoutIn(
     // ECMA-376 §20.4.2.22 bodyPr@upright opts out of the accompanying
     // shape transform, including WordArt's vertical-flip rotation.
     const textRotationDeg = shape.textUpright ? 0
-      : (shape.rotation ?? 0) + (stackedWordArt && shape.flipV ? 180 : 0);
+      : (shape.rotation ?? 0) + (turnsTextUpsideDown(shape) ? 180 : 0);
     // Exact data for quarter turns: Math.cos(π/2) is not 0, and a quarter
     // turn must stay one (axis-aligned) for its story's page frames.
     const quarterTurns = Number.isInteger(textRotationDeg / 90)
@@ -8435,9 +8563,12 @@ function wrapExclusionFloatRects(
       ? {} : { topEdgeInclusiveFromYPt: exclusion.topEdgeInclusiveFromYPt }),
     ...(exclusion.bandStartInclusive === true ? { bandStartInclusive: true as const } : {}),
     ...(exclusion.leastBoundedGapPt !== undefined ? { leastBoundedGapPt: exclusion.leastBoundedGapPt }
-      // A drawing (a frame or a table has no anchor occurrence).
-      : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && exclusion.anchorOccurrenceId !== undefined
+      // A drawing; before mode 15 a positioned table too, which has no anchor
+      // occurrence and, unlike a frame, belongs to the page.
+      : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && (exclusion.anchorOccurrenceId !== undefined
+        || (squareWrapGap === 'sole' && exclusion.verticalOwnership === 'page'))
         ? { leastBoundedGapPt: WORD_SQUARE_WRAP_LEAST_GAP_PT } : {}),
+    ...(exclusion.dropCap === true ? { dropCap: true as const } : {}),
   }));
 }
 
@@ -8765,6 +8896,7 @@ function exclusionSetState(exclusions: readonly WrapExclusion[]): string {
     ...(exclusion.wordMode14TightAnchor === true ? { wordMode14TightAnchor: true } : {}),
     ...(exclusion.bandStartInclusive === true ? { bandStartInclusive: true } : {}),
     ...(exclusion.leastBoundedGapPt === undefined ? {} : { leastBoundedGapPt: exclusion.leastBoundedGapPt }),
+    ...(exclusion.dropCap === true ? { dropCap: true } : {}),
   })));
 }
 
@@ -8845,6 +8977,11 @@ const NO_ANCHOR_COLLISIONS: readonly DrawingMLCollisionEntryPt[] = Object.freeze
 
 function percentageHorizontalRuleRun(run: ParagraphAcquisitionInput['runs'][number]): boolean {
   return run.type === 'shape' && ((run as Partial<ParagraphShapeRun>).horizontalRule?.widthFraction ?? null) !== null;
+}
+
+function referenceKey(cache: ParagraphAcquisitionRuntimeCache, services: import('./types.js').LayoutServices | undefined): number | null {
+  const results = services && referenceResultsOf(services);
+  return results ? cache.objectIdentity(results) : null;
 }
 
 function paragraphAcquisitionKey(
@@ -9004,6 +9141,9 @@ function paragraphAcquisitionKey(
       keysPageFields ? environment.displayPageNumber ?? null : null,
       keysPageFields ? environment.pageNumberFormat ?? null : null,
       keysPageFields ? environment.currentDateMs ?? null : null,
+      // The paragraph's own reference fields make it another object
+      // (withReferenceResults); a nested story reads them from the services.
+      nestsEnvironment ? referenceKey(cache, layoutServices) : null,
       // One ordinal per session's exact note numbers and per-note formats.
       !keysNotes ? null : cache.noteNumberingKey(
         environment.noteNumbers ?? EMPTY_NOTE_NUMBERS, environment.noteNumbering?.formats,
@@ -9124,6 +9264,7 @@ function paragraphAcquisitionKey(
     lineOnly || options.anchorCellBounds === undefined ? null : options.anchorCellSplitRow === true,
     lineOnly || !hasCompleteTextBox || !options.acquireCompleteStory
       ? null : cache.objectIdentity(options.acquireCompleteStory),
+    lineOnly || !hasAnchoredPayload ? null : options.headerWrapBand ?? null,
     lineOnly || !hasAnchoredPayload || !options.hostFlowPageTranslationPt
       ? null
       : [options.hostFlowPageTranslationPt.xPt, options.hostFlowPageTranslationPt.yPt,
@@ -9158,11 +9299,46 @@ export function paragraphAcquisitionCacheKey(
 function lineBreakingDependsOnPosition(
   paragraph: ParagraphAcquisitionInput,
   options: ParagraphAcquisitionOptions,
+  ownsAnchor = paragraph.runs.some(anchoredPayloadRun),
 ): boolean {
   return options.placement.wrap !== undefined
     || options.exclusions.length > 0
     || options.context.lineGrid.active
-    || paragraph.runs.some(anchoredPayloadRun);
+    || ownsAnchor;
+}
+
+/** Steps per point of an acquired start position (settledStart). */
+const START_STEPS_PER_PT = 2 ** 30;
+
+/**
+ * The start position without the rounding of the sums that led to it.
+ *
+ * A keep-with-next look-ahead and the placement after it add the same line
+ * heights in another order. Heights that are not dyadic fractions (measured
+ * lines of served faces) then give starts that differ in their last bits, and
+ * the exact key would lay the paragraph out again for each of them.
+ *
+ * The step cannot join two positions that differ in a text layout. Those
+ * are sums of twips, eighths of a point (borders) and line advances: font
+ * design units at half-point sizes, times a multiple in 240ths. For faces of
+ * 1000 and 2048 units these are all multiples of 1/122,880,000 pt, more
+ * than eight steps, while the rounding of a sum over a page is under a
+ * hundredth of one. The settled start is both the key and the
+ * position laid out, so a hit is what a fresh acquisition gives, whichever came
+ * first. Only a paragraph whose lines do not depend on the position is
+ * settled: contact with a float or a line grid is decided on the exact one.
+ * A drawing that the final view omits decides nothing: the paragraph is placed
+ * as it is without the drawing.
+ */
+function settledStart(
+  paragraph: ParagraphAcquisitionInput,
+  options: ParagraphAcquisitionOptions,
+): ParagraphAcquisitionOptions {
+  const { startYPt } = options.placement;
+  const settled = Math.round(startYPt * START_STEPS_PER_PT) / START_STEPS_PER_PT;
+  return settled === startYPt || lineBreakingDependsOnPosition(paragraph, options, paragraph.runs.some((run) => (
+    anchoredPayloadRun(run) && !revisionIsOmitted('revision' in run ? run.revision?.kind : undefined, options.environment.showTrackedChanges))))
+    ? options : { ...options, placement: { ...options.placement, startYPt: settled } };
 }
 
 /** Reapply the same cursor arithmetic as measureParagraph to immutable lines. */
@@ -9416,7 +9592,9 @@ export function acquireParagraphResult(
       ).layout,
     });
   }
-  paragraph = fitInlineUnwrappedTextBoxes(paragraph, options);
+  paragraph = fitInlineUnwrappedTextBoxes(
+    withReferenceResults(paragraph, options.environment.layoutServices), options);
+  options = settledStart(paragraph, options);
   const cache = options.environment.layoutServices
     ? paragraphAcquisitionCacheOf(options.environment.layoutServices)
     : undefined;
@@ -9773,24 +9951,6 @@ export interface RetainedFrameGroupAcquisition {
   }>[];
 }
 
-/** Maximum downward baseline shift carried by retained frame glyph paint.
- * Consumers receive immutable retained geometry and do not reconstruct run
- * positioning from parser fields. */
-export function retainedFrameMaximumBaselineLoweringPt(
-  acquisition: RetainedFrameGroupAcquisition,
-): number {
-  let maximumPt = 0;
-  for (const member of acquisition.members) {
-    for (const line of member.fragment.lines) {
-      for (const placement of line.placements) {
-        if (placement.kind !== 'text') continue;
-        maximumPt = Math.max(maximumPt, -(placement.positionPt ?? 0));
-      }
-    }
-  }
-  return maximumPt;
-}
-
 export interface RetainedFrameGroupOptions {
   readonly contexts: readonly ParagraphLayoutContext[];
   readonly inputs: readonly ParagraphAcquisitionInput[];
@@ -9926,6 +10086,7 @@ export function acquireRetainedFrameGroup(
     options.environment.displayPageNumber ?? null,
     options.environment.pageNumberFormat ?? null,
     options.environment.currentDateMs ?? null,
+    (options.environment.layoutServices && referenceResultsOf(options.environment.layoutServices)) ?? null,
     options.environment.documentHasEastAsianText,
     options.environment.layoutServices?.text.fingerprint ?? null,
     options.environment.layoutServices?.images.fingerprint ?? null,
@@ -9997,10 +10158,9 @@ export function acquireRetainedFrameGroup(
           context,
           placement,
           measurer: options.measurer,
-          // `word-lowered-drop-cap-anchor-leading`: only a drop cap keeps its
-          // authored line count/height fixed while separately retained glyph
-          // lowering expands the following anchor exclusion. Ordinary frames
-          // keep positioned ink in their line boxes.
+          // `word-lowered-drop-cap-box`: only a drop cap keeps its authored
+          // line count/height when its glyph is lowered. Ordinary frames keep
+          // positioned ink in their line boxes.
           environment: {
             ...options.environment,
             positionExtendsLineBox: wordFramePositionExtendsLineBox(group.framePr.dropCap),
@@ -10115,6 +10275,7 @@ function projectAcquiredParagraphLines(
     underlinesOverSide(options.environment),
     options.uprightTableWrapExclusions,
     wordAutoMultipleOverhangScope(paragraph, options),
+    options.placement.noWrap === true,
   );
   if (options.sourceRangeStart !== undefined) {
     lines = rebaseMeasuredLineRanges(lines, options.sourceRangeStart);
@@ -10332,9 +10493,10 @@ function projectAcquiredParagraph(
     }
     // An inline shape belongs to the fragment whose kept line owns it; a
     // shape that is not inline stays with the fragment that starts the
-    // paragraph.
+    // paragraph. A deleted shape is on no line of the final view.
     if (run.type === 'shape' && run.inline === true && !run.anchorAcquisitionInput
-      && !options.continuesFromPrevious && !ownedPlacement) {
+      && !options.continuesFromPrevious && !ownedPlacement
+      && !revisionIsOmitted(run.revision?.kind, options.environment.showTrackedChanges)) {
       throw new Error(`Inline shape ${options.id}:drawing:${runIndex} has no retained line placement`);
     }
     if (run.type === 'shape' && !run.anchorAcquisitionInput
@@ -10549,7 +10711,9 @@ function projectAcquiredParagraph(
         }];
       })
     : [];
-  const trailingExtentPt = options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
+  // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT: a joining paragraph has no spacing.
+  const trailingExtentPt = paragraph.joinsNextParagraph
+    ? 0 : options.trailingExtentPt ?? measured.requestedSpaceAfterPt;
   const cellContainmentBounds = unionLayoutRects(cellContainmentRects);
   // The result is sealed in place as processed plain data only when the
   // whole acquisition is engine-built (acquisitionYieldsOwnedPlainData).

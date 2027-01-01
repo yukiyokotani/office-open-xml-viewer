@@ -12,6 +12,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub mod markdown;
+pub mod origins;
 #[cfg(feature = "owned-source-cursor")]
 pub mod owned_cursor;
 pub mod paragraph_breaks;
@@ -212,6 +213,13 @@ pub struct Document {
     /// presence is the decision to paint. Omitted when nothing is painted.
     #[serde(rename = "__pageBackground", skip_serializing_if = "Option::is_none")]
     pub page_background: Option<PageBackgroundWire>,
+    /// Private parser/layout wire: the styles that the STYLEREF fields
+    /// (§17.16.5.59) of headers and footers can name, each as its type
+    /// (§17.18.83), its id, its §17.7.4.9 `w:name` and its §17.7.4.1
+    /// `w:aliases` on lines of their own. Omitted when no header or footer has
+    /// such a field.
+    #[serde(rename = "__styleReferences", skip_serializing_if = "Vec::is_empty")]
+    pub style_references: Vec<String>,
 }
 
 /// Paint-ready document background (see `Document::page_background`). Layers
@@ -268,116 +276,12 @@ pub enum StreamedDocumentUnit {
     /// The final view's document, after its body blocks.
     FinalViewComplete {
         document: Box<Document>,
+        #[serde(skip_serializing_if = "origins::FinalViewPlaces::is_empty")]
+        places: origins::FinalViewPlaces,
     },
     Complete {
         document: Box<Document>,
     },
-}
-
-#[cfg(test)]
-mod serialization_tests {
-    use super::*;
-
-    #[test]
-    fn streamed_body_unit_preserves_tag_and_payload() {
-        let json = serde_json::to_string(&StreamedDocumentUnit::Body { body: vec![] }).unwrap();
-        assert_eq!(json, r#"{"kind":"body","body":[]}"#);
-    }
-
-    #[test]
-    fn streamed_complete_unit_keeps_section_before_body_and_private_facts() {
-        let document = Document {
-            document_typography_settings: Some(DocumentTypographySettingsWire {
-                normal_style_font_size_pt: 11.0,
-                default_paragraph_style_id: None,
-            }),
-            ..Document::default()
-        };
-        let json = serde_json::to_string(&StreamedDocumentUnit::Complete {
-            document: Box::new(document),
-        })
-        .unwrap();
-
-        assert!(json.starts_with(r#"{"kind":"complete","document":{"section":"#));
-        assert!(json.find(r#""section""#).unwrap() < json.find(r#""body""#).unwrap());
-        assert!(json.contains(r#""__documentTypographySettings":{"normalStyleFontSizePt":11.0}"#));
-    }
-
-    #[test]
-    fn default_document_omits_optional_private_sidecars() {
-        let json = serde_json::to_string(&Document::default()).unwrap();
-        assert!(!json.contains("__documentTypographySettings"));
-        assert!(!json.contains("__pageLayoutSettings"));
-        assert!(!json.contains("__noteLayoutSettings"));
-        assert!(!json.contains("diagnostics"));
-        let settings = serde_json::to_string(&NoteLayoutSettingsWire {
-            footnote_separator: Some(NoteSeparatorMark::Short),
-            ..NoteLayoutSettingsWire::default()
-        })
-        .unwrap();
-        assert_eq!(settings, r#"{"footnoteSeparator":"short"}"#);
-        let story = serde_json::to_value(NoteLayoutSettingsWire {
-            footnote_separator: Some(NoteSeparatorMark::Short),
-            footnote_separator_story: Some(vec![DocParagraph::default()]),
-            ..NoteLayoutSettingsWire::default()
-        })
-        .unwrap();
-        assert!(story["footnoteSeparatorStory"].is_array());
-        assert!(story.get("footnoteContinuationSeparatorStory").is_none());
-    }
-
-    #[test]
-    fn reserved_separator_wire_keeps_story_and_mark_distinctions() {
-        let paragraph = ReservedNoteSeparatorParagraphWire {
-            paragraph: DocParagraph::default(),
-            content_mark: None,
-            numbered: false,
-            framed: false,
-        };
-        let hidden = ReservedNoteSeparatorParagraphWire {
-            content_mark: Some(ReservedNoteSeparatorCharacterWire {
-                run: None,
-                insertion: false,
-            }),
-            framed: true,
-            ..paragraph.clone()
-        };
-        let json = |value: &ReservedNoteSeparatorStoryWire| serde_json::to_value(value).unwrap();
-        let empty = json(&ReservedNoteSeparatorStoryWire::default());
-        assert_eq!(empty, serde_json::json!({}));
-        let partial = json(&ReservedNoteSeparatorStoryWire {
-            rule: None,
-            paragraph: Some(paragraph),
-        });
-        assert!(partial["paragraph"].get("contentMark").is_none());
-        assert!(partial["paragraph"].get("framed").is_none());
-        let hidden = json(&ReservedNoteSeparatorStoryWire {
-            rule: Some(ReservedNoteSeparatorRuleWire {
-                mark: Some(NoteSeparatorMark::Short),
-                control: ReservedNoteSeparatorCharacterWire {
-                    run: None,
-                    insertion: true,
-                },
-            }),
-            paragraph: Some(hidden),
-        });
-        assert_eq!(hidden["paragraph"]["contentMark"], serde_json::json!({}));
-        assert_eq!(hidden["paragraph"]["framed"], true);
-        assert_eq!(hidden["rule"]["mark"], "short");
-        assert_eq!(hidden["rule"]["control"]["insertion"], true);
-    }
-
-    #[test]
-    fn closed_acquisition_enums_preserve_wire_tags() {
-        assert_eq!(
-            serde_json::to_string(&AnchorAxisChoiceWire::Offset { value_pt: 3.5 }).unwrap(),
-            r#"{"kind":"offset","valuePt":3.5}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&AnchorValueStatusWire::Invalid).unwrap(),
-            r#""invalid""#
-        );
-    }
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -426,6 +330,9 @@ pub struct NoteShapeGroupWire {
         default
     )]
     pub run_revisions: Vec<Option<RunRevision>>,
+    /// Where each run was authored (`origins`), in a part that names it.
+    #[serde(skip)]
+    pub origins: Option<Vec<Option<origins::SourcePart>>>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -812,7 +719,8 @@ pub struct DocumentSettings {
     /// typo with USE_TYPO_METRICS) with its whole line gap below the
     /// baseline, without Word's Far East 1.3 x usWin box, and a proportional
     /// line's extra space may hang below the bottom of a page, as LibreOffice
-    /// lays lines out.
+    /// lays lines out. No run names a direction either: a line is ordered by
+    /// UAX #9 over the text of its paragraph.
     #[serde(
         rename = "__libreOfficeLineBoxes",
         skip_serializing_if = "std::ops::Not::not"
@@ -837,13 +745,21 @@ pub struct DocumentSettings {
     /// Private producer flag (never set by the DOCX parsers): Word's measured
     /// table row rules (word-over-page-cant-split-clip,
     /// word-repeated-header-row-admission) do not apply. A row that may not
-    /// split and that no page band holds keeps the band-end clip, and header
+    /// split and that no page band holds is cut between its lines, and header
     /// rows repeat wherever they fit.
     #[serde(
         rename = "__plainTableRowPagination",
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub plain_table_row_pagination: bool,
+    /// Private producer flag (never set by the DOCX parsers), with
+    /// `plain_table_row_pagination`: a floating table placed from the page may
+    /// pass the bottom margin (libreoffice-breaking-frame).
+    #[serde(
+        rename = "__pageTablesPassMargin",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub page_tables_pass_margin: bool,
     /// The East Asian font of `w:docDefaults` (from `word/styles.xml`) is an
     /// East Asian font by the document's own data: the theme's East Asian
     /// slot, else the font table's character set or code pages, else the
@@ -861,6 +777,10 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub wp_justification: bool,
+    /// ECMA-376 Part 4 §14.8.3.29 `w:compat` / `w:noLeading`: lines leave out
+    /// the font's leading.
+    #[serde(rename = "__noLeading", skip_serializing_if = "std::ops::Not::not")]
+    pub no_leading: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.
@@ -1273,6 +1193,9 @@ pub struct SectionNoteNumberingWire {
 #[serde(rename_all = "camelCase")]
 pub struct SectionPlacementWire {
     pub section_id: String,
+    /// The source element of a section break, for `origins`; 0 without a name.
+    #[serde(skip)]
+    pub origin: u64,
     /// §17.6.1 `<w:bidi>` controls section-level presentation, including
     /// newspaper-column population order, without changing paragraph bidi.
     pub section_bidi: bool,
@@ -1528,10 +1451,29 @@ pub enum TextBoxBlockWire {
     },
 }
 
+/// One of the paragraphs that style separators join: a heading of its own
+/// where it has an outline level.
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HeadingPart {
+    /// The end of its runs in the joined paragraph, or in this piece of it
+    /// where a page or column break splits it.
+    pub end: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paragraph_id: Option<String>,
+}
+
 #[derive(Serialize, Debug, Clone, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DocParagraph {
+    /// Where the paragraph and its runs were authored (`origins`); set only in
+    /// a story with a deletion that gives the final view other blocks.
+    #[serde(skip)]
+    pub origin: Option<Box<origins::ParagraphOrigin>>,
     /// [MS-DOCX] §2.6.2.3 `w14:paraId` — source paragraph identifier, unique
     /// within its document part. Preserved verbatim for stable external
     /// addressing; absent for documents that do not author the extension.
@@ -1644,6 +1586,14 @@ pub struct DocParagraph {
     /// measured successor. Never serialized.
     #[serde(skip)]
     pub mark_spec_vanish: bool,
+    /// Parser-private: the paragraphs that style separators (§17.3.2.36) make
+    /// this one of. Absent for a paragraph that is one by itself.
+    #[serde(
+        rename = "__headingParts",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub heading_parts: Option<Vec<HeadingPart>>,
     /// ECMA-376 §17.13.6.2 `<w:bookmarkStart w:name>` — the names of every
     /// bookmark that STARTS within (or at the head of) this paragraph, in
     /// document order. A `<w:hyperlink w:anchor="X">` (§17.16.23) jumps to the
@@ -1656,6 +1606,12 @@ pub struct DocParagraph {
     /// is free to make instead.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub bookmarks: Vec<String>,
+    /// Bookmarks that start between the block before this paragraph and the
+    /// paragraph: in the body, a cell, a row or a table (§17.13.6.2 allows a
+    /// bookmark beside any block). Apart from `bookmarks`, since the paragraph
+    /// itself anchors nothing.
+    #[serde(rename = "__bookmarksBefore", skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks_before: Vec<String>,
     /// ECMA-376 §17.13.4 comment-anchor boundaries inside this paragraph, in
     /// document order. Empty (and omitted from JSON) for the common paragraph
     /// that anchors no comment, so existing snapshots are unchanged.
@@ -1850,6 +1806,10 @@ pub struct ComplexFieldBoundaryWire {
     pub instruction: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hyperlink_anchor: Option<String>,
+    /// §17.16.18 `w:fldLock` of a PAGEREF or STYLEREF field, which keeps its
+    /// stored result.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -2071,6 +2031,13 @@ pub struct NumberingInfo {
     /// numId without an abstract reference.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub abstract_num_id: Option<u32>,
+    /// What the number switches of a STYLEREF field need: the texts of the
+    /// levels from the first to the paragraph's own, each with the number of
+    /// level N between the character N and a NUL. Empty for a bullet or an
+    /// undefined level. Set only in a document that has
+    /// `Document::style_references`.
+    #[serde(rename = "__referenceNumbers", skip_serializing_if = "Vec::is_empty")]
+    pub reference_numbers: Vec<String>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -3085,12 +3052,6 @@ pub enum ShapeFill {
         blip_effects: Vec<BlipEffect>,
         #[serde(skip_serializing_if = "Option::is_none")]
         vml: Option<VmlImageFill>,
-        /// ECMA-376 §20.1.8.14 `CT_BlipFillProperties@dpi`, as authored (0
-        /// and absence both mean the DPI stored in the blip). It converts
-        /// native image pixels to a physical size for a §20.1.8.58 tile and
-        /// for physical blip effects. Private wire; VML fills carry none.
-        #[serde(rename = "__dpi", skip_serializing_if = "Option::is_none")]
-        dpi: Option<u32>,
     },
 }
 
@@ -3622,6 +3583,9 @@ pub struct FieldRun {
         skip_serializing_if = "Option::is_none"
     )]
     pub typography_acquisition: Option<RunTypographyWire>,
+    /// `ComplexFieldBoundaryWire::locked`, of a w:fldSimple (§17.16.19).
+    #[serde(rename = "__fieldLock", skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -3629,6 +3593,10 @@ pub struct FieldRun {
 #[serde(rename_all = "camelCase")]
 pub struct TextRun {
     pub text: String,
+    /// The run's character style (§17.3.2.29 `w:rStyle`), set only in a
+    /// document that has `Document::style_references`.
+    #[serde(rename = "__characterStyleId", skip_serializing_if = "Option::is_none")]
+    pub character_style_id: Option<String>,
     /// An authored discretionary hyphen owns this otherwise empty run's
     /// formatting. ECMA-376 §17.3.3.29: it has zero advance and no glyph until
     /// its break is selected, when the run displays a U+002D hyphen-minus.
@@ -3668,6 +3636,11 @@ pub struct TextRun {
     /// other geometry do.
     #[serde(rename = "__listLabel", skip_serializing_if = "Option::is_none")]
     pub list_label: Option<&'static str>,
+    /// The run is the shown value of a text field (or its part in one font).
+    /// DOCX never sets it; the producer of a paragraph with right-to-left
+    /// text does where its format orders a field as one neutral character.
+    #[serde(rename = "__fieldValue", skip_serializing_if = "std::ops::Not::not")]
+    pub field_value: bool,
     /// The authored run begins with `<w:noBreakHyphen/>` but could not be
     /// coalesced with its predecessor because a zero-width semantic boundary
     /// (such as a comment anchor) must remain addressable. Layout keeps this
@@ -4348,6 +4321,50 @@ pub struct ImageRun {
     /// label font's ascent and centred in the line. DOCX never sets it.
     #[serde(rename = "__listLabel", skip_serializing_if = "Option::is_none")]
     pub list_label: Option<&'static str>,
+    /// The painted `pic:spPr/a:ln` (ECMA-376 §20.1.2.2.24) of the picture.
+    #[serde(rename = "__outline", skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Box<PictureOutline>>,
+    /// The geometry of `pic:spPr` (ECMA-376 §20.1.9) that cuts the picture,
+    /// unless it is the whole box.
+    #[serde(rename = "__geometry", skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<Box<PictureGeometry>>,
+}
+
+/// The silhouette of a picture, in the terms of the `ShapeRun` geometry.
+#[derive(Serialize, Debug, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PictureGeometry {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subpaths: Vec<Vec<PathCmd>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subpath_paint: Vec<PathPaint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset_geometry: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub adj_values: Vec<Option<f64>>,
+}
+
+/// The line of a picture's outline, in the terms of the `ShapeRun` stroke.
+#[derive(Serialize, Debug, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PictureOutline {
+    pub stroke: String,
+    /// Width in pt.
+    pub stroke_width: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_fill: Option<ShapeStrokeFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_dash: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stroke_custom_dash: Vec<ShapeLineDashSegment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_cap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_join: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_miter_limit: Option<f64>,
 }
 
 #[derive(Serialize, Debug, Clone, Copy, Eq, PartialEq)]
@@ -4431,7 +4448,9 @@ pub struct ChartRun {
     pub inline_effect_extent: Option<[f64; 4]>,
     /// The shared chart model (barChart / lineChart / pie / …). Emitted 1:1 as
     /// the `chart` object the core `renderChart` consumes.
-    pub chart: ooxml_common::chart::ChartModel,
+    // Shared, so that copying a run does not compile a deep copy of the whole
+    // chart model into the WASM.
+    pub chart: std::sync::Arc<ooxml_common::chart::ChartModel>,
     /// Natural width from `<wp:extent cx>` (EMU → pt).
     pub width_pt: f64,
     /// Natural height from `<wp:extent cy>` (EMU → pt).
@@ -4949,4 +4968,110 @@ pub struct CellBorders {
     pub tl2br: Option<BorderSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tr2bl: Option<BorderSpec>,
+}
+
+#[cfg(test)]
+mod serialization_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_body_unit_preserves_tag_and_payload() {
+        let json = serde_json::to_string(&StreamedDocumentUnit::Body { body: vec![] }).unwrap();
+        assert_eq!(json, r#"{"kind":"body","body":[]}"#);
+    }
+
+    #[test]
+    fn streamed_complete_unit_keeps_section_before_body_and_private_facts() {
+        let document = Document {
+            document_typography_settings: Some(DocumentTypographySettingsWire {
+                normal_style_font_size_pt: 11.0,
+                default_paragraph_style_id: None,
+            }),
+            ..Document::default()
+        };
+        let json = serde_json::to_string(&StreamedDocumentUnit::Complete {
+            document: Box::new(document),
+        })
+        .unwrap();
+
+        assert!(json.starts_with(r#"{"kind":"complete","document":{"section":"#));
+        assert!(json.find(r#""section""#).unwrap() < json.find(r#""body""#).unwrap());
+        assert!(json.contains(r#""__documentTypographySettings":{"normalStyleFontSizePt":11.0}"#));
+    }
+
+    #[test]
+    fn default_document_omits_optional_private_sidecars() {
+        let json = serde_json::to_string(&Document::default()).unwrap();
+        assert!(!json.contains("__documentTypographySettings"));
+        assert!(!json.contains("__pageLayoutSettings"));
+        assert!(!json.contains("__noteLayoutSettings"));
+        assert!(!json.contains("diagnostics"));
+        let settings = serde_json::to_string(&NoteLayoutSettingsWire {
+            footnote_separator: Some(NoteSeparatorMark::Short),
+            ..NoteLayoutSettingsWire::default()
+        })
+        .unwrap();
+        assert_eq!(settings, r#"{"footnoteSeparator":"short"}"#);
+        let story = serde_json::to_value(NoteLayoutSettingsWire {
+            footnote_separator: Some(NoteSeparatorMark::Short),
+            footnote_separator_story: Some(vec![DocParagraph::default()]),
+            ..NoteLayoutSettingsWire::default()
+        })
+        .unwrap();
+        assert!(story["footnoteSeparatorStory"].is_array());
+        assert!(story.get("footnoteContinuationSeparatorStory").is_none());
+    }
+
+    #[test]
+    fn reserved_separator_wire_keeps_story_and_mark_distinctions() {
+        let paragraph = ReservedNoteSeparatorParagraphWire {
+            paragraph: DocParagraph::default(),
+            content_mark: None,
+            numbered: false,
+            framed: false,
+        };
+        let hidden = ReservedNoteSeparatorParagraphWire {
+            content_mark: Some(ReservedNoteSeparatorCharacterWire {
+                run: None,
+                insertion: false,
+            }),
+            framed: true,
+            ..paragraph.clone()
+        };
+        let json = |value: &ReservedNoteSeparatorStoryWire| serde_json::to_value(value).unwrap();
+        let empty = json(&ReservedNoteSeparatorStoryWire::default());
+        assert_eq!(empty, serde_json::json!({}));
+        let partial = json(&ReservedNoteSeparatorStoryWire {
+            rule: None,
+            paragraph: Some(paragraph),
+        });
+        assert!(partial["paragraph"].get("contentMark").is_none());
+        assert!(partial["paragraph"].get("framed").is_none());
+        let hidden = json(&ReservedNoteSeparatorStoryWire {
+            rule: Some(ReservedNoteSeparatorRuleWire {
+                mark: Some(NoteSeparatorMark::Short),
+                control: ReservedNoteSeparatorCharacterWire {
+                    run: None,
+                    insertion: true,
+                },
+            }),
+            paragraph: Some(hidden),
+        });
+        assert_eq!(hidden["paragraph"]["contentMark"], serde_json::json!({}));
+        assert_eq!(hidden["paragraph"]["framed"], true);
+        assert_eq!(hidden["rule"]["mark"], "short");
+        assert_eq!(hidden["rule"]["control"]["insertion"], true);
+    }
+
+    #[test]
+    fn closed_acquisition_enums_preserve_wire_tags() {
+        assert_eq!(
+            serde_json::to_string(&AnchorAxisChoiceWire::Offset { value_pt: 3.5 }).unwrap(),
+            r#"{"kind":"offset","valuePt":3.5}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&AnchorValueStatusWire::Invalid).unwrap(),
+            r#""invalid""#
+        );
+    }
 }

@@ -20,6 +20,7 @@ import {
 import type { ChartThreeDSurfaceGeometry, ThreeDScenePoint } from './three-d.js';
 import { MAX_CHART_IMAGE_FILL_TILES } from './resource-limits.js';
 
+/** Null where the face is seen edge-on or the rectangle reaches behind the camera. */
 function relativeRectQuad(
   quad: SurfacePictureQuad,
   rect: ImageFill['srcRect'] | ImageFill['fillRect'],
@@ -39,43 +40,41 @@ function relativeRectQuad(
   ];
   return points.every((point): point is SurfacePicturePoint => point != null)
     ? points as SurfacePictureQuad
-    : rejectChartImageGeometry();
+    : null;
 }
 
+/** The corners of a face from the top left one, clockwise, so that its picture stands
+ * upright: the flatter two edges are the top and the bottom. The corners keep their cyclic
+ * order, else a thin face that slopes by more than its own height would cross itself. */
 function screenAlignedFace(
   face: readonly ThreeDScenePoint[],
   project: (point: ThreeDScenePoint) => SurfacePicturePoint,
 ): [ThreeDScenePoint, ThreeDScenePoint, ThreeDScenePoint, ThreeDScenePoint] | null {
   if (face.length !== 4) return null;
-  const byY = face.map((scenePoint, index) => ({
-    scenePoint,
-    projected: project(scenePoint),
-    index,
-  })).sort((left, right) => left.projected.y - right.projected.y
-    || left.projected.x - right.projected.x);
-  if (byY.some(({ projected }) => ![projected.x, projected.y].every(Number.isFinite))) rejectChartImageGeometry();
-  const top = byY.slice(0, 2).sort((left, right) => left.projected.x - right.projected.x);
-  const bottom = byY.slice(2).sort((left, right) => left.projected.x - right.projected.x);
-  if (new Set([...top, ...bottom].map(item => item.index)).size !== 4) return null;
-  return [top[0].scenePoint, top[1].scenePoint, bottom[1].scenePoint, bottom[0].scenePoint];
+  const points = face.map(project);
+  if (!points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return null;
+  const slope = (first: number): number => {
+    const dy = Math.abs(points[first + 1].y - points[first].y) + Math.abs(points[(first + 3) % 4].y - points[first + 2].y);
+    const dx = Math.abs(points[first + 1].x - points[first].x) + Math.abs(points[(first + 3) % 4].x - points[first + 2].x);
+    return Math.atan2(dy, dx);
+  };
+  const pair = slope(0) <= slope(1) ? 0 : 1;
+  const height = (first: number): number => points[first].y + points[(first + 1) % 4].y;
+  const top = height(pair) <= height(pair + 2) ? pair : pair + 2;
+  const next = (top + 1) % 4;
+  const [left, step] = points[top].x <= points[next].x ? [top, 1] : [next, 3];
+  return [0, 1, 2, 3].map(index => face[(left + index * step) % 4]) as
+    [ThreeDScenePoint, ThreeDScenePoint, ThreeDScenePoint, ThreeDScenePoint];
 }
 
 export function chartThreeDSurfacePictureSceneFace(
   geometry: ChartThreeDSurfaceGeometry,
-  kind: ChartThreeDSurfaceKind,
   faceIndex: number,
   project: (point: ThreeDScenePoint) => SurfacePicturePoint,
 ): [ThreeDScenePoint, ThreeDScenePoint, ThreeDScenePoint, ThreeDScenePoint] | null {
-  if (geometry.thickness === 0 && faceIndex === 0) {
-    return [geometry.inner[3], geometry.inner[2], geometry.inner[1], geometry.inner[0]];
-  }
-  const aligned = screenAlignedFace(geometry.faces[faceIndex] ?? [], project);
-  if (!aligned || kind !== 'backWall' || faceIndex !== 4) return aligned;
-  // Office maps the back-wall slab's top joining face from its left-back
-  // scene corner, whereas the generic screen-upright ordering starts at the
-  // following corner and rotates the texture by one quadrant. Other back-wall
-  // faces and every floor/side-wall face retain the generic ordering.
-  return [aligned[1], aligned[2], aligned[3], aligned[0]];
+  return geometry.thickness === 0 && faceIndex === 0
+    ? [geometry.inner[3], geometry.inner[2], geometry.inner[1], geometry.inner[0]]
+    : screenAlignedFace(geometry.faces[faceIndex] ?? [], project);
 }
 
 /** Office plain-stack observation: derive one repetition height from the
@@ -172,9 +171,12 @@ export function paintChartThreeDSurfacePicture(
   // size; the host's next round resolves the real source first (see
   // collectChartFillRenderedSizes).
   if (plan.mode === 'stack' && isChartFillPreparationSource(image)) return false;
-  const drawSource = (source: CanvasImageSource, destination: SurfacePictureQuad) => {
-    const metrics = sourceMetrics(source);
-    drawProjected(source, ctx, metrics.grid.w, metrics.grid.h, destination, 0.5, metrics.sourceRect);
+  /** Draws the lower `visible` part of the picture. */
+  const drawSource = (source: CanvasImageSource, destination: SurfacePictureQuad, visible = 1) => {
+    const { grid, sourceRect } = sourceMetrics(source);
+    const rect = sourceRect ?? { x0: 0, y0: 0, x1: grid.w, y1: grid.h };
+    drawProjected(source, ctx, grid.w, grid.h, destination, 0.5,
+      visible < 1 ? { ...rect, y0: rect.y1 - (rect.y1 - rect.y0) * visible } : sourceRect);
   };
   // Preserve the established planar mapping exactly. Positive-thickness
   // joining faces need their own screen-upright ordering because each face has
@@ -202,6 +204,13 @@ export function paintChartThreeDSurfacePicture(
     project(interpolate(face[2], face[1], lower)),
     project(interpolate(face[3], face[0], lower)),
   ];
+  /** One repetition, cut at the top of the face: a plot seen nearly edge-on makes it many
+   * times higher than the face, and its hidden rest can reach behind the camera. */
+  const drawRepetition = (face: readonly ThreeDScenePoint[], lower: number, upper: number) => {
+    const unit = mapped(face, lower, upper);
+    const top = Math.min(upper, 1);
+    if (unit && top > lower) drawSource(unit, stackQuad(face, lower, top), (top - lower) / (upper - lower));
+  };
   const stackFraction = plan.mode === 'stack'
     ? plainStackFraction(geometry.pictureStackAspect, natural.w, natural.h)
     : null;
@@ -223,12 +232,13 @@ export function paintChartThreeDSurfacePicture(
 
   try {
   if (plan.mode === 'stack') {
-    if (stackFraction == null) rejectChartImageGeometry();
+    // The plot is seen edge-on: a face shows not even one row of the picture's pixels.
+    if (stackFraction == null || stackFraction > natural.h) return false;
     let work = 0;
     let hasFace = false;
     for (const faceIndex of visibleFaceIndices) {
       if (!surfacePictureFaceIsEnabled(plan, faceIndex)) continue;
-      const face = chartThreeDSurfacePictureSceneFace(geometry, kind, faceIndex, project);
+      const face = chartThreeDSurfacePictureSceneFace(geometry, faceIndex, project);
       if (!face) continue;
       const repetitions = surfacePictureFaceUsesStackedMapping(plan, faceIndex)
         ? Math.ceil(1 / stackFraction)
@@ -249,7 +259,7 @@ export function paintChartThreeDSurfacePicture(
     let hasFace = false;
     for (const faceIndex of visibleFaceIndices) {
       if (!surfacePictureFaceIsEnabled(plan, faceIndex)) continue;
-      const face = chartThreeDSurfacePictureSceneFace(geometry, kind, faceIndex, project);
+      const face = chartThreeDSurfacePictureSceneFace(geometry, faceIndex, project);
       if (!face) continue;
       // ECMA-376 §20.1.8.58 defines the tile grid but not its ordering relative
       // to a 3-D chart-surface projection. Desktop Excel output shows that the
@@ -317,7 +327,7 @@ export function paintChartThreeDSurfacePicture(
   if (plan.mode === 'stretch') {
     for (const faceIndex of visibleFaceIndices) {
       if (!surfacePictureFaceIsEnabled(plan, faceIndex)) continue;
-      const sceneFace = chartThreeDSurfacePictureSceneFace(geometry, kind, faceIndex, project);
+      const sceneFace = chartThreeDSurfacePictureSceneFace(geometry, faceIndex, project);
       const quad = geometry.thickness === 0 && faceIndex === 0
         ? fullQuad
         : sceneFace?.map(project) as SurfacePictureQuad | undefined;
@@ -350,7 +360,7 @@ export function paintChartThreeDSurfacePicture(
   } else {
     for (const faceIndex of visibleFaceIndices) {
       if (!surfacePictureFaceIsEnabled(plan, faceIndex)) continue;
-      const face = chartThreeDSurfacePictureSceneFace(geometry, kind, faceIndex, project);
+      const face = chartThreeDSurfacePictureSceneFace(geometry, faceIndex, project);
       if (!face) continue;
       const quad = face.map(project) as SurfacePictureQuad;
       ctx.save();
@@ -410,8 +420,7 @@ export function paintChartThreeDSurfacePicture(
         if (stackFraction == null) continue;
         if (surfacePictureFaceUsesStackedMapping(plan, faceIndex)) {
           for (let index = 0; index < Math.ceil(1 / stackFraction); index++) {
-            const unit = mapped(face, index * stackFraction, (index + 1) * stackFraction);
-            if (unit) drawSource(unit, stackQuad(face, index * stackFraction, (index + 1) * stackFraction));
+            drawRepetition(face, index * stackFraction, (index + 1) * stackFraction);
           }
         } else {
           const whole = mapped(face);
@@ -419,10 +428,7 @@ export function paintChartThreeDSurfacePicture(
         }
       } else if (plan.stackUnit != null && surfacePictureFaceUsesValueAxis(plan, faceIndex)) {
         for (let index = 0; index < repetitions; index++) {
-          const lower = index * plan.stackUnit / valueSpan;
-          const upper = (index + 1) * plan.stackUnit / valueSpan;
-          const unit = mapped(face, lower, upper);
-          if (unit) drawSource(unit, stackQuad(face, lower, upper));
+          drawRepetition(face, index * plan.stackUnit / valueSpan, (index + 1) * plan.stackUnit / valueSpan);
         }
       } else if (plan.stackUnit != null) {
         const whole = mapped(face);

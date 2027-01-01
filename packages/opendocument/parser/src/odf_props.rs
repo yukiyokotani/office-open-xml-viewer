@@ -34,6 +34,18 @@ pub fn prefix(namespace: Option<&str>) -> &'static str {
     }
 }
 
+/// The angle a custom shape is turned by, from the one of its `draw:transform`.
+/// LibreOffice mirrors the turned shape (`draw:mirror-horizontal` and
+/// `draw:mirror-vertical`), which reverses its angle once per mirrored axis.
+/// The drawing models turn the mirrored shape.
+pub fn turned_angle(angle: f64, flip_h: bool, flip_v: bool) -> f64 {
+    if flip_h != flip_v {
+        0.0 - angle
+    } else {
+        angle
+    }
+}
+
 pub const NS_CHART: &str = "urn:oasis:names:tc:opendocument:xmlns:chart:1.0";
 /// OpenFormula (ODF 1.3 Part 4), the default namespace of `style:map`
 /// conditions (§19.472).
@@ -101,6 +113,8 @@ pub struct StyleStore {
     /// Family → name → style; lookups borrow both keys.
     common: HashMap<String, ByName>,
     automatic: HashMap<String, ByName>,
+    /// Common styles by `style:display-name`.
+    displayed: HashMap<String, ByName>,
     defaults: HashMap<String, StyleId>,
 }
 
@@ -121,6 +135,12 @@ impl StyleStore {
             if default {
                 self.defaults.insert(style.family.clone(), id);
             } else {
+                if let Some(shown) = style.display_name.as_ref().filter(|_| !automatic) {
+                    self.displayed
+                        .entry(style.family.clone())
+                        .or_default()
+                        .insert(shown.clone(), id);
+                }
                 let families = if automatic {
                     &mut self.automatic
                 } else {
@@ -196,6 +216,23 @@ impl StyleStore {
             .and_then(|names| names.get(name))
             .or_else(|| self.common.get(family).and_then(|names| names.get(name)))
             .copied()
+    }
+
+    /// The style a `style:map` names (§16.3): by its `style:name`, else, as
+    /// LibreOffice also reads it, by its display name.
+    pub fn named_or_shown(&self, family: &str, name: &str) -> Option<&Style> {
+        self.find(family, name)
+            .or_else(|| self.shown_as(family, name))
+    }
+
+    /// The style a `calcext` condition names, by its display name: LibreOffice
+    /// does not find the encoded `style:name` of a style that has another one.
+    pub fn shown_as(&self, family: &str, name: &str) -> Option<&Style> {
+        let shown = self.displayed.get(family).and_then(|names| names.get(name));
+        shown.map(|id| self.style(*id)).or_else(|| {
+            self.find(family, name)
+                .filter(|style| style.display_name.is_none())
+        })
     }
 
     pub fn style(&self, id: StyleId) -> &Style {
@@ -901,6 +938,66 @@ pub fn svg_arc(
     }
 }
 
+/// A `draw:stroke-dash` (§16.41): dot runs and distance relative to the
+/// line width, matched to the DrawingML preset with the same pattern
+/// (ECMA-376 §20.1.10.48). `line_width_pt` turns absolute lengths into
+/// relative ones.
+pub fn dash_preset(node: roxmltree::Node<'_, '_>, line_width_pt: f64) -> &'static str {
+    let length = |key: &str| -> f64 {
+        node.attribute((xml::NS_DRAW, key))
+            .and_then(|v| percent(v).or_else(|| length_pt(v).map(|pt| pt / line_width_pt)))
+            .unwrap_or(1.0)
+    };
+    let count = |key: &str| -> u32 {
+        node.attribute((xml::NS_DRAW, key))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+    let (d1, l1, d2, l2) = (
+        count("dots1"),
+        length("dots1-length"),
+        count("dots2"),
+        length("dots2-length"),
+    );
+    // The presets leave one or three line widths between two runs. A pattern
+    // for round caps adds the width of a cap to that: "Dot (Rounded)" and "Long
+    // Dot (Rounded)" of LibreOffice have 1.99 and 3.99.
+    let close = length("distance") < 2.0;
+    match (d1, d2) {
+        (_, 0) | (0, _) => {
+            let dash = if d1 > 0 { l1 } else { l2 };
+            if dash <= 1.5 {
+                if close {
+                    "sysDot"
+                } else {
+                    "dot"
+                }
+            } else if dash >= 6.0 {
+                "lgDash"
+            } else if close {
+                "sysDash"
+            } else {
+                "dash"
+            }
+        }
+        (_, n) => {
+            let long = l1.max(l2);
+            match (long >= 6.0, n >= 2 || d1 >= 2) {
+                (true, true) => "lgDashDotDot",
+                (true, false) => "lgDashDot",
+                (false, true) => "sysDashDotDot",
+                (false, false) => {
+                    if close {
+                        "sysDashDot"
+                    } else {
+                        "dashDot"
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The most commands a marker outline is read for (the bound of the
 /// spreadsheet reader's shape paths).
 const MAX_MARKER_COMMANDS: usize = 200_000;
@@ -1032,9 +1129,127 @@ pub fn view_box(value: &str) -> Option<ViewBox> {
     parts.next().is_none().then_some(v)
 }
 
+/// The blend of two `RRGGBB` colours, `t` of the way from `a` to `b`.
+pub fn mix_colour(a: &str, b: &str, t: f64) -> String {
+    let channel = |at: usize| {
+        let of = |hex: &str| {
+            hex.get(at..at + 2)
+                .and_then(|v| u8::from_str_radix(v, 16).ok())
+                .unwrap_or(0) as f64
+        };
+        (of(a) + (of(b) - of(a)) * t).round().clamp(0.0, 255.0) as u8
+    };
+    format!("{:02X}{:02X}{:02X}", channel(0), channel(2), channel(4))
+}
+
+/// Whether LibreOffice paints automatic text white over an opaque
+/// `background` (hex rrggbb), else black: `Color::IsDark()`
+/// (tools/source/generic/color.cxx, LibreOffice 25.2 to 26.8), the WCAG
+/// relative luminance scaled to 255 and truncated, at most 87;
+/// LibreOffice's default shape fill #729fcf instead uses the integer
+/// luminance (76 R + 151 G + 29 B) >> 8, at most 62. Measured identical on
+/// 953 backgrounds.
+pub fn is_dark(background: &str) -> bool {
+    let channel = |at: usize| {
+        background
+            .get(at..at + 2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            .unwrap_or(255)
+    };
+    let (r, g, b) = (channel(0), channel(2), channel(4));
+    if (r, g, b) == (0x72, 0x9f, 0xcf) {
+        return (29 * u32::from(b) + 151 * u32::from(g) + 76 * u32::from(r)) >> 8 <= 62;
+    }
+    let linear = |c: u8| {
+        let v = f64::from(c) / 255.0;
+        if v < 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722;
+    (luminance * 255.0) as u8 <= 87
+}
+
+/// The colour LibreOffice takes an area for when it chooses the automatic
+/// colour of the text on it: a gradient is the mean of its two colours, a
+/// hatch the mean of its lines and the area colour (white without one), and
+/// a transparent area lies on white, whatever is behind it. `property` reads
+/// the `draw:` properties of the area; `gradient` and `hatch` the colours of
+/// a named definition. None without a fill, and for a picture, whose pixels
+/// are not read here.
+#[cfg(feature = "odf-chart")]
+pub fn text_ground<'a>(
+    property: impl Fn(&str) -> Option<&'a str>,
+    gradient: impl Fn(&str) -> Option<(String, String)>,
+    hatch: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let white = || "FFFFFF".to_string();
+    let area = || property("fill-color").and_then(hex_color);
+    let color = match property("fill")? {
+        "solid" => area()?,
+        "gradient" => {
+            let (start, end) = gradient(property("fill-gradient-name")?)?;
+            mix_colour(&start, &end, 0.5)
+        }
+        "hatch" => {
+            let solid = property("fill-hatch-solid") == Some("true");
+            let under = solid.then(area).flatten().unwrap_or_else(white);
+            mix_colour(&hatch(property("fill-hatch-name")?)?, &under, 0.5)
+        }
+        _ => return None,
+    };
+    let share = property("opacity").and_then(percent).unwrap_or(1.0);
+    Some(mix_colour(&white(), &color, share.clamp(0.0, 1.0)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dashes of LibreOffice's own list, with the period of the preset.
+    #[test]
+    fn dashes_take_the_preset_of_the_same_pattern() {
+        for (dash, dot, distance, preset) in [
+            (100, 0, 100, "sysDot"),
+            (1, 0, 199, "sysDot"),
+            (100, 0, 300, "dot"),
+            (1, 0, 399, "dot"),
+            (300, 0, 100, "sysDash"),
+            (201, 0, 199, "sysDash"),
+            (400, 0, 300, "dash"),
+            (800, 0, 300, "lgDash"),
+            (201, 1, 199, "sysDashDot"),
+            (400, 100, 300, "dashDot"),
+        ] {
+            let dots = if dot > 0 {
+                format!(r#"draw:dots2="1" draw:dots2-length="{dot}%""#)
+            } else {
+                String::new()
+            };
+            let xml = format!(
+                r#"<draw:stroke-dash xmlns:draw="{}" draw:dots1="1" draw:dots1-length="{dash}%" {dots} draw:distance="{distance}%"/>"#,
+                xml::NS_DRAW
+            );
+            let document = roxmltree::Document::parse(&xml).unwrap();
+            assert_eq!(dash_preset(document.root_element(), 1.0), preset, "{xml}");
+        }
+    }
+
+    #[test]
+    fn absolute_dash_lengths_are_relative_to_the_line() {
+        let xml = format!(
+            r#"<draw:stroke-dash xmlns:draw="{}" draw:dots1="1" draw:dots1-length="3pt" draw:distance="3pt"/>"#,
+            xml::NS_DRAW
+        );
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let preset = |width| dash_preset(document.root_element(), width);
+        assert_eq!(
+            [preset(0.5), preset(1.0), preset(3.0)],
+            ["lgDash", "dash", "sysDot"]
+        );
+    }
 
     #[test]
     fn lengths_and_colors() {

@@ -376,6 +376,78 @@ const PRESENTATION_SELECTED =
 const LANGUAGE_PROOF_EXCLUDED = /\p{Variation_Selector}/u;
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
+/** Characters that always stand as clusters of their own beside each other:
+ * printable ASCII, precomposed Latin letters, kana and their punctuation, Han,
+ * Hangul syllables and full-width forms. None joins or extends a neighbour, and
+ * none is a presentation-selected scalar or variation selector (below). */
+const PLAIN_CLUSTER =
+  /[\x20-\x7e\xc0-\u024f\u3001-\u3029\u3041-\u3096\u309b-\u30ff\u3400-\u9fff\uac00-\ud7a3\uff01-\uff60](?=[\x20-\x7e\xc0-\u024f\u3001-\u3029\u3041-\u3096\u309b-\u30ff\u3400-\u9fff\uac00-\ud7a3\uff01-\uff60]|$)/g;
+/** The clusters judged in one measurement. */
+const CLUSTERS_TOGETHER = 64;
+
+/** Judge the plain clusters of `text` that have no answer yet in one
+ * measurement per font string, where one by one takes as many per cluster.
+ * Every sentinel glyph adds its own fixed advance, so for n clusters
+ * - sentinel-only advances of exactly n times each sentinel's own prove that a
+ *   sentinel draws every one of them: a cluster that bypasses the list adds one
+ *   advance to both, which cannot make up a different amount in each;
+ * - equal route geometry, too short to hold a sentinel's ink, proves that no
+ *   sentinel draws any of them, exactly as for one cluster.
+ * Anything else proves nothing about a single cluster: each is then judged by
+ * itself. True when all of a full batch were accepted, so more may follow. */
+function acceptOwnedTogether(
+  text: string,
+  known: (cluster: string) => boolean,
+  controls: Map<string, SentinelControl>,
+  measure: (control: boolean, clusters: string) => (readonly number[])[] | undefined,
+  accept: (cluster: string) => void,
+): boolean {
+  const pending = new Set<string>();
+  for (const [cluster] of text.matchAll(PLAIN_CLUSTER)) {
+    if (!known(cluster) && pending.add(cluster).size >= CLUSTERS_TOGETHER) break;
+  }
+  if (pending.size < 2) return false;
+  const unrouted: string[] = [];
+  for (const cluster of pending) {
+    const control = controls.get(cluster);
+    if (control === undefined) unrouted.push(cluster);
+    else if (control !== 'routed') return false;
+  }
+  if (unrouted.length > 0) {
+    const control = measure(true, unrouted.join(''));
+    if (!control?.every(([advance], index) =>
+      advance === unrouted.length * SENTINELS[index]!.advance * PROBE_EM / SENTINEL_UPM)) return false;
+    for (const cluster of unrouted) rememberControl(controls, cluster, 'routed');
+  }
+  const measured = measure(false, [...pending].join(''));
+  if (!measured || !drawnWithoutSentinel(measured)) return false;
+  pending.forEach(accept);
+  return pending.size >= CLUSTERS_TOGETHER;
+}
+
+function rememberControl(controls: Map<string, SentinelControl>, cluster: string, control: SentinelControl): void {
+  if (controls.size >= 4096) controls.delete(controls.keys().next().value!);
+  controls.set(cluster, control);
+}
+
+/** Equal geometry proves no sentinel glyph only while the text's own ink
+ * could not mask one: an ink box at least as tall as sentinel A's bar
+ * (stacked marks) may contain it, so such a text is not owned. */
+function drawnWithoutSentinel(measured: readonly (readonly number[])[]): boolean {
+  const [, , , ascent, descent] = measured[0]!;
+  return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
+}
+
+/** {@link nativeRouteClusterOwned} for the plain clusters of `text` without a
+ * `known` answer, as far as one measurement settles them. */
+export function acceptNativeRouteClusters(
+  fonts: readonly [string, string], text: string,
+  known: (cluster: string) => boolean, accept: (cluster: string) => void,
+): boolean {
+  return acceptOwnedTogether(text, known, sentinelControls,
+    (control, clusters) => measurePair(control ? SENTINEL_ONLY_FONTS : fonts, clusters), accept);
+}
+
 /** Whether the route's first available family (or an absent family before
  * it) draws every part of `cluster`; undefined when the realm cannot judge.
  *
@@ -402,17 +474,11 @@ export function nativeRouteClusterOwned(
     const control = measurePair(SENTINEL_ONLY_FONTS, cluster);
     if (!control) return undefined;
     routed = sentinelControl(control[0]!, control[1]!);
-    if (sentinelControls.size >= 4096) sentinelControls.delete(sentinelControls.keys().next().value!);
-    sentinelControls.set(cluster, routed);
+    rememberControl(sentinelControls, cluster, routed);
   }
   if (routed !== 'routed') return routed === 'blank';
   const measured = measurePair(fonts, cluster);
-  if (!measured) return undefined;
-  // Equal geometry proves no sentinel glyph only while the cluster's own ink
-  // could not mask one: an ink box at least as tall as sentinel A's bar
-  // (stacked marks) may contain it, so such a cluster is not owned.
-  const [, , , ascent, descent] = measured[0]!;
-  return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
+  return measured && drawnWithoutSentinel(measured);
 }
 
 /** One character of each script whose code pages make up Office's Far East
@@ -506,18 +572,13 @@ function languageClusterOwned(
     // pass the control, so non-finite geometry cannot judge (nor be cached).
     if (!control || !control.every((geometry) => geometry.every(Number.isFinite))) return undefined;
     routed = sentinelControl(control[0]!, control[1]!);
-    if (cacheable) {
-      if (probe.controls.size >= 4096) probe.controls.delete(probe.controls.keys().next().value!);
-      probe.controls.set(cluster, routed);
-    }
+    if (cacheable) rememberControl(probe.controls, cluster, routed);
   }
   if (routed === 'bypassed') return false;
   const measured = measureProbePair(fonts, cluster, probe, 0, routed === 'blank' ? fontBox : undefined);
   if (!measured) return undefined;
   // A blank belongs to the list when the list has an available family.
-  if (routed === 'blank') return sameGeometry(measured[0]!, measured[1]!);
-  const [, , , ascent, descent] = measured[0]!;
-  return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
+  return routed === 'blank' ? sameGeometry(measured[0]!, measured[1]!) : drawnWithoutSentinel(measured);
 }
 
 /** Bounds on what a {@link NamedFamilyOracle} remembers: results and the
@@ -657,21 +718,23 @@ export function createNamedFamilyOracle(
     }
     return route;
   };
-  const clusterOwned = (
-    route: Readonly<{ fonts: readonly [string, string]; listId: number | undefined }>, cluster: string,
-  ): boolean | undefined => {
-    const key = route.listId !== undefined && cluster.length <= OWNERSHIP_CACHED_CLUSTER_UNITS
+  type JudgedRoute = Readonly<{ fonts: readonly [string, string]; listId: number | undefined }>;
+  const resultKey = (route: JudgedRoute, cluster: string): string | undefined =>
+    route.listId !== undefined && cluster.length <= OWNERSHIP_CACHED_CLUSTER_UNITS
       ? `${route.listId}\u0000${cluster}` : undefined;
+  const remember = (key: string, owned: boolean): void => {
+    if (results.size >= NAMED_FAMILY_RESULT_LIMIT) results.delete(results.keys().next().value!);
+    results.set(key, owned);
+  };
+  const clusterOwned = (route: JudgedRoute, cluster: string): boolean | undefined => {
+    const key = resultKey(route, cluster);
     if (LANGUAGE_PROOF_EXCLUDED.test(cluster)) return false;
     let owned = key !== undefined ? results.get(key) : undefined;
     if (owned === undefined) {
       const judged = languageClusterOwned(route.fonts, cluster, probe);
       if (judged === undefined) return undefined;
       owned = judged;
-      if (key !== undefined) {
-        if (results.size >= NAMED_FAMILY_RESULT_LIMIT) results.delete(results.keys().next().value!);
-        results.set(key, owned);
-      }
+      if (key !== undefined) remember(key, owned);
     }
     return owned;
   };
@@ -695,7 +758,16 @@ export function createNamedFamilyOracle(
       // of it extends or joins a cluster), so it needs no segmentation.
       const clusters: Iterable<string> = PRINTABLE_ASCII.test(text)
         ? text : (function* () { for (const part of segmenter.segment(text)) yield part.segment; })();
+      // Only remembered answers can be given to several clusters at once.
+      let together = route.listId !== undefined;
+      const known = (cluster: string): boolean => results.has(resultKey(route, cluster)!);
       for (const cluster of clusters) {
+        if (together && !known(cluster)) {
+          together = acceptOwnedTogether(text, known, probe.controls,
+            (control, plain) => control ? measureProbePair(SENTINEL_ONLY_FONTS, plain, probe, 1)
+              : measureProbePair(route.fonts, plain, probe, 0),
+            (plain) => remember(resultKey(route, plain)!, true));
+        }
         if (clusterOwned(route, cluster) !== true) return false;
       }
       return true;

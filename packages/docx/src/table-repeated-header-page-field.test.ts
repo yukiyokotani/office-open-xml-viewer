@@ -160,21 +160,21 @@ const textOf = (item: unknown) => {
 };
 
 it.each([
-  ['before mode 15', undefined],
-  ['mode 15', 15 as const],
-])('repeats each header row with the PAGE result of its own first page (%s)', (_name, mode) => {
+  ['before mode 15', undefined, '9'],
+  ['mode 15', 15 as const, '10'],
+])('repeats each header row with the PAGE result of its own first page (%s)', (_name, mode, first) => {
   // Eight filler lines leave 20 pt on page 9: the first 20 pt header row
-  // lands there, the second starts page 10. Each repeats with the page it
-  // first showed.
+  // lands there, the second starts page 10, in mode 15 with the first
+  // (word-header-row-kept-whole). Each repeats with the page it first showed.
   const filler = Array.from({ length: 8 }, () => para(text('filler'))).join('');
   const header = (label: string) => row(para(PAGE), para(text(label)) + para(text(' second line')), true);
   const pages = layout(filler + table(header('H1') + header('H2') + bodyRows(20)), mode);
   const leading = pages.map((page) => tableOf(page)?.rows.slice(0, 2).map((laidOut) => [textOf(laidOut), (laidOut as { ownership?: string }).ownership]));
-  expect(leading[0]).toEqual([['9H1 second line', 'source']]);
-  expect(leading[1]![0]).toEqual(['10H2 second line', 'source']);
+  expect(leading[0]).toEqual(mode ? undefined : [['9H1 second line', 'source']]);
+  expect(leading[1]![mode ? 1 : 0]).toEqual(['10H2 second line', 'source']);
   expect(leading.length).toBeGreaterThan(2);
   for (const later of leading.slice(2)) {
-    expect(later).toEqual([['9H1 second line', 'repeated-header'], ['10H2 second line', 'repeated-header']]);
+    expect(later).toEqual([[`${first}H1 second line`, 'repeated-header'], ['10H2 second line', 'repeated-header']]);
   }
 });
 

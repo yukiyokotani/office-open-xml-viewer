@@ -103,6 +103,29 @@ describe('normAutofit without stored fontScale (PowerPoint PDF controls)', () =>
     expect(Math.max(...baselines)).toBeLessThanOrEqual(60);
   });
 
+  it('paints text columns filled to the foot, and anchors them by their height', () => {
+    // Lines of 28.8 pt in a 100 pt box: three fit (86.4 pt), a fourth does not.
+    const place = (count: number, verticalAnchor: 't' | 'ctr' | 'b', rtlCol = false) => {
+      const { ctx } = context();
+      const at: [number, number][] = [];
+      (ctx as unknown as { fillText: (t: string, x: number, y: number) => void }).fillText =
+        (_t, x, y) => at.push([x, y]);
+      const one = body().paragraphs[0]!;
+      renderTextBody(ctx, body({ autoFit: 'none', numCol: 2, spcCol: 0, verticalAnchor, rtlCol,
+        paragraphs: Array.from({ length: count }, () => one) }), 0, 0, 400, 100, SCALE);
+      return at;
+    };
+    const top = place(5, 't');
+    expect(top.map(([x]) => x)).toEqual([0, 0, 0, 200, 200]);
+    expect(top[3]![1]).toBeCloseTo(top[0]![1]);
+    expect(place(5, 't', true).map(([x]) => x)).toEqual([200, 200, 200, 0, 0]);
+    // Eight lines need four in each column, 115.2 pt.
+    const bottom = place(8, 'b');
+    expect(bottom.map(([x]) => x)).toEqual([0, 0, 0, 0, 200, 200, 200, 200]);
+    expect(bottom[0]![1]).toBeCloseTo(top[0]![1] - 15.2);
+    expect(place(8, 'ctr')[0]![1]).toBeCloseTo(top[0]![1] - 7.6);
+  });
+
   it('shrink-to-fit shrinks wrapped text wider than its box', () => {
     // A 9.6 pt wide box: no single 24 pt glyph (13.2 pt) fits, however the
     // line breaks; at the 0.7 level (16.8 pt, 9.24 pt) it does.
@@ -114,5 +137,45 @@ describe('normAutofit without stored fontScale (PowerPoint PDF controls)', () =>
 
   it('uses a stored scale even when it does not match the content', () => {
     expect(paintedSizes(body({ fontScale: 0.5 }), 140)).toEqual([12, 12, 12]);
+  });
+});
+
+describe('stored normAutofit (PowerPoint PDF exports)', () => {
+  const layout = (text: TextBody) => {
+    const { ctx } = context();
+    const drawn: { size: number; y: number }[] = [];
+    (ctx as unknown as { fillText: (t: string, x: number, y: number) => void }).fillText = (_t, _x, y) =>
+      drawn.push({ size: Number(/([\d.]+)px/.exec(ctx.font)?.[1]), y });
+    renderTextBody(ctx, text, 0, 0, 400, 400, SCALE);
+    return drawn;
+  };
+  const pitch = (text: TextBody) => {
+    const drawn = layout(text);
+    return drawn[2]!.y - drawn[1]!.y;
+  };
+
+  it('rounds each scaled size to a whole point', () => {
+    expect(paintedSizes(body({ fontScale: 0.925 }), 400)).toEqual([22, 22, 22]);
+    const text = body({ fontScale: 0.775 });
+    text.paragraphs[0]!.runs = [{ ...text.paragraphs[0]!.runs[0]!, fontSize: 26 } as TextRunData];
+    // 26 pt × 77.5 % = 20.15; 24 pt × 77.5 % = 18.6.
+    expect(paintedSizes(text, 400)).toEqual([20, 19, 19]);
+  });
+
+  it('takes lnSpcReduction off the line-spacing percentage', () => {
+    const text = body({ lnSpcReduction: 0.2 });
+    for (const para of text.paragraphs) para.spaceLine = { type: 'pct', val: 90000 };
+    // 90 % - 20 % = 70 % of 1.2 × 24 pt.
+    expect(pitch(text)).toBeCloseTo(0.7 * 28.8, 6);
+    for (const para of text.paragraphs) para.spaceLine = null;
+    expect(pitch(text)).toBeCloseTo(0.8 * 28.8, 6);
+    for (const para of text.paragraphs) para.spaceLine = { type: 'pts', val: 30 };
+    expect(pitch(text)).toBeCloseTo(30, 6);
+  });
+
+  it('does not scale point paragraph spacing', () => {
+    const text = body({ fontScale: 0.5 });
+    for (const para of text.paragraphs) para.spaceBefore = 1000;
+    expect(pitch(text)).toBeCloseTo(12 * 1.2 + 10, 6);
   });
 });

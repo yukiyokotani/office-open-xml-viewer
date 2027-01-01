@@ -324,8 +324,8 @@ pub(super) fn extract_dpt_explosion(dpt_node: Node) -> Option<u32> {
 /// PDF exports of our controls, in Word whether the chart has no embedded
 /// workbook, a 1900 or a 1904 one. The exports show the labels of date axes;
 /// data labels, value axes and category caches are inferred. The docx and pptx
-/// parsers correct the result for files of Office 2007
-/// ([`super::Office2007Omissions`]), the xlsx parser replaces it by the
+/// parsers read it as 1900 in files of Office 2007
+/// ([`super::omitted_chart_switches`]), the xlsx parser replaces it by the
 /// date system of the workbook.
 pub(super) fn extract_chart_date1904(chart_space_root: Node) -> bool {
     match child(chart_space_root, "date1904") {
@@ -389,13 +389,14 @@ pub(super) fn extract_series_trendlines(
         .filter_map(|trendline| child(trendline, "trendlineLbl"))
         .filter_map(|label| child(label, "spPr"));
     let allow_label_paints = label_paint_recipes_within_budget(label_shapes);
-    extract_series_trendlines_with_paint_policy(ser_node, resolver, allow_label_paints)
+    extract_series_trendlines_with_paint_policy(ser_node, resolver, allow_label_paints, None)
 }
 
 pub(super) fn extract_series_trendlines_with_paint_policy(
     ser_node: Node,
     resolver: &dyn ColorResolver,
     allow_label_paints: bool,
+    omitted_switches: Option<bool>,
 ) -> Option<Vec<ChartTrendline>> {
     let mut out = Vec::new();
     for tl in ser_node
@@ -444,7 +445,7 @@ pub(super) fn extract_series_trendlines_with_paint_policy(
                                         node.is_element() && node.tag_name().name() == "pt"
                                     })
                                     .filter_map(|point| child(point, "v"))
-                                    .filter_map(|value| value.text())
+                                    .filter_map(|value| value.text().map(decode_xstring))
                                     .collect::<Vec<_>>()
                                     .join("\n")
                             })
@@ -457,9 +458,7 @@ pub(super) fn extract_series_trendlines_with_paint_policy(
             .and_then(|node| child(node, "layout"))
             .and_then(extract_manual_layout);
         let label_num_fmt = label.and_then(|node| child(node, "numFmt"));
-        let label_format_code = label_num_fmt
-            .and_then(|node| node.attribute("formatCode"))
-            .map(str::to_string);
+        let label_format_code = label_num_fmt.and_then(|node| xstring_attr(node, "formatCode"));
         let label_format_source_linked = label_num_fmt
             .and_then(|node| node.attribute("sourceLinked"))
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"));
@@ -504,8 +503,8 @@ pub(super) fn extract_series_trendlines_with_paint_policy(
             forward: f64_val("forward"),
             backward: f64_val("backward"),
             intercept: f64_val("intercept"),
-            disp_r_sqr: bool_child(tl, "dispRSqr"),
-            disp_eq: bool_child(tl, "dispEq"),
+            disp_r_sqr: bool_child(tl, "dispRSqr").or(omitted_switches),
+            disp_eq: bool_child(tl, "dispEq").or(omitted_switches),
             label_manual_layout,
             label_text,
             label_rich_runs,
@@ -568,11 +567,32 @@ pub(super) fn extract_disp_blanks_as(root: Node) -> Option<String> {
 /// `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). The element is a
 /// `CT_Boolean`, so a bare element implies true. Absence remains `None` to
 /// preserve the authored chart-level state. The renderer then shows the labels,
-/// as PowerPoint and Excel do; [`super::Office2007Omissions`] is the exception.
+/// as PowerPoint and Excel do, except in files of Office 2007
+/// ([`super::omitted_chart_switches`]).
 pub(super) fn extract_show_data_labels_over_max(root: Node) -> Option<bool> {
     root.descendants()
         .find(|node| node.is_element() && node.tag_name().name() == "chart")
         .and_then(|chart| bool_child(chart, "showDLblsOverMax"))
+}
+
+/// The built-in style of a classic chart, and whether the chart states it as
+/// Office 2010 and later do: `<c14:style val="101..148">` ([MS-ODRAWXML]) in the
+/// choice of an `<mc:AlternateContent>`, with a `<c:style>` (`ST_Style`,
+/// §21.2.3.46) for other readers in its fallback.
+pub(super) fn extract_classic_chart_style(root: Node) -> (Option<u8>, bool) {
+    let style = |parent: Node, first: u8| {
+        child(parent, "style")?
+            .attribute("val")?
+            .parse::<u8>()
+            .ok()?
+            .checked_sub(first)
+            .filter(|value| (1..=48).contains(value))
+    };
+    let extended = root
+        .children()
+        .filter(|node| node.tag_name().name() == "AlternateContent")
+        .find_map(|alternatives| style(child(alternatives, "Choice")?, 100));
+    (extended.or_else(|| style(root, 0)), extended.is_some())
 }
 
 /// `<c:chartSpace><c:roundedCorners>` (§21.2.2.159). The element is optional;
@@ -980,9 +1000,8 @@ pub(super) fn parse_chart_image_fill(
     let tile = tile_node.map(crate::fill::parse_tile);
     let stretch = stretch_node.is_some();
     let fill_rect = stretch_node.and_then(crate::fill::parse_fill_rect);
-    let dpi = blip_fill
-        .attribute("dpi")
-        .and_then(|value| value.parse::<u32>().ok());
+    // The dpi attribute stays unread: Office does not support it ([MS-OI29500]
+    // §21.3.2.2(a)) and sizes a tile by the resolution the picture states.
     let rot_with_shape = blip_fill
         .attribute("rotWithShape")
         .and_then(|value| match value {
@@ -994,7 +1013,6 @@ pub(super) fn parse_chart_image_fill(
         image_path,
         mime_type,
         svg_image_path,
-        dpi,
         rot_with_shape,
         src_rect,
         fill_rect,

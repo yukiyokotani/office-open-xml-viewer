@@ -37,6 +37,8 @@ mod worksheet_plain_rows;
 mod worksheet_projector;
 mod worksheet_reference;
 mod worksheet_resource_policy;
+#[cfg(test)]
+mod xstring_tests;
 
 pub use archive::XlsxArchive;
 use cell_ref::*;

@@ -53,10 +53,11 @@ import {
   WORD_NUMBERING_MARKER_OVERFLOW_TAB_ADVANCE,
   WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK,
   WORD_NUMBERING_SUFFIX_COINCIDENT_LIST_TAB,
+  WORD_NUMBERING_SUFFIX_STOP_INSIDE_HANGING_INDENT,
   WORD_NUMERIC_DECIMAL_TAB_INFERENCE,
   WORD_OVERFLOW_PUNCTUATION_LANGUAGE_SETS,
   WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
-  WORD_RUBY_PARAGRAPH_UNIFORM_LINE_ADVANCE,
+  WORD_RUBY_LINE_HEIGHT,
   WORD_RTL_DECIMAL_TAB_PHYSICAL_ALIGNMENT,
   WORD_SNAP_TO_CHARS_EAST_ASIAN_CELL_FIT,
   WORD_SOURCE_RUN_SPACE_SEQUENCE,
@@ -250,7 +251,7 @@ describe('defineCompatibilityRule', () => {
       'packages/docx/src/layout/coordinate-space.test.ts#maps Transitional text direction %s to %s',
         'packages/docx/src/pagination.test.ts#does not push an anchor-only pre-break paragraph to a new page just for its empty mark',
       'packages/docx/src/pagination.test.ts#moves a preceding image with its pre-break callout when the pair only fits fresh',
-      'packages/docx/src/body-layout-input.test.ts#projects mutually exclusive collapsed-mark and drop-previous-after roles',
+      'packages/docx/src/body-layout-input.test.ts#gives the collapsed role to the section mark alone',
       'packages/docx/src/contextual-spacing-body-paint.test.ts#paints the adjudicated six-case gap table',
     ]);
   });
@@ -349,7 +350,7 @@ describe('layout compatibility inventory', () => {
       WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
       WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
       WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY,
-      WORD_RUBY_PARAGRAPH_UNIFORM_LINE_ADVANCE,
+      WORD_RUBY_LINE_HEIGHT,
       WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION,
       WORD_CJK_BOTH_INTER_CHARACTER_EXPANSION,
       WORD_THAI_DISTRIBUTE_CLUSTER_POLICY,
@@ -357,6 +358,7 @@ describe('layout compatibility inventory', () => {
       WORD_NUMBERING_MARKER_OVERFLOW_TAB_ADVANCE,
       WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK,
       WORD_NUMBERING_SUFFIX_COINCIDENT_LIST_TAB,
+      WORD_NUMBERING_SUFFIX_STOP_INSIDE_HANGING_INDENT,
       WORD_TAB_STOP_PAGE_EDGE_CLAMP,
       WORD_DICTIONARY_SEA_ATOMIC_CHUNK,
       WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
@@ -641,8 +643,7 @@ describe('layout compatibility inventory', () => {
       pageBottomIsUnreserved: true,
       pageBottomIsFootnoteFree: true,
       physicalRegionBottomIsActive: true,
-      hasFollowingInk: true,
-      followsNextPageSectionBoundary: false,
+      markStaysOnPage: false,
       markExtentPt: 12,
       markOnLineGrid: false,
     };
@@ -650,20 +651,16 @@ describe('layout compatibility inventory', () => {
     expect(wordTrailingEmptyMarkAdmissionAllowancePt(trailingMark)).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...trailingMark,
-      hasFollowingInk: false,
-    })).toBe(0);
-    expect(wordTrailingEmptyMarkAdmissionAllowancePt({
-      ...trailingMark,
-      hasFollowingInk: false,
-      followsNextPageSectionBoundary: true,
+      markStaysOnPage: true,
     })).toBe(12);
-    // A header or footer that moved the body edge keeps the admission
-    // (Windows Word, sb-footer-nextpage); a footnote area does not.
-    const beforeNextPage = { ...trailingMark, hasFollowingInk: false, followsNextPageSectionBoundary: true };
-    expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforeNextPage, pageBottomIsUnreserved: false })).toBe(12);
+    // Neither what moved the body edge nor keepNext matters there.
+    const beforePageSection = { ...trailingMark, markStaysOnPage: true };
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforePageSection, pageBottomIsUnreserved: false })).toBe(12);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
-      ...beforeNextPage, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,
-    })).toBe(0);
+      ...beforePageSection, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,
+      physicalRegionBottomIsActive: false, keepNext: true,
+    })).toBe(12);
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforePageSection, undecorated: false })).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...trailingMark, markMultipleLeadingPt: 3, pageBottomIsUnreserved: false,
     })).toBe(3);

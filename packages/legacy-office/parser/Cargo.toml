@@ -54,7 +54,8 @@ xlsx-parser = { path = "../../xlsx/parser" }
 docx-parser = { path = "../../docx/parser" }
 
 [package.metadata.wasm-pack.profile.release]
-wasm-opt = ["-Oz"]
+# The inlining limit keeps functions small to compile: see packages/xlsx/parser/Cargo.toml.
+wasm-opt = ["-Oz", "--one-caller-inline-max-function-size=20"]
 
 [package.metadata.wasm-pack.profile.release.wasm-bindgen]
 omit-default-module-path = true

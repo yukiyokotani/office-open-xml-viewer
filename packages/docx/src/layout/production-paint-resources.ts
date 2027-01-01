@@ -10,6 +10,8 @@ import type {
 } from '../types.js';
 import type { ImageMetadataRecord, MathOccurrence, PictureBulletSizeResolver } from './resources.js';
 import type { BodyAcquisitionInputProjections } from './acquisition-input-projections.js';
+import { mathDrawingKeys } from './math-drawings.js';
+import { shapeGeometry, shapeStroke, type ShapeGeometryFacts, type ShapeStrokeFacts } from './shape-drawing-plan.js';
 import { chartResourceKey, imageResourceKey, vmlPictureResourceKey, vmlStrokeResourceKey, vmlEdgeResourceKey } from './source-key.js';
 import { documentPageBackgroundStory, documentPageObjects } from '../page-object-wire.js';
 import { pageObjectStorySource } from './body-layout-input.js';
@@ -27,7 +29,7 @@ export function chartPaintResourceKey(source: import('./types.js').SourceRef): s
   return chartResourceKey(source);
 }
 
-type ImageDescriptorOptions = Partial<ImageRun> & Pick<ImagePaintResourceDescriptor, 'vmlFill' | 'vmlStrokePattern' | 'effectHost' | 'tile' | 'blipDpi'>;
+type ImageDescriptorOptions = Partial<ImageRun> & Pick<ImagePaintResourceDescriptor, 'vmlFill' | 'vmlStrokePattern' | 'effectHost' | 'tile' | 'outline' | 'geometry'>;
 
 type ImageDescriptorCandidate = Omit<ImagePaintResourceDescriptor, 'intrinsicSize' | 'mimeType'>;
 
@@ -54,9 +56,10 @@ function imageCandidate(
     ...(run.vmlStrokePattern === undefined ? {} : { vmlStrokePattern: run.vmlStrokePattern }),
     ...(run.vmlFill === undefined ? {} : { vmlFill: run.vmlFill }),
     ...(run.tile === undefined ? {} : { tile: { ...run.tile } }),
-    ...(run.blipDpi === undefined ? {} : { blipDpi: run.blipDpi }),
     ...(run.blipEffects?.length ? { blipEffects: run.blipEffects.map(effect => ({ ...effect })) } : {}),
     ...(run.effectHost === undefined ? {} : { effectHost: { ...run.effectHost } }),
+    ...(run.outline === undefined ? {} : { outline: run.outline }),
+    ...(run.geometry === undefined ? {} : { geometry: run.geometry }),
   };
 }
 
@@ -93,7 +96,13 @@ function collectDescriptorCandidates(
   };
   const visitRun = (run: DocRun, source: import('./types.js').SourceRef): void => {
     if (run.type === 'image') {
-      addImage('image', source, run.imagePath, run.mimeType, run.widthPt, run.heightPt, run);
+      const { __outline: line, __geometry: cut } =
+        run as Readonly<{ __outline?: ShapeStrokeFacts; __geometry?: ShapeGeometryFacts }>;
+      const outline = line && shapeStroke(line);
+      addImage('image', source, run.imagePath, run.mimeType, run.widthPt, run.heightPt,
+        outline || cut
+          ? { ...run, ...(outline ? { outline } : {}), ...(cut ? { geometry: shapeGeometry(cut) } : {}) }
+          : run);
       return;
     }
     if (run.type === 'chart') {
@@ -108,10 +117,6 @@ function collectDescriptorCandidates(
     if (run.type !== 'shape') return;
     const shape = run as ShapeRun & import('./types.js').VmlShapeAcquisitionFacts & Readonly<{ textBoxContent?: BodyElement[] }>;
     if (shape.fill?.fillType === 'image') {
-      // §20.1.8.14 authored DPI (private wire); 0 or absence defers to the blip.
-      const authoredDpi = (shape.fill as { __dpi?: unknown }).__dpi;
-      const blipDpi = typeof authoredDpi === 'number' && Number.isFinite(authoredDpi) && authoredDpi > 0
-        ? authoredDpi : undefined;
       addImage(
         'image', source, shape.fill.imagePath, shape.fill.mimeType,
         shape.widthPt, shape.heightPt,
@@ -130,13 +135,12 @@ function collectDescriptorCandidates(
               rotation: shape.rotation, flipH: shape.flipH, flipV: shape.flipV,
               ...(shape.fill.fillRect === undefined ? {} : { fillRect: { ...shape.fill.fillRect } }),
               // Physical effects of a tile sample at its DPI; preparation
-              // replaces this with the blip's own DPI when none is authored.
-              ...(shape.fill.tile ? { tileDpi: blipDpi ?? 96 } : {}),
+              // replaces this with the one the blip declares.
+              ...(shape.fill.tile ? { tileDpi: 96 } : {}),
             },
           } : {}),
           ...(shape.fill.vml === undefined ? {} : { vmlFill: shape.fill.vml }),
           ...(shape.fill.tile === undefined ? {} : { tile: shape.fill.tile }),
-          ...(shape.fill.tile === undefined || blipDpi === undefined ? {} : { blipDpi }),
         },
       );
     }
@@ -330,7 +334,7 @@ function collectDescriptorCandidates(
     });
   }
   for (const occurrence of mathOccurrences) {
-    descriptors.push({ kind: 'math', resourceKey: occurrence.resourceKey });
+    for (const resourceKey of mathDrawingKeys(occurrence)) descriptors.push({ kind: 'math', resourceKey });
   }
   return { imageMetadata, descriptors };
 }

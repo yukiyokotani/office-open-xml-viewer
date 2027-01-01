@@ -5,6 +5,7 @@ use crate::rels::{find_internal_rel_target_by_type, resolve_zip_path};
 use crate::types::*;
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::retained_package::read_zip_string;
+use ooxml_common::xstring::{decode_xstring, xstring, xstring_attr};
 use std::collections::{HashMap, HashSet};
 
 /// Parse xl/comments{N}.xml referenced from the sheet's rels and collect the
@@ -185,8 +186,8 @@ fn load_persons(archive: &mut XlsxZip, workbook_rels_xml: &str) -> HashMap<Strin
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "person")
     {
-        if let (Some(id), Some(name)) = (p.attribute("id"), p.attribute("displayName")) {
-            out.insert(id.to_string(), name.to_string());
+        if let (Some(id), Some(name)) = (p.attribute("id"), xstring_attr(p, "displayName")) {
+            out.insert(id.to_string(), name);
         }
     }
     out
@@ -237,8 +238,8 @@ fn parse_threaded_comments_xml(
             .children()
             .find(|c| c.is_element() && c.tag_name().name() == "text")
             .and_then(|t| t.text())
-            .unwrap_or("")
-            .to_string();
+            .map(xstring)
+            .unwrap_or_default();
         records.push(RawThreadedComment {
             cell_ref: node.attribute("ref").map(str::to_owned),
             id: id.to_string(),
@@ -376,7 +377,7 @@ fn parse_comments_xml(comments_xml: &str) -> Vec<XlsxComment> {
         .map(|n| {
             n.children()
                 .filter(|c| c.is_element() && c.tag_name().name() == "author")
-                .map(|c| c.text().unwrap_or("").to_string())
+                .map(|c| xstring(c.text().unwrap_or("")))
                 .collect()
         })
         .unwrap_or_default();
@@ -402,7 +403,7 @@ fn parse_comments_xml(comments_xml: &str) -> Vec<XlsxComment> {
             for r in t_node.descendants() {
                 if r.is_element() && r.tag_name().name() == "t" {
                     if let Some(s) = r.text() {
-                        text.push_str(s);
+                        text.push_str(&decode_xstring(s));
                     }
                 }
             }

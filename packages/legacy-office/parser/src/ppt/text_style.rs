@@ -143,44 +143,31 @@ fn read_runs(text: &str, style: &[u8], work_budget: &mut usize) -> Result<Runs, 
     })
 }
 
-/// Authored [MS-PPT] 2.9.15 CFMasks size and color bits by UTF-16 text
-/// position, including the implicit final CR. A round-trip DrawingML
-/// alternative can override an inherited binary master size without
-/// contradicting a directly authored character size. The ordinary paragraph
-/// projector retains only effective values, so this sidecar preserves direct
-/// size for metroBlob comparison and direct color for hyperlink inheritance.
-pub(in crate::ppt) struct DirectCharacterMasks {
-    pub size: Vec<bool>,
-    pub color: Vec<bool>,
-}
-
-pub(in crate::ppt) fn direct_character_masks(
+/// Authored [MS-PPT] 2.9.15 CFMasks size bits by UTF-16 text position,
+/// including the implicit final CR. A round-trip DrawingML alternative can
+/// override an inherited binary master size without contradicting a directly
+/// authored character size. The ordinary paragraph projector retains only
+/// effective values, so this sidecar preserves the direct size for metroBlob
+/// comparison.
+pub(in crate::ppt) fn direct_size_mask(
     text: &str,
     style: &[u8],
     work_budget: &mut usize,
-) -> Result<DirectCharacterMasks, String> {
+) -> Result<Vec<bool>, String> {
     let length = text.encode_utf16().count() + 1;
     let runs = read_runs(text, style, work_budget)?;
     let mut size = Vec::new();
     size.try_reserve_exact(length)
         .map_err(|_| crate::rejection::resource("PowerPoint text size mask allocation failed"))?;
-    let mut color = Vec::new();
-    color
-        .try_reserve_exact(length)
-        .map_err(|_| crate::rejection::resource("PowerPoint text color mask allocation failed"))?;
     let mut previous = 0;
     for (end, character) in runs.characters {
         size.extend(std::iter::repeat_n(
             character.mask & 0x20000 != 0,
             end - previous,
         ));
-        color.extend(std::iter::repeat_n(
-            character.mask & 0x40000 != 0,
-            end - previous,
-        ));
         previous = end;
     }
-    Ok(DirectCharacterMasks { size, color })
+    Ok(size)
 }
 
 struct Reader<'a, 'b> {
@@ -227,6 +214,8 @@ struct Character {
     ea: Option<u16>,
     symbol: Option<u16>,
     color: Option<u32>,
+    /// MS-PPT 2.9.14 position: how far the text is raised, in percent.
+    position: i16,
 }
 impl Character {
     fn inherit(&self, base: Option<&Self>) -> Self {
@@ -245,6 +234,11 @@ impl Character {
             ea: self.ea.or(base.ea),
             symbol: self.symbol.or(base.symbol),
             color: self.color.or(base.color),
+            position: if self.mask & 0x80000 != 0 {
+                self.position
+            } else {
+                base.position
+            },
         }
     }
     fn read(r: &mut Reader<'_, '_>) -> Result<Self, String> {
@@ -268,13 +262,9 @@ impl Character {
         } else {
             None
         };
-        // MS-PPT 2.9.14: signed percentage of line height, in [-100, 100].
-        // Validate even though projection remains unsupported: DrawingML
-        // CT_TextCharacterProperties/@baseline is relative to font size, so
-        // multiplying by 1000 alone is not a justified conversion rule.
-        if r.optional16(mask, 0x80000)?
-            .is_some_and(|value| !(-100..=100).contains(&(value as i16)))
-        {
+        // MS-PPT 2.9.14: a signed percentage in [-100, 100].
+        let position = r.optional16(mask, 0x80000)?.unwrap_or(0) as i16;
+        if !(-100..=100).contains(&position) {
             return Err(unsupported(
                 "invalid PowerPoint character baseline position",
             ));
@@ -287,6 +277,7 @@ impl Character {
             ea,
             symbol,
             color,
+            position,
         })
     }
 }
@@ -301,6 +292,9 @@ struct Paragraph {
     margin: Option<i16>,
     indent: Option<i16>,
     default_tab: Option<i16>,
+    /// Tab stops from the left side of the text, with their MS-PPT 2.13.32
+    /// alignment.
+    tabs: Option<std::rc::Rc<[(i32, u16)]>>,
 }
 impl Paragraph {
     fn inherit(&self, base: Option<&Self>) -> Self {
@@ -316,6 +310,7 @@ impl Paragraph {
             margin: self.margin.or(base.margin),
             indent: self.indent.or(base.indent),
             default_tab: self.default_tab.or(base.default_tab),
+            tabs: self.tabs.as_ref().or(base.tabs.as_ref()).cloned(),
         }
     }
     fn read(r: &mut Reader<'_, '_>, level: u16) -> Result<Self, String> {
@@ -334,16 +329,28 @@ impl Paragraph {
         let margin = r.optional16(mask, 0x100)?.map(|v| v as i16);
         let indent = r.optional16(mask, 0x400)?.map(|v| v as i16);
         let default_tab = r.optional16(mask, 0x8000)?.map(|v| v as i16);
-        if mask & 0x100000 != 0 {
+        let tabs = if mask & 0x100000 != 0 {
             let count = usize::from(r.u16()?);
             *r.budget = r
                 .budget
                 .checked_sub(count)
                 .ok_or_else(|| crate::rejection::resource("PowerPoint tab work budget exceeded"))?;
+            // MS-PPT 2.9.24: from the paragraph's left margin when this
+            // exception states one.
+            let origin = i32::from(margin.unwrap_or(0));
+            let mut stops = Vec::new();
             for _ in 0..count {
-                r.u32()?;
+                let position = i32::from(r.u16()? as i16);
+                let alignment = r.u16()?;
+                if alignment > 3 {
+                    return Err(unsupported("invalid PowerPoint tab alignment"));
+                }
+                stops.push((origin + position, alignment));
             }
-        }
+            Some(stops.into())
+        } else {
+            None
+        };
         r.optional16(mask, 0x10000)?;
         r.optional16(mask, 0xe0000)?;
         // MS-PPT 2.9.20 / 2.13.30 TextDirectionEnum. Absence inherits;
@@ -363,6 +370,7 @@ impl Paragraph {
             margin,
             indent,
             default_tab,
+            tabs,
         })
     }
 }
@@ -379,6 +387,10 @@ impl Level {
             character: self.character.inherit(base.map(|b| &b.character)),
         }
     }
+    #[cfg(test)]
+    pub fn font_size(&self) -> u16 {
+        self.character.size
+    }
     pub fn empty(level: u16) -> Self {
         Self {
             paragraph: Paragraph {
@@ -390,6 +402,7 @@ impl Level {
                 margin: None,
                 indent: None,
                 default_tab: None,
+                tabs: None,
             },
             character: Character {
                 mask: 0,
@@ -399,6 +412,7 @@ impl Level {
                 ea: None,
                 symbol: None,
                 color: None,
+                position: 0,
             },
         }
     }
@@ -471,10 +485,9 @@ pub(super) struct Master {
     // One fixed nine-slot table per Master covers the eight admitted
     // TextTypeEnum values and five levels, with no second Level vector or
     // per-paragraph metadata allocation.
-    types: std::collections::BTreeMap<u16, Vec<Level>>,
     authored_font_sizes: std::rc::Rc<AuthoredFontSizeTable>,
     defaults: Vec<Level>,
-    /// Unmerged atom levels for the direct model's level-chain resolution.
+    /// Levels as each atom states them (see [`Master::direct_levels`]).
     raw: std::collections::BTreeMap<u16, Vec<Level>>,
 }
 impl Master {
@@ -483,14 +496,13 @@ impl Master {
         defaults: &[Level],
         budget: &mut usize,
     ) -> Result<Self, String> {
-        let mut types = std::collections::BTreeMap::new();
         let mut raw = std::collections::BTreeMap::new();
         let mut authored_types: AuthoredFontSizeTable = [None; 9];
         for atom in records.iter().filter(|r| r.kind == 4003) {
-            if types.contains_key(&atom.instance) {
+            if raw.contains_key(&atom.instance) {
                 return Err(unsupported("duplicate PowerPoint master text type"));
             }
-            let mut levels = read_levels(*atom, budget)?;
+            let levels = read_levels(*atom, budget)?;
             let authored_font_sizes = AuthoredFontSizes {
                 level_count: levels.len() as u8,
                 values: std::array::from_fn(|index| {
@@ -500,20 +512,9 @@ impl Master {
                 }),
             };
             authored_types[usize::from(atom.instance)] = Some(authored_font_sizes);
-            raw.insert(atom.instance, levels.clone());
-            for (i, level) in levels.iter_mut().enumerate() {
-                level.paragraph = level
-                    .paragraph
-                    .inherit(defaults.get(i).map(|v| &v.paragraph));
-                level.character = level
-                    .character
-                    .inherit(defaults.get(i).map(|v| &v.character));
-            }
-            levels.extend(defaults.iter().skip(levels.len()).cloned());
-            types.insert(atom.instance, levels);
+            raw.insert(atom.instance, levels);
         }
         Ok(Self {
-            types,
             authored_font_sizes: std::rc::Rc::new(authored_types),
             defaults: defaults.to_vec(),
             raw,
@@ -532,15 +533,17 @@ impl Master {
             &self.defaults,
         ))
     }
+    /// Levels of a derived type (see [`master_chain::base_type`]) whose master
+    /// shape is a placeholder of the base type: the derived type's own atom
+    /// over that shape's levels. `None` when it has no own atom.
+    pub fn derived_levels(&self, kind: u16, shape: &[Level]) -> Option<Vec<Level>> {
+        self.raw
+            .get(&kind)
+            .map(|own| master_chain::resolve(own, shape, &[]).levels)
+    }
     /// Direct-model levels of the document Tx_TYPE_OTHER atom alone.
     pub fn document_levels(&self) -> Option<master_chain::DirectLevels> {
         (!self.defaults.is_empty()).then(|| master_chain::resolve(&[], &[], &self.defaults))
-    }
-    pub fn levels(&self, kind: u16) -> Option<&[Level]> {
-        self.types
-            .get(&kind)
-            .map(Vec::as_slice)
-            .or_else(|| (!self.defaults.is_empty()).then_some(self.defaults.as_slice()))
     }
     #[cfg(test)]
     pub fn authored_font_sizes(&self, kind: u16) -> Option<AuthoredFontSizes> {
@@ -846,7 +849,7 @@ mod tests {
             "X",
             &default_style("X"),
             Context {
-                levels: master.levels(0),
+                levels: Some(&master.direct_levels(0).unwrap().levels),
                 ..Context::default()
             },
         )
@@ -915,8 +918,8 @@ mod tests {
         let base_bytes = [u32s(0x8000), u16s(288)].concat();
         let base = paragraph_master(&base_bytes, &[]);
         let zero_bytes = [u32s(0x8000), u16s(0)].concat();
-        let zero = paragraph_master(&zero_bytes, base.levels(0).unwrap());
-        let absent = paragraph_master(&u32s(0), base.levels(0).unwrap());
+        let zero = paragraph_master(&zero_bytes, &base.direct_levels(0).unwrap().levels);
+        let absent = paragraph_master(&u32s(0), &base.direct_levels(0).unwrap().levels);
         assert_eq!(inherited_paragraph(&zero).def_tab_sz, Some(0));
         assert_eq!(inherited_paragraph(&absent).def_tab_sz, Some(457200));
         assert_eq!(
@@ -950,7 +953,7 @@ mod tests {
             &data,
             Context {
                 fonts: &["Bullet & Font".into()],
-                levels: master.levels(0),
+                levels: Some(&master.direct_levels(0).unwrap().levels),
                 ..Context::default()
             },
         )
@@ -1056,7 +1059,7 @@ mod tests {
             "X",
             &direct,
             Context {
-                levels: master.levels(0),
+                levels: Some(&master.direct_levels(0).unwrap().levels),
                 ..Context::default()
             },
         )
@@ -1073,11 +1076,11 @@ mod tests {
                 payload: &local,
                 ..record
             }],
-            master.levels(0).unwrap(),
+            &master.direct_levels(0).unwrap().levels,
             &mut 100,
         )
         .unwrap();
-        let base = &merged.levels(0).unwrap()[0];
+        let base = &merged.direct_levels(0).unwrap().levels[0];
         assert_eq!(base.character.size, 32);
         assert_eq!(base.character.style & 1, 1);
         assert_eq!(base.paragraph.align, Some(1));
@@ -1134,8 +1137,14 @@ mod tests {
         assert_eq!(authored.get(2), None);
         assert_eq!(authored.get(usize::MAX), None);
         assert!(master.authored_font_sizes(7).is_none());
-        assert_eq!(master.levels(8).unwrap()[1].character.size, 16);
-        assert_eq!(master.levels(7).unwrap()[0].character.size, 18);
+        assert_eq!(
+            master.direct_levels(8).unwrap().levels[1].character.size,
+            20
+        );
+        assert_eq!(
+            master.direct_levels(7).unwrap().levels[0].character.size,
+            18
+        );
     }
 
     #[test]
@@ -1286,16 +1295,14 @@ mod tests {
     }
 
     #[test]
-    fn direct_character_masks_keep_authored_color_separate_from_inheritance() {
-        let data = style(3, [u32s(0x20000), u16s(36)].concat());
+    fn direct_size_mask_marks_authored_sizes_only() {
         let mut budget = 100;
-        let masks = direct_character_masks("ab", &data, &mut budget).unwrap();
-        assert_eq!(masks.size, vec![true; 3]);
-        assert_eq!(masks.color, vec![false; 3]);
+        let data = style(3, [u32s(0x20000), u16s(36)].concat());
+        let mask = direct_size_mask("ab", &data, &mut budget).unwrap();
+        assert_eq!(mask, vec![true; 3]);
         let data = style(3, [u32s(0x40000), u32s(0xfe563412)].concat());
-        let masks = direct_character_masks("ab", &data, &mut budget).unwrap();
-        assert_eq!(masks.size, vec![false; 3]);
-        assert_eq!(masks.color, vec![true; 3]);
+        let mask = direct_size_mask("ab", &data, &mut budget).unwrap();
+        assert_eq!(mask, vec![false; 3]);
     }
 
     #[test]
@@ -1336,10 +1343,8 @@ mod tests {
     }
 
     #[test]
-    fn character_position_accepts_only_the_signed_percentage_domain() {
+    fn character_position_is_a_signed_percentage() {
         // MS-PPT 2.9.14: position is signed and MUST be within [-100, 100].
-        // Its line-height reference does not establish an OOXML font-size
-        // percentage mapping. This test validates input, not superscript paint.
         for position in i16::MIN..=i16::MAX {
             let data = style(2, [u32s(0x80000), u16s(position as u16)].concat());
             let result = model("x", &data, &[]);
@@ -1349,7 +1354,10 @@ mod tests {
                 "{position}"
             );
             if let Ok(paragraphs) = result {
-                assert_eq!(first_run(&paragraphs).baseline, None);
+                assert_eq!(
+                    first_run(&paragraphs).baseline,
+                    (position != 0).then_some(i32::from(position) * 1000)
+                );
             }
         }
         assert!(model("x", &style(2, u32s(0x80000)), &[]).is_err());

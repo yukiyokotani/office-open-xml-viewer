@@ -202,18 +202,14 @@ export function renderTableWithLayoutMemo(
   //   §20.1.9.19, `hasTextWarp`): measureOnly lays it out as wrapped flat
   //   text, while paint (renderWarpedText) fits the unwrapped lines into the
   //   warp envelope, so the flat measure is not its extent either. How
-  //   PowerPoint sizes a row for warped cell text is not measured;
-  // - a body holding an equation object (any a14:m run): no PowerPoint
-  //   control covers equations, so such a cell keeps the earlier rule's
-  //   sizing inputs and paint entirely.
+  //   PowerPoint sizes a row for warped cell text is not measured.
   const authoredRowsTotalEmu = el.rows.reduce((sum, row) => sum + row.height, 0);
   const frameHasSlack = el.height > authoredRowsTotalEmu;
   const keepsEarlierRule = (body: TextBody): boolean =>
     producerFixedRows
     || !isHorizontalCellVert(body.vert)
     || ((body.numCol ?? 1) > 1 && rc.tableCellTextColumns !== 'single')
-    || (body.textWarp != null && hasTextWarp(body.textWarp.preset))
-    || body.paragraphs.some((para) => para.runs.some((run) => run.type === 'math'));
+    || (body.textWarp != null && hasTextWarp(body.textWarp.preset));
 
   // Row sizing records the layouts of growth-rule cells for the paint below
   // (tableParagraphLayout).
@@ -308,6 +304,13 @@ export function renderTableWithLayoutMemo(
     } else {
       rowHeights[last] += needed - have;
     }
+  }
+
+  // With the row rules of `producerFixedRows` the rows are stretched, in
+  // proportion to their heights, to the height of the frame.
+  const filled = emuToPx(el.height, scale) / rowHeights.reduce((sum, h) => sum + h, 0);
+  if (producerFixedRows && filled > 1 && Number.isFinite(filled)) {
+    for (let r = 0; r < rowHeights.length; r++) rowHeights[r] *= filled;
   }
 
   // The extent paint covers, in EMU: hit testing extends the authored frame
@@ -445,6 +448,15 @@ export function renderTableWithLayoutMemo(
   // rasterizer difference is not a colour compensation rule for Canvas.
   // Image fills share shape decoding, effects, crop/tile placement and cache
   // ownership; ordinary fills keep the canvas-aware gradient/pattern resolver.
+  // Two antialiased fills that meet inside a device pixel let what is behind the
+  // table through, a line along every column without a rule. So both end at the
+  // same whole device pixel, unless the table is turned.
+  const device = ctx.getTransform?.();
+  const upright = device && device.b === 0 && device.c === 0 && device.a !== 0 && device.d !== 0;
+  // The two cells of an edge reach it by different sums: the offset keeps a
+  // half pixel on one side for both.
+  const wholePixel = (at: number, step: number, origin: number) =>
+    (Math.round(at * step + origin + 1e-4) - origin) / step;
   const paintTableFill = (fill: Fill | null, x: number, y: number, w: number, h: number, authoredWidth: number, authoredHeight: number) => {
     if (fill?.fillType === 'image') {
       ctx.beginPath();
@@ -455,7 +467,11 @@ export function renderTableWithLayoutMemo(
       const paint = resolveShapeFill(fill, ctx, x, y, w, h, el.rotation, scale * PT_TO_EMU);
       if (paint) {
         ctx.fillStyle = paint;
-        ctx.fillRect(x, y, w, h);
+        if (upright) {
+          const [left, top] = [wholePixel(x, device.a, device.e), wholePixel(y, device.d, device.f)];
+          ctx.fillRect(left, top,
+            wholePixel(x + w, device.a, device.e) - left, wholePixel(y + h, device.d, device.f) - top);
+        } else ctx.fillRect(x, y, w, h);
       }
     }
   };

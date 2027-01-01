@@ -37,6 +37,7 @@ import {
   mathResourceKey,
   type MathLayoutResource,
 } from './resources.js';
+import { mathDrawingKeys } from './math-drawings.js';
 import {
   attachPaintResourceRegistry,
   attachPrivateResourceLookup,
@@ -541,7 +542,8 @@ export function createProductionTextLayoutService(
     } : {}),
     ...(context ? {
       glyphContours: (request: Parameters<typeof acquireCanvasGlyphContours>[0]) =>
-        acquireCanvasGlyphContours(request, options.textAdvancePlanner),
+        acquireCanvasGlyphContours(request, options.textAdvancePlanner,
+          options.symbolProbeCanvas as Parameters<typeof acquireCanvasGlyphContours>[2]),
       glyphContourFingerprint: 'canvas-half-coverage-contours-v3',
       ...(supportsDirectedContext ? { glyphContoursSupportDirection: true as const } : {}) } : {}),
     fonts: createFontResolver(inventory, {
@@ -578,7 +580,7 @@ export function createProductionTextLayoutService(
     ...(source.fonts.plainLineBoxes ? { plainLineBoxes: true } : {}),
     ...(source.fonts.libreOfficeLineBoxes ? { libreOfficeLineBoxes: true } : {}),
     ...(source.fonts.libreOfficeMsWordGridMetrics ? { libreOfficeMsWordGridMetrics: true } : {}),
-    ...(source.fonts.libreOfficeNoExternalLeading ? { libreOfficeNoExternalLeading: true } : {}),
+    ...(source.fonts.noExternalLeading ? { noExternalLeading: true } : {}),
     eastAsiaFontCharsets: fontFamilyCharsets,
     ...(() => {
       // Symbol-encoded text (core symbol-font.ts) is judged by the core oracle
@@ -696,7 +698,7 @@ export function createProductionLayoutServices(
     services,
     options.mathDrawables ?? new Map(),
     mathResources.filter((resource) => resource.available !== false)
-      .map((resource) => resource.resourceKey),
+      .flatMap(mathDrawingKeys),
   );
   attachPaintResourceRegistry(
     services,

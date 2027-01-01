@@ -175,6 +175,30 @@ type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type VertCapability = (cp: number) => boolean;
 const NO_VERT_CAPABILITY: VertCapability = () => false;
 
+/** Measurements of one text state (font, kerning, language, spacing) by what
+ * was measured. Layout plans the same characters again for every fit probe,
+ * line and table width, and vertical cells do not depend on their neighbours.
+ * The owner (layout-runtime.ts) keeps one map per state. */
+export type VerticalMeasureMemo = Map<string, unknown>;
+/** Longer text is a line or a probe of one, seldom measured again. */
+const MEMO_TEXT_LENGTH = 32;
+const MEMO_ENTRIES = 4096;
+
+function memoized<T>(memo: VerticalMeasureMemo | undefined, kind: string, text: string, measure: () => T): T {
+  if (!memo || text.length > MEMO_TEXT_LENGTH) return measure();
+  const key = kind + text;
+  const known = memo.get(key);
+  if (known !== undefined) return known as T;
+  const value = measure();
+  if (memo.size >= MEMO_ENTRIES) memo.clear();
+  memo.set(key, value);
+  return value;
+}
+
+function memoWidth(ctx: Ctx2D, text: string, memo: VerticalMeasureMemo | undefined): number {
+  return memoized(memo, 'w', text, () => ctx.measureText(text).width);
+}
+
 /**
  * True for a vo=Tr code point that takes the GEOMETRIC ROTATE fallback in
  * {@link drawVerticalRun} — i.e. `mode==='rotate'` with NO substituted vertical
@@ -272,23 +296,29 @@ function plannedVerticalBlockAxisInkBounds(
   charScale: number,
   writingMode: WritingMode,
   verticalFeature: boolean,
+  memo?: VerticalMeasureMemo,
 ): PlannedVerticalGlyphCell['blockAxisInkBounds'] {
-  const previousAlign = ctx.textAlign;
-  const previousBaseline = ctx.textBaseline;
-  const measure = (): TextMetrics => {
-    ctx.textAlign = orientation === 'sideways' ? 'left' : 'center';
-    ctx.textBaseline = orientation === 'sideways' ? 'alphabetic' : 'middle';
-    return ctx.measureText(text);
-  };
-  let metrics: TextMetrics;
-  try {
-    metrics = verticalFeature
-      ? withVertFeature(ctx as CanvasRenderingContext2D, measure)
-      : measure();
-  } finally {
-    ctx.textAlign = previousAlign;
-    ctx.textBaseline = previousBaseline;
-  }
+  const kind = verticalFeature ? 'v' : orientation === 'sideways' ? 's' : 'm';
+  const metrics = memoized(memo, kind, text, () => {
+    const previousAlign = ctx.textAlign;
+    const previousBaseline = ctx.textBaseline;
+    const measure = () => {
+      ctx.textAlign = orientation === 'sideways' ? 'left' : 'center';
+      ctx.textBaseline = orientation === 'sideways' ? 'alphabetic' : 'middle';
+      // Its numbers only: a retained TextMetrics holds native memory.
+      const { actualBoundingBoxLeft, actualBoundingBoxRight, actualBoundingBoxAscent, actualBoundingBoxDescent } =
+        ctx.measureText(text);
+      return { actualBoundingBoxLeft, actualBoundingBoxRight, actualBoundingBoxAscent, actualBoundingBoxDescent };
+    };
+    try {
+      return verticalFeature
+        ? withVertFeature(ctx as CanvasRenderingContext2D, measure)
+        : measure();
+    } finally {
+      ctx.textAlign = previousAlign;
+      ctx.textBaseline = previousBaseline;
+    }
+  });
   if (orientation === 'upright') {
     if (!Number.isFinite(metrics.actualBoundingBoxLeft)
       || !Number.isFinite(metrics.actualBoundingBoxRight)) return undefined;
@@ -376,9 +406,12 @@ export function planVerticalRunWithCapability(
   characterGridDeltaPt = 0,
   characterAdjustmentPt?: (start: number, end: number) => number,
   turned = false,
+  turnedCenterPt?: number,
+  memo?: VerticalMeasureMemo,
 ): readonly PlannedVerticalGlyphCell[] {
   const cells: PlannedVerticalGlyphCell[] = [];
-  const emBoxCenterPt = emBoxCenterAboveBaseline(ctx, text, fontPt);
+  const emBoxCenterPt = turnedCenterPt
+    ?? memoized(memo, `e${fontPt} `, text, () => emBoxCenterAboveBaseline(ctx, text, fontPt));
   let ax = 0;
   let sourceOffset = 0;
   const charSpacingPt = letterSpacingPt - characterGridDeltaPt;
@@ -442,7 +475,7 @@ export function planVerticalRunWithCapability(
         unitPlaces.some((placed) => placed.floored)
           ? []
           : (() => {
-              const placed = unitAdvance(piece.text, sourceOffset, ctx.measureText(piece.text).width * charScale);
+              const placed = unitAdvance(piece.text, sourceOffset, memoWidth(ctx, piece.text, memo) * charScale);
               return [{
                 start: sourceOffset,
                 end: sourceOffset + piece.text.length,
@@ -487,7 +520,7 @@ export function planVerticalRunWithCapability(
           ? ctx.measureText(cell.text).width * charScale
           : undefined;
         const blockAxisInkBounds = plannedVerticalBlockAxisInkBounds(
-          ctx, cell.text, 'sideways', drawOffsetPt, charScale, writingMode, false,
+          ctx, cell.text, 'sideways', drawOffsetPt, charScale, writingMode, false, memo,
         );
         cells.push({
           range: { start: cell.start, end: cell.start + cell.text.length },
@@ -513,7 +546,7 @@ export function planVerticalRunWithCapability(
       const uprightFallback = mode === 'rotate'
         && bracketCp === null
         && verticalTrUprightFallback(cp);
-      const routed = routedVerticalGlyphCell(ctx, ch, cp, vertCapability, growTrRotateInk);
+      const routed = memoized(memo, growTrRotateInk ? 'g' : 'c', ch, () => routedVerticalGlyphCell(ctx, ch, cp, vertCapability, growTrRotateInk));
       const placed = unitAdvance(ch, sourceOffset, routed.naturalPx * charScale);
       const advancePt = placed.advancePt;
       const flooredCell = placed.floored ? { floored: true as const } : {};
@@ -521,7 +554,7 @@ export function planVerticalRunWithCapability(
       if (routed.vert !== null) {
         const drawOffsetPt = { xPt: 0, yPt: 0 };
         const blockAxisInkBounds = plannedVerticalBlockAxisInkBounds(
-          ctx, ch, 'upright', drawOffsetPt, charScale, writingMode, true,
+          ctx, ch, 'upright', drawOffsetPt, charScale, writingMode, true, memo,
         );
         cells.push({
           range,
@@ -540,14 +573,14 @@ export function planVerticalRunWithCapability(
         const drawText = drawCp === null ? ch : String.fromCodePoint(drawCp) + ch.slice(String.fromCodePoint(cp).length);
         const preserveCorner = wordPreservesVerticalTuCorner(puncCp);
         const alongEm = !preserveCorner
-          ? inkCenterAboveMiddlePx(ctx, drawText) / fontPt
+          ? memoized(memo, 'i', drawText, () => inkCenterAboveMiddlePx(ctx, drawText)) / fontPt
           : 0;
         const drawOffsetPt = {
           xPt: 0,
           yPt: alongEm * fontPt,
         };
         const blockAxisInkBounds = plannedVerticalBlockAxisInkBounds(
-          ctx, drawText, 'upright', drawOffsetPt, charScale, writingMode, false,
+          ctx, drawText, 'upright', drawOffsetPt, charScale, writingMode, false, memo,
         );
         cells.push({
           range,
@@ -563,7 +596,7 @@ export function planVerticalRunWithCapability(
       } else {
         const drawOffsetPt = { xPt: 0, yPt: 0 };
         const blockAxisInkBounds = plannedVerticalBlockAxisInkBounds(
-          ctx, ch, 'rotate', drawOffsetPt, charScale, writingMode, false,
+          ctx, ch, 'rotate', drawOffsetPt, charScale, writingMode, false, memo,
         );
         cells.push({
           range,
@@ -613,16 +646,17 @@ export function verticalRunInkExtraPxWithCapability(
   ctx: Ctx2D,
   text: string,
   vertCapability: VertCapability,
+  memo?: VerticalMeasureMemo,
 ): number {
   let routedWidth = 0;
   for (const piece of splitVerticalOrientationRuns(text)) {
     if (piece.mode === 'sideways') {
-      routedWidth += ctx.measureText(piece.text).width;
+      routedWidth += memoWidth(ctx, piece.text, memo);
       continue;
     }
     for (const ch of verticalGraphemes(piece.text)) {
       const cp = ch.codePointAt(0) ?? 0;
-      const routed = routedVerticalGlyphCell(ctx, ch, cp, vertCapability, true);
+      const routed = memoized(memo, 'g', ch, () => routedVerticalGlyphCell(ctx, ch, cp, vertCapability, true));
       routedWidth += routed.naturalPx;
     }
   }
@@ -630,16 +664,19 @@ export function verticalRunInkExtraPxWithCapability(
   // pairs (for example 。「), but vertical paint advances those independent cells.
   // Subtract the SAME whole width the caller adds so their sum is exactly the
   // routed per-glyph width at every layout call site.
-  return routedWidth - ctx.measureText(text).width;
+  return routedWidth - memoWidth(ctx, text, memo);
 }
 
 /** `lang`: the Canvas language the run's route measures it in
  * (CanvasFontRoute.lang), for the `vert` probe; none for untagged text. */
-export function verticalRunInkExtraPx(ctx: Ctx2D, text: string, lang?: string): number {
+export function verticalRunInkExtraPx(
+  ctx: Ctx2D, text: string, lang?: string, memo?: VerticalMeasureMemo,
+): number {
   return verticalRunInkExtraPxWithCapability(
     ctx,
     text,
     (cp) => verticalVertGlyphReachable(ctx, cp, lang),
+    memo,
   );
 }
 

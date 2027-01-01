@@ -308,3 +308,31 @@ describe('Wrap Text', () => {
     expect(shown(true)).not.toContain('12345.678');
   });
 });
+
+// `_x000D_`, `_x0009_` and the like in the file (ST_Xstring, §22.9.2.19):
+// control workbook of issue #2985, Excel for Windows.
+describe('a control character other than a line feed', () => {
+  const value = 'a\r\nb\rc\td\u0007e\u0000';
+  const rich = { type: 'text', text: value, runs: [{ text: 'a\r\nb\r' }, { text: '\t' }, { text: 'c\td\u0007e\u0000' }] } as CellValue;
+
+  it('is not painted and takes no room, and stays in the value', () => {
+    for (const [wrap, plain, runs] of [
+      [false, ['abcde'], ['ab', 'cde']],
+      [true, ['a', 'bcde'], ['a', 'b', 'cde']],
+    ] as const) {
+      const { drawn, reported } = paint({ value: text(value), wrap, rowHeight: 45 });
+      expect(texts(drawn)).toEqual(plain);
+      expect(reported).toEqual([value]);
+      const painted = paint({ value: rich, wrap, rowHeight: 45 }).drawn;
+      expect(texts(painted)).toEqual(runs);
+      const [before, after] = painted.slice(-2);
+      expect(after!.x - before!.x).toBe(7 * before!.text.length);
+    }
+  });
+
+  it('starts no line and grows no row', () => {
+    const bottom = (of: string) => paint({ value: text(of), wrap: true, autoFit: true }).drawn;
+    expect(bottom('a\rb\tc')).toEqual(bottom('abc'));
+    expect(bottom('a\r\nb')).toEqual(bottom('a\nb'));
+  });
+});

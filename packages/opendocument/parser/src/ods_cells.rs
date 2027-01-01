@@ -22,7 +22,8 @@ pub struct XfBuilder {
     by_style: HashMap<CellStyle, u32>,
     /// xf of an xf with its number format replaced (`with_num_fmt`).
     by_num_fmt: HashMap<(u32, &'static str), u32>,
-    dxfs: HashMap<String, u32>,
+    /// The formats of the style names of `style:map` and of `calcext`.
+    dxfs: [HashMap<String, u32>; 2],
     indent_pt: Vec<f64>,
     /// Data kind of each xf's number format (`None`: General).
     kinds: Vec<Option<DataKind>>,
@@ -103,7 +104,7 @@ impl XfBuilder {
             xfs: HashMap::new(),
             by_style: HashMap::new(),
             by_num_fmt: HashMap::new(),
-            dxfs: HashMap::new(),
+            dxfs: Default::default(),
             indent_pt: Vec::new(),
             kinds: Vec::new(),
             default_font: default_font.clone(),
@@ -352,15 +353,22 @@ impl XfBuilder {
         data: &mut DataStyles,
         faces: &HashMap<String, String>,
         style: &str,
+        calcext: bool,
     ) -> Result<u32, String> {
-        if let Some(found) = self.dxfs.get(style) {
+        if let Some(found) = self.dxfs[usize::from(calcext)].get(style) {
             return Ok(*found);
         }
         // Only the properties the conditional style sets itself (and its
         // parents below `Default`) differ from the cell's own format.
-        let chain: Vec<&Style> = store
-            .chain("table-cell", Some(style))
-            .into_iter()
+        let target = if calcext {
+            store.shown_as("table-cell", style)
+        } else {
+            store.named_or_shown("table-cell", style)
+        };
+        let full = store.chain_of("table-cell", target);
+        let chain: Vec<&Style> = full
+            .iter()
+            .copied()
             .filter(|s| s.name != "Default" && !s.name.is_empty())
             .collect();
         let has = |key: &str| get(&chain, key).is_some();
@@ -373,7 +381,6 @@ impl XfBuilder {
         ]
         .iter()
         .any(|k| has(k));
-        let full = store.chain("table-cell", Some(style));
         let format = resolve(&full, data, faces);
         let dxf = Dxf {
             font: font_set.then(|| format.font.clone()),
@@ -419,7 +426,7 @@ impl XfBuilder {
         };
         let index = self.styles.dxfs.len() as u32;
         self.styles.dxfs.push(dxf);
-        self.dxfs.insert(style.to_string(), index);
+        self.dxfs[usize::from(calcext)].insert(style.to_string(), index);
         Ok(index)
     }
 
@@ -478,7 +485,14 @@ pub fn resolve(
     faces: &HashMap<String, String>,
 ) -> CellFormat {
     let font = font_of(chain, faces, None);
-    let fill = match get(chain, "cell:fo:background-color").and_then(hex_color) {
+    // LibreOffice takes only the text properties of the family's default style
+    // (the one without a name). It writes `fo:wrap-option="wrap"` there into
+    // every file, and shows no cell wrapped by it.
+    let own = match chain.split_last() {
+        Some((last, own)) if last.name.is_empty() => own,
+        _ => chain,
+    };
+    let fill = match get(own, "cell:fo:background-color").and_then(hex_color) {
         Some(color) => Fill {
             pattern_type: "solid".into(),
             fg_color: Some(color.clone()),
@@ -496,7 +510,7 @@ pub fn resolve(
     // set.
     let edge = |side: &str| -> Option<BorderEdge> {
         let key = format!("cell:fo:border-{side}");
-        let value = chain.iter().find_map(|style| {
+        let value = own.iter().find_map(|style| {
             style
                 .properties
                 .get(&key)
@@ -509,8 +523,8 @@ pub fn resolve(
         right: edge("right"),
         top: edge("top"),
         bottom: edge("bottom"),
-        diagonal_up: get(chain, "cell:style:diagonal-bl-tr").and_then(border_edge),
-        diagonal_down: get(chain, "cell:style:diagonal-tl-br").and_then(border_edge),
+        diagonal_up: get(own, "cell:style:diagonal-bl-tr").and_then(border_edge),
+        diagonal_down: get(own, "cell:style:diagonal-tl-br").and_then(border_edge),
         horizontal: None,
         vertical: None,
     };
@@ -527,18 +541,18 @@ pub fn resolve(
         .filter(|(format, _)| !format.is_general());
     // §20.250 style:text-align-source: `value-type` aligns by the value's
     // type (SpreadsheetML General); `fix` uses fo:text-align.
-    let fixed = get(chain, "cell:style:text-align-source") != Some("value-type");
-    let align_h = if get(chain, "cell:style:repeat-content") == Some("true") {
+    let fixed = get(own, "cell:style:text-align-source") != Some("value-type");
+    let align_h = if get(own, "cell:style:repeat-content") == Some("true") {
         Some("fill".to_string())
     } else if fixed {
-        get(chain, "par:fo:text-align").and_then(|value| {
+        get(own, "par:fo:text-align").and_then(|value| {
             Some(
                 match value {
                     "start" | "left" => "left",
                     "center" => "center",
                     "end" | "right" => "right",
                     "justify" => {
-                        if get(chain, "par:fo:text-align-last") == Some("justify") {
+                        if get(own, "par:fo:text-align-last") == Some("justify") {
                             "distributed"
                         } else {
                             "justify"
@@ -552,17 +566,17 @@ pub fn resolve(
     } else {
         None
     };
-    let align_v = match get(chain, "cell:loext:vertical-justify") {
+    let align_v = match get(own, "cell:loext:vertical-justify") {
         Some("distribute") | Some("distributed") => Some("distributed".to_string()),
         Some("justify") => Some("justify".to_string()),
-        _ => match get(chain, "cell:style:vertical-align") {
+        _ => match get(own, "cell:style:vertical-align") {
             Some("top") => Some("top".to_string()),
             Some("middle") => Some("center".to_string()),
             Some("bottom") => Some("bottom".to_string()),
             _ => None,
         },
     };
-    let rotation = get(chain, "cell:style:rotation-angle")
+    let rotation = get(own, "cell:style:rotation-angle")
         .and_then(|v| v.trim_end_matches("deg").trim().parse::<f64>().ok())
         .map(|a| a.rem_euclid(360.0).round() as u32)
         .and_then(|a| match a {
@@ -574,16 +588,16 @@ pub fn resolve(
             91..=180 => Some(90),
             _ => Some(180),
         });
-    let stacked = get(chain, "cell:style:direction") == Some("ttb");
+    let stacked = get(own, "cell:style:direction") == Some("ttb");
     let indent_pt = if align_h.as_deref().is_none_or(|a| a == "left") {
-        get(chain, "par:fo:margin-left")
+        get(own, "par:fo:margin-left")
             .and_then(length_pt)
             .unwrap_or(0.0)
             .max(0.0)
     } else {
         0.0
     };
-    let writing = get(chain, "par:style:writing-mode");
+    let writing = get(own, "par:style:writing-mode");
     let reading_order = match writing {
         Some("rl-tb") | Some("rl") => Some(2),
         Some("lr-tb") | Some("lr") => None,
@@ -603,10 +617,10 @@ pub fn resolve(
             num_fmt_id: 0,
             align_h,
             align_v,
-            wrap_text: get(chain, "cell:fo:wrap-option") == Some("wrap"),
+            wrap_text: get(own, "cell:fo:wrap-option") == Some("wrap"),
             indent: None,
             text_rotation: if stacked { Some(255) } else { rotation },
-            shrink_to_fit: get(chain, "cell:style:shrink-to-fit") == Some("true"),
+            shrink_to_fit: get(own, "cell:style:shrink-to-fit") == Some("true"),
             reading_order,
             own_font_color,
         },

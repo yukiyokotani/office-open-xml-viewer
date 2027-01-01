@@ -16,6 +16,9 @@ export type LayoutSegment = {
    * latin face even when an East Asian segment draws none of its glyphs
    * (#1610 powerpoint-line-supplement-3); null when unresolved. */
   lineMetricLatin?: PowerPointFaceMetrics | null;
+  /** Of a symbol: the metric of its run's latin face, which only the
+   *  paragraph mark after it takes. */
+  lineMetricMark?: PowerPointFaceMetrics;
   /** The authored face that draws this segment's glyphs (latin, ea, cs or
    * symbol slot after theme resolution). */
   faceFamily?: string;
@@ -58,11 +61,14 @@ export type LayoutSegment = {
   strikeDouble?: boolean;
   /** Extra inter-character spacing in px (already scaled). */
   letterSpacingPx?: number;
-  /** Internal identity of the authored run; keeps rPr@spc within that run. */
+  /** Internal identity of the authored run. */
   sourceRunId?: number;
   /** Cascaded `rPr@lang` of the authored run; selects kinsoku across seams. */
   lang?: string;
-  /** Spacing boundary before this segment when one authored run changed font. */
+  /** One or two digits standing upright in vertical table text: the ascent and
+   * descent of their font, whose sum is their advance along the line. */
+  uprightDigits?: { ascent: number; descent: number };
+  /** The rPr@spc that follows the text segment before this text or equation. */
   leadingLetterSpacingPx?: number;
   baseline?: number;
   /** Run-level glyph drop shadow (rPr > effectLst > outerShdw). */
@@ -91,6 +97,10 @@ export type LayoutSegment = {
     /** The converted equation; absent when `unavailable` or without an engine. */
     render?: MathRender;
     display: boolean;
+    /** `m:jc` of the display equation. */
+    jc?: string;
+    /** Not the first equation of its `m:oMathPara`. */
+    continues?: boolean;
     width: number;
     ascent: number;
     descent: number;

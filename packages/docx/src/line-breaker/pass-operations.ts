@@ -12,10 +12,19 @@ import { tabLineOrderModel } from './tabs.js';
 import { lineEndSpaceCharged, trailingSpaceSuffixWidth } from './atomic-units.js';
 import { holdsEastAsianText, justifiedShares, justifiedSharesApply, mayBreakBetween } from './justified-shares.js';
 import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
-import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
+import { candidateUnit, lineGapModel, type GapSegment, type LineGapModel } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
 import type { BreakClear } from '../types';
-import { enumerateGaps, graphemeClusterOffsets, isCjkBreakChar, kinsokuAdjustedSplit, type LineGap } from '@silurus/ooxml-core';
+import {
+  MATH_LEADING_EM,
+  SYNTHETIC_ASCENT_EM,
+  SYNTHETIC_DESCENT_EM,
+  enumerateGaps,
+  graphemeClusterOffsets,
+  isCjkBreakChar,
+  kinsokuAdjustedSplit,
+  type LineGap,
+} from '@silurus/ooxml-core';
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
@@ -192,6 +201,11 @@ export interface PassOperationState extends LineBreakerPassInput {
     s: LayoutTextSeg,
   ) => Readonly<{ width: number; height: number; ascent: number; descent: number }>;
   readonly appendQueuedIdeographicSpaceSegment: (source: LayoutTextSeg) => void;
+  /** Size an equation; its box is the line's. A tab measures the equations of
+   * its cell before they are placed. */
+  readonly measureMath: (
+    seg: LayoutMathSeg, availablePx?: number,
+  ) => Readonly<{ width: number; ascent: number; descent: number }>;
   readonly tabFollowWidth: (q: LayoutSeg) => number;
   readonly decimalAlignmentPoint: (
     segments: readonly LayoutSeg[],
@@ -230,12 +244,8 @@ export interface PassOperationState extends LineBreakerPassInput {
 /** WORD_LATIN_INTERWORD_XAVG_FLOOR: a line with `piece` may still narrow its
  * spaces. Every gap has its own floor, so faces, sizes, spacing and scale may
  * differ; East Asian text puts the line under WORD_COMPRESSED_SPACE_LINE_FIT. */
-export function latinSpacePieceEligible(
-  piece: LayoutTextSeg,
-  characterGrid: PassOperationState['characterGrid'],
-): boolean {
-  return piece.script !== 'eastAsia' &&
-    (characterGrid?.type !== 'linesAndChars' || piece.widthBalanceGridDeltaFactor === 0.5);
+export function latinSpacePieceEligible(piece: LayoutTextSeg): boolean {
+  return piece.script !== 'eastAsia';
 }
 
 /** The line's last item, anchor characters and mark metrics aside: they have
@@ -310,6 +320,11 @@ export class KinsokuTablesUnsafeStop extends Error {
   }
 }
 
+/** The one that is thrown. It carries no data, and making an error records the
+ * call stack, a measurable cost where a table of narrow columns stops once per
+ * paragraph. */
+const KINSOKU_TABLES_UNSAFE_STOP = /* @__PURE__ */ new KinsokuTablesUnsafeStop();
+
 /**
  * WORD_FLOAT_GAP_FLOW (#1670): one physical line may be split into fragments,
  * one per free gap, filled in reading order. ECMA-376 §20.4.2.17–.19 permits
@@ -334,7 +349,9 @@ export class LineGapRejection extends Error {
     /** Complete units precede the forced unit: end the fragment before it. */
     readonly stopBefore?: LineBoundary,
     /** The forced unit is an object, which no gap can break. */
-    readonly object?: boolean,
+    readonly object?: 'drawing' | 'math',
+    /** {@link GapTransaction.tabHead} of a rejected leading tab. */
+    readonly tabHead?: GapTransaction['tabHead'],
   ) {
     super('A narrowed float gap cannot admit the line-head unit');
     this.name = 'LineGapRejection';
@@ -441,7 +458,8 @@ function markIsHangable(
     range ? range.langEastAsia : s.eastAsiaLanguage,
     s.overflowPunctuationEastAsianRun === true,
     s.script === 'ascii' || s.script === 'highAnsi',
-    s.script === 'complexScript',
+    // (LibreOffice lets no mark of right-to-left text hang: LIBREOFFICE_PARAGRAPH_BIDI.)
+    s.script === 'complexScript' && s.bidiSpan === undefined,
     range ? range.langBidi : s.overflowPunctuationBidiLanguage,
   )
     // word-justification-punctuation-hang, the following character taken
@@ -498,8 +516,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
 function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
   breakerState.lineTabMetrics = false;
-  breakerState.lineIdeographicSpacePx = 0;
-  breakerState.lineTextPx = 0;
+  breakerState.lineSpaceMetrics = false;
+  breakerState.lineHasContent = false;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
@@ -526,6 +544,7 @@ function resetPhysicalLineMetrics(operationState: PassOperationState): void {
   const { breakerState } = operationState;
   resetLineExtents(operationState);
   breakerState.lineHasInlinePicture = false;
+  breakerState.lineHasEquation = false;
   breakerState.linePictureMarkSingle = 0;
   breakerState.lineObjectBaselineMinimum = 0;
   breakerState.lineObjectAdvanceMinimum = 0;
@@ -570,6 +589,8 @@ function openPhysicalLine(operationState: PassOperationState): void {
   resetPhysicalLineMetrics(operationState);
   if (breakerState.lines.length > 0) breakerState.physicalLineIndex += 1;
 }
+
+const isMarginAllocatedTab = (segment: LayoutSeg): boolean => 'isTab' in segment && segment.marginAllocation === true;
 
 /** Width between the paragraph's trailing indent and the text margin (zero
  * when a negative indent already reaches past the margin). */
@@ -813,12 +834,23 @@ function placeLineWindow(
   // A later gap (including a same-line clear, §17.18.3) and a trailing
   // indent can only extend the line already placed on this baseline.
   const baselineOnly = (topY: number): LineSweepHints => ({ stopYPt: topY });
+  // WORD_TAB_GLUED_TO_FOLLOWING_TEXT: where the stop of a leading tab lies
+  // depends on the window, so each is judged for itself; the whole band holds
+  // the tab in any case.
+  const { tabHead } = transaction;
+  const tabAdmits = tabHead && ((bandX: number, window: Readonly<{ xOffset: number; maxWidth: number }>): boolean => {
+    const left = bandX + window.xOffset;
+    const right = left + window.maxWidth;
+    return (left <= lineBandX + 1e-9 && right >= lineBandX + lineBandWidth - 1e-9)
+      || tabHead(left - wrapCtx.paraX + (breakerState.isFirst ? Math.max(0, firstIndent) : 0), right - wrapCtx.paraX);
+  });
   const query = (topY: number, x: number, width: number, height: number,
     requiredWidth = transaction.requirement, givenAdmits?: LineWindowAdmission, textWindow = true,
     baselineHints?: LineSweepHints) => {
-    const admits = textWindow && clearAdmits
+    const admits = textWindow && (clearAdmits || tabAdmits)
       ? (window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>) =>
-        clearAdmits(x, window) && (givenAdmits === undefined || givenAdmits(window))
+        (clearAdmits === undefined || clearAdmits(x, window))
+        && (tabAdmits === undefined || tabAdmits(x, window)) && (givenAdmits === undefined || givenAdmits(window))
       : givenAdmits;
     const hints = baselineHints ?? (textWindow ? clearHints : undefined);
     // LibreOffice measures the paragraph's indents from the edge of the
@@ -852,7 +884,8 @@ function placeLineWindow(
         squareMinimumStartWidthPt: requiredWidth, probeHeightPt: height,
         paragraphXPt: x, maximumWidthPt: width,
         columnXPt: wrapCtx.columnXPt, columnWidthPt: wrapCtx.columnWidthPt,
-        ...(transaction.objectHead || clear !== undefined || wrapCtx.keepsHead ? { keepsHead: true } : {}),
+        ...(transaction.objectHead === 'math' || clear !== undefined || wrapCtx.keepsHead ? { keepsHead: true }
+          : transaction.objectHead ? { drawingHead: true } : {}),
         ...(admits ? { admitsWindow: admits } : {}),
         ...(hints ? { sweepHints: hints } : {}),
       });
@@ -982,9 +1015,10 @@ function placeLineWindow(
       { xOffset: accepted.solverXOffset, maxWidth: accepted.solverWidth })) {
     accepted = { ...accepted, narrowed: false };
   }
-  // A boundary that ignores the admission test (WORD_NUMBERED_FIRST_LINE_GAP_FIT)
-  // can return the rejected window again: place it forced, ending the search.
-  if (rejected && admitsWindow && accepted.narrowed && accepted.topY === rejected.topY
+  // A boundary that ignores the admission test (WORD_NUMBERED_FIRST_LINE_GAP_FIT,
+  // a tab head) can return the rejected window again: place it forced, ending
+  // the search.
+  if (rejected && (admitsWindow || tabHead) && accepted.narrowed && accepted.topY === rejected.topY
     && accepted.xOffset === rejected.xOffset && accepted.solverWidth === rejected.solverWidth) {
     accepted = { ...accepted, narrowed: false };
   }
@@ -1075,15 +1109,16 @@ export function performForcedPlacement(
   const lead = committed ? breakerState.currentLine[unitStart] : undefined;
   const unit = breakerState.inHand;
   throw new LineGapRejection(requiredWidth, lead?.src ? { ...lead.src } : undefined,
-    unit !== undefined && ('imagePath' in unit || 'math' in unit));
+    unit === undefined ? undefined : 'imagePath' in unit ? 'drawing' : 'math' in unit ? 'math' : undefined);
 }
 
 /** Lower bound of a queued unit's line-head advance, from placement's measures. */
 function headUnitLowerBound(operationState: PassOperationState, segment: LayoutSeg | undefined): number {
   if (!segment) return 0;
   if ('text' in segment) return operationState.minimalLegalTextWidth(segment);
-  if ('imagePath' in segment) return segment.anchor ? 0 : segment.widthPt * operationState.scale;
-  if ('math' in segment) return segment.measuredWidth;
+  if ('imagePath' in segment) return segment.anchor ? 0
+    : (segment.lineFitWidthPt ?? segment.widthPt) * operationState.scale;
+  if ('math' in segment) return operationState.measureMath(segment).width;
   return 0;
 }
 
@@ -1118,8 +1153,13 @@ export function performRejectGap(
     return;
   }
   transaction.stopBefore = null;
-  if (rejection.object) transaction.objectHead = true;
+  if (rejection.object) transaction.objectHead = rejection.object;
   const rejected = transaction.window;
+  if (rejection.tabHead) {
+    transaction.tabHead = rejection.tabHead;
+    placeLineWindow(operationState, transaction, rejected);
+    return;
+  }
   const numbering = breakerState.isFirst ? operationState.wrapCtx?.numberingFirstLine : undefined;
   if (numbering && transaction.cursor === null) {
     // WORD_NUMBERED_FIRST_LINE_GAP_FIT: every candidate window resolves its
@@ -1444,7 +1484,7 @@ function settleLineMarks(operationState: PassOperationState): void {
   if (!(overflow > 0) || !(admittedPx > 0 || hangable)) return;
   const facts = onDemandLineFacts(currentLine, scale, characterGrid);
   const hanging = hangable && overflow > facts.capacity - (punctuationOverhangs ? facts.gaps / 2 : 0) + 1e-6 ? mark : undefined;
-  const takenPx = hanging ? overflow + spacePx - hanging.advancePx : hangable ? overflow : Math.min(admittedPx, overflow);
+  const takenPx = hanging ? overflow + spacePx - hanging.advancePx() : hangable ? overflow : Math.min(admittedPx, overflow);
   breakerState.currentWidth -= materializeOnDemandCompression(currentLine, takenPx, scale, characterGrid,
     hanging, punctuationOverhangs, 0, !mayHang).removedPx;
 }
@@ -1460,7 +1500,9 @@ function settleJustifiedShares(operationState: PassOperationState): boolean {
   const model = lineGapModel(currentLine.map((item) => gapSegment(operationState, item)), undefined, false);
   const { capacity, gaps } = onDemandLineFacts(currentLine, scale, characterGrid);
   const spaces = model.S - gaps;
-  const overflow = model.visibleWidthPx - availW();
+  // The band of a margin-allocated tab cell ends at the margin.
+  const overflow = model.visibleWidthPx - availW()
+    - (currentLine.some(isMarginAllocatedTab) ? breakerState.lineMarginExtension : 0);
   const admittedPx = Math.max(breakerState.justifiedCompressionPx, breakerState.punctuationCompressionPx);
   breakerState.justifiedCompressionPx = 0;
   if (!(overflow > 0)) return true;
@@ -1468,7 +1510,7 @@ function settleJustifiedShares(operationState: PassOperationState): boolean {
   const hangable = mark !== undefined && markMayHang(operationState, mark.segment,
     String.fromCodePoint(mark.segment.text.codePointAt(mark.end)!), () => mark.end, lastCharacterOf(mark.segment.text.slice(0, mark.end)), () => undefined);
   const hanging = hangable && overflow > wordJustifiedLineShrink({ spaces, marks: capacity - gaps, gaps }) + 1e-6 ? mark : undefined;
-  const taken = hanging ? overflow + spacePx - hanging.advancePx : hangable ? overflow : Math.min(admittedPx, overflow);
+  const taken = hanging ? overflow + spacePx - hanging.advancePx() : hangable ? overflow : Math.min(admittedPx, overflow);
   const { removedPx, spacesPx } = materializeOnDemandCompression(currentLine, taken, scale, characterGrid,
     hanging, true, wordJustifiedLineShrink({ spaces, marks: 0, gaps: 0 }), !hangable);
   breakerState.currentWidth -= removedPx;
@@ -1537,9 +1579,11 @@ export function performFlush(
   materializeLatinSpaceCompression();
   const settledShares = settleJustifiedShares(operationState);
   if (!settledShares && !performSettleMixedSpaces(operationState)) settleLineMarks(operationState);
-  const emBoxMetrics = sizeTabOnlyLine(operationState);
+  // Only widths are read of an intrinsic pass, not the box of its lines.
+  const sizesLines = operationState.widthPolicy !== 'intrinsic';
+  const emBoxMetrics = sizesLines ? sizeTabOnlyLine(operationState) : undefined;
   // WORD_TRAILING_BREAK_LINE_HEIGHT: a line that holds only its break.
-  if (breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
+  if (sizesLines && breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
     const character = breakerState.breakCharacter();
     const box = performTextSegmentBox(operationState, character);
     addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
@@ -1592,12 +1636,12 @@ export function performFlush(
   });
   // A vertical line whose every item shares one w:position stays on its axis,
   // and the first line's numbering marker shares the position of such a line.
-  // Images and math provide a zero-position reference; tabs do not contribute
-  // vertical metrics. The fixed drop-cap path keeps its paint-only lowering
-  // and therefore opts out.
+  // Images and math provide a zero-position reference; tabs and spaces do not
+  // contribute vertical metrics. The fixed drop-cap path keeps its paint-only
+  // lowering and therefore opts out.
   let verticalPositioned = false;
   for (const segment of breakerState.currentLine) {
-    if ('isTab' in segment) continue;
+    if (sharesNoPosition(segment)) continue;
     const position = 'text' in segment && segment.positionExtendsLineBox !== false
       ? (segment.position ?? 0) : 0;
     if (breakerState.positionReferencePt === undefined) breakerState.positionReferencePt = position;
@@ -1627,8 +1671,10 @@ export function performFlush(
   // WORD_POSITIONED_RUN_LINE_BOX: what the positions of a horizontal line's
   // items add to the box the same items make unmoved.
   const unmovedSinglePx = breakerState.lineUnmovedAscent + breakerState.lineUnmovedDescent;
-  const positionExtraPx = verticalPositioned || !hasContent ? 0
+  const lineExtraPx = verticalPositioned || !hasContent ? 0
     : Math.max(0, breakerState.lineAscent + breakerState.lineDescent - unmovedSinglePx);
+  // WORD_EQUATION_LINE_BOX: an equation adds to the line, not to its text.
+  const positionExtraPx = breakerState.lineHasEquation ? 0 : lineExtraPx;
   const contentAscent = hasContent
     ? (verticalUniformPx === 0 ? breakerState.lineAscent
       : Math.max(0, breakerState.lineSignedAscent - verticalUniformPx))
@@ -1685,8 +1731,12 @@ export function performFlush(
     && asc + desc > verticalSinglePx
     ? { normalSinglePx: verticalSinglePx, extraPx: asc + desc - verticalSinglePx }
     : undefined;
-  const positionAuto = verticalPositionAuto ?? (positionExtraPx > 0
-    ? { normalSinglePx: Math.max(unmovedSinglePx, breakerState.lineIntendedSingle), extraPx: positionExtraPx }
+  const normalSinglePx = Math.max(unmovedSinglePx, breakerState.lineIntendedSingle);
+  const positionAuto = verticalPositionAuto ?? (lineExtraPx > 0
+    ? {
+      normalSinglePx,
+      extraPx: breakerState.lineHasEquation ? Math.max(0, asc + desc - normalSinglePx) : lineExtraPx,
+    }
     : undefined);
   // Admission-only C0 lines have no retained gap-plan consumer. Accepted
   // contraction still rebuilds from the actual closing members (including
@@ -1719,7 +1769,7 @@ export function performFlush(
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
   const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
-  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
+  if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw KINSOKU_TABLES_UNSAFE_STOP;
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({
     ...(unsafe ? { kinsokuTablesUnsafe: true as const } : {}),
@@ -1774,7 +1824,7 @@ export function performFlush(
     ...(breakerState.lineTabExtension > 0
       ? { marginExtension: Math.max(0, breakerState.currentWidth + (breakerState.isFirst ? firstIndent : 0)
         - trailingSpaceSuffixWidth(breakerState.currentLine, operationState) - breakerState.lineMaxWidth) }
-      : breakerState.currentLine.some((segment) => 'isTab' in segment && segment.marginAllocation)
+      : breakerState.currentLine.some(isMarginAllocatedTab)
         ? { marginExtension: breakerState.lineMarginExtension } : {}),
     topY: wrapCtx ? breakerState.currentLineTopY : undefined,
     ...(breakerState.lineWrapAffected ? { wrapAffected: true as const } : {}),
@@ -2161,7 +2211,7 @@ export function performAddToLine(
     breakerState.snapBlock = null;
   }
   const followedGap = trailingLatinGap(breakerState);
-  commitMixedLineItem(breakerState, s, scale);
+  commitMixedLineItem(breakerState, s, scale, operationState.characterGrid);
   if (!breakerState.lineHasInk && !isTopLineInkless(s)) breakerState.lineHasInk = true;
   breakerState.currentWidth += placed.penAdvancePx;
   breakerState.lineLabelShiftPx += committedWidth - placed.penAdvancePx;
@@ -2182,7 +2232,7 @@ export function performAddToLine(
     breakerState.latinLineRoomPx = 0;
   } else if (!('text' in s) || isInklessLineItem(s)) {
     // A picture or formula fixes the spaces beside it, not those of the line.
-  } else if (latinSpacePieceEligible(s, operationState.characterGrid)) {
+  } else if (latinSpacePieceEligible(s)) {
     if (followedGap !== undefined) {
       followedGap.roomPx = latinGapRoomPx(followedGap, s, placed.seamPairPx);
       breakerState.latinLineRoomPx += followedGap.roomPx;
@@ -2210,7 +2260,20 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
   return s.positionExtendsLineBox !== false
     && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
 }
-const IDEOGRAPHIC_SPACES_RE = /^\u3000+$/u;
+/** WORD_SUPERSCRIPT_LINE_BOX, and small capitals (§17.3.2.33): the reduced
+ * glyphs take the line of the run's own size. */
+function lineCountsFullSize(s: LayoutTextSeg): boolean {
+  return s.vertAlign ? s.textLayoutService?.libreOfficeLineBoxes !== true : s.smallCaps === true;
+}
+const LINE_SPACES_RE = /^[ \u2002\u3000]+$/u;
+/** Spaces alone (WORD_SPACE_LINE_HEIGHT). */
+export function isLineSpace(s: LayoutTextSeg): boolean {
+  return LINE_SPACES_RE.test(s.text) && !rubyCellOf(s) && s.textLayoutService?.libreOfficeLineBoxes !== true;
+}
+/** Tabs and spaces take no part in the position that the items of a line share. */
+export function sharesNoPosition(s: LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg): boolean {
+  return 'isTab' in s || ('text' in s && isLineSpace(s));
+}
 
 /** Union one item's vertical contribution into the open line. */
 function addLineMetrics(
@@ -2242,26 +2305,17 @@ function addLineMetrics(
       discardLineBoxes(operationState);
     }
   }
-  // WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT: beside other text of its size or
-  // larger, before or after it, an ideographic space adds nothing.
+  // WORD_SPACE_LINE_HEIGHT: beside other content, before or after it, a space
+  // adds nothing.
   if ('isTab' in s) {
     // A tab makes the line alone or not at all (above).
-  } else if (!('text' in s) || rubyCellOf(s)) {
-    breakerState.lineIdeographicSpacePx = 0;
-  } else if (s.text !== '' && s.textLayoutService?.libreOfficeLineBoxes !== true) {
-    const sizePx = effectiveFontPx(s);
-    if (IDEOGRAPHIC_SPACES_RE.test(s.text)) {
-      if (sizePx <= breakerState.lineTextPx) return;
-      if (breakerState.lineHeight === 0 || breakerState.lineIdeographicSpacePx > 0) {
-        breakerState.lineIdeographicSpacePx = Math.max(breakerState.lineIdeographicSpacePx, sizePx);
-      }
-    } else {
-      if (breakerState.lineIdeographicSpacePx > 0 && breakerState.lineIdeographicSpacePx <= sizePx) {
-        discardLineBoxes(operationState);
-      }
-      breakerState.lineIdeographicSpacePx = 0;
-      breakerState.lineTextPx = Math.max(breakerState.lineTextPx, sizePx);
-    }
+  } else if ('text' in s && isLineSpace(s)) {
+    if (breakerState.lineHasContent) return;
+    if (breakerState.lineHeight === 0) breakerState.lineSpaceMetrics = true;
+  } else if (!('text' in s) || s.text !== '') {
+    if (breakerState.lineSpaceMetrics) discardLineBoxes(operationState);
+    breakerState.lineSpaceMetrics = false;
+    breakerState.lineHasContent = true;
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
@@ -2277,9 +2331,15 @@ function addLineMetrics(
   }
   if (asc > breakerState.lineAscent) breakerState.lineAscent = asc;
   if (desc > breakerState.lineDescent) breakerState.lineDescent = desc;
-  // The same box without the item's own w:position.
-  if (asc - movedPx > breakerState.lineUnmovedAscent) breakerState.lineUnmovedAscent = asc - movedPx;
-  if (desc + movedPx > breakerState.lineUnmovedDescent) breakerState.lineUnmovedDescent = desc + movedPx;
+  // The same box without the item's own w:position; of an equation, the line
+  // of its font (WORD_EQUATION_LINE_BOX).
+  const equationEm = 'math' in s && s.mathMetadata && s.mathMetadata.available !== false
+    ? s.fontSize * scale : undefined;
+  if (equationEm !== undefined) breakerState.lineHasEquation = true;
+  const unmovedAscent = equationEm === undefined ? asc - movedPx : equationEm * SYNTHETIC_ASCENT_EM;
+  const unmovedDescent = equationEm === undefined ? desc + movedPx : equationEm * SYNTHETIC_DESCENT_EM;
+  if (unmovedAscent > breakerState.lineUnmovedAscent) breakerState.lineUnmovedAscent = unmovedAscent;
+  if (unmovedDescent > breakerState.lineUnmovedDescent) breakerState.lineUnmovedDescent = unmovedDescent;
   if (desc > breakerState.lineSignedDescent) breakerState.lineSignedDescent = desc;
   if (asc > breakerState.lineSignedAscent) breakerState.lineSignedAscent = asc;
   const paintsInlineInk = !('text' in s) || s.metricOnly !== true;
@@ -2305,7 +2365,7 @@ function addLineMetrics(
     // geometry, the generic East Asian grid fallback remains authoritative.
     // Small caps (non-super/sub) keep the FULL run size here so the line box
     // follows the run size, not the 2pt-reduced glyphs (§17.3.2.33).
-    const intendedEm = ts.smallCaps && !ts.vertAlign ? ts.fontSize * scale : effectiveFontPx(ts);
+    const intendedEm = lineCountsFullSize(ts) ? ts.fontSize * scale : effectiveFontPx(ts);
     // The OpenType code-page class selects the general line ratio even for
     // Latin text. This script hint selects an optional East-Asian-specific
     // floor and grid-cell counting; ruby keeps its measured annotation box.
@@ -2369,7 +2429,8 @@ function addLineMetrics(
     breakerState.lineGridCountSingle = segGridCount;
 }
 
-/** A tab sizes a line with other content by its em box only (the content's
+/** WORD_SPACE_LINE_HEIGHT, too: spaces before a manual break.
+ * A tab sizes a line with other content by its em box only (the content's
  * face decides the line). A line of tabs alone has no other content: replace
  * the em boxes with the box of a character of each run (§17.3.1.33), which
  * WORD_TAB_ONLY_LINE_MARK_HEIGHT gives a wrapped line, or of the run of the
@@ -2386,20 +2447,26 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   const { breakerState } = operationState;
   const { currentLine, lines, physicalLineIndex } = breakerState;
   const tabs: LayoutTabSeg[] = [];
+  let spaces = false;
   let fragment: readonly LayoutSeg[] | undefined = currentLine;
   for (let index = lines.length; fragment !== undefined;) {
     for (const s of fragment) {
       if ('text' in s && s.floatingAnchor === true) continue;
+      // A manual break sizes a line of spaces too (WORD_SPACE_LINE_HEIGHT).
+      if (breakerState.breakCharacter && 'text' in s && s.listLabel === undefined && isLineSpace(s)) {
+        spaces = true;
+        continue;
+      }
       if (!('isTab' in s) || !(s.runCharacter || breakerState.breakCharacter) || s.listLabel !== undefined) return undefined;
       tabs.push(s);
     }
     index -= 1;
     fragment = lines[index]?.physicalLineIndex === physicalLineIndex ? lines[index]!.segments : undefined;
   }
-  if (tabs.length === 0) return undefined;
+  if (tabs.length === 0 && !spaces) return undefined;
   const { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
+    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasContent, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
   breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
   breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
@@ -2414,7 +2481,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   }
   return { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent };
+    lineEastAsian, lineTabMetrics, lineSpaceMetrics, lineHasContent, lineUnmovedAscent, lineUnmovedDescent };
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment
@@ -2587,16 +2654,51 @@ export function performSegAdvance(operationState: PassOperationState, s: LayoutT
   return standaloneSnapAdvance(s, segNaturalAdvance(s));
 }
 
+/** The natural advances of the prefixes of one segment, which fitting, the
+ * punctuation rules and the split each ask for again. A line is fitted segment
+ * by segment, so one is remembered at a time; a pass owns it. */
+export interface PrefixAdvances {
+  segment: LayoutTextSeg | undefined;
+  /** The only input of a prefix's advance that a pass changes on a segment
+   * (its automatic gap is added to what is remembered). */
+  compressions: LayoutTextSeg['punctuationCompressions'];
+  readonly widths: Map<string, number>;
+}
+
+/** Resource bound: the prefixes of one segment remembered at a time. */
+const PREFIX_ADVANCE_LIMIT = 256;
+
 export function performStrNaturalAdvance(
   operationState: PassOperationState,
+  prefixes: PrefixAdvances,
   s: LayoutTextSeg,
   text: string,
   retainTrailingPunctuationCompression = false,
 ): number {
+  if (retainTrailingPunctuationCompression && text.length < s.text.length) {
+    return sliceNaturalAdvance(operationState, s, text, s.text.length - text.length);
+  }
+  if (prefixes.segment !== s || prefixes.compressions !== s.punctuationCompressions
+    || prefixes.widths.size >= PREFIX_ADVANCE_LIMIT) {
+    prefixes.segment = s;
+    prefixes.compressions = s.punctuationCompressions;
+    prefixes.widths.clear();
+  }
+  let width = prefixes.widths.get(text);
+  if (width === undefined) prefixes.widths.set(text, width = sliceNaturalAdvance(operationState, s, text, 0));
+  return width + (text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0);
+}
+
+/** The natural advance of `text`, which starts at `from` in `s`, without the
+ * automatic gap before it. */
+function sliceNaturalAdvance(
+  operationState: PassOperationState,
+  s: LayoutTextSeg,
+  text: string,
+  from: number,
+): number {
   const { measurement, effectiveFontPx, verticalInkExtra, scale, characterGrid } = operationState;
 
-  const start = retainTrailingPunctuationCompression ? s.text.length - text.length : 0;
-  const from = Math.max(0, start);
   const measuredSegment = {
     ...s,
     text,
@@ -2613,10 +2715,9 @@ export function performStrNaturalAdvance(
   // crossing language ranges) reads them at its own run-context offset, so
   // its request is rebased to the slice. (Other segments, all text without
   // languages, measure as before languages.)
-  if (s.widthBalanceSpaceAdjustmentParts && start > 0 && s.textShapeRequest) {
-    measuredSegment.textShapeRequest = sliceTextShapeRequest(s.textShapeRequest, start, start + text.length);
+  if (s.widthBalanceSpaceAdjustmentParts && from > 0 && s.textShapeRequest) {
+    measuredSegment.textShapeRequest = sliceTextShapeRequest(s.textShapeRequest, from, from + text.length);
   }
-  const leading = start <= 0 && text.length > 0 ? leadingAutoSpacePx(operationState, s) : 0;
   if (s.textLayoutService && s.textShapeRequest) {
     const shaped = shapeNativeSourceRequest(s.textLayoutService, {
       ...sliceTextShapeRequest(s.textShapeRequest, from, from + text.length),
@@ -2630,7 +2731,7 @@ export function performStrNaturalAdvance(
       characterGrid,
       scale,
       condensedNaturalClusters(operationState, s, text, from),
-    ) + leading;
+    );
   }
   const natural = measurement.measureRunText(s, text).width;
   return segAdvanceWidth(
@@ -2639,7 +2740,7 @@ export function performStrNaturalAdvance(
     characterGrid,
     scale,
     condensedNaturalClusters(operationState, s, text, from),
-  ) + leading;
+  );
 }
 
 export function performEastAsianSnapCellCount(
@@ -2726,11 +2827,11 @@ export function performStrAdvance(
   text: string,
   retainTrailingPunctuationCompression = false,
 ): number {
-  const { standaloneSnapAdvance, strNaturalAdvance } = operationState;
-  return standaloneSnapAdvance(
-    measurementProbe(s, text, retainTrailingPunctuationCompression),
-    strNaturalAdvance(s, text, retainTrailingPunctuationCompression),
-  );
+  const { standaloneSnapAdvance, strNaturalAdvance, snapPitchPx, characterGrid } = operationState;
+  const natural = strNaturalAdvance(s, text, retainTrailingPunctuationCompression);
+  // Off the character grid the natural advance is the allocation.
+  if (snapPitchPx == null || snapToCharsClass(s, characterGrid) === null) return natural;
+  return standaloneSnapAdvance(measurementProbe(s, text, retainTrailingPunctuationCompression), natural);
 }
 
 /** `text` of `s` as a segment of its own for snap-cell acquisition
@@ -2768,7 +2869,7 @@ export function latinSpacesMayNarrow(
     characterGrid?.type !== 'snapToChars' &&
     breakerState.latinLineEligible &&
     breakerState.latinLineGaps.length > breakerState.latinFirstGap &&
-    latinSpacePieceEligible(next, characterGrid);
+    latinSpacePieceEligible(next);
 }
 
 export function performFitLatinSpaces(
@@ -2891,7 +2992,7 @@ export function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale
       ...(segmentsHaveRtl([segment]) ? { rtl: true } : {}),
     };
   }
-  return { widthPx: segment.measuredWidth, spacePx: 0 };
+  return { widthPx: segment.measuredWidth, spacePx: 0, ...('isTab' in segment ? { tab: true } : {}) };
 }
 
 /** The first `text` of `s` as a segment of its own, measured. */
@@ -2930,6 +3031,35 @@ export function justifiedPrefixCompression(state: Pick<PassOperationState,
   }) === undefined ? undefined : overflow;
 }
 
+/** WORD_JUSTIFIED_INTERWORD_COMPRESSION for a unit Word may end a line inside
+ * (after a dash): every piece is a candidate of its own, judged against the
+ * line that ends with the piece before it. Returns the last piece the line
+ * keeps, `overflow` past its end (at most 0: that much room is left), or
+ * undefined when every piece is admitted. */
+function justifiedPieceEnd(
+  state: Pick<PassOperationState, 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState' | 'strAdvance' | 'availW'
+    | 'scale' | 'lineEndIdeographicSpaceHangs' | 'justifiedCompression'>,
+  first: LayoutTextSeg, boundaryPx: number, previous: LineGapModel, whole: LineGapModel,
+): Readonly<{ end: number; overflow: number }> {
+  let before = previous;
+  let kept = { end: 0, overflow: 0 };
+  for (const end of [...textBreakOffsets(first.explicitBreaks), undefined]) {
+    const piece = end === undefined ? undefined : measuredPrefix(state, first, first.text.slice(0, end));
+    if (piece) piece.measuredWidth += boundaryPx;
+    const model = piece ? lineGapModel([gapSegment(state, piece)], previous, false) : whole;
+    const overflow = model.visibleWidthPx - state.availW();
+    if (overflow > 0 && wordJustifiedInterwordCompressionFactor({
+      overflow, naturalGapSum: model.S,
+      candidateLineEndSeparator: model.lineEndSeparatorPx,
+      previousOpportunitySum: before.S + before.lineEndSeparatorPx,
+      expansionWithoutCandidate: state.availW() - before.visibleWidthPx,
+    }) === undefined) return kept;
+    kept = { end: end ?? first.text.length, overflow };
+    before = model;
+  }
+  return { end: Number.POSITIVE_INFINITY, overflow: 0 };
+}
+
 /** Refuse only when the existing cap cannot possibly admit this singleton.
  * Each supported piece has non-space content and at most one tail U+0020,
  * so every source space-run has length one, even across piece boundaries.
@@ -2940,7 +3070,7 @@ export function justifiedPrefixCompression(state: Pick<PassOperationState,
  * Natural width and the candidate-only tail use the model's exact fold and
  * subtraction order. No model receipt is needed for this proven refusal. */
 function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
-  'breakerState' | 'scale' | 'characterGrid' | 'availW'>, first: LayoutTextSeg): number | undefined {
+  'breakerState' | 'scale' | 'characterGrid' | 'availW'>, first: LayoutTextSeg, markPx: () => number): number | undefined {
   const { breakerState: breaker } = state;
   if (breaker.currentLine.length === 0 || breaker.justifiedGapModel !== undefined
     || breaker.justifiedCompressionPx > 0 || breaker.latinLineGaps.length > 0
@@ -2986,7 +3116,9 @@ function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
   }
   const overflow = (naturalWidth - candidateTail) - state.availW();
   return Number.isFinite(overflow) && overflow > 0
-    && wordJustifiedCompressionExceedsCap(overflow, upperGapSum) ? overflow : undefined;
+    && wordJustifiedCompressionExceedsCap(overflow, upperGapSum)
+    // Nor without the mark that hangs at its end.
+    && wordJustifiedCompressionExceedsCap(overflow - markPx(), upperGapSum) ? overflow : undefined;
 }
 
 /** Admit the whole unit against the same natural gap model that layout uses
@@ -3001,6 +3133,8 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
    * measured, both as placed after the line's last item; in place of a
    * plain flush. */
   endLineBefore?: (width: number, pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[], piecesWidth: number) => void,
+  /** The advance of the mark that ends the unit `pieces` and may hang, or 0. */
+  unitEndMarkPx?: (pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[]) => number,
 ): boolean {
   if (!justifiedCompressionApplies(state) || first.fitTextRegionIndex !== undefined) return false;
   const { breakerState: breaker } = state;
@@ -3008,6 +3142,10 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     if (breaker.justifiedUnitEnd === first) breaker.justifiedUnitEnd = undefined;
     return false;
   }
+  // East Asian text may end a line at any seam its marks allow. Every piece
+  // asks for its own unit, so the lines past the seam are not read for it.
+  const endsAtSeam = justifiedSharesApply(state)
+    ? (member: LayoutSeg, follower: LayoutSeg) => mayBreakBetween(state, member, follower) : undefined;
   // A word joined from many runs is collected up to WINDOW_LINES of ink: the
   // refusal below holds for the whole word (linear in a word broken over
   // many lines).
@@ -3015,10 +3153,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     bound: WINDOW_LINES * state.availW(),
     ink: (segment) => inkAdvance(segment.text, state.segAdvance(segment),
       (end) => state.strAdvance(segment, segment.text.slice(0, end))),
-  });
-  // East Asian text may end a line at any seam its marks allow.
-  const seam = !justifiedSharesApply(state) ? -1 : members.findIndex((member, index) => index > 0 && mayBreakBetween(state, members[index - 1]!, member));
-  if (seam > 0) members.length = seam;
+  }, endsAtSeam);
   // Opaque successors stay with their own placement path. Ruby is itself an
   // opaque, measured text unit and participates without opening adjacent gaps.
   if (members.some(member => !('text' in member))) return false;
@@ -3039,10 +3174,9 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   const boundaries: number[] = [];
   const boxes = members.map((member, index) => {
     if (!('text' in member)) throw new Error('A text candidate lost its placement unit');
-    // Admission-only callers have just acquired this raw box in the same
-    // synchronous attempt. Reuse neither a paired width nor a follower's box;
-    // the legacy full-plan path keeps its existing acquisition policy.
-    const reuseFirst = index === 0 && state.justifiedCompressionAdmissionOnly === true && rawFirstBox;
+    // The caller has just acquired this raw box in the same synchronous
+    // attempt. Reuse neither a paired width nor a follower's box.
+    const reuseFirst = index === 0 && rawFirstBox;
     const box = reuseFirst || state.textSegmentBox(member);
     if (reuseFirst) {
       member.leadingWordBoundaryPx = undefined;
@@ -3070,14 +3204,17 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
       }
     }
   }
+  const markPx = (): number =>
+    unitEndMarkPx?.((members as LayoutTextSeg[]).map((segment) => ({ segment, text: segment.text }))) ?? 0;
   // Keep the default/full-plan path unchanged. A certified cap failure omits
   // only an unused lazy prefix cache and still takes the common refusal path.
   // Later fits rebuild when absent; accepted final contraction rebuilds fresh,
   // while the admission-only C0 finalizer consumes no such cache.
   const refusedOverflow = state.justifiedCompressionAdmissionOnly === true && members.length === 1
-    ? certifiedCapRefusalOverflow(state, first) : undefined;
+    ? certifiedCapRefusalOverflow(state, first, markPx) : undefined;
   let overflow = refusedOverflow ?? 0;
   let factor: number | undefined;
+  let kept: ReturnType<typeof justifiedPieceEnd> | undefined;
   const next = breaker.queue.at(members.length - 1);
   const gapAfterPx = next && 'text' in next && isCjkBreakChar(next.text.codePointAt(0) ?? 0)
     ? leadingAutoSpacePx(state, next) : 0;
@@ -3092,15 +3229,43 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     const previous = breaker.justifiedGapModel;
     const model = lineGapModel(members.map(s => gapSegment(state, s)), previous, false);
     overflow = model.visibleWidthPx - state.availW();
-    factor = overflow > 0 ? wordJustifiedInterwordCompressionFactor({
-      overflow, naturalGapSum: model.S,
+    const compressionFor = (overflowPx: number): number | undefined => wordJustifiedInterwordCompressionFactor({
+      overflow: overflowPx, naturalGapSum: model.S,
       candidateLineEndSeparator: model.lineEndSeparatorPx,
       previousOpportunitySum: previous.S + previous.lineEndSeparatorPx,
       expansionWithoutCandidate: state.availW() - previous.visibleWidthPx,
-    }) : 0;
+    });
+    factor = overflow > 0 ? compressionFor(overflow) : 0;
+    if (overflow > 0 && first.explicitBreaks !== undefined && breaker.currentLine.length > 0
+      && state.justifiedCompressionAdmissionOnly !== true) {
+      kept = justifiedPieceEnd(state, first, boundaries[0]!, previous, model);
+      if (kept.end !== Number.POSITIVE_INFINITY) factor = undefined;
+    }
+    if (factor === undefined && !(kept && kept.end !== Number.POSITIVE_INFINITY) && breaker.currentLine.length > 0) {
+      // The mark that ends the unit hangs where the gaps cannot take it too.
+      const insidePx = overflow - markPx();
+      if (insidePx > 0 && insidePx < overflow) {
+        factor = compressionFor(insidePx);
+        if (factor !== undefined) overflow = insidePx;
+      }
+    }
   }
   if (factor === undefined) {
     for (const [index, member] of members.entries()) member.measuredWidth = boxes[index].width;
+    if (kept && kept.end > 0 && kept.overflow > 0) {
+      const { end } = kept;
+      const head = measuredPrefix(state, first, first.text.slice(0, end));
+      const box = state.textSegmentBox(head);
+      head.leadingWordBoundaryPx = boundaries[0];
+      head.measuredWidth = box.width + boundaries[0]!;
+      breaker.queue.unshift({ ...first, ...RESET_SLICED_TEXT_MEASUREMENT, text: first.text.slice(end), measuredWidth: 0,
+        joinPrev: undefined, hardJoinPrev: undefined, ...slicedTextMetadata(first, end, first.text.length),
+        src: first.src ? { ...first.src, charOffset: first.src.charOffset + end } : undefined });
+      state.addToLine(head, head.measuredWidth, box.height, box.ascent, box.descent);
+      breaker.justifiedCompressionPx = kept.overflow;
+      state.flush(undefined, false, breaker.queue.peek()?.src);
+      return true;
+    }
     // An adjusted candidate that was refused must be reconsidered at a fresh
     // line origin; the ordinary isolated-width path cannot override this fit.
     if (boundaries.some(delta => delta !== 0) && breaker.currentLine.length > 0) {
@@ -3248,7 +3413,7 @@ export function performTextSegmentBox(
     // caller's scale (super/sub scaling; small caps keep the full-size policy
     // of the branch below). Width stays the empty measurement above; probe
     // clusters, ink and advance are never retained. Position applies once below.
-    const probeEmPx = s.smallCaps && !s.vertAlign ? fullPx : metricEmPx;
+    const probeEmPx = lineCountsFullSize(s) ? fullPx : metricEmPx;
     const probe = s.textLayoutService && s.textShapeRequest
       ? s.textLayoutService.shape({
           ...independentTextShapeRequest(s.textShapeRequest, s.metricProbeText),
@@ -3269,7 +3434,7 @@ export function performTextSegmentBox(
       fontBoundingBoxDescent: probe ? probe.descentPt : fallback!.fontBoundingBoxDescent,
     } as TextMetrics;
     metricEmPx = probeEmPx;
-  } else if (s.smallCaps && !s.vertAlign && metricEmPx !== fullPx) {
+  } else if (lineCountsFullSize(s) && metricEmPx !== fullPx) {
     if (s.textLayoutService && s.textShapeRequest) {
       const shaped = s.textLayoutService.shape({
         ...(s.text ? s.textShapeRequest : independentTextShapeRequest(s.textShapeRequest, 'X')),
@@ -3427,12 +3592,51 @@ export function performAppendQueuedIdeographicSpaceSegment(
   addToLine(follower, followerBox.width, followerBox.height, followerBox.ascent, followerBox.descent);
 }
 
+/** The box of an equation (WORD_EQUATION_LINE_BOX). */
+export function performMeasureMath(
+  { scale, setMeasureFont, fontFamilyClasses, measurement }: PassOperationState,
+  seg: LayoutMathSeg,
+  availablePx = Infinity,
+): Readonly<{ width: number; ascent: number; descent: number }> {
+  const emPx = seg.fontSize * scale;
+  const render = seg.mathMetadata;
+  let leading = 0;
+  if (!render || render.available === false) {
+    setMeasureFont(buildFont(false, false, emPx, null, fontFamilyClasses));
+    const m = measurement.measureCurrentText(seg.fallbackText);
+    seg.measuredWidth = m.width;
+    seg.mathAscent = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? emPx * SYNTHETIC_ASCENT_EM;
+    seg.mathDescent = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? emPx * SYNTHETIC_DESCENT_EM;
+  } else {
+    let drawn = render;
+    while (drawn.broken && !fitsLineWidth(drawn.widthEm * emPx, availablePx)) drawn = drawn.broken;
+    seg.mathResourceKey = drawn.resourceKey;
+    // Ink extents (from the MathJax SVG viewBox) position the rasterized
+    // glyph relative to the baseline when drawing.
+    seg.measuredWidth = drawn.widthEm * emPx;
+    seg.mathAscent = drawn.ascentEm * emPx;
+    seg.mathDescent = drawn.descentEm * emPx;
+    leading = emPx * MATH_LEADING_EM;
+  }
+  // The LINE BOX must reserve at least a normal single line for the
+  // run's font size. A short equation — e.g. a lone "−" — has near-zero ink
+  // height; using that as the line height would collapse the line (and the
+  // table row) and pin the glyph to the very top of the cell. Floor to the
+  // font's natural ascent/descent so math occupies a full line like text
+  // does (tall math — fractions, big operators — keeps its larger ink box).
+  return {
+    width: seg.measuredWidth,
+    ascent: Math.max(seg.mathAscent + leading, emPx * SYNTHETIC_ASCENT_EM),
+    descent: Math.max(seg.mathDescent, emPx * SYNTHETIC_DESCENT_EM),
+  };
+}
+
 export function performTabFollowWidth(operationState: PassOperationState, q: LayoutSeg): number {
   const { segAdvance, scale } = operationState;
 
   if ('isTab' in q) return q.measuredWidth || 0;
   if ('imagePath' in q) return q.widthPt * scale;
-  if ('math' in q) return q.measuredWidth || 0;
+  if ('math' in q) return operationState.measureMath(q).width;
   if ('lineBreak' in q) return 0;
   return segAdvance(q);
 }

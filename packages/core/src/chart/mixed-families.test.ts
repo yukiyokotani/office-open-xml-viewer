@@ -14,11 +14,11 @@ type Painter = (
 ) => unknown;
 
 function render(chart: ChartModel, painter: Painter = renderChart): {
-  marks: Mark[]; texts: { text: string; x: number; y: number }[]; clips: number;
+  marks: Mark[]; texts: { text: string; x: number; y: number; after: number }[]; clips: number;
 } {
   let clips = 0;
   const marks: Mark[] = [];
-  const texts: { text: string; x: number; y: number }[] = [];
+  const texts: { text: string; x: number; y: number; after: number }[] = [];
   let points: Point[] = [];
   const state: Record<string, unknown> = {
     font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, globalAlpha: 1,
@@ -38,7 +38,7 @@ function render(chart: ChartModel, painter: Painter = renderChart): {
     },
     fill: paint('fill', 'fillStyle'),
     stroke: paint('stroke', 'strokeStyle'),
-    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
+    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y, after: marks.length }); },
     clip: () => { clips++; },
     getLineDash: () => [],
   };
@@ -440,6 +440,84 @@ describe('area, column and line groups', () => {
     });
   });
 
+  // Excel control export with hidden, visible and mixed lines in one group.
+  it.each([
+    ['alone', []],
+    ['with columns', [{ kind: 'bar', series: [{ values: [5, 5, 5] }] }]],
+    ['with an area', [{ kind: 'area', series: [{ values: [5, 5, 5] }] }]],
+  ] as [string, Group[]][])('paints markers above up/down bars where the series has no line, %s', (_, others) => {
+    const marker = { showMarker: true, markerSymbol: 'circle' };
+    const { marks } = render(model([
+      {
+        kind: 'line',
+        series: [
+          { values: [10, 20, 30], ...marker, markerFill: 'BB0001', lineHidden: true },
+          { values: [40, 50, 60], ...marker, markerFill: 'BB0002' },
+        ],
+      },
+      ...others,
+    ] as unknown as Group[], {
+      ...(others.length === 0 ? { chartType: 'line' } : {}),
+      lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0005' }, down: {} } }],
+    } as unknown as Partial<ChartModel>));
+    const at = (color: string): number[] => marks
+      .flatMap((mark, index) => mark.op === 'fill' && mark.color === color ? [index] : []);
+    const [hidden, visible, bars] = ['BB0001', 'BB0002', 'BB0005'].map(at);
+    expect([hidden.length, visible.length, bars.length]).toEqual([3, 3, 3]);
+    expect(Math.min(...hidden)).toBeGreaterThan(Math.max(...bars));
+    expect(Math.max(...visible)).toBeLessThan(Math.min(...bars));
+  });
+
+  it('keeps centred labels readable on markers above up/down bars', () => {
+    const marker = { showMarker: true, markerSymbol: 'circle' };
+    const { marks, texts } = render(model([
+      { kind: 'area', series: [{ values: [5, 5, 5] }] },
+      {
+        kind: 'line',
+        series: [
+          {
+            values: [11, 13, 16], ...marker, markerFill: 'BB0001', lineHidden: true,
+            seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, position: 'ctr' },
+          },
+          { values: [40, 50, 60] },
+        ],
+      },
+    ] as unknown as Group[], {
+      lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0005' }, down: {} } }],
+    } as unknown as Partial<ChartModel>));
+    const last = Math.max(...marks.flatMap((mark, index) => mark.color === 'BB0001' || mark.color === 'BB0005' ? [index] : []));
+    const labels = texts.filter(({ text }) => ['11', '13', '16'].includes(text));
+    expect(labels.map(({ text }) => text)).toEqual(['11', '13', '16']);
+    for (const { after } of labels) expect(after).toBeGreaterThan(last);
+  });
+
+  it.each([
+    ['over horizontal bars', 0, [{ kind: 'bar', series: [{ values: [5, 5, 5] }] }]],
+    ['for a group of one series', 1, [{ kind: 'area', series: [{ values: [5, 5, 5] }] }]],
+  ] as [string, number, Group[]][])('keeps markers in their series where no up/down bars are painted, %s', (_, second, others) => {
+    const horizontal = others[0].kind === 'bar';
+    const chart = model([
+      ...others,
+      {
+        kind: 'line',
+        series: [
+          { values: [10, 20, 30], showMarker: true, markerSymbol: 'circle', markerFill: 'BB0001', lineHidden: true },
+          { values: [40, 50, 60], lineColor: 'BB0002', lineGroupIndex: second },
+        ],
+      },
+    ] as unknown as Group[], {
+      ...(horizontal ? { chartType: 'clusteredBarH' } : {}),
+      lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0005' }, down: { fillColor: 'BB0005' } } }],
+    } as unknown as Partial<ChartModel>);
+    if (horizontal) chart.plotGroups![0].barDirection = 'bar';
+    const { marks } = render(chart);
+    const at = (color: string): number[] => marks.flatMap((mark, index) => mark.color === color ? [index] : []);
+    expect(at('BB0005')).toEqual([]);
+    expect(at('BB0001').length).toBeGreaterThan(0);
+    expect(at('BB0002').length).toBeGreaterThan(0);
+    expect(Math.max(...at('BB0001'))).toBeLessThan(Math.min(...at('BB0002')));
+  });
+
   it('places a stacked secondary area by its own axis', () => {
     const lineGroup: Group = { kind: 'line', series: [{ values: [1000, 900, 1000] }] };
     const stack: Group = { kind: 'area', axis: 'secondary', grouping: 'stacked', series: [{ values: [10, 10, 10] }, { values: [10, 10, 10] }] };
@@ -464,11 +542,11 @@ describe('area, column and line groups', () => {
     expect(spread({ catAxisCrossBetween: 'midCat' })).toBeCloseTo(spread({}) * 3 / 2, 6);
   });
 
-  it('keeps a trendline entry behind its series in the reordered legend', () => {
+  it('keeps a trendline entry behind all series in the reordered legend', () => {
     const trend = { trendLines: [{ trendlineType: 'linear', name: 'S9' }] } as unknown as Partial<ChartSeries>;
     expect(legendOrder([
       bar(), { kind: 'area', series: [{ values: [70, 60, 80], ...trend }] }, line('secondary'),
-    ])).toEqual(['S2', 'S9', 'S1', 'S3']);
+    ])).toEqual(['S2', 'S1', 'S3', 'S9']);
   });
 
   it('filters hidden rows from the area but not from the line\'s own categories', () => {
@@ -688,6 +766,52 @@ describe('a line over columns', () => {
       bar(), { kind: 'line', series: [labelled([61, 63, null], {}, { sourceHidden: [false, true, false] })] },
     ]));
     expect(texts.filter(({ text }) => /^6[13]$/.test(text)).map(({ text }) => text)).toEqual(['61']);
+  });
+
+  describe('of a deleted second date axis', () => {
+    /** Centres of the columns and of the points of the line. */
+    const centres = (extra: object = {}, own?: string[]) => {
+      const { marks } = render(model([bar(), { kind: 'line', axis: 'secondary', series: [{ values: [60, 40, 50], categories: own }] }], {
+        catAxisIsDate: true, categories: ['45292', '45293', '45298'],
+        secondaryCatAxis: { hidden: true, dateAxis: true, crosses: 'autoZero' }, ...extra,
+      } as unknown as Partial<ChartModel>));
+      return {
+        marks, columns: marksOf(marks, 0).filter(({ op }) => op === 'fill').map(mark => (xs(mark)[0] + xs(mark)[1]) / 2),
+        points: marksOf(marks, 1).find(({ op }) => op === 'stroke')!.points.map(([x]) => x),
+      };
+    };
+
+    it('stands on the dates of the columns', () => {
+      const { columns, points } = centres();
+      expect(points).toHaveLength(3);
+      points.forEach((x, index) => expect(x).toBeCloseTo(columns[index], 6));
+      expect((points[2] - points[1]) / (points[1] - points[0])).toBeCloseTo(5, 6);
+      // Its own dates count for nothing (PowerPoint control export date-order-review-r1).
+      expect(centres({}, ['45300', '45310', '45312']).points).toEqual(points);
+    });
+
+    it('joins its points in the order of those dates', () => {
+      const { columns, points } = centres({ categories: ['45298', '45292', '45293'] });
+      expect(points).toEqual([...points].sort((a, b) => a - b));
+      [...columns].sort((a, b) => a - b).forEach((x, index) => expect(points[index]).toBeCloseTo(x, 6));
+    });
+
+    it('takes the base unit of the first axis', () => {
+      // January, March and April: two slots, then one.
+      const { points } = centres({ categories: ['45292', '45366', '45390'], catAxisBaseTimeUnit: 'months' });
+      expect((points[1] - points[0]) / (points[2] - points[1])).toBeCloseTo(2, 6);
+    });
+
+    it('has its up/down bars there too', () => {
+      const { marks } = render(model([bar(), { kind: 'line', axis: 'secondary', series: [{ values: [60, 40, 60] }, { values: [40, 60, 80] }] }], {
+        catAxisIsDate: true, categories: ['45292', '45293', '45298'],
+        secondaryCatAxis: { hidden: true, dateAxis: true, crosses: 'autoZero' },
+        lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0001' }, down: { fillColor: 'BB0001' } } }],
+      } as unknown as Partial<ChartModel>));
+      const bars = marks.filter(mark => mark.color === 'BB0001' && mark.op === 'fill').map(mark => (Math.min(...xs(mark)) + Math.max(...xs(mark))) / 2);
+      expect(bars).toHaveLength(3);
+      bars.forEach((x, index) => expect(x).toBeCloseTo(centres().points[index], 6));
+    });
   });
 
   it('leaves out points before the minimum of a date axis', () => {
@@ -920,6 +1044,50 @@ describe('percent stacks', () => {
     const chart = [percent('bar', undefined, -1)];
     chart[0].series = chart[0].series.map(member => ({ ...member, barGroupIndex: 0, barGroupGrouping: 'percentStacked' }));
     expect(ticks(chart, { chartType: 'stackedBarPct' })).toEqual(TENS.map(text => text === '0%' ? text : `-${text}`).reverse());
+  });
+});
+
+// Excel control export of final-charts-r1: an area rests on the sum of all
+// members before it, negative ones too, alone and beside other groups.
+describe('stacked areas with negative values', () => {
+  const categories = ['a', 'b', 'c', 'd', 'e'];
+  const members = [[40, -20, 30, -10, 20], [20, 30, -20, -30, 20], [-10, 10, 20, 30, -50]];
+  const flat = { values: [25, 25, 25, 25, 25] };
+  const others: [string, Group[]][] = [
+    ['alone', []], ['beside a line', [{ kind: 'line', series: [flat] }]], ['beside columns', [{ kind: 'bar', series: [flat] }]],
+    ['beside a line and columns', [{ kind: 'line', series: [flat] }, { kind: 'bar', series: [flat] }]],
+  ];
+  const stack = (grouping: string, values = members): Group => ({ kind: 'area', grouping, series: values.map(list => ({ values: list })) });
+  /** The heights at the upper edge of the band, then those back along the lower one. */
+  const heights = (chart: ChartModel, index: number): number[] =>
+    ys(marksOf(render(chart).marks, index).find(({ op }) => op === 'fill')!).slice(-10);
+  const ends = (chart: ChartModel): number[] => {
+    const numbers = render(chart).texts.map(({ text }) => parseFloat(text)).filter(Number.isFinite);
+    return [Math.min(...numbers), Math.max(...numbers)];
+  };
+
+  it.each(others)('rest on one sum %s', (_, more) => {
+    const chart = model([stack('stacked'), ...more], { categories, valMin: -60, valMax: 80 });
+    const sums = [members[0], [60, 10, 10, -40, 40], [50, 20, 30, -10, -10]];
+    for (const index of [1, 2]) {
+      const drawn = heights(chart, index);
+      const values = [...sums[index], ...[...sums[index - 1]].reverse()];
+      const [first, fourth] = [drawn[0], drawn[3]];
+      const pxPerUnit = (first - fourth) / (values[0] - values[3]);
+      expect(pxPerUnit).toBeLessThan(0);
+      values.forEach((value, at) => expect(drawn[at]).toBeCloseTo(first + (value - values[0]) * pxPerUnit, 6));
+    }
+  });
+
+  it.each(others)('plan the automatic axis over that sum %s', (_, more) => {
+    const automatic = { categories, valMin: null, valMax: null };
+    expect(ends(model([stack('stacked', [[10, 10, 10, 10, 10], [-8, -8, -8, -8, -8]])], automatic))).toEqual([0, 12]);
+    expect(ends(model([stack('stacked'), ...more], automatic))).toEqual([-60, 80]);
+  });
+
+  it('keep a percent axis from -100 % to 100 %', () => {
+    const automatic = { categories, valMin: null, valMax: null, chartType: 'stackedAreaPct' };
+    expect(ends(model([stack('percentStacked', members.slice(0, 2))], automatic))).toEqual([-100, 100]);
   });
 });
 

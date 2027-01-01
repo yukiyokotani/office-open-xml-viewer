@@ -11,6 +11,7 @@ import {
   graphemeClusterOffsets,
   normalizeFontMetricFamily,
   isSymbolFontFamily,
+  convertedSymbolLineBox,
   symbolTextToUnicodeSegments,
   type SymbolTextSegment,
   type CjkLang,
@@ -199,6 +200,10 @@ type ParagraphTextFacts = Readonly<{
   /** A leading list-label run (producers other than DOCX) and its alignment
    * at the label position: see `LayoutSegSource.listLabel`. */
   listLabel?: 'start' | 'end' | 'center';
+  /** The shown value of a text field (LIBREOFFICE_PARAGRAPH_BIDI). */
+  fieldValue?: true;
+  /** {@link ComplexFieldBoundaryInput.locked}, of a simple field. */
+  locked?: true;
   /** Parser-projected CT_R boundary constraint around an authored
    * `<w:noBreakHyphen/>`. These names are layout facts, not parser wire keys. */
   noBreakBefore?: boolean;
@@ -352,6 +357,8 @@ export interface ComplexFieldBoundaryInput {
   readonly fieldType: 'ref' | 'pageRef' | 'other';
   readonly instruction: string;
   readonly hyperlinkAnchor?: string;
+  /** A PAGEREF or STYLEREF field that keeps its stored result (w:fldLock). */
+  readonly locked?: true;
 }
 
 export type ParagraphAcquisitionInput = DeepReadonly<Omit<DocParagraph, 'runs'>> & Readonly<{
@@ -1041,8 +1048,8 @@ export interface TextLayoutService {
   readonly libreOfficeLineBoxes?: boolean;
   /** TextLayoutServiceInput.libreOfficeMsWordGridMetrics. */
   readonly libreOfficeMsWordGridMetrics?: boolean;
-  /** With `libreOfficeLineBoxes`: AddExternalLeading off, no line gap. */
-  readonly libreOfficeNoExternalLeading?: boolean;
+  /** TextLayoutServiceInput.noExternalLeading. */
+  readonly noExternalLeading?: boolean;
   resolve(request: Readonly<TextFontResolveRequest>): FontResolution;
   shape(request: Readonly<TextShapeRequest>): TextShapeResult;
   /** Available only when measurement and every installed auxiliary explicitly
@@ -1084,6 +1091,10 @@ export interface TextLayoutService {
    * under `request`'s slots paint them in the text colour: false when one
    * is painted in its own colours, undefined when one is inconclusive. */
   symbolMonochrome?(request: Readonly<Omit<SymbolTextRequest, 'text'>>, text: string): boolean | undefined;
+  /** The line box of text converted from the symbol font that `text`'s slots
+   * name (core convertedSymbolLineBox). None where the selected face is
+   * symbol-encoded, or could not be judged: it is then measured itself. */
+  symbolLineBox?(request: Readonly<SymbolTextRequest>): ReturnType<typeof convertedSymbolLineBox>;
   /** The authored family of the §17.3.2.26 slot that {@link shape} selects
    * for `character` under `request`'s slots. */
   scalarFamily?(request: Readonly<Omit<SymbolTextRequest, 'text'>>, character: string): string | null | undefined;
@@ -1143,8 +1154,9 @@ export interface TextLayoutServiceInput {
   /** With `libreOfficeLineBoxes`: lines in a Far East face keep Word's
    * projection (LibreOffice's MsWordCompGridMetrics). */
   readonly libreOfficeMsWordGridMetrics?: boolean;
-  /** With `libreOfficeLineBoxes`: AddExternalLeading off, no line gap. */
-  readonly libreOfficeNoExternalLeading?: boolean;
+  /** Lines leave out each face's line gap: WORD_NO_LEADING_LINE, or
+   * AddExternalLeading off with `libreOfficeLineBoxes`. */
+  readonly noExternalLeading?: boolean;
 }
 
 /** Generic tail for an authored DOCX face from its fontTable family/pitch
@@ -1266,6 +1278,7 @@ export function snapshotFontMetrics(
         ...(metric.lineHeightRatio === undefined ? {} : { lineHeightRatio: metric.lineHeightRatio }),
         ...(metric.designAscentRatio === undefined ? {} : { designAscentRatio: metric.designAscentRatio }),
         ...(metric.designDescentRatio === undefined ? {} : { designDescentRatio: metric.designDescentRatio }),
+        ...(metric.lineGapRatio === undefined || !Number.isFinite(metric.lineGapRatio) ? {} : { lineGapRatio: metric.lineGapRatio }),
         // The face's own normal line (LIBREOFFICE_FONT_LINE_BOX), kept only
         // whole: the three values project together.
         ...(metric.wordLineHeightRatio !== undefined && metric.wordAscentRatio !== undefined
@@ -1631,7 +1644,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     ...(input.plainLineBoxes ? { plainLineBoxes: true } : {}),
     ...(input.libreOfficeLineBoxes ? { libreOfficeLineBoxes: true } : {}),
     ...(input.libreOfficeMsWordGridMetrics ? { libreOfficeMsWordGridMetrics: true } : {}),
-    ...(input.libreOfficeNoExternalLeading ? { libreOfficeNoExternalLeading: true } : {}),
+    ...(input.noExternalLeading ? { noExternalLeading: true } : {}),
   });
   /**
    * Face facts of a tagged piece's whole text (TextShapeRequest.faceText),
@@ -1935,6 +1948,18 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
       if (!isSymbolFontFamily(requestedFamily(request, slot))) return false;
       return input.symbolDraws?.(character, resolve({ ...request, text: character, slot }));
     },
+    symbolLineBox(request: Readonly<SymbolTextRequest>) {
+      for (const character of request.text) {
+        const slot = scalarSlot(request, character);
+        const family = requestedFamily(request, slot);
+        // U+F06C has a glyph in each of the five fonts.
+        if (isSymbolFontFamily(family)) {
+          return input.symbolDraws?.('\uF06C', resolve({ ...request, text: '\uF06C', slot })) === false
+            ? convertedSymbolLineBox(family) : undefined;
+        }
+      }
+      return undefined;
+    },
     symbolMonochrome(request: Readonly<Omit<SymbolTextRequest, 'text'>>, text: string) {
       let proven: boolean | undefined = true;
       for (const character of text) {
@@ -1980,7 +2005,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     ...(input.plainLineBoxes ? { plainLineBoxes: true as const } : {}),
     ...(input.libreOfficeLineBoxes ? { libreOfficeLineBoxes: true as const } : {}),
     ...(input.libreOfficeMsWordGridMetrics ? { libreOfficeMsWordGridMetrics: true as const } : {}),
-    ...(input.libreOfficeNoExternalLeading ? { libreOfficeNoExternalLeading: true as const } : {}),
+    ...(input.noExternalLeading ? { noExternalLeading: true as const } : {}),
     resolve,
     sourceScopeKey(request: Readonly<TextShapeRequest>): string | undefined {
       if (!SCOPE_SLOTS.some(slot => input.fonts.scopedSubstituteScript?.(

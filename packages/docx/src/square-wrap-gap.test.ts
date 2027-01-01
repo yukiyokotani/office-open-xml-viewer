@@ -69,6 +69,28 @@ describe('the least gap beside a drawing with square wrapping', () => {
     expect(afterEmpty([picture(20, 200)], mode, { indentLeft: 15 })).toBe(30);
   });
 
+  it('holds empty paragraphs beside a positioned table before mode 15, whatever their indent', () => {
+    const cell = { content: [para([])], colSpan: 1, vMerge: null, borders: {}, background: null, vAlign: 'top', widthPt: null };
+    const table = (gap: number) => ({
+      type: 'table', colWidths: [200 - gap], jc: 'left', borders: {}, layout: 'fixed',
+      cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+      rows: [{ rowHeight: BOTTOM - 20, rowHeightRule: 'exact', isHeader: false, cells: [cell] }],
+      tblpPr: {
+        leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
+        horzAnchor: 'margin', horzSpecified: true, vertAnchor: 'page', tblpX: gap, tblpY: 20,
+      },
+    } as unknown as BodyElement);
+    const after = (gap: number, mode: Mode, indentLeft = 0) => paragraphs(
+      [table(gap), para([], { indentLeft }), para([text('abcdef')])], mode).at(-1)!.lines.map((line) => Math.round(line.bounds.yPt));
+    for (const mode of EARLIER) {
+      expect(after(21, mode)).toEqual([30, 40]);
+      expect(after(21, mode, 14)).toEqual([30, 40]);
+      expect(after(21, mode, 106)).toEqual([30, 40]);
+      expect(after(7, mode)).toEqual([BOTTOM + 10]);
+    }
+    expect(after(21, 15, 106)).toEqual([BOTTOM + 10]);
+  });
+
   it('leaves a tight contour its own least gap', () => {
     const tight = picture(17, 200, { wrapMode: 'tight' });
     expect(lines('i', [tight], 15)).toEqual([['i', 0, 20]]);
@@ -105,10 +127,28 @@ describe('a word wider than the gap', () => {
     expect(lines('ab', [picture(40, 200)], 14, { indentLeft: -10 })).toEqual([['ab', -10, 20]]);
   });
 
-  it.each(ALL)('sets a wider inline picture below the drawing in mode %s', (mode) => {
+  it.each(ALL)('keeps a wider inline picture on its line before mode 15 only (mode %s)', (mode) => {
+    // The column is 200pt wide; an anchor in the same paragraph takes no line.
     const inline = picture(0, 60, { anchor: false, inlinePicture: true });
-    const [line] = paragraphs([para([picture(40, 200), inline])], mode)[0]!.lines;
-    expect(Math.round(line!.bounds.yPt)).toBe(BOTTOM);
+    const line = (...drawings: Run[]) =>
+      Math.round(paragraphs([para([...drawings, inline])], mode)[0]!.lines[0]!.bounds.yPt);
+    const y = mode === 15 ? BOTTOM : 20;
+    expect(line(picture(40, 200))).toBe(y);
+    expect(line(picture(0, 160))).toBe(y);
+    // The first of two gaps, though the second one holds it.
+    expect(line(picture(40, 100))).toBe(20);
+    expect(line(picture(40, 160))).toBe(y);
+  });
+
+  it.each(ALL)('sets a picture wider than the column on the line of the anchor before it in mode %s', (mode) => {
+    const wide = picture(0, 260, { anchor: false, inlinePicture: true });
+    // The parser puts the anchor character of a drawing before it.
+    const anchor = { type: 'anchorHost', fontSize: 10, __anchorOccurrenceId: 'drawing' } as unknown as Run;
+    const [host, next] = paragraphs([para([anchor, picture(40, 100, { wrapMode: 'none' }), wide]), para([text('z')])], mode);
+    expect(host!.lines).toHaveLength(1);
+    expect(Math.round(host!.lines[0]!.bounds.yPt)).toBe(20);
+    // As far below as without the anchor.
+    expect(next!.lines[0]!.bounds.yPt).toBe(paragraphs([para([wide]), para([text('z')])], mode)[1]!.lines[0]!.bounds.yPt);
   });
 
   it('starts at the only gap where the paragraph lies outside it, before mode 15', () => {
@@ -185,6 +225,38 @@ describe('word-keep-lines-picture-strips', () => {
     const band = [picture(0, 200, { anchorYPt: 40, wrapMode: 'topAndBottom' })];
     expect(later(line, band, 14)).toEqual([[line, 0, 30]]);
     expect(later(`${line} abcdefgh`, band, 14)).toEqual([[line, 0, 95], ['abcdefgh', 0, 105]]);
+  });
+
+  describe('beside a dropped letter', () => {
+    // Three lines high and 20pt wide, after one line of 10pt.
+    const letter = (hAnchor: string) => para([text('MMMM')], { framePr: {
+      dropCap: 'drop', lines: 3, wrap: 'around', vAnchor: 'text', hAnchor, hRule: 'auto', hSpace: 0, vSpace: 0,
+    } });
+    const beside = (mode: Mode, extra: object, hAnchor = 'text') =>
+      paragraphs([para([text('z')]), letter(hAnchor), para([text(line)], { indentRight: 80, ...extra })], mode)
+        .at(-1)!.lines.map((item) => [Math.round(item.bounds.yPt),
+          Math.round(item.placements.find((part) => part.kind === 'text')!.bounds.xPt - 20)]);
+    const wrapped = [[30, 20], [40, 20]];
+
+    it.each(EARLIER)('starts a paragraph that is longer than the letter below it in mode %s', (mode) => {
+      expect(beside(mode, { ...kept, indentRight: 150 }).slice(0, 2)).toEqual([[60, 0], [70, 0]]);
+      expect(beside(mode, { indentRight: 150 }).slice(0, 2)).toEqual(wrapped);
+      // All of it stands beside the letter.
+      expect(beside(mode, kept)).toEqual(wrapped);
+    });
+
+    // WORD_DROP_CAP_ANCHOR: a negative indent of the text leaves a gap that
+    // holds a word to the left of a letter in the text.
+    it.each([14, 15])('stands to its right only, and beside none in the page margin, in mode %s', (mode) => {
+      const out = { indentLeft: -40, indentRight: 150 };
+      const [first, second, , fourth] = beside(mode, out);
+      expect([first, second, fourth]).toEqual([[30, 20], [40, 20], [60, -40]]);
+      expect(beside(mode, out, 'page').map(([, x]) => x)).toEqual([-40, -40]);
+    });
+
+    it('stays beside it in mode 15', () => {
+      expect(beside(15, { ...kept, indentRight: 150 }).slice(0, 2)).toEqual(wrapped);
+    });
   });
 
   it('fills the first strip with the first paragraph of a page and keeps the rest in one', () => {

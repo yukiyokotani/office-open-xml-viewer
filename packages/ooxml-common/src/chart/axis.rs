@@ -6,8 +6,7 @@ use super::*;
 #[cfg(test)]
 pub(super) fn extract_axis_format_code(axis_node: Node) -> Option<String> {
     child(axis_node, "numFmt")
-        .and_then(|n| n.attribute("formatCode"))
-        .map(|s| s.to_string())
+        .and_then(|n| xstring_attr(n, "formatCode"))
         .filter(|s| !s.is_empty() && s != "General")
 }
 
@@ -25,7 +24,7 @@ pub struct ChartAxisNumberFormat {
 
 pub(super) fn axis_number_format(axis: Node) -> Option<ChartAxisNumberFormat> {
     let number_format = child(axis, "numFmt")?;
-    let authored_code = number_format.attribute("formatCode")?.to_string();
+    let authored_code = xstring_attr(number_format, "formatCode")?;
     let source_linked = number_format
         .attribute("sourceLinked")
         .and_then(|value| match value {
@@ -74,6 +73,14 @@ pub(super) fn effective_axis_format_code(
 /// ECMA-376 §18.8.30 built-in number formats by id. Chart labels only need
 /// the format code; returning it keeps the shared renderer independent of
 /// worksheet style indices.
+///
+/// The section's "All Languages" table leaves out 5 to 8 and 41 to 44. 5 to 8,
+/// 42 and 44 carry the currency of the region Excel runs in, and Excel writes
+/// their codes into the files it saves, so a file without the code comes from
+/// another writer and does not tell the currency. As the other built-ins here
+/// they have the en-US rendition, which is also how other readers and writers
+/// define these ids. A code in the file wins (the callers look there first).
+/// `BUILTIN_NUMERIC_FMT` of the XLSX package holds the same codes for cells.
 pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
     Some(match id {
         0 => "General",
@@ -81,9 +88,15 @@ pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
         2 => "0.00",
         3 => "#,##0",
         4 => "#,##0.00",
+        5 => r##""$"#,##0_);\("$"#,##0\)"##,
+        6 => r##""$"#,##0_);[Red]\("$"#,##0\)"##,
+        7 => r##""$"#,##0.00_);\("$"#,##0.00\)"##,
+        8 => r##""$"#,##0.00_);[Red]\("$"#,##0.00\)"##,
         9 => "0%",
         10 => "0.00%",
         11 => "0.00E+00",
+        12 => "# ?/?",
+        13 => "# ??/??",
         14 => "m/d/yy",
         15 => "d-mmm-yy",
         16 => "d-mmm",
@@ -97,6 +110,10 @@ pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
         38 => "#,##0 ;[Red](#,##0)",
         39 => "#,##0.00;(#,##0.00)",
         40 => "#,##0.00;[Red](#,##0.00)",
+        41 => r##"_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)"##,
+        42 => r##"_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)"##,
+        43 => r##"_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)"##,
+        44 => r##"_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)"##,
         45 => "mm:ss",
         46 => "[h]:mm:ss",
         // MS-OE376 §2.1.739(a): Office's built-in 47 includes a colon.
@@ -245,8 +262,10 @@ pub(super) fn extract_legend_manual_layout(legend_node: Node) -> Option<LegendMa
 /// and line) should be hidden. ECMA-376 §21.2.2.40. `<c:delete>` is a
 /// `CT_Boolean` (dml-chart.xsd `val` default `true`), so a bare `<c:delete/>`
 /// means the axis IS deleted; an absent element leaves the axis shown.
-pub(super) fn axis_is_deleted(axis_node: Node) -> bool {
-    bool_child(axis_node, "delete").unwrap_or(false)
+pub(super) fn axis_is_deleted(axis_node: Node, omitted_switches: Option<bool>) -> bool {
+    bool_child(axis_node, "delete")
+        .or(omitted_switches)
+        .unwrap_or(false)
 }
 
 /// `<c:catAx|valAx><c:majorTickMark val>` / `<c:minorTickMark val>`. Values
@@ -308,11 +327,8 @@ pub(super) fn extract_chart_title_text(node: Node) -> Option<String> {
     let mut rich_paragraphs = 0usize;
     for d in title.descendants().filter(|n| n.is_element()) {
         match d.tag_name().name() {
-            "t" | "v" => {
-                if let Some(t) = d.text() {
-                    text.push_str(t);
-                }
-            }
+            "t" => text.push_str(d.text().unwrap_or("")),
+            "v" => text.push_str(&decode_xstring(d.text().unwrap_or(""))),
             // DrawingML authored line breaks (ECMA-376 §21.1.2.2.1 `<a:br>`
             // and §21.1.2.2.6 paragraph boundaries of the title's own
             // `<c:tx><c:rich>`) start a new line, as in the rich title runs.
@@ -623,23 +639,31 @@ pub(super) fn extract_axis_title_with_props(
 /// Like [`extract_axis_title_with_props`] but resolves the axis-title color via
 /// the caller's `ColorResolver`, so a `<a:schemeClr>` (theme) axis-title color
 /// resolves in addition to a literal `<a:srgbClr>`. All other fields
-/// (text/size/bold) are identical. Returns `(text, size_hpt, bold, color_hex)`.
+/// (text/size/bold) are identical, but for what the text leaves out
+/// ([`rich_title_text_defaults`]). Returns `(text, size_hpt, bold, color_hex)`.
 pub(super) fn extract_axis_title_with_props_resolved(
     axis_node: Node,
     resolver: &dyn ColorResolver,
+    chart_props: Option<Node>,
+    linked: Option<&ChartExElementStyle>,
 ) -> (Option<String>, Option<i32>, Option<bool>, Option<String>) {
     match extract_chart_title_text(axis_node) {
         None => (None, None, None, None),
-        Some(text) => (
-            Some(text),
-            extract_axis_title_size(axis_node),
-            extract_axis_title_bold(axis_node),
-            // The axis `txPr` is the inherited text default for both its tick
-            // labels and an axis title whose own rich-text runs omit color.
-            // Direct title run/default properties remain more specific.
-            extract_axis_title_color(axis_node, resolver)
-                .or_else(|| extract_axis_tick_label_color(axis_node, resolver)),
-        ),
+        Some(text) => {
+            let (size, bold) = child(axis_node, "title")
+                .map(|title| rich_title_text_defaults(title, chart_props, linked))
+                .unwrap_or_default();
+            (
+                Some(text),
+                extract_axis_title_size(axis_node).or(size),
+                bold.or_else(|| extract_axis_title_bold(axis_node)),
+                // The axis `txPr` is the inherited text default for both its tick
+                // labels and an axis title whose own rich-text runs omit color.
+                // Direct title run/default properties remain more specific.
+                extract_axis_title_color(axis_node, resolver)
+                    .or_else(|| extract_axis_tick_label_color(axis_node, resolver)),
+            )
+        }
     }
 }
 
@@ -845,8 +869,14 @@ pub(super) fn extract_legend_font_color(
 pub(super) fn extract_chart_data_table(
     plot_area: Node,
     resolver: &dyn ColorResolver,
+    omitted_switches: Option<bool>,
 ) -> Option<ChartDataTable> {
     let table = child(plot_area, "dTable")?;
+    let shows = |name: &str| {
+        bool_child(table, name)
+            .or(omitted_switches)
+            .unwrap_or(false)
+    };
     if !chart_data_table_paint_within_limit(table) {
         return None;
     }
@@ -867,10 +897,10 @@ pub(super) fn extract_chart_data_table(
     let direct_line = extract_direct_shape_line(table, resolver);
     Some(ChartDataTable {
         style: parse_direct_chart_effect_style(table, resolver),
-        show_horizontal_border: bool_child(table, "showHorzBorder").unwrap_or(false),
-        show_vertical_border: bool_child(table, "showVertBorder").unwrap_or(false),
-        show_outline: bool_child(table, "showOutline").unwrap_or(false),
-        show_keys: bool_child(table, "showKeys").unwrap_or(false),
+        show_horizontal_border: shows("showHorzBorder"),
+        show_vertical_border: shows("showVertBorder"),
+        show_outline: shows("showOutline"),
+        show_keys: shows("showKeys"),
         font_size_hpt: text_props
             .and_then(|props| props.attribute("sz"))
             .and_then(parse_text_font_size_hpt),
@@ -1056,10 +1086,21 @@ pub(super) fn extract_axis_tick_label_pos(axis_node: Node) -> Option<String> {
 /// body properties so a title's rotation isn't misread. Returns the raw
 /// 60000ths-degree integer; `None` when absent or 0 is not written (renderer
 /// treats absent as 0, byte-stable). A value like `-2700000` = -45°.
+///
+/// A vertical text direction (`vert`, §20.1.10.83) turns the labels by a right
+/// angle, clockwise for all but `vert270`. The user interface of Office offers
+/// no angle beside it, so it takes the place of `rot`. The directions that
+/// stack upright characters are drawn like `vert` until they have a layout.
 pub(super) fn extract_axis_tick_label_rotation(axis_node: Node) -> Option<i32> {
     let txpr = child(axis_node, "txPr")?;
     let body_pr = child(txpr, "bodyPr")?;
-    body_pr.attribute("rot").and_then(|v| v.parse::<i32>().ok())
+    match body_pr.attribute("vert") {
+        Some("vert270") => Some(-5_400_000),
+        Some("vert" | "eaVert" | "mongolianVert" | "wordArtVert" | "wordArtVertRtl") => {
+            Some(5_400_000)
+        }
+        _ => body_pr.attribute("rot").and_then(|v| v.parse::<i32>().ok()),
+    }
 }
 
 /// chartEx (`<cx:chartSpace>`) axis visibility. ChartEx encodes the

@@ -4,7 +4,9 @@ import {
   WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT,
   WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT,
   WORD_VERTICAL_UPRIGHT_TABLE_ROW_FIT,
+  wordFloatingTableTallRow,
   wordGridFramePreservesEmptyCarrierReference,
+  wordPositionedTableHangPt,
 } from './table-compatibility.js';
 import { frameWrapExclusionMode } from '../frame-geometry.js';
 import type { FramePr } from '../types.js';
@@ -24,6 +26,7 @@ import type {
 import {
   beginFloatingTablePlacementTransaction,
   floatingTableRegistryDelta,
+  resolvePointSpaceFloatingTableBoxPt,
   resolveFloatingTablePlacementInTransaction,
   type FloatingTableStart,
 } from './floating-table-transaction.js';
@@ -275,7 +278,15 @@ export function measureBodyTableEntry(
   const table = operations.sourceElement(dependencies.source, request.input.source);
   if (table.type !== 'table') throw new Error('Table source kind mismatch');
   const sourceIndex = request.input.source.path[0]!;
-  const authoredPositioning = state.acquisitionInputs.tableFormatInput(table).positioning;
+  const format = state.acquisitionInputs.tableFormatInput(table);
+  // The hang was observed on tables that run left to right.
+  const authoredPositioning = format.positioning && table.bidiVisual !== true ? {
+    ...format.positioning,
+    hangPt: wordPositionedTableHangPt(
+      state.layoutSettings.compat, format.positioning.xAlign, table.tblInd ?? 0,
+      format.rows[0]?.cells[0]?.marginsPt.left ?? 0,
+    ),
+  } : format.positioning;
   const acquisitionState = bodyTableAcquisitionState(state, table, effectiveTablePositioning);
   const uprightPhysical = acquisitionState.uprightPhysicalTable === true;
   operations.computeTablePtLayout(acquisitionState, table, request.availableInlineExtentPt, sourceIndex);
@@ -363,27 +374,33 @@ export function uprightBlockPaginates(physical: PhysicalAnchorFrame): boolean {
   return physical.writingMode === 'vertical-rl' || physical.writingMode === 'vertical-lr';
 }
 
-/** The acquisition with every row kept whole: an upright table breaks only
- * between rows (`word-vertical-section-upright-block-table`), as §17.4.6
- * cantSplit rows do. */
-const wholeRowAcquisitions = new WeakMap<RetainedTableAcquisition, RetainedTableAcquisition>();
-function wholeRowAcquisition(retained: RetainedTableAcquisition): RetainedTableAcquisition {
-  let whole = wholeRowAcquisitions.get(retained);
-  if (!whole) {
-    if (retained.input.rows.every((row) => row.cantSplit === true)) {
-      wholeRowAcquisitions.set(retained, retained);
-      return retained;
-    }
-    whole = Object.freeze({
-      ...retained,
-      input: Object.freeze({
-        ...retained.input,
-        rows: Object.freeze(retained.input.rows.map((row) => Object.freeze({ ...row, cantSplit: true }))),
-      }),
+/** The acquisition with `cantSplit` (§17.4.6) of every row set to one value.
+ * One result per acquisition, so that caches keyed by it hold over the pages. */
+const cantSplitAcquisitions = {
+  kept: new WeakMap<RetainedTableAcquisition, RetainedTableAcquisition>(),
+  cut: new WeakMap<RetainedTableAcquisition, RetainedTableAcquisition>(),
+};
+function acquisitionWithCantSplit(retained: RetainedTableAcquisition, cantSplit: boolean): RetainedTableAcquisition {
+  if (retained.input.rows.every((row) => row.cantSplit === cantSplit)) return retained;
+  const cache = cantSplitAcquisitions[cantSplit ? 'kept' : 'cut'];
+  let changed = cache.get(retained);
+  if (!changed) {
+    const input = Object.freeze({
+      ...retained.input,
+      rows: Object.freeze(retained.input.rows.map((row) => Object.freeze({ ...row, cantSplit }))),
     });
-    wholeRowAcquisitions.set(retained, whole);
+    // Rotated cells follow the height of the part of their row on each page.
+    shareRotatedCellReacquisition(retained.input, input);
+    changed = Object.freeze({ ...retained, input });
+    cache.set(retained, changed);
   }
-  return whole;
+  return changed;
+}
+
+/** The acquisition with every row kept whole: an upright table breaks only
+ * between rows (`word-vertical-section-upright-block-table`). */
+function wholeRowAcquisition(retained: RetainedTableAcquisition): RetainedTableAcquisition {
+  return acquisitionWithCantSplit(retained, true);
 }
 
 /** The translation an upright block's fragment is laid out with when its
@@ -785,7 +802,7 @@ function uprightBlockTooWide(request: BodyTableRequest, boxBlockExtentPt: number
 const uprightTableFootnoteIdsByAcquisition = new WeakMap<RetainedTableAcquisition, readonly string[]>();
 function uprightTableFootnoteIds(retained: RetainedTableAcquisition): readonly string[] {
   let ids = uprightTableFootnoteIdsByAcquisition.get(retained);
-  if (!ids) uprightTableFootnoteIdsByAcquisition.set(retained, ids = footnoteIdsInRetainedSlice(retained.layout, true));
+  if (!ids) uprightTableFootnoteIdsByAcquisition.set(retained, ids = footnoteIdsInRetainedSlice(retained.layout));
   return ids;
 }
 
@@ -1156,7 +1173,7 @@ function planUprightRun(
         Object.freeze({ xPt: 0, yPt: 0 }), context.state, startTableFragmentCursor(),
         bandEndPt - inlineEndPt, bandEndPt - request.location.cursorPt.xPt,
       ).fragment;
-      if (kept) for (const id of footnoteIdsInRetainedSlice(kept, true)) footnoteReferenceIds.push(id);
+      if (kept) for (const id of footnoteIdsInRetainedSlice(kept)) footnoteReferenceIds.push(id);
     }
     return Object.freeze({
       kind: 'placed' as const, slots, box, lastSourceIndex: members[at + wholeCount - 1]!.lastSourceIndex,
@@ -1714,7 +1731,6 @@ function takeUprightTableRows(
     services,
     compatibility: 'word',
     ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
-    oversizedRowPolicy: 'atomic',
     keepsOverBandFragment: 'floating-table',
     page: {
       physicalPageIndex: request.location.pageIndex,
@@ -1893,14 +1909,15 @@ type InFlowTableFragment =
  * that holds a section of several columns keeps the band-end clip. Floating tables and
  * tables in notes are placed by their own rules and are given none. */
 function wordTableRowPolicies(
-  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'>,
+  compat: Pick<import('./compat-profile.js').DocxCompatProfile, 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'>,
   request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage'>,
-): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+): Pick<TableFragmentContext, 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
   // WORD_OVER_BAND_CELL_UNIT is measured on pages of one column without a
   // footnote reserve; elsewhere the band-end clip is kept.
   const cellUnitOff = request.multiColumnPage === true || request.footnoteReservePage === true;
   return {
-    overBandCantSplitRow: compat.overBandCantSplitRow === 'clip' ? undefined : compat.overBandCantSplitRow,
+    overBandCantSplitRow: compat.overBandCantSplitRow,
+    overBandHeaderRowMoves: compat.overBandHeaderRowMoves,
     // #2505 measured whole-row admission only on single-column pages.
     repeatedHeaderRowAdmission: request.multiColumnPage && compat.repeatedHeaderRowAdmission === 'whole-row'
       ? 'header-rows' : compat.repeatedHeaderRowAdmission,
@@ -1918,7 +1935,7 @@ function inFlowTableRowRules(
   request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage' | 'freshPageBlockExtentPt' | 'pageHasContent'
     | 'followsKeepWithNext' | 'startsFullRegion' | 'breakBeforeRowIndex'>,
 ): Pick<TableFragmentContext, 'clipsOverBandTrack' | 'clipsNestedOverBandTrack' | 'pageBandBoundPt' | 'keepNextRows' | 'breakBeforeRowIndex'
-  | 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
+  | 'overBandCantSplitRow' | 'overBandHeaderRowMoves' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
   return {
     // A row whose authored exact or atLeast track exceeds a fresh band is
     // clipped at the band end (TableFragmentContext.clipsOverBandTrack).
@@ -2680,7 +2697,10 @@ function measurePositionedTable(
   frame: PositionedTableFrame,
 ): TableMeasureResult {
   const { state, sessionState } = context;
-  const { table, retained, cursor, pageHeightPt, authoredPositioning } = frame;
+  const { table, cursor, pageHeightPt, authoredPositioning } = frame;
+  // WORD_FLOATING_TABLE_CANT_SPLIT
+  const retained = floatingTallRowPolicy(state) === 'continue'
+    ? acquisitionWithCantSplit(frame.retained, false) : frame.retained;
 
   const positioning =
     request.cursor?.kind === 'table' && request.cursor.floatingContinuationFrame === 'fresh-text'
@@ -2702,11 +2722,17 @@ function measurePositionedTable(
       heightPt: retained.layout.advancePt,
     }),
   });
-  const raw = resolveFloatingTableBoxPt(
+  const pageAnchored = positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin';
+  // LIBREOFFICE_BREAKING_FRAME: a table cut at the bottom margin is not moved
+  // up to fit the page.
+  const cut = state.layoutSettings.compat.pageAnchoredTableCut;
+  const cutsPageAnchored = pageAnchored && cut !== 'none';
+  const raw = resolvePointSpaceFloatingTableBoxPt(
     positioning,
     frames,
     tableWidthPt,
     retained.layout.advancePt,
+    cutsPageAnchored,
   );
   const ownPrescanOccurrenceId = bodyRootFloatingTablePlacementKey(
     request.input.source,
@@ -2731,23 +2757,47 @@ function measurePositionedTable(
         ),
       })
     : sessionState.floatRegistry;
+  // WORD_FLOATING_TABLE_MOVES_WITH_OFFSET. A table that finds no room there
+  // either starts at the text top, so that every page takes something.
+  const movedFrame = positioning.vertAnchor === 'text' && request.pageHasContent === true
+    && cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0
+    && (request.cursor?.kind !== 'table' || request.cursor.floatingContinuationFrame === undefined)
+    ? 'authored' as const : 'fresh-text' as const;
+  const marginBottomPt = frames.margin.yPt + frames.margin.heightPt;
+  const pageBottomPt = frames.page.yPt + frames.page.heightPt;
+  // One placed from the page may pass that margin: to the page end, by no more
+  // than a page body of its own height.
+  const passesMargin = cut === 'page' && positioning.vertAnchor === 'page';
+  const cutBottomAt = (topPt: number) => passesMargin
+    ? Math.max(marginBottomPt, Math.min(topPt + frames.margin.heightPt, pageBottomPt))
+    : marginBottomPt;
   const absoluteAnchorMustSplit =
-    (positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin') &&
-    retained.layout.advancePt > request.freshPageBlockExtentPt;
+    pageAnchored &&
+    (retained.layout.advancePt > request.freshPageBlockExtentPt ||
+      (cutsPageAnchored && raw.y + raw.h > cutBottomAt(raw.y) + FLOAT_OVERLAP_EPS));
   // A page- or margin-anchored table is admitted against the page, as it is
   // clamped (resolveFloatingTableBoxPt); leaving the text area is decided
   // below, after placement (`word-page-anchored-table-text-area-move`).
-  const admissionBlockEndPt = absoluteAnchorMustSplit
-    ? request.location.availableBounds.yPt + request.location.availableBounds.heightPt
+  // Its notes leave a table that is split less than the band
+  // (`availableBlockExtentPt`).
+  const bandEndPt = request.location.availableBounds.yPt
+    + Math.min(request.location.availableBounds.heightPt, request.availableBlockExtentPt);
+  const keptRowEndAt = (topPt: number) => {
+    const endPt = firstRowContentFits(context, retained, cursor, topPt, cutBottomAt(topPt));
+    return endPt !== null && endPt > cutBottomAt(topPt) + FLOAT_OVERLAP_EPS ? endPt : null;
+  };
+  const raisedRowTopPt = raisedFloatingRowTopPt(context, request, retained, cursor, positioning, raw.y, frames);
+  const admissionBlockEndPt = raisedRowTopPt !== null ? pageBottomPt : absoluteAnchorMustSplit || cutsPageAnchored
+    ? bandEndPt
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
       ? frames.page.yPt + frames.page.heightPt
-      : request.location.availableBounds.yPt + request.location.availableBounds.heightPt;
+      : bandEndPt;
   const freshAdmissionHeightPt = absoluteAnchorMustSplit
     ? request.freshPageBlockExtentPt
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
       ? frames.page.heightPt
       : request.freshPageBlockExtentPt;
-  const transactionAt = (start?: FloatingTableStart) =>
+  const transactionAt = (start?: FloatingTableStart, keptEndPt = keptRowEndAt(start?.yPt ?? raw.y)) =>
     convergeFloatingParentTransaction(context, request, operations, {
       table,
       retained,
@@ -2757,8 +2807,8 @@ function measurePositionedTable(
       raw,
       ...(start ? { start } : {}),
       nestedAcquisitionRegistry,
-      admissionBlockEndPt,
-      freshAdmissionHeightPt,
+      admissionBlockEndPt: keptEndPt ?? (passesMargin ? cutBottomAt(start?.yPt ?? raw.y) : admissionBlockEndPt),
+      freshAdmissionHeightPt: keptEndPt !== null ? keptEndPt - (start?.yPt ?? raw.y) : freshAdmissionHeightPt,
     });
   // The rest of a table that was moved right stays that far right
   // (`word-never-table-page-displacement`).
@@ -2768,16 +2818,20 @@ function measurePositionedTable(
   // the page top.
   const overPageTop = positioning.vertAnchor === 'text' && raw.y < frames.page.yPt
     && state.verticalPhys === undefined && state.layoutSettings.compat.textTableMovesEarlierLines;
-  const authored = { xPt: raw.x + movedRightPt, yPt: overPageTop ? frames.page.yPt : raw.y };
+  const authored = { xPt: raw.x + movedRightPt, yPt: raisedRowTopPt ?? (overPageTop ? frames.page.yPt : raw.y) };
   /** The place that `resolveFloatPlacement` starts from. */
   const unsettled = overPageTop ? { xPt: raw.x, yPt: authored.yPt, settled: false } : undefined;
   const blockers = ownPrescan ? [] : bodyTableBlockers(context, request, table, positioning);
+  // LIBREOFFICE_BREAKING_FRAME: only its own setting keeps a frame off others.
+  const mayOverlap = state.layoutSettings.compat.neverTableSearch === 'below' && table.overlap !== 'never';
   let transaction: FloatingParentTransactionPass;
+  let startPt = authored;
   if (ownPrescan) {
-    transaction = transactionAt(positioning.vertAnchor === 'text'
-      ? { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt, settled: true } : undefined);
+    if (positioning.vertAnchor === 'text' || cutsPageAnchored) startPt = { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt };
+    transaction = transactionAt(startPt === authored ? undefined : { ...startPt, settled: true });
   } else {
-    transaction = transactionAt(blockers.length > 0 || movedRightPt > 0 ? { ...authored, settled: true } : unsettled);
+    transaction = transactionAt(blockers.length > 0 || mayOverlap || movedRightPt > 0 || raisedRowTopPt !== null
+        || keptRowEndAt(raw.y) !== null ? { ...authored, settled: true } : unsettled);
     if (blockers.length > 0 && transaction.kind === 'candidate') {
       const destination = displacedBodyTableDestination(
         context, request, { retained, cursor, positioning, frames, raw }, authored, transaction.fragment.advancePt, blockers,
@@ -2796,8 +2850,16 @@ function measurePositionedTable(
           ...(positioning.vertAnchor === 'text' ? {} : { requiresFreshPage: true as const }),
         });
       }
+      if (destination && destination !== 'unmeasured') startPt = destination;
       if (destination) transaction = transactionAt(destination === 'unmeasured' ? unsettled : { ...destination, settled: true });
     }
+  }
+  // LIBREOFFICE_BREAKING_FRAME: a first row of which nothing fits above the
+  // margin stays too, where its content still fits the page.
+  let firstRowEndPt = keptRowEndAt(startPt.yPt);
+  if (transaction.kind === 'fresh-flow-region' && cut !== 'none') {
+    firstRowEndPt = firstRowContentFits(context, retained, cursor, startPt.yPt, pageBottomPt);
+    if (firstRowEndPt !== null) transaction = transactionAt({ ...startPt, settled: true }, firstRowEndPt);
   }
   if (transaction.kind === 'fresh-flow-region') {
     return Object.freeze({
@@ -2806,7 +2868,7 @@ function measurePositionedTable(
       nextCursor: Object.freeze({
         kind: 'table' as const,
         cursor,
-        floatingContinuationFrame: 'fresh-text' as const,
+        floatingContinuationFrame: movedFrame,
       }),
       requiresFreshFlowRegion: true,
     });
@@ -2814,17 +2876,16 @@ function measurePositionedTable(
   const { result, fragment, resolved, nestedEntries } = transaction;
   const isFloatingContinuation =
     request.cursor?.kind === 'table' && request.cursor.floatingContinuationFrame !== undefined;
-  const admittedBlockEndPt =
-    request.location.availableBounds.yPt + request.location.availableBounds.heightPt;
   const hostFlowPlacements = [
     ...(fragment.resolvedFloatingTables ?? []),
     resolved.placement,
   ].filter((placement) => placement.source.positioning.vertAnchor === 'text');
   if (
     !isFloatingContinuation &&
+    firstRowEndPt === null &&
     hostFlowPlacements.some(
       (placement) =>
-        placement.exclusionBounds.yPt + placement.exclusionBounds.heightPt > admittedBlockEndPt,
+        placement.exclusionBounds.yPt + placement.exclusionBounds.heightPt > bandEndPt,
     )
   ) {
     return Object.freeze({
@@ -2833,7 +2894,7 @@ function measurePositionedTable(
       nextCursor: Object.freeze({
         kind: 'table' as const,
         cursor,
-        floatingContinuationFrame: 'fresh-text' as const,
+        floatingContinuationFrame: movedFrame,
       }),
       requiresFreshFlowRegion: true,
     });
@@ -2850,6 +2911,7 @@ function measurePositionedTable(
     (positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin') &&
     !isFloatingContinuation &&
     !absoluteAnchorMustSplit &&
+    !cutsPageAnchored &&
     request.pageHasContent === true &&
     (box.yPt + box.heightPt > textArea.yPt + textArea.heightPt + FLOAT_OVERLAP_EPS ||
       (box.yPt < raw.y - FLOAT_OVERLAP_EPS && box.yPt < textArea.yPt - FLOAT_OVERLAP_EPS))
@@ -2885,6 +2947,10 @@ function measurePositionedTable(
         resolved.transaction.nextParagraphId,
       ),
     }),
+    // The table adds no flow advance, but its notes start below it. The place
+    // that an earlier pass registered has the height of that pass.
+    ...((positioning.vertAnchor === 'text' || (absoluteAnchorMustSplit && !passesMargin)) && footnoteIdsInRetainedSlice(fragment).length > 0
+      ? { relocationBlockExtentPt: Math.max(0, box.yPt + fragment.advancePt - request.location.cursorPt.yPt) } : {}),
     placement: Object.freeze({
       coordinateSpace: 'logical-body' as const,
       xPt: resolved.placement.xPt,
@@ -2895,6 +2961,57 @@ function measurePositionedTable(
           : ('host-flow' as const),
     }),
   });
+}
+
+/** WORD_FLOATING_TABLE_TALL_ROW by compatibility mode; none in a vertical
+ * section, which is unmeasured, and none under the producer setting that also
+ * turns `overBandHeaderRowMoves` off. */
+function floatingTallRowPolicy(state: BodyTableMeasurementContext['state']): 'continue' | 'whole' | undefined {
+  const { overBandCantSplitRow: policy, overBandHeaderRowMoves } = state.layoutSettings.compat;
+  return !overBandHeaderRowMoves || state.verticalPhys !== undefined ? undefined : policy;
+}
+
+/** WORD_FLOATING_TABLE_TALL_ROW: where a row placed whole at a page start in
+ * mode 15 starts, raised to end on the page. Null for any other row, and for
+ * a table that is not anchored to text, which its placement clamps already. */
+function raisedFloatingRowTopPt(
+  { state }: BodyTableMeasurementContext,
+  request: OrdinaryBodyTableRequest,
+  { input, layout }: RetainedTableAcquisition,
+  cursor: ReturnType<typeof startTableFragmentCursor>,
+  { vertAnchor }: PositionedTableFrame['authoredPositioning'],
+  topPt: number,
+  { page }: Parameters<typeof resolveFloatingTableBoxPt>[1],
+): number | null {
+  const policy = floatingTallRowPolicy(state);
+  const row = input.rows[cursor.rowIndex];
+  const heightPt = layout.rows[cursor.rowIndex]?.advancePt ?? 0;
+  const freshPt = request.freshPageBlockExtentPt;
+  if (vertAnchor !== 'text' || policy !== 'continue' || !row || cursor.rowFragmentIndex > 0 || heightPt <= freshPt + FLOAT_OVERLAP_EPS
+    || wordFloatingTableTallRow(policy, row, freshPt) !== 'whole') return null;
+  const { yPt, heightPt: extentPt } = request.location.availableBounds;
+  if (yPt + extentPt - topPt + FLOAT_OVERLAP_EPS < freshPt) return null;
+  return Math.min(topPt, Math.max(page.yPt, page.yPt + page.heightPt - heightPt));
+}
+
+/** LIBREOFFICE_BREAKING_FRAME: where the first row of a table placed at
+ * `topPt` ends when none of its content reaches past `contentBottomPt`, so
+ * that it stays there whatever its height; null for any other row. */
+function firstRowContentFits(
+  { state }: BodyTableMeasurementContext,
+  { layout }: RetainedTableAcquisition,
+  cursor: ReturnType<typeof startTableFragmentCursor>,
+  topPt: number,
+  contentBottomPt: number,
+): number | null {
+  const row = layout.rows[0];
+  if (state.layoutSettings.compat.pageAnchoredTableCut === 'none' || !row
+    || cursor.rowIndex > 0 || cursor.rowFragmentIndex > 0) return null;
+  const bottomPt = contentBottomPt + FLOAT_OVERLAP_EPS;
+  const outerRulesPt = layout.advancePt - layout.rows.reduce((sum, { advancePt }) => sum + advancePt, 0);
+  const endPt = topPt + row.advancePt + Math.max(0, outerRulesPt);
+  return row.cells.every((cell) => cell.blocks.every((block) => (
+    topPt + block.offsetPt + block.advancePt <= bottomPt))) ? endPt : null;
 }
 
 /** Height of the rows a table still has to place, with the header rows a
@@ -2931,7 +3048,7 @@ function bodyTableBlockers(
     // Page- and margin-anchored tables beside columns are unmeasured.
     || (positioning.vertAnchor !== 'text' && request.location.section.columns.length > 1)) return [];
   const never = table.overlap === 'never';
-  const avoidsWrapped = never && search === 'text-area';
+  const avoidsWrapped = never && search !== 'beside';
   const sourceIndex = request.input.source.path[0]!;
   // The page registry also holds objects registered ahead of their place in
   // the source. A drawing enters the collision registry only when its
@@ -2939,7 +3056,7 @@ function bodyTableBlockers(
   const placedDrawings = avoidsWrapped
     ? new Set(sessionState.drawingCollisionRegistry.entries.map((entry) => entry.occurrenceId)) : null;
   return entries.filter((entry) => {
-    if (entry.kind === 'table') return never || entry.overlap === 'never';
+    if (entry.kind === 'table') return never || (search !== 'below' && entry.overlap === 'never');
     if (!avoidsWrapped) return false;
     return entry.kind === 'frame'
       ? (entry.avoidedByTablesAfter ?? sourceIndex) < sourceIndex
@@ -2987,7 +3104,8 @@ function displacedBodyTableDestination(
     },
     fragmentHeightPt,
     blockers,
-    search: context.state.layoutSettings.compat.neverTableSearch === 'beside' ? 'beside' : 'text-area',
+    search: context.state.layoutSettings.compat.neverTableSearch === 'page' ? 'text-area'
+      : context.state.layoutSettings.compat.neverTableSearch,
     area: {
       rightPt: inText ? column.xPt + column.widthPt : textArea.xPt + textArea.widthPt,
       slackPt: FLOAT_PAGE_RIGHT_SLACK,
@@ -3003,7 +3121,9 @@ function displacedBodyTableDestination(
     case 'clear': return null;
     case 'unmeasured': return 'unmeasured';
     case 'placed': return { xPt: displaced.xPt, yPt: displaced.yPt };
-    case 'next-page': return canMoveOn ? 'next-region' : { xPt: displaced.xPt, yPt: displaced.yPt };
+    case 'next-page': return canMoveOn
+      && firstRowContentFits(context, retained, cursor, displaced.yPt, frames.page.yPt + frames.page.heightPt) === null
+      ? 'next-region' : { xPt: displaced.xPt, yPt: displaced.yPt };
     case 'none': return canMoveOn
       && authored.yPt + heightPt > bottomPt + FLOAT_OVERLAP_EPS ? 'next-region' : null;
   }
@@ -3056,6 +3176,7 @@ function convergeFloatingParentTransaction(
     freshAdmissionHeightPt,
   } = frame;
   let transaction: FloatingParentTransactionPass;
+  const candidates: Extract<FloatingParentTransactionPass, { kind: 'candidate' }>[] = [];
   try {
     transaction = convergeExactState<FloatingParentTransactionPass>({
       step: (previous) => {
@@ -3097,7 +3218,7 @@ function convergeFloatingParentTransaction(
           services,
           compatibility: 'word',
           ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
-          oversizedRowPolicy: 'atomic',
+          floatingTallRow: floatingTallRowPolicy(state),
           keepsOverBandFragment: 'floating-table',
           page: {
             physicalPageIndex: request.location.pageIndex,
@@ -3168,7 +3289,7 @@ function convergeFloatingParentTransaction(
           nestedEntries,
           resolvedBounds: resolved.placement.bounds,
         });
-        return Object.freeze({
+        const candidate = Object.freeze({
           kind: 'candidate' as const,
           parentFrame: Object.freeze({
             xPt: parentFrame.xPt,
@@ -3180,6 +3301,8 @@ function convergeFloatingParentTransaction(
           nestedEntries,
           fingerprint,
         });
+        candidates.push(candidate);
+        return candidate;
       },
       stateOf: (value) =>
         value.kind === 'fresh-flow-region' ? 'fresh-flow-region' : value.fingerprint,
@@ -3187,11 +3310,19 @@ function convergeFloatingParentTransaction(
     }).value;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
+      // A fragment cut for one place is moved to another (away from a table
+      // already there), where more rows fit, which are moved back, and so on.
+      // The cycle settles on its state that ends highest on the page: its rows
+      // are inside the page and the rest continues on the next one.
+      if (error.reason === 'cycle') {
+        const bottomPt = ({ resolved: { placement: { bounds } } }: (typeof candidates)[number]) =>
+          bounds.yPt + bounds.heightPt;
+        return candidates.slice(error.states.indexOf(error.states.at(-1)!))
+          .reduce((best, candidate) => (bottomPt(candidate) < bottomPt(best) ? candidate : best));
+      }
       throw new LayoutInvariantError(
         'NON_CONVERGENCE',
-        error.reason === 'cycle'
-          ? 'Floating table parent/child transaction repeated an exact-state cycle'
-          : 'Floating table parent/child transaction reached the operational pass limit 16',
+        'Floating table parent/child transaction reached the operational pass limit 16',
       );
     }
     throw error;
@@ -3546,7 +3677,6 @@ function measureOwnerHost(
       services,
       compatibility: 'word',
       ...repeatedHeaderRowFieldPolicy(context.state.layoutSettings.compat),
-      oversizedRowPolicy: 'atomic',
       keepsOverBandFragment: 'floating-table',
       page: {
         physicalPageIndex: request.location.pageIndex,

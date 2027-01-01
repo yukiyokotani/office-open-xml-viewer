@@ -322,9 +322,14 @@ export interface GapTransaction {
   /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: `numberingHead` in a window that may
    * hang its trailing overflow punctuation (one not ending at an exclusion). */
   numberingHangingHead?: number;
-  /** The rejected head is an object: WORD_SQUARE_WRAP_GAP breaks words only,
-   * so the line keeps asking for a window that holds it. */
-  objectHead?: true;
+  /** The rejected head is an object, which WORD_SQUARE_WRAP_GAP does not
+   * break: before mode 15 a drawing takes the first gap, whatever it needs; an
+   * equation keeps asking for a window that holds it. */
+  objectHead?: 'drawing' | 'math';
+  /** WORD_TAB_GLUED_TO_FOLLOWING_TEXT: whether a window, given by its edges
+   * in the paragraph's coordinates, holds the rejected tab that starts the
+   * line together with the text after it. */
+  tabHead?: (leftPx: number, rightPx: number) => boolean;
   /** The clear of the previous line's break (§17.3.3.1 `w:clear`): only a
    * window whose cleared side(s) are free admits this line, which is then
    * float-conditioned. */
@@ -385,11 +390,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** The line's extents are those of its tabs only
      * (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). */
     lineTabMetrics: false,
-    /** Largest size (px) of the ideographic spaces that alone make the line's
-     * extents, else 0 (WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT). */
-    lineIdeographicSpacePx: 0,
-    /** Largest size (px) of the line's other text. */
-    lineTextPx: 0,
+    /** The line's extents are those of its spaces only (WORD_SPACE_LINE_HEIGHT). */
+    lineSpaceMetrics: false,
+    /** The line holds text or an object, not only spaces and tabs. */
+    lineHasContent: false,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical
@@ -401,6 +405,7 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     lineUnmovedDescent: 0,
     lineIntendedSingle: 0,
     lineHasInlinePicture: false,
+    lineHasEquation: false,
     linePictureMarkSingle: 0,
     lineObjectBaselineMinimum: 0,
     lineObjectAdvanceMinimum: 0,

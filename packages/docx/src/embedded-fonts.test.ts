@@ -232,6 +232,18 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
     });
   });
 
+  it('keeps the line gap that a face\'s line holds beside the line', async () => {
+    installFontFaceSet();
+    const bytes = metricSfnt(1);
+    new DataView(bytes.buffer).setInt16(12 + 4 * 16 + 54 + 8, 87);
+    const loaded = await loadEmbeddedFonts(modelWith([{
+      fontName: 'Gap Face', style: 'regular', partPath: 'word/fonts/font1.ttf', fontKey: '',
+    }]), async () => bytes);
+    expect(loaded.metrics['gap face']).toMatchObject({
+      designAscentRatio: (1802 + 87) / 2048, lineGapRatio: 87 / 2048,
+    });
+  });
+
   it.each([
     ['a Far East', 1 << 17, true],
     ['an ordinary', 1, false],

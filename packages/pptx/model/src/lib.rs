@@ -23,6 +23,7 @@ pub use ooxml_common::chart::ChartModel;
 /// `ooxml_common::fill` (shared DrawingML fill grammar); re-exported here under
 /// the former name so `Fill::Gradient { stops: Vec<GradStop> }` and its
 /// byte-identical `{"position":..,"color":".."}` JSON are unchanged.
+pub use ooxml_common::bullet::Bullet;
 pub use ooxml_common::fill::GradStop;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -254,7 +255,9 @@ pub struct ChartElement {
     pub rotation: f64,
     pub flip_h: bool,
     pub flip_v: bool,
-    pub chart: ChartModel,
+    // Shared, so that copying an element does not compile a deep copy of the
+    // whole chart model into the WASM.
+    pub chart: std::sync::Arc<ChartModel>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -306,7 +309,9 @@ pub struct TableElement {
 /// when the frame has that slack or when any row it spans has zero height,
 /// and its deficit is then spread evenly over all the rows it spans,
 /// positive rows included, so a merge over a zero-height row can grow
-/// positive rows without frame slack. In a cell whose rows are all positive,
+/// positive rows without frame slack. The rows are then stretched, in
+/// proportion to their heights, to a frame taller than they are.
+/// In a cell whose rows are all positive,
 /// when its text is measured as flat text (the supported rotated and
 /// stacked `vert` tokens are measured by their box width instead) and shape
 /// autofit (spAutoFit) is off, a line without explicit line spacing is
@@ -577,7 +582,8 @@ pub struct ShapeElement {
     /// Default text color from p:style > fontRef (hex). Overrides renderer default
     /// when present; individual run colors still take precedence.
     pub default_text_color: Option<String>,
-    /// Custom geometry paths (only set when geometry == "custGeom").
+    /// Custom geometry paths. They are the outline also beside a preset name
+    /// in `geometry`, which then only gives the text rectangle.
     /// Outer vec: one entry per <a:path>; inner vec: path commands with coords in [0,1].
     pub cust_geom: Option<Vec<Vec<PathCmd>>>,
     /// Per-path paint of `cust_geom` (ECMA-376 20.1.9.15 `a:path@fill` and
@@ -905,6 +911,8 @@ pub enum Fill {
         mime_type: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         svg_image_path: Option<String>,
+        /// The resolution that sizes a tile, stated by a reader
+        /// where it is not the picture's own; never `a:blipFill@dpi`.
         #[serde(skip_serializing_if = "Option::is_none")]
         dpi: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1103,9 +1111,11 @@ pub struct TextBody {
     pub vertical_anchor: String,
     pub paragraphs: Vec<Paragraph>,
     pub default_font_size: Option<f64>,
-    /// Inherited bold from layout/master lstStyle defRPr (None = not inherited)
+    /// Bold of the whole body, set by a table style only; list-style bold is
+    /// per paragraph (`Paragraph::def_bold`).
     pub default_bold: Option<bool>,
-    /// Inherited italic from layout/master lstStyle defRPr (None = not inherited)
+    /// Italic of the whole body, set by a table style only; list-style italic is
+    /// per paragraph (`Paragraph::def_italic`).
     pub default_italic: Option<bool>,
     /// Text insets in EMU. Defaults: lIns=rIns=91440, tIns=bIns=45720
     pub l_ins: i64,
@@ -1193,76 +1203,6 @@ pub fn is_zero_i64(n: &i64) -> bool {
 
 pub fn is_false(b: &bool) -> bool {
     !*b
-}
-
-/// Bullet / list-item marker for a paragraph
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum Bullet {
-    /// Explicitly no bullet (buNone)
-    None,
-    /// No bullet element present – inherit from layout/master
-    Inherit,
-    /// Character bullet (buChar)
-    #[serde(rename_all = "camelCase")]
-    Char {
-        #[serde(rename = "char")]
-        ch: String,
-        color: Option<String>,
-        /// Size as % of text size (100.0 = same size)
-        size_pct: Option<f64>,
-        /// `<a:buSzPts>` (ECMA-376 §21.1.2.4.10) — an ABSOLUTE marker size in
-        /// points (18.0 = 18pt), independent of the run size. Mutually exclusive
-        /// with `size_pct` (both are the one `EG_TextBulletSize` choice). Omitted
-        /// from the JSON when absent (serde skip), so existing bullets that carry
-        /// no `buSzPts` serialize byte-identically.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(default)]
-        size_pts: Option<f64>,
-        font_family: Option<String>,
-    },
-    /// Auto-numbered bullet (buAutoNum)
-    #[serde(rename_all = "camelCase")]
-    AutoNum {
-        num_type: String,
-        start_at: Option<u32>,
-        /// `<a:buClr>` (ECMA-376 §21.1.2.4.4) — the marker colour. `None` means
-        /// no explicit buClr, so the renderer falls back to the buClrTx default
-        /// (§21.1.2.4.5 — the first run's colour). Always serialized (like the
-        /// `Char` variant's `color`) so the TS side sees a stable `color` key.
-        color: Option<String>,
-        /// `<a:buSzPct>` as a percentage of the first run's text size.
-        size_pct: Option<f64>,
-        /// `<a:buSzPts>` as an absolute marker size in points.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(default)]
-        size_pts: Option<f64>,
-        /// Explicit `<a:buFont typeface>`; None means follow the first run.
-        font_family: Option<String>,
-    },
-    /// Picture bullet (buBlip) — ECMA-376 §21.1.2.4.2 `<a:buBlip><a:blip
-    /// r:embed="rIdN"/></a:buBlip>`. The `r:embed` is resolved to the blip's
-    /// embedded **zip path** (e.g. "ppt/media/image1.png") + mime at parse time,
-    /// exactly like `Fill::Image`; the renderer fetches the bytes lazily by path.
-    /// `size_pct` carries `<a:buSzPct>` (§21.1.2.4.9) as a fraction of 100 (e.g.
-    /// 80.0 = 80% of the text size); None means the spec default of 100%.
-    #[serde(rename_all = "camelCase")]
-    Blip {
-        /// Embedded zip path of the bullet image (e.g. "ppt/media/image1.png").
-        image_path: String,
-        /// MIME type of the blip at `image_path` (e.g. `image/png`).
-        mime_type: String,
-        /// `<a:buSzPct val>` as a percentage (100.0 = same size as text). None
-        /// when no explicit `<a:buSzPct>` is present (renderer uses 100%).
-        size_pct: Option<f64>,
-        /// `<a:buSzPts val>` (ECMA-376 §21.1.2.4.10) — an ABSOLUTE marker size in
-        /// points, independent of the text size. Mutually exclusive with
-        /// `size_pct`. Omitted from the JSON when absent (serde skip).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[serde(default)]
-        size_pts: Option<f64>,
-    },
 }
 
 /// A tab stop defined in a paragraph's pPr > tabLst.
@@ -1394,7 +1334,7 @@ pub enum TextRun {
     },
     /// An OMML equation embedded in the paragraph (ECMA-376 §22.1). PowerPoint
     /// stores these as `a14:m` inside `mc:AlternateContent`. `display` is true
-    /// for `m:oMathPara` (block) math, false for inline `m:oMath`.
+    /// for an equation alone on its line, false for one beside text.
     #[serde(rename_all = "camelCase")]
     Math {
         /// Legacy per-equation preview; newly parsed inline MCE alternatives use
@@ -1403,6 +1343,17 @@ pub enum TextRun {
         fallback_text: Option<String>,
         nodes: Vec<MathNode>,
         display: bool,
+        /// §22.1.2.88 `m:jc` of the display equation; private wire.
+        #[serde(rename = "__jc", default, skip_serializing_if = "Option::is_none")]
+        jc: Option<String>,
+        /// Not the first equation of its `m:oMathPara`, so a line starts here;
+        /// private wire.
+        #[serde(
+            rename = "__continues",
+            default,
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        continues: bool,
         /// Paragraph default run size (pt) if declared; None → renderer inherits.
         #[serde(skip_serializing_if = "Option::is_none")]
         font_size: Option<f64>,

@@ -445,6 +445,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  of a PAGE or NUMPAGES field its own, a w:sym character that of the text
    *  without w:rtl (WORD_RUN_DIRECTION_ISOLATE). */
   runIsolate?: 'own' | 'ltr';
+  /** LIBREOFFICE_PARAGRAPH_BIDI: where this text stands in the resolved levels
+   *  of its paragraph (SegmentLineBidiOptions.paragraphLevels). */
+  bidiSpan?: import('@silurus/ooxml-core/internal/bidi-line').ParagraphLevelSpan;
   /** ECMA-376 §17.3.2.26 eastAsia axis (`<w:rFonts w:eastAsia>`) DECLARED on the
    *  originating run, retained for a line-box design floor. The floor is read
    *  from the resolved font resource; the authored family name itself carries
@@ -461,9 +464,7 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** IX1 — the resolved hyperlink target of the originating run (ECMA-376
    *  §17.16.22 external `r:id` URL / §17.16.23 internal `w:anchor` bookmark),
    *  computed once per run in `buildSegments`. The text-layer consumes it for
-   *  the clickable region; line layout also uses external-link syntax as a
-   *  preferred break opportunity for otherwise unbreakable URL text. Absent
-   *  for a non-link run. */
+   *  the clickable region. Absent for a non-link run. */
   hyperlink?: HyperlinkTarget;
   /** Parser-independent UTF-16 ranges occupied by authored
    * `<w:noBreakHyphen/>` glyphs, ascending by start. Neither edge is a legal
@@ -719,6 +720,9 @@ export interface LayoutImageSeg extends LayoutSegSource {
   mimeType: string;
   widthPt: number;
   heightPt: number;
+  /** WORD_INLINE_PICTURE_LINE_FIT: the width that has to fit the line, where
+   * it is not `widthPt`. */
+  lineFitWidthPt?: number;
   /** Participates in WORD_INLINE_PICTURE_AUTO_LEADING: an inline picture or
    * drawing shape (WPS/VML text box); chart boxes do not opt in. */
   inlinePicture?: true;
@@ -848,6 +852,9 @@ export interface LayoutLine {
    * first: it still starts at the first-line indent because the body has
    * not begun on an earlier line. */
   listLabelFirstIndent?: true;
+  /** WORD_EQUATION_NO_FIRST_LINE_INDENT: the paragraph's first line, broken
+   * and placed without its first-line or hanging indent. */
+  withoutFirstIndent?: true;
   /** Width an end- or centre-aligned list label starts before the label
    * position on this line (px). */
   listLabelShiftPx?: number;
@@ -886,6 +893,9 @@ export interface LayoutLine {
   inlinePictureTextSingle?: number;
   /** Admitted Latin design height; native fallback boxes do not establish grid cells. */
   latinGridCountSingle?: number;
+  /** pt — the whole grid cells of a line whose height an inline object gives
+   * (WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION). */
+  objectGridCellsPt?: number;
   /** What the w:position of the line's items adds to its single line: an
    * automatic multiple applies to the single line alone
    * (WORD_POSITIONED_RUN_LINE_BOX). */
@@ -985,6 +995,8 @@ export interface WrapLayoutCtx {
     sweepHints?: LineSweepHints;
     /** LineFloatReference.keepsHead of this line. */
     keepsHead?: boolean;
+    /** LineFloatReference.drawingHead of this line. */
+    drawingHead?: boolean;
   }) => {
     topYPt: number;
     xOffsetPt: number;
@@ -1045,6 +1057,8 @@ export interface DocGridCtx {
    *  flat-point character-pitch delta, independent of font size. `linesAndChars`
    *  adds it to every character. */
   charSpacePt?: number | null;
+  /** LineGridPolicy.countsLineBoxes. */
+  countsLineBoxes?: true;
 }
 
 
@@ -1059,6 +1073,8 @@ export interface LineLayoutEnvironment {
   readonly paragraphHasRuby?: boolean;
   /** WORD_KOREAN_WORD_BREAKS keeps the paragraph's Korean words whole. */
   readonly koreanWords?: boolean;
+  /** WORD_WRAP_OFF_CHARACTER_BREAKS: the paragraph turns w:wordWrap off. */
+  readonly wordWrapOff?: boolean;
   /** The paragraph's own run properties, for a break in a paragraph without text. */
   readonly paragraphRun?: Pick<DocxTextRun, 'fontSize' | 'fontFamily' | 'fontFamilyEastAsia'>;
   /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this

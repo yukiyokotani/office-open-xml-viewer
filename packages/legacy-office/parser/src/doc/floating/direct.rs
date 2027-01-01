@@ -320,7 +320,6 @@ impl Store<'_> {
                 .extension;
             self.selected_images.insert(index);
             return Ok(Some(ShapeFill::Image {
-                dpi: None,
                 vml: None,
                 image_path: format!("legacy-doc/float/{index}"),
                 mime_type: mime(extension)?.to_string(),
@@ -361,7 +360,6 @@ impl Store<'_> {
             let extension = image.extension;
             self.selected_images.insert(tile.blip);
             return Ok(Some(ShapeFill::Image {
-                dpi: None,
                 vml: None,
                 image_path: format!("legacy-doc/float/{}", tile.blip),
                 mime_type: mime(extension)?.to_string(),
@@ -464,13 +462,42 @@ impl Store<'_> {
             anchor_y_relative_from: Some(facts.vertical.into()),
             anchor_acquisition: Some(acquisition),
             list_label: None,
+            outline: None,
+            geometry: None,
         };
         let required = image_payload(&image)?;
         *remaining_bytes = remaining_bytes
             .checked_sub(required)
             .ok_or("OUTPUT_TOO_LARGE")?;
         self.selected_images.insert(image_index);
-        Ok(image)
+        Ok(if facts.inline && placed.group.is_none() {
+            // As an inline shape (`direct_shape`).
+            ImageRun {
+                inline_object_origin: inline_origin(facts),
+                inline_effect_extent: inline_turned_extent(
+                    [image.width_pt, image.height_pt],
+                    facts.rotation,
+                ),
+                anchor: false,
+                anchor_x_pt: 0.0,
+                anchor_y_pt: 0.0,
+                anchor_x_from_margin: false,
+                anchor_y_from_para: false,
+                wrap_mode: None,
+                dist_top: 0.0,
+                dist_bottom: 0.0,
+                dist_left: 0.0,
+                dist_right: 0.0,
+                wrap_side: None,
+                allow_overlap: true,
+                anchor_x_relative_from: None,
+                anchor_y_relative_from: None,
+                anchor_acquisition: None,
+                ..image
+            }
+        } else {
+            image
+        })
     }
 
     pub(in crate::doc) fn append_referenced_direct_resources(
@@ -603,6 +630,24 @@ impl Store<'_> {
         }
         Ok(())
     }
+}
+
+/// What the outline of a shape adds to the box that text wraps around: left,
+/// top, right and bottom, in EMU. MS-DOC and MS-ODRAW give the box and the
+/// wrap distances and do not mention the outline.
+///
+/// Word lays out a DOC as if the outline were at least one pixel (1/96 inch)
+/// wide and one pixel wider, and half of that lies outside the box; sideways
+/// only whole pixels of it count. Word PDFs of 202 DOC text boxes: beside
+/// outlines of 0.25 to 1.5, 2.25 and 3, 4.5, and 6 pt text starts 0.75, 1.5,
+/// 2.25 and 3 pt further away than without an outline, and lines above and
+/// below boxes of 0.5, 0.75, 1.5, 3 and 6 pt are narrowed as far away as
+/// this gives, to 0.1 pt. A DOCX of the same boxes ignores the outline.
+fn outline_clearance(width_emu: u32) -> [u32; 4] {
+    const PIXEL: u32 = 9_525;
+    let half = width_emu.max(PIXEL).saturating_add(PIXEL) / 2;
+    let side = half / PIXEL * PIXEL;
+    [side, half, side, half]
 }
 
 fn valid_edges(values: [u32; 4]) -> AnchorEdgesWire {
@@ -816,6 +861,7 @@ fn direct_shape(
     let mut acquisition = acquisition(facts, occurrence_id.into(), placed);
     // An outline outside the box widens the box the text wraps around, as
     // the effect extent of a DrawingML anchor does (ECMA-376 20.4.2.6).
+    let mut clear = [0; 4];
     if shape.overhang != [0.0; 4] && placed.group.is_none() && placed.rotation == 0.0 {
         let [mut left, mut top, mut right, mut bottom] = shape.overhang;
         if placed.flip[0] {
@@ -825,9 +871,18 @@ fn direct_shape(
             (top, bottom) = (bottom, top);
         }
         let [_, _, width, height] = placed.frame;
-        acquisition.parent_effect_extent = valid_edges(
-            [left * width, top * height, right * width, bottom * height].map(|emu| emu as u32),
-        );
+        clear = [left * width, top * height, right * width, bottom * height].map(|emu| emu as u32);
+        acquisition.parent_effect_extent = valid_edges(clear);
+    }
+    if let (Some(line), None, true) = (
+        &shape.line,
+        placed.group,
+        matches!(facts.wrapping, 1 | 2) && placed.rotation == 0.0,
+    ) {
+        for (edge, outline) in clear.iter_mut().zip(outline_clearance(line.width_emu)) {
+            *edge = edge.saturating_add(outline);
+        }
+        acquisition.wrap.effect_extent = Some(valid_edges(clear));
     }
     let member = placed.group.map_or(0, |(index, _)| index as u32);
     let [relative_width, relative_height] = shape.relative_size;
@@ -892,6 +947,8 @@ fn direct_shape(
         tail_end: line.and_then(|line| end(line.ends[1])),
         rotation: placed.rotation,
         flip_h: placed.flip[0],
+        // The text of a vertically flipped shape follows the DrawingML rule
+        // (word-flipped-shape-text); no control shows it for this format.
         flip_v: placed.flip[1],
         // MS-ODRAW 2.3.21.15 fFitShapeToText grows the shape to its text
         // (DrawingML spAutoFit). Otherwise the box is fixed and Word clips
@@ -901,6 +958,7 @@ fn direct_shape(
         // WrapText msowrapNone is DrawingML bodyPr wrap="none" (ECMA-376
         // 21.1.2.1.1); square wrapping is that attribute's default.
         text_wrap: text.filter(|text| text.no_wrap).map(|_| "none".to_owned()),
+        text_vert: text.and_then(|text| text.vertical).map(str::to_owned),
         text_inset_l: text.map_or(0.0, |text| pt(text.insets[0])),
         text_inset_t: text.map_or(0.0, |text| pt(text.insets[1])),
         text_inset_r: text.map_or(0.0, |text| pt(text.insets[2])),
@@ -1013,6 +1071,11 @@ fn direct_shape(
         // its extent, with no anchor, wrap or stacking facts.
         ShapeRun {
             inline: true,
+            inline_object_origin: inline_origin(facts),
+            inline_effect_extent: inline_turned_extent(
+                [run.width_pt, run.height_pt],
+                facts.rotation,
+            ),
             anchor_x_pt: 0.0,
             anchor_y_pt: 0.0,
             anchor_x_from_margin: false,
@@ -1038,6 +1101,29 @@ fn direct_shape(
         text: text.map(|text| text.index),
         spid,
     })
+}
+
+/// The line box of a turned pseudo-inline drawing is its anchor rectangle,
+/// which `oriented` exchanged for the unrotated frame. That is the box of a
+/// turned `wp:inline`, as which Word's own DOCX writes such a drawing.
+fn inline_origin(facts: &ResolvedDrawing) -> Option<docx_model::InlineObjectOrigin> {
+    (facts.rotation != 0.0).then_some(docx_model::InlineObjectOrigin::DrawingMl)
+}
+
+/// The room (left, top, right, bottom) a turned pseudo-inline drawing takes in
+/// its line beyond its line box. Word lays such a line out at the turned
+/// bounds: its PDF of its own DOC with a picture turned by 30 degrees agrees
+/// within 1.2 pt in width and 0.3 pt in height. The file states no room.
+fn inline_turned_extent(unturned: [f64; 2], rotation: f64) -> Option<[f64; 4]> {
+    let (line_box, _) = super::oriented([0.0, 0.0, unturned[0], unturned[1]], rotation, [false; 2]);
+    let [x, y] = super::turned_margins([line_box[2], line_box[3]], rotation).map(|margin| {
+        if margin < 0.001 {
+            0.0
+        } else {
+            margin
+        }
+    });
+    (x > 0.0 || y > 0.0).then_some([x, y, x, y])
 }
 
 /// The passive BLIP reader admits PNG/JPEG rasters and validated EMF/WMF
@@ -1151,6 +1237,51 @@ mod tests {
         assert_eq!(clear(0.0, [false; 2], None), [default_left, 0.0, 5.0, 5.0]);
         assert_eq!(clear(0.0, [true; 2], None), [5.0, 5.0, default_left, 0.0]);
         assert_eq!(clear(90.0, [false; 2], None), [0.0; 4]);
+
+        // The outline (0.75 pt by default) adds to the wrap box alone.
+        let wrap = |facts: &shape::Facts, rotation| {
+            let acquisition = project(facts, rotation, [false; 2], None).anchor_acquisition;
+            let edges = acquisition.unwrap().wrap.effect_extent?;
+            Some([
+                edges.left_pt?,
+                edges.top_pt?,
+                edges.right_pt?,
+                edges.bottom_pt?,
+            ])
+        };
+        let outlined = read(1, 0xa00, &container(&[], &[], &[]), [127_000, 254_000]).unwrap();
+        assert_eq!(wrap(&outlined, 0.0), Some([0.75; 4]));
+        assert_eq!(wrap(&outlined, 90.0), None);
+        let off = [(0x1ff, 0x0008_0000)];
+        let bare = read(1, 0xa00, &container(&off, &[], &[]), [127_000, 254_000]).unwrap();
+        assert!(bare.line.is_none());
+        assert_eq!(wrap(&bare, 0.0), None);
+        let sum = wrap(&callout, 0.0).unwrap();
+        assert!((sum[3] - 5.75).abs() < 0.01, "{sum:?}");
+    }
+
+    /// Word's PDFs of DOC text boxes with outlines of 0 to 6 pt.
+    #[test]
+    fn an_outline_widens_the_box_that_text_wraps_around() {
+        let points = |width_pt: f64| {
+            outline_clearance((width_pt * 12_700.0) as u32).map(|emu| f64::from(emu) / 12_700.0)
+        };
+        for (width, side) in [
+            (0.25, 0.75),
+            (0.75, 0.75),
+            (1.5, 0.75),
+            (2.25, 1.5),
+            (3.0, 1.5),
+            (4.5, 2.25),
+            (6.0, 3.0),
+        ] {
+            assert_eq!(points(width)[0], side, "{width}");
+            assert_eq!(points(width)[2], side, "{width}");
+        }
+        for (width, above) in [(0.5, 0.75), (3.0, 1.875), (6.0, 3.375)] {
+            assert!((points(width)[1] - above).abs() < 0.001, "{width}");
+            assert!((points(width)[3] - above).abs() < 0.001, "{width}");
+        }
     }
 
     #[test]

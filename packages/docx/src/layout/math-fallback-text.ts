@@ -17,7 +17,7 @@ export function mathFallbackText(nodes: readonly DeepReadonly<MathNode>[]): stri
       case 'sub': return `${mathFallbackText(node.base)}_${mathFallbackText(node.sub ?? [])}`;
       case 'subSup': return `${mathFallbackText(node.base)}_${mathFallbackText(node.sub ?? [])}^${mathFallbackText(node.sup ?? [])}`;
       case 'nary': return `${node.op}${mathFallbackText(node.sub ?? [])}${mathFallbackText(node.sup ?? [])}${mathFallbackText(node.body)}`;
-      case 'delimiter': return `${node.begChar}${node.items.map(mathFallbackText).join(',')}${node.endChar}`;
+      case 'delimiter': return `${node.begChar}${node.items.map(mathFallbackText).join((node as { __sep?: string }).__sep ?? ',')}${node.endChar}`;
       case 'radical': return `${node.index?.length ? mathFallbackText(node.index) : ''}√${mathFallbackText(node.radicand)}`;
       case 'limit': return `${mathFallbackText(node.base)}${mathFallbackText(node.lower ?? [])}${mathFallbackText(node.upper ?? [])}`;
       case 'array': return node.rows.map((row) => row.map(mathFallbackText).join(' ')).join(' ');

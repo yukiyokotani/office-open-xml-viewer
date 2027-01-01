@@ -2,12 +2,13 @@ use super::*;
 use crate::archive::*;
 use crate::chart::{parse_chartex, parse_legacy_chart};
 use crate::comments::*;
-use crate::markdown::render_presentation_md;
+use crate::markdown::{render_presentation_md, render_runs_md, MarkdownWriter};
 use crate::slide::*;
 use crate::text::*;
+use ooxml_common::bullet::{parse_bu_sz_pct, parse_bu_sz_pts, BuColor, BuFont, BuSize};
 use ooxml_common::depth::xml_dom_complexity_exceeds;
 use ooxml_common::json_measurement::measure_json;
-use ooxml_common::math::nodes_to_text;
+use ooxml_common::math::{display_equations, nodes_to_text};
 use ooxml_common::resource::{
     HardResourceLimitKind, HARD_MAX_PPTX_SLIDE_JSON_BYTES, HARD_MAX_PPTX_SLIDE_XML_BYTES,
     HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY, HARD_MAX_XML_DOM_COMPLEXITY,
@@ -344,6 +345,24 @@ fn strict_presentation_embedded_font_uses_p_font_element() {
     let shared = bootstrap_presentation(&mut zip).unwrap();
     assert_eq!(shared.embedded_fonts.len(), 1);
     assert_eq!(shared.embedded_fonts[0].font_name, "Strict Deck");
+}
+
+#[test]
+fn slide_size_without_an_area_counts_as_absent() {
+    let presentation = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst/><p:sldSz cx="0" cy="-9"/></p:presentation>"#;
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#;
+    let rels =
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#;
+    let bytes = zip_with_parts(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", rels.as_bytes()),
+    ]);
+    let shared = bootstrap_presentation(&mut PptxZip::new(Cursor::new(bytes)).unwrap()).unwrap();
+    assert_eq!(
+        (shared.slide_width, shared.slide_height),
+        (9_144_000, 6_858_000)
+    );
 }
 
 // ECMA-376 §19.3.1.42 sldIdLst — each parsed slide is stamped with its
@@ -1256,8 +1275,8 @@ fn align_inherit_body_ignores_unrelated_typeless_center() {
 
 #[test]
 fn align_inherit_body_idx_no_master_default_ignores_typeless_leak() {
-    // Residual-leak guard: master has NO bodyStyle algn (so by_idx_alignment is
-    // not seeded for the body slot) AND the layout has an unrelated centred
+    // Residual-leak guard: master has NO bodyStyle algn (so nothing
+    // seeds the body slot) AND the layout has an unrelated centred
     // typeless placeholder. The idx-bearing body must still fall to the spec
     // default "l", never the typeless sibling's "ctr".
     let no_body_algn = r#"<p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="4400"/></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr><a:defRPr sz="2800"/></a:lvl1pPr></p:bodyStyle></p:txStyles>"#;
@@ -1907,6 +1926,27 @@ fn test_parse_run_hyperlink_text_fill_extension() {
     assert!(parsed.hyperlink_uses_text_fill);
 }
 
+/// The hyperlink theme colour also replaces a solidFill of the linked run
+/// itself; only hlinkClr="tx" keeps it.
+#[test]
+fn test_parse_run_hyperlink_replaces_the_run_solid_fill() {
+    let parse = |ext: &str| {
+        let xml = format!(
+            r#"<r xmlns="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:ah="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor"><rPr><solidFill><srgbClr val="8064A2"/></solidFill><hlinkClick r:id="rId7">{ext}</hlinkClick></rPr><t>Link</t></r>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let rels = HashMap::from([("rId7".to_owned(), "https://example.com/".to_owned())]);
+        parse_run(doc.root_element(), None, &HashMap::new(), &rels)
+            .unwrap()
+            .color
+    };
+    assert_eq!(parse(""), None);
+    assert_eq!(
+        parse(r#"<extLst><ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ah:hlinkClr val="tx"/></ext></extLst>"#).as_deref(),
+        Some("8064A2")
+    );
+}
+
 /// A run without hlinkClick should have hyperlink = None.
 #[test]
 fn test_parse_run_without_hyperlink_is_none() {
@@ -2142,17 +2182,13 @@ fn partial_paragraph_defaults_merge_every_run_property_for_runs_and_fields() {
         &HashMap::new(),
         &HashMap::new(),
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &levels,
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     let [TextRun::Text(run), TextRun::Text(field)] = para.runs.as_slice() else {
@@ -2195,17 +2231,13 @@ fn explicit_text_no_fill_stops_inherited_paint_for_run_and_field() {
         &HashMap::new(),
         &HashMap::new(),
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &std::array::from_fn(|_| Default::default()),
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     let [TextRun::Text(run), TextRun::Text(field)] = para.runs.as_slice() else {
@@ -2315,17 +2347,13 @@ fn character_property_cascade_covers_attributes_children_break_and_insertion_sta
         &HashMap::new(),
         &rels,
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &levels,
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     let [TextRun::Text(run), TextRun::Text(field), TextRun::Break { font_size, .. }] =
@@ -2405,10 +2433,9 @@ fn character_property_cascade_covers_attributes_children_break_and_insertion_sta
         para.end_run_properties.as_ref().unwrap().font_size,
         Some(60.0)
     );
-    assert_eq!(
-        para.end_run_properties.as_ref().unwrap().color.as_deref(),
-        Some("123456")
-    );
+    // The mark inherits the list style's link, whose theme colour replaces the
+    // mark's own fill as it does a run's.
+    assert_eq!(para.end_run_properties.as_ref().unwrap().color, None);
 }
 
 #[test]
@@ -2432,17 +2459,13 @@ fn a_nearer_font_slot_naming_another_face_does_not_inherit_its_metadata() {
         &HashMap::new(),
         &rels,
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &levels,
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     let [TextRun::Text(run)] = para.runs.as_slice() else {
@@ -2513,17 +2536,13 @@ fn empty_run_does_not_override_the_end_paragraph_insertion_size() {
         &HashMap::new(),
         &HashMap::new(),
         "ppt/slides/slide1.xml",
-        None,
         &Default::default(),
-        None,
-        &Default::default(),
-        None,
         &[None; 9],
         &levels,
         &Default::default(),
         &Default::default(),
         &empty_level_bullets(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     assert_eq!(para.def_font_size, Some(60.0));
@@ -4078,21 +4097,13 @@ fn pptx_level_indent_inherited_from_lststyle() {
             [None; 9],
             std::array::from_fn(|_| None),
             std::array::from_fn(|_| Default::default()),
-            Default::default(), // inherited_level_indents
+            Default::default(),
             None,
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None, // inherited_font_algn
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -4175,8 +4186,6 @@ fn layout_over_master_level_indents_merge_per_axis() {
         &HashMap::new(),
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
-        &HashMap::new(),
         "",
         &HashMap::new(),
         &mut zip,
@@ -4226,7 +4235,6 @@ fn parse_layout_resolves_color_and_bg_against_theme() {
     let m_lb: HashMap<String, LevelBullets> = HashMap::new();
     let m_str: HashMap<String, String> = HashMap::new();
     let m_tf: HashMap<String, Transform> = HashMap::new();
-    let m_bool: HashMap<String, bool> = HashMap::new();
     let empty_rels: HashMap<String, String> = HashMap::new();
     let build = |accent1_hex: &str| -> ParsedLayout {
         let mut theme: HashMap<String, String> = HashMap::new();
@@ -4248,8 +4256,6 @@ fn parse_layout_resolves_color_and_bg_against_theme() {
             &m_str,
             &HashMap::new(),
             &m_tf,
-            &m_str,
-            &m_bool,
             &HashMap::new(),
             &theme,
             "ppt/slideLayouts/slideLayout1.xml",
@@ -4509,7 +4515,7 @@ fn extracts_math_from_alternatecontent_a14m() {
           <mc:AlternateContent>
             <mc:Choice Requires="a14">
               <a14:m>
-                <m:oMathPara><m:oMath>
+                <m:oMathPara><m:oMathParaPr><m:jc m:val="left"/></m:oMathParaPr><m:oMath>
                   <m:r><m:t>x</m:t></m:r>
                 </m:oMath></m:oMathPara>
               </a14:m>
@@ -4526,16 +4532,25 @@ fn extracts_math_from_alternatecontent_a14m() {
     let theme = HashMap::new();
     let mut runs = Vec::new();
     let mut fallbacks = Vec::new();
-    push_math_runs(ac, Some(18.0), &theme, &mut runs, &mut fallbacks);
+    push_math_runs(
+        ac,
+        &display_equations(doc.root_element()),
+        Some(18.0),
+        &theme,
+        &mut runs,
+        &mut fallbacks,
+    );
     assert_eq!(runs.len(), 1, "exactly one math run, fallback ignored");
     match &runs[0] {
         TextRun::Math {
             display,
             nodes,
             font_size,
+            jc,
             ..
         } => {
             assert!(*display, "oMathPara → display math");
+            assert_eq!(jc.as_deref(), Some("left"));
             assert_eq!(*font_size, Some(18.0));
             assert_eq!(nodes_to_text(nodes), "x");
             assert_eq!(fallbacks.len(), 1);
@@ -4544,6 +4559,113 @@ fn extracts_math_from_alternatecontent_a14m() {
         }
         other => panic!("expected math run, got {other:?}"),
     }
+}
+
+#[test]
+fn equation_alone_on_its_line_is_a_display() {
+    let lines = |content: &str| -> Vec<(bool, bool)> {
+        let om = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+        let xml = format!(
+            r#"<p xmlns="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"
+                xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{}</p>"#,
+            content
+                .replace("ALT", r#"<mc:AlternateContent><mc:Choice Requires="a14">OM</mc:Choice><mc:Fallback><r><t>x</t></r></mc:Fallback></mc:AlternateContent>"#)
+                .replace("OM", &format!("<a14:m>{om}</a14:m>"))
+                .replace("PARA2", &format!("<a14:m><m:oMathPara>{om}{om}</m:oMathPara></a14:m>"))
+                .replace("PARA", &format!("<a14:m><m:oMathPara>{om}</m:oMathPara></a14:m>"))
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let displays = display_equations(doc.root_element());
+        let mut runs = Vec::new();
+        for node in doc.root_element().children() {
+            push_math_runs(
+                node,
+                &displays,
+                None,
+                &HashMap::new(),
+                &mut runs,
+                &mut Vec::new(),
+            );
+        }
+        let mut markdown = MarkdownWriter::new(1000);
+        render_runs_md(&runs, &mut markdown);
+        let lines = if content.contains("PARA2") { 2 } else { 1 };
+        assert_eq!(markdown.into_string().lines().count(), lines, "{content}");
+        runs.iter()
+            .map(|run| match run {
+                TextRun::Math {
+                    display, continues, ..
+                } => (*display, *continues),
+                other => panic!("expected math run, got {other:?}"),
+            })
+            .collect()
+    };
+    let (own, beside, next) = ((true, false), (false, false), (true, true));
+    for (content, expected) in [
+        ("<pPr/>ALT<endParaRPr/>", vec![own]),
+        ("<r><t/></r>PARA<r><rPr/><t></t></r>", vec![own]),
+        ("OMOM", vec![own, own]),
+        (
+            "<r><t>In text</t></r><br/>OM<br/><r><t>In text</t></r>",
+            vec![own],
+        ),
+        ("<r><t>In text </t></r>ALT", vec![beside]),
+        ("PARA<r><t> </t></r>", vec![beside]),
+        ("<fld><t>1</t></fld>PARA", vec![beside]),
+        ("PARA2", vec![own, next]),
+        ("<r><t>In text </t></r>PARA2", vec![beside, next]),
+        ("PARA2<r><t>In text</t></r>", vec![own, (false, true)]),
+    ] {
+        assert_eq!(lines(content), expected, "{content}");
+    }
+}
+
+#[test]
+fn equation_with_one_coloured_term_keeps_the_text_colour() {
+    let math = |second: &str| {
+        let xml = format!(
+            r#"<p xmlns="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath>
+              <m:r><rPr sz="2400"><solidFill><srgbClr val="FF0000"/></solidFill></rPr><m:t>x</m:t></m:r>
+              <m:r><rPr sz="2400">{second}</rPr><m:t>y</m:t></m:r></m:oMath></p>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut runs = Vec::new();
+        let om = doc.root_element().first_element_child().unwrap();
+        push_math_runs(
+            om,
+            &display_equations(doc.root_element()),
+            None,
+            &HashMap::new(),
+            &mut runs,
+            &mut Vec::new(),
+        );
+        match runs.remove(0) {
+            TextRun::Math {
+                nodes,
+                font_size,
+                color,
+                ..
+            } => (font_size, color, serde_json::to_string(&nodes).unwrap()),
+            other => panic!("expected math run, got {other:?}"),
+        }
+    };
+    let (size, color, nodes) = math("");
+    assert_eq!((size, color), (Some(24.0), None));
+    assert!(
+        nodes.contains(r#""text":"x","style":"italic","__color":"FF0000""#),
+        "{nodes}"
+    );
+    assert!(
+        nodes.contains(r#""text":"y","style":"italic","__color":"currentColor""#),
+        "{nodes}"
+    );
+
+    let (_, color, nodes) = math(r#"<solidFill><srgbClr val="FF0000"/></solidFill>"#);
+    assert_eq!(color.as_deref(), Some("FF0000"));
+    assert!(!nodes.contains("__"), "{nodes}");
 }
 
 #[test]
@@ -4583,6 +4705,7 @@ fn inline_math_preview_selects_nested_alternatives() {
         let mut fallbacks = Vec::new();
         push_math_runs(
             doc.root_element(),
+            &display_equations(doc.root_element()),
             None,
             &HashMap::new(),
             &mut runs,
@@ -4639,7 +4762,14 @@ fn inline_math_preview_applies_inherited_ignorable_and_process_content() {
         let ac = doc.root_element().first_element_child().unwrap();
         let mut runs = Vec::new();
         let mut fallbacks = Vec::new();
-        push_math_runs(ac, None, &HashMap::new(), &mut runs, &mut fallbacks);
+        push_math_runs(
+            ac,
+            &display_equations(doc.root_element()),
+            None,
+            &HashMap::new(),
+            &mut runs,
+            &mut fallbacks,
+        );
         assert_eq!(runs.len(), 1);
         assert_eq!(fallbacks.len(), 1);
         assert_eq!(
@@ -4685,6 +4815,7 @@ fn inline_math_retains_one_fallback_for_the_complete_choice_range() {
         // A preceding run makes the retained range paragraph-relative.
         push_math_runs(
             doc.descendants().find(|n| n.has_tag_name("oMath")).unwrap(),
+            &display_equations(doc.root_element()),
             None,
             &HashMap::new(),
             &mut runs,
@@ -4692,6 +4823,7 @@ fn inline_math_retains_one_fallback_for_the_complete_choice_range() {
         );
         push_math_runs(
             doc.root_element(),
+            &display_equations(doc.root_element()),
             None,
             &HashMap::new(),
             &mut runs,
@@ -4718,7 +4850,7 @@ fn inline_math_retains_one_fallback_for_the_complete_choice_range() {
 
 /// PowerPoint also stores INLINE math as a bare `a14:m` (local name "m")
 /// directly under `a:p` — not wrapped in AlternateContent — holding an
-/// `m:oMath` (not oMathPara). It must extract as inline (display:false) and
+/// `m:oMath` (not oMathPara). It must
 /// pick up its run size from the math run's rPr `sz` (hundredths of a pt).
 #[test]
 fn extracts_inline_bare_a14m_with_run_size() {
@@ -4734,17 +4866,22 @@ fn extracts_inline_bare_a14m_with_run_size() {
     let doc = roxmltree::Document::parse(xml).unwrap();
     let theme = HashMap::new();
     let mut runs = Vec::new();
-    push_math_runs(doc.root_element(), None, &theme, &mut runs, &mut Vec::new());
+    push_math_runs(
+        doc.root_element(),
+        &display_equations(doc.root_element()),
+        None,
+        &theme,
+        &mut runs,
+        &mut Vec::new(),
+    );
     assert_eq!(runs.len(), 1);
     match &runs[0] {
         TextRun::Math {
-            display,
             font_size,
             nodes,
             color,
             ..
         } => {
-            assert!(!*display, "bare a14:m with m:oMath → inline");
             assert_eq!(*font_size, Some(28.0), "size read from math run rPr sz");
             assert_eq!(
                 color.as_deref(),
@@ -4843,8 +4980,6 @@ fn placeholder_text_color_inherits_from_matching_list_level() {
         &HashMap::new(),
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
-        &HashMap::new(),
         &theme,
         "ppt/slideLayouts/slideLayout1.xml",
         &HashMap::new(),
@@ -4872,16 +5007,8 @@ fn placeholder_text_color_inherits_from_matching_list_level() {
         &empty_level_bullets(),
         None,
         None,
-        None,
-        None,
-        None,
-        None,
-        None,
         &Default::default(),
-        None,
-        None, // inherited_font_algn
-        Default::default(),
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &text_box_indents(),
         &mut zip,
     );
     assert_eq!(body.paragraphs[0].def_color.as_deref(), Some("505050"));
@@ -5379,24 +5506,16 @@ fn test_parse_text_body_rtl_col() {
             &rels,
             "ppt/slides/slide1.xml",
             None,
-            [None; 9], // inherited_level_font_sizes
+            [None; 9],
             std::array::from_fn(|_| None),
-            std::array::from_fn(|_| Default::default()), // inherited_level_colors
-            Default::default(),                          // inherited_level_indents
+            std::array::from_fn(|_| Default::default()),
+            Default::default(),
             None,
             &empty_level_bullets(),
-            None, // inherited_bold
-            None, // inherited_italic
-            None, // inherited_caps
-            None, // inherited_reflection
-            None, // inherited_anchor
-            None, // inherited_body_pr
             None,
-            &Default::default(), // inherited_alignment
-            None,                // inherited_ea_ln_brk
-            None,                // inherited_font_algn
-            Default::default(),  // inherited_spacing
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            None,
+            &Default::default(),
+            &text_box_indents(),
             &mut zip,
         )
     };
@@ -5485,16 +5604,8 @@ fn test_parse_text_body_prst_tx_warp() {
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None, // inherited_font_algn
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         )
     };
@@ -5612,16 +5723,8 @@ fn test_break_face_is_own_resolved_face() {
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None,
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -5675,21 +5778,13 @@ fn test_parse_paragraph_ea_ln_brk() {
             [None; 9],
             std::array::from_fn(|_| None),
             std::array::from_fn(|_| Default::default()),
-            Default::default(), // inherited_level_indents
+            Default::default(),
             None,
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None, // inherited_font_algn
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -5966,16 +6061,8 @@ fn test_parse_paragraph_def_tab_sz() {
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
             &Default::default(),
-            None,
-            None, // inherited_font_algn
-            Default::default(),
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -6012,12 +6099,20 @@ fn test_parse_paragraph_def_tab_sz() {
     );
 }
 
+/// The indents of a text box without a presentation defaultTextStyle.
+fn text_box_indents() -> crate::text::LevelIndents {
+    crate::text::DEFAULT_TEXT_STYLE_MAR_L.map(|mar_l| crate::text::LevelIndent {
+        mar_l: Some(mar_l),
+        ..Default::default()
+    })
+}
+
 /// #1630: paragraph spacing inherits level by level. A level-2 paragraph
 /// takes level 2 of the nearest list style that sets it (own lstStyle,
 /// then the inherited levels), never level 1's value.
 #[test]
 fn paragraph_spacing_inherits_per_level() {
-    use crate::text::{LevelSpacing, ParagraphSpacing};
+    use crate::text::{LevelParagraphs, ParagraphSpacing};
     use ooxml_common::text::SpaceLine;
     let theme = HashMap::new();
     let rels = HashMap::new();
@@ -6026,7 +6121,7 @@ fn paragraph_spacing_inherits_per_level() {
             <lvl1pPr><lnSpc><spcPct val="90000"/></lnSpc><spcBef><spcPts val="1000"/></spcBef></lvl1pPr></lstStyle>
             <p><r><t>a</t></r></p><p><pPr lvl="1"/><r><t>b</t></r></p><p><pPr lvl="2"/><r><t>c</t></r></p></txBody>"#;
     let doc = roxmltree::Document::parse(xml).unwrap();
-    let mut inherited = LevelSpacing::default();
+    let mut inherited = LevelParagraphs::default();
     inherited.before[2] = Some(ParagraphSpacing::Points(500));
     inherited.line[2] = Some(SpaceLine::Pts { val: 30.0 });
     let body = parse_text_body(
@@ -6043,16 +6138,8 @@ fn paragraph_spacing_inherits_per_level() {
         &empty_level_bullets(),
         None,
         None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        &Default::default(),
-        None,
-        None,
-        inherited,
-        crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+        &inherited,
+        &text_box_indents(),
         &mut zip,
     );
     let [a, b, c] = body.paragraphs.as_slice() else {
@@ -6098,21 +6185,13 @@ fn test_parse_paragraph_percentage_before_after_spacing() {
             &empty_level_bullets(),
             None,
             None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &Default::default(),
-            None,
-            None, // inherited_font_algn
-            {
-                let mut spacing = crate::text::LevelSpacing::default();
+            &{
+                let mut spacing = crate::text::LevelParagraphs::default();
                 spacing.before[0] = inherited;
                 spacing.after[0] = inherited;
                 spacing
             },
-            crate::text::DEFAULT_TEXT_STYLE_MAR_L,
+            &text_box_indents(),
             &mut zip,
         );
         tb.paragraphs.remove(0)
@@ -6197,7 +6276,6 @@ fn table_cell_text_follows_table_style_theme_minor_and_other_style() {
         let dts = crate::master::DefaultTextLevels {
             faces,
             sizes: [Some(21.0); 9],
-            mar_l: [0; 9],
             table: table.clone(),
             ..Default::default()
         };
@@ -6360,9 +6438,15 @@ fn table_cell_scripts_resolve_after_the_cell_cascade() {
         };
         let mut dts = crate::master::DefaultTextLevels::default();
         dts.faces[0] = Some("+mn-lt".to_owned());
-        dts.east_asian[0] = Some("+mn-ea".to_owned());
-        dts.complex_script[0] = Some("+mn-cs".to_owned());
-        dts.lang[0] = dts_lang.map(str::to_owned);
+        dts.run_properties = std::array::from_fn(|_| {
+            RunProperties::script_base(
+                Some("+mn-ea".to_owned()),
+                Some("+mn-cs".to_owned()),
+                dts_lang.map(str::to_owned),
+                None,
+            )
+        })
+        .into();
         let mut zip = PptxZip::new(Cursor::new(empty_zip_bytes())).unwrap();
         parse_table(
             tbl,
@@ -7106,18 +7190,33 @@ fn master_sptree_hidden_when_layout_show_master_sp_false() {
     );
 }
 
-/// ECMA-376 §19.3.1.38 scopes showMasterSp to shapes on the master slide.
-/// Layout-local decorations remain part of the selected layout.
+/// PowerPoint's Hide Background Graphics (showMasterSp="0" on the slide) hides
+/// the layout's artwork together with the master's.
 #[test]
-fn slide_show_master_sp_false_hides_master_but_keeps_layout_decorations() {
+fn slide_show_master_sp_false_hides_master_and_layout_decorations() {
     let data = build_master_sp_pptx(None, Some(false), true);
     let pres = parse_presentation_from_bytes(&data).expect("parse");
     let slide = &pres.slides[0];
 
-    assert_eq!(slide.elements.len(), 2);
-    assert_eq!(slide.element_sources.len(), 2);
-    assert_eq!(slide.element_sources[0].origin, SlideElementOrigin::Layout);
-    assert_eq!(slide.element_sources[1].origin, SlideElementOrigin::Slide);
+    assert_eq!(slide.elements.len(), 1);
+    assert_eq!(slide.element_sources.len(), 1);
+    assert_eq!(slide.element_sources[0].origin, SlideElementOrigin::Slide);
+}
+
+/// The layout's own showMasterSp="0" leaves its own artwork visible.
+#[test]
+fn layout_show_master_sp_false_keeps_layout_decorations() {
+    let data = build_master_sp_pptx(Some(false), None, true);
+    let pres = parse_presentation_from_bytes(&data).expect("parse");
+    let origins: Vec<_> = pres.slides[0]
+        .element_sources
+        .iter()
+        .map(|source| source.origin)
+        .collect();
+    assert_eq!(
+        origins,
+        [SlideElementOrigin::Layout, SlideElementOrigin::Slide]
+    );
 }
 
 /// showMasterSp="1" (explicit true) on the layout keeps master shapes —

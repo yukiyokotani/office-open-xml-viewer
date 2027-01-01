@@ -61,7 +61,10 @@ fn dxa(points: f64) -> TableWidthAcquisitionWire {
 }
 
 /// A cell border (§20.183) in DOCX terms. LibreOffice holds border widths in
-/// whole twips, rounded half up (measured: 0.02 pt draws nothing).
+/// whole twips, rounded half up (measured: 0.02 pt draws nothing). An ODF
+/// width is the whole border; the model states one line of it
+/// ([`border_band`]), so a double border keeps its sum as two equal lines and
+/// a gap of the same width.
 fn cell_border(value: &str, line_width: Option<&str>) -> Option<BorderSpec> {
     let spec = parse_border(value, line_width)?;
     let twips = (spec.width * 20.0 + 0.5).floor();
@@ -69,10 +72,16 @@ fn cell_border(value: &str, line_width: Option<&str>) -> Option<BorderSpec> {
         return None;
     }
     Some(BorderSpec {
-        width: twips / 20.0,
+        width: twips / 20.0 / if spec.style == "double" { 3.0 } else { 1.0 },
         color: spec.color,
         style: spec.style.to_string(),
     })
+}
+
+/// The room a table border takes, all its lines and gaps
+/// (`word-table-compound-border-band` in the DOCX layout).
+fn border_band(border: &BorderSpec) -> f64 {
+    border.width * if border.style == "double" { 3.0 } else { 1.0 }
 }
 
 /// A grid column (§9.1.6): its authored width or share and its default cell
@@ -460,7 +469,7 @@ impl<'a> Reader<'a> {
                 continue;
             }
             for (upper, lower) in above[index - 1].cells.iter().zip(&mut below[0].cells) {
-                let width = |side: &Option<BorderSpec>| side.as_ref().map_or(0.0, |b| b.width);
+                let width = |side: &Option<BorderSpec>| side.as_ref().map_or(0.0, border_band);
                 if width(&upper.borders.bottom) > width(&lower.borders.top) {
                     lower.borders.top = upper.borders.bottom.clone();
                 }
@@ -479,30 +488,14 @@ impl<'a> Reader<'a> {
             tbl_ind,
             layout: Some("fixed".into()),
             width_pt: Some(table_width),
-            table_layout: TableLayoutAcquisitionWire {
-                ordinary_flow: true,
-                outer_edge_indent: true,
-                logical_sequence_id: format!("odt/table/{}", self.next_table),
-                logical_total_rows: row_count,
-                grid: TableGridAcquisitionWire {
-                    authored: true,
-                    columns: col_widths
-                        .iter()
-                        .map(|w| TableGridColumnAcquisitionWire {
-                            width: Some(twips(*w)),
-                        })
-                        .collect(),
-                    required_column_count: col_widths.len() as u32,
-                },
-                preferred_width: Some(dxa(table_width)),
-                layout: Some(TableLayoutKindAcquisitionWire {
-                    kind: Some("fixed".into()),
-                }),
-                ..TableLayoutAcquisitionWire::default()
-            },
+            table_layout: self.table_acquisition(&col_widths, table_width, row_count),
             ..DocTable::default()
         };
-        let break_before = get(NS_FO, "break-before") == Some("page") && self.story == Story::Body;
+        // A break before the document's first block moves nothing: the block
+        // already starts a page (as LibreOffice lays it out).
+        let break_before = get(NS_FO, "break-before") == Some("page")
+            && self.story == Story::Body
+            && self.has_body_content();
         let break_after = get(NS_FO, "break-after") == Some("page") && self.story == Story::Body;
         // A page style named on the table starts a page with it.
         if self.story == Story::Body {
@@ -548,6 +541,101 @@ impl<'a> Reader<'a> {
             page_break_after: break_after,
         })));
         Ok(())
+    }
+
+    /// A table of one cell holding `content`, `width` wide and at least
+    /// `height` high, with the padding (top, left, bottom, right), border and
+    /// fill of the frame it stands for.
+    pub(super) fn frame_table(
+        &mut self,
+        content: Vec<BodyElement>,
+        width: f64,
+        height: f64,
+        padding: [f64; 4],
+        border: Option<BorderSpecOdf>,
+        background: Option<String>,
+    ) -> DocTable {
+        self.next_table += 1;
+        let side = border.map(|border| BorderSpec {
+            width: border.width / if border.style == "double" { 3.0 } else { 1.0 },
+            color: border.color,
+            style: border.style.to_string(),
+        });
+        let [top, left, bottom, right] = padding;
+        let cell = DocTableCell {
+            content: self.finish_cell(content),
+            col_span: 1,
+            borders: CellBorders {
+                top: side.clone(),
+                left: side.clone(),
+                bottom: side.clone(),
+                right: side,
+                ..CellBorders::default()
+            },
+            background,
+            v_align: "top".into(),
+            width_pt: Some(width),
+            margin_top: Some(top),
+            margin_left: Some(left),
+            margin_bottom: Some(bottom),
+            margin_right: Some(right),
+            table_cell_layout: TableCellLayoutAcquisitionWire {
+                preferred_width: Some(dxa(width)),
+                margins: Some(TableMarginAcquisitionWire {
+                    top: Some(dxa(top)),
+                    left: Some(dxa(left)),
+                    bottom: Some(dxa(bottom)),
+                    right: Some(dxa(right)),
+                    start: None,
+                    end: None,
+                }),
+            },
+            ..DocTableCell::default()
+        };
+        DocTable {
+            col_widths: vec![width],
+            rows: vec![DocTableRow {
+                cells: vec![cell],
+                row_height: (height > 0.0).then_some(height),
+                row_height_rule: if height > 0.0 { "atLeast" } else { "auto" }.into(),
+                cuts_in_place: true,
+                ..DocTableRow::default()
+            }],
+            layout: Some("fixed".into()),
+            width_pt: Some(width),
+            table_layout: self.table_acquisition(&[width], width, 1),
+            ..DocTable::default()
+        }
+    }
+
+    /// The layout facts of the table numbered last.
+    fn table_acquisition(
+        &self,
+        col_widths: &[f64],
+        table_width: f64,
+        row_count: usize,
+    ) -> TableLayoutAcquisitionWire {
+        TableLayoutAcquisitionWire {
+            ordinary_flow: true,
+            outer_edge_indent: true,
+            logical_sequence_id: format!("odt/table/{}", self.next_table),
+            logical_total_rows: row_count,
+            grid: TableGridAcquisitionWire {
+                authored: true,
+                columns: col_widths
+                    .iter()
+                    .map(|w| TableGridColumnAcquisitionWire {
+                        width: Some(twips(*w)),
+                    })
+                    .collect(),
+                required_column_count: col_widths.len() as u32,
+            },
+            preferred_width: Some(dxa(table_width)),
+            layout: Some(TableLayoutKindAcquisitionWire {
+                kind: Some("fixed".into()),
+            }),
+            ..TableLayoutAcquisitionWire::default()
+        }
     }
 
     /// Columns and rows of a table, flattening column and row groups. A
@@ -706,8 +794,19 @@ impl<'a> Reader<'a> {
         };
         // The cell's content in its own story.
         let inner = (width - margins[1] - margins[3]).max(1.0);
-        let elements = self.contained_story_in(node, inner, container.into())?;
-        let mut content = self.finish_cell(elements);
+        // The renderer resolves automatic text over a cell's own background.
+        let saved_backdrop = self.backdrop.clone();
+        if background.is_some() {
+            self.backdrop = None;
+        }
+        let elements = self.contained_story_in(
+            node,
+            inner,
+            container.into(),
+            !self.settings.no_cell_end_margin,
+        );
+        self.backdrop = saved_backdrop;
+        let mut content = self.finish_cell(elements?);
         for element in &mut content {
             if let CellElement::Paragraph(paragraph) = element {
                 // LibreOffice cuts a cell paragraph at a page without its

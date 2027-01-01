@@ -576,6 +576,25 @@ fn numeric_chart_expansion_stops_at_aggregate_typed_slot_admission() {
     assert_eq!(calls.get(), 1); // no category/bubble expansion after failure
 }
 
+/// Pie (MS-XLS 2.4.198): anStart and pcDonut. A 3-D pie turns with its Chart3d.
+#[test]
+fn a_pie_starts_and_opens_as_its_record_states() {
+    let model = |data: [u16; 3], view: bool| {
+        let mut owned = bar_chart(true, None);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x1019, u16s(&data));
+        if view {
+            let view = u16s(&[20, 15, 30, 125, 100, 150, 0]);
+            owned.insert(at + 1, record(0x103a, view));
+        }
+        let model = project_formats(&owned, &|_| None);
+        (model.first_slice_angle, model.hole_size)
+    };
+    assert_eq!(model([300, 0, 2], false), (Some(300), None));
+    assert_eq!(model([0, 60, 0], false), (Some(0), Some(60)));
+    assert_eq!(model([20, 0, 2], true), (None, None));
+}
+
 /// Chart3d is the BIFF view/group contract, not a different canonical family.
 /// Exercise the record -> shared-model boundary used by both native XLS hosts.
 #[test]
@@ -609,6 +628,87 @@ fn chart3d_projects_camera_and_bar_depth_grouping() {
         assert_eq!(view.height_percent_authored, Some(height.is_some()));
         assert_eq!(view.bar_grouping.as_deref(), Some(expected_grouping));
     }
+}
+
+/// Excel writes a c:overlap of -20 as a pcOverlap of 20, and the 100 of stacked
+/// bars as -100.
+#[test]
+fn bars_take_the_gap_and_the_overlap_of_their_record() {
+    let model = |overlap: i16, flags: u16| {
+        let mut owned = bar_chart(true, None);
+        let bars = owned.iter_mut().find(|r| r.0 == 0x1017).unwrap();
+        bars.1 = u16s(&[overlap as u16, 40, flags]);
+        let model = project_formats(&owned, &|_| None);
+        (model.bar_gap_width, model.bar_overlap)
+    };
+    assert_eq!(model(20, 1), (Some(40), Some(-20)));
+    assert_eq!(model(-100, 2), (Some(40), Some(100)));
+}
+
+#[test]
+fn horizontal_chart3d_bars_take_the_view_chart3d_cannot_hold() {
+    // CrtMlFrt with xmltkParent 0x0037, as Excel writes it: right-angle axes
+    // off, field of view, both rotations and the automatic height.
+    let tokens: [&[u16]; 5] = [
+        &[2, 0x50, 1],
+        &[4, 0x4d, 60, 0],
+        &[4, 0x4f, 200, 0],
+        &[4, 0x4e, (-30i16) as u16, 0xffff],
+        &[3, 0x65, 0, 0, 0, 0, 0x4073],
+    ];
+    let view = |parent: u16, tokens: &[&[u16]]| {
+        let mut chain = u16s(&[0, parent]);
+        tokens.iter().for_each(|token| chain.extend(u16s(token)));
+        chain.extend(u16s(&[0, 0]));
+        let mut data = u16s(&[0x089e, 0, 0, 0, 0, 0]);
+        data.extend((chain.len() as u32).to_le_bytes());
+        data.extend(chain);
+        let mut owned = bar_chart(true, None);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at].1 = u16s(&[0, 150, 1]);
+        owned.insert(
+            at + 1,
+            record(0x103a, u16s(&[20, 15, 30, 305, 100, 150, 0x16])),
+        );
+        owned.insert(at + 2, record(0x089e, data));
+        let raw = read(&as_records(&owned)).unwrap();
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        assert_eq!(model.chart_type, "clusteredBarH");
+        let view = model.three_d.unwrap();
+        assert_eq!(view.height_percent, None);
+        (
+            view.right_angle_axes.unwrap(),
+            view.perspective.unwrap(),
+            view.rotation_x.unwrap(),
+            view.rotation_y.unwrap(),
+        )
+    };
+    assert_eq!(view(0x37, &tokens[..1]), (false, 30, 15, 20));
+    assert_eq!(view(0x37, &tokens), (false, 60, -30, 200));
+    assert_eq!(view(0x37, &tokens[4..]), (true, 30, 15, 20));
+    // The chain of another chart element.
+    assert_eq!(view(0x04, &tokens), (true, 30, 15, 20));
+}
+
+/// Excel outlines the columns that AreaFormat.fInvertNeg fills with white, but
+/// keeps the line of a series that has one.
+#[test]
+fn inverted_columns_of_an_automatic_line_have_a_black_outline() {
+    let model = |automatic: u16| {
+        let mut owned = bar_chart(true, None);
+        for (kind, data) in owned.iter_mut() {
+            match *kind {
+                0x1007 => *data = line_format(0, automatic, 10),
+                0x100a => *data = area_format(2, 10),
+                _ => {}
+            }
+        }
+        let series = project_formats(&owned, &|_| None).series.remove(0);
+        assert_eq!(series.invert_if_negative, Some(true));
+        (series.inverted_line_color, series.inverted_line_width_emu)
+    };
+    assert_eq!(model(1), (Some("000000".into()), Some(9525)));
+    assert_eq!(model(0), (None, None));
 }
 
 #[test]
@@ -1184,9 +1284,69 @@ fn radar_keeps_the_gridlines_and_the_value_axis_line() {
         assert_eq!(automatic, (Some(true), Some(true), black(), false));
         assert!(model(group, line_format(5, 0, 8), false).3);
     }
-    // Other charts keep the axis line of the shared renderer.
     let bar = model(0x1017, line_format(0, 4, 10), true);
-    assert_eq!(bar, (Some(true), Some(true), None, false));
+    assert_eq!(bar, (Some(true), Some(true), Some("FF0000".into()), false));
+}
+
+/// In Excel's PDFs an empty shape stream is the text color at 75 %, as wide as
+/// the weight in LineFormat says, and a line that states its paint keeps it.
+#[test]
+fn the_primary_axes_have_the_lines_that_their_records_state() {
+    let black = || Palette {
+        theme: std::array::from_fn(|index| (index == 0).then(|| "000000".into())),
+        ..palette()
+    };
+    let model = |line: Vec<u8>, xml: Option<&str>| {
+        let mut owned = formatted_chart([None, None]);
+        let axes: Vec<usize> = (0..owned.len()).filter(|i| owned[*i].0 == 0x101d).collect();
+        let mut records = vec![record(0x1021, u16s(&[0])), record(0x1007, line.clone())];
+        if let Some(xml) = xml {
+            let valid = checksum::crc(&checksum::line_properties(&line).unwrap());
+            records.push(record(0x08a4, shape_props(0, valid, xml)));
+        }
+        for at in [axes[1], axes[0]] {
+            owned.splice(at + 2..at + 2, records.iter().cloned());
+        }
+        let raw = read(&as_records(&owned)).unwrap();
+        let model = project(&raw, &black(), &|_| None).unwrap();
+        let value = (
+            model.val_axis_line_color,
+            model.val_axis_line_width_emu,
+            model.val_axis_line_hidden,
+        );
+        let category = (
+            model.cat_axis_line_color,
+            model.cat_axis_line_width_emu,
+            model.cat_axis_line_hidden,
+        );
+        assert_eq!(value, category);
+        value
+    };
+    let line = |color: &str, width| (Some(color.to_string()), width, false);
+    let narrow = || {
+        let mut line = line_format(0, 4, 8);
+        line[6..8].fill(0);
+        line
+    };
+    let hairline = || line_format(0, 4, 8);
+    assert_eq!(model(hairline(), Some("")), line("898989", Some(9525)));
+    assert_eq!(model(narrow(), Some("")), line("898989", Some(12700)));
+    assert_eq!(model(line_format(0, 5, 8), None), line("000000", None));
+    let xml = |line: &str| {
+        format!(
+            r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{line}</a:spPr>"#
+        )
+    };
+    let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#;
+    let stated = xml(&format!(r#"<a:ln w="3175">{red}"#));
+    assert_eq!(model(narrow(), Some(&stated)), line("FF0000", Some(3175)));
+    let unmeasured = xml(&format!("<a:ln>{red}"));
+    assert_eq!(
+        model(narrow(), Some(&unmeasured)),
+        line("FF0000", Some(12700))
+    );
+    let none = xml("<a:ln><a:noFill/></a:ln>");
+    assert!(model(line_format(5, 12, 8), Some(&none)).2);
 }
 
 #[test]
@@ -1206,11 +1366,11 @@ fn an_axis_has_the_gridlines_that_its_records_state() {
     assert_eq!(none.val_axis_major_gridlines, Some(false));
 
     // LineFormat alone: color and dash. Shape XML: these and the width.
-    let grey = line_format(1, 0, 22);
-    let valid = checksum::crc(&checksum::line_properties(&grey).unwrap());
+    let dashed = line_format(1, 0, 10);
+    let valid = checksum::crc(&checksum::line_properties(&dashed).unwrap());
     let xml = r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ln w="9525"><a:solidFill><a:srgbClr val="CCCCCC"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></a:spPr>"#;
     let styled = |xml: &str| {
-        let mut lines = line(1, grey.clone()).to_vec();
+        let mut lines = line(1, dashed.clone()).to_vec();
         lines.push(record(0x08a4, shape_props(1, valid, xml)));
         lines
     };
@@ -1241,10 +1401,16 @@ fn an_axis_has_the_gridlines_that_its_records_state() {
     assert_eq!(drawn.val_axis_gridline_dash, text("dashDot"));
     assert_eq!(drawn.val_axis_minor_gridline_dash, text("lgDashDotDot"));
 
-    // An empty stream is an automatic line, whatever LineFormat holds.
+    // An empty stream is an automatic line: LineFormat has its color, but the
+    // dash is not taken.
     let automatic = model(Some(styled("")), None);
+    let recorded = model(Some(line(1, dashed.clone()).to_vec()), None);
     assert_eq!(automatic.cat_axis_major_gridlines, Some(true));
-    assert_eq!(automatic.cat_axis_gridline_color, None);
+    assert!(recorded.cat_axis_gridline_color.is_some());
+    assert_eq!(
+        automatic.cat_axis_gridline_color,
+        recorded.cat_axis_gridline_color
+    );
     assert_eq!(automatic.cat_axis_gridline_dash, None);
     // A line without paint is not drawn.
     let hidden = model(Some(line(1, line_format(5, 0, 8)).to_vec()), None);
@@ -1541,6 +1707,20 @@ fn data_labels_take_the_font_of_their_text() {
         (overrides[0].font_bold, overrides[0].font_italic),
         (Some(false), Some(true))
     );
+}
+
+#[test]
+fn markers_are_stroked_with_one_point() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    owned[at] = record(0x1018, u16s(&[0]));
+    let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+    let mut marker = vec![0; 20];
+    marker[8] = 4;
+    owned.insert(at, record(0x1009, marker));
+    let model = project_formats(&owned, &|_| None);
+    assert_eq!(model.series[0].marker_symbol.as_deref(), Some("x"));
+    assert_eq!(model.series[0].marker_line_width_emu, Some(12_700));
 }
 
 /// MarkerFormat (2.4.160) belongs to line, radar and scatter groups. Excel
@@ -2498,4 +2678,299 @@ fn a_moved_title_takes_the_place_of_crt_layout12() {
     assert_eq!(title(2, 0x0a, 0), None);
     assert_eq!(title(2, 0, 1), None);
     assert!(title(2, 0, 0).is_some());
+}
+
+/// Text.trot counts counterclockwise up to 90 and clockwise from 91.
+#[test]
+fn axis_titles_take_their_place_and_turn() {
+    let model = |turn: u16| {
+        let mut layout = u16s(&[0x089d, 0, 0, 0, 0, 0]);
+        layout.extend((3u32 ^ 5 ^ 1).to_le_bytes());
+        layout.extend(u16s(&[0, 2, 2, 0, 0]));
+        let values = [0.125f64, 0.25, 0.0, 0.0];
+        layout.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        layout.extend([0, 0]);
+        let place: Vec<u8> = [3i32, 5, 0, 0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let mut text = vec![0; 32];
+        text[28] = 0x0a;
+        text[30..].copy_from_slice(&turn.to_le_bytes());
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+        let records = [
+            record(0x1025, text),
+            record(0x1033, vec![]),
+            record(0x104f, [u16s(&[2, 2]), place].concat()),
+            record(0x1027, u16s(&[3, 0, 0])),
+            record(0x100d, short_text("Title")),
+            record(0x089d, layout),
+            record(0x1034, vec![]),
+        ];
+        owned.splice(at..at, records);
+        let model = project_formats(&owned, &|_| None);
+        assert_eq!(model.val_axis_title_rotation, None);
+        assert!(model.val_axis_title_manual_layout.is_none());
+        let layout = model.cat_axis_title_manual_layout.unwrap();
+        assert_eq!((layout.x, layout.y), (0.125, 0.25));
+        model.cat_axis_title_rotation
+    };
+    assert_eq!(model(0), Some(0));
+    assert_eq!(model(90), Some(-5_400_000));
+    assert_eq!(model(110), Some(1_200_000));
+    assert_eq!(model(180), Some(5_400_000));
+    assert_eq!(model(255), None);
+}
+
+/// Two workbook fonts: the first bold and red, the second italic.
+fn two_fonts(index: u16) -> Option<super::super::styles::ChartFont> {
+    Some(super::super::styles::ChartFont {
+        name: format!("Face {index}"),
+        size_twips: 200 + 20 * index,
+        bold: index == 1,
+        italic: index == 2,
+        color: (index == 1).then(|| "#ff0000".into()),
+    })
+}
+
+/// Excel draws the title of an axis in the FontX of its Text, and a title in
+/// the Frame of its Text.
+#[test]
+fn titles_take_the_font_and_the_frame_of_their_text() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    let text = |link: u16, font: u16, area: Option<Vec<u8>>| {
+        let mut records = vec![
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1026, u16s(&[font])),
+            record(0x1027, u16s(&[link, 0, 0])),
+            record(0x100d, short_text("Text")),
+        ];
+        if let Some(area) = area {
+            records.extend([
+                record(0x1032, u16s(&[0, 0])),
+                record(0x1033, vec![]),
+                record(0x1007, line_format(0, 0, 10)),
+                record(0x100a, area),
+                record(0x1034, vec![]),
+            ]);
+        }
+        records.push(record(0x1034, vec![]));
+        records
+    };
+    let mut automatic = area_format(1, 10);
+    automatic[8..10].copy_from_slice(&u16s(&[1]));
+    owned.splice(
+        at..at,
+        [
+            text(1, 2, Some(area_format(0, 10))),
+            text(2, 1, None),
+            text(3, 2, Some(automatic)),
+        ]
+        .concat(),
+    );
+    let resources = Palette {
+        global_font: &two_fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &resources, &|_| None).unwrap();
+    assert_eq!(model.title_font_italic, Some(true));
+    let frame = model.title_style.unwrap();
+    assert_eq!(frame.fill_colors, Some(vec![Some("FF0000".into())]));
+    assert_eq!(frame.line_colors, Some(vec![Some("FF0000".into())]));
+    assert_eq!(model.val_axis_title_font_face.as_deref(), Some("Face 1"));
+    assert_eq!(model.val_axis_title_font_bold, Some(true));
+    assert_eq!(model.val_axis_title_font_size_hpt, Some(1100));
+    assert_eq!(model.val_axis_title_font_color.as_deref(), Some("FF0000"));
+    assert_eq!(model.val_axis_title_style, None);
+    assert_eq!(model.cat_axis_title_font_italic, Some(true));
+    assert_eq!(model.cat_axis_title_font_size_hpt, Some(1200));
+}
+
+/// A series area without a pattern is not painted in the automatic colour.
+#[test]
+fn a_series_without_a_fill_pattern_is_not_filled() {
+    let mut owned = bar_chart(true, None);
+    let at = owned.iter().position(|r| r.0 == 0x100a).unwrap();
+    owned[at].1[8..10].copy_from_slice(&u16s(&[0]));
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    let style = model.series[0].chartex_style.as_ref().unwrap();
+    assert_eq!(style.fill_hidden, Some(true));
+}
+
+/// The text shapes on a chart: an anchor in 1/4000 of the chart area, the text
+/// and its runs, a paragraph for each line.
+#[test]
+fn text_shapes_on_a_chart_are_its_text_boxes() {
+    let mut owned = bar_chart(true, None);
+    let mut anchor = u16s(&[0]);
+    // The left edge is outside of the chart.
+    for value in [-400i32, 1000, 1600, 2000] {
+        anchor.extend(value.to_le_bytes());
+    }
+    // dxTextLeft 0 and WrapText none.
+    let mut properties = u16s(&[0x81, 0, 0, 0x85, 2, 0]);
+    let shape = [
+        art(0xf00a, 0x0ca2, &[0; 8]),
+        art(0xf00b, 0x0023, &std::mem::take(&mut properties)),
+        art(0xf010, 0, &anchor),
+        art(0xf011, 0, &[]),
+    ]
+    .concat();
+    // Centred, at the bottom; nine characters and three runs.
+    let text = u16s(&[2 << 1 | 3 << 4, 0, 0, 0, 0, 9, 24, 0, 0]);
+    let runs = u16s(&[0, 1, 0, 0, 2, 2, 0, 0, 9, 0, 0, 0]);
+    owned.splice(
+        2..2,
+        [
+            record(0x00ec, art(0xf004, 0x000f, &shape)),
+            record(0x005d, vec![0; 26]),
+            record(0x00ec, art(0xf00d, 0, &[])),
+            record(0x01b6, text),
+            record(0x003c, b"\0Ab cd\nefg"[..10].to_vec()),
+            record(0x003c, runs),
+        ],
+    );
+    let resources = Palette {
+        global_font: &two_fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &resources, &|_| None).unwrap();
+    let boxes = model.chart_text_boxes.unwrap();
+    assert_eq!(boxes.len(), 1);
+    let shape = &boxes[0];
+    assert_eq!(
+        (shape.x, shape.y, shape.w, shape.h),
+        (-0.1, 0.25, 0.5, 0.25)
+    );
+    assert_eq!((shape.l_ins, shape.t_ins), (0, 45_720));
+    assert_eq!(shape.wrap.as_deref(), Some("none"));
+    assert_eq!(shape.vertical_anchor.as_deref(), Some("b"));
+    let lines: Vec<Vec<_>> = shape
+        .paragraphs
+        .iter()
+        .map(|line| {
+            let runs = line.runs.iter();
+            runs.map(|run| (run.text.as_str(), run.italic)).collect()
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            vec![("Ab", Some(false)), (" cd", Some(true))],
+            vec![("efg", Some(true))]
+        ]
+    );
+    assert_eq!(shape.paragraphs[0].align.as_deref(), Some("ctr"));
+    assert_eq!(shape.paragraphs[0].runs[0].color.as_deref(), Some("FF0000"));
+}
+
+/// A title of several formats has the font of its first run, not of FontX.
+#[test]
+fn a_title_with_formatting_runs_takes_the_font_of_the_first() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    owned.splice(
+        at..at,
+        [
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1026, u16s(&[2])),
+            record(0x1050, u16s(&[2, 0, 1, 2, 2])),
+            record(0x1027, u16s(&[2, 0, 0])),
+            record(0x100d, short_text("Text")),
+            record(0x1034, vec![]),
+        ],
+    );
+    let resources = Palette {
+        global_font: &two_fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &resources, &|_| None).unwrap();
+    assert_eq!(model.val_axis_title_font_face.as_deref(), Some("Face 1"));
+}
+
+/// The model of a title in the given formatting runs.
+fn titled(text: &str, runs: &[u16]) -> ooxml_common::chart::ChartModel {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    let count = (runs.len() / 2) as u16;
+    owned.splice(
+        at..at,
+        [
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1026, u16s(&[2])),
+            record(0x1050, u16s(&[&[count], runs].concat())),
+            record(0x1027, u16s(&[1, 0, 0])),
+            record(0x100d, short_text(text)),
+            record(0x1034, vec![]),
+        ],
+    );
+    let resources = Palette {
+        global_font: &two_fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    project(&raw, &resources, &|_| None).unwrap()
+}
+
+/// Excel draws a chart title in the font of each of its runs.
+#[test]
+fn a_chart_title_keeps_the_fonts_of_its_runs() {
+    // The last run stands at the end of the text.
+    let model = titled("One\nTwo", &[0, 1, 4, 2, 7, 0]);
+    assert_eq!(model.title.as_deref(), Some("One\nTwo"));
+    let runs = model.title_rich_runs.unwrap();
+    let texts: Vec<_> = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(texts, ["One", "\n", "Two"]);
+    assert_eq!((runs[0].bold, runs[2].bold), (Some(true), Some(false)));
+    assert_eq!(
+        (runs[0].font_size_hpt, runs[2].font_size_hpt),
+        (Some(1100), Some(1200))
+    );
+    // One font needs no runs.
+    assert_eq!(titled("One", &[0, 1, 3, 0]).title_rich_runs, None);
+}
+
+/// A point whose area has no pattern shows its outline alone.
+#[test]
+fn a_point_without_a_fill_pattern_is_not_filled() {
+    let mut owned = formatted_chart([None, None]);
+    let first = owned.iter().position(|r| r.0 == 0x1006).unwrap();
+    owned.splice(
+        first..first,
+        [
+            record(0x1006, u16s(&[1, 0, 0, 0])),
+            record(0x1033, vec![]),
+            record(0x1007, line_format(0, 0, 10)),
+            record(0x100a, area_format(0, 10)),
+            record(0x1034, vec![]),
+        ],
+    );
+    let points = |pattern: u16| {
+        let mut owned = owned.clone();
+        owned[first + 3].1[8..10].copy_from_slice(&u16s(&[pattern]));
+        let model = project_formats(&owned, &|_| None);
+        let series = model.series.into_iter().next().unwrap();
+        (series.data_point_overrides, series.data_point_colors)
+    };
+    let (filled, colors) = points(1);
+    assert!(filled.is_none() && colors.is_some());
+    let (empty, colors) = points(0);
+    let empty = empty.unwrap();
+    assert_eq!((empty.len(), empty[0].idx), (1, 1));
+    assert_eq!(empty[0].fill_hidden, Some(true));
+    assert_eq!(empty[0].line_color.as_deref(), Some("FF0000"));
+    assert!(colors.is_none());
 }

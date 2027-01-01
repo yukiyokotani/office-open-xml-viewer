@@ -16,19 +16,11 @@ set font=1000px sans-serif
 set font=10.5px sans-serif
 save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px Calibri, Arial, sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
@@ -37,10 +29,6 @@ set textAlign=center
 set fillStyle=#333
 fillText "Area" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
-set textAlign=start
-set font=1000px sans-serif
-set textAlign=center
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set strokeStyle=#aaa
 beginPath
 moveTo 40.38,328.82
@@ -93,6 +81,7 @@ fill fs=#4472C4 ga=1
 set strokeStyle=#4472C4
 set lineWidth=1.5
 setLineDash
+set lineJoin=round
 stroke ss=#4472C4 lw=1.5 dash=
 set font=11px sans-serif
 set textBaseline=middle
@@ -292,8 +281,6 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: bubble 1`] = `
 "save
-set font=1000px sans-serif
-set font=10px sans-serif
 set font=1000px sans-serif
 set font=10px sans-serif
 set font=16.2px sans-serif
@@ -580,31 +567,19 @@ set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 set font=1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=10.5px sans-serif
-set font=1000px sans-serif
-set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px Calibri, Arial, sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 set font=bold 1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=11px sans-serif
 restore
-set font=1000px sans-serif
-set font=11px sans-serif
 save
 set textAlign=center
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
@@ -817,26 +792,16 @@ set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 set font=1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=10.5px sans-serif
-set font=1000px sans-serif
-set font=10.5px sans-serif
 save
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px Calibri, Arial, sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 save
-set font=11px sans-serif
-set font=1000px sans-serif
 set font=11px sans-serif
 restore
 set font=16.2px sans-serif
-set font=11px sans-serif
-set font=1000px sans-serif
 set font=11px sans-serif
 set font=16.2px sans-serif
 set font=11px sans-serif
@@ -941,12 +906,6 @@ fillText "22" 449.2213,90.5893 fs=#333 font=bold 11px sans-serif al=center bl=mi
 restore
 set fillStyle=#555
 set font=11px sans-serif
-set textBaseline=alphabetic
-set textAlign=start
-set font=1000px sans-serif
-set textAlign=center
-set textBaseline=middle
-set font=11px sans-serif
 set textAlign=right
 fillText "Q1" 31.605,299.925 fs=#555 font=11px sans-serif al=right bl=middle
 fillText "Q2" 31.605,202.235 fs=#555 font=11px sans-serif al=right bl=middle
@@ -1040,10 +999,6 @@ exports[`renderChart draw-call signature (characterization) > is stable for: clu
 "save
 set font=1000px sans-serif
 set font=10px sans-serif
-set font=1000px sans-serif
-set font=10px sans-serif
-set font=1000px sans-serif
-set font=10px sans-serif
 set textBaseline=middle
 set font=11px sans-serif
 set fillStyle=#555
@@ -1074,24 +1029,12 @@ set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 set font=1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
-set font=10.5px sans-serif
-set font=1000px sans-serif
 set font=10.5px sans-serif
 save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px Calibri, Arial, sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
@@ -1101,8 +1044,6 @@ set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=11px sans-serif
 restore
-set font=1000px sans-serif
-set font=11px sans-serif
 save
 set textAlign=center
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
@@ -1280,10 +1221,6 @@ moveTo 528.07,353.09
 lineTo 528.07,348.77
 stroke ss=#aaa lw=1 dash=
 setLineDash
-set textAlign=start
-set font=1000px sans-serif
-set textAlign=center
-set font=11px sans-serif
 beginPath
 moveTo 528.07,57.5
 lineTo 528.07,348.77
@@ -1368,12 +1305,6 @@ lineTo 528.07,57.5
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "20" 536.845,57.5 fs=#555 font=11px sans-serif al=left bl=middle
-set textBaseline=alphabetic
-set textAlign=start
-set font=bold 1000px sans-serif
-set textAlign=left
-set textBaseline=middle
-set font=11px sans-serif
 save
 set font=bold 10.5px sans-serif
 translate 558.235,203.135
@@ -1474,21 +1405,11 @@ set font=1000px sans-serif
 set font=10.5px sans-serif
 save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px Calibri, Arial, sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
@@ -1497,10 +1418,6 @@ set textAlign=center
 set fillStyle=#333
 fillText "Trend" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
-set textAlign=start
-set font=1000px sans-serif
-set textAlign=center
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif
 set textBaseline=middle
 set strokeStyle=#aaa
@@ -1629,6 +1546,7 @@ restore
 set strokeStyle=#4472C4
 set lineWidth=2.3625
 setLineDash
+set lineJoin=round
 save
 beginPath
 rect 12,57.5,640,271.32
@@ -2158,8 +2076,6 @@ set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 save
-set font=bold 1000px Calibri, Arial, sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 save
 set textAlign=center
@@ -2222,22 +2138,12 @@ set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
 save
-set font=bold 1000px Calibri, Arial, sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 save
 set textAlign=center
 set fillStyle=#333
 fillText "Profile" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
-set textAlign=start
-set font=1000px sans-serif
-set textAlign=center
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=11px sans-serif
-set textAlign=start
-set font=1000px sans-serif
-set textAlign=center
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -2281,10 +2187,6 @@ lineTo 222.9078,331.8783
 lineTo 169.1128,166.3142
 closePath
 stroke ss=#e0e0e0 lw=0.5 dash=
-set textAlign=start
-set font=1000px sans-serif
-set textAlign=center
-set font=11px sans-serif
 set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
@@ -2516,8 +2418,10 @@ fill fs=rgba(68,114,196,0.25) ga=1
 set strokeStyle=#4472C4
 set lineWidth=2
 setLineDash
+set lineJoin=round
 stroke ss=#4472C4 lw=2 dash=
 setLineDash
+set lineJoin=miter
 beginPath
 moveTo 309.95,152.841
 lineTo 450.7872,166.3142
@@ -2529,8 +2433,10 @@ set fillStyle=rgba(237,125,49,0.25)
 fill fs=rgba(237,125,49,0.25) ga=1
 set strokeStyle=#ED7D31
 setLineDash
+set lineJoin=round
 stroke ss=#ED7D31 lw=2 dash=
 setLineDash
+set lineJoin=miter
 set font=10.5px sans-serif
 set fillStyle=#4472C4
 set strokeStyle=#4472C4
@@ -2574,16 +2480,8 @@ set font=1000px sans-serif
 set font=10.5px sans-serif
 save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px Calibri, Arial, sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
@@ -2796,6 +2694,7 @@ rect 60.75,57.5,524.44,271.32
 clip
 set strokeStyle=#4472C4
 set lineWidth=1.5
+set lineJoin=round
 beginPath
 moveTo 148.1567,251.3
 lineTo 235.5633,173.78
@@ -2892,17 +2791,9 @@ set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
-set font=1000px sans-serif
-set font=10.5px sans-serif
-set font=1000px sans-serif
-set font=10.5px sans-serif
 set font=11px sans-serif
 set font=10.5px sans-serif
-set font=1000px sans-serif
-set font=10.5px sans-serif
 set font=11px sans-serif
-set font=10.5px sans-serif
-set font=1000px sans-serif
 set font=10.5px sans-serif
 set strokeStyle=#aaa
 beginPath
@@ -2960,6 +2851,7 @@ fill fs=#4472C4 ga=1
 set strokeStyle=#4472C4
 set lineWidth=1.5
 setLineDash
+set lineJoin=round
 stroke ss=#4472C4 lw=1.5 dash=
 beginPath
 moveTo 140.3917,231.8
@@ -3146,27 +3038,17 @@ set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 set font=1000px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=10.5px sans-serif
-set font=1000px sans-serif
-set font=10.5px sans-serif
 save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
-set font=bold 1000px Calibri, Arial, sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 restore
 restore
-set font=1000px sans-serif
-set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=11px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 save
 set font=11px sans-serif
 restore
-set font=1000px sans-serif
-set font=11px sans-serif
 save
 set textAlign=center
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
@@ -3356,22 +3238,14 @@ exports[`renderChart draw-call signature (characterization) > is stable for: sta
 "save
 set font=1000px sans-serif
 set font=10px sans-serif
-set font=1000px sans-serif
-set font=10px sans-serif
 save
 set font=10.5px sans-serif
-set font=1000px sans-serif
-set font=10.5px sans-serif
 restore
-set font=1000px sans-serif
-set font=10.5px sans-serif
 set font=11px sans-serif
 set font=10.5px sans-serif
 save
 set font=11px sans-serif
 restore
-set font=1000px sans-serif
-set font=11px sans-serif
 set textBaseline=middle
 set fillStyle=#555
 set strokeStyle=#aaa
@@ -3565,17 +3439,11 @@ exports[`renderChart draw-call signature (characterization) > is stable for: sta
 "save
 set font=1000px sans-serif
 set font=10px sans-serif
-set font=1000px sans-serif
-set font=10px sans-serif
 set font=16.2px sans-serif
 set font=10px sans-serif
 set font=16.2px sans-serif
 set font=10px sans-serif
-set font=1000px sans-serif
-set font=10px sans-serif
 set font=16.2px sans-serif
-set font=10px sans-serif
-set font=1000px sans-serif
 set font=10px sans-serif
 set font=16.2px sans-serif
 set textBaseline=middle
@@ -3750,6 +3618,7 @@ restore
 set strokeStyle=#4472C4
 set lineWidth=2.3625
 setLineDash
+set lineJoin=round
 save
 beginPath
 rect 12,33.35,640,315.42

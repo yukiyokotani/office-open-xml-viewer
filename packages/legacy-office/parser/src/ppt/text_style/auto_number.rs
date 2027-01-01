@@ -136,7 +136,14 @@ fn read(r: &mut Reader<'_, '_>) -> Result<Option<Number>, String> {
     if enabled.is_some_and(|n| n > 1) {
         return Err(unsupported("invalid PowerPoint automatic numbering flag"));
     }
-    let number = if pf & 0x01000000 != 0 {
+    // PowerPoint leaves out the scheme of an ordinary "1." list from 1: its
+    // files state the flag alone, and it draws them so.
+    let number = if pf & 0x01000000 == 0 {
+        Some(Number {
+            scheme: "arabicPeriod",
+            start: 1,
+        })
+    } else {
         let scheme = r.u16()?;
         let start = r.u16()?;
         if !(1..=32767).contains(&start) {
@@ -148,8 +155,6 @@ fn read(r: &mut Reader<'_, '_>) -> Result<Option<Number>, String> {
                 .ok_or_else(|| unsupported("invalid PowerPoint automatic numbering scheme"))?,
             start,
         })
-    } else {
-        None
     };
     // TextCFException9 has only the optional four-byte pp10runid word.
     let cf = r.u32()?;
@@ -170,8 +175,8 @@ fn read(r: &mut Reader<'_, '_>) -> Result<Option<Number>, String> {
     if si & 0x20 != 0 {
         r.u32()?;
     }
-    // No guessed default scheme/start, no precedence guess for a real picture
-    // bullet (BlipRef -1 means no picture, MS-PPT 2.2.1).
+    // No precedence guess for a real picture bullet (BlipRef -1 means no
+    // picture, MS-PPT 2.2.1).
     Ok(number.filter(|_| enabled == Some(1) && picture.is_none_or(|v| v == 65535)))
 }
 
@@ -394,7 +399,7 @@ mod tests {
         assert_eq!(paragraph(&[], &mut 0, 0, 2), None);
     }
     #[test]
-    fn no_default_or_picture_precedence_is_invented() {
+    fn the_flag_alone_is_an_arabic_period_list_and_a_picture_wins() {
         let characters = chars(&[(2, 0)]);
         for picture in [0, 1, 32767] {
             let mut data = entry(3, 1);
@@ -423,7 +428,14 @@ mod tests {
             vec![0; 8],
         ]
         .concat();
-        for data in [flag_only, scheme_only, vec![0; 12]] {
+        assert_eq!(
+            bind(&flag_only, &characters, &mut 1).unwrap()[0].1,
+            Some(Number {
+                scheme: "arabicPeriod",
+                start: 1
+            })
+        );
+        for data in [scheme_only, vec![0; 12]] {
             assert_eq!(bind(&data, &characters, &mut 1).unwrap()[0].1, None);
         }
     }

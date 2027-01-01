@@ -1,3 +1,5 @@
+import type { LineBoundary } from '../line-layout.js';
+import type { ParagraphBoxSplit } from './compat-profile.js';
 import type {
   BorderSpec,
   CellBorders,
@@ -13,6 +15,7 @@ import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import type { ParagraphGapFold } from './paragraph-spacing.js';
 import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable, measureTableCellBlockFlowHeightPt, tableRowRuleInsetsPt } from './table.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
+import { wordAtLeastRowMinimumPt, wordRowCellMargins, wordTableBorderBand } from './table-compatibility.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import { snapshotPlainData } from './plain-data.js';
 import { paragraphInSplitRow } from './paragraph.js';
@@ -55,11 +58,16 @@ export interface RetainedTableAcquisitionDependencies<State> {
   ): LogicalTableDecision;
   layoutServices(state: State): LayoutServices | undefined;
   /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
-  splitsChangedBorderBox(state: State): boolean;
+  splitsChangedBorderBox(state: State): ParagraphBoxSplit;
   /** The document's paragraph gap fold. Absent: `maximum`. */
   paragraphGapFold?(state: State): ParagraphGapFold;
+  /** WORD_CELL_WIDOW_CONTROL. */
+  cellWidowControl?(state: State): boolean;
   /** DocxCompatProfile.rotatedTextSizesTable. Absent: false. */
   rotatedTextSizesTable?(state: State): boolean;
+  /** Not DocxCompatProfile.rowMinimumInsideCellMargins: the vertical cell
+   * margins are each cell's own, inside the row minimum. Absent: false. */
+  rowMinimumHoldsCellMargins?(state: State): boolean;
   /** DocxCompatProfile.nestedTableHeaderRows is `repeat`. Absent: `once`. */
   nestedTablesRepeatHeaderRows?(state: State): boolean;
   /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: `state` with the page-number facts
@@ -86,6 +94,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
       collisions: readonly DrawingMLCollisionEntryPt[];
     }>,
     source?: SourceRef,
+    /** Lays out only the text after this place (CellParagraphCut). */
+    continuation?: Readonly<{ boundary: LineBoundary; sourceRangeStart: number }>,
   ): ParagraphLayout;
   registerFloatingTable(
     state: State,
@@ -164,6 +174,12 @@ export function needsNestedPageOrigins(source: RetainedTableAcquisition, chargeW
     });
   nestedPageOriginTables.set(source, result);
   return result;
+}
+
+/** Record that `table` holds nothing but content of a table that needs no page
+ * origins, so its rows are not asked again. */
+export function markWithoutNestedPageOrigins(table: RetainedTableAcquisition): void {
+  nestedPageOriginTables.set(table, false);
 }
 
 /** A cell paragraph whose text boxes hold page-placed content: their stories'
@@ -354,7 +370,7 @@ function retainedBorder(border: BorderSpec | null): TableBorderInput | null {
   if (!border) return null;
   const authored = border.color ?? '000000';
   return Object.freeze({
-    widthPt: border.width,
+    ...wordTableBorderBand(border.style, border.width),
     color: authored.startsWith('#') ? authored : `#${authored}`,
     authoredStyle: border.style,
   });
@@ -768,20 +784,31 @@ export function acquireRetainedTable<State>(
   let sideRulesByRow: ReturnType<typeof tableSideRulesByRow> | undefined;
   const sideRules = () => sideRulesByRow ??= tableSideRulesByRow(table, format, columnWidthsPt.length);
   const hasCellSpacing = format.rows.some((rowFormat) => rowFormat.cellSpacingPt > 0);
+  const cellWidowControl = dependencies.cellWidowControl?.(outerState) !== false;
   const rows: TableLayoutInput['rows'] = table.rows.map((row, rowIndex) => {
     const rowFormat = format.rows[rowIndex];
+    const headerRow = rowFormat?.repeatedHeader ?? row.isHeader === true;
     let columnStart = Math.max(0, Math.min(columnWidthsPt.length, row.gridBefore ?? 0));
+    const authoredRowMargins = row.cells.map((cell, cellIndex) => rowFormat?.cells[cellIndex]?.marginsPt ?? {
+      top: cell.marginTop ?? table.cellMarginTop,
+      right: cell.marginRight ?? table.cellMarginRight,
+      bottom: cell.marginBottom ?? table.cellMarginBottom,
+      left: cell.marginLeft ?? table.cellMarginLeft,
+    });
+    const wordRows = dependencies.rowMinimumHoldsCellMargins?.(outerState) !== true;
+    const rowMargins = wordRows ? wordRowCellMargins(authoredRowMargins) : authoredRowMargins;
+    const heightRule = rowFormat?.height?.rule ?? 'auto';
+    // From here on the minimum of an atLeast row holds its cell margins.
+    const rowHeightPt = heightRule === 'atLeast' && rowFormat?.height?.valuePt != null
+      && wordRows
+      ? wordAtLeastRowMinimumPt(rowFormat.height.valuePt, rowMargins)
+      : rowFormat?.height?.valuePt ?? null;
     // WORD_AUTOFIT_CONTENT_RESOLUTION: in mode 15 content keeps clear of each
     // side by the cell margin (half a point when omitted) or, if larger, by
     // half the collapsed rule on that side; the widths were resolved with
     // the same.
     const cells = row.cells.map((cell, cellIndex) => {
-      const authoredMargins = rowFormat?.cells[cellIndex]?.marginsPt ?? {
-        top: cell.marginTop ?? table.cellMarginTop,
-        right: cell.marginRight ?? table.cellMarginRight,
-        bottom: cell.marginBottom ?? table.cellMarginBottom,
-        left: cell.marginLeft ?? table.cellMarginLeft,
-      };
+      const authoredMargins = rowMargins[cellIndex]!;
       const insetRules = contentInset === true ? sideRules()[rowIndex]?.get(columnStart) : undefined;
       const omittedPt = rowFormat?.cells[cellIndex]?.horizontalMarginsOmitted === true ? 0.5 : 0;
       const formatMargins = insetRules ? {
@@ -831,7 +858,7 @@ export function acquireRetainedTable<State>(
       );
       const verticalMode = cell.vMerge === false ? undefined : verticalCellMode(cell);
       const anchorCellContentHeightPt = layoutInCellAnchorCellHeightPt(
-        rowFormat?.height ?? null, formatMargins, cell.vMerge, verticalMode !== undefined, hasCellSpacing);
+        { rule: heightRule, valuePt: rowHeightPt }, formatMargins, cell.vMerge, verticalMode !== undefined, hasCellSpacing);
       const acquireAt = (lineWidthPt: number | undefined, fieldPageIndex?: number) => cell.vMerge === false
         ? []
         : acquireTableCellBlocks({
@@ -925,14 +952,13 @@ export function acquireRetainedTable<State>(
       let acquired: ReturnType<typeof acquireAt>;
       let verticalText: TableLayoutInput['rows'][number]['cells'][number]['verticalText'];
       if (verticalMode) {
-        const rowRule = rowFormat?.height?.rule ?? 'auto';
         // ECMA-376 §17.4.80 (trHeight): only exact and atLeast give @val a
         // meaning; an explicit auto row ignores it and sizes to its content
         // (as the row track does, see semanticRowFloor in table.ts). The rule
         // arrives normalized; see WORD_OMITTED_ROW_HEIGHT_RULE_AT_LEAST.
-        const rowHeightPt = rowRule === 'auto' ? 0 : rowFormat?.height?.valuePt ?? 0;
-        const authoredLengthPt = Math.max(0, rowHeightPt - formatMargins.top - formatMargins.bottom);
-        const textSizesRow = rowRule !== 'exact' && dependencies.rotatedTextSizesTable?.(outerState) === true;
+        const authoredLengthPt = heightRule === 'auto' ? 0
+          : Math.max(0, (rowHeightPt ?? 0) - formatMargins.top - formatMargins.bottom);
+        const textSizesRow = heightRule !== 'exact' && dependencies.rotatedTextSizesTable?.(outerState) === true;
         // The row's final height is the line length (relayoutRotatedCellLines);
         // an auto row starts from unwrapped lines.
         const lineLengthPt = textSizesRow
@@ -942,7 +968,7 @@ export function acquireRetainedTable<State>(
               (lengthPt) => cellBlocks(acquireAt(lengthPt)),
               () => naturalLineExtentPt(acquireAt(MAXIMUM_ROTATED_LINE_LENGTH_PT), cell.content),
             )
-          : authoredLengthPt > 0 || rowRule === 'exact' ? authoredLengthPt : MAXIMUM_ROTATED_LINE_LENGTH_PT;
+          : authoredLengthPt > 0 || heightRule === 'exact' ? authoredLengthPt : MAXIMUM_ROTATED_LINE_LENGTH_PT;
         acquired = orientRotatedCellBlocks(acquireAt(lineLengthPt), verticalMode);
         verticalText = {
           mode: verticalMode, lineLengthPt, requiredLineLengthPt: textSizesRow ? lineLengthPt : authoredLengthPt,
@@ -1004,7 +1030,7 @@ export function acquireRetainedTable<State>(
             ...(sourceElement?.type === 'paragraph' ? {
               keepLines: sourceElement.keepLines === true,
               // §17.3.1.44: omission enables widow/orphan control.
-              widowControl: sourceElement.widowControl !== false,
+              widowControl: sourceElement.widowControl !== false && (cellWidowControl || headerRow),
             } : {}),
             ...((layout.kind === 'paragraph' && paragraphHasPageDependency(layout))
               ? { pageDependent: true }
@@ -1020,7 +1046,6 @@ export function acquireRetainedTable<State>(
         });
       }
     });
-    const heightRule = rowFormat?.height?.rule ?? 'auto';
     const ownerCarrier = electsOwnerRuns
       ? leadingCellOwnerCarrier(row, sourceAt([...sourcePath, rowIndex]))
       : null;
@@ -1032,7 +1057,7 @@ export function acquireRetainedTable<State>(
       logicalRowIndex: rowIndex,
       cantSplit: rowFormat?.cantSplit ?? row.cantSplit === true,
       ...(rowFormat?.cutsInPlace ? { cutsInPlace: true as const } : {}),
-      heightPt: rowFormat?.height?.valuePt ?? null,
+      heightPt: rowHeightPt,
       heightRule,
       cellSpacingPt: rowFormat?.cellSpacingPt ?? 0,
       ...(member.spacingGeometry ? { spacingGeometry: { borderPt: member.spacingGeometry.borderPt } } : {}),
@@ -1051,11 +1076,12 @@ export function acquireRetainedTable<State>(
           requiredLineLengthPt: Math.max(cell.verticalText.requiredLineLengthPt, rotatedCellHeightRequirementPt(cells)),
         },
       } : cell),
+      ...(!wordRows && heightRule === 'atLeast' ? { minimumOfWholeRow: true as const } : {}),
       // `word-nested-table-header-rows-once`: the header rows of a table in
       // a table cell are ordinary rows of it.
       ...(leading?.type === 'paragraph' && leading.keepNext === true ? { keepNext: true as const } : {}),
       repeatedHeader: (owner.kind !== 'cell' || dependencies.nestedTablesRepeatHeaderRows?.(outerState) === true)
-        && (rowFormat?.repeatedHeader ?? row.isHeader === true),
+        && headerRow,
     };
   });
   const input = snapshotPlainData<TableLayoutInput>({
@@ -1114,9 +1140,9 @@ export function acquireRetainedTable<State>(
 /** ECMA-376 §20.4.2.3: the content height of the cell box a layoutInCell
  * anchor positions against (word-layout-in-cell-reference-box). The cell's
  * text height is not known while its own anchors are resolved, so the box is
- * the authored minimum row height less the cell's top and bottom margins, or
- * 0 for an automatic row; the anchor grows it to its own extent
- * (paragraph.ts). Null where the cell has no cell box and keeps the page and
+ * the row minimum (WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS) less the cell's top
+ * and bottom margins, or 0 for an automatic row; the anchor grows it to its
+ * own extent (paragraph.ts). Null where the cell has no cell box and keeps the page and
  * margin frames: an exact row, whose content height also leaves out the
  * collapsed rules resolved only once the rows are laid out together
  * (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT), a vertically merged cell,
@@ -1125,13 +1151,13 @@ export function acquireRetainedTable<State>(
  * spacing insets that row layout resolves from the rows of each laid-out
  * fragment (table.ts rowSpacingInsets). */
 function layoutInCellAnchorCellHeightPt(
-  height: Readonly<{ rule: 'auto' | 'atLeast' | 'exact'; valuePt: number | null }> | null,
+  height: Readonly<{ rule: 'auto' | 'atLeast' | 'exact'; valuePt: number | null }>,
   margins: Readonly<{ top: number; bottom: number }>,
   vMerge: boolean | null | undefined,
   rotated: boolean,
   tableHasCellSpacing: boolean,
 ): number | null {
-  if (vMerge === true || vMerge === false || rotated || tableHasCellSpacing || height?.rule === 'exact') return null;
-  if (!height || height.rule === 'auto' || height.valuePt === null) return 0;
+  if (vMerge === true || vMerge === false || rotated || tableHasCellSpacing || height.rule === 'exact') return null;
+  if (height.rule === 'auto' || height.valuePt === null) return 0;
   return Math.max(0, height.valuePt - margins.top - margins.bottom);
 }

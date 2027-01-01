@@ -156,6 +156,26 @@ export interface BorderEdge {
     style: string;
     color: string | null;
 }
+export type Bullet = {
+    type: 'none';
+} | {
+    type: 'inherit';
+} | {
+    type: 'char';
+    char: string;
+    color: string | null;
+    sizePct: number | null;
+    sizePts?: number;
+    fontFamily: string | null;
+} | {
+    type: 'autoNum';
+    numType: string;
+    startAt: number | null;
+    color: string | null;
+    sizePct?: number | null;
+    sizePts?: number;
+    fontFamily?: string | null;
+};
 type CanvasViewerRenderMode = 'main' | 'worker';
 export interface Cell {
     col: number;
@@ -1130,6 +1150,7 @@ export interface ChartTextRun {
     fontFace?: string | null;
     language?: string | null;
     baseline?: number | null;
+    letterSpacing?: number;
     paragraphAlign?: 'l' | 'ctr' | 'r' | 'just' | 'dist' | string | null;
 }
 export interface ChartThreeD {
@@ -1279,7 +1300,7 @@ export interface DefinedName {
     name: string;
     formula: string;
 }
-type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor';
+export type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor' | 'absoluteAnchor';
 export interface DrawingMLCustomDashSegment {
     dash: number;
     space: number;
@@ -2263,6 +2284,9 @@ export interface ShapeParagraph {
     spaceLine?: SpaceLine | null;
     spaceBefore?: SpaceLine | null;
     spaceAfter?: SpaceLine | null;
+    bullet?: Bullet & {
+        lvl?: number;
+    };
     runs: ShapeTextRun[];
 }
 export interface ShapeText {
@@ -2274,6 +2298,8 @@ export interface ShapeText {
     autoFit?: string;
     fontScale?: number | null;
     lnSpcReduction?: number | null;
+    vertOverflow?: 'overflow' | 'ellipsis' | 'clip';
+    horzOverflow?: 'overflow' | 'clip';
     lIns: number;
     tIns: number;
     rIns: number;
@@ -2295,6 +2321,7 @@ export type ShapeTextRun = {
     fontFaceSym?: string;
 } | {
     type: 'break';
+    fontSize?: number;
 } | {
     type: 'math';
     nodes: MathNode[];

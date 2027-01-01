@@ -239,6 +239,50 @@ describe('word-justification-punctuation-hang', () => {
     }
   });
 
+  it('hangs one mark, not a pair, on every document grid', () => {
+    for (const docGridType of ['lines', 'linesAndChars', 'snapToChars']) {
+      for (const [mode, alignment] of [[14, 'left'], [14, 'center'], [14, 'both'], [15, 'both']] as const) {
+        const line = (mark: string) => text(lines(
+          { ...withAlignment(overflowing(mark), alignment), defaultFontSize: 10 } as BodyElement,
+          { compatibilityMode: mode }, { docGridType, docGridLinePitch: 20, docGridCharSpace: 0 })[0]!);
+        expect(line('。'), `${docGridType} ${mode} ${alignment}`).toBe(KANA.slice(0, 36) + '。');
+        for (const pair of ['。）', '」、', '。」）']) {
+          expect(line(pair), `${docGridType} ${mode} ${alignment} ${pair}`).toBe(KANA.slice(0, 35));
+        }
+      }
+    }
+  });
+
+  it('starts no line with the spaces after a full line (word-line-end-spaces-start-no-line)', () => {
+    const grids = [undefined, 'lines', 'linesAndChars', 'snapToChars'];
+    for (const docGridType of grids) {
+      for (const mode of [14, 15]) {
+        const all = (...runs: string[]) => lines(
+          { ...para(runs.map((content) => textRun(content)), 'both'), defaultFontSize: 10 } as BodyElement,
+          { compatibilityMode: mode }, docGridType ? { docGridType, docGridLinePitch: 20, docGridCharSpace: 0 } : undefined);
+        const full = KANA.slice(0, 36);
+        const label = `${docGridType} ${mode}`;
+        for (const [line, ...runs] of [[full + '。', '。 '], [full + '。', '。  '], [full + '。', '。', '      '], [full, '  '],
+          [full, ' \u3000 '], [full, '\u3000 '], [full, ' \u3000'], [full + '。', '。 \u3000 ']]) {
+          const [first, ...rest] = runs;
+          expect(all(full + first, ...rest).map(text), label).toEqual([line]);
+          const [head, next] = all(full + first, ...rest, 'らりる');
+          expect([text(head!), text(next!)], label).toEqual([line, 'らりる']);
+          expect(all(full + first + rest.join('') + 'らりる').map(text), label).toEqual([line, 'らりる']);
+          // A run of their own formatting that ends the paragraph too.
+          const spaces = { ...textRun(' \u3000 '), underline: true };
+          expect(lines({ ...para([textRun(full), spaces], 'both'), defaultFontSize: 10 } as BodyElement,
+            { compatibilityMode: mode }, docGridType ? { docGridType, docGridLinePitch: 20, docGridCharSpace: 0 } : undefined)
+            .map(text), label).toEqual([full]);
+          // The spaces take no part in the justification.
+          const plain = all(line!, 'らりる')[0]!;
+          expect(characters(head!).map(({ xPt }) => xPt), label)
+            .toEqual(characters(plain).map(({ xPt }) => xPt));
+        }
+      }
+    }
+  });
+
   it('hangs one mark in every alignment on a snapToChars grid in mode 15', () => {
     // Cells of 10 pt: 36 fill the band.
     const grid = (docGridType: string) => ({ docGridType, docGridLinePitch: 20, docGridCharSpace: 0 });
@@ -252,6 +296,18 @@ describe('word-justification-punctuation-hang', () => {
     }
     expect(line('。', 'left', 'linesAndChars')).toBe(KANA.slice(0, 35));
     expect(line('。', 'thaiDistribute', 'snapToChars', 14)).toBe(KANA.slice(0, 35));
+    // A header is off the grid (WORD_HEADER_FOOTER_OFF_LINE_GRID): the alignment decides.
+    for (const [alignment, count] of [['left', 35], ['right', 35], ['center', 35], ['both', 37]] as const) {
+      const header = { ...withAlignment(overflowing('。'), alignment), defaultFontSize: 10 } as BodyElement;
+      const model = {
+        body: [], section: { ...section, ...grid('snapToChars') }, headers: { default: { body: [header] }, first: null, even: null },
+        footers: { default: null, first: null, even: null }, footnotes: [], endnotes: [], fontFamilyClasses: {}, settings: { compatibilityMode: 15 },
+      } as unknown as DocxDocumentModel;
+      const node = layoutDocument(model, createLayoutServices(model, { measureContext: makeCtx() }), { currentDateMs: 0 })
+        .pages[0]!.layers.header[0]!;
+      if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
+      expect(text(node.lines[0]!), alignment).toHaveLength(count);
+    }
     // Without kinsoku, of the paragraph or the document, the alignment decides.
     const off = withAlignment(overflowing('。'), 'thaiDistribute') as BodyElement & DocParagraph;
     for (const [extra, settings] of [[{ kinsoku: false }, {}], [{}, { kinsoku: false }]]) {

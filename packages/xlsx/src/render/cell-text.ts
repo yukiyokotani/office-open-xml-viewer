@@ -4,7 +4,7 @@ import {
   type SpreadsheetCellRichLine,
 } from '../spreadsheet-cell.js';
 import {
-  type CjkLang, crispOffset, PT_TO_PX, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable,
+  type CjkLang, crispOffset, PT_TO_PX, hexToRgba,
   isSymbolFontFamily,
 } from '@silurus/ooxml-core';
 import type {
@@ -19,11 +19,11 @@ import {
 import { fitGeneralNumber, type FormattedCell } from '../number-format.js';
 import { symbolPaint, type SymbolPaint } from '../symbol-paint.js';
 import { computeLineVisualOrder, resolveCellBidi } from '../bidi-line.js';
-import { drawStackedVerticalChar } from '../vertical-text.js';
 import { COLUMN_PADDING_PX } from '../internal/grid-metrics.js';
 import type { RenderContext } from './context.js';
 import {
   themeCellFontByContext, symbolOracle, DEFAULT_FONT_SIZE, cachedThemeCellFont, buildFont,
+  exactDigitAdvance, maxDigitAdvance,
   type SymbolCellFont,
 } from './cell-fonts.js';
 
@@ -164,6 +164,14 @@ export function paintedSlots(runs: readonly Run[], baseFont: CellFont): { text: 
     const font = applyRunFont(baseFont, run);
     return ((run as SymbolRun).slots ?? [...run.text]).map((text) => ({ text, font }));
   });
+}
+
+/** {@link paintedSlots} of a plain value, in its painted font and colour. */
+export function plainSlots(
+  text: string, painted: CellPaint, color: string | null | undefined,
+): { text: string; font: CellFont }[] {
+  const font = { ...painted.font, color: color ?? null };
+  return [...text].map((ch) => ({ text: painted.paint(ch), font }));
 }
 
 /** Width of the authored code points `start .. start + [...text].length` of
@@ -347,18 +355,20 @@ export function drawTextDecoLine(
 ): void {
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 0.5;
+  // Never thinner than a device pixel, which a canvas would paint grey.
+  const width = Math.max(0.5, 1 / dpr);
+  ctx.lineWidth = width;
   ctx.beginPath();
   // crispOffset snaps each horizontal stroke onto the device pixel grid so the
-  // 0.5-px rule renders crisp at any dpr (matches docx/pptx underline/strike).
+  // rule renders crisp at any dpr (matches docx/pptx underline/strike).
   if (double) {
     const yUp = y - 1, yDn = y + 1;
-    const yu = yUp + crispOffset(yUp, 0.5, dpr);
-    const yd = yDn + crispOffset(yDn, 0.5, dpr);
+    const yu = yUp + crispOffset(yUp, width, dpr);
+    const yd = yDn + crispOffset(yDn, width, dpr);
     ctx.moveTo(x1, yu); ctx.lineTo(x2, yu);
     ctx.moveTo(x1, yd); ctx.lineTo(x2, yd);
   } else {
-    const ys = y + crispOffset(y, 0.5, dpr);
+    const ys = y + crispOffset(y, width, dpr);
     ctx.moveTo(x1, ys); ctx.lineTo(x2, ys);
   }
   ctx.stroke();
@@ -419,12 +429,24 @@ export function cellBreaksLines(cell: Cell, xf: CellXf): boolean {
  * it, keeps its line feeds.
  */
 export function unwrappedLineText(text: string): string {
-  return text.includes('\n') ? text.replace(/\n/g, '') : text;
+  return withoutControls(text).replaceAll('\n', '');
 }
 
-/** {@link unwrappedLineText} for rich runs; a run of line feeds alone goes. */
+/**
+ * The text less its control characters, line feeds excepted. In plain text
+ * Excel gives a carriage return and a tab neither a glyph nor room, and none of
+ * these characters starts a line (control workbook, issue #2985). For a few
+ * others, such as U+0007, Excel leaves a gap that is not reproduced. They reach
+ * a cell as `_x000D_` and the like (ST_Xstring, §22.9.2.19) and stay in its
+ * value.
+ */
+function withoutControls(text: string): string {
+  return text.replace(/[\0-\x09\x0b-\x1f]/g, '');
+}
+
+/** {@link unwrappedLineText} for rich runs; a run left empty goes. */
 function unwrappedLineRuns(runs: Run[]): Run[] {
-  if (!runs.some((run) => run.text.includes('\n'))) return runs;
+  if (!runs.some((run) => unwrappedLineText(run.text) !== run.text)) return runs;
   return runs.map((run) => ({ ...run, text: unwrappedLineText(run.text) })).filter((run) => run.text !== '');
 }
 
@@ -441,6 +463,7 @@ export function wrapTextLines(
   ctx: CanvasRenderingContext2D, text: string, maxWidth: number,
   measureWidth?: (value: string) => number,
 ): string[] {
+  text = withoutControls(text);
   // No width to break at: the lines are those the line feeds make. Fitting
   // them to an unbounded width would measure every prefix of every line.
   if (maxWidth === Infinity) return text.split('\n');
@@ -474,7 +497,7 @@ export function layoutRichTextLines(
   cjkFallback?: CjkLang,
 ): RichLine[] {
   return layoutSpreadsheetCellRichLines(
-    ctx, runs, baseFont, maxWidth, applyRunFont,
+    ctx, runs.map((run) => ({ ...run, text: withoutControls(run.text) })), baseFont, maxWidth, applyRunFont,
     (font, text) => {
       ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
     },
@@ -580,7 +603,29 @@ export function singleLineVerticalAnchor(geom: RichCellGeom): {
  *  the baseline shift — only the glyph (and the width it occupies) shrinks. */
 function vertAlignDrawFont(font: CellFont): CellFont {
   return (font.vertAlign === 'superscript' || font.vertAlign === 'subscript')
-    ? { ...font, size: font.size * 0.65 } : font;
+    ? { ...font, size: font.size * SCRIPT_SIZE } : font;
+}
+
+const SCRIPT_SIZE = 0.65;
+
+/**
+ * Downward shift of a super/subscript whose reduced font and `textBaseline`
+ * are set on `ctx`. Excel moves the alphabetic baseline: 0.20 of the base size
+ * down with 11 pt Calibri and 12 pt Yu Gothic, 0.51 and 0.41 up (Windows PDFs).
+ * A reduced font drawn at the same top, middle or bottom anchor already has
+ * another baseline than the full-size text, so that difference is added.
+ */
+export function scriptShiftPx(
+  ctx: CanvasRenderingContext2D, vertAlign: string | null | undefined, baseSizePx: number,
+): number {
+  if (vertAlign !== 'superscript' && vertAlign !== 'subscript') return 0;
+  const anchor = ctx.textBaseline;
+  const anchored = ctx.measureText('').fontBoundingBoxAscent;
+  ctx.textBaseline = 'alphabetic';
+  const baselineBelowAnchor = ctx.measureText('').fontBoundingBoxAscent - anchored;
+  ctx.textBaseline = anchor;
+  return Math.round((Number.isFinite(baselineBelowAnchor) ? baselineBelowAnchor : 0) * (1 / SCRIPT_SIZE - 1)
+    + baseSizePx * (vertAlign === 'subscript' ? 0.2 : -0.45));
 }
 
 /**
@@ -618,12 +663,7 @@ export function drawResolvedRichLine(
     ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, seg.text);
     const segColor = opts.fontColor ?? seg.font.color;
     ctx.fillStyle = segColor ? hexToRgba(segColor) : '#000000';
-    // Baseline shift for super/subscript, relative to the run's *base* size: up
-    // for super, slightly down for sub so each sits at the right vertical band.
-    const baseSizePx = vMetricPx(seg.font.size, cs);
-    let yShift = 0;
-    if (seg.font.vertAlign === 'superscript') yShift = -Math.round(baseSizePx * 0.35);
-    else if (seg.font.vertAlign === 'subscript') yShift = Math.round(baseSizePx * 0.10);
+    const yShift = scriptShiftPx(ctx, seg.font.vertAlign, vMetricPx(seg.font.size, cs));
     ctx.fillText(seg.text, x, textY + yShift);
     const rSizePx = vMetricPx(drawFont.size, cs);
     if (seg.font.underline || seg.font.strike) {
@@ -716,48 +756,52 @@ interface NumberCellFit {
   /** The `#` a hash fill paints, when the cell was tested: none leaves the
    *  cell empty. */
   hashCount?: number;
-  /** The measured one-line advance of a text the test accepted. It can be
+  /** The measured one-line advance of a text the test accepted, when it can be
    *  wider than the cell paints ({@link condenseToCell}). */
   shownAdvance?: number;
 }
 
-/** The metric of the font a number cell is measured in, which is the
- *  context's current font. Measured once per font of a render: the digits at
- *  the painted size and at the exact size the column grid measures the normal
- *  font at ({@link computeMdw}). A symbol-encoded face, measured through
- *  `measure`, scales its painted digits to the exact size instead. */
-function numberCellFontMetric(
-  ctx: CanvasRenderingContext2D, metrics: Map<string, NumberCellMetric>,
-  font: CellFont, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
+/** What a render measures of a font number cells paint in. */
+export interface NumberCellFont {
+  readonly metric: NumberCellMetric;
+  /** The widest digit as it paints. */
+  readonly paintedDigit: number;
+  /** Painted advances of the texts beside the digits, which few differ in a
+   *  sheet: separators, signs, currency and unit literals, the `#`. */
+  readonly rests: Map<string, number>;
+}
+
+/** The font a number cell is measured in, `css` as the caller set it on the
+ *  context: reading `ctx.font` back for every number cell took a fifth of the
+ *  paint of a sheet of numbers. Its metric is measured once per render: the
+ *  digits at the painted size and at the exact size the column grid measures
+ *  the normal font at ({@link computeMdw}). A symbol-encoded face, measured
+ *  through `measure`, scales its painted digits to the exact size instead. */
+function numberCellFont(
+  ctx: CanvasRenderingContext2D, fonts: Map<string, NumberCellFont>,
+  font: CellFont, css: string, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
   measure?: (text: string) => number,
-): NumberCellMetric {
-  const key = `${font.size}|${ctx.font}`;
-  let metric = metrics.get(key);
-  if (!metric) {
-    const maxDigit = (width: (digit: string) => number): number => {
-      let max = 0;
-      for (const digit of '0123456789') max = Math.max(max, width(digit));
-      return max;
-    };
-    const painted = maxDigit(measure ?? ((digit) => ctx.measureText(digit).width));
+): NumberCellFont {
+  const key = `${font.size}|${css}`;
+  let entry = fonts.get(key);
+  if (!entry) {
+    const paintedDigit = measure ? Math.max(...[...'0123456789'].map(measure)) : maxDigitAdvance(ctx);
     const exactPx = font.size * PT_TO_PX;
     const exactOverPaintedSize = exactPx * cs / Math.max(1, Math.round(exactPx * cs));
-    let exact: number;
-    if (measure) {
-      exact = painted * exactOverPaintedSize / cs;
-    } else {
-      const previous = ctx.font;
-      ctx.font = buildFont(ctx, font, 1, cjkFallback, '0', exactPx);
-      exact = maxDigit((digit) => ctx.measureText(digit).width);
-      ctx.font = previous;
-    }
-    metric = numberCellMetric({
-      exactDigitAdvance: exact, paintedDigitAdvance: painted, exactOverPaintedSize, normalDigitWidth, cs,
+    const metric = numberCellMetric({
+      exactDigitAdvance: measure ? paintedDigit * exactOverPaintedSize / cs
+        : exactDigitAdvance(ctx, font, cjkFallback, paintedDigit),
+      paintedDigitAdvance: paintedDigit, exactOverPaintedSize, normalDigitWidth, cs,
     });
-    metrics.set(key, metric);
+    entry = { metric, paintedDigit, rests: new Map() };
+    fonts.set(key, entry);
   }
-  return metric;
+  return entry;
 }
+
+/** No font kerns or joins digits to a quarter more than the widest of them
+ *  each, so digits that fit at this allowance fit. */
+const DIGIT_ALLOWANCE = 1.25;
 
 /**
  * Tests a number against its cell (`internal/number-cell-width.ts`; issues
@@ -774,11 +818,13 @@ function numberCellFontMetric(
  */
 export function fitNumberToCell(
   ctx: CanvasRenderingContext2D,
-  rc: Pick<RenderContext, 'numberMetrics' | 'cs' | 'regionalFormat' | 'mdw'>,
+  rc: Pick<RenderContext, 'numberFonts' | 'cs' | 'regionalFormat' | 'mdw'>,
   cell: Cell,
   formatted: FormattedCell,
   xf: CellXf,
   font: CellFont,
+  /** `font` as set on the context. */
+  fontCss: string,
   alignH: string,
   cellW: number,
   iconW: number,
@@ -792,35 +838,58 @@ export function fitNumberToCell(
     return { formatted: fitGeneralNumber(cell, formatted, (text) => measure(unwrappedLineText(text)) <= availableW, rc.regionalFormat) };
   }
   const fitFont = vertAlignDrawFont(font);
-  const cellFont = ctx.font;
-  if (fitFont !== font) ctx.font = buildFont(ctx, fitFont, rc.cs, cjkFallback, formatted.text);
+  let fitCss = fontCss;
+  if (fitFont !== font) ctx.font = fitCss = buildFont(ctx, fitFont, rc.cs, cjkFallback, formatted.text);
   const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
   const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
-  const metric = numberCellFontMetric(ctx, rc.numberMetrics, fitFont, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
+  const { metric, paintedDigit, rests } =
+    numberCellFont(ctx, rc.numberFonts, fitFont, fitCss, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
+  const measureRest = (text: string): number => {
+    let width = rests.get(text);
+    if (width === undefined) rests.set(text, width = measure(text));
+    return width;
+  };
   const availableW = cellW - iconW - indentW - metric.padding;
   // The fill does not keep the indent: Excel paints the same marks at the
   // same place under every indent (control workbook of issue #2592).
-  const hashCount = () => hashFillCount(measure('#'), metric, availableW + indentW);
+  // A plain General number keeps at least one character in every width, over
+  // an icon if need be. Any other format, General between literals and `@`
+  // included, leaves the cell empty where not one `#` fits (Windows Excel PDFs
+  // of columns with and without icon sets).
+  const plainGeneral = formatted.general === true && !formatted.generalComposed;
+  const hashCount = () =>
+    Math.max(plainGeneral ? 1 : 0, hashFillCount(measureRest('#'), metric, availableW + indentW));
   let fit: NumberCellFit;
   if (formatted.fill) {
     fit = { formatted, hashCount: hashCount() };
   } else {
-    let advance = 0;
+    let advance: number | undefined;
     // The digits of a text and the rest of it are measured apart: Excel
     // gives them different widths (excelAdvance).
+    const measureDigits = (line: string, rest: string): number =>
+      rest.length === line.length ? 0 : measure(rest ? line.replace(NON_DIGITS, '') : line);
     const advanceOf = (line: string): NumberTextAdvance => {
       const rest = line.replace(DIGITS, '');
-      return {
-        digits: rest.length === line.length ? 0 : measure(rest ? line.replace(NON_DIGITS, '') : line),
-        rest: rest ? measure(rest) : 0,
-      };
+      return { digits: measureDigits(line, rest), rest: rest ? measureRest(rest) : 0 };
     };
     const fits = (text: string): boolean => {
       // One line, as it paints; its line feeds still take room in the test.
       const line = unwrappedLineText(text);
-      const measured = advanceOf(line);
+      const rest = line.replace(DIGITS, '');
+      const measured: NumberTextAdvance = {
+        digits: (line.length - rest.length) * paintedDigit * DIGIT_ALLOWANCE,
+        rest: rest ? measureRest(rest) : 0,
+        lineFeeds: text.length - line.length,
+      };
+      // Most numbers have room to spare: theirs need not be measured. They also
+      // paint inside the insets of numberPaintRoom, so nothing is narrowed.
+      if (paintedDigit > 0 && measured.digits + measured.rest <= availableW - PAINT_INSETS_PX
+          && numberTextFits(measured, metric, availableW)) {
+        advance = undefined;
+        return true;
+      }
+      measured.digits = measureDigits(line, rest);
       advance = measured.digits + measured.rest;
-      measured.lineFeeds = text.length - line.length;
       return numberTextFits(measured, metric, availableW);
     };
     let shown: boolean;
@@ -839,12 +908,16 @@ export function fitNumberToCell(
         fitted = { ...formatted, text: formatted.required };
       }
     }
+    if (!shown && plainGeneral && fitted.text.length === 1) {
+      shown = true;
+      advance = undefined;
+    }
     if (shown) fit = { formatted: fitted, shownAdvance: advance };
     // The value stays the cell's text (`onTextRun` reports it); paint fills
     // the cell with '#'.
     else fit = { formatted: { ...formatted, fill: true }, hashCount: hashCount() };
   }
-  if (fitFont !== font) ctx.font = cellFont;
+  if (fitFont !== font) ctx.font = fontCss;
   return fit;
 }
 
@@ -905,6 +978,10 @@ export function shrinksToFit(cell: Cell, xf: CellXf): boolean {
   return !!xf.shrinkToFit && (!xf.wrapText || cell.value.type === 'number');
 }
 
+/** The widest insets {@link numberPaintRoom} takes from a cell: the padding
+ *  of a cell and one pixel. */
+const PAINT_INSETS_PX = 4;
+
 /** The width a one-line number may paint in a cell `cellW` wide: to one
  *  pixel from the edge it runs toward (both edges when centred). */
 export function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddingX: number): number {
@@ -953,7 +1030,8 @@ export function drawHashFill(
   let step = hashWidth;
   if (counted) {
     count = counted.count;
-    const span = counted.width - counted.iconW;
+    const beside = counted.width - counted.iconW;
+    const span = beside < hashWidth ? counted.width : beside;
     if (!(span > 0)) return;
     // The inset the span has room for, and one pixel from its right edge.
     const inset = Math.min(padding, span / 4);
@@ -1097,45 +1175,4 @@ export function drawWrappedRichText(
     drawResolvedRichLine(ctx, line.segments, xx, yy, 'top', cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl }, cjkFallback);
     yy += vMetricPx(line.maxFontSize, cs, 1.2);
   }
-}
-
-/**
- * Stacked text (`textRotation="255"`, §18.8.1) of a value painted as runs
- * (symbolRichRuns): one slot per authored code point, each painted in its
- * run's font and colour, its height the compact 1.1 em slot of that font
- * (as the plain stacked path and stackedRunsHeight), with the same UAX #50
- * orientation as the plain stacked path.
- */
-export function drawStackedRichRuns(
-  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont,
-  centerX: number, cy: number, cellH: number, alignV: string, paddingY: number,
-  cs: number, fontColor: string | null | undefined, cjkFallback?: CjkLang,
-): void {
-  const slots = paintedSlots(runs, baseFont);
-  const totalH = stackedRunsHeight(slots, cs);
-  let charY = alignV === 'top' ? cy + paddingY
-    : alignV === 'center' ? cy + (cellH - totalH) / 2
-    : cy + cellH - totalH - paddingY;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  let current: CellFont | undefined;
-  for (const { text: ch, font } of slots) {
-    if (font !== current) {
-      current = font;
-      ctx.font = buildFont(ctx, font, cs, cjkFallback, ch);
-      const color = fontColor ?? font.color;
-      ctx.fillStyle = color ? hexToRgba(color) : '#000000';
-    }
-    const charH = vMetricPx(font.size, cs, 1.1);
-    const cp = ch.codePointAt(0) ?? 0;
-    const vertCapable = verticalTrLongMark(cp) && verticalVertGlyphReachable(ctx, cp);
-    drawStackedVerticalChar(ctx, ch, centerX, charY, charH, vertCapable,
-      (value, x, y) => ctx.fillText(value, x, y));
-    charY += charH;
-  }
-}
-
-/** Total height of stacked slots, each the 1.1 em slot of its own font. */
-export function stackedRunsHeight(slots: readonly { font: CellFont }[], cs: number): number {
-  return slots.reduce((sum, slot) => sum + vMetricPx(slot.font.size, cs, 1.1), 0);
 }

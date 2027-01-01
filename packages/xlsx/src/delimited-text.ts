@@ -228,7 +228,8 @@ export function parseDelimitedWorksheet(
       cells.push({
         row: rowIndex,
         col: columnIndex,
-        value: { type: 'text', text: fieldText },
+        // A quoted line feed starts a new line although no format wraps the cell.
+        value: { type: 'text', text: fieldText, ...(fieldText.includes('\n') ? { explicitBreaks: true } : {}) },
       });
     }
     field = '';

@@ -380,21 +380,23 @@ export function createFontResolver(
       // itself, or a fallback); its measured normal line, when one was
       // admitted for this exact list, describes it.
       // w:sig and w:charset describe one face, so the record of the face that
-      // paints decides. An alternate name without one carries that of the font
-      // that names it (the parsers). A native fallback may
-      // have its own record or none. The missing face's 1.3 multiplier is
-      // never applied to its replacement's box, which can cost an entire grid
-      // cell; the line of an absent Far East face is its own rule.
+      // paints decides. An alternate name may carry only that of the font that
+      // names it (the parsers), so its face is judged by what it draws
+      // (layout-runtime.ts). A native fallback may have its own record or none.
+      // The missing face's 1.3 multiplier is never applied to its replacement's
+      // box, which can cost an entire grid cell; the line of an absent Far East
+      // face is its own rule.
       const routeLineMetric = nativeMetricFor(nativeList.trim(), route.familyList, weight, style);
       const painting = normalizeFamily(routeLineMetric?.family ?? authored);
-      const standsIn = painting !== normalizeFamily(authored)
-        && !ownValue(alternateNames, normalizeFamily(authored))?.some((name) => normalizeFamily(name) === painting);
+      const alternate = painting !== normalizeFamily(authored)
+        && ownValue(alternateNames, normalizeFamily(authored))?.some((name) => normalizeFamily(name) === painting);
+      const standsIn = painting !== normalizeFamily(authored) && !alternate;
       return freezeResolution({
         ...(standsIn ? { absentFarEast: farEastFamilySet.has(normalizeFamily(authored)) } : {}),
         ...(installedFamily ? { installedFamily: true as const } : {}),
         ...(routeLineMetric ? { routeLineMetric } : {}),
         ...(routeLineMetric?.drawnFarEast
-          || farEastFamilySet.has(painting) ? { authoredFarEast: true as const } : {}),
+          || (!alternate && farEastFamilySet.has(painting)) ? { authoredFarEast: true as const } : {}),
         requestedFamily,
         resolvedFamily: authored,
         route,

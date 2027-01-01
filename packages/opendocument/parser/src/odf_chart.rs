@@ -25,10 +25,15 @@ use crate::ods_number::{DataStyles, FormatCode};
 use crate::package::OdfPackage;
 use crate::xml::{self, NS_OFFICE, NS_TABLE, NS_TEXT};
 use ooxml_common::chart::{
-    canonical_chart_type, ChartDataPointOverride, ChartModel, ChartPlotGroup, ChartSeries,
-    ChartSeriesDataLabels, ChartThreeD,
+    canonical_chart_type, ChartBarGroupDecorations, ChartDataPointOverride,
+    ChartDecorationLineStyle, ChartErrBars, ChartManualLayout, ChartModel, ChartPlotGroup,
+    ChartSeries, ChartSeriesDataLabels, ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD,
+    ChartTrendline, SecondaryValueAxis,
 };
 use std::collections::HashMap;
+
+/// LibreOffice's chart extensions.
+const NS_CHARTOOO: &str = "http://openoffice.org/2010/chart";
 
 /// Implementation bounds on one chart: series, points per range or series.
 /// A chart over either rejects the document. Memory and work are bounded
@@ -273,6 +278,9 @@ struct CellRun {
     end: usize,
     value: CellData,
     text: String,
+    /// The labels of a category with several levels, outermost first, which
+    /// LibreOffice writes as a list after the joined text.
+    levels: Vec<String>,
 }
 
 /// A table repeat count (§19.675 / §19.680, a positive integer; absent or
@@ -359,10 +367,21 @@ impl LocalTable {
                     }
                 }
                 next_col = next_col.saturating_add(repeat);
+                let mut levels = Vec::new();
+                for item in cell
+                    .children()
+                    .filter(|n| xml::is(*n, NS_TEXT, "list"))
+                    .flat_map(|list| list.children())
+                    .filter(|n| xml::is(*n, NS_TEXT, "list-item"))
+                {
+                    budget::tick(1)?;
+                    levels.push(crate::odf_text::paragraph_text(item)?);
+                }
                 cells.push(CellRun {
                     end: next_col,
                     value,
                     text,
+                    levels,
                 });
             }
             // An empty row still occupies its grid rows.
@@ -423,6 +442,36 @@ impl LocalTable {
         Ok(Some(out))
     }
 
+    /// The levels of categories that have several, innermost first as in the
+    /// chart model. An empty outer label continues the one before it.
+    fn levels(&self, address: &str) -> Result<Option<Vec<Vec<String>>>, String> {
+        let Some((_, (r1, c1), (r2, _))) = crate::odf_text::parse_range(address) else {
+            return Ok(None);
+        };
+        let (col, row) = match self.sources.get(address) {
+            Some(place) => *place,
+            None => (c1 as usize - 1, r1 as usize - 1),
+        };
+        let depth = self.get(row, col).map_or(0, |cell| cell.levels.len());
+        if depth < 2 {
+            return Ok(None);
+        }
+        check_points((u64::from(r2 - r1) + 1).saturating_mul(depth as u64))?;
+        let mut out = vec![Vec::new(); depth];
+        for i in budget::each(0, r2 - r1) {
+            let cell = self.get(row.saturating_add(i? as usize), col);
+            for (level, labels) in out.iter_mut().rev().enumerate() {
+                budget::tick(1)?;
+                labels.push(
+                    cell.and_then(|cell| cell.levels.get(level))
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        Ok(Some(out))
+    }
+
     /// Cached cells of an external source range, via the `svg:desc`
     /// annotations LibreOffice writes on the first cell of each column.
     fn cached(&self, address: &str) -> Result<Option<Vec<(CellData, String)>>, String> {
@@ -467,6 +516,7 @@ fn emu(pt: f64) -> u32 {
 }
 
 /// Text properties of a chart element style.
+#[derive(Default)]
 struct TextFont {
     size: Option<i32>,
     bold: Option<bool>,
@@ -509,6 +559,21 @@ impl Reader<'_> {
         }
     }
 
+    /// The font of a title: its own with that of its first span. It is
+    /// regular where neither names a weight, as `fo:font-weight` has no other
+    /// default; the shared model takes a title without one for a bold title
+    /// (the OOXML default).
+    fn title_font(&self, title: roxmltree::Node<'_, '_>) -> TextFont {
+        let span = title
+            .descendants()
+            .find(|n| xml::is(*n, NS_TEXT, "span"))
+            .and_then(|s| s.attribute((NS_TEXT, "style-name")))
+            .map(|name| self.font(&self.store.chain("text", Some(name))));
+        let mut font = merge_font(self.font(&self.chain(title)), span);
+        font.bold.get_or_insert(false);
+        font
+    }
+
     fn paint(&self, chain: &[&Style]) -> Paint {
         let fill_kind = get(chain, "graphic:draw:fill");
         let stroke = get(chain, "graphic:draw:stroke");
@@ -526,8 +591,10 @@ impl Reader<'_> {
             line: if stroke == Some("none") {
                 None
             } else {
+                // LibreOffice leaves out the colour of a black line.
                 get(chain, "graphic:svg:stroke-color")
                     .and_then(hex_color)
+                    .or_else(|| stroke.map(|_| "000000".to_string()))
                     .map(|colour| with_opacity(colour, get(chain, "graphic:svg:stroke-opacity")))
             },
             line_hidden: stroke == Some("none"),
@@ -540,6 +607,16 @@ impl Reader<'_> {
                     .unwrap_or("dash")
             }),
         }
+    }
+
+    /// The paint of a series or a point. A series drawn as a line takes its
+    /// fill colour where it names no stroke colour, as in LibreOffice.
+    fn series_paint(&self, chain: &[&Style], line_drawn: bool) -> Paint {
+        let mut paint = self.paint(chain);
+        if line_drawn && !paint.line_hidden && get(chain, "graphic:svg:stroke-color").is_none() {
+            paint.line = paint.fill.clone();
+        }
+        paint
     }
 
     /// The text of a title-like element (`text:p` children).
@@ -777,9 +854,6 @@ impl Reader<'_> {
             other => other.to_string(),
         };
         let mut model = ChartModel {
-            // ODF has no such attribute. Labels beyond the axis range are
-            // hidden as with an explicit 0 in OOXML; no control covers it.
-            show_data_labels_over_max: Some(false),
             chart_type,
             date1904: self.date1904,
             cat_axis_cross_between: if matches!(primary, "bar") {
@@ -822,6 +896,9 @@ impl Reader<'_> {
         if flag("three-dimensional") {
             model.three_d = Some(ChartThreeD {
                 view_3d_present: Some(true),
+                // `chart:deep`: the series stand one behind another.
+                bar_grouping: (primary == "bar" && grouping == "clustered" && flag("deep"))
+                    .then(|| "standard".into()),
                 ..ChartThreeD::default()
             });
         }
@@ -832,8 +909,13 @@ impl Reader<'_> {
             _ => None,
         };
         // Chart area (§11.1 chart:chart style).
-        let area = self.paint(&self.chain(chart));
+        let area_chain = self.chain(chart);
+        let area = self.paint(&area_chain);
         model.chart_bg = area.fill;
+        // LibreOffice leaves out its default fill, which is white.
+        if get(&area_chain, "graphic:draw:fill").is_none() {
+            model.chart_bg.get_or_insert_with(|| "FFFFFF".into());
+        }
         model.chart_fill_hidden = area.fill_hidden.then_some(true);
         model.chart_border_color = area.line;
         model.chart_border_width_emu = area.line_width;
@@ -841,13 +923,7 @@ impl Reader<'_> {
         // Title.
         if let Some(title) = chart.children().find(|n| xml::is(*n, NS_CHART, "title")) {
             let text = Self::text(title)?;
-            let font = self.font(&self.chain(title));
-            let span_font = title
-                .descendants()
-                .find(|n| xml::is(*n, NS_TEXT, "span"))
-                .and_then(|s| s.attribute((NS_TEXT, "style-name")))
-                .map(|name| self.font(&self.store.chain("text", Some(name))));
-            let font = merge_font(font, span_font);
+            let font = self.title_font(title);
             model.title_present = true;
             model.title = Some(text);
             model.title_font_size_hpt = font.size;
@@ -912,6 +988,7 @@ impl Reader<'_> {
                     .map(|v| (v * 100.0).round() as u32);
             }
         }
+        model.plot_area_manual_layout = plot_layout(chart, plot, &plot_chain);
         let secondary_y = self.axes(plot, primary, &mut model, data)?;
         // §19.15 chart:circle and chart:ring: counter-clockwise unless the y axis is
         // reversed. LibreOffice writes its own pies so.
@@ -1012,7 +1089,19 @@ impl Reader<'_> {
             let font = self.font(&chain);
             let paint = self.paint(&chain);
             let visible = prop("visible") != Some("false");
-            let labels = prop("display-label") != Some("false");
+            // chart:axis-position: where the axis crosses the other one.
+            let at_end = prop("axis-position") == Some("end");
+            // §20.5 chart:axis-label-position: outside the coordinate system
+            // at its start or its end instead of beside the axis line.
+            let label_position = if prop("display-label") == Some("false") {
+                Some("none".to_string())
+            } else {
+                match prop("axis-label-position") {
+                    Some("outside-start") => Some("low".into()),
+                    Some("outside-end") => Some("high".into()),
+                    _ => None,
+                }
+            };
             let tick = |inner: &str, outer: &str| -> String {
                 match (prop(inner) == Some("true"), prop(outer) == Some("true")) {
                     (true, true) => "cross",
@@ -1025,7 +1114,7 @@ impl Reader<'_> {
             let major_tick = tick("tick-marks-major-inner", "tick-marks-major-outer");
             let minor_tick = tick("tick-marks-minor-inner", "tick-marks-minor-outer");
             let title = match axis.children().find(|n| xml::is(*n, NS_CHART, "title")) {
-                Some(t) => Some((Self::text(t)?, self.font(&self.chain(t)))),
+                Some(t) => Some((Self::text(t)?, self.title_font(t))),
                 None => None,
             };
             let grid = |class: &str| {
@@ -1036,6 +1125,12 @@ impl Reader<'_> {
                     })
                     .map(|g| self.paint(&self.chain(g)))
             };
+            // LibreOffice leaves out the colour of a black axis, also where the
+            // style names no `draw:stroke`; without one the shared model draws
+            // the automatic grey line of Office.
+            let line =
+                (!paint.line_hidden).then(|| paint.line.clone().unwrap_or_else(|| "000000".into()));
+            let dash = |paint: &Paint| paint.dash.map(str::to_string);
             // §20.35: an axis linked to its source shows the number format
             // of the cells it plots.
             let format_code = if prop("link-data-style-to-source") == Some("true") {
@@ -1065,14 +1160,23 @@ impl Reader<'_> {
                 _ if order > 1 => {}
                 ("x", false) => {
                     model.cat_axis_hidden = !visible;
+                    // LibreOffice puts the categories of a line or an area
+                    // between the tick marks where the first tick stands half
+                    // a category before them (it writes `loext:major-origin`).
+                    // So it does with those of a stock chart, but not with dates.
+                    if get(&chain, "chart:loext:major-origin") == Some("0.5")
+                        || primary == "stock"
+                            && axis.attribute((NS_CHARTOOO, "axis-type")) == Some("text")
+                    {
+                        model.cat_axis_cross_between = "between".into();
+                    }
                     model.cat_axis_line_hidden = paint.line_hidden;
-                    model.cat_axis_line_color = paint.line;
+                    model.cat_axis_line_color = line;
                     model.cat_axis_line_width_emu = paint.line_width;
+                    model.cat_axis_line_dash = dash(&paint);
                     model.cat_axis_major_tick_mark = major_tick;
                     model.cat_axis_minor_tick_mark = Some(minor_tick);
-                    if !labels {
-                        model.cat_axis_tick_label_pos = Some("none".into());
-                    }
+                    model.cat_axis_tick_label_pos = label_position;
                     model.cat_axis_font_size_hpt = font.size;
                     model.cat_axis_font_bold = font.bold;
                     model.cat_axis_font_italic = font.italic;
@@ -1101,28 +1205,26 @@ impl Reader<'_> {
                     }
                     if let Some(grid) = grid("major") {
                         model.cat_axis_major_gridlines = Some(true);
+                        model.cat_axis_gridline_dash = dash(&grid);
                         model.cat_axis_gridline_color = grid.line;
                         model.cat_axis_gridline_width_emu = grid.line_width;
                     }
                     if let Some(grid) = grid("minor") {
                         model.cat_axis_minor_gridlines = Some(true);
+                        model.cat_axis_minor_gridline_dash = dash(&grid);
+                        model.cat_axis_minor_gridline_width_emu = grid.line_width;
                         model.cat_axis_minor_gridline_color = grid.line;
                     }
                 }
                 ("y", false) => {
                     model.val_axis_hidden = !visible;
                     model.val_axis_line_hidden = paint.line_hidden;
-                    // On every spoke of a radar chart; the shared renderer draws
-                    // none for a line without a color, which is black here.
-                    model.val_axis_line_color = paint
-                        .line
-                        .or_else(|| (primary == "radar").then(|| "000000".into()));
+                    model.val_axis_line_color = line;
                     model.val_axis_line_width_emu = paint.line_width;
+                    model.val_axis_line_dash = dash(&paint);
                     model.val_axis_major_tick_mark = major_tick;
                     model.val_axis_minor_tick_mark = Some(minor_tick);
-                    if !labels {
-                        model.val_axis_tick_label_pos = Some("none".into());
-                    }
+                    model.val_axis_tick_label_pos = label_position;
                     model.val_axis_font_size_hpt = font.size;
                     model.val_axis_font_bold = font.bold;
                     model.val_axis_font_italic = font.italic;
@@ -1154,6 +1256,7 @@ impl Reader<'_> {
                     }
                     if let Some(grid) = grid("major") {
                         model.val_axis_major_gridlines = Some(true);
+                        model.val_axis_gridline_dash = dash(&grid);
                         model.val_axis_gridline_color = grid.line;
                         model.val_axis_gridline_width_emu = grid.line_width;
                     } else {
@@ -1161,32 +1264,61 @@ impl Reader<'_> {
                     }
                     if let Some(grid) = grid("minor") {
                         model.val_axis_minor_gridlines = Some(true);
+                        model.val_axis_minor_gridline_dash = dash(&grid);
+                        model.val_axis_minor_gridline_width_emu = grid.line_width;
                         model.val_axis_minor_gridline_color = grid.line;
                     }
                 }
-                ("y", true) => {
-                    let value = serde_json::json!({
-                        "hidden": !visible,
-                        "majorTickMark": major_tick,
-                        "minorGridlines": grid("minor").is_some(),
-                        "majorGridlines": grid("major").is_some(),
-                        "lineHidden": paint.line_hidden,
-                        "min": number("minimum"),
-                        "max": number("maximum"),
-                        "majorUnit": number("interval-major"),
-                        "title": title.as_ref().map(|(t, _)| t.clone()),
-                        "fontColor": font.color,
-                        "fontSizeHpt": font.size,
-                        "fontBold": font.bold,
-                        "lineColor": paint.line,
-                        "formatCode": format_code,
-                        "formatDivisors": format_divisors,
-                        "__formatLocales": format_locales,
-                        "orientation": (prop("reverse-direction") == Some("true")).then_some("maxMin"),
-                        "logBase": (prop("logarithmic") == Some("true")).then_some(10.0),
-                        "tickLabelPos": (!labels).then_some("none"),
-                    });
-                    model.secondary_val_axis = serde_json::from_value(value).ok();
+                // A second x axis beside the first one repeats its categories
+                // there (LibreOffice prints the labels twice on one spot).
+                ("x", true) if !visible || !at_end => {}
+                (_, true) => {
+                    let (title, title_font) = title.unzip();
+                    let title_font = title_font.unwrap_or_default();
+                    let (major, minor) = (grid("major"), grid("minor"));
+                    let second = SecondaryValueAxis {
+                        hidden: !visible,
+                        major_tick_mark: major_tick,
+                        minor_tick_mark: Some(minor_tick),
+                        minor_gridlines: minor.is_some(),
+                        minor_gridline_dash: minor.as_ref().and_then(dash),
+                        minor_gridline_width_emu: minor.as_ref().and_then(|g| g.line_width),
+                        minor_gridline_color: minor.and_then(|g| g.line),
+                        major_gridlines: major.is_some(),
+                        major_gridline_dash: major.as_ref().and_then(dash),
+                        major_gridline_width_emu: major.as_ref().and_then(|g| g.line_width),
+                        major_gridline_color: major.and_then(|g| g.line),
+                        line_hidden: paint.line_hidden,
+                        line_width_emu: paint.line_width,
+                        line_dash: dash(&paint),
+                        min: number("minimum"),
+                        max: number("maximum"),
+                        major_unit: number("interval-major"),
+                        title,
+                        title_font_size_hpt: title_font.size,
+                        title_font_bold: title_font.bold,
+                        title_font_italic: title_font.italic,
+                        title_font_color: title_font.color,
+                        title_font_face: title_font.face,
+                        font_color: font.color,
+                        font_size_hpt: font.size,
+                        font_bold: font.bold,
+                        line_color: line,
+                        format_code,
+                        format_divisors,
+                        format_locales,
+                        orientation: (prop("reverse-direction") == Some("true"))
+                            .then(|| "maxMin".into()),
+                        log_base: (prop("logarithmic") == Some("true")).then_some(10.0),
+                        tick_label_pos: label_position,
+                        crosses: at_end.then(|| "max".into()),
+                        ..SecondaryValueAxis::default()
+                    };
+                    if dimension == "x" {
+                        model.secondary_cat_axis = Some(second);
+                    } else {
+                        model.secondary_val_axis = Some(second);
+                    }
                 }
                 _ => {}
             }
@@ -1239,11 +1371,17 @@ impl Reader<'_> {
         {
             return Err(chart_limit("chart series"));
         }
-        let category_points = match plot
+        let category_address = plot
             .descendants()
             .find(|n| xml::is(*n, NS_CHART, "categories"))
-            .and_then(|c| c.attribute((NS_TABLE, "cell-range-address")))
-        {
+            .and_then(|c| c.attribute((NS_TABLE, "cell-range-address")));
+        model.category_levels = match category_address {
+            Some(address) => self.local.levels(address)?,
+            None => None,
+        };
+        let category_points = match category_address {
+            // The range has a cell for each level of a category.
+            _ if model.category_levels.is_some() => Vec::new(),
             Some(address) => self.range(address)?,
             None => tabular
                 .as_mut()
@@ -1251,7 +1389,10 @@ impl Reader<'_> {
                 .unwrap_or_default(),
         };
         model.category_source_hidden = hidden_flags(&category_points);
-        let categories: Vec<String> = category_points.into_iter().map(|p| p.text).collect();
+        let categories: Vec<String> = match &model.category_levels {
+            Some(levels) => levels[0].clone(),
+            None => category_points.into_iter().map(|p| p.text).collect(),
+        };
         let mut series_models = Vec::new();
         let mut series_offsets = Vec::new();
         let three_d = model.three_d.is_some();
@@ -1299,7 +1440,18 @@ impl Reader<'_> {
                     .map(|p| p.text)
                     .collect::<Vec<_>>()
                     .join(" "),
-                None => table_label.unwrap_or_else(|| format!("Series{}", index + 1)),
+                // A name without a cell: LibreOffice writes it, as a quoted
+                // string, in `loext:label-string`.
+                None => node
+                    .attribute((xml::NS_LOEXT, "label-string"))
+                    .map(|text| {
+                        text.strip_prefix('"')
+                            .and_then(|text| text.strip_suffix('"'))
+                            .unwrap_or(text)
+                            .replace("\"\"", "\"")
+                    })
+                    .or(table_label)
+                    .unwrap_or_else(|| format!("Series{}", index + 1)),
             };
             let mut own_domains = Vec::new();
             for address in node
@@ -1329,9 +1481,25 @@ impl Reader<'_> {
                 _ => (None, None),
             };
             let chain = self.chain(node);
-            let paint = self.paint(&chain);
             let line_drawn = matches!(kind, "line" | "scatter")
                 || kind == "radar" && series_class != "filled-radar";
+            let mut paint = self.series_paint(&chain, line_drawn);
+            // The line of a 3-D chart is a band: LibreOffice paints it with the
+            // fill, and writes no stroke.
+            if three_d && kind == "line" && paint.fill.is_some() {
+                paint = Paint {
+                    line: paint.fill.clone(),
+                    line_hidden: false,
+                    line_width: None,
+                    dash: None,
+                    ..paint
+                };
+            }
+            // The colour of LibreOffice for a style that names none.
+            let styled = node.attribute((NS_CHART, "style-name")).is_some();
+            if line_drawn && styled && !paint.line_hidden {
+                paint.line.get_or_insert_with(|| "99CCFF".into());
+            }
             let palette = DEFAULT_COLORS[index % DEFAULT_COLORS.len()].to_string();
             let mut series = ChartSeries {
                 name,
@@ -1355,7 +1523,11 @@ impl Reader<'_> {
                 paint.fill.clone()
             }
             .or(Some(palette));
-            series.line_color = paint.line.clone();
+            // LibreOffice outlines a bar, a slice or an area in black unless its
+            // style says otherwise.
+            let outline = (!line_drawn && kind != "bubble" && !paint.line_hidden)
+                .then(|| "000000".to_string());
+            series.line_color = paint.line.clone().or(outline);
             series.line_width_emu = paint.line_width;
             if paint.line_hidden && line_drawn {
                 series.line_hidden = Some(true);
@@ -1446,7 +1618,8 @@ impl Reader<'_> {
                             "diamond" => "diamond",
                             "arrow-down" | "arrow-up" | "arrow-left" | "arrow-right" => "triangle",
                             "circle" => "circle",
-                            "star" => "star",
+                            // Five points; the `star` of the model is the asterisk of Office.
+                            "star" => "star5",
                             "x" => "x",
                             "plus" => "plus",
                             "asterisk" => "star",
@@ -1490,7 +1663,7 @@ impl Reader<'_> {
                 let chain = self.chain(point);
                 let point_offset = pie_offset(&chain).unwrap_or(offset);
                 let color = point.attribute((NS_CHART, "style-name")).and_then(|_| {
-                    let p = self.paint(&chain);
+                    let p = self.series_paint(&chain, line_drawn);
                     if line_drawn {
                         p.line.or(p.fill)
                     } else {
@@ -1514,10 +1687,31 @@ impl Reader<'_> {
                 }
                 series.data_point_colors = Some(point_colors);
             }
-            // Regression curves (§11.16) as trendlines.
-            let trendlines: Vec<ooxml_common::chart::ChartTrendline> = node
+            // §11.17 chart:error-indicator, one for each dimension.
+            let mut error_bars = Vec::new();
+            for bar in node
+                .children()
+                .filter(|n| xml::is(*n, NS_CHART, "error-indicator"))
+                .take(2)
+            {
+                error_bars.extend(self.error_bars(bar, &series)?);
+            }
+            if !error_bars.is_empty() {
+                series.err_bars = Some(error_bars);
+            }
+            // Regression curves (§11.16) as trendlines. LibreOffice ends an
+            // extended one at the plot and keeps the categories; the shared
+            // renderer would add categories for it.
+            let room = match (kind, model.cat_axis_cross_between.as_str()) {
+                ("scatter", _) => f64::INFINITY,
+                (_, "between") => 0.5,
+                _ => 0.0,
+            };
+            let trendlines: Vec<ChartTrendline> = node
                 .children()
                 .filter(|n| xml::is(*n, NS_CHART, "regression-curve"))
+                // LibreOffice draws none for bubbles, though it keeps them.
+                .filter(|_| kind != "bubble")
                 .filter_map(|curve| {
                     let chain = self.chain(curve);
                     let kind = match get(&chain, "chart:chart:regression-type")? {
@@ -1530,24 +1724,42 @@ impl Reader<'_> {
                         _ => return None,
                     };
                     let paint = self.paint(&chain);
-                    let mut value = serde_json::json!({ "trendlineType": kind });
-                    if let Some(order) = get(&chain, "chart:chart:regression-max-degree")
-                        .or_else(|| get(&chain, "chart:loext:regression-max-degree"))
-                        .and_then(|v| v.trim().parse::<u32>().ok())
-                    {
-                        value["order"] = order.into();
-                    }
-                    if let Some(period) = get(&chain, "chart:chart:regression-period")
-                        .or_else(|| get(&chain, "chart:loext:regression-period"))
-                        .and_then(|v| v.parse::<u32>().ok())
-                    {
-                        value["period"] = period.into();
-                    }
-                    let mut trend: ooxml_common::chart::ChartTrendline =
-                        serde_json::from_value(value).ok()?;
-                    let _ = paint;
-                    trend.name = None;
-                    Some(trend)
+                    let label = curve.children().find(|n| xml::is(*n, NS_CHART, "equation"));
+                    let equation = |name: &str| {
+                        label.and_then(|n| n.attribute((NS_CHART, name))) == Some("true")
+                    };
+                    let font = label.map(|n| self.font(&self.chain(n))).unwrap_or_default();
+                    let extended = |side: &str| {
+                        get(
+                            &chain,
+                            &format!("chart:loext:regression-extrapolate-{side}"),
+                        )
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .map(|periods| periods.min(room))
+                    };
+                    let count = |name: &str| {
+                        get(&chain, &format!("chart:chart:regression-{name}"))
+                            .or_else(|| get(&chain, &format!("chart:loext:regression-{name}")))
+                            .and_then(|v| v.trim().parse::<u32>().ok())
+                    };
+                    Some(ChartTrendline {
+                        trendline_type: kind.into(),
+                        order: count("max-degree"),
+                        period: count("period"),
+                        forward: extended("forward"),
+                        backward: extended("backward"),
+                        disp_eq: equation("display-equation").then_some(true),
+                        disp_r_sqr: equation("display-r-square").then_some(true),
+                        label_font_size_hpt: font.size,
+                        label_font_bold: font.bold,
+                        label_font_color: font.color,
+                        label_font_face: font.face,
+                        line_color: paint.line,
+                        line_width_emu: paint.line_width,
+                        line_dash: paint.dash.map(str::to_string),
+                        line_hidden: paint.line_hidden.then_some(true),
+                        ..ChartTrendline::default()
+                    })
                 })
                 .collect();
             if !trendlines.is_empty() {
@@ -1631,14 +1843,58 @@ impl Reader<'_> {
         // Combinations are carried per series (`series_type`,
         // `use_secondary_axis`), which the renderer's classic path draws on
         // the shared category axis, and per group where that path would leave
-        // series out.
-        if model.three_d.is_none() && !fits_one_group(primary, &series_models) {
+        // series or an axis out.
+        let line_axis = line_on_second_categories(model, &series_models);
+        if !line_axis {
+            model.secondary_cat_axis = None;
+        } else if let Some(axis) = &mut model.secondary_val_axis {
+            // One row of categories for both: the points stand over the columns.
+            axis.cross_between = Some(model.cat_axis_cross_between.clone());
+        }
+        if model.three_d.is_none()
+            && (line_axis
+                || bars_on_two_scales(model, &series_models)
+                || !fits_one_group(primary, &series_models))
+        {
             model.plot_groups = Some(plot_groups(model, &mut series_models));
         }
         if primary == "stock" {
             model.stock_hi_low_lines = Some(true);
+            let paint = |name: &str| {
+                let node = plot.children().find(|n| xml::is(*n, NS_CHART, name));
+                self.paint(&node.map(|n| self.chain(n)).unwrap_or_default())
+            };
+            // `chart:stock-range-line`, black like every line of
+            // LibreOffice that names no colour.
+            let range = paint("stock-range-line");
+            model.stock_hi_low_line_style = Some(ChartDecorationLineStyle {
+                hidden: range.line_hidden.then_some(true),
+                color: range.line.or(Some("000000".into())),
+                width_emu: range.line_width,
+                dash: range.dash.map(str::to_string),
+                ..Default::default()
+            });
             if get(plot_chain, "chart:chart:japanese-candle-stick") == Some("true") {
                 model.stock_up_down_bars = Some(true);
+                // The bars of a gain and of a loss, white and black where the
+                // chart does not say (LibreOffice 26.8).
+                let bar = |name: &str, fill: &str| {
+                    let paint = paint(name);
+                    ChartStockBarPaint {
+                        fill_hidden: paint.fill_hidden.then_some(true),
+                        fill_color: paint.fill.or(Some(fill.into())),
+                        line_hidden: paint.line_hidden.then_some(true),
+                        line_color: paint.line.or(Some("000000".into())),
+                        line_width_emu: paint.line_width,
+                        line_dash: paint.dash.map(str::to_string),
+                        ..Default::default()
+                    }
+                };
+                model.stock_up_down_bar_style = Some(ChartStockUpDownBarStyle {
+                    gap_width_percent: 150.0,
+                    up: bar("stock-gain-marker", "FFFFFF"),
+                    down: bar("stock-loss-marker", "000000"),
+                });
             }
         }
         if primary == "doughnut" {
@@ -1648,10 +1904,129 @@ impl Reader<'_> {
             let hole = (100.0 / widths as f64).round() as u32;
             model.hole_size.get_or_insert(hole);
         }
+        if get(plot_chain, "chart:chart:connect-bars") == Some("true")
+            && matches!(
+                model.chart_type.as_str(),
+                "stackedBar" | "stackedBarPct" | "stackedBarH" | "stackedBarHPct"
+            )
+        {
+            // LibreOffice 26.8 draws these lines in the default of its lines,
+            // whatever stroke the series states; 24.2 takes that stroke.
+            model.bar_group_decorations = Some(vec![ChartBarGroupDecorations {
+                group_index: 0,
+                series_lines: Some(vec![ChartDecorationLineStyle {
+                    color: Some("3465A4".into()),
+                    width_emu: Some(0),
+                    ..Default::default()
+                }]),
+            }]);
+        }
+        if primary == "bubble" {
+            // The legend of LibreOffice names the series; OOXML's default for a
+            // single one is a colour and an entry for each bubble.
+            model.vary_colors = Some(false);
+        }
         // `show_data_labels` stays false: it is the fallback of every series
         // without labels, and ODF states labels per series.
+        // ODF has no such attribute. Beyond the end of the axis LibreOffice
+        // labels a bar where it is cut off, but no point of a line or an area.
+        model.show_data_labels_over_max = series_models
+            .iter()
+            .any(|series| series.series_type.as_deref() != Some("bar"))
+            .then_some(false);
         model.series = series_models;
         Ok(())
+    }
+
+    /// The error bars of a `chart:error-indicator` (§11.17) of `series`.
+    fn error_bars(
+        &self,
+        node: roxmltree::Node<'_, '_>,
+        series: &ChartSeries,
+    ) -> Result<Option<ChartErrBars>, String> {
+        let chain = self.chain(node);
+        let prop = |key: &str| get(&chain, &format!("chart:chart:error-{key}"));
+        let number = |key: &str| prop(key).and_then(|v| v.parse::<f64>().ok());
+        let bar_type = match (
+            prop("upper-indicator") == Some("true"),
+            prop("lower-indicator") == Some("true"),
+        ) {
+            (true, true) => "both",
+            (true, false) => "plus",
+            (false, true) => "minus",
+            (false, false) => return Ok(None),
+        };
+        let x = node.attribute((NS_CHART, "dimension")) == Some("x");
+        let values: Vec<Option<f64>> = if x {
+            let texts = series.categories.iter().flatten();
+            texts.map(|text| text.parse().ok()).collect()
+        } else {
+            series.values.clone()
+        };
+        let known = || values.iter().flatten().copied();
+        let count = known().count().max(1) as f64;
+        let mean = || known().sum::<f64>() / count;
+        // Of the whole population, as in LibreOffice.
+        let variance = || {
+            let mean = mean();
+            known().map(|v| (v - mean).powi(2)).sum::<f64>() / count
+        };
+        let all = |amount: Option<f64>| vec![amount; values.len()];
+        // §20.14 chart:error-category.
+        let (plus, minus) = match prop("category") {
+            // LibreOffice writes and reads the amount above a point as the
+            // lower limit, and the one below it as the upper limit.
+            Some("constant") => (all(number("lower-limit")), all(number("upper-limit"))),
+            // About the mean instead of the point, as in LibreOffice.
+            Some("standard-deviation") => {
+                let (mean, deviation) = (mean(), variance().sqrt());
+                let side = |sign: f64| {
+                    let amount = |v: &Option<f64>| v.map(|v| (mean - v) * sign + deviation);
+                    values.iter().map(amount).collect()
+                };
+                (side(1.0), side(-1.0))
+            }
+            Some("cell-range") => {
+                let read = |key: &str| match prop(key) {
+                    Some(address) => self
+                        .range(address)
+                        .map(|points| points.iter().map(Point::number).collect()),
+                    None => Ok(Vec::new()),
+                };
+                (read("upper-range")?, read("lower-range")?)
+            }
+            Some(category) => {
+                let amounts = match category {
+                    "percentage" => {
+                        let part = number("percentage").unwrap_or(0.0) / 100.0;
+                        values.iter().map(|v| v.map(|v| v.abs() * part)).collect()
+                    }
+                    "error-margin" => {
+                        let part = number("margin").unwrap_or(0.0) / 100.0;
+                        all(known().reduce(f64::max).map(|largest| largest * part))
+                    }
+                    "variance" => all(Some(variance())),
+                    "standard-error" => all(Some((variance() / count).sqrt())),
+                    _ => return Ok(None),
+                };
+                (amounts.clone(), amounts)
+            }
+            None => return Ok(None),
+        };
+        let paint = self.paint(&chain);
+        Ok(Some(ChartErrBars {
+            style: None,
+            dir: if x { "x" } else { "y" }.into(),
+            bar_type: bar_type.into(),
+            plus,
+            minus,
+            no_end_cap: false,
+            color: paint.line,
+            line_width_emu: paint.line_width,
+            dash: paint.dash.map(str::to_string),
+            hidden: paint.line_hidden.then_some(true),
+            line_paint_authored: None,
+        }))
     }
 
     /// Series data labels (§20.32-§20.36 chart:data-label-*).
@@ -1730,6 +2105,8 @@ impl Reader<'_> {
             show_percent,
             show_cat_name,
             show_ser_name,
+            // LibreOffice draws the key beside a text only, never alone.
+            show_legend_key: get(chain, "chart:chart:data-label-symbol") == Some("true"),
             // The labels of a ring stand on it, whatever the position says.
             position: position
                 .filter(|_| kind != "doughnut")
@@ -1765,6 +2142,45 @@ impl Reader<'_> {
             ..ChartSeriesDataLabels::default()
         })
     }
+}
+
+/// The position of a plot area that is not placed automatically (§20.3
+/// `chart:auto-position`, true by default only without a position), as parts
+/// of the chart's size. The position of `chart:plot-area` includes the axis
+/// labels; LibreOffice adds the area inside the axes as `coordinate-region`,
+/// in the namespace of charts or in that of its extensions.
+fn plot_layout(
+    chart: roxmltree::Node<'_, '_>,
+    plot: roxmltree::Node<'_, '_>,
+    plot_chain: &[&Style],
+) -> Option<ChartManualLayout> {
+    if get(plot_chain, "chart:chart:auto-position") == Some("true") {
+        return None;
+    }
+    let region = plot.children().find(|n| {
+        xml::is(*n, NS_CHART, "coordinate-region") || xml::is(*n, NS_CHARTOOO, "coordinate-region")
+    });
+    let area = region.unwrap_or(plot);
+    let part = |place: &str, size: &str| {
+        let length = |node: roxmltree::Node<'_, '_>, name: &str| {
+            node.attribute((xml::NS_SVG, name)).and_then(length_pt)
+        };
+        let whole = length(chart, size).filter(|whole| *whole > 0.0)?;
+        Some((length(area, place)? / whole, length(area, size)? / whole))
+    };
+    let (x, w) = part("x", "width")?;
+    let (y, h) = part("y", "height")?;
+    Some(ChartManualLayout {
+        x_mode: "edge".into(),
+        y_mode: "edge".into(),
+        w_mode: "factor".into(),
+        h_mode: "factor".into(),
+        layout_target: Some(if region.is_some() { "inner" } else { "outer" }.into()),
+        x,
+        y,
+        w: Some(w),
+        h: Some(h),
+    })
 }
 
 /// §20.27 chart:pie-offset, a percentage of the radius.
@@ -1896,7 +2312,7 @@ fn stroke_dashes(root: roxmltree::Node<'_, '_>) -> HashMap<String, &'static str>
         let Some(name) = node.attribute((draw, "name")) else {
             continue;
         };
-        let preset = crate::odf_fill::dash_preset(node);
+        let preset = crate::odf_props::dash_preset(node, 0.75);
         out.insert(name.to_string(), preset);
     }
     out
@@ -1934,6 +2350,11 @@ fn smooth(kind: &str, series: &[&Style], (class, plot): (&str, &[&Style])) -> Op
 /// area painter lines and the areas before them.
 fn fits_one_group(primary: &str, series: &[ChartSeries]) -> bool {
     let is = |s: &ChartSeries, kind: &str| s.series_type.as_deref() == Some(kind);
+    // The x values of every series are on the one x axis, also where its
+    // y values are on the secondary one.
+    if series.iter().all(|s| is(s, "scatter") || is(s, "bubble")) {
+        return series.iter().all(|s| s.use_secondary_axis != Some(true));
+    }
     if !series
         .iter()
         .all(|s| is(s, "bar") || is(s, "line") || is(s, "area"))
@@ -1950,6 +2371,58 @@ fn fits_one_group(primary: &str, series: &[ChartSeries]) -> bool {
     }
 }
 
+fn is_kind(series: &ChartSeries, kind: &str) -> bool {
+    series.series_type.as_deref() == Some(kind)
+}
+
+fn on_second_axis(series: &ChartSeries) -> bool {
+    series.use_secondary_axis == Some(true)
+}
+
+/// Whether the bars of a plot run across the page (`chart:vertical`).
+fn bars_run_across(model: &ChartModel) -> bool {
+    model.chart_type.contains("BarH")
+}
+
+/// Whether horizontal bars stand on two value axes with a scale each: the
+/// renderer draws the second scale of such bars from plot groups only. Bars on
+/// a hidden second axis share the first one's.
+fn bars_on_two_scales(model: &ChartModel, series: &[ChartSeries]) -> bool {
+    bars_run_across(model)
+        && model.secondary_val_axis.as_ref().is_some_and(|a| !a.hidden)
+        && series.iter().all(|s| is_kind(s, "bar"))
+        && series.iter().any(on_second_axis)
+        && !series.iter().all(on_second_axis)
+}
+
+/// Whether the second category axis is drawn: for one run of lines on the
+/// second value axis over columns on the first, the mix compared with
+/// LibreOffice's PDF. Columns and areas on the second axis pair keep the first
+/// row only. LibreOffice runs the line with a reversed first axis; the renderer
+/// would leave it in file order over the turned columns. With a reversed value
+/// axis the renderer puts both rows on one side.
+fn line_on_second_categories(model: &ChartModel, series: &[ChartSeries]) -> bool {
+    let reversed = |axis: &SecondaryValueAxis| axis.orientation.is_some();
+    let runs = series
+        .chunk_by(|a, b| on_second_axis(a) == on_second_axis(b))
+        .filter(|run| on_second_axis(&run[0]))
+        .count();
+    model.three_d.is_none()
+        && !bars_run_across(model)
+        && model.cat_axis_orientation.is_none()
+        && model.val_axis_orientation.is_none()
+        && !model.secondary_val_axis.as_ref().is_some_and(reversed)
+        && model
+            .secondary_cat_axis
+            .as_ref()
+            .is_some_and(|a| !reversed(a))
+        && runs == 1
+        && !series.iter().all(on_second_axis)
+        && series
+            .iter()
+            .all(|s| is_kind(s, if on_second_axis(s) { "line" } else { "bar" }))
+}
+
 /// One plot group for each run of series of one class on one value axis.
 /// LibreOffice stacks the series of the first one's class only (its PDFs of
 /// stacked mixed charts).
@@ -1957,6 +2430,9 @@ fn plot_groups(model: &ChartModel, series: &mut [ChartSeries]) -> Vec<ChartPlotG
     let first = series.first().and_then(|s| s.series_type.clone());
     let percent = model.chart_type.ends_with("Pct");
     let stacked = model.chart_type.starts_with("stacked");
+    // Set for a line on it only (`line_on_second_categories`).
+    let second_categories = model.secondary_cat_axis.is_some();
+    let direction = if bars_run_across(model) { "bar" } else { "col" };
     let mut groups: Vec<ChartPlotGroup> = Vec::new();
     for (index, series) in series.iter_mut().enumerate() {
         let kind = series.series_type.clone().unwrap_or_default();
@@ -1985,18 +2461,18 @@ fn plot_groups(model: &ChartModel, series: &mut [ChartSeries]) -> Vec<ChartPlotG
                 group.series_count += 1;
             }
             _ => groups.push(ChartPlotGroup {
+                vary_colors: (kind == "bubble").then_some(false),
                 kind,
                 series_start: index,
                 series_count: 1,
-                category_axis: "primary".into(),
+                category_axis: if second_categories { axis } else { "primary" }.into(),
                 value_axis: axis.into(),
                 series_axis: "none".into(),
                 axis_ids: None,
                 grouping: Some(grouping.into()),
-                bar_direction: bar.then(|| "col".into()),
+                bar_direction: bar.then(|| direction.into()),
                 scatter_style: None,
                 radar_style: None,
-                vary_colors: None,
                 gap_width: None,
                 overlap: None,
                 bubble_scale: None,
@@ -2020,6 +2496,8 @@ mod tests {
         r##"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "##,
         r##"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" "##,
         r##"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" "##,
+        r##"xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" "##,
+        r##"xmlns:chartooo="http://openoffice.org/2010/chart" "##,
         r##"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0""##
     );
 
@@ -2074,6 +2552,314 @@ mod tests {
         assert!(model.series[1].series_data_labels.is_none());
         assert!(!model.show_data_labels);
         assert!(model.plot_groups.is_none());
+    }
+
+    /// The chart of a plot area's children over [`LOCAL`], with the
+    /// attributes of the chart and of its plot area.
+    fn plotted(chart_attributes: &str, plot: &str, children: &str, styles: &str) -> ChartModel {
+        let body = format!(
+            r##"<chart:chart {chart_attributes}><chart:plot-area {plot}>{children}</chart:plot-area>{LOCAL}</chart:chart>"##
+        );
+        read_chart_document(&chart(&body, styles), None, None)
+            .unwrap()
+            .unwrap()
+    }
+
+    const SALES: &str = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3"/>"##;
+
+    #[test]
+    fn categories_stand_between_the_ticks_from_half_a_category() {
+        let between = |origin: &str| {
+            let styles = format!(
+                r##"<style:style style:name="ax" style:family="chart"><style:chart-properties {origin}/></style:style>"##
+            );
+            let axis = r##"<chart:axis chart:dimension="x" chart:style-name="ax"/>"##;
+            plotted(
+                r##"chart:class="chart:line""##,
+                "",
+                &format!("{axis}{SALES}"),
+                &styles,
+            )
+            .cat_axis_cross_between
+        };
+        assert_eq!(between(r##"loext:major-origin="0.5""##), "between");
+        assert_eq!(between(r##"loext:major-origin="0""##), "midCat");
+        assert_eq!(between(""), "midCat");
+    }
+
+    #[test]
+    fn a_series_name_without_a_cell_is_read() {
+        let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3" loext:label-string="&quot;Monthly &quot;&quot;Net&quot;&quot; Revenue&quot;"/>"##;
+        let model = plotted(r##"chart:class="chart:bar""##, "", series, "");
+        assert_eq!(model.series[0].name, "Monthly \"Net\" Revenue");
+    }
+
+    /// LibreOffice draws the lines of such series and points in their fill
+    /// colour, and light blue where the series has none.
+    #[test]
+    fn a_line_without_a_stroke_colour_takes_the_fill_colour() {
+        let styles = r##"<style:style style:name="f" style:family="chart"><style:graphic-properties draw:stroke="solid" draw:fill-color="#ff0000"/></style:style><style:style style:name="n" style:family="chart"><style:graphic-properties draw:stroke="solid"/></style:style>"##;
+        let series = r##"<chart:series chart:style-name="f" chart:values-cell-range-address="local-table.B2:.B3"><chart:data-point chart:style-name="f"/></chart:series><chart:series chart:style-name="n" chart:values-cell-range-address="local-table.B2:.B3"/>"##;
+        for (class, first, second) in [
+            ("line", "FF0000", "99CCFF"),
+            ("radar", "FF0000", "99CCFF"),
+            ("bar", "000000", "000000"),
+        ] {
+            let class = format!(r##"chart:class="chart:{class}""##);
+            let model = plotted(&class, "", series, styles);
+            assert_eq!(model.series[0].color.as_deref(), Some("FF0000"));
+            assert_eq!(model.series[0].line_color.as_deref(), Some(first));
+            let points = model.series[0].data_point_colors.as_ref().unwrap();
+            assert_eq!(points[0].as_deref(), Some("FF0000"));
+            assert_eq!(model.series[1].line_color.as_deref(), Some(second));
+        }
+    }
+
+    #[test]
+    fn the_title_of_a_second_axis_keeps_its_font() {
+        let styles = r##"<style:style style:name="t" style:family="chart"><style:text-properties fo:font-size="9pt" fo:font-style="italic" fo:color="#ff0000" fo:font-family="F"/></style:style>"##;
+        let axes = r##"<chart:axis chart:dimension="y"/><chart:axis chart:dimension="y"><chart:title chart:style-name="t"><text:p>T</text:p></chart:title></chart:axis>"##;
+        let class = r##"chart:class="chart:bar""##;
+        let model = plotted(class, "", &format!("{axes}{SALES}"), styles);
+        let axis = model.secondary_val_axis.unwrap();
+        assert_eq!(axis.title.as_deref(), Some("T"));
+        assert_eq!(axis.title_font_size_hpt, Some(900));
+        assert_eq!(axis.title_font_bold, Some(false));
+        assert_eq!(axis.title_font_italic, Some(true));
+        assert_eq!(axis.title_font_color.as_deref(), Some("FF0000"));
+        assert_eq!(axis.title_font_face.as_deref(), Some("F"));
+    }
+
+    /// What LibreOffice leaves out: a white chart area, a black line, a
+    /// regular title.
+    #[test]
+    fn omitted_chart_properties_take_the_defaults_of_libreoffice() {
+        let read = |properties: &str, weight: &str| {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:bar" chart:style-name="c"><chart:title chart:style-name="t"><text:p>T</text:p></chart:title><chart:plot-area>{SALES}</chart:plot-area>{LOCAL}</chart:chart>"##
+            );
+            let styles = format!(
+                r##"<style:style style:name="c" style:family="chart"><style:graphic-properties {properties}/></style:style><style:style style:name="t" style:family="chart"><style:text-properties {weight}/></style:style>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, None)
+                .unwrap()
+                .unwrap()
+        };
+        let model = read(r##"draw:stroke="solid""##, "");
+        assert_eq!(model.chart_bg.as_deref(), Some("FFFFFF"));
+        assert_eq!(model.chart_border_color.as_deref(), Some("000000"));
+        assert_eq!(model.title_font_bold, Some(false));
+        let model = read(r##"draw:fill="none""##, r##"fo:font-weight="bold""##);
+        assert_eq!(model.chart_bg, None);
+        assert_eq!(model.chart_border_color, None);
+        assert_eq!(model.title_font_bold, Some(true));
+    }
+
+    #[test]
+    fn filled_series_without_a_line_style_are_outlined_in_black() {
+        let read = |class: &str, properties: &str| {
+            let styles = format!(
+                r##"<style:style style:name="S" style:family="chart"><style:graphic-properties {properties}/></style:style>"##
+            );
+            let series = SALES.replace("<chart:series", r##"<chart:series chart:style-name="S""##);
+            let class = format!(r##"chart:class="chart:{class}""##);
+            plotted(&class, "", &series, &styles).series[0]
+                .line_color
+                .clone()
+        };
+        for class in ["bar", "circle", "area"] {
+            assert_eq!(read(class, "").as_deref(), Some("000000"), "{class}");
+            assert_eq!(read(class, r##"draw:stroke="none""##), None, "{class}");
+        }
+        let blue = r##"draw:stroke="solid" svg:stroke-color="#0000ff""##;
+        assert_eq!(read("bar", blue).as_deref(), Some("0000FF"));
+        assert_eq!(read("line", "").as_deref(), Some("99CCFF"));
+        assert_eq!(read("bubble", ""), None);
+    }
+
+    #[test]
+    fn an_axis_title_takes_the_font_of_its_span() {
+        let styles = r##"<style:style style:name="t" style:family="chart"><style:text-properties fo:font-size="9pt"/></style:style><style:style style:name="s" style:family="text"><style:text-properties fo:font-size="20pt"/></style:style>"##;
+        let axis = r##"<chart:axis chart:dimension="x"><chart:title chart:style-name="t"><text:p><text:span text:style-name="s">T</text:span></text:p></chart:title></chart:axis>"##;
+        let model = plotted(
+            r##"chart:class="chart:bar""##,
+            "",
+            &format!("{axis}{SALES}"),
+            styles,
+        );
+        assert_eq!(model.cat_axis_title_font_size_hpt, Some(2000));
+        assert_eq!(model.cat_axis_title_font_bold, Some(false));
+    }
+
+    /// `chart:deep`: LibreOffice draws the bars of the series behind each
+    /// other; stacked bars and flat charts have no such place.
+    #[test]
+    fn a_deep_bar_chart_places_its_series_behind_each_other() {
+        let read = |class: &str, properties: &str| {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties {properties}/></style:style>"##
+            );
+            let class = format!(r##"chart:class="chart:{class}""##);
+            plotted(&class, r##"chart:style-name="P""##, SALES, &styles)
+                .three_d
+                .map(|view| view.bar_grouping)
+        };
+        let deep = r##"chart:three-dimensional="true" chart:deep="true""##;
+        assert_eq!(read("bar", deep), Some(Some("standard".into())));
+        assert_eq!(read("area", deep), Some(None));
+        assert_eq!(
+            read("bar", r##"chart:three-dimensional="true""##),
+            Some(None)
+        );
+        let stacked = format!(r##"{deep} chart:stacked="true""##);
+        assert_eq!(read("bar", &stacked), Some(None));
+        assert_eq!(read("bar", r##"chart:deep="true""##), None);
+    }
+
+    #[test]
+    fn axis_labels_stand_outside_the_plot_where_asked() {
+        let styles = r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:axis-label-position="outside-start"/></style:style><style:style style:name="e" style:family="chart"><style:chart-properties chart:axis-label-position="outside-end"/></style:style>"##;
+        let axes = r##"<chart:axis chart:dimension="x" chart:style-name="s"/><chart:axis chart:dimension="y" chart:style-name="e"/><chart:axis chart:dimension="y" chart:style-name="s"/>"##;
+        let model = plotted(
+            r##"chart:class="chart:bar""##,
+            "",
+            &format!("{axes}{SALES}"),
+            styles,
+        );
+        assert_eq!(model.cat_axis_tick_label_pos.as_deref(), Some("low"));
+        assert_eq!(model.val_axis_tick_label_pos.as_deref(), Some("high"));
+        let second = model.secondary_val_axis.unwrap();
+        assert_eq!(second.tick_label_pos.as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn a_placed_plot_area_keeps_its_position() {
+        let place = r##"svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="4cm""##;
+        let size = r##"chart:class="chart:bar" svg:width="10cm" svg:height="5cm""##;
+        let read = |plot: &str, region: &str, styles: &str| {
+            plotted(size, plot, &format!("{region}{SALES}"), styles)
+                .plot_area_manual_layout
+                .map(|l| {
+                    let parts = [l.x, l.y, l.w.unwrap(), l.h.unwrap()];
+                    let percents = parts.map(|part| (part * 100.0).round() as u32);
+                    (l.layout_target.unwrap(), percents)
+                })
+        };
+        assert_eq!(
+            read(place, "", ""),
+            Some(("outer".into(), [10, 20, 80, 80]))
+        );
+        let region = r##"<chartooo:coordinate-region svg:x="2cm" svg:y="1cm" svg:width="5cm" svg:height="3cm"/>"##;
+        assert_eq!(
+            read(place, region, ""),
+            Some(("inner".into(), [20, 20, 50, 60]))
+        );
+        let automatic = r##"<style:style style:name="p" style:family="chart"><style:chart-properties chart:auto-position="true"/></style:style>"##;
+        let plot = format!(r##"{place} chart:style-name="p""##);
+        assert_eq!(read(&plot, region, automatic), None);
+        assert_eq!(read("", "", ""), None);
+    }
+
+    #[test]
+    fn categories_of_several_levels_are_read_from_their_list() {
+        let row = |outer: &str, inner: &str| {
+            format!(
+                r##"<table:table-row><table:table-cell office:value-type="string"><text:p>{outer} {inner}</text:p><text:list><text:list-item><text:p>{outer}</text:p></text:list-item><text:list-item><text:p>{inner}</text:p></text:list-item></text:list></table:table-cell><table:table-cell office:value-type="float" office:value="1"><text:p>1</text:p></table:table-cell></table:table-row>"##
+            )
+        };
+        let rows = row("A", "x") + &row("", "y") + &row("B", "x");
+        let body = format!(
+            r##"<chart:chart chart:class="chart:bar"><chart:plot-area><chart:axis chart:dimension="x"><chart:categories table:cell-range-address="Data.A2:Data.B4"/></chart:axis><chart:series chart:values-cell-range-address="Data.C2:Data.C4"/></chart:plot-area><table:table table:name="local-table"><table:table-header-rows><table:table-row><table:table-cell/><table:table-cell/></table:table-row></table:table-header-rows><table:table-rows>{rows}</table:table-rows></table:table></chart:chart>"##
+        )
+        .replacen(
+            "</text:list></table:table-cell>",
+            "</text:list><draw:g><svg:desc>Data.A2:Data.B4</svg:desc></draw:g></table:table-cell>",
+            1,
+        );
+        let model = read_chart_document(&chart(&body, ""), None, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(model.categories, ["x", "y", "x"]);
+        assert_eq!(
+            model.category_levels.unwrap(),
+            [vec!["x", "y", "x"], vec!["A", "", "B"]]
+        );
+    }
+
+    #[test]
+    fn error_indicators_become_error_bars() {
+        let read = |properties: &str| {
+            let styles = format!(
+                r##"<style:style style:name="e" style:family="chart"><style:chart-properties {properties}/><style:graphic-properties draw:stroke="solid" svg:stroke-color="#404040"/></style:style>"##
+            );
+            let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3"><chart:error-indicator chart:dimension="y" chart:style-name="e"/></chart:series>"##;
+            plotted(r##"chart:class="chart:bar""##, "", series, &styles)
+                .series
+                .remove(0)
+                .err_bars
+                .map(|mut bars| bars.remove(0))
+        };
+        let both = r##"chart:error-upper-indicator="true" chart:error-lower-indicator="true" chart:error-"##;
+        // The values are 10 and 12.
+        for (category, amounts) in [
+            (
+                r##"category="percentage" chart:error-percentage="50""##,
+                [5.0, 6.0],
+            ),
+            (
+                r##"category="error-margin" chart:error-margin="50""##,
+                [6.0, 6.0],
+            ),
+            (r##"category="variance""##, [1.0, 1.0]),
+            (
+                r##"category="cell-range" chart:error-upper-range="local-table.C2:.C3" chart:error-lower-range="local-table.C2:.C3""##,
+                [4.0, 5.0],
+            ),
+        ] {
+            let bars = read(&format!("{both}{category}")).unwrap();
+            let amounts = amounts.map(Some).to_vec();
+            assert_eq!(
+                (&bars.plus, &bars.minus),
+                (&amounts, &amounts),
+                "{category}"
+            );
+            assert_eq!((bars.dir.as_str(), bars.bar_type.as_str()), ("y", "both"));
+            assert_eq!(bars.color.as_deref(), Some("404040"));
+        }
+        let upper = read(
+            r##"chart:error-upper-indicator="true" chart:error-category="constant" chart:error-upper-limit="3" chart:error-lower-limit="2""##,
+        )
+        .unwrap();
+        assert_eq!(
+            (upper.bar_type.as_str(), upper.plus),
+            ("plus", vec![Some(2.0); 2])
+        );
+        // One deviation about the mean, 11.
+        let about = read(&format!(r##"{both}category="standard-deviation""##)).unwrap();
+        assert_eq!(about.plus, [Some(2.0), Some(0.0)]);
+        assert_eq!(about.minus, [Some(0.0), Some(2.0)]);
+        assert!(read(r##"chart:error-category="percentage""##).is_none());
+    }
+
+    #[test]
+    fn regression_curves_keep_their_line_and_equation() {
+        let read = |class: &str| {
+            let styles = r##"<style:style style:name="r" style:family="chart"><style:chart-properties chart:regression-type="linear" loext:regression-extrapolate-forward="1"/><style:graphic-properties svg:stroke-width="1pt" svg:stroke-color="#ff0000"/></style:style>"##;
+            let series = r##"<chart:series chart:values-cell-range-address="local-table.B2:.B3"><chart:regression-curve chart:style-name="r"><chart:equation chart:display-equation="true" chart:display-r-square="false"/></chart:regression-curve></chart:series>"##;
+            plotted(&format!(r##"chart:class="{class}""##), "", series, styles)
+                .series
+                .remove(0)
+                .trend_lines
+        };
+        // The line keeps to the half category beside the last bar.
+        assert_eq!(read("chart:scatter").unwrap()[0].forward, Some(1.0));
+        assert_eq!(read("chart:line").unwrap()[0].forward, Some(0.0));
+        let line = read("chart:bar").unwrap().remove(0);
+        assert_eq!(line.line_color.as_deref(), Some("FF0000"));
+        assert_eq!(line.line_width_emu, Some(12_700));
+        assert_eq!((line.disp_eq, line.disp_r_sqr), (Some(true), None));
+        assert_eq!(line.forward, Some(0.5));
+        assert!(read("chart:bubble").is_none());
     }
 
     fn line_series(values: &str, local: &str) -> String {
@@ -2574,6 +3360,146 @@ mod tests {
         }
     }
 
+    /// A chart of `kinds` (`line2` is a line on the second value axis), whose
+    /// second x and y axes have the given chart properties.
+    fn two_axis_pairs(plot: &str, kinds: &str, x2: &str, y2: &str) -> ChartModel {
+        let series: String = kinds
+            .split(' ')
+            .map(|kind| {
+                let class = kind.trim_end_matches('2');
+                let axis = if class == kind { "y1" } else { "y2" };
+                format!(
+                    r##"<chart:series chart:class="chart:{class}" chart:attached-axis="{axis}" chart:values-cell-range-address="S.B1:S.B2"/>"##
+                )
+            })
+            .collect();
+        let body = format!(
+            r##"<chart:chart chart:class="chart:bar"><chart:plot-area chart:style-name="plot"><chart:axis chart:dimension="x" chart:name="x1"/><chart:axis chart:dimension="x" chart:name="x2" chart:style-name="x2"><chart:title><text:p>Top</text:p></chart:title></chart:axis><chart:axis chart:dimension="y" chart:name="y1"/><chart:axis chart:dimension="y" chart:name="y2" chart:style-name="y2"/>{series}</chart:plot-area></chart:chart>"##
+        );
+        let styles: String = [("plot", plot), ("x2", x2), ("y2", y2)]
+            .iter()
+            .map(|(name, properties)| {
+                format!(
+                    r##"<style:style style:name="{name}" style:family="chart"><style:chart-properties {properties}/></style:style>"##
+                )
+            })
+            .collect();
+        read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn group_axes(model: &ChartModel) -> Vec<String> {
+        let groups = model.plot_groups.iter().flatten();
+        groups
+            .map(|g| {
+                let direction = g.bar_direction.as_deref().unwrap_or("-");
+                format!(
+                    "{}@{}+{} {direction} {} {}",
+                    g.kind, g.series_start, g.series_count, g.category_axis, g.value_axis
+                )
+            })
+            .collect()
+    }
+
+    const END: &str = r##"chart:axis-position="end""##;
+
+    #[test]
+    fn horizontal_bars_keep_both_value_scales() {
+        let across = r##"chart:vertical="true""##;
+        // As LibreOffice writes a chart of two axis pairs from PowerPoint: the
+        // second value axis at the top, here reversed, the second categories
+        // hidden or on the first ones.
+        let y2 =
+            r##"chart:axis-position="end" chart:reverse-direction="true" chart:maximum="240""##;
+        for x2 in [r##"chart:visible="false""##, r##"chart:axis-position="0""##] {
+            let model = two_axis_pairs(across, "bar bar bar2", x2, y2);
+            assert_eq!(
+                group_axes(&model),
+                [
+                    "bar@0+2 bar primary primary",
+                    "bar@2+1 bar primary secondary"
+                ]
+            );
+            let axis = model.secondary_val_axis.unwrap();
+            assert_eq!(axis.crosses.as_deref(), Some("max"));
+            assert_eq!(axis.orientation.as_deref(), Some("maxMin"));
+            assert_eq!(axis.max, Some(240.0));
+            assert!(model.secondary_cat_axis.is_none());
+        }
+        // One scale, another class or columns: the classic path draws them.
+        let hidden = r##"chart:axis-position="end" chart:visible="false""##;
+        for (plot, kinds, y2) in [
+            (across, "bar bar", END),
+            (across, "bar bar2", hidden),
+            (across, "bar line2", END),
+            ("", "bar bar2", END),
+        ] {
+            let model = two_axis_pairs(plot, kinds, "", y2);
+            assert_eq!(group_axes(&model), [""; 0], "{plot} {kinds}");
+        }
+    }
+
+    #[test]
+    fn a_line_over_columns_has_its_own_category_axis() {
+        let model = two_axis_pairs("", "bar line2 line2", END, END);
+        assert_eq!(
+            group_axes(&model),
+            [
+                "bar@0+1 col primary primary",
+                "line@1+2 - secondary secondary"
+            ]
+        );
+        let axis = model.secondary_cat_axis.unwrap();
+        assert_eq!(axis.title.as_deref(), Some("Top"));
+        assert_eq!(axis.crosses.as_deref(), Some("max"));
+        // The points stand over the columns, not on the edges of the plot.
+        assert_eq!(
+            model.secondary_val_axis.unwrap().cross_between.as_deref(),
+            Some("between")
+        );
+        // The first axis reversed: the line follows it in LibreOffice.
+        let (mut column, mut line) = (ChartSeries::default(), ChartSeries::default());
+        column.series_type = Some("bar".into());
+        line.series_type = Some("line".into());
+        line.use_secondary_axis = Some(true);
+        let series = [column, line];
+        let mut turned = ChartModel {
+            secondary_cat_axis: Some(SecondaryValueAxis::default()),
+            ..ChartModel::default()
+        };
+        assert!(line_on_second_categories(&turned, &series));
+        turned.cat_axis_orientation = Some("maxMin".into());
+        assert!(!line_on_second_categories(&turned, &series));
+        // A reversed value axis: LibreOffice keeps a row on each side.
+        turned.cat_axis_orientation = None;
+        turned.val_axis_orientation = Some("maxMin".into());
+        assert!(!line_on_second_categories(&turned, &series));
+        let y2 = r##"chart:axis-position="end" chart:reverse-direction="true""##;
+        let model = two_axis_pairs("", "bar line2", END, y2);
+        assert!(model.secondary_cat_axis.is_none());
+        // Nothing of it where the axis is hidden, stands on the first one or is
+        // reversed, or for another mix.
+        let reversed = r##"chart:axis-position="end" chart:reverse-direction="true""##;
+        let hidden = r##"chart:axis-position="end" chart:visible="false""##;
+        for (plot, kinds, x2) in [
+            ("", "bar line2", hidden),
+            ("", "bar line2", r##"chart:axis-position="0""##),
+            ("", "bar line2", reversed),
+            ("", "bar line", END),
+            ("", "bar bar2", END),
+            ("", "line line2", END),
+            ("", "bar area2", END),
+            ("", "line2 bar line2", END),
+            (r##"chart:vertical="true""##, "bar line2", END),
+            (r##"chart:three-dimensional="true""##, "bar line2", END),
+        ] {
+            let model = two_axis_pairs(plot, kinds, x2, END);
+            assert!(model.secondary_cat_axis.is_none(), "{plot} {kinds} {x2}");
+            assert_eq!(group_axes(&model), [""; 0], "{plot} {kinds} {x2}");
+        }
+    }
+
     #[test]
     fn hidden_cells_axis_names_and_attribute_strings() {
         // Two y axes with free names: the second is the secondary axis and
@@ -2822,6 +3748,126 @@ mod tests {
     }
 
     #[test]
+    fn a_stock_chart_has_its_range_line_and_its_markers() {
+        let read = |candle: &str, range: &str, markers: &str| {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:japanese-candle-stick="{candle}"/></style:style><style:style style:name="g" style:family="chart"><style:graphic-properties draw:fill-color="#00ff00"/></style:style><style:style style:name="l" style:family="chart"><style:graphic-properties svg:stroke-color="#b3b3b3" draw:fill-color="#ff0000"/></style:style><style:style style:name="r" style:family="chart"><style:graphic-properties {range}/></style:style>"##
+            );
+            let body = format!(
+                r##"<chart:chart chart:class="chart:stock"><chart:plot-area chart:style-name="P"><chart:axis chart:dimension="x" xmlns:co="http://openoffice.org/2010/chart" co:axis-type="text"/><chart:series chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/>{markers}<chart:stock-range-line chart:style-name="r"/></chart:plot-area></chart:chart>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+        };
+        let both = r#"<chart:stock-gain-marker chart:style-name="g"/><chart:stock-loss-marker chart:style-name="l"/>"#;
+        let model = read("false", r#"svg:stroke-width="1pt""#, both);
+        let range = model.stock_hi_low_line_style.unwrap();
+        assert_eq!(range.color.as_deref(), Some("000000"));
+        assert_eq!((range.width_emu, range.hidden), (Some(12_700), None));
+        assert_eq!(model.cat_axis_cross_between, "between");
+        assert!(model.stock_up_down_bar_style.is_none());
+        let model = read("true", r#"draw:stroke="none""#, both);
+        assert_eq!(model.stock_hi_low_line_style.unwrap().hidden, Some(true));
+        let bars = model.stock_up_down_bar_style.unwrap();
+        assert_eq!(bars.up.fill_color.as_deref(), Some("00FF00"));
+        assert_eq!(bars.up.line_color.as_deref(), Some("000000"));
+        assert_eq!(bars.down.fill_color.as_deref(), Some("FF0000"));
+        assert_eq!(bars.down.line_color.as_deref(), Some("B3B3B3"));
+        let bars = read("true", "", "").stock_up_down_bar_style.unwrap();
+        assert_eq!(bars.up.fill_color.as_deref(), Some("FFFFFF"));
+        assert_eq!(bars.down.fill_color.as_deref(), Some("000000"));
+    }
+
+    #[test]
+    fn connected_bars_have_lines_when_they_are_stacked() {
+        let lines = |own: &str| {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:connect-bars="true" {own}/></style:style><style:style style:name="S" style:family="chart"><style:graphic-properties draw:stroke="solid" svg:stroke-color="#ff0000"/></style:style>"##
+            );
+            let body = r##"<chart:chart chart:class="chart:bar"><chart:plot-area chart:style-name="P"><chart:series chart:style-name="S" chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/></chart:plot-area></chart:chart>"##;
+            read_chart_document(&chart(body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+                .bar_group_decorations
+                .map(|groups| groups[0].series_lines.as_ref().unwrap()[0].color.clone())
+        };
+        let drawn = Some(Some("3465A4".to_string()));
+        assert_eq!(lines(""), None);
+        assert_eq!(lines(r#"chart:stacked="true""#), drawn);
+        assert_eq!(
+            lines(r#"chart:percentage="true" chart:vertical="true""#),
+            drawn
+        );
+    }
+
+    #[test]
+    fn scatter_series_on_the_secondary_axis_keep_the_x_axis() {
+        let axes = |axis: &str| {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:scatter"><chart:plot-area><chart:axis chart:dimension="x" chart:name="primary-x"/><chart:axis chart:dimension="y" chart:name="primary-y"/><chart:axis chart:dimension="y" chart:name="secondary-y"/><chart:series chart:attached-axis="primary-y" chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/><chart:series chart:attached-axis="{axis}" chart:values-cell-range-address="Sheet1.Y2:Sheet1.Y3"/></chart:plot-area></chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, ""), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            let groups = model.plot_groups.unwrap_or_default().into_iter();
+            groups
+                .map(|g| (g.kind, g.category_axis, g.value_axis))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(axes("primary-y"), []);
+        let group = |axis: &str| ("scatter".into(), "primary".into(), axis.into());
+        assert_eq!(axes("secondary-y"), [group("primary"), group("secondary")]);
+    }
+
+    #[test]
+    fn a_3d_line_has_the_colour_of_its_fill() {
+        for (three_d, hidden) in [("true", None), ("false", Some(true))] {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:three-dimensional="{three_d}"/></style:style><style:style style:name="S" style:family="chart"><style:graphic-properties draw:stroke="none" draw:fill-color="#0000ff"/></style:style>"##
+            );
+            let body = r##"<chart:chart chart:class="chart:line"><chart:plot-area chart:style-name="P"><chart:series chart:style-name="S" chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/></chart:plot-area></chart:chart>"##;
+            let model = read_chart_document(&chart(body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            let series = &model.series[0];
+            assert_eq!(series.line_hidden, hidden);
+            assert_eq!(series.color.as_deref(), Some("0000FF"));
+            assert_eq!(
+                series.line_color.as_deref(),
+                hidden.is_none().then_some("0000FF")
+            );
+        }
+    }
+
+    #[test]
+    fn labels_have_their_keys_and_bars_theirs_beyond_the_axis() {
+        let read = |classes: [&str; 2], number: &str, symbol: &str| {
+            let [a, b] = classes;
+            let body = format!(
+                r##"<chart:chart chart:class="chart:bar"><chart:plot-area><chart:axis chart:dimension="x" chart:name="primary-x"/><chart:axis chart:dimension="y" chart:name="primary-y"/><chart:series chart:class="chart:{a}" chart:style-name="S" chart:values-cell-range-address="local-table.B2:.B3"/><chart:series chart:class="chart:{b}" chart:values-cell-range-address="local-table.C2:.C3"/></chart:plot-area>{LOCAL}</chart:chart>"##
+            );
+            let styles = format!(
+                r##"<style:style style:name="S" style:family="chart"><style:chart-properties chart:data-label-number="{number}" chart:data-label-symbol="{symbol}"/></style:style>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+        };
+        let key = |model: &ChartModel| {
+            let labels = model.series[0].series_data_labels.as_ref();
+            labels.map(|labels| labels.show_legend_key)
+        };
+        let bars = read(["bar", "bar"], "value", "true");
+        assert_eq!(key(&bars), Some(true));
+        assert_eq!(bars.show_data_labels_over_max, None);
+        let mixed = read(["bar", "line"], "value", "false");
+        assert_eq!(key(&mixed), Some(false));
+        assert_eq!(mixed.show_data_labels_over_max, Some(false));
+        assert_eq!(key(&read(["bar", "bar"], "none", "true")), None);
+    }
+
+    #[test]
     fn labels_of_a_ring_stand_on_it() {
         let styles = r##"<style:style style:name="S" style:family="chart"><style:chart-properties chart:data-label-number="value" chart:label-position="avoid-overlap"/></style:style>"##;
         for (class, position) in [("ring", "ctr"), ("circle", "bestFit")] {
@@ -2962,20 +4008,89 @@ mod tests {
     }
 
     #[test]
-    fn the_value_axis_of_a_radar_chart_has_a_line_without_a_color() {
-        for (class, color) in [
-            ("radar", Some("000000")),
-            ("filled-radar", Some("000000")),
-            ("line", None),
-        ] {
+    fn an_axis_line_without_a_color_is_black() {
+        for class in ["radar", "filled-radar", "line", "bar"] {
             let body = format!(
                 r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:axis chart:dimension="y"/><chart:series chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
             );
             let model = read_chart_document(&chart(&body, ""), None, Some(&Fixed))
                 .unwrap()
                 .unwrap();
-            assert_eq!(model.val_axis_line_color.as_deref(), color, "{class}");
+            assert_eq!(
+                model.val_axis_line_color.as_deref(),
+                Some("000000"),
+                "{class}"
+            );
             assert!(!model.val_axis_line_hidden);
+        }
+    }
+
+    #[test]
+    fn axes_and_grids_keep_their_line_styles() {
+        let axis = |dimension: &str, name: &str| {
+            format!(
+                r##"<chart:axis chart:dimension="{dimension}" chart:name="{name}" chart:style-name="a"><chart:grid chart:style-name="g" chart:class="major"/><chart:grid chart:style-name="g" chart:class="minor"/></chart:axis>"##
+            )
+        };
+        let body = format!(
+            r##"<chart:chart chart:class="chart:bar"><chart:plot-area>{}{}{}<chart:series chart:values-cell-range-address="local-table.B2:.B3"/><chart:series chart:attached-axis="secondary-y" chart:values-cell-range-address="local-table.C2:.C3"/></chart:plot-area>{LOCAL}</chart:chart>"##,
+            axis("x", "primary-x"),
+            axis("y", "primary-y"),
+            axis("y", "secondary-y"),
+        );
+        // The dash is not defined, which reads as the preset "dash".
+        let styles = concat!(
+            r##"<style:style style:name="a" style:family="chart"><style:chart-properties chart:display-label="true" chart:tick-marks-minor-outer="true"/><style:graphic-properties svg:stroke-width="0.035cm"/></style:style>"##,
+            r##"<style:style style:name="g" style:family="chart"><style:graphic-properties draw:stroke="dash" draw:stroke-dash="d" svg:stroke-width="0.026cm" svg:stroke-color="#cccccc"/></style:style>"##
+        );
+        let model = read_chart_document(&chart(&body, styles), None, Some(&Fixed))
+            .unwrap()
+            .unwrap();
+        let second = model.secondary_val_axis.as_ref().unwrap();
+        for color in [
+            &model.cat_axis_line_color,
+            &model.val_axis_line_color,
+            &second.line_color,
+        ] {
+            assert_eq!(color.as_deref(), Some("000000"));
+        }
+        assert_eq!(second.minor_tick_mark, model.val_axis_minor_tick_mark);
+        assert_eq!(second.line_width_emu, model.val_axis_line_width_emu);
+        for (color, width, dash) in [
+            (
+                &model.cat_axis_gridline_color,
+                model.cat_axis_gridline_width_emu,
+                &model.cat_axis_gridline_dash,
+            ),
+            (
+                &model.val_axis_gridline_color,
+                model.val_axis_gridline_width_emu,
+                &model.val_axis_gridline_dash,
+            ),
+            (
+                &second.major_gridline_color,
+                second.major_gridline_width_emu,
+                &second.major_gridline_dash,
+            ),
+            (
+                &model.cat_axis_minor_gridline_color,
+                model.cat_axis_minor_gridline_width_emu,
+                &model.cat_axis_minor_gridline_dash,
+            ),
+            (
+                &model.val_axis_minor_gridline_color,
+                model.val_axis_minor_gridline_width_emu,
+                &model.val_axis_minor_gridline_dash,
+            ),
+            (
+                &second.minor_gridline_color,
+                second.minor_gridline_width_emu,
+                &second.minor_gridline_dash,
+            ),
+        ] {
+            assert_eq!(color.as_deref(), Some("CCCCCC"));
+            assert!(width.is_some());
+            assert_eq!(dash.as_deref(), Some("dash"));
         }
     }
 
@@ -3008,6 +4123,7 @@ mod tests {
         let model = read_chart_document(&chart(&bubble, ""), None, Some(&Fixed))
             .unwrap()
             .unwrap();
+        assert_eq!(model.vary_colors, Some(false));
         assert_eq!(model.series[0].values, [Some(3.0), Some(4.0)]);
         assert_eq!(
             model.series[0].bubble_sizes,

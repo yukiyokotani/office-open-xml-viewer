@@ -14,6 +14,7 @@ import {
   wordNestedTableCellClipBounds,
   wordRotatedCellRuleInsets,
   wordSpacedCellInsideBorderOverridesTable,
+  wordTableBorderBand,
   wordVerticalMergeInteriorBorderPt,
 } from './table-compatibility.js';
 import { noteOverflowPolicyOf, noteRecoveryOwnerOf } from './note-overflow-policy.js';
@@ -540,7 +541,7 @@ function toConflictCandidate(
   return {
     source,
     spec: {
-      width: border.widthPt,
+      width: border.strokePt ?? border.widthPt,
       color: border.color,
       style: border.authoredStyle,
     },
@@ -684,7 +685,7 @@ export function widestSideRulesAlongMergePt(
 function candidateInput(candidate: BorderCandidate | null): TableBorderInput | null {
   if (!candidate) return null;
   return {
-    widthPt: candidate.spec.width,
+    ...wordTableBorderBand(candidate.spec.style, candidate.spec.width),
     color: candidate.spec.color ?? '#000000',
     authoredStyle: candidate.spec.style,
   };
@@ -872,6 +873,20 @@ function rowRuleInsetsPt(
     top: input.rows.map((_row, rowIndex) => widthsPt[rowIndex] ?? 0),
     bottom: input.rows.map((_row, rowIndex) => rowIndex === last ? widthsPt[rowIndex + 1] ?? 0 : 0),
   };
+}
+
+/** What `row` needs below its advance as the last row of a fragment: the
+ * bottom rule, the outer bottom edge of its cells (physicalCellEdges), or in a
+ * table with cell spacing the outer half of the spacing (rowSpacingInsets). */
+function rowClosingRulePt(input: TableLayoutInput, row: TableRowLayoutInput): number {
+  const spacingPt = effectiveCellSpacingPt(row);
+  if (spacingPt > 0) return row.spacingGeometry ? row.spacingGeometry.borderPt + spacingPt : spacingPt / 2;
+  const outer = firstAuthoredTableBorder(row.exceptionBorders?.bottom ?? null, input.borders.bottom);
+  return row.cells.reduce((widestPt, { borders }) => {
+    const own = firstAuthoredTableBorder(borders.bottom, null);
+    return Math.max(widestPt, visibleBorder(own
+      ? toConflictCandidate(own, 'cell') : toConflictCandidate(outer, 'table'))?.widthPt ?? 0);
+  }, 0);
 }
 
 function rowBoundaryFootprintsPt(
@@ -1906,6 +1921,7 @@ function materializeTableRow(
   const rowBounds = { xPt: rowOriginXPt, yPt: rowTopPt, widthPt, heightPt: rowHeightPt };
   const rowInkBounds = unionLayoutRects([rowBounds, ...cells.map((cell) => cell.inkBounds)])
     ?? rowBounds;
+  const closingRulePt = rowClosingRulePt(input, row);
   return {
     kind: 'table-row',
     id: row.id,
@@ -1918,6 +1934,9 @@ function materializeTableRow(
     heightPt: rowHeightPt,
     contentHeightPt: frame.contentHeightsPt[rowIndex] ?? 0,
     ...(row.repeatedHeader ? { repeatedHeader: true } : {}),
+    ...(closingRulePt > 0 ? { closingRulePt } : {}),
+    // The outer spacing is the same above and below the row (rowSpacingInsets).
+    ...(effectiveCellSpacingPt(row) > 0 ? { openingSpacingPt: closingRulePt } : {}),
     ...(row.keepNext ? { keepNext: true as const } : {}),
     cells,
   };

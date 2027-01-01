@@ -178,13 +178,17 @@ and sufficient, no decoration.
   (である体) only where East Asian layout is the feature. No lorem ipsum, no
   placeholder words, no quoted or copyrighted material.
 - **Minimal XML.** No rsids, no unused styles, no document properties; only
-  the parts a consumer needs to open the file without repair.
+  the parts a consumer needs to open the file without repair. A specimen whose
+  subject depends on the writer states its name and version in
+  `docProps/app.xml`.
 
 ## Where specimens leave the grid on purpose
 
 - A DOCX case whose subject is the page geometry (exact margins, a gutter,
   Letter paper) exports `offGrid: true`; the grid test then skips its page
   margins and column spaces.
+- A PPTX case whose subject is the text insets exports `insets: true`; its
+  insets are whole gutters or indent modules.
 - PPTX group children use the group's child coordinate space, and connector
   ends sit at the middle of shape edges (half a row); the grid test skips them.
 - DOCX inline pictures sit in a paragraph with single (auto) line spacing,

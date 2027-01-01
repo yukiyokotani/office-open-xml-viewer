@@ -882,6 +882,10 @@ pub enum DrawingAnchorTag {
     /// `<xdr:twoCellAnchor>` (§20.5.2.33): `from` + `to` (+ `editAs`).
     #[serde(rename = "twoCellAnchor")]
     TwoCellAnchor,
+    /// `<xdr:absoluteAnchor>` (§20.5.2.1): `pos` + anchor-level `<xdr:ext>`,
+    /// stored as `from`/`to` offsets from the corner of cell A1.
+    #[serde(rename = "absoluteAnchor")]
+    AbsoluteAnchor,
 }
 
 /// A grouped-shape anchor (ECMA-376 §20.5.2.17, `<xdr:grpSp>` inside a
@@ -1141,6 +1145,7 @@ pub struct ShapeLineEnd {
 /// Paragraph line spacing (`<a:pPr>/<a:lnSpc>`, ECMA-376 §21.1.2.2.5). Shared
 /// with the pptx parser (and mirroring core's TS `SpaceLine`): a percentage of
 /// the natural single line, or an absolute per-line height in points.
+pub use ooxml_common::bullet::Bullet;
 pub use ooxml_common::text::SpaceLine;
 
 /// Text body inside a shape (`<xdr:txBody>`, ECMA-376 §20.1.2.2). Holds
@@ -1174,6 +1179,15 @@ pub struct ShapeText {
     /// (e.g. 0.20 for `lnSpcReduction="20000"`). `None` when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ln_spc_reduction: Option<f64>,
+    /// `<a:bodyPr@vertOverflow>` (ECMA-376 §20.1.10.84): `overflow` (the
+    /// default), `ellipsis` or `clip`. `None` when the source format has no
+    /// such setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vert_overflow: Option<String>,
+    /// `<a:bodyPr@horzOverflow>` (§20.1.10.69): `overflow` (the default) or
+    /// `clip`. `None` when the source format has no such setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horz_overflow: Option<String>,
     /// `<a:bodyPr@lIns>` — left text inset in EMU (ECMA-376 §21.1.2.1.1
     /// `CT_TextBodyProperties`). Emitted even at the default so the renderer uses
     /// the spec inset (91440 EMU = 7.2 pt) instead of an empirical constant.
@@ -1192,7 +1206,8 @@ pub struct ShapeText {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ShapeParagraph {
-    /// `<a:pPr@algn>` — `l` (default), `ctr`, `r`, `just`, `dist`.
+    /// `<a:pPr@algn>` — `l` (default), `ctr`, `r` (default when `rtl`),
+    /// `just`, `dist`.
     pub align: String,
     /// `<a:pPr@rtl>` — whether the paragraph reads right-to-left (ECMA-376
     /// §21.1.2.2.7). Omitted from JSON when false so existing output stays
@@ -1200,9 +1215,9 @@ pub struct ShapeParagraph {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rtl: bool,
     /// `<a:pPr@marL>` — left margin (EMU). ECMA-376 §21.1.2.2.7
-    /// (`CT_TextParagraphProperties`). Direct attribute only (xlsx text boxes
-    /// have no lstStyle/level cascade). `None` = unset. Omitted from JSON when
-    /// `None` so existing output stays byte-identical (additive).
+    /// (`CT_TextParagraphProperties`), from the paragraph or its level in the
+    /// body's `a:lstStyle`, like the fields below. `None` = unset. Omitted from
+    /// JSON when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mar_l: Option<i64>,
     /// `<a:pPr@marR>` — right margin (EMU). ECMA-376 §21.1.2.2.7. `None` = unset.
@@ -1218,21 +1233,38 @@ pub struct ShapeParagraph {
     /// Authored `<a:tabLst>/<a:tab>` positions and alignment.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tab_stops: Vec<ShapeTabStop>,
-    /// `<a:pPr>/<a:lnSpc>` line spacing (ECMA-376 §21.1.2.2.5). Direct-only.
+    /// `<a:pPr>/<a:lnSpc>` line spacing (ECMA-376 §21.1.2.2.5).
     /// `None` = unset. Omitted from JSON when `None` so existing output stays
     /// byte-identical (additive).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_line: Option<SpaceLine>,
     /// `<a:pPr>/<a:spcBef>` space before the paragraph (ECMA-376 §21.1.2.2.10,
-    /// the same `CT_TextSpacing` grammar as `lnSpc`). Direct-only; `None` =
-    /// unset and omitted from JSON.
+    /// the same `CT_TextSpacing` grammar as `lnSpc`). `None` = unset and
+    /// omitted from JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_before: Option<SpaceLine>,
     /// `<a:pPr>/<a:spcAft>` space after the paragraph (ECMA-376 §21.1.2.2.9).
-    /// Direct-only; `None` = unset and omitted from JSON.
+    /// `None` = unset and omitted from JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_after: Option<SpaceLine>,
+    /// The list marker (ECMA-376 §21.1.2.4), from the paragraph or its level in
+    /// the body's `a:lstStyle`. Without one, `none` on a deeper level and
+    /// omitted from JSON on the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet: Option<ShapeBullet>,
     pub runs: Vec<ShapeTextRun>,
+}
+
+/// A paragraph's `char`, `autoNum` or absent (`none`) marker and the list level it counts on.
+/// `color` is a CSS colour, as in the runs.
+#[derive(Debug, Serialize, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ShapeBullet {
+    #[serde(flatten)]
+    pub bullet: Bullet,
+    /// `<a:pPr@lvl>` (0..=8), omitted from JSON on the first level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lvl: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1297,8 +1329,15 @@ pub enum ShapeTextRun {
         font_face_sym: Option<String>,
     },
     /// Soft line break (`<a:br>`).
-    Break,
-    /// Inline (`display:false`) or block (`display:true`) OMML equation.
+    #[serde(rename_all = "camelCase")]
+    Break {
+        /// `<a:br>/<a:rPr@sz>` in points: the height of a line that holds only
+        /// this break. `None` when unset.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+    },
+    /// OMML equation; `display` is true for one alone on its line, false for one
+    /// beside text.
     ///
     /// Like `Text`, the multi-word `font_size` needs a per-variant
     /// `rename_all = "camelCase"` so it serializes as `fontSize` (the key the
@@ -1309,8 +1348,15 @@ pub enum ShapeTextRun {
     Math {
         nodes: Vec<ooxml_common::math::MathNode>,
         display: bool,
+        /// §22.1.2.88 `m:jc` of the display equation; private wire.
+        #[serde(rename = "__jc", skip_serializing_if = "Option::is_none")]
+        jc: Option<String>,
+        /// Not the first equation of its `m:oMathPara`, so a line starts here;
+        /// private wire.
+        #[serde(rename = "__continues", skip_serializing_if = "std::ops::Not::not")]
+        continues: bool,
         /// Point size for the equation, when the run carries an explicit
-        /// `rPr@sz`; otherwise the renderer inherits the surrounding size.
+        /// `rPr@sz`; otherwise the renderer takes the default size.
         #[serde(skip_serializing_if = "Option::is_none")]
         font_size: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1389,6 +1435,11 @@ pub struct PathInfo {
     /// when false.
     #[serde(skip_serializing_if = "is_true")]
     pub stroke: bool,
+    /// Private wire: the sub-paths are filled alternately (one inside another
+    /// is a hole), as LibreOffice fills an OpenDocument path. DrawingML's
+    /// paths are not.
+    #[serde(rename = "__evenOdd", skip_serializing_if = "std::ops::Not::not")]
+    pub even_odd: bool,
     pub commands: Vec<PathCmd>,
 }
 
@@ -1538,8 +1589,7 @@ pub struct ImageAnchor {
     /// regardless of this value (ECMA-376 Part 1 §20.5.3.2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit_as: Option<String>,
-    /// XML anchor element kind (normative fact; OOXML pictures parsed here are
-    /// `twoCellAnchor` or `oneCellAnchor`). `None` = not recorded (old models,
+    /// XML anchor element kind (normative fact). `None` = not recorded (old models,
     /// OLE/VML previews, producers without DrawingML anchors).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_tag: Option<DrawingAnchorTag>,
@@ -1700,8 +1750,20 @@ pub enum CfRule {
         color: String,
         min: CfValue,
         max: CfValue,
+        /// `minLength` and `maxLength` (§18.3.1.28), the percentages of the
+        /// cell width the bars run between. Absent means 0 to 100.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lengths: Option<(u8, u8)>,
+        /// How bars run from zero. Absent for a rule without the extension of
+        /// Excel 2010, whose bars all run from the left.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        axis: Option<DataBarAxis>,
         priority: i32,
         gradient: bool,
+        /// `showValue="0"` (§18.3.1.28, §18.3.1.49): the cell shows the bar or
+        /// the icon without its value. Serialized only when set.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        hide_value: bool,
         /// Activity condition: the rule's own formula (`<formula>`, or `xm:f`
         /// in the x14 extension). When present, the rule formats a cell (and
         /// can stop lower rules) only where it evaluates to nonzero; see
@@ -1755,6 +1817,10 @@ pub enum CfRule {
         priority: i32,
         #[serde(skip_serializing_if = "Option::is_none")]
         custom_icons: Option<Vec<CfIcon>>,
+        /// `showValue="0"` (§18.3.1.28, §18.3.1.49): the cell shows the bar or
+        /// the icon without its value. Serialized only when set.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        hide_value: bool,
         /// Activity condition: the rule's own formula (`<formula>`, or `xm:f`
         /// in the x14 extension). When present, the rule formats a cell (and
         /// can stop lower rules) only where it evaluates to nonzero; see
@@ -1795,6 +1861,32 @@ pub struct CfStop {
     pub kind: String,
     pub value: Option<String>,
     pub color: String,
+}
+
+/// The axis of a data bar and what its bars left and right of it look like
+/// (`CT_DataBar` of the x14 extension, [MS-XLSB] 2.4.44 BrtBeginDatabar14).
+#[derive(Debug, Default, Serialize, Clone)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DataBarAxis {
+    /// `middle` or `none`; absent for `automatic`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+    /// Absent for an axis that is not drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The fill of negative bars; absent for that of the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub negative_color: Option<String>,
+    /// Absent for bars without a border.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border: Option<String>,
+    /// The border of negative bars; absent for that of the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub negative_border: Option<String>,
+    /// `leftToRight` or `rightToLeft`; absent for that of the sheet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]

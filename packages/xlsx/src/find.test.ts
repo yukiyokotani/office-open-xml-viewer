@@ -224,6 +224,33 @@ describe('XlsxFindController cursor + highlights', () => {
     expect(plain).toEqual({ text: '3.14' });
   });
 
+  it('finds no value that a bar or an icon stands in for', () => {
+    const hook = XlsxWorkbook.prototype[xlsxCellDisplayTexts] as
+      (this: unknown, ws: Worksheet) => (cell: Worksheet['rows'][number]['cells'][number]) => CellDisplayTexts;
+    const styles = {
+      fonts: [], fills: [], borders: [], numFmts: [], cellXfs: [{ fontId: 0, fillId: 0, borderId: 0, numFmtId: 0 }],
+      dxfs: [{ font: null, fill: null, border: null }],
+    } as unknown as Styles;
+    const cells = [12345, 5].map((number, i) => ({ row: i + 1, col: 1, styleIndex: 0, value: { type: 'number' as const, number } }));
+    const bound = (kind: string, value: string) => ({ kind, value });
+    const bar = { type: 'dataBar', color: '#638EC6', min: bound('min', ''), max: bound('max', ''), gradient: true, priority: 2 };
+    const icons = { type: 'iconSet', iconSet: '3Arrows', reverse: false, cfvos: [0, 33, 67].map((n) => bound('percent', String(n))), priority: 2 };
+    const texts = (...rules: object[]) => {
+      const ws = { name: 'S', rows: cells.map((cell) => ({ index: cell.row, height: null, cells: [cell] })),
+        conditionalFormats: [{ sqref: [{ top: 1, left: 1, bottom: 2, right: 1 }], rules }] } as unknown as Worksheet;
+      const display = hook.call({ parsedWorkbook: { styles }, regionalFormat: 'en-US' }, ws);
+      return cells.map((cell) => { const { text, alternates } = display(cell); return [text, ...alternates?.() ?? []][0]; });
+    };
+    for (const rule of [bar, icons]) {
+      expect(texts(rule)).toEqual(['12345', '5']);
+      expect(texts({ ...rule, hideValue: true })).toEqual(['', '']);
+      // A rule before it that stops keeps the value.
+      const stop = { type: 'expression', formula: '$A1<10', dxfId: 0, priority: 1, stopIfTrue: true };
+      expect(texts(stop, { ...rule, hideValue: true })).toEqual(['', '5']);
+      expect(texts({ ...stop, stopIfTrue: false }, { ...rule, hideValue: true })).toEqual(['', '']);
+    }
+  });
+
   it('invalidate clears matches + cursor', async () => {
     const c = controllerFor([{ name: 'S', cells: [cell(1, 1, 'a')] }]);
     await c.find('a');
@@ -254,6 +281,31 @@ describe('the cost of a search', () => {
     expect(asked).toBe(0);
     expect((await c.find('5.7')).map((match) => match.text)).toEqual(['5.7']);
     expect([asked, read]).toEqual([1, 2]);
+  });
+
+  it('looks up the number format of each cell without reading the others', () => {
+    // One format per cell: a search of the format list per cell reads
+    // cells × formats / 2 ids.
+    const count = 500;
+    let reads = 0;
+    const styles: Styles = {
+      fonts: [], fills: [], borders: [], dxfs: [],
+      cellXfs: Array.from({ length: count }, (_, i) => (
+        { fontId: 0, fillId: 0, borderId: 0, numFmtId: 164 + i, alignH: null, alignV: null, wrapText: false }
+      )),
+      numFmts: Array.from({ length: count }, (_, i) => ({
+        get numFmtId() { reads++; return 164 + i; },
+        formatCode: `0"u${i}"`,
+      })),
+    };
+    const hook = XlsxWorkbook.prototype[xlsxCellDisplayTexts] as
+      (this: unknown, ws: Worksheet) => (cell: Worksheet['rows'][number]['cells'][number]) => CellDisplayTexts;
+    const display = hook.call({ parsedWorkbook: { styles }, regionalFormat: 'en-US' }, {} as Worksheet);
+    const texts = Array.from({ length: count }, (_, i) => (
+      display({ row: i + 1, col: 1, styleIndex: i, value: { type: 'number', number: i } } as never).text
+    ));
+    expect([texts[0], texts[count - 1]]).toEqual(['0u0', '499u499']);
+    expect(reads).toBeLessThan(10 * count);
   });
 
   it('reads every form of a large sheet in bounded time', () => {

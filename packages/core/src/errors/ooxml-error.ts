@@ -12,7 +12,8 @@
  *   - `'invalid-password'`      — a `password` was supplied but did not match.
  *   - `'unsupported-encryption'`— encrypted with a scheme other than Agile
  *     (Standard / Extensible / a legacy binary encryptor), which this library
- *     cannot decrypt (PD8 implements Agile only).
+ *     cannot decrypt (PD8 implements Agile only), or the page has no WebCrypto
+ *     (browsers provide it only on HTTPS and localhost).
  *   - `'legacy-binary-format'`  — a raw .doc / .xls / .ppt (not OOXML).
  *   - `'not-ooxml'`             — a CFB of an unrecognised kind, or otherwise
  *     not an OOXML package: unreadable as ZIP (including empty input), a ZIP

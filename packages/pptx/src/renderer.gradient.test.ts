@@ -44,6 +44,32 @@ describe('PPTX DrawingML gradient projection', () => {
     });
   });
 
+  it("blends two opaque end stops with Office's weight and gamma, other lists linearly", () => {
+    const painted = (stops: [number, string][], gradType = 'linear') => {
+      const recorded: [number, string][] = [];
+      const { ctx, gradient } = recordingContext();
+      gradient.addColorStop = (position, color) => { recorded.push([position, color]); };
+      resolveShapeFill({ fillType: 'gradient', angle: 0, gradType,
+        stops: stops.map(([position, color]) => ({ position, color })) }, ctx, 0, 0, 100, 100);
+      return recorded;
+    };
+    const ramp = painted([[0, '000000'], [1, 'FFFFFF']]);
+    const at = (place: number) => ramp.find(([position]) => Math.abs(position - place) < 1e-9)?.[1];
+    // Weight 0.1424 at 25 % and 0.5 at 50 %, both to the power 1 / 2.2.
+    expect([at(0), at(0.25), at(0.5), at(1)]).toEqual([0, 105, 186, 255].map((v) => `rgba(${v},${v},${v},1)`));
+    expect(ramp.map(([position]) => position)).toEqual(ramp.map(([position]) => position).sort((a, b) => a - b));
+
+    for (const stops of [
+      [[0, '000000'], [0.5, '808080'], [1, 'FFFFFF']],
+      [[0.2, '000000'], [0.8, 'FFFFFF']],
+      [[0.5, '000000'], [0.5, 'FFFFFF']],
+      [[0, '000000'], [1, 'FFFFFF00']],
+    ] as [number, string][][]) {
+      expect(painted(stops).map(([position]) => position)).toEqual(stops.map(([position]) => position));
+    }
+    expect(painted([[0, '000000'], [1, 'FFFFFF']], 'radial')).toEqual(ramp);
+  });
+
   it('uses the complete gradient line paint instead of its flat fallback color', () => {
     const { ctx, gradient, linear } = recordingContext();
     const stroke: Stroke = {
@@ -61,6 +87,26 @@ describe('PPTX DrawingML gradient projection', () => {
 
     expect(linear).toHaveLength(1);
     expect(ctx.strokeStyle).toBe(gradient);
+  });
+
+  it.each([
+    // PowerPoint's PDFs of 20 pt lines: half the line width past the geometry,
+    // and nothing past the flat ends of a horizontal or vertical line.
+    ['a box', { x: 10, y: 20, w: 100, h: 50 }, 0, [0, 45, 120, 45]],
+    ['a horizontal line', { x: 10, y: 20, w: 100, h: 0 }, 0, [10, 20, 110, 20]],
+    ['a horizontal connector of 1 EMU', { x: 10, y: 20, w: 100, h: 1 / 12_700 }, 0, [10, 20, 110, 20]],
+    ['a horizontal line across', { x: 10, y: 20, w: 100, h: 0 }, 90, [60, 10, 60, 30]],
+    ['a vertical line', { x: 10, y: 20, w: 0, h: 50 }, 90, [10, 20, 10, 70]],
+  ] as const)('runs a linear gradient line over the stroked outline of %s', (_, box, angle, expected) => {
+    const { ctx, linear } = recordingContext();
+    applyStroke(ctx, {
+      color: 'FF0000', width: 20 * 12_700,
+      fill: {
+        fillType: 'gradient', stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+        angle, gradType: 'linear',
+      },
+    }, 1 / 12_700, box);
+    linear[0].forEach((value, i) => expect(value).toBeCloseTo(expected[i], 3));
   });
 
   it('uses the complete gradient paint for table cells', () => {

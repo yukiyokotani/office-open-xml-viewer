@@ -52,7 +52,7 @@ import {
 import { prepareMathRuns, renderLayoutSourceToCanvas } from './renderer';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { declaredFontSubstitutions, docxFontPresenceFamilies } from './font-plan.js';
-import { completeDocxFontPresence, docxFontFamilyPlan, docxFontPresence } from './font-demand-plan.js';
+import { completeDocxFontPresence, docxFontDemandCandidates, docxFontFamilyPlan, docxFontPresence } from './font-demand-plan.js';
 import { loadDocxFontSources, metafileFontDemand, type DocxLoadedFontSources } from './font-source-load.js';
 import {
   prepareServedFaceLines,
@@ -500,9 +500,11 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
             // Pagination measures text, so each admitted face must be available
             // before canonical layout in both worker and main mode. Same plan,
             // demand and session as main mode, registered into self.fonts.
-            const presence = await completeDocxFontPresence(model, fontSources, req.cjkFallback, hostPresence);
+            const candidates = docxFontDemandCandidates(model, declaredFontSubstitutions(fontSources), req.cjkFallback);
+            const presence = await completeDocxFontPresence(
+              model, fontSources, req.cjkFallback, hostPresence, undefined, candidates);
             if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-            const plan = docxFontFamilyPlan(model, fontSources, req.cjkFallback, presence);
+            const plan = docxFontFamilyPlan(model, fontSources, req.cjkFallback, presence, candidates);
             installedSubstituteFamilies = plan.installedSubstituteFamilies;
             loadedSources = await loadDocxFontSources(model, plan, fontSources, fontResolverClient.sessionOptions);
             if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');

@@ -266,6 +266,22 @@ describe('XlsxWorkbook.load settle boundary', () => {
     expect(messages).toEqual([]);
   });
 
+  it('starts no worker when the abort lands while the render worker host loads', async () => {
+    installWorker();
+    const constructed = vi.fn();
+    G.Worker = class extends SilentWorker { constructor() { super(); constructed(); } };
+    const controller = new AbortController();
+    // load() resolves the WASM URL right before it imports the host.
+    const wasmUrl = {
+      toString: () => { queueMicrotask(() => controller.abort()); return 'http://localhost/parser.wasm'; },
+    } as unknown as URL;
+    expectLoadAbort(await XlsxWorkbook.load(new ArrayBuffer(0), { signal: controller.signal, mode: 'worker', wasmUrl })
+      .catch((e: unknown) => e));
+    await vi.dynamicImportSettled();
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(constructed).not.toHaveBeenCalled();
+  });
+
   it('observes an async onResourceMetrics that rejects, on success and on abort', async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => { unhandled.push(reason); };

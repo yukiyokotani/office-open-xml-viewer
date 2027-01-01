@@ -10,6 +10,7 @@ import type { BodyAcquisitionInputProjections } from './acquisition-input-projec
 import type { BodyLayoutInput } from './body-layout-input.js';
 import type { DocumentLayoutSettings } from '../layout-context.js';
 import type { ImageMetadataRecord, MathOccurrence } from './resources.js';
+import { mathDrawingKeys } from './math-drawings.js';
 import type { PaintResourceDescriptor, PaintResourceRegistry, SourceRef } from './types.js';
 import type { ParagraphAcquisitionInput, ParagraphLayoutSource } from './text.js';
 import type { DeepReadonly, ParsedUnsupportedTextBoxBlock } from './types.js';
@@ -94,7 +95,9 @@ export interface LayoutSourceFontFacts {
   readonly libreOfficeLineBoxes?: boolean;
   /** DocumentSettings.__libreOfficeMsWordGridMetrics. */
   readonly libreOfficeMsWordGridMetrics?: boolean;
-  readonly libreOfficeNoExternalLeading?: boolean;
+  /** Lines leave out the line gap (DocxCompatProfile.leavesOutLineGap, or
+   * DocumentSettings.__libreOfficeNoExternalLeading). */
+  readonly noExternalLeading?: boolean;
 }
 
 export interface LayoutBlockRepository {
@@ -104,7 +107,10 @@ export interface LayoutBlockRepository {
   /** Registered reserved separator roots; never numbered notes. */
   readonly reservedNoteRoots: readonly SourceRef[];
   readonly sources: readonly SourceRef[];
+  /** The block at `source`, which has to be there. */
   resolve(source: SourceRef): LayoutFlowBlock;
+  /** The block at `source`, if it is one: a marker between blocks is not. */
+  find(source: SourceRef): LayoutFlowBlock | undefined;
   storyRoot(source: SourceRef): readonly LayoutStoryBlock[];
 }
 
@@ -153,6 +159,14 @@ export interface LayoutSourceStoreInput {
    * capability.ts). False: no run language is ever judged, so the text
    * service keeps the measurer identity and work of untagged text. */
   readonly carriesRunLanguage?: boolean;
+  /** Paragraphs with a reference field (reference-fields.ts); absent when the
+   * document has none. */
+  readonly referenceParagraphs?: readonly SourceRef[];
+  /** With referenceParagraphs: the bookmarks of the body in source order, by
+   * the paragraph that holds them or follows them. */
+  readonly bookmarkParagraphs?: readonly Readonly<{ source: SourceRef; names: readonly string[] }>[];
+  /** The styles that a STYLEREF field of a header or footer can name. */
+  readonly styleReferences?: readonly string[];
   readonly fatalParse: FatalParseFact | null;
 }
 
@@ -430,6 +444,7 @@ function validateResourceManifests(
   }
   assertExactMembership(occurrenceKeys, mathKeys, 'Math occurrence');
 
+  const drawingKeys = new Set(mathOccurrences.flatMap(mathDrawingKeys));
   const paintKeys = new Set<string>();
   const paintImageKeys = new Set<string>();
   const paintChartKeys = new Set<string>();
@@ -448,10 +463,10 @@ function validateResourceManifests(
       paintMathKeys.add(descriptor.resourceKey);
     }
   }
-  assertExactMembership(paintKeys, new Set([...imageKeys, ...chartKeys, ...mathKeys]), 'Paint resource');
+  assertExactMembership(paintKeys, new Set([...imageKeys, ...chartKeys, ...drawingKeys]), 'Paint resource');
   assertExactMembership(paintImageKeys, imageKeys, 'Image paint resource');
   assertExactMembership(paintChartKeys, chartKeys, 'Chart paint resource');
-  assertExactMembership(paintMathKeys, mathKeys, 'Math paint resource');
+  assertExactMembership(paintMathKeys, drawingKeys, 'Math paint resource');
 }
 
 function sealLayoutSourceStoreWithBody(
@@ -707,6 +722,9 @@ function sealLayoutSourceStoreWithBody(
     hasPaginationFields: input.hasPaginationFields,
     requiresDomVerticalGlyphLayout: input.requiresDomVerticalGlyphLayout,
     ...(input.carriesRunLanguage !== undefined ? { carriesRunLanguage: input.carriesRunLanguage } : {}),
+    ...(input.referenceParagraphs ? { referenceParagraphs: input.referenceParagraphs } : {}),
+    ...(input.bookmarkParagraphs ? { bookmarkParagraphs: input.bookmarkParagraphs } : {}),
+    ...(input.styleReferences ? { styleReferences: input.styleReferences } : {}),
     fatalParse: input.fatalParse,
     acquisition,
     paintResources: indexSealedPaintResourceDescriptors(input.paintDescriptors),
@@ -837,6 +855,7 @@ export function createLayoutBlockRepository(
       if (!block) throw new Error(`Unknown block source: ${sourceKey(source)}`);
       return block;
     },
+    find: (source: SourceRef) => blocks.get(sourceKey(source)),
     storyRoot,
   });
 }

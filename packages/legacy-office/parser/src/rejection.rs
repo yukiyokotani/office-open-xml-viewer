@@ -32,15 +32,16 @@
 //! - a real projection, when dropping the construct would move the
 //!   surrounding content. No helper stands in for that.
 //!
+//! A reader that can go on without the part it was reading may instead pass
+//! the result of that part through [`left_out`], which covers every
+//! [`unsupported`] site inside it.
+//!
 //! The site argument of the best-effort helpers is the diagnostic of the
 //! rejection they replace, so a conversion stays traceable. It is recorded in
 //! unit tests only ([`take_best_effort`]); there is no runtime report.
-//!
-//! A flag that is set where a construct is met and turned into one rejection
-//! at the end of a projection is a [`Deferred`].
 
 const UNSUPPORTED: &str = "UNSUPPORTED:";
-const RESOURCE_LIMIT: &str = "LEGACY_RESOURCE_LIMIT:";
+pub(crate) const RESOURCE_LIMIT: &str = "LEGACY_RESOURCE_LIMIT:";
 const ENCRYPTION: &str = "LEGACY_UNSUPPORTED_ENCRYPTION:";
 /// Typed quota of the shared OOXML resource accounting.
 const MEASURED_RESOURCE_LIMIT: &str = "OOXML_RESOURCE_LIMIT:";
@@ -160,55 +161,44 @@ pub(crate) fn approximated<T>(site: &'static str, nearest: T) -> T {
     nearest
 }
 
-/// A rejection decided at the end of a projection: [`Deferred::defer`] where
-/// the construct is met, [`Deferred::admit`] once after the walk.
-///
-/// Converting a `defer` site means replacing that call with a best-effort
-/// helper or a projection. When no `defer` call is left the field and its
-/// `admit` go away.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// The result of reading one part of the input: `None` when it was rejected
+/// for its content, so that the caller goes on without the part. Limits,
+/// encryption and misuse of the reader still fail.
 #[allow(dead_code)]
-pub(crate) struct Deferred {
-    pending: bool,
-    /// Why the first `defer` happened. Unit tests only.
-    #[cfg(test)]
-    reason: Option<&'static str>,
-}
-
-#[allow(dead_code)]
-impl Deferred {
-    /// `reason` names the construct, in the wording of a rejection.
-    #[inline(always)]
-    #[allow(unused_variables)]
-    pub(crate) fn defer(&mut self, reason: &'static str) {
-        self.pending = true;
-        #[cfg(test)]
-        self.reason.get_or_insert(reason);
-    }
-
-    pub(crate) fn is_pending(&self) -> bool {
-        self.pending
-    }
-
-    /// The reason of the first `defer`.
-    #[cfg(test)]
-    pub(crate) fn reason(&self) -> Option<&'static str> {
-        self.reason
-    }
-
-    /// `Err` with the not-yet-classified rejection `message` when pending.
-    pub(crate) fn admit(&self, message: &'static str) -> Result<(), String> {
-        if self.pending {
-            Err(unsupported(message))
-        } else {
-            Ok(())
+pub(crate) fn left_out<T>(part: Result<T, String>) -> Result<Option<T>, String> {
+    match part {
+        Ok(part) => Ok(Some(part)),
+        Err(error) if error.starts_with(UNSUPPORTED) => {
+            #[cfg(test)]
+            note(
+                BestEffort::Skipped,
+                error[UNSUPPORTED.len()..].to_owned().leak(),
+            );
+            Ok(None)
         }
+        Err(error) => Err(error),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_rejection_for_content_leaves_a_part_out() {
+        take_best_effort();
+        assert_eq!(left_out(Ok(1)), Ok(Some(1)));
+        assert_eq!(left_out::<u8>(Err(unsupported("odd value"))), Ok(None));
+        assert_eq!(take_best_effort(), [(BestEffort::Skipped, "odd value")]);
+        for error in [
+            resource("budget"),
+            encryption("input"),
+            format!("{MEASURED_RESOURCE_LIMIT}{{}}"),
+            "misuse".to_owned(),
+        ] {
+            assert_eq!(left_out::<u8>(Err(error.clone())), Err(error));
+        }
+    }
 
     #[test]
     fn forwarding_preserves_resource_and_encryption_classification() {
@@ -256,20 +246,5 @@ mod tests {
             ]
         );
         assert!(take_best_effort().is_empty());
-    }
-
-    #[test]
-    fn deferred_rejects_once_pending_and_keeps_the_first_reason() {
-        let mut deferred = Deferred::default();
-        assert!(!deferred.is_pending());
-        assert_eq!(deferred.admit("omitted content"), Ok(()));
-        deferred.defer("first construct");
-        deferred.defer("second construct");
-        assert!(deferred.is_pending());
-        assert_eq!(deferred.reason(), Some("first construct"));
-        assert_eq!(
-            deferred.admit("omitted content"),
-            Err("UNSUPPORTED:omitted content".into())
-        );
     }
 }

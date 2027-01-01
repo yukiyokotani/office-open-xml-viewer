@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { metafile } from '../../../src/metafile';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError, metafile } from '../../../src/metafile';
 import { installImageBitmapShim, installOffscreenCanvasShim, type NodeCanvasFactory } from './render.ts';
 import { loadSkiaForTests } from './test-imports';
 
@@ -127,9 +127,41 @@ describe.skipIf(!skia)('@silurus/ooxml/metafile in Node', () => {
     expect(pixel(cleared, 15, 10)).toEqual([0, 0, 0, 0]);
   });
 
+  it('gives the canvas a close() that frees nothing', async () => {
+    const bitmap = await metafile.render(wmf(wmfRectangle(100, 100)), { targetWidthPx: 20 });
+    bitmap!.close();
+    expect([bitmap!.width, bitmap!.height]).toEqual([20, 20]);
+    expect(pixel(asCanvas(bitmap), 10, 10)).toEqual([255, 0, 0, 255]);
+  });
+
+  it('keeps the close() of a real bitmap', async () => {
+    const close = vi.fn();
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close }));
+    try {
+      (await metafile.render(wmf(wmfRectangle(100, 100))))!.close();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('returns null for other bytes and for a picture that draws nothing', async () => {
     expect(await metafile.render(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
     expect(await metafile.render(wmf())).toBeNull();
     expect(await metafile.render(emf())).toBeNull();
+  });
+
+  it('rejects a picture beyond a processing limit with the error of the entry', async () => {
+    const points = 0x100001;
+    const blank = emf();
+    const eof = blank.length - 20;
+    const file = new Uint8Array(blank.length + 28 + points * 4);
+    file.set(blank.subarray(0, eof));
+    file.set(le(4, 86, 28 + points * 4, 0, 0, 100, 100, points), eof); // POLYGON16
+    file.set(blank.subarray(eof), file.length - 20);
+    const error = await metafile.render(file, { targetWidthPx: 20 }).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(OoxmlDecodedImageLimitError);
+    expect(isOoxmlDecodedImageLimitError(error)).toBe(true);
+    expect(error).toMatchObject({ metric: 'metafile-record-points', observed: points });
   });
 });

@@ -10,6 +10,12 @@ import type { PageFlowEvent, PageFlowState, PageFlowTransition } from './paginat
 export type CanonicalPageDraft = Readonly<{
   kind: 'content' | 'parity-blank' | 'section-blank';
   accumulator: LayoutPageAccumulator;
+  /** The positioned tables of the page that stand in the flow of their anchor
+   * (w:vertAnchor text): they add no flow advance, but notes start below them. */
+  positionedTableEnds?: readonly Readonly<{ flowDomainId: string; endPt: number }>[];
+  /** Flow domains of authored page breaks, which retain no node
+   * (WORD_CONTINUOUS_SECTION_PAGE_NUMBER_RESTART). */
+  breakFlowDomainIds?: readonly string[];
 }>;
 
 export type CanonicalPageDraftInput = LayoutPageAccumulatorInput & Readonly<{
@@ -107,6 +113,17 @@ export function addPageFootnoteReserves(
   return footnoteReservePt === state.footnoteReservePt ? state : retain({
     ...state,
     footnoteReservePt,
+  });
+}
+
+/** Records an authored page break as content of the last page's `flowDomainId`. */
+export function recordPageBreakContent(state: BodyPaginationState, flowDomainId: string): BodyPaginationState {
+  const page = state.pages.at(-1)!;
+  return retain({
+    ...state,
+    pages: [...state.pages.slice(0, -1), Object.freeze({
+      ...page, breakFlowDomainIds: Object.freeze([...page.breakFlowDomainIds ?? [], flowDomainId]),
+    })],
   });
 }
 

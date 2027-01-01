@@ -5,13 +5,11 @@ import type { StoryLayout } from './types.js';
  * - `session`: for the session under its exact placement (a trial placement
  *   keeps only its occurrence's most recent placements instead);
  * - `latest`: only the occurrence's most recent placement, so a shared
- *   definition (a reserved note separator root) replaces its previous context
- *   instead of accumulating one per context;
- * - `none`: never, so destination-dependent full acquisitions (continued
- *   footnotes that are not proved page-independent) are not retained once per
- *   destination page.
+ *   definition (a reserved note separator root) or a continued footnote that
+ *   is not proved page-independent replaces its previous context instead of
+ *   accumulating one per context or page.
  */
-export type StoryLayoutRetention = 'session' | 'latest' | 'none';
+export type StoryLayoutRetention = 'session' | 'latest';
 
 /** Story layouts retained by one body layout session ({@link createStoryLayoutCache}). */
 export interface StoryLayoutCache {
@@ -47,8 +45,7 @@ export const RETAINED_TRIALS_PER_STORY = 2;
  * used trials of an occurrence are retained. A solver's rejected candidates
  * are released with it while its accepted (last evaluated) one stays
  * reachable; a miss only costs re-acquisition, and acceptance stays exact.
- * The trial charge applies to every retention, including `none`, whose
- * requests are always misses. An acquisition that throws (an exhausted
+ * The trial charge applies to every retention. An acquisition that throws (an exhausted
  * budget, a failed solve) retains nothing: entries are stored only once
  * acquired, and a `latest` entry is replaced only by a completed one.
  */
@@ -59,10 +56,6 @@ export function createStoryLayoutCache(chargeTrial: () => void): StoryLayoutCach
   return {
     layout(request, acquire) {
       const retention = request.retention ?? 'session';
-      if (retention === 'none') {
-        if (request.trial) chargeTrial();
-        return acquire();
-      }
       if (retention === 'latest') {
         const known = latest.get(request.occurrence);
         if (known?.placement === request.placement) return known.story;

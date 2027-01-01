@@ -319,6 +319,14 @@ export interface FontSessionDemand {
   /** Library fallback families the renderer puts in CSS tails for the scripts
    * present in the text. */
   readonly fallbackFamilies: readonly string[];
+  /**
+   * Further authored names (§17.8.3.1 alternate names), admitted after
+   * every family above: under the family and declaration ceilings they only
+   * take the room those leave. They are resolved apart, at the same time, so
+   * a source that fails on one of them fails no other family, and their
+   * requests wait for no download of the others.
+   */
+  readonly alternateFamilies?: readonly string[];
   /** Unicode scalars seen in text, sorted, or 'all'. Drives unicode-range laziness. */
   readonly scalars: 'all' | readonly number[];
   /**
@@ -332,8 +340,8 @@ export interface FontSessionDemand {
 }
 
 interface NormalizedDemand {
-  /** Authored then fallback families, trimmed, first spelling per key, with
-   * the substitute scripts their text proves. */
+  /** Authored, fallback, then alternate families, trimmed, first spelling
+   * per key, with the substitute scripts their text proves. */
   readonly names: readonly DemandedName[];
   /** Sorted, unique, or 'all'. */
   readonly scalars: 'all' | readonly number[];
@@ -342,6 +350,8 @@ interface NormalizedDemand {
 interface DemandedName {
   readonly name: string;
   readonly fallback: boolean;
+  /** {@link FontSessionDemand.alternateFamilies}. */
+  readonly alternate?: true;
   readonly scripts: FontSubstituteScripts;
 }
 
@@ -362,16 +372,17 @@ export function normalizeFontDemand(demand: FontSessionDemand): NormalizedDemand
   const names: DemandedName[] = [];
   const seen = new Set<string>();
   const scriptsOf = substituteScriptsOf(demand.substituteScripts);
-  const add = (list: string[], fallback: boolean) => {
+  const add = (list: string[], fallback: boolean, alternate = false) => {
     for (const name of list) {
       const key = familyKeyOf(name);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      names.push({ name, fallback, scripts: scriptsOf(name) });
+      names.push({ name, fallback, ...(alternate ? { alternate } : {}), scripts: scriptsOf(name) });
     }
   };
   add(familyList(demand.families, 'font demand families'), false);
   add(familyList(demand.fallbackFamilies, 'font demand fallbackFamilies'), true);
+  add(familyList(demand.alternateFamilies ?? [], 'font demand alternateFamilies'), false, true);
   return { names, scalars: normalizeScalars(demand.scalars) };
 }
 
@@ -1056,7 +1067,7 @@ export class FontSourceSession {
         warnFailures([[`families over the limit: ${overflow.length} [${overflow.slice(0, 8).join(', ')}${overflow.length > 8 ? ', …' : ''}]`,
           limitReason('families', HARD_MAX_FONT_SOURCE_FAMILIES, tracked + overflow.length)]]);
       }
-      const resolving = fresh.length ? this.resolve(fresh) : undefined;
+      const resolving = fresh.length ? this.resolveApart(fresh) : undefined;
       let scalars = demand.scalars;
       if (later) {
         if (resolving) {
@@ -1439,6 +1450,15 @@ export class FontSourceSession {
     this.all = true;
     this.points.clear();
     return 'all';
+  }
+
+  /** {@link resolve}, the alternate families in a walk of their own at the
+   * same time ({@link FontSessionDemand.alternateFamilies}). */
+  private async resolveApart(fresh: readonly DemandedName[]): Promise<Map<string, FamilyState>> {
+    const walks = [fresh.filter(({ alternate }) => !alternate), fresh.filter(({ alternate }) => alternate)]
+      .filter((names) => names.length > 0);
+    const [first, second] = await Promise.all(walks.map((names) => this.resolve(names)));
+    return new Map([...first!, ...second ?? []]);
   }
 
   /** Walk the sources in order for the fresh families (claim once). */

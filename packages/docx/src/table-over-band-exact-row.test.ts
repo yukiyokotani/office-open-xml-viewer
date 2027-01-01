@@ -58,7 +58,7 @@ function layout(body: string, {
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
-      ${mode ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
+      ${mode || footnote ? `<Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/>` : ''}
       ${footnote ? `<Relationship Id="notes" Type="${rel}/footnotes" Target="footnotes.xml"/>` : ''}
     </Relationships>`],
     ['word/document.xml', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>${body}<w:sectPr>
@@ -70,9 +70,10 @@ function layout(body: string, {
       <w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="200" w:lineRule="exact"/></w:pPr></w:pPrDefault>
     </w:docDefaults></w:styles>`],
     ...(footnote ? [['word/footnotes.xml', `<w:footnotes xmlns:w="${w}">${separator('separator', -1)}${separator('continuationSeparator', 0)}<w:footnote w:id="1">${para('NOTE')}</w:footnote></w:footnotes>`] as [string, string]] : []),
-    ...(mode ? [['word/settings.xml', `<w:settings xmlns:w="${w}"><w:compat>
-      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
-    </w:compat></w:settings>`] as [string, string]] : []),
+    ...(mode || footnote ? [['word/settings.xml', `<w:settings xmlns:w="${w}">
+      ${footnote ? '<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' : ''}
+      ${mode ? `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat>` : ''}
+    </w:settings>`] as [string, string]] : []),
   ]);
   const parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
   const document = plain ? { ...parsed, settings: { ...parsed.settings, __plainTableRowPagination: true } } : parsed;

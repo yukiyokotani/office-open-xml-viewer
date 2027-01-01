@@ -128,6 +128,44 @@ describe('word-latin-line-end-marks-mode15', () => {
   });
 
   // word-latin-line-end-room
+  it('lets the mark of a word that changes its font slot extend like any other', () => {
+    // U+00E9, U+2019 and U+0436 take the high-ANSI slot, so the word is
+    // several pieces that no line parts.
+    for (const word of ['HHHéHHH', 'éHHHHHH', 'HHHHHHé', 'HH’HHHH', 'HHHжHHH']) {
+      const kept = (mark: string, settings: DocSettings, alignment: DocParagraph['alignment'] = 'left') =>
+        firstLine(para(`${LEAD}${word}${mark} tttt tttt`, alignment), settings) === `${LEAD}${word}${mark}`;
+      for (const mark of ['.', ',']) {
+        for (const compatibilityMode of [undefined, 11, 12, 14]) {
+          expect(kept(mark, mode(compatibilityMode)), `${compatibilityMode} ${word}${mark}`).toBe(true);
+          expect(kept(mark, mode(compatibilityMode, {})), `${compatibilityMode} ${word}${mark} Latin font`).toBe(false);
+        }
+        expect(kept(mark, mode(15)), `15 ${word}${mark}`).toBe(false);
+        expect(kept(mark, mode(15), 'both'), `15 both ${word}${mark}`).toBe(true);
+      }
+      expect(kept(')', mode(14)), `${word})`).toBe(false);
+    }
+  });
+
+  it('hangs the mark of a word that the spaces of a justified mode 15 line take', () => {
+    // Eight spaces of 5 pt give 10 pt; the mark is 10 pt wide.
+    const lead = 'HHH '.repeat(8);
+    const kept = (word: string, overflow: number, after = ' tttt tttt', font?: object) => {
+      const natural = 8 * 35 + [...word].length * 10;
+      return firstLine(para(`${lead}${word}${after}`, 'both', { indentRight: 360 - natural + overflow }), mode(15, font)).endsWith(` ${word}`);
+    };
+    for (const word of ['HHHHHH.', 'HHHHHH,', 'HHéHHH.']) {
+      for (const after of [' tttt tttt', '']) {
+        for (const overflow of [8, 12, 18]) expect(kept(word, overflow, after), `${word} ${overflow} ${after}`).toBe(true);
+        expect(kept(word, 21, after), `${word} ${after}`).toBe(false);
+      }
+    }
+    expect(kept('HHHHHH', 8)).toBe(true);
+    for (const word of ['HHHHHH', 'HHHHHH)']) expect(kept(word, 11), word).toBe(false);
+    // word-latin-line-end-room: only with an East Asian default font.
+    expect(kept('HHHHHH.', 8, '', {})).toBe(true);
+    expect(kept('HHHHHH.', 12, '', {})).toBe(false);
+  });
+
   it('hangs no Latin mark below mode 15 without an East Asian default font', () => {
     const start = (text: string, settings: DocSettings | undefined) =>
       firstLine(para(`${LEAD}${text} tttt tttt`, 'left'), settings);

@@ -1,6 +1,8 @@
 import type { LayoutSourceStore } from './layout-source-store.js';
+import { mathDrawingKeys, withMathKey } from './math-drawings.js';
+import { mathFallbackText } from './math-fallback-text.js';
 import { mathResourceKey } from './resources.js';
-import type { DeepReadonly, DocumentLayout, MathLayoutResource } from './types.js';
+import type { DeepReadonly, DocumentLayout, MathLayoutResource, SourceRef } from './types.js';
 
 /**
  * The source of the final view (ECMA-376 §17.13.5: tracked changes applied).
@@ -13,20 +15,69 @@ import type { DeepReadonly, DocumentLayout, MathLayoutResource } from './types.j
  * preparation, the public model and the revision list read it, because it holds
  * everything the final view shows. The one exception is the face of a run that
  * joins another paragraph (document-content.ts recordFinalViewUsages). The paginator
- * takes a view's store and records it with the layout; whatever resolves the
- * coordinates of a layout asks here for its store.
+ * takes a view's store and records it with the layout; what leaves the layout
+ * names its locations in the markup view's model (authored-locations.ts).
  */
 const finalViewSources = new WeakMap<LayoutSourceStore, LayoutSourceStore>();
 const markupViewSources = new WeakMap<LayoutSourceStore, LayoutSourceStore>();
 
-export function attachFinalViewSource(markup: LayoutSourceStore, final: LayoutSourceStore): void {
+/** `[run, offset, place]`: from this UTF-16 offset of this run of a final
+ * view's paragraph on, its runs are those of `place`, a paragraph's path and
+ * run in the markup view's story, one for one. Without a place they are in no
+ * other view. */
+export type FinalViewRunPlace = readonly [
+  run: number, offset: number, place: readonly [path: readonly number[], run: number] | null,
+];
+
+/** What stands elsewhere in the markup view, as the parser sends it beside
+ * the final view (`origins.rs` FinalViewPlaces). A paragraph that is not
+ * listed is at the same path there. */
+export interface FinalViewPlaces {
+  /** Body index of a section break in the final view and in the markup view. */
+  readonly sections: readonly (readonly [final: number, markup: number])[];
+  readonly stories: readonly Readonly<{
+    story: SourceRef['story'];
+    storyInstance: string;
+    /** `own`: the paragraph that has its mark. */
+    paragraphs: readonly (readonly [
+      path: readonly number[], own: readonly number[] | null, runs: readonly FinalViewRunPlace[],
+    ])[];
+  }>[];
+  /** Runs of the shapes that notes, named `<kind>:<id>`, give up to the body
+   * (`origins.rs` note_shapes). */
+  readonly noteShapes?: readonly (readonly [note: string, final: number, markup: number | null])[];
+}
+
+interface PlacedFinalView extends FinalViewPlaces {
+  /** Body index in the markup view of each block that is the same there. */
+  readonly blocks: ReadonlyMap<number, number>;
+}
+
+const finalViewPlaces = new WeakMap<LayoutSourceStore, PlacedFinalView>();
+
+export function attachFinalViewSource(
+  markup: LayoutSourceStore,
+  final: LayoutSourceStore,
+  places: PlacedFinalView,
+): void {
   finalViewSources.set(markup, final);
   markupViewSources.set(final, markup);
+  finalViewPlaces.set(final, places);
+}
+
+/** Where the blocks of a final view's own store stand in the markup view. */
+export function finalViewPlacesOf(final: LayoutSourceStore): PlacedFinalView | undefined {
+  return finalViewPlaces.get(final);
 }
 
 /** The final view's own store, where it has one. */
 export function finalViewSourceOf(source: LayoutSourceStore): LayoutSourceStore | undefined {
   return finalViewSources.get(source);
+}
+
+/** The document's store, where `source` is its final view's own. */
+export function markupViewSourceOf(source: LayoutSourceStore): LayoutSourceStore | undefined {
+  return markupViewSources.get(source);
 }
 
 const finalViewLayouts = new WeakMap<object, LayoutSourceStore>();
@@ -37,22 +88,13 @@ export function markFinalViewLayout(layout: object, final: LayoutSourceStore): v
   finalViewLayouts.set(layout, final);
 }
 
-/** The store `layout` was laid out from. `source` is its document's store.
- * The layout answers, not the caller's view option, so its anchors cannot be
+/** The final view's own store, where `layout` was laid out from one. The
+ * layout answers, not the caller's view option, so its locations cannot be
  * resolved against the blocks of the other view. */
-export function layoutViewSource(
+export function finalViewSourceOfLayout(
   layout: DocumentLayout | DeepReadonly<DocumentLayout>,
-  source: LayoutSourceStore,
-): LayoutSourceStore {
-  return finalViewLayouts.get(layout) ?? source;
-}
-
-/** The store whose body counts the note references. Word numbers a note whose
- * reference is deleted along with the others in both views (Word for Windows
- * PDF exports: the first reference kept after a deleted one prints 2), so
- * the references of removed rows and paragraphs count too. */
-export function noteNumberingSource(source: LayoutSourceStore): LayoutSourceStore {
-  return markupViewSources.get(source) ?? source;
+): LayoutSourceStore | undefined {
+  return finalViewLayouts.get(layout);
 }
 
 /** The equations prepared for the markup view, under the source keys of the
@@ -66,8 +108,12 @@ export function finalViewMathResources(
 ): { mathResources: MathLayoutResource[]; mathDrawables: Map<string, CanvasImageSource> } {
   type Occurrence = LayoutSourceStore['mathOccurrences'][number];
   const key = ({ source, display }: Occurrence) => mathResourceKey(source, display ? 'display' : 'inline');
-  const same = (left: Occurrence, right: Occurrence) => left.display === right.display
-    && JSON.stringify(left.nodes) === JSON.stringify(right.nodes);
+  // An equation alone in its paragraph is displayed in one view only when the
+  // paragraph joins another in the final view; it keeps its drawing, but one
+  // in a line of text has no narrower ones.
+  const same = (left: Occurrence, right: Occurrence) => (left.display === right.display
+    ? JSON.stringify(left.nodes) === JSON.stringify(right.nodes)
+    : mathFallbackText(left.nodes) === mathFallbackText(right.nodes));
   const recordsByKey = new Map(records.map((record) => [record.resourceKey, record]));
   const mathResources: MathLayoutResource[] = [];
   const mathDrawables = new Map<string, CanvasImageSource>();
@@ -81,9 +127,13 @@ export function finalViewMathResources(
     if (!record) continue;
     next = at + 1;
     const resourceKey = key(occurrence);
-    mathResources.push({ ...record, resourceKey });
-    const drawable = drawables?.get(record.resourceKey);
-    if (drawable) mathDrawables.set(resourceKey, drawable);
+    const renamed = withMathKey(occurrence.broken ? record : { ...record, broken: undefined }, resourceKey);
+    mathResources.push(renamed);
+    const from = mathDrawingKeys(record);
+    mathDrawingKeys(renamed).forEach((to, index) => {
+      const drawable = drawables?.get(from[index]!);
+      if (drawable) mathDrawables.set(to, drawable);
+    });
   }
   return { mathResources, mathDrawables };
 }

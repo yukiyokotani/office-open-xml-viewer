@@ -1,6 +1,6 @@
 import { excelSerialToUtcDate, isExcelDisplayDateSerial, utcDateToExcelSerial } from '@silurus/ooxml-core';
 import {
-  type EvalCtx, type EvalValue, extendedNumber, flatten, formulaError, FormulaErrorValue, FormulaFailure,
+  type EvalCtx, type EvalValue, extendedNumber, filled, formulaError, FormulaErrorValue, FormulaFailure,
   type FormulaFunction,
 } from './formula-values.js';
 
@@ -21,7 +21,7 @@ const mondays = (serial: number, ctx: EvalCtx) => serial + (ctx.date1904 ? 4 : 5
 /** The distinct holidays that fall on a weekday, in ascending order. */
 function holidays(v: EvalValue | undefined, ctx: EvalCtx): number[] {
   const days = new Set<number>();
-  for (const x of v === undefined ? [] : flatten(v)) {
+  for (const x of v === undefined ? [] : filled(v)) {
     if (x instanceof FormulaErrorValue) throw new FormulaFailure('error', x.code);
     if (x === null) continue;
     // Text that Excel may read as a date is left to it.

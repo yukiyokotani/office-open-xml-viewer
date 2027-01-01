@@ -48,6 +48,9 @@ struct CachedParagraphProperties {
     /// True only while the effective alignment still comes from the table
     /// style. A later paragraph-style/direct/list write clears this marker.
     table_alignment: bool,
+    /// Absolute indents and tab stop changes of the paragraph style that
+    /// selects the list (sprmPIlfo) and of the styles based on it.
+    list_style_properties: DirectParagraphProperties,
 }
 
 /// Raw MS-DOC 2.9.112 GRFSTD language-compatibility facts. Interpretation is
@@ -72,11 +75,18 @@ impl StyleLanguageCompatibility {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct DirectParagraphProperties {
     bidi: Option<bool>,
     alignment: Option<(u16, u8)>,
     absolute_indents: [Option<(u16, i16)>; 6],
+    /// The tab stop changes (sprmPChgTabsPapx, sprmPChgTabs) in order.
+    tabs: Vec<(u16, Vec<u8>)>,
+    /// sprmPIlfo is present or, outside a paragraph style, sprmPIlvl alone: a
+    /// paragraph that states only its level selects that level's formatting,
+    /// as a direct w:numPr with only w:ilvl does. A style based on the list
+    /// style that states only the level keeps the list style's indents.
+    selects_list: bool,
 }
 
 impl DirectParagraphProperties {
@@ -127,6 +137,8 @@ pub struct Formatting<'a> {
     data: &'a [u8],
     budget: Budget,
     numbering: numbering::Tables<'a>,
+    /// Some property of the kind has no projection. It is left out where it
+    /// is met; `direct_model::build` records it.
     pub unsupported_character_properties: bool,
     pub unsupported_paragraph_properties: bool,
     pub unsupported_piece_properties: bool,
@@ -138,6 +150,9 @@ pub struct Formatting<'a> {
     pub(in crate::doc) final_view: bool,
     /// Whether the projection met such a deletion.
     pub(in crate::doc) structural_deletion: bool,
+    /// The model names the character positions of its content
+    /// (`docx_model::origins`), as both models of such a document do.
+    pub(in crate::doc) names_sources: bool,
     /// No HTML block has margins or borders of its own (see `html_blocks`).
     plain_html_blocks: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
@@ -213,6 +228,7 @@ impl<'a> Formatting<'a> {
             unsupported_table_properties: false,
             final_view: false,
             structural_deletion: false,
+            names_sources: false,
             plain_html_blocks: super::html_blocks::are_plain(word, table),
             // FibRgFcLcb97 entry 51 (0x9A + 51 * 8).
             revision_authors: fkp::table_part(word, table, 0x232).ok().into(),
@@ -300,7 +316,7 @@ impl<'a> Formatting<'a> {
     /// [MS-DOC] 2.4.3 table-grammar input: the effective frame operands of a
     /// row's first-cell first paragraph. Resolution runs before table
     /// segmentation, so it uses the paragraph's own style, direct PAPX, piece
-    /// and list (linked style, then level) layers in the same order as
+    /// and list level layers in the same order as
     /// [`Self::resolve_paragraph_with_table`], without the table-style layer.
     /// That omission is exact for every admitted model: a table style's
     /// conditional formatting depends on the segmentation being decided, and
@@ -335,23 +351,30 @@ impl<'a> Formatting<'a> {
         } else {
             let mut props = paragraph::Properties::default();
             let mut table_alignment = self.apply_table_paragraph_style(&mut props, table_style)?;
+            let mut list_style_properties = DirectParagraphProperties::default();
             for id in self.chain(style, 1)? {
                 let bytes = self.styles[id].as_ref().expect("validated style").papx;
-                if self
-                    .apply_paragraph_from(
-                        &mut props,
-                        bytes,
-                        paragraph::FrameOrigin::ParagraphStyle(id),
-                    )?
-                    .alignment
-                    .is_some()
-                {
+                let applied = self.apply_paragraph_from(
+                    &mut props,
+                    bytes,
+                    paragraph::FrameOrigin::ParagraphStyle(id),
+                )?;
+                if applied.alignment.is_some() {
                     table_alignment = false;
+                }
+                if applied.selects_list {
+                    list_style_properties = applied;
+                } else if list_style_properties.selects_list {
+                    for indent in applied.absolute_indents.into_iter().flatten() {
+                        list_style_properties.push_absolute_indent(indent);
+                    }
+                    list_style_properties.tabs.extend(applied.tabs);
                 }
             }
             let cached = CachedParagraphProperties {
                 properties: props,
                 table_alignment,
+                list_style_properties,
             };
             if self.paragraph_layout_cache.len() >= MAX_TABLE_AWARE_CACHE_ENTRIES {
                 self.paragraph_layout_cache.clear();
@@ -361,6 +384,7 @@ impl<'a> Formatting<'a> {
         };
         let mut props = cached.properties;
         let mut table_alignment = cached.table_alignment;
+        let list_style_properties = cached.list_style_properties;
         let direct = self
             .paragraphs
             .at(fc)
@@ -430,25 +454,14 @@ impl<'a> Formatting<'a> {
                 level: reference.level,
             };
             let original = props.clone();
-            // MS-DOC 2.4.6.3 part 3 / 2.4.6.6 part 2: list paragraph
-            // properties follow style/direct/PCD properties. Body character
-            // runs continue to resolve their own original style and CHPX.
-            if linked != 0xfff {
-                for id in self.chain(usize::from(linked), 1)? {
-                    let bytes = self.styles[id].as_ref().expect("validated style").papx;
-                    if self
-                        .apply_paragraph_from(
-                            &mut props,
-                            bytes,
-                            paragraph::FrameOrigin::LinkedListStyle(id),
-                        )?
-                        .alignment
-                        .is_some()
-                    {
-                        table_alignment = false;
-                    }
-                }
-            }
+            props.clear_list_tabs();
+            // The level's own properties follow the style/direct/PCD
+            // properties (MS-DOC 2.4.6.3 part 3). Word does not apply the
+            // paragraph properties of the style a level is linked to
+            // (LSTF.rgistdPara), against MS-DOC 2.4.6.6 part 2: PDF output
+            // of a DOC saved by Word for Windows, whose list paragraphs have
+            // another style, shows none of the linked style's alignment,
+            // indents, tabs, shading, keep, page break and spacing.
             if self
                 .apply_paragraph_from(&mut props, level.papx, level_origin)?
                 .alignment
@@ -478,8 +491,34 @@ impl<'a> Formatting<'a> {
             // absolute values, explicit zero, and both paragraph directions;
             // this is observed Office precedence, not the literal list-last
             // ordering in MS-DOC 2.4.6.3. No coordinate correction is applied.
+            //
+            // The indents of a style that itself selects the list win over
+            // the level the same way: ECMA-376 Part 1 17.7.2 lets the style's
+            // paragraph properties override the numbering of w:numPr in the
+            // style. Word for Windows PDF output of one document (61
+            // paragraphs, style 408/-204, level 360/-360) shows the style's.
+            // Where the paragraph selects the list, the level overrides the
+            // style (listed List Paragraph text in many documents).
+            if !direct_properties.selects_list {
+                for (code, value) in list_style_properties.absolute_indents.into_iter().flatten() {
+                    props.apply(code, &value.to_le_bytes())?;
+                }
+            }
             for (code, value) in direct_properties.absolute_indents.into_iter().flatten() {
                 props.apply(code, &value.to_le_bytes())?;
+            }
+            // Tab stops follow the indents: what the paragraph, or the style
+            // that selects the list, deletes and adds holds against the stop
+            // of the level, and a list the paragraph selects replaces the
+            // list tab (TBD.jc 6) of its style. Word for Windows PDF output
+            // starts the text of such items at the indent where the stop of
+            // the level is deleted and at the stop where it is not.
+            let mut tabs = direct_properties.tabs;
+            if !direct_properties.selects_list {
+                tabs.splice(..0, list_style_properties.tabs);
+            }
+            for (code, operand) in &tabs {
+                props.apply(*code, operand)?;
             }
             if reference.preserve_indent {
                 props.preserve_list_indent(&original);
@@ -489,8 +528,7 @@ impl<'a> Formatting<'a> {
                 // The Office controls establish unconditional table PAPX
                 // alignment only for LTR paragraphs. Keep RTL behavior on the
                 // pre-existing paragraph/list cascade until separately proven,
-                // and keep it behind the admission gate when TIstd support is
-                // broadened later.
+                // and record it when TIstd support is broadened later.
                 self.unsupported_paragraph_properties = true;
                 props.clear_alignment();
             }
@@ -699,12 +737,11 @@ impl<'a> Formatting<'a> {
                 // MS-DOC 2.6.2 sprmPIstd preserves NumRM; 2.9.338 forbids
                 // preserved properties in UpxPapx. Empty history is a safe
                 // display no-op only at legal direct/piece/list-level origins,
-                // never in a paragraph style (including a linked list style).
+                // never in a paragraph style.
                 if code == 0xc645
                     && matches!(
                         if is_piece { piece_origin } else { origin },
                         paragraph::FrameOrigin::ParagraphStyle(_)
-                            | paragraph::FrameOrigin::LinkedListStyle(_)
                     )
                 {
                     return Err(unsupported(
@@ -715,12 +752,19 @@ impl<'a> Formatting<'a> {
                 if code == 0x2441 {
                     // Properties::apply validated this Bool8 operand above.
                     direct_properties.bidi = Some(operand[0] == 1);
+                } else if code == 0x460b
+                    || (code == 0x260a
+                        && !matches!(origin, paragraph::FrameOrigin::ParagraphStyle(_)))
+                {
+                    direct_properties.selects_list = true;
                 } else if matches!(code, 0x2403 | 0x2461) {
                     // Properties::apply validated the alignment enum above.
                     direct_properties.alignment = Some((code, operand[0]));
                 } else if matches!(code, 0x840e | 0x840f | 0x845d | 0x845e | 0x8411 | 0x8460) {
                     // Properties::apply validated the signed XAS operand above.
                     direct_properties.push_absolute_indent((code, u16_at(operand, 0)? as i16));
+                } else if matches!(code, 0xc60d | 0xc615) {
+                    direct_properties.tabs.push((code, operand.to_vec()));
                 }
                 Ok(())
             },
@@ -925,7 +969,7 @@ impl<'a> Formatting<'a> {
                     // its malformed Style origin: a disabled value leaves the
                     // text bullet, a legal later layer replaces it, and only
                     // an enabled one still winning after the run's cascade is
-                    // refused (see `run_properties_with_table`).
+                    // recorded (see `run_properties_with_table`).
                     props.apply(code, operand, &baseline)?;
                     props.stamp_picture_bullet(code, character::BulletOrigin::Style(id));
                     continue;
@@ -1007,7 +1051,7 @@ impl<'a> Formatting<'a> {
         // MS-DOC 2.6.1: a picture bullet is displayed only through a numbered
         // paragraph's marker. A winning enabled fPicBullet on any other
         // character (a text run, or the mark of a paragraph without
-        // numbering) has no consumer and keeps the model unsupported.
+        // numbering) has no consumer and is left out.
         if props.picture_bullet().picture_enabled() {
             self.unsupported_character_properties = true;
         }
@@ -1057,7 +1101,7 @@ impl<'a> Formatting<'a> {
         }
         if props.picture_bullet().style_enabled() {
             // A style-placed (MS-DOC 2.9.336) enabled picture bullet that no
-            // legal layer replaced keeps the atomic unsupported refusal.
+            // legal layer replaced is left out as well.
             self.unsupported_character_properties = true;
         }
         Ok(props)
@@ -1419,6 +1463,7 @@ mod tests {
             unsupported_table_properties: false,
             final_view: false,
             structural_deletion: false,
+            names_sources: false,
             plain_html_blocks: false,
             revision_authors: Some(&[][..]).into(),
         }
@@ -3446,17 +3491,15 @@ mod tests {
         let mut operand = [0u8; 129];
         operand[0] = 128;
         let prl = [vec![0x45, 0xc6], operand.to_vec()].concat();
-        for origin in [
-            paragraph::FrameOrigin::ParagraphStyle(0),
-            paragraph::FrameOrigin::LinkedListStyle(0),
-        ] {
-            let mut formatting = empty();
-            let error = formatting
-                .apply_paragraph_from(&mut paragraph::Properties::default(), &prl, origin)
-                .err()
-                .unwrap();
-            assert!(error.contains("placed in a paragraph style"), "{error}");
-        }
+        let error = empty()
+            .apply_paragraph_from(
+                &mut paragraph::Properties::default(),
+                &prl,
+                paragraph::FrameOrigin::ParagraphStyle(0),
+            )
+            .err()
+            .unwrap();
+        assert!(error.contains("placed in a paragraph style"), "{error}");
         let mut formatting = observed_table_style_formatting();
         formatting.styles[7].as_mut().unwrap().papx = leaked(prl.clone());
         assert!(formatting
@@ -4621,8 +4664,7 @@ mod tests {
             Some(FrameOrigin::ParagraphStyle(1))
         );
         assert_eq!(cached.origin(FrameProperty::Height), None);
-        // MS-DOC list PAPX follows direct/PCD, while linked styles have their
-        // own provenance even when they write the same inherited value.
+        // MS-DOC list PAPX follows direct/PCD.
         f.numbering = level_paragraph_formatting(vec![0x1a, 0x84, 64, 1]);
         f.numbering.lists[0].styles[0] = 1;
         let listed = resolve(&mut f, 100, 1, &[&list_piece(1)]);
@@ -4637,7 +4679,7 @@ mod tests {
         );
         assert_eq!(
             listed.origin(FrameProperty::Y),
-            Some(FrameOrigin::LinkedListStyle(0))
+            Some(FrameOrigin::ParagraphStyle(0))
         );
     }
 
@@ -4839,14 +4881,11 @@ mod tests {
         assert_eq!((frame.v_anchor.as_str(), frame.y), ("margin", Some(0.05)));
         assert!(paragraph.native_frame.is_some());
         assert!(!f.unsupported_paragraph_properties);
-        // An inline Y stays a gap the story gates.
-        let piece = [0x18, 0x84, 36, 0];
+        // The unmeasured frames left of the text are a gap the story gates.
+        let piece = [0x1b, 0x26, 0x80];
         let paragraph = f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
         assert!(paragraph.paragraph.frame_pr.is_none());
-        assert_eq!(
-            paragraph.frame_gap,
-            Some(paragraph::FrameGap::InlineVerticalPosition)
-        );
+        assert_eq!(paragraph.frame_gap, Some(paragraph::FrameGap::LeftOfText));
         let piece = [0x1b, 0x26, 0x60, 0x19, 0x84, 2, 0];
         let paragraph = f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
         assert!(paragraph.frame_gap.is_none());
@@ -5007,12 +5046,16 @@ mod tests {
             .direct_text_run(0, None, 100, 1, &[&hidden], "hidden".into())
             .unwrap()
             .is_none());
-        let picture = [0x55, 0x08, 1, 0x03, 0x6a, 123, 0, 0, 0, 0x3c, 0x08, 1];
+        // sprmCHpsPos -10: 5 pt below the baseline.
+        let picture = [
+            0x55, 0x08, 1, 0x03, 0x6a, 123, 0, 0, 0, 0x45, 0x48, 0xf6, 0xff, 0x3c, 0x08, 1,
+        ];
         let facts = f
             .direct_inline_picture_facts(0, None, 100, 1, &[&picture])
             .unwrap();
         assert_eq!(facts.location, Some(123));
         assert!(facts.vanish);
+        assert_eq!(facts.position, Some(-5.0));
         let special = [0x55, 0x08, 1];
         let host = f
             .direct_anchor_host_metrics(0, None, 100, 1, &[&special])
@@ -5159,6 +5202,120 @@ mod tests {
     }
 
     #[test]
+    fn a_list_paragraph_takes_nothing_from_the_style_its_level_is_linked_to() {
+        let style = |papx| {
+            Some(Style {
+                kind: 1,
+                base: 0xfff,
+                chpx: &[],
+                papx,
+                table: None,
+                language_compatibility: StyleLanguageCompatibility::default(),
+            })
+        };
+        let mut f = empty();
+        f.styles = vec![
+            // Linked: centered, left 1440, tab at 4320, keep next, page
+            // break before, 2 pt before, contextual spacing.
+            style(&[
+                0x61, 0x24, 1, 0x5e, 0x84, 0xa0, 5, 0x0d, 0xc6, 5, 0, 1, 0xe0, 0x10, 0, 0x06, 0x24,
+                1, 0x07, 0x24, 1, 0x13, 0xa4, 40, 0, 0x6d, 0x24, 1,
+            ]),
+            style(&[]),
+        ];
+        f.numbering = one_level_list(0, &[]);
+        let mut facts = |istd, piece: &[u8]| {
+            let listed = f.direct_paragraph(istd, None, 0, 1, &[piece]).unwrap();
+            assert!(listed.numbering.is_some());
+            let p = listed.paragraph;
+            (
+                p.alignment,
+                p.indent_left,
+                p.tab_stops.len(),
+                p.keep_next,
+                p.page_break_before,
+                p.space_before,
+                p.contextual_spacing,
+            )
+        };
+        assert_eq!(
+            facts(1, &list_piece(1)),
+            ("left".into(), 0.0, 0, false, false, 0.0, false)
+        );
+        // As the paragraph's own style it applies, below direct properties.
+        let direct = [&list_piece(1)[..], &[0x06, 0x24, 0, 0x13, 0xa4, 140, 0]].concat();
+        assert_eq!(
+            facts(0, &direct),
+            ("center".into(), 72.0, 1, false, true, 7.0, true)
+        );
+    }
+
+    #[test]
+    fn indents_of_the_style_that_selects_the_list_override_the_level() {
+        let style = |base, papx| {
+            Some(Style {
+                kind: 1,
+                base,
+                chpx: &[],
+                papx,
+                table: None,
+                language_compatibility: StyleLanguageCompatibility::default(),
+            })
+        };
+        let mut f = empty();
+        f.styles = vec![
+            // Left 408, hanging 204; no list.
+            style(0xfff, &[0x5e, 0x84, 0x98, 1, 0x60, 0x84, 0x34, 0xff]),
+            // The same indents and the list.
+            style(
+                0xfff,
+                &[
+                    0x0b, 0x46, 1, 0, 0x5e, 0x84, 0x98, 1, 0x60, 0x84, 0x34, 0xff,
+                ],
+            ),
+            // Based on the list style: left 600.
+            style(1, &[0x5e, 0x84, 0x58, 2]),
+            // Based on the indented style: the list.
+            style(0, &[0x0b, 0x46, 1, 0]),
+            // Based on the list style: only the level.
+            style(1, &[0x0a, 0x26, 0]),
+        ];
+        // Level: left 360, hanging 360.
+        f.numbering = level_paragraph_formatting(vec![0x5e, 0x84, 0x68, 1, 0x60, 0x84, 0x98, 0xfe]);
+        f.numbering.lists[0].styles = [0xfff; 9];
+        let mut indents = |istd, piece: &[u8]| {
+            let listed = f.direct_paragraph(istd, None, 0, 1, &[piece]).unwrap();
+            assert!(listed.numbering.is_some());
+            (listed.paragraph.indent_left, listed.paragraph.indent_first)
+        };
+        assert_eq!(indents(1, &[]), (20.4, -10.2));
+        assert_eq!(indents(2, &[]), (30.0, -10.2));
+        // Direct indents stay highest, each axis for itself.
+        assert_eq!(indents(1, &[0x5e, 0x84, 0xc8, 0]), (10.0, -10.2));
+        // The level overrides a style below the one that selects the list,
+        // and every style when the paragraph selects it.
+        assert_eq!(indents(3, &[]), (18.0, -18.0));
+        assert_eq!(indents(0, &list_piece(1)), (18.0, -18.0));
+        assert_eq!(indents(1, &list_piece(1)), (18.0, -18.0));
+        // So does a level the paragraph states alone, but not one of a style.
+        assert_eq!(indents(1, &[0x0a, 0x26, 0]), (18.0, -18.0));
+        assert_eq!(indents(4, &[]), (20.4, -10.2));
+
+        // Removing the list drops the indents of all styles, but not those
+        // stated with the removal. Without a list there is nothing to remove.
+        let mut removed = |istd, rest: &[u8]| {
+            let piece = [list_piece(0), rest.to_vec()].concat();
+            let plain = f.direct_paragraph(istd, None, 0, 1, &[&piece]).unwrap();
+            assert!(plain.numbering.is_none());
+            (plain.paragraph.indent_left, plain.paragraph.indent_first)
+        };
+        assert_eq!(removed(1, &[]), (0.0, 0.0));
+        assert_eq!(removed(3, &[]), (0.0, 0.0));
+        assert_eq!(removed(1, &[0x5e, 0x84, 0x68, 1]), (18.0, 0.0));
+        assert_eq!(removed(0, &[]), (20.4, -10.2));
+    }
+
+    #[test]
     fn list_marker_hint_patch_can_cancel_and_level_chpx_can_override_it() {
         let marker_hint = |level_chpx: &'static [u8]| {
             let mut f = empty();
@@ -5260,6 +5417,39 @@ mod tests {
             .direct_text_run(0, None, 0, 1, &[], "x".into())
             .unwrap_err()
             .contains("outside CLX"));
+    }
+
+    #[test]
+    fn tab_stops_of_the_paragraph_and_the_list_style_hold_against_the_level() {
+        let mut f = empty();
+        // The style selects the list, with a list tab at 300.
+        f.styles = vec![Some(Style {
+            kind: 1,
+            base: 0xfff,
+            chpx: &[],
+            papx: &[0x0b, 0x46, 1, 0, 0x0d, 0xc6, 5, 0, 1, 0x2c, 1, 6],
+            table: None,
+            language_compatibility: StyleLanguageCompatibility::default(),
+        })];
+        // The level: a list tab at 360.
+        f.numbering = level_paragraph_formatting(vec![0x0d, 0xc6, 5, 0, 1, 0x68, 1, 6]);
+        f.numbering.lists[0].styles = [0xfff; 9];
+        let mut stops = |piece: &[u8]| -> Vec<f64> {
+            let listed = f.direct_paragraph(0, None, 0, 1, &[piece]).unwrap();
+            listed
+                .paragraph
+                .tab_stops
+                .iter()
+                .map(|tab| tab.pos)
+                .collect()
+        };
+        assert_eq!(stops(&[]), [15.0, 18.0]);
+        // The paragraph deletes the stop of the level and adds one at 400.
+        let change = [0x0d, 0xc6, 7, 1, 0x68, 1, 1, 0x90, 1, 6];
+        assert_eq!(stops(&change), [15.0, 20.0]);
+        // A list the paragraph selects replaces the list tab of the style.
+        assert_eq!(stops(&list_piece(1)), [18.0]);
+        assert_eq!(stops(&[list_piece(1), change.to_vec()].concat()), [20.0]);
     }
 
     #[test]

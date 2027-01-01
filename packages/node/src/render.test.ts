@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { installOffscreenCanvasShim, installImageBitmapShim } from './render';
+import { installOffscreenCanvasShim, installImageBitmapShim, withNodeCanvasRuntime } from './render';
 import type { NodeCanvasFactory } from './render';
 import { loadSkiaForTests } from './test-imports';
 
@@ -104,6 +104,88 @@ describe.skipIf(!skia)('installOffscreenCanvasShim', () => {
     expect(outside[3]).toBeLessThan(255);
     restore();
     delete g.OffscreenCanvas;
+  });
+
+  it('blurs with the CSS deviation during a render, whatever the canvas does natively', async () => {
+    const spread = () => {
+      const ctx = factory.createCanvas(200, 200).getContext('2d') as unknown as CanvasRenderingContext2D;
+      ctx.filter = 'blur(12px)';
+      ctx.fillRect(100, 0, 100, 200);
+      const row = ctx.getImageData(0, 100, 100, 1).data;
+      let beyond = 0;
+      for (let i = 3; i < row.length; i += 4) beyond += row[i] / 255;
+      return beyond * Math.sqrt(2 * Math.PI);
+    };
+    const native = spread();
+    expect(Math.abs(await withNodeCanvasRuntime(factory, async () => spread()) - 12)).toBeLessThan(1);
+    expect(spread()).toBe(native);
+  });
+
+  it('scales the blur of a canvas that takes twice the deviation', async () => {
+    class HalvingContext {
+      native = '';
+      get filter() { return this.native; }
+      set filter(value: string) { this.native = value; }
+      fillRect() {}
+      // The columns before an edge blurred with half the length asked for.
+      getImageData(_x: number, _y: number, w: number, h: number) {
+        const deviation = Number(/[\d.]+/.exec(this.native)?.[0]) / 2;
+        const data = new Uint8ClampedArray(w * h * 4);
+        for (let x = 0; x < w; x++) {
+          let share = 0;
+          for (let d = w - x - 0.5; d < 6 * deviation; d += 0.1) {
+            share += 0.1 * Math.exp(-((d / deviation) ** 2) / 2) / (deviation * Math.sqrt(2 * Math.PI));
+          }
+          data[x * 4 + 3] = 255 * share;
+        }
+        return { data };
+      }
+    }
+    const halving = { createCanvas: () => ({ getContext: () => new HalvingContext() }) } as unknown as NodeCanvasFactory;
+    const ctx = new HalvingContext();
+    await withNodeCanvasRuntime(halving, async () => { ctx.filter = 'blur(6px)'; });
+    expect(Number(/[\d.]+/.exec(ctx.native)?.[0])).toBeCloseTo(12, 0);
+    ctx.filter = 'blur(6px)';
+    expect(ctx.native).toBe('blur(6px)');
+  });
+
+  it.each([10, -1, 0])('measures one unit of %s px letter spacing per character, as a browser', async (spacing) => {
+    const context = () => factory.createCanvas(200, 40).getContext('2d') as unknown as CanvasRenderingContext2D;
+    const extra = (ctx: CanvasRenderingContext2D, text: string) => {
+      ctx.font = '20px sans-serif';
+      ctx.letterSpacing = '0px';
+      const { width, actualBoundingBoxRight } = ctx.measureText(text);
+      ctx.letterSpacing = `${spacing}px`;
+      const spaced = ctx.measureText(text);
+      expect(spaced.actualBoundingBoxRight - actualBoundingBoxRight).toBeCloseTo(spaced.width - width, 3);
+      expect(spaced.fontBoundingBoxAscent).toBeGreaterThan(0);
+      return spaced.width - width;
+    };
+    await withNodeCanvasRuntime(factory, async () => {
+      const ctx = context();
+      for (const text of ['I', 'IN', 'I N', ' ']) expect(extra(ctx, text)).toBeCloseTo(text.length * spacing, 3);
+      ctx.letterSpacing = `${spacing}px`;
+      expect(ctx.measureText('').width).toBe(0);
+    });
+  });
+
+  it.each([1, 0])('corrects letter spacing only where the canvas adds %s extra unit', async (units) => {
+    class Context {
+      letterSpacing = '0px';
+      measureText(text: string) {
+        const width = text.length * 7 + (text.length + units) * parseFloat(this.letterSpacing);
+        return { width, actualBoundingBoxRight: width };
+      }
+    }
+    const native = Context.prototype.measureText;
+    const fake = { createCanvas: () => ({ getContext: () => new Context() }) } as unknown as NodeCanvasFactory;
+    const ctx = new Context();
+    ctx.letterSpacing = '3px';
+    await withNodeCanvasRuntime(fake, async () => {
+      expect(ctx.measureText('IN').width).toBe(20);
+      expect(Context.prototype.measureText === native).toBe(units === 0);
+    });
+    expect(Context.prototype.measureText).toBe(native);
   });
 
   it('shimmed OffscreenCanvas works as a drawImage source onto another canvas', () => {

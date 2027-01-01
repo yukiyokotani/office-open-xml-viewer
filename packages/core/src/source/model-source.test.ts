@@ -7,6 +7,7 @@ import {
   beginModelSourceLoad,
   copyModelSourceBytes,
   MODEL_SOURCE_MODULE_PROTOCOL,
+  modelSourceWorker,
   openModelSourceModule,
   selectModelSource,
   selectNamedModelSource,
@@ -223,5 +224,18 @@ describe('selectNamedModelSource', () => {
     const shared = claiming(true);
     expect(selectNamedModelSource([shared, shared], 'pptx', new Uint8Array())).toEqual({ source: shared, slot: 0 });
     expect(shared.claim).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('modelSourceWorker', () => {
+  it('never starts the OOXML parser, so a source document holds one WASM instance', () => {
+    const postMessage = vi.fn();
+    const load = { module: descriptor('https://example.test/source.mjs'), transfer: [], release: vi.fn() };
+    const worker = modelSourceWorker({ postMessage } as unknown as Worker, {
+      discriminator: 'type', load, parseMessage: (wire) => ({ ...wire, source: load.module }),
+    });
+    worker.postMessage({ type: 'init', wasmUrl: 'https://example.test/docx.wasm' });
+    worker.postMessage({ type: 'parse', id: 1 });
+    expect(postMessage.mock.calls).toEqual([[{ type: 'parse', id: 1, source: load.module }, []]]);
   });
 });

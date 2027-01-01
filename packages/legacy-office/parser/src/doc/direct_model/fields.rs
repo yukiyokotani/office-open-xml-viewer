@@ -1653,8 +1653,8 @@ mod tests {
             serde_json::to_value(nodes).unwrap(),
             serde_json::json!([{
                 "kind": "fraction",
-                "num": [{ "kind": "run", "text": "1", "style": "roman" }],
-                "den": [{ "kind": "run", "text": "2", "style": "roman" }],
+                "num": [{ "kind": "run", "text": "1", "style": "roman", "__nor": true }],
+                "den": [{ "kind": "run", "text": "2", "style": "roman", "__nor": true }],
             }])
         );
     }

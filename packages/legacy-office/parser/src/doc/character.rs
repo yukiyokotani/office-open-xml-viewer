@@ -39,17 +39,6 @@ mod picture_bullet;
 pub(in crate::doc) use picture_bullet::PbiGrf;
 pub(in crate::doc) use picture_bullet::{BulletOrigin, EnabledPictureBullet, PictureBullet};
 
-/// MS-DOC 2.9.129 LBCOperand of a U+000B line break.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::doc) enum LineBreakClear {
-    /// lbrNone: an ordinary break.
-    None,
-    /// lbrLeft or lbrRight: clears by the break's logical side of an object.
-    Side,
-    /// lbrBoth: the next line no object breaks.
-    Both,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Properties {
     values: BTreeMap<&'static str, String>,
@@ -685,7 +674,7 @@ impl Properties {
                 // Bullet Pictures document; 2.9.176 PbiGrfOperand fPicBullet
                 // enables it. Both are retained as typed facts. A clear
                 // fPicBullet leaves the text bullet in place; an enabled one
-                // is displayed or refused by its consumer (see
+                // is displayed or left out by its consumer (see
                 // `picture_bullet`).
                 return Ok(self
                     .picture_bullet

@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderDocumentToCanvas } from './renderer.js';
 import type { BodyElement, DocxDocumentModel, SectionProps } from './types';
 
-// Work bound for the distribute/lowKashida CJK refusal of
-// WORD_JUSTIFIED_INTERWORD_COMPRESSION: a refused multi-piece CJK unit is
-// recorded once, so its later pieces are not collected again on that line.
+// Work bound for the units of a justified CJK paragraph of many styled pieces.
+// Under WORD_MODE15_JUSTIFIED_SHARES (both, distribute) a unit ends at the first
+// seam where the line may end. The lowKashida refusal of
+// WORD_JUSTIFIED_INTERWORD_COMPRESSION is recorded once, so its later pieces
+// are not collected again on that line.
 const collected = vi.hoisted(() => ({ followers: 0 }));
 vi.mock('./line-breaker/line-gaps.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('./line-breaker/line-gaps.js')>();
@@ -69,14 +71,14 @@ async function followersFor(runCount: number, alignment: string): Promise<number
   return collected.followers;
 }
 
-describe('distribute CJK compression refusal work', () => {
-  it('collects styled CJK pieces no more often than a justified paragraph does', async () => {
-    // A refused multi-piece unit is recorded once, as the both/justify
-    // refusal records it; without that record the distribute/lowKashida
-    // refusal re-collected every later piece (about 30 times the work here).
-    const justified = await followersFor(512, 'both');
-    for (const alignment of ['distribute', 'lowKashida']) {
-      expect.soft(await followersFor(512, alignment), alignment).toBeLessThanOrEqual(justified);
+describe('justified CJK compression unit work', () => {
+  it('collects each styled CJK piece a few times at most', async () => {
+    // A refused unit reaches over four lines (overlong-window.ts WINDOW_LINES)
+    // and is collected once on each line, so a piece is collected four times.
+    // Collected again for every piece, it would be over a hundred times.
+    const count = 512;
+    for (const alignment of ['both', 'distribute', 'lowKashida']) {
+      expect.soft(await followersFor(count, alignment), alignment).toBeLessThanOrEqual(4 * count);
     }
   });
 });

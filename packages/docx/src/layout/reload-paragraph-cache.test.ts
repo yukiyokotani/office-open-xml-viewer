@@ -503,21 +503,46 @@ describe('reuse of paragraph measurements by the next document', () => {
     }
   });
 
-  it('does its work after the load, and forgets a while after the last document', () => {
+  it('does its work after the load, and forgets a while after the document', () => {
     const first = load();
     acquire(first, paragraphOf());
     expect(reloadParagraphCacheUsage().paragraphs).toBe(0);
-    vi.advanceTimersByTime(SETTLED_MS);
-    expect(reloadParagraphCacheUsage().paragraphs).toBe(1);
-    const second = load();
-    first.session.release();
     vi.advanceTimersByTime(10 * RETENTION_MS);
     expect(reloadParagraphCacheUsage().paragraphs).toBe(1);
-    second.session.release();
+    first.session.release();
+    // A second destroy() starts no other time.
     vi.advanceTimersByTime(RETENTION_MS - 1);
+    first.session.release();
     expect(reloadParagraphCacheUsage().paragraphs).toBe(1);
     vi.advanceTimersByTime(1);
     expect(reloadParagraphCacheUsage()).toEqual({ paragraphs: 0, bytes: 0 });
+  });
+
+  it('forgets a closed document while another stays open, except what that one used', () => {
+    const shared = () => paragraphOf([run('Shared words')]);
+    const first = load();
+    acquire(first, shared());
+    acquire(first, paragraphOf());
+    const open = load();
+    acquire(open, shared());
+    acquire(open, paragraphOf([run('Own words')]));
+    vi.advanceTimersByTime(SETTLED_MS);
+    expect(reloadParagraphCacheUsage().paragraphs).toBe(3);
+    first.session.release();
+    vi.advanceTimersByTime(RETENTION_MS - 1);
+    // Reopened within the time: found, and its own from here on.
+    const again = load();
+    acquire(again, paragraphOf());
+    expect(measuredWords(again)).toBe(false);
+    vi.advanceTimersByTime(RETENTION_MS);
+    expect(reloadParagraphCacheUsage().paragraphs).toBe(3);
+    again.session.release();
+    vi.advanceTimersByTime(RETENTION_MS);
+    expect(reloadParagraphCacheUsage().paragraphs).toBe(2);
+    const last = load();
+    acquire(last, shared());
+    acquire(last, paragraphOf([run('Own words')]));
+    expect(measuredWords(last)).toBe(false);
   });
 
   it('drops what a destroyed document still had to keep when its time is over', () => {
@@ -552,7 +577,7 @@ describe('reuse of paragraph measurements by the next document', () => {
         acquire(next, paragraphOf([run(`${releasedFirst} other ${turn}`)]));
         vi.advanceTimersByTime(200);
       }
-      vi.advanceTimersByTime(10 * SETTLED_MS);
+      vi.advanceTimersByTime(SETTLED_MS);
       expect(reloadParagraphCacheUsage().paragraphs).toBe(paragraphs + 5);
     }
     now.mockRestore();
@@ -630,20 +655,27 @@ describe('reuse of paragraph measurements by the next document', () => {
     expect(bytesOf(() => facts) * 10).toBeLessThan(bytesOf(() => [...facts]));
   });
 
-  it('stays within its size and prefers the document in use', () => {
-    const link = 'x'.repeat(MAX_RETAINED_BYTES / 10);
-    const first = load();
-    for (let index = 0; index < 40; index++) acquire(first, paragraphOf([run(`words ${index}`, { hyperlink: link })]));
-    vi.advanceTimersByTime(SETTLED_MS);
-    const { bytes, paragraphs } = reloadParagraphCacheUsage();
-    expect(bytes).toBeLessThanOrEqual(MAX_RETAINED_BYTES);
-    expect(paragraphs).toBeLessThan(40);
+  it('stays within its size, half of it for one document, and prefers the document in use', () => {
+    const link = 'x'.repeat(MAX_RETAINED_BYTES / 20);
+    const open = (name: string) => {
+      const document = load();
+      for (let index = 0; index < 40; index++) acquire(document, paragraphOf([run(`${name} ${index}`, { hyperlink: link })]));
+      vi.advanceTimersByTime(SETTLED_MS);
+      return reloadParagraphCacheUsage();
+    };
+    const { bytes, paragraphs } = open('first');
+    expect(paragraphs).toBeLessThan(20);
+    expect(bytes).toBeLessThanOrEqual(MAX_RETAINED_BYTES / 2);
+    // The next long document takes the rest, and room from the older one.
+    for (const name of ['second', 'third']) {
+      expect(open(name).bytes).toBeGreaterThan(MAX_RETAINED_BYTES / 2);
+      expect(reloadParagraphCacheUsage().bytes).toBeLessThanOrEqual(MAX_RETAINED_BYTES);
+    }
     const next = load();
-    acquire(next, paragraphOf([run('Newer words')]));
-    vi.advanceTimersByTime(SETTLED_MS);
-    expect(reloadParagraphCacheUsage().bytes).toBeLessThanOrEqual(MAX_RETAINED_BYTES);
-    const third = load();
-    acquire(third, paragraphOf([run('Newer words')]));
-    expect(measuredWords(third)).toBe(false);
+    acquire(next, paragraphOf([run('third 0', { hyperlink: link })]));
+    expect(measuredWords(next)).toBe(false);
+    expect(next.measured.some((text) => text.includes('third'))).toBe(false);
+    acquire(next, paragraphOf([run('first 0', { hyperlink: link })]));
+    expect(next.measured.some((text) => text.includes('first'))).toBe(true);
   });
 });

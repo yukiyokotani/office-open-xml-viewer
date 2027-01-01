@@ -91,38 +91,43 @@ describe('pptxUnderlineDashArray (§20.1.10.82 ST_TextUnderlineType)', () => {
   });
 });
 
-// Byte-for-byte equivalence with the former inline shape-stroke implementation
-// (paint.ts DASH_PATTERNS, §20.1.10.49 ST_PresetLineDashVal, lw-relative). The
-// old applyStroke did `DASH_PATTERNS[style].map(v => v * lw)`. All 10 non-solid
-// enum members map to a non-empty pattern; solid / unknown map to [].
+// §20.1.10.49 gives every member a bit pattern (1 on, 0 off), one bit per line
+// width. All 10 non-solid members map to a non-empty pattern; solid / unknown
+// map to [].
 describe('pptxPresetDashArray (§20.1.10.49 ST_PresetLineDashVal, shape borders)', () => {
   const lw = 2;
-  // The exact relative table that used to live inline in paint.ts.
-  const RELATIVE: Record<string, number[]> = {
-    dash: [6, 3],
-    dot: [1.5, 3],
-    dashDot: [6, 3, 1.5, 3],
-    lgDash: [10, 4],
-    lgDashDot: [10, 4, 1.5, 4],
-    lgDashDotDot: [10, 4, 1.5, 4, 1.5, 4],
-    sysDash: [4, 2],
-    sysDot: [1, 2],
-    sysDashDot: [4, 2, 1, 2],
-    sysDashDotDot: [4, 2, 1, 2, 1, 2],
+  const BITS: Record<string, string> = {
+    dash: '1111000',
+    dot: '1000',
+    dashDot: '11110001000',
+    lgDash: '11111111000',
+    lgDashDot: '111111110001000',
+    lgDashDotDot: '1111111100010001000',
+    sysDash: '1110',
+    sysDot: '10',
+    sysDashDot: '111010',
+    sysDashDotDot: '11101010',
   };
 
-  it.each(Object.entries(RELATIVE))(
-    'maps %s to the lw-scaled pattern (byte-identical to the old inline map)',
-    (style, relative) => {
-      expect(pptxPresetDashArray(style, lw)).toEqual(relative.map((v) => v * lw));
-    },
-  );
+  it.each(Object.entries(BITS))('maps %s to the runs of its bit pattern', (style, bits) => {
+    const runs = [...bits.matchAll(/1+|0+/g)].map(([run]) => run.length * lw);
+    expect(pptxPresetDashArray(style, lw)).toEqual(runs);
+  });
+
+  // The operators PowerPoint and Excel write for lines of 2, 1 and 2.5 pt.
+  it('counts round and square caps to the length of a dash', () => {
+    expect(pptxPresetDashArray('sysDot', 2, 'rnd')).toEqual([0, 4]);
+    expect(pptxPresetDashArray('sysDash', 1, 'round')).toEqual([2, 2]);
+    expect(pptxPresetDashArray('dash', 2.5, 'sq')).toEqual([7.5, 10]);
+    expect(pptxPresetDashArray('dash', 2, 'flat')).toEqual([8, 6]);
+    expect(pptxPresetDashArray('dash', 2, 'butt')).toEqual([8, 6]);
+  });
 
   it('covers all 10 non-solid ST_PresetLineDashVal members', () => {
     // Regression guard for the table's completeness (sysDashDotDot was missing,
     // which rendered that border as solid). solid is filtered upstream ⇒ [].
-    expect(Object.keys(RELATIVE)).toHaveLength(10);
-    for (const style of Object.keys(RELATIVE)) {
+    expect(Object.keys(BITS)).toHaveLength(10);
+    for (const style of Object.keys(BITS)) {
       expect(pptxPresetDashArray(style, lw).length).toBeGreaterThan(0);
     }
   });
@@ -133,8 +138,8 @@ describe('pptxPresetDashArray (§20.1.10.49 ST_PresetLineDashVal, shape borders)
   });
 
   it('scales with the line width', () => {
-    expect(pptxPresetDashArray('sysDash', 3)).toEqual([12, 6]);
-    expect(pptxPresetDashArray('dash', 1)).toEqual([6, 3]);
+    expect(pptxPresetDashArray('sysDash', 3)).toEqual([9, 3]);
+    expect(pptxPresetDashArray('dash', 1)).toEqual([4, 3]);
   });
 });
 
@@ -151,7 +156,7 @@ describe('drawingmlLineDashArray (§20.1.8.21-22 custom dash)', () => {
   });
 
   it('uses the preset only when custom dash is absent', () => {
-    expect(drawingmlLineDashArray(undefined, 'dash', 2)).toEqual([12, 6]);
+    expect(drawingmlLineDashArray(undefined, 'dash', 2)).toEqual([8, 6]);
   });
 
   it('retains a zero-length round-cap dot and rejects only a zero-advance pair', () => {
@@ -174,7 +179,7 @@ describe('drawingmlLineDashArray (§20.1.8.21-22 custom dash)', () => {
 
 describe('shapeStrokeDashArray — normalized presets and VML numeric sequences', () => {
   it('keeps the PPTX preset contract unchanged', () => {
-    expect(shapeStrokeDashArray('sysDashDot', 2)).toEqual([8, 4, 2, 4]);
+    expect(shapeStrokeDashArray('sysDashDot', 2)).toEqual([6, 2, 2, 2]);
   });
 
   it('discards the final value from an odd VML numeric sequence (Part 4 §19.1.2.21)', () => {

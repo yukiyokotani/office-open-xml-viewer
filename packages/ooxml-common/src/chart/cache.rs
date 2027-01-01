@@ -867,11 +867,8 @@ pub(super) fn collect_dlbl_range_cache(ser_node: Node) -> std::collections::Hash
                     let Some(idx) = pt.attribute("idx").and_then(|v| v.parse::<u32>().ok()) else {
                         continue;
                     };
-                    let v = child(pt, "v")
-                        .and_then(|n| n.text())
-                        .unwrap_or("")
-                        .to_string();
-                    map.insert(idx, v);
+                    let v = child(pt, "v").and_then(|n| n.text()).unwrap_or("");
+                    map.insert(idx, xstring(v));
                 }
             }
         }
@@ -987,6 +984,7 @@ pub(super) fn parse_data_label_rich_body(
                 font_face: None,
                 language: None,
                 baseline: None,
+                letter_spacing: None,
                 paragraph_align: None,
             });
             scalar_count += 1;
@@ -1010,6 +1008,7 @@ pub(super) fn parse_data_label_rich_body(
                     font_face: None,
                     language: None,
                     baseline: None,
+                    letter_spacing: None,
                     paragraph_align: paragraph_align.clone(),
                 });
                 scalar_count += 1;
@@ -1341,6 +1340,7 @@ pub(super) fn parse_series_data_labels(
         resolver,
         cellrange_cache,
         allow_label_paints,
+        None,
     )
 }
 
@@ -1349,6 +1349,7 @@ pub(super) fn parse_series_data_labels_with_paint_policy(
     resolver: &dyn ColorResolver,
     cellrange_cache: &std::collections::HashMap<u32, String>,
     chart_allows_label_paints: bool,
+    omitted_switches: Option<bool>,
 ) -> (Option<ChartSeriesDataLabels>, Vec<ChartDataLabelOverride>) {
     let Some(d_lbls) = child(ser_node, "dLbls") else {
         return (None, Vec::new());
@@ -1358,6 +1359,7 @@ pub(super) fn parse_series_data_labels_with_paint_policy(
         resolver,
         cellrange_cache,
         chart_allows_label_paints,
+        omitted_switches,
     )
 }
 
@@ -1366,21 +1368,38 @@ pub(super) fn parse_data_labels_node_with_paint_policy(
     resolver: &dyn ColorResolver,
     cellrange_cache: &std::collections::HashMap<u32, String>,
     chart_allows_label_paints: bool,
+    omitted_switches: Option<bool>,
 ) -> (Option<ChartSeriesDataLabels>, Vec<ChartDataLabelOverride>) {
     let allow_label_paints =
         chart_allows_label_paints && label_paint_recipes_within_budget(label_shape_nodes(d_lbls));
 
     // CT_Boolean show-flag: element present ⇒ true unless `val` explicitly
-    // disables it (§21.2.2, dml-chart.xsd `val` default `true`); element absent
-    // ⇒ false (the flag defaults off when the deck names no show-flag element).
-    let bool_attr = |n: Node, name: &str| bool_child(n, name).unwrap_or(false);
+    // disables it (§21.2.2, dml-chart.xsd `val` default `true`); an absent one
+    // is as the writer of the file leaves it out. `<c:delete>` stands for all.
+    // Left out, a percentage or bubble size counts only where the chart has one.
+    let omitted_flag = omitted_switches.unwrap_or(false) && child(d_lbls, "delete").is_none();
+    let group = d_lbls
+        .ancestors()
+        .map(|node| node.tag_name().name())
+        .find(|name| name.ends_with("Chart"));
+    let bool_attr = |n: Node, name: &str| {
+        bool_child(n, name).unwrap_or(
+            omitted_flag
+                && match name {
+                    "showPercent" => matches!(
+                        group,
+                        Some("pieChart" | "pie3DChart" | "doughnutChart" | "ofPieChart")
+                    ),
+                    "showBubbleSize" => group == Some("bubbleChart"),
+                    _ => true,
+                },
+        )
+    };
 
     let position = child(d_lbls, "dLblPos")
         .and_then(|n| n.attribute("val"))
         .map(|s| s.to_string());
-    let format_code = child(d_lbls, "numFmt")
-        .and_then(|n| n.attribute("formatCode"))
-        .map(|s| s.to_string());
+    let format_code = child(d_lbls, "numFmt").and_then(|n| xstring_attr(n, "formatCode"));
     let separator = child(d_lbls, "separator").map(|n| n.text().unwrap_or("").to_string());
     // defRPr fill / bold / size come from the dLbls-level `<c:txPr>`.
     let txpr = child(d_lbls, "txPr");
@@ -1570,7 +1589,7 @@ pub(super) fn parse_data_labels_node_with_paint_policy(
             text_b_ins_emu: label_body.bottom_inset,
             text_body_authored: label_body.authored.then_some(true),
             text_align,
-            format_code: child(dl, "numFmt").and_then(|node| attr(&node, "formatCode")),
+            format_code: child(dl, "numFmt").and_then(|node| xstring_attr(node, "formatCode")),
             separator: child(dl, "separator").map(|node| node.text().unwrap_or("").to_owned()),
             manual_layout: child(dl, "layout").and_then(extract_manual_layout),
             label_box,
@@ -1758,6 +1777,7 @@ pub(super) fn merge_chart_series_data_labels(
     lower: Option<ChartSeriesDataLabels>,
     higher: Option<ChartSeriesDataLabels>,
     higher_node: Option<Node>,
+    omitted_switches: Option<bool>,
 ) -> Option<ChartSeriesDataLabels> {
     if higher.is_none() {
         return lower;
@@ -1765,22 +1785,25 @@ pub(super) fn merge_chart_series_data_labels(
     let mut merged = lower.unwrap_or_default();
     let higher = higher.expect("checked above");
     let authored_bool = |name: &str| higher_node.is_some_and(|node| child(node, name).is_some());
-    if authored_bool("showVal") {
+    // An omitted flag that is on hides the one of the group.
+    let all_flags = omitted_switches == Some(true) && !authored_bool("delete");
+    let authored_flag = |name: &str| all_flags || authored_bool(name);
+    if authored_flag("showVal") {
         merged.show_val = higher.show_val;
     }
-    if authored_bool("showCatName") {
+    if authored_flag("showCatName") {
         merged.show_cat_name = higher.show_cat_name;
     }
-    if authored_bool("showSerName") {
+    if authored_flag("showSerName") {
         merged.show_ser_name = higher.show_ser_name;
     }
-    if authored_bool("showPercent") {
+    if authored_flag("showPercent") {
         merged.show_percent = higher.show_percent;
     }
-    if authored_bool("showBubbleSize") {
+    if authored_flag("showBubbleSize") {
         merged.show_bubble_size = higher.show_bubble_size;
     }
-    if authored_bool("showLegendKey") {
+    if authored_flag("showLegendKey") {
         merged.show_legend_key = higher.show_legend_key;
     }
     if authored_bool("showLeaderLines") {
@@ -1871,6 +1894,7 @@ pub(super) fn parse_error_bars(
     ser_node: Node,
     series_values: &[Option<f64>],
     resolver: &dyn ColorResolver,
+    omitted_switches: Option<bool>,
 ) -> Vec<ChartErrBars> {
     let mut result = Vec::new();
     let (mut seen_x, mut seen_other) = (false, false);
@@ -1905,8 +1929,10 @@ pub(super) fn parse_error_bars(
             .unwrap_or("fixedVal")
             .to_string();
         // §21.2.2.117 `<c:noEndCap>` — CT_Boolean, so a bare element ⇒ true (no
-        // I-beam end caps); absent ⇒ false (draw end caps by default).
-        let no_end_cap = bool_child(eb, "noEndCap").unwrap_or(false);
+        // I-beam end caps).
+        let no_end_cap = bool_child(eb, "noEndCap")
+            .or(omitted_switches)
+            .unwrap_or(false);
 
         let n_points = series_values.len();
         let mut plus: Vec<Option<f64>> = vec![None; n_points];
@@ -2026,11 +2052,8 @@ pub(super) fn collect_str_cache_positional(ser_node: Node, child_tag: &str) -> V
                     .attribute("idx")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
-                let val = child(pt, "v")
-                    .and_then(|n| n.text())
-                    .unwrap_or("")
-                    .to_string();
-                pts.push((idx, val));
+                let val = child(pt, "v").and_then(|n| n.text()).unwrap_or("");
+                pts.push((idx, xstring(val)));
             }
             let len = pt_count.max(pts.iter().map(|(i, _)| i + 1).max().unwrap_or(0));
             let mut result = vec![String::new(); len];
@@ -2059,11 +2082,8 @@ pub(super) fn collect_str_cache_positional(ser_node: Node, child_tag: &str) -> V
                     .attribute("idx")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0);
-                let val = child(desc, "v")
-                    .and_then(|n| n.text())
-                    .unwrap_or("")
-                    .to_string();
-                pts.push((idx, val));
+                let val = child(desc, "v").and_then(|n| n.text()).unwrap_or("");
+                pts.push((idx, xstring(val)));
             }
             _ => {}
         }
@@ -2139,10 +2159,8 @@ pub(super) fn collect_multi_level_str_cache(
                     else {
                         continue;
                     };
-                    values[index] = child(point, "v")
-                        .and_then(|node| node.text())
-                        .unwrap_or("")
-                        .to_string();
+                    let value = child(point, "v").and_then(|node| node.text());
+                    values[index] = xstring(value.unwrap_or(""));
                 }
                 values
             })

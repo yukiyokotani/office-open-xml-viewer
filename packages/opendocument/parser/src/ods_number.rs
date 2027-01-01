@@ -329,9 +329,21 @@ impl DataStyles {
         if format.locales.iter().all(Option::is_none) {
             format.locales.clear();
         }
+        // LibreOffice writes a format with a text section (`h:mm;@`) as a text
+        // style that maps numbers to a time style: its numbers are times.
+        let kind = if section.kind == DataKind::Text {
+            section
+                .maps
+                .iter()
+                .filter_map(|(_, target)| Some(self.sections.get(target)?.kind))
+                .find(|kind| *kind != DataKind::Text)
+                .unwrap_or(section.kind)
+        } else {
+            section.kind
+        };
         self.resolved
-            .insert(name.to_string(), (format.clone(), section.kind));
-        Ok(Some((format, section.kind)))
+            .insert(name.to_string(), (format.clone(), kind));
+        Ok(Some((format, kind)))
     }
 
     /// Whether `name` is the plain "General" number style.
@@ -383,6 +395,13 @@ impl DataStyles {
         let conditions: Vec<&str> = numeric.iter().map(|(c, _, _, _)| c.as_str()).collect();
         let mut sections: Vec<(String, f64, Option<String>)> = Vec::new();
         match conditions.as_slice() {
+            // The standard format of a text style comes third, where it keeps
+            // the minus sign whatever the condition is.
+            [condition] if base.kind == DataKind::Text => {
+                let (_, code, divisor, locale) = &numeric[0];
+                let section = (format!("{condition}{code}"), *divisor, locale.clone());
+                sections.extend([section.clone(), section, base_code]);
+            }
             // §16.3 conditions LibreOffice writes for sign-dependent formats.
             ["[>0]", "[<0]", "[=0]"] => {
                 for (_, code, divisor, locale) in &numeric {
@@ -408,13 +427,19 @@ impl DataStyles {
         if sections.len() > MAX_NUMERIC_SECTIONS {
             return Err(crate::error::resource("number format section"));
         }
-        if text.is_some() {
-            while sections.len() < MAX_NUMERIC_SECTIONS {
-                let first = sections
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| ("General".into(), 1.0, None));
-                sections.push(first);
+        // A text section without `@` is one by its fourth place alone.
+        if text.is_some_and(|text| !has_text_placeholder(text)) {
+            match (sections.len(), numeric.is_empty()) {
+                (1, true) => {
+                    let (code, divisor, locale) = sections[0].clone();
+                    sections.push((format!("-{code}"), divisor, locale));
+                    sections.push(sections[0].clone());
+                }
+                // Zero shows as the positive values do.
+                (2, _) if conditions == ["[>=0]"] => sections.push(sections[0].clone()),
+                // The last section stays the one no condition matches.
+                (2, _) => sections.insert(0, sections[0].clone()),
+                _ => {}
             }
         }
         let mut codes: Vec<&str> = sections.iter().map(|(code, _, _)| code.as_str()).collect();
@@ -649,7 +674,7 @@ fn integer_digits(
 fn decimals(node: roxmltree::Node<'_, '_>) -> Result<String, String> {
     let places = attr_u32(node, "decimal-places")?.unwrap_or(0);
     // §19.344 `number:decimal-replacement=""`: an integer shows no decimal
-    // places, which LibreOffice reads as optional decimals (`0.##`).
+    // places, which LibreOffice reads as optional decimals.
     let optional = attr(node, "decimal-replacement") == Some("");
     let min = attr_u32(node, "min-decimal-places")?
         .unwrap_or(if optional { 0 } else { places })
@@ -661,6 +686,11 @@ fn decimals(node: roxmltree::Node<'_, '_>) -> Result<String, String> {
     let mut out = String::from(".");
     for i in 0..places {
         out.push(if i < min { '0' } else { '#' });
+    }
+    if min == 0 {
+        // LibreOffice shows 1 as `1` under two optional places, not as `1.`:
+        // the formatters hide a bare point where the section has this bracket.
+        out.push_str("[.]");
     }
     Ok(out)
 }
@@ -811,6 +841,8 @@ fn section_code(
                         let shown = min_digits.min(slots);
                         code.push_str(&"#".repeat((slots - shown) as usize));
                         code.push_str(&"?".repeat(shown as usize));
+                        // LibreOffice shows the nearest fraction.
+                        code.push_str("[/]");
                     }
                 }
             }
@@ -871,9 +903,9 @@ fn section_code(
                     code.push_str(if long(child) { "yyyy" } else { "yy" });
                 }
             }
-            // LibreOffice's short era is the abbreviated era name (明), which
-            // SpreadsheetML spells `gg`; its long era `ggg` (明治).
-            "era" => code.push_str(if long(child) { "ggg" } else { "gg" }),
+            // LibreOffice reads a short era as `g` (M) and a long one as `ggg`
+            // (明治); `gg` (明) is written as a short one too, and lost.
+            "era" => code.push_str(if long(child) { "ggg" } else { "g" }),
             "day-of-week" => code.push_str(if long(child) { "dddd" } else { "ddd" }),
             // §16.29.18 / §16.29.17: the formatter's calendar-field brackets.
             // LibreOffice shows the short quarter as `Q1` and the long one
@@ -1002,12 +1034,12 @@ mod tests {
         let mut code = |name: &str| data.code(name).unwrap().0.code;
         assert_eq!(code("G"), "General");
         assert_eq!(code("CG"), "$General");
-        assert_eq!(code("R"), "0.##");
+        assert_eq!(code("R"), "0.##[.]");
         assert_eq!(code("E"), "#-#0.00");
-        assert_eq!(code("X"), "##0.##E+0");
-        assert_eq!(code("F1"), "# ?/##?");
-        assert_eq!(code("F2"), "??/?");
-        assert_eq!(code("F3"), "0 ?/##");
+        assert_eq!(code("X"), "##0.##[.]E+0");
+        assert_eq!(code("F1"), "# ?/##?[/]");
+        assert_eq!(code("F2"), "??/?[/]");
+        assert_eq!(code("F3"), "0 ?/##[/]");
         assert_eq!(code("F4"), "# ?/16");
         assert_eq!(code("F5"), "General");
         assert_eq!(code("F6"), "General");
@@ -1033,7 +1065,7 @@ mod tests {
         ));
         let mut code = |name: &str| data.code(name).unwrap().0.code;
         assert_eq!(code("N31"), "0".repeat(31));
-        assert_eq!(code("F31"), format!("?/{}", "?".repeat(31)));
+        assert_eq!(code("F31"), format!("?/{}[/]", "?".repeat(31)));
         assert_eq!(code("LIT"), "General;General;General;\"MASKED\"");
         assert_eq!(code("AT"), "\"a@b \"@");
         assert_eq!(code("MIN"), "mm");
@@ -1102,7 +1134,7 @@ mod tests {
             "\"€\" #,##0.00;[Red]-\"€\" #,##0.00"
         );
         assert_eq!(data.code("S").unwrap().0.code, "0.00E+00");
-        assert_eq!(data.code("F").unwrap().0.code, "# ?/??");
+        assert_eq!(data.code("F").unwrap().0.code, "# ?/??[/]");
         assert_eq!(data.code("T").unwrap().0.code, "@");
     }
 
@@ -1113,11 +1145,50 @@ mod tests {
             r##"<number:date-style style:name="D2"><number:day/><number:text>-</number:text><number:month number:textual="true"/><number:text> </number:text><number:hours/><number:text>:</number:text><number:minutes number:style="long"/><number:text> </number:text><number:am-pm/></number:date-style>"##,
             r##"<number:time-style style:name="T" number:truncate-on-overflow="false"><number:hours/><number:text>:</number:text><number:minutes number:style="long"/><number:text>:</number:text><number:seconds number:style="long" number:decimal-places="2"/></number:time-style>"##,
             r##"<number:date-style style:name="J"><number:era number:style="long" number:calendar="gengou"/><number:year number:calendar="gengou"/><number:text>年</number:text></number:date-style>"##,
+            r##"<number:date-style style:name="S"><number:era number:calendar="gengou"/><number:year number:calendar="gengou"/></number:date-style>"##,
         ));
         assert_eq!(data.code("D").unwrap().0.code, "yyyy-mm-dd");
         assert_eq!(data.code("D2").unwrap().0.code, "d-mmm h:mm AM/PM");
         assert_eq!(data.code("T").unwrap().0.code, "[h]:mm:ss.00");
         assert_eq!(data.code("J").unwrap().0.code, "[$-411]ggge\"年\"");
+        assert_eq!(data.code("S").unwrap().0.code, "[$-411]ge");
+    }
+
+    #[test]
+    fn a_text_style_mapped_to_a_time_style_formats_times() {
+        let mut data = codes(concat!(
+            r##"<number:time-style style:name="P0" style:volatile="true"><number:hours/><number:text>:</number:text><number:minutes number:style="long"/></number:time-style>"##,
+            r##"<number:text-style style:name="T"><number:text-content/><style:map style:condition="value()&lt;=1.7976931348623157E+308" style:apply-style-name="P0"/></number:text-style>"##,
+        ));
+        let (format, kind) = data.code("T").unwrap();
+        assert_eq!(kind, DataKind::Time);
+        assert_eq!(
+            format.code,
+            "[<=1.7976931348623157E+308]h:mm;[<=1.7976931348623157E+308]h:mm;General;@"
+        );
+    }
+
+    #[test]
+    fn a_text_section_keeps_the_others_in_place() {
+        let mut data = codes(concat!(
+            r##"<number:number-style style:name="P"><number:number number:decimal-places="0" number:min-integer-digits="1"/></number:number-style>"##,
+            r##"<number:text-style style:name="AT"><number:text-content/></number:text-style>"##,
+            r##"<number:text-style style:name="TX"><number:text>x</number:text></number:text-style>"##,
+            r##"<number:text-style style:name="A"><number:text-content/><style:map style:condition="value()&gt;100" style:apply-style-name="P"/></number:text-style>"##,
+            r##"<number:text-style style:name="B"><number:text>x</number:text><style:map style:condition="value()&gt;100" style:apply-style-name="P"/></number:text-style>"##,
+            r##"<number:text-style style:name="C"><number:text>x</number:text><style:map style:condition="value()&gt;=0" style:apply-style-name="P"/></number:text-style>"##,
+            r##"<number:number-style style:name="D"><number:number number:decimal-places="0" number:min-integer-digits="1"/><style:map style:condition="value()&gt;=0" style:apply-style-name="AT"/></number:number-style>"##,
+            r##"<number:number-style style:name="E"><number:number number:decimal-places="0" number:min-integer-digits="1"/><style:map style:condition="value()&gt;=0" style:apply-style-name="TX"/></number:number-style>"##,
+        ));
+        for (name, code) in [
+            ("A", "[>100]0;[>100]0;General;@"),
+            ("B", "[>100]0;[>100]0;General;\"x\""),
+            ("C", "[>=0]0;[>=0]0;General;\"x\""),
+            ("D", "0;@"),
+            ("E", "0;-0;0;\"x\""),
+        ] {
+            assert_eq!(data.code(name).unwrap().0.code, code, "{name}");
+        }
     }
 
     #[test]

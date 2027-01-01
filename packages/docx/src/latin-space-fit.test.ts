@@ -321,4 +321,15 @@ describe('selected-face Latin inter-word space fit', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([3, 1.5]);
   });
+
+  it('narrows the spaces on a linesAndChars grid as without one', () => {
+    const grid = { type: 'linesAndChars' as const, charSpacePt: 0, linePitchPt: 18 };
+    for (const [width, count] of [[10, 1], [9.9, 2]] as const) {
+      const [plain, gridded] = [undefined, grid].map((grid) => layoutLines(context(), [word('A '), word('B '), word('C')],
+        width, 0, 1, [], undefined, {}, 0, DEFAULT_KINSOKU_RULES, grid));
+      expect(gridded).toHaveLength(count);
+      expect(gridded!.map((line) => line.segments.map((segment) => segment.measuredWidth)))
+        .toEqual(plain!.map((line) => line.segments.map((segment) => segment.measuredWidth)));
+    }
+  });
 });

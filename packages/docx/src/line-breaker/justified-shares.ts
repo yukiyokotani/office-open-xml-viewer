@@ -46,7 +46,22 @@ export function justifiedSharesApply(state: Pick<State, 'justifiedShares' | 'jus
 }
 
 export function holdsEastAsianText(items: readonly LayoutSeg[]): boolean {
-  return items.some((item) => 'text' in item && [...item.text].some(eastAsian));
+  for (const item of items) {
+    if (!('text' in item)) continue;
+    for (const character of item.text) if (eastAsian(character)) return true;
+  }
+  return false;
+}
+
+/** The index of the item that holds the last of the {@link visibleCells},
+ * undefined where that is not text. */
+function lastVisibleItem(items: readonly LayoutSeg[], ideographicSpaceHangs: boolean): number | undefined {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    if (!('text' in item)) return undefined;
+    if ((ideographicSpaceHangs ? /[^ \u3000]/u : /[^ ]/u).test(item.text)) return index;
+  }
+  return undefined;
 }
 
 /** What follows the last tab of the line, without the spaces that end it
@@ -79,19 +94,23 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
 } | undefined {
   const { breakerState: breaker, scale } = state;
   if (!justifiedSharesApply(state) || breaker.currentLine.length === 0 || unit.some((item) => !('text' in item))) return undefined;
+  const items: LayoutSeg[] = [...breaker.currentLine, ...unit];
+  if (!holdsEastAsianText(items)) return undefined;
   if (breaker.justifiedGapModel?.segmentCount !== breaker.currentLine.length) {
     breaker.justifiedGapModel = lineGapModel(breaker.currentLine.map((item) => gapSegment(state, item)), undefined, false);
   }
   const model = lineGapModel(unit.map((item) => gapSegment(state, item)), breaker.justifiedGapModel, false);
   const overflowPx = model.visibleWidthPx - state.availW();
-  const items: LayoutSeg[] = [...breaker.currentLine, ...unit];
-  if (!holdsEastAsianText(items)) return undefined;
+  const lastItemIndex = lastVisibleItem(items, state.lineEndIdeographicSpaceHangs === true);
+  if (lastItemIndex === undefined) return undefined;
+  // A unit that fits asks nothing of the line.
+  if (!(overflowPx > 0)) return { overflowPx: 0, shrinkPx: 0, admitted: true, model };
   const cells = visibleCells(items, state.lineEndIdeographicSpaceHangs === true);
-  const last = cells.at(-1);
-  if (last?.text === undefined) return undefined;
+  // {@link lastVisibleItem} found it: it is text.
+  const last = cells.at(-1)! as Cell & { readonly text: string };
   const lastInUnit = last.item - breaker.currentLine.length;
   // Hanging spaces alone add nothing to what the line holds.
-  if (lastInUnit < 0) return { overflowPx: Math.max(0, overflowPx), shrinkPx: Math.max(0, overflowPx), admitted: true, model };
+  if (lastInUnit < 0) return { overflowPx, shrinkPx: overflowPx, admitted: true, model };
   const widthPx = (from: number, to: number): number => {
     let sum = 0;
     for (let at = from; at < to;) {
@@ -113,7 +132,6 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
   const spacesPx = model.S - facts.gaps;
   const shrinkPx = wordJustifiedLineShrink({ spaces: spacesPx, marks: facts.capacity - facts.gaps, gaps: facts.gaps + gapAfterPx })
     + (hangs ? widthPx(cells.length - 1, cells.length) : 0);
-  if (!(overflowPx > 0)) return { overflowPx: 0, shrinkPx, admitted: true, model };
   if (overflowPx > shrinkPx + 1e-6) return { overflowPx, shrinkPx, admitted: false, model };
   // What would move to the next line, back to the last place the line may end.
   let first = cells.length - 1;

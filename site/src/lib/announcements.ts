@@ -44,6 +44,164 @@ export interface Announcement {
 
 export const announcements: readonly Announcement[] = [
   {
+    slug: 'v092-word-line-and-page-layout-and-charts',
+    date: '2026-12-28',
+    label: 'Release note',
+    version: 'v0.92.0',
+    title: 'Word line and page layout, heading outline and more chart types in v0.92.0',
+    summary: 'v0.92.0 adds a heading outline for Word documents, cancellation of load() with an AbortSignal, equations and picture reads in Node, and stand-alone rendering of EMF and WMF pictures. More chart combinations, Excel conditional-format formulas and DOC, XLS and PPT files are rendered. Line breaks, line heights, page ends and vertical text in Word documents, and the layout of charts, follow Office in more cases.',
+    audience: 'All Viewer and Node integrations. No public option or method is removed. Applications that store Word page numbers, applications with pixel baselines, and applications that rely on the fallback for missing fonts should read Upgrading.',
+    sections: [
+      {
+        title: 'In short',
+        kind: 'summary',
+        paragraphs: [
+          'Most applications need no code change. Word documents can break lines and pages at other places than in v0.91, and most charts and many slides change in some detail.',
+        ],
+        bullets: [
+          '`DocxDocument.getOutline()` lists the headings of a Word document with their level, text and page.',
+          'The `load()` methods of all three formats accept an `AbortSignal`.',
+          'In Node, documents can render equations, and the pictures of a Word document can be read without a canvas. The new entry `@silurus/ooxml/metafile` renders single EMF and WMF pictures.',
+          'Charts that mix areas, columns and lines, horizontal bars on a secondary axis and columns on two category axes are drawn instead of showing "Unsupported chart".',
+          'Word documents: fallbacks for missing fonts come from the font data of the document, and line breaking, line heights, page ends, tables and vertical text follow Word in more cases. Korean text breaks between words.',
+          'More DOC, XLS and PPT files open in the experimental legacy readers, among them DOC files with tracked deletions.',
+          'Workbooks written by the streaming writer of Apache POI (`SXSSFWorkbook`) open.',
+          'Equations load in applications built with webpack 5 and Next.js.',
+        ],
+      },
+      {
+        title: 'Heading outline and cancelling a load',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          '`getOutline()` returns the body headings as `DocxOutlineEntry` items, in main and worker mode. The Node session that `openDocxDocument` returns with a canvas factory has the same method.',
+          '`DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` accept `signal`. An abort before `load()` settles releases the fetch and the worker and rejects with an `AbortError`. With `progressiveLayout` the signal applies until the first pages are published; call `destroy()` after that.',
+        ],
+        examples: [
+          {
+            title: 'Cancel a load and list the headings',
+            code: `import { DocxDocument } from '@silurus/ooxml/docx';
+
+const controller = new AbortController();
+cancelButton.onclick = () => controller.abort();
+
+const doc = await DocxDocument.load('/report.docx', { signal: controller.signal });
+for (const { level, text, pageIndex } of await doc.getOutline()) {
+  console.log(level, text, pageIndex);
+}`,
+          },
+        ],
+      },
+      {
+        title: 'Equations and pictures in Node',
+        modules: ['Node', 'Metafile'],
+        paragraphs: [
+          '`openDocxDocument`, `openPptxPresentation` and `renderSlideNode` take the `math` engine of `@silurus/ooxml/math`. It needs a global `Path2D` from the canvas package.',
+          '`openDocxDocument` without a canvas factory returns a session that reads pictures, for DOCX, DOC and ODT files. This form takes the session options, `legacyDoc` and `odt`; options that only layout and rendering read are a type error there.',
+          '`@silurus/ooxml/metafile` renders the bytes of an EMF or WMF picture to a bitmap, in browsers and in Node. A target size that is not a positive finite number rejects with a `RangeError`. Documents draw such pictures without it.',
+        ],
+      },
+      {
+        title: 'Fonts in Word documents',
+        modules: ['DOCX', '@silurus/ooxml-legacy-office'],
+        rationale: 'The library cannot ship the fonts of Office. When a font is missing, line heights must not depend on whichever font the browser draws instead, because that moves the ends of pages.',
+        paragraphs: [
+          'The fallback for a missing font is chosen from the family, pitch, character set and PANOSE data that the document gives for it. DOC files now pass on the same data, and PPT files the family, pitch and character set. Alternate font names are looked up too. A font that is not installed, and for which the document records no such data, falls back to a sans-serif face, also when it is a serif or monospaced font; the `fonts` option supplies the real one.',
+          'With a font source, a document whose missing font names an alternate can load one more web font than before, so its first page can appear a little later.',
+          'When a Chinese, Japanese or Korean font is neither installed nor served, its single line is 1.3 times the font size, as for MS Mincho and MS Gothic in Word. A font served as a declared substitute takes the same height.',
+          'Symbol, Wingdings and Webdings bullets that are drawn with Unicode characters of another font take the line height of the symbol font. On macOS this applies to Symbol.',
+        ],
+        links: [{ label: 'Font sources guide', href: '/fonts' }],
+      },
+      {
+        title: 'Line and page layout in Word documents',
+        modules: ['DOCX'],
+        paragraphs: [
+          'The characters that cannot start or end a line follow tables per East Asian language, also across spaces. Korean text breaks at spaces and after dashes instead of between any two syllables. Which spaces and full-width marks give way for the last word of a line follows the compatibility mode of the document.',
+          'Spaces do not make a line higher than its text or its inline pictures, superscript and subscript count with the full size of their run, and one character that a font lacks does not change the height of the other lines.',
+          'The last line of a page or column stays when only its extra spacing does not fit, also above a tall footer, on a document grid and in vertical sections. A paragraph kept with the next is divided between two pages where Word divides it. In documents without a default paragraph style, which some programs generate, a single line can stand alone at a page end, as in Word. Columns on pages with footnotes are balanced by their own text.',
+          'In sections with several columns, a floating table that is placed from the margin or the page continues on the next page instead of printing over itself, and a table that goes on in a column of another width continues where its text was cut, in lines of the new width. Lines whose height comes from an inline picture take whole cells of the document grid.',
+          'A document with a "next column" section followed by a continuous section on the same page now opens.',
+          'Page numbers in tables of contents and other PAGEREF fields, and headings that headers and footers show with STYLEREF fields, follow the pages of the library instead of the text stored in the file.',
+          'Outline, shadow, emboss and imprint effects, horizontal rules and clearing breaks are rendered. With `showTrackedChanges`, tracked insertions and deletions take the colour of their author.',
+        ],
+      },
+      {
+        title: 'Vertical text',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          'In vertical Word sections, East Asian list labels stand upright, and other labels are turned and centred like the text of their line. Inline pictures are centred on their line, also in table cells and text boxes with upright vertical text. Footnotes and endnotes are placed around upright tables.',
+          'Vertical text is measured fewer times during layout, in browsers and in Node.',
+          'Excel shapes render vertical text, and PowerPoint renders the `mongolianVert` direction.',
+        ],
+      },
+      {
+        title: 'Charts and Excel conditional formats',
+        modules: ['Charts', 'XLSX'],
+        paragraphs: [
+          'Areas, columns and lines combine in any order on the primary or secondary value axis. Radar charts draw data labels, more trendline types show their equation, and an automatic category axis over dates becomes a date axis.',
+          'Automatic axis ranges and steps, category labels, legends, titles, data labels and automatic colours follow Office in more cases.',
+          'Conditional formats evaluate many more formulas from the cached cell values, among them lookup, statistical and date functions. A rule that cannot be evaluated does not apply its format.',
+          'Excel texts with `_xHHHH_` escapes such as `_x000D_` show the character instead of the escape, and a line feed in stacked cell text starts a new column.',
+        ],
+      },
+      {
+        title: 'Slides and equations',
+        modules: ['PPTX', 'DOCX', 'XLSX'],
+        paragraphs: [
+          'On PowerPoint slides, text stands in the text area of its shape and follows the stored autofit sizes, tiled pictures repeat, two-colour gradients blend as in PowerPoint, and links take the colour of the theme. In all three formats, tall brackets, braces and bars of equations are drawn without gaps, and the parts of an equation can differ in size and colour. An equation that stands alone on its line is set as a display equation.',
+        ],
+      },
+      {
+        title: 'Speed, memory and download size',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          'On generated files, v0.92.0 opens a Word document with 50 pages of text in 4.82 instead of 5.59 seconds, one with 200 equations in 1.44 instead of 2.14 seconds, and one with 400 footnotes in two columns in 13.6 instead of 20.0 seconds. A workbook with 45,000 rows of five numbers opens in 239 instead of 290 ms, one with 30 charts in 240 instead of 379 ms, and a presentation with 100 slides in 261 instead of 321 ms.',
+          'Opened again directly after it was destroyed, the same Word document takes 3.93 instead of 5.21 seconds and the same presentation 136 instead of 283 ms. After an edit, unchanged paragraphs of a Word document reuse their measurements for up to 30 seconds after the previous document is destroyed. For this, an open Word document keeps about 2 to 14 MB more memory.',
+          'Some files are slower. A Word document with a REF or PAGEREF field in every paragraph opens in 2.02 instead of 1.59 seconds, because the page numbers are now computed. A DOC file whose notes restart on each page opens in 12.7 instead of 5.2 seconds; the numbers of its notes used to be wrong. The first drawing of four pages with 200 equations takes 120 instead of 71 ms. Glows and soft edges are drawn as in PowerPoint and take longer: about 15 instead of 7 ms for a slide with twelve glows, and 100 instead of 61 ms to draw a slide with 120 soft edges again.',
+          'The compressed JavaScript of the Word entry and of the Node entry is about 15% larger than in v0.91.2; for Word with its parser, the download grows by about 7%.',
+        ],
+      },
+      {
+        title: 'Legacy and OpenDocument readers',
+        modules: ['@silurus/ooxml-legacy-office', '@silurus/ooxml-opendocument'],
+        paragraphs: [
+          'The experimental DOC, XLS and PPT readers skip or approximate a structure they do not support in more cases instead of rejecting the file. DOC files with tracked deletions open, and so do many files that LibreOffice saved as DOC, XLS or PPT. XLS files keep more of their stored chart layout, and their stock and bubble charts are drawn.',
+          'OpenDocument charts that mix columns, lines and areas draw every series. In ODT files, marks and digits in Hebrew and Arabic text stand in the right order, and text frames that may break between pages continue on the next page.',
+          'In ODS files, text runs over empty cells beside it instead of wrapping, unless the style of its cell asks for wrapping.',
+        ],
+      },
+      {
+        title: 'Excel files, slide effects, bundlers and memory',
+        modules: ['XLSX', 'PPTX', 'Math'],
+        paragraphs: [
+          'Workbooks written with `SXSSFWorkbook` of Apache POI 5.0.0 or later used to be rejected as not being an Office Open XML document. They open now.',
+          'In Excel, shapes, groups and pictures in an absolute anchor are drawn, and text in shapes follows the overflow settings, indents and writing direction of the file. Text that names no font takes the font of the workbook theme. `ShapeText.vertOverflow`, `ShapeText.horzOverflow` and `fontSize` on a break are new optional fields, and `DrawingAnchorTag` has the new value `absoluteAnchor`.',
+          'The built-in currency, accounting and fraction formats of Excel are shown also where the file does not contain the format code. The currency is then `$`, whatever the regional format.',
+          'On slides, shadows, glows and soft edges have the size that PowerPoint gives them; charts change their shadows and soft edges. Shadows used to spread up to three times too far.',
+          '`@silurus/ooxml/math` loads in webpack 5 and Next.js, where it used to fail. A Next.js server route that is built with webpack needs `serverExternalPackages: [\'@silurus/ooxml\']` for it.',
+          'A closed `PptxScrollViewer` releases its slides and their canvases, which used to stay in memory.',
+        ],
+      },
+      {
+        title: 'Upgrading',
+        paragraphs: [
+          'Update stored page numbers and image baselines: Word documents can paginate differently, and most charts, many slides and most equations change in some detail. Compare the differences with the document in Office.',
+          'Charts that leave out switches such as `c:delete` or `c:showVal` now read them as on, as Office does, except in files of Office 2007. Charts written by some programs can therefore show data labels or lose an axis; state the switch with `val="0"` to turn it off.',
+          'Korean documents change most of their line breaks. Word documents whose East Asian fonts are missing on the host can get other page counts than in v0.91. Pass `fonts` or install the fonts if a document must keep a certain face.',
+          'Without `showTrackedChanges`, a deleted paragraph mark in a Word document joins its paragraph with the next one, and deleted table rows and section breaks are gone. Page numbers, search, the outline and Markdown follow this.',
+          'For code that reads the slide model: a shape with a tiled picture fill is now a `ShapeElement` with an image fill instead of a `PictureElement`. In the models of all three formats, `display` of an equation now says how the equation is drawn, not whether the file has an `m:oMathPara`. In an equation that mixes font sizes or colours, objects such as fractions and roots stand inside nodes of kind `group`, and a linear fraction is a group instead of a `fraction` node.',
+          'TypeScript code that implements `DocxDocumentSession` itself, such as a test double, must add the new method `getOutline()`.',
+          'A Word picture that cannot be decoded leaves its box empty instead of making `renderPage` reject; TIFF decode errors, resource limits and invalid effect data still reject. In all three formats, a picture that by itself has too many pixels also leaves its box empty, where the whole page used to fail. When the parser worker is lost, the render of a slide or sheet that needs its pictures now rejects too, as that of a Word page already did.',
+          'When the browser cannot create another WebAssembly instance, DOC, XLS, PPT and OpenDocument sources reject with its own error and no longer with the code `parser-crashed`.',
+          'The worker of a destroyed document can stay idle for up to 30 seconds for the next load. Tests that expect it to be gone directly after `destroy()` need to allow for this.',
+          '`DocSettings.noLineBreaksBefore` and `noLineBreaksAfter` are deprecated. Use `DocSettings.kinsokuCustomTables`.',
+          'Upgrade `@silurus/ooxml-legacy-office` and `@silurus/ooxml-opendocument` together with `@silurus/ooxml`; their versions must match exactly. The changelog lists every change.',
+        ],
+        links: [{ label: 'Bundle size', href: '/bundle-size' }],
+      },
+    ],
+  },
+  {
     slug: 'v091-regional-formats-and-word-layout',
     date: '2026-12-02',
     label: 'Release note',

@@ -10,13 +10,17 @@ use ooxml_common::blip::{
     blip_embed_rid, mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect,
     svg_blip_rid,
 };
+use ooxml_common::bullet::BulletProps;
 use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
+use ooxml_common::math::{display_equations, parse_styled_omath, MathLook, MathSettings};
 use ooxml_common::ns::{attr_ns, is_a_ns, is_xdr_ns, relationships};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::theme::ThemeFormatScheme;
 use ooxml_common::units::EMU_PER_PX_96DPI;
-use std::collections::HashMap;
+use ooxml_common::xml_node::child as xml_child;
+use roxmltree::NodeId;
+use std::collections::{HashMap, HashSet};
 // `Cursor` is only used to build in-memory archives in this module's tests; the
 // production archive type is `crate::XlsxZip`.
 #[cfg(test)]
@@ -111,6 +115,37 @@ fn resolve_drawing_media_path(
     Some(media_path)
 }
 
+/// The kind of a DrawingML anchor element (ECMA-376 §20.5.2), or `None` for
+/// any other node.
+fn drawing_anchor_tag(node: roxmltree::Node<'_, '_>) -> Option<DrawingAnchorTag> {
+    let tag = match node.tag_name().name() {
+        "twoCellAnchor" => DrawingAnchorTag::TwoCellAnchor,
+        "oneCellAnchor" => DrawingAnchorTag::OneCellAnchor,
+        "absoluteAnchor" => DrawingAnchorTag::AbsoluteAnchor,
+        _ => return None,
+    };
+    is_xdr_ns(node.tag_name().namespace()).then_some(tag)
+}
+
+/// The rectangle of an `<xdr:absoluteAnchor>` (ECMA-376 §20.5.2.1: `<xdr:pos>`
+/// §20.5.2.26 and `<xdr:ext>`) as `(x, y, right, bottom)` EMU from the sheet's
+/// top-left corner. The anchor models store it as offsets of both markers from
+/// cell A1, whose corner no column or row change moves. A missing or
+/// unparsable attribute is 0.
+pub(crate) fn absolute_anchor_rect(anchor: roxmltree::Node<'_, '_>) -> (i64, i64, i64, i64) {
+    let read = |element: &str, attribute: &str| -> i64 {
+        anchor
+            .children()
+            .find(|n| n.tag_name().name() == element && is_xdr_ns(n.tag_name().namespace()))
+            .and_then(|n| n.attribute(attribute))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    };
+    let (x, y) = (read("pos", "x"), read("pos", "y"));
+    let (cx, cy) = (read("ext", "cx"), read("ext", "cy"));
+    (x, y, x.saturating_add(cx), y.saturating_add(cy))
+}
+
 // ECMA-376 Part 3 §§9.3–9.4: the selected branch replaces its wrapper.
 // Both picture and shape acquisition must use the same namespace capability policy.
 fn selected_anchor_content<'a, 'input>(
@@ -123,7 +158,7 @@ fn selected_anchor_content<'a, 'input>(
         .unwrap_or(anchor)
 }
 
-/// Parse `<xdr:twoCellAnchor>` and `<xdr:oneCellAnchor>` pictures from a drawing
+/// Parse `twoCellAnchor`, `oneCellAnchor` and `absoluteAnchor` pictures from a drawing
 /// XML and resolve embedded pictures into data URLs. `drawing_path` is the OPC
 /// source part.
 #[cfg(test)]
@@ -153,15 +188,13 @@ fn parse_drawing_doc_anchors(
     let mut anchors: Vec<ImageAnchor> = Vec::new();
 
     for anchor in doc.descendants() {
-        // ECMA-376 §20.5.2: a picture is anchored with either `twoCellAnchor`
-        // (from+to) or `oneCellAnchor` (from + an anchor-level `<xdr:ext>` size).
-        let anchor_name = anchor.tag_name().name();
-        if (anchor_name != "twoCellAnchor" && anchor_name != "oneCellAnchor")
-            || !is_xdr_ns(anchor.tag_name().namespace())
-        {
+        // ECMA-376 §20.5.2: a picture is anchored with `twoCellAnchor`
+        // (from+to), `oneCellAnchor` (from + an anchor-level `<xdr:ext>` size)
+        // or `absoluteAnchor` (a position on the sheet + `<xdr:ext>`).
+        let Some(tag) = drawing_anchor_tag(anchor) else {
             continue;
-        }
-        let one_cell = anchor_name == "oneCellAnchor";
+        };
+        let one_cell = tag == DrawingAnchorTag::OneCellAnchor;
         let (mut from_col, mut from_col_off, mut from_row, mut from_row_off) =
             (0u32, 0i64, 0u32, 0i64);
         let (mut to_col, mut to_col_off, mut to_row, mut to_row_off) = (0u32, 0i64, 0u32, 0i64);
@@ -199,14 +232,17 @@ fn parse_drawing_doc_anchors(
             anchor.attribute("editAs").map(|s| s.to_string())
         };
 
-        // One-cell pictures have one owner even after MCE branch substitution.
-        // Anchor markers/ext stay on the original anchor; selected pic content
-        // needs no child xfrm. Two-cell MCE handling is unchanged here.
-        let content = if one_cell {
-            selected_anchor_content(anchor)
-        } else {
+        // One-cell and absolute pictures have one owner even after MCE branch
+        // substitution. Anchor markers/ext stay on the original anchor; selected
+        // pic content needs no child xfrm. Two-cell MCE handling is unchanged here.
+        let content = if tag == DrawingAnchorTag::TwoCellAnchor {
             anchor
+        } else {
+            selected_anchor_content(anchor)
         };
+        if tag == DrawingAnchorTag::AbsoluteAnchor {
+            (from_col_off, from_row_off, to_col_off, to_row_off) = absolute_anchor_rect(anchor);
+        }
         for child in anchor
             .children()
             .chain(content.children().filter(|_| content != anchor))
@@ -365,11 +401,7 @@ fn parse_drawing_doc_anchors(
             to_row_off,
             edit_as,
             // Normative fact: the XML element this picture was anchored with.
-            anchor_tag: Some(if one_cell {
-                DrawingAnchorTag::OneCellAnchor
-            } else {
-                DrawingAnchorTag::TwoCellAnchor
-            }),
+            anchor_tag: Some(tag),
             anchor_ext_cx,
             anchor_ext_cy,
             native_ext_cx,
@@ -855,6 +887,7 @@ fn parse_custom_paths(
                 h: path.height,
                 fill: path.fill,
                 stroke: path.stroke,
+                even_odd: false,
                 commands,
             }
         })
@@ -871,36 +904,60 @@ fn parse_custom_paths(
 /// Sakkal Majalla) design line — the common Japanese encoding sets Meiryo on
 /// `<a:ea>` while leaving `<a:latin>` default. Per-glyph font switching is
 /// still not modeled (a larger change); only the line-box floor uses ea/cs.
-/// Point size for an equation: the first `a:rPr@sz` on an actual math RUN
-/// (`m:r`), in pt. Scoped to `m:r` so the size on `<m:ctrlPr>` (control
-/// properties — structural delimiters, not visible glyphs) is ignored.
-fn math_run_size_shape(om: roxmltree::Node) -> Option<f64> {
-    om.descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "r")
-        .find_map(|r| {
-            r.descendants()
-                .filter(|n| n.is_element() && n.tag_name().name() == "rPr")
-                .find_map(|rpr| rpr.attribute("sz").and_then(|s| s.parse::<f64>().ok()))
-        })
-        .map(|v| v / 100.0)
+/// One equation run: Excel puts its size (hundredths of a point) and colour on
+/// the `a:rPr` inside `m:r`.
+fn math_look_shape(node: roxmltree::Node, theme_colors: &[String]) -> MathLook {
+    let properties = |n: &roxmltree::Node| n.is_element() && n.tag_name().name() == "rPr";
+    let toggle = |name: &str| {
+        node.children()
+            .filter(properties)
+            .any(|rpr| matches!(rpr.attribute(name), Some("1" | "true")))
+    };
+    MathLook {
+        size: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| rpr.attribute("sz").and_then(|s| s.parse::<f64>().ok()))
+            .map(|v| v / 100.0),
+        color: node.children().filter(properties).find_map(|rpr| {
+            rpr.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "solidFill")
+                .and_then(|sf| parse_solid_fill(&sf, theme_colors))
+        }),
+        spacing: node
+            .children()
+            .filter(properties)
+            .find_map(|rpr| rpr.attribute("spc").and_then(|s| s.parse::<f64>().ok()))
+            .map(|v| v / 100.0),
+        bold: toggle("b"),
+        italic: toggle("i"),
+    }
 }
 
-/// Equation colour: the first `a:rPr/solidFill` on an actual math RUN (`m:r`).
-/// Scoped to `m:r` so a colour on `<m:ctrlPr>` (structural control properties,
-/// which Excel does NOT use as the visible glyph colour) is ignored — equations
-/// with no explicit run colour then fall back to the shape font colour (black).
-fn math_run_color_shape(om: roxmltree::Node, theme_colors: &[String]) -> Option<String> {
-    om.descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "r")
-        .find_map(|r| {
-            r.descendants()
-                .filter(|n| n.is_element() && n.tag_name().name() == "rPr")
-                .find_map(|rpr| {
-                    rpr.children()
-                        .find(|n| n.is_element() && n.tag_name().name() == "solidFill")
-                        .and_then(|sf| parse_solid_fill(&sf, theme_colors))
-                })
-        })
+/// The run of one `m:oMath`. Without a size, or with no or several colours, it
+/// follows the shape's text.
+fn math_run_shape(
+    om: roxmltree::Node,
+    display: bool,
+    jc: Option<String>,
+    continues: bool,
+    theme_colors: &[String],
+) -> Option<ShapeTextRun> {
+    let settings = MathSettings {
+        display,
+        box_breaks: true,
+        ..Default::default()
+    };
+    let read = |node: roxmltree::Node| math_look_shape(node, theme_colors);
+    let math = parse_styled_omath(om, settings, &ooxml_common::math::drawing_look(om, &read));
+    (!math.nodes.is_empty()).then_some(ShapeTextRun::Math {
+        nodes: math.nodes,
+        display,
+        jc,
+        continues,
+        font_size: math.size,
+        color: math.color,
+    })
 }
 
 /// Emit `ShapeTextRun::Math` runs from an OMML wrapper inside a `<a:p>`. Handles
@@ -911,35 +968,27 @@ fn math_run_color_shape(om: roxmltree::Node, theme_colors: &[String]) -> Option<
 /// `ooxml_common::math` OMML→AST parser unchanged.
 fn push_math_runs_shape(
     node: roxmltree::Node,
+    displays: &HashSet<NodeId>,
     theme_colors: &[String],
     runs: &mut Vec<ShapeTextRun>,
 ) {
     match node.tag_name().name() {
         "oMath" => {
-            let nodes = ooxml_common::math::parse_omath_nodes(node);
-            if !nodes.is_empty() {
-                runs.push(ShapeTextRun::Math {
-                    nodes,
-                    display: false,
-                    font_size: math_run_size_shape(node),
-                    color: math_run_color_shape(node, theme_colors),
-                });
-            }
+            let display = displays.contains(&node.id());
+            runs.extend(math_run_shape(node, display, None, false, theme_colors));
         }
         "oMathPara" => {
-            for om in node
-                .children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "oMath")
-            {
-                let nodes = ooxml_common::math::parse_omath_nodes(om);
-                if !nodes.is_empty() {
-                    runs.push(ShapeTextRun::Math {
-                        nodes,
-                        display: true,
-                        font_size: math_run_size_shape(om),
-                        color: math_run_color_shape(om, theme_colors),
-                    });
-                }
+            let jc = ooxml_common::math::justification(node);
+            let first = runs.len();
+            for om in node.children().filter(|n| n.tag_name().name() == "oMath") {
+                let (display, continues) = (displays.contains(&om.id()), runs.len() > first);
+                runs.extend(math_run_shape(
+                    om,
+                    display,
+                    jc.clone(),
+                    continues,
+                    theme_colors,
+                ));
             }
         }
         "AlternateContent" => {
@@ -947,23 +996,90 @@ fn push_math_runs_shape(
                 ooxml_common::mce::select_alternate_content(node, &xlsx_understands_ns)
             {
                 for c in sel.children().filter(|n| n.is_element()) {
-                    push_math_runs_shape(c, theme_colors, runs);
+                    push_math_runs_shape(c, displays, theme_colors, runs);
                 }
             }
         }
         // a14:m wrapper (local name "m") holds an m:oMathPara / m:oMath.
         "m" => {
             for c in node.children().filter(|n| n.is_element()) {
-                push_math_runs_shape(c, theme_colors, runs);
+                push_math_runs_shape(c, displays, theme_colors, runs);
             }
         }
         _ => {}
     }
 }
 
+/// A text run from its `<a:rPr>` (or `<a:endParaRPr>`), ECMA-376 §21.1.2.3.9,
+/// over the `<a:defRPr>` of its list-style level.
+fn shape_text_run(
+    r_pr: Option<roxmltree::Node>,
+    level: Option<roxmltree::Node>,
+    text: &str,
+    theme_colors: &[String],
+    theme_fonts: ThemeLatinFonts<'_>,
+) -> ShapeTextRun {
+    let attr = |name: &str| {
+        [r_pr, level]
+            .into_iter()
+            .flatten()
+            .find_map(|r| r.attribute(name))
+    };
+    let hundredths = |name| {
+        attr(name)
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / 100.0)
+    };
+    let child = |name: &str| {
+        [r_pr, level].into_iter().flatten().find_map(|r| {
+            r.children()
+                .rfind(|n| n.is_element() && n.tag_name().name() == name)
+        })
+    };
+    // `+mj-lt` and `+mn-lt` name the theme faces. An empty face, or one of the
+    // theme's East Asian and complex-script faces, which are not in the model,
+    // counts as unstated.
+    let face = |name: &str| {
+        let face = child(name)?.attribute("typeface")?;
+        match face {
+            "+mj-lt" => theme_fonts.0,
+            "+mn-lt" => theme_fonts.1,
+            "" | "+mj-ea" | "+mn-ea" | "+mj-cs" | "+mn-cs" => None,
+            _ => Some(face),
+        }
+        .map(String::from)
+    };
+    ShapeTextRun::Text {
+        text: text.to_owned(),
+        bold: attr("b") == Some("1"),
+        italic: attr("i") == Some("1"),
+        size: hundredths("sz").unwrap_or(0.0),
+        spacing: hundredths("spc"),
+        color: child("solidFill").and_then(|n| parse_solid_fill(&n, theme_colors)),
+        font_face: face("latin"),
+        // `<a:latin@charset>` (§20.1.4.2.24, ST_TextCharacterSet §20.1.10.41
+        // signed byte): the document's record of the face's code page, which
+        // decides Excel's Far East line class (core far-east-class.ts).
+        font_charset: child("latin")
+            .and_then(|n| n.attribute("charset"))
+            .and_then(|v| v.trim().parse::<i16>().ok()),
+        // §21.1.2.3.1 `<a:ea>` / `<a:cs>`: the renderer floors the line box by
+        // a tabled East Asian face (e.g. Meiryo set only on `<a:ea>`).
+        font_face_ea: face("ea"),
+        font_face_cs: face("cs"),
+        // §21.1.2.3.10 `<a:sym>`: the face of the run's F0-shifted symbol
+        // codes (Insert > Symbol).
+        font_face_sym: face("sym"),
+    }
+}
+
+/// The major and minor Latin face of the theme, for `+mj-lt` and `+mn-lt`.
+type ThemeLatinFonts<'a> = (Option<&'a str>, Option<&'a str>);
+
 pub(crate) fn parse_tx_body(
     tx_body: &roxmltree::Node,
     theme_colors: &[String],
+    theme_fonts: ThemeLatinFonts<'_>,
 ) -> Option<ShapeText> {
     // `<a:bodyPr>` shared grammar (anchor / wrap / insets / autofit) via
     // ooxml_common::text::parse_body_pr over the bare ECMA-376 §21.1.2.1.1
@@ -1001,6 +1117,18 @@ pub(crate) fn parse_tx_body(
     };
     let anchor_ctr = body_bool("anchorCtr");
     let spc_first_last_para = body_bool("spcFirstLastPara");
+    // ST_TextVertOverflowType (§20.1.10.84) and ST_TextHorzOverflowType
+    // (§20.1.10.69) are xsd:tokens; both attributes default to `overflow`.
+    let overflow = |name, values: &[&str]| {
+        let value = body_pr.and_then(|bp| bp.attribute(name));
+        let token = value.map(|v| v.trim_matches([' ', '\t', '\n', '\r']));
+        Some(match token {
+            Some(v) if values.contains(&v) => v.to_owned(),
+            _ => "overflow".to_owned(),
+        })
+    };
+    let vert_overflow = overflow("vertOverflow", &["ellipsis", "clip"]);
+    let horz_overflow = overflow("horzOverflow", &["clip"]);
     let vert = body.vert;
     let anchor = body.anchor;
     let wrap = body.wrap;
@@ -1016,205 +1144,164 @@ pub(crate) fn parse_tx_body(
     let font_scale = body.font_scale;
     let ln_spc_reduction = body.ln_spc_reduction;
     let mut paragraphs: Vec<ShapeParagraph> = Vec::new();
+    let mut has_text = false;
+    let list_style = xml_child(*tx_body, "lstStyle");
     for c in tx_body.children().filter(|n| n.is_element()) {
         match c.tag_name().name() {
             "bodyPr" => {}
             "p" => {
-                let mut align = String::from("l");
-                let mut rtl = false;
-                let mut mar_l: Option<i64> = None;
-                let mut mar_r: Option<i64> = None;
-                let mut indent: Option<i64> = None;
-                let mut def_tab_sz: Option<i64> = None;
-                let mut tab_stops: Vec<ShapeTabStop> = Vec::new();
-                let mut space_line: Option<SpaceLine> = None;
-                let mut space_before: Option<SpaceLine> = None;
-                let mut space_after: Option<SpaceLine> = None;
+                // `<a:pPr>` (ECMA-376 §21.1.2.2.7) over its level in the body's
+                // `a:lstStyle` (§21.1.2.4.12), which Excel applies too.
+                let own = xml_child(c, "pPr");
+                let lvl = own
+                    .and_then(|p| p.attribute("lvl")?.trim().parse::<u32>().ok())
+                    .unwrap_or(0)
+                    .min(8);
+                let level =
+                    list_style.and_then(|list| xml_child(list, &format!("lvl{}pPr", lvl + 1)));
+                let def_r_pr = level.and_then(|p| xml_child(p, "defRPr"));
+                let tiers = || [own, level].into_iter().flatten();
+                let attr = |name: &str| tiers().find_map(|p| p.attribute(name));
+                let element = |name: &str| tiers().find_map(|p| xml_child(p, name));
+                let emu = |name: &str| attr(name).and_then(|v| v.parse::<i64>().ok());
+                let align = attr("algn");
+                let rtl = attr("rtl").is_some_and(|v| v == "1" || v == "true");
+                // A picture marker is not in the model, so its hanging indent is
+                // left out: the text then stands at `marL`, as it does behind
+                // the marker.
+                let picture = tiers().find_map(|p| {
+                    ["buNone", "buChar", "buAutoNum", "buBlip"]
+                        .into_iter()
+                        .find(|name| xml_child(p, name).is_some())
+                }) == Some("buBlip");
+                let typeface = |face: &str| {
+                    let theme = match face {
+                        "+mj-lt" => theme_fonts.0,
+                        "+mn-lt" => theme_fonts.1,
+                        _ => None,
+                    };
+                    theme.unwrap_or(face).to_owned()
+                };
+                let bullet_of = |p_pr| {
+                    ooxml_common::bullet::parse_bullet_props(
+                        p_pr,
+                        &|color| parse_solid_fill(&color, theme_colors),
+                        &typeface,
+                        &mut |_| None,
+                    )
+                };
+                let bullet = match BulletProps::merge(&bullet_of(own), &bullet_of(level)).resolve()
+                {
+                    bullet @ (Bullet::Char { .. } | Bullet::AutoNum { .. }) if !picture => {
+                        Some(ShapeBullet {
+                            bullet,
+                            lvl: (lvl > 0).then_some(lvl),
+                        })
+                    }
+                    // The level of a paragraph without a marker decides which
+                    // numbers go on after it.
+                    _ => (lvl > 0).then_some(ShapeBullet {
+                        bullet: Bullet::None,
+                        lvl: Some(lvl),
+                    }),
+                };
+                let indent = emu("indent").filter(|v| !picture || *v > 0);
+                let tab_stops: Vec<ShapeTabStop> = element("tabLst")
+                    .into_iter()
+                    .flat_map(|list| {
+                        list.children()
+                            .filter(|n| n.is_element() && n.tag_name().name() == "tab")
+                    })
+                    .filter_map(|tab| {
+                        Some(ShapeTabStop {
+                            pos: tab.attribute("pos")?.parse().ok()?,
+                            algn: tab.attribute("algn").unwrap_or("l").to_string(),
+                        })
+                    })
+                    .collect();
+                // `lnSpc`, `spcBef` and `spcAft` share CT_TextSpacing: spcPct is
+                // a percentage, spcPts hundredths of a point.
+                let spacing = |name| element(name).and_then(ooxml_common::text::parse_lnspc);
                 let mut runs: Vec<ShapeTextRun> = Vec::new();
+                let mut displays = None;
                 for pc in c.children().filter(|n| n.is_element()) {
                     match pc.tag_name().name() {
-                        "pPr" => {
-                            if let Some(a) = pc.attribute("algn") {
-                                align = a.to_string();
-                            }
-                            // ECMA-376 §21.1.2.2.7 `<a:pPr@rtl>` — right-to-left
-                            // paragraph. Default false (left-to-right).
-                            rtl = pc
-                                .attribute("rtl")
-                                .map(|v| v == "1" || v == "true")
-                                .unwrap_or(false);
-                            // ECMA-376 §21.1.2.2.7 (`CT_TextParagraphProperties`)
-                            // direct indent attributes (EMU). `indent` may be
-                            // negative (hanging). Direct-attribute-only — xlsx
-                            // text boxes have no lstStyle/level cascade.
-                            mar_l = pc.attribute("marL").and_then(|v| v.parse().ok());
-                            mar_r = pc.attribute("marR").and_then(|v| v.parse().ok());
-                            indent = pc.attribute("indent").and_then(|v| v.parse().ok());
-                            def_tab_sz = pc.attribute("defTabSz").and_then(|v| v.parse().ok());
-                            tab_stops = pc
-                                .children()
-                                .find(|n| n.is_element() && n.tag_name().name() == "tabLst")
-                                .into_iter()
-                                .flat_map(|list| {
-                                    list.children()
-                                        .filter(|n| n.is_element() && n.tag_name().name() == "tab")
-                                })
-                                .filter_map(|tab| {
-                                    tab.attribute("pos")?.parse::<i64>().ok().map(|pos| {
-                                        ShapeTabStop {
-                                            pos,
-                                            algn: tab.attribute("algn").unwrap_or("l").to_string(),
-                                        }
-                                    })
-                                })
-                                .collect();
-                            // ECMA-376 §21.1.2.2.5 `<a:lnSpc>`: spcPct is a
-                            // percentage of the natural single line; spcPts is an
-                            // absolute per-line height (raw @val is hundredths of
-                            // a point → divide by 100). Shared with pptx.
-                            if let Some(ln_spc) = pc
-                                .children()
-                                .find(|n| n.is_element() && n.tag_name().name() == "lnSpc")
-                            {
-                                space_line = ooxml_common::text::parse_lnspc(ln_spc);
-                            }
-                            // §21.1.2.2.10 `<a:spcBef>` / §21.1.2.2.9 `<a:spcAft>`
-                            // share lnSpc's CT_TextSpacing grammar (spcPct |
-                            // spcPts), so the same parser applies.
-                            for (tag, slot) in
-                                [("spcBef", &mut space_before), ("spcAft", &mut space_after)]
-                            {
-                                if let Some(node) = pc
-                                    .children()
-                                    .find(|n| n.is_element() && n.tag_name().name() == tag)
-                                {
-                                    *slot = ooxml_common::text::parse_lnspc(node);
-                                }
-                            }
-                        }
-                        "r" => {
-                            // Run text + run-level formatting.
-                            let mut text = String::new();
-                            let mut bold = false;
-                            let mut italic = false;
-                            let mut size: f64 = 0.0;
-                            let mut spacing = None;
-                            let mut color: Option<String> = None;
-                            let mut font_face: Option<String> = None;
-                            // `<a:latin@charset>` (§20.1.4.2.24, ST_TextCharacterSet
-                            // §20.1.10.41 signed byte): the document's record of the
-                            // face's code page, which decides Excel's Far East line
-                            // class (core far-east-class.ts).
-                            let mut font_charset: Option<i16> = None;
-                            // ECMA-376 §21.1.2.3.1 `<a:ea>` / `<a:cs>` typefaces.
-                            // Parsed alongside `<a:latin>` so the renderer can
-                            // floor the line box by a tabled East-Asian face
-                            // (e.g. Meiryo set only on `<a:ea>`).
-                            let mut font_face_ea: Option<String> = None;
-                            let mut font_face_cs: Option<String> = None;
-                            // §21.1.2.3.10 `<a:sym>`: the face of the run's
-                            // F0-shifted symbol codes (Insert > Symbol).
-                            let mut font_face_sym: Option<String> = None;
-                            for rc in pc.children().filter(|n| n.is_element()) {
-                                match rc.tag_name().name() {
-                                    "rPr" => {
-                                        bold = rc.attribute("b").map(|v| v == "1").unwrap_or(false);
-                                        italic =
-                                            rc.attribute("i").map(|v| v == "1").unwrap_or(false);
-                                        spacing = rc
-                                            .attribute("spc")
-                                            .and_then(|s| s.parse::<f64>().ok())
-                                            .map(|v| v / 100.0);
-                                        size = rc
-                                            .attribute("sz")
-                                            .and_then(|s| s.parse::<f64>().ok())
-                                            .map(|v| v / 100.0)
-                                            .unwrap_or(0.0);
-                                        for rpc in rc.children().filter(|n| n.is_element()) {
-                                            match rpc.tag_name().name() {
-                                                "solidFill" => {
-                                                    color = parse_solid_fill(&rpc, theme_colors);
-                                                }
-                                                "latin" => {
-                                                    font_face =
-                                                        rpc.attribute("typeface").map(String::from);
-                                                    font_charset = rpc
-                                                        .attribute("charset")
-                                                        .and_then(|v| v.trim().parse::<i16>().ok());
-                                                }
-                                                "ea" => {
-                                                    font_face_ea =
-                                                        rpc.attribute("typeface").map(String::from);
-                                                }
-                                                "cs" => {
-                                                    font_face_cs =
-                                                        rpc.attribute("typeface").map(String::from);
-                                                }
-                                                "sym" => {
-                                                    font_face_sym =
-                                                        rpc.attribute("typeface").map(String::from);
-                                                }
-                                                _ => {}
-                                            }
-                                        }
-                                    }
-                                    "t" => {
-                                        if let Some(t) = rc.text() {
-                                            text.push_str(t);
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
+                        // A field (`<a:fld>`, §21.1.2.2.4) states its text and
+                        // properties as a run does.
+                        "r" | "fld" => {
+                            let child = |name| {
+                                pc.children()
+                                    .find(|n| n.is_element() && n.tag_name().name() == name)
+                            };
+                            let text = child("t").and_then(|t| t.text()).unwrap_or_default();
                             if !text.is_empty() {
-                                runs.push(ShapeTextRun::Text {
+                                runs.push(shape_text_run(
+                                    child("rPr"),
+                                    def_r_pr,
                                     text,
-                                    bold,
-                                    italic,
-                                    size,
-                                    spacing,
-                                    color,
-                                    font_face,
-                                    font_charset,
-                                    font_face_ea,
-                                    font_face_cs,
-                                    font_face_sym,
-                                });
+                                    theme_colors,
+                                    theme_fonts,
+                                ));
                             }
                         }
                         "br" => {
-                            // Soft line break (`<a:br>`).
-                            runs.push(ShapeTextRun::Break);
+                            // Soft line break (`<a:br>`), with its own size.
+                            runs.push(ShapeTextRun::Break {
+                                font_size: xml_child(pc, "rPr")
+                                    .and_then(|r| r.attribute("sz"))
+                                    .or_else(|| def_r_pr?.attribute("sz"))
+                                    .and_then(|v| v.parse::<f64>().ok())
+                                    .map(|v| v / 100.0),
+                            });
                         }
                         // OMML equations (ECMA-376 §22.1) embedded in shape text:
                         // bare `m:oMath` / `m:oMathPara`, the `a14:m` wrapper
                         // (local name "m"), or `mc:AlternateContent`.
                         "oMath" | "oMathPara" | "AlternateContent" | "m" => {
-                            push_math_runs_shape(pc, theme_colors, &mut runs);
+                            let displays = displays.get_or_insert_with(|| display_equations(c));
+                            push_math_runs_shape(pc, displays, theme_colors, &mut runs);
                         }
                         _ => {}
                     }
                 }
-                if !runs.is_empty() {
-                    paragraphs.push(ShapeParagraph {
-                        align,
-                        rtl,
-                        mar_l,
-                        mar_r,
-                        indent,
-                        def_tab_sz,
-                        tab_stops,
-                        space_line,
-                        space_before,
-                        space_after,
-                        runs,
-                    });
+                // An empty paragraph is as tall as its paragraph mark's text
+                // (`<a:endParaRPr>`, §21.1.2.2.3): a run without text.
+                has_text |= !runs.is_empty();
+                if runs.is_empty() {
+                    let mark = c
+                        .children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "endParaRPr");
+                    runs.push(shape_text_run(
+                        mark,
+                        def_r_pr,
+                        "",
+                        theme_colors,
+                        theme_fonts,
+                    ));
                 }
+                paragraphs.push(ShapeParagraph {
+                    // Without `algn` a right-to-left paragraph stands at
+                    // the right; a stated `l` stays left (Excel's PDF).
+                    align: align.unwrap_or(if rtl { "r" } else { "l" }).to_owned(),
+                    rtl,
+                    // Excel sets a level that states no margin half an inch
+                    // further in than the one above it (its PDF).
+                    mar_l: emu("marL").or((lvl > 0).then_some(i64::from(lvl) * 457_200)),
+                    mar_r: emu("marR"),
+                    indent,
+                    def_tab_sz: emu("defTabSz"),
+                    tab_stops,
+                    space_line: spacing("lnSpc"),
+                    space_before: spacing("spcBef"),
+                    space_after: spacing("spcAft"),
+                    bullet,
+                    runs,
+                });
             }
             _ => {}
         }
     }
-    if paragraphs.is_empty() {
+    if !has_text {
         None
     } else {
         Some(ShapeText {
@@ -1226,6 +1313,8 @@ pub(crate) fn parse_tx_body(
             auto_fit,
             font_scale,
             ln_spc_reduction,
+            vert_overflow,
+            horz_overflow,
             l_ins,
             t_ins,
             r_ins,
@@ -1281,6 +1370,7 @@ pub(crate) fn collect_shapes(
     transform: DrawingGroupTransform,
     theme_colors: &[String],
     theme_format_scheme: &ThemeFormatScheme,
+    theme_fonts: ThemeLatinFonts<'_>,
     rid_urls: &HashMap<String, String>,
     out: &mut Vec<ShapeInfo>,
     depth: DepthGuard,
@@ -1343,6 +1433,7 @@ pub(crate) fn collect_shapes(
                 child_transform,
                 theme_colors,
                 theme_format_scheme,
+                theme_fonts,
                 rid_urls,
                 out,
                 child_depth,
@@ -1438,13 +1529,15 @@ pub(crate) fn collect_shapes(
                         .find(|n| n.is_element() && n.tag_name().name() == "fillRef")
                 })
                 .and_then(|n| resolve_xlsx_fill_ref(n, theme_colors, theme_format_scheme));
-            let style_text_color = style_node
-                .as_ref()
-                .and_then(|s| {
-                    s.children()
-                        .find(|n| n.is_element() && n.tag_name().name() == "fontRef")
-                })
-                .and_then(|n| parse_solid_fill(&n, theme_colors));
+            let font_ref = style_node.and_then(|s| xml_child(s, "fontRef"));
+            let style_text_color = font_ref.and_then(|n| parse_solid_fill(&n, theme_colors));
+            // It also names the theme face of runs without `<a:latin>`
+            // (§20.1.4.1.17). Excel's own text boxes state only this one; a
+            // shape without a style takes the minor face too.
+            let style_face = match font_ref.and_then(|n| n.attribute("idx")) {
+                Some("major") => theme_fonts.0,
+                _ => theme_fonts.1,
+            };
             if !has_direct_fill && !has_no_fill {
                 fill = style_fill;
             }
@@ -1491,18 +1584,20 @@ pub(crate) fn collect_shapes(
             let mut text = child
                 .children()
                 .find(|n| n.is_element() && n.tag_name().name() == "txBody")
-                .and_then(|tb| parse_tx_body(&tb, theme_colors));
-            if let (Some(t), Some(default_color)) = (text.as_mut(), style_text_color) {
-                for p in t.paragraphs.iter_mut() {
-                    for r in p.runs.iter_mut() {
-                        match r {
-                            ShapeTextRun::Text { color, .. } | ShapeTextRun::Math { color, .. } => {
-                                if color.is_none() {
-                                    *color = Some(default_color.clone());
-                                }
-                            }
-                            ShapeTextRun::Break => {}
-                        }
+                .and_then(|tb| parse_tx_body(&tb, theme_colors, theme_fonts));
+            for run in text
+                .iter_mut()
+                .flat_map(|t| &mut t.paragraphs)
+                .flat_map(|p| &mut p.runs)
+            {
+                if let ShapeTextRun::Text { font_face, .. } = run {
+                    if font_face.is_none() {
+                        *font_face = style_face.map(String::from);
+                    }
+                }
+                if let ShapeTextRun::Text { color, .. } | ShapeTextRun::Math { color, .. } = run {
+                    if color.is_none() {
+                        color.clone_from(&style_text_color);
                     }
                 }
             }
@@ -1675,12 +1770,19 @@ pub(crate) fn parse_shape_anchors(
     drawing_xml: &str,
     theme_colors: &[String],
     theme_format_scheme: &ThemeFormatScheme,
+    theme_fonts: ThemeLatinFonts<'_>,
     rid_urls: &HashMap<String, String>,
 ) -> Vec<ShapeAnchor> {
     let Ok(doc) = parse_guarded(drawing_xml) else {
         return Vec::new();
     };
-    parse_shape_doc_anchors(&doc, theme_colors, theme_format_scheme, rid_urls)
+    parse_shape_doc_anchors(
+        &doc,
+        theme_colors,
+        theme_format_scheme,
+        theme_fonts,
+        rid_urls,
+    )
 }
 
 /// [`parse_shape_anchors`] over an already parsed drawing part.
@@ -1688,21 +1790,20 @@ fn parse_shape_doc_anchors(
     doc: &roxmltree::Document<'_>,
     theme_colors: &[String],
     theme_format_scheme: &ThemeFormatScheme,
+    theme_fonts: ThemeLatinFonts<'_>,
     rid_urls: &HashMap<String, String>,
 ) -> Vec<ShapeAnchor> {
     let mut anchors: Vec<ShapeAnchor> = Vec::new();
 
     for anchor in doc.descendants() {
-        let anchor_tag = anchor.tag_name().name();
-        // ECMA-376 §20.5.2: a drawing shape is anchored with either
-        // `twoCellAnchor` (from+to) or `oneCellAnchor` (from + a saved `<ext>`
-        // size). Excel authors equation text boxes as oneCellAnchor, so we must
-        // accept both or those shapes (and their math) are silently dropped.
-        if (anchor_tag != "twoCellAnchor" && anchor_tag != "oneCellAnchor")
-            || !is_xdr_ns(anchor.tag_name().namespace())
-        {
+        // ECMA-376 §20.5.2: a drawing shape is anchored with `twoCellAnchor`
+        // (from+to), `oneCellAnchor` (from + a saved `<ext>` size; Excel's
+        // equation text boxes) or `absoluteAnchor` (a position on the sheet +
+        // `<ext>`).
+        let Some(xml_anchor_tag) = drawing_anchor_tag(anchor) else {
             continue;
-        }
+        };
+        let one_cell = xml_anchor_tag == DrawingAnchorTag::OneCellAnchor;
 
         // Parse from/to anchor rect (shared between grpSp and stand-alone sp paths)
         let (mut from_col, mut from_col_off, mut from_row, mut from_row_off) =
@@ -1714,12 +1815,7 @@ fn parse_shape_doc_anchors(
         // ext. The parser keeps its established compatibility value
         // `editAs="oneCell"` for untagged consumers. Tagged consumers size from
         // `anchor_ext_*` (recorded below) and never from the child ext.
-        let xml_anchor_tag = if anchor_tag == "oneCellAnchor" {
-            DrawingAnchorTag::OneCellAnchor
-        } else {
-            DrawingAnchorTag::TwoCellAnchor
-        };
-        let edit_as = if anchor_tag == "oneCellAnchor" {
+        let edit_as = if one_cell {
             Some("oneCell".to_string())
         } else {
             anchor.attribute("editAs").map(|s| s.to_string())
@@ -1728,16 +1824,16 @@ fn parse_shape_doc_anchors(
         let native_ext_cy: i64;
         let mut anchor_ext_cx: Option<i64> = None;
         let mut anchor_ext_cy: Option<i64> = None;
+        if xml_anchor_tag == DrawingAnchorTag::AbsoluteAnchor {
+            (from_col_off, from_row_off, to_col_off, to_row_off) = absolute_anchor_rect(anchor);
+        }
         for c in anchor.children() {
             if !c.is_element() {
                 continue;
             }
             // §20.5.2.24 anchor-level `<xdr:ext>` of a oneCellAnchor, recorded
             // raw with no reconciliation against the child xfrm.
-            if anchor_tag == "oneCellAnchor"
-                && c.tag_name().name() == "ext"
-                && is_xdr_ns(c.tag_name().namespace())
-            {
+            if one_cell && c.tag_name().name() == "ext" && is_xdr_ns(c.tag_name().namespace()) {
                 anchor_ext_cx = c.attribute("cx").and_then(|v| v.trim().parse().ok());
                 anchor_ext_cy = c.attribute("cy").and_then(|v| v.trim().parse().ok());
                 continue;
@@ -1842,6 +1938,7 @@ fn parse_shape_doc_anchors(
                 root_transform,
                 theme_colors,
                 theme_format_scheme,
+                theme_fonts,
                 rid_urls,
                 &mut shapes,
                 DepthGuard::root(),
@@ -1857,7 +1954,7 @@ fn parse_shape_doc_anchors(
             // `ws.images` — WITH its `<a:srcRect>` crop, svgBlip vector original,
             // and anchor size. Capturing it here too would draw the picture a
             // second time (the sample-27 regression), so it is owned solely by
-            // `ws.images`, including a oneCellAnchor picture selected by MCE.
+            // `ws.images`, including a one-cell or absolute picture selected by MCE.
             // Group image leaves remain owned by collect_shapes below.
             t == "sp" || t == "cxnSp"
         }) {
@@ -1913,6 +2010,7 @@ fn parse_shape_doc_anchors(
                 DrawingGroupTransform::IDENTITY,
                 theme_colors,
                 theme_format_scheme,
+                theme_fonts,
                 rid_urls,
                 &mut shapes,
                 DepthGuard::root(),
@@ -1963,6 +2061,7 @@ pub(crate) fn load_sheet_shape_groups(
     drawings: &[ParsedSheetDrawing<'_>],
     theme_colors: &[String],
     theme_format_scheme: &ThemeFormatScheme,
+    theme_fonts: ThemeLatinFonts<'_>,
 ) -> Vec<ShapeAnchor> {
     let mut all: Vec<ShapeAnchor> = Vec::new();
     for drawing in drawings {
@@ -1975,6 +2074,7 @@ pub(crate) fn load_sheet_shape_groups(
                 doc,
                 theme_colors,
                 theme_format_scheme,
+                theme_fonts,
                 &rid_urls,
             ));
         }
@@ -2649,7 +2749,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         assert_eq!(text.paragraphs.len(), 1);
         let runs = &text.paragraphs[0].runs;
         assert_eq!(runs.len(), 1, "one math run, fallback ignored");
@@ -2663,8 +2763,8 @@ mod math_tests {
     }
 
     /// Inline math is a bare `a14:m` (local name "m") directly under `a:p`,
-    /// holding `m:oMath` (not oMathPara). It extracts as inline (display:false)
-    /// and inherits size + colour from the math run's `a:rPr`.
+    /// holding `m:oMath` (not oMathPara). Alone on its line Excel draws it as a
+    /// display. It inherits size + colour from the math run's `a:rPr`.
     #[test]
     fn parses_inline_bare_a14m_with_size_and_color() {
         let xml = format!(
@@ -2679,7 +2779,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let runs = &text.paragraphs[0].runs;
         assert_eq!(runs.len(), 1);
         match &runs[0] {
@@ -2688,8 +2788,9 @@ mod math_tests {
                 font_size,
                 color,
                 nodes,
+                ..
             } => {
-                assert!(!*display, "bare a14:m + m:oMath → inline");
+                assert!(*display, "alone on its line");
                 assert_eq!(*font_size, Some(28.0), "size from math run rPr sz/100");
                 assert_eq!(
                     color.as_deref(),
@@ -2699,6 +2800,59 @@ mod math_tests {
                 assert_eq!(nodes_to_text(nodes), "n");
             }
             other => panic!("expected Math run, got {other:?}"),
+        }
+    }
+
+    /// Runs that differ keep their own size and colour on the nodes.
+    #[test]
+    fn mixed_math_runs_keep_their_own_size_and_color() {
+        let xml = format!(
+            r#"<xdr:txBody {NS}><a:p><a14:m><m:oMath>
+              <m:r><a:rPr sz="1200"><a:solidFill><a:srgbClr val="7030A0"/></a:solidFill></a:rPr><m:t>x</m:t></m:r>
+              <m:r><a:rPr sz="2400"/><m:t>y</m:t></m:r>
+            </m:oMath></a14:m></a:p></xdr:txBody>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
+        let run = serde_json::to_value(&text.paragraphs[0].runs[0]).unwrap();
+        assert_eq!(run["fontSize"], 12.0);
+        assert!(run["color"].is_null());
+        assert_eq!(run["nodes"][0]["__color"], "#7030A0");
+        assert_eq!(run["nodes"][1]["__size"], 2.0);
+        assert_eq!(run["nodes"][1]["__color"], "currentColor");
+    }
+
+    /// Excel's PDF: an equation beside text is no display, not even one in an
+    /// `m:oMathPara`, and each equation of an `m:oMathPara` has its line.
+    #[test]
+    fn math_beside_text_is_inline() {
+        let om = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+        let text = "<a:r><a:t>E=</a:t></a:r>";
+        for (content, expected) in [
+            (
+                format!("{text}<a14:m><m:oMathPara>{om}</m:oMathPara></a14:m>"),
+                vec![(false, false)],
+            ),
+            (
+                format!("{text}<a:br/><a14:m>{om}</a14:m>"),
+                vec![(true, false)],
+            ),
+            (
+                format!("<a14:m><m:oMathPara>{om}{om}</m:oMathPara></a14:m>"),
+                vec![(true, false), (true, true)],
+            ),
+        ] {
+            let xml = format!("<xdr:txBody {NS}><a:p>{content}</a:p></xdr:txBody>");
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let body =
+                parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
+            let runs = body.paragraphs[0].runs.iter().filter_map(|run| match run {
+                ShapeTextRun::Math {
+                    display, continues, ..
+                } => Some((*display, *continues)),
+                _ => None,
+            });
+            assert_eq!(runs.collect::<Vec<_>>(), expected, "{content}");
         }
     }
 
@@ -2717,12 +2871,12 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let runs = &text.paragraphs[0].runs;
         assert_eq!(runs.len(), 4, "text, math, break, text");
         assert!(matches!(runs[0], ShapeTextRun::Text { .. }));
         assert!(matches!(runs[1], ShapeTextRun::Math { display: false, .. }));
-        assert!(matches!(runs[2], ShapeTextRun::Break));
+        assert!(matches!(runs[2], ShapeTextRun::Break { .. }));
         assert!(matches!(runs[3], ShapeTextRun::Text { .. }));
     }
 
@@ -2739,7 +2893,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         assert_eq!(text.paragraphs.len(), 1);
         assert!(text.paragraphs[0].rtl, "pPr rtl=\"1\" → rtl true");
     }
@@ -2756,7 +2910,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         assert_eq!(text.paragraphs.len(), 1);
         assert!(!text.paragraphs[0].rtl, "absent @rtl → rtl false");
     }
@@ -2776,7 +2930,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         assert_eq!(text.paragraphs.len(), 1);
         let p = &text.paragraphs[0];
         assert_eq!(p.mar_l, Some(457200), "marL parses as EMU i64");
@@ -2801,7 +2955,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let p = &text.paragraphs[0];
         assert_eq!(p.def_tab_sz, Some(457200));
         assert_eq!(p.tab_stops.len(), 1);
@@ -2821,7 +2975,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         assert_eq!(text.paragraphs.len(), 1);
         let p = &text.paragraphs[0];
         assert_eq!(p.mar_l, None, "absent marL → None");
@@ -2858,7 +3012,7 @@ mod math_tests {
             </xdr:txBody>"#
             );
             let doc = roxmltree::Document::parse(&xml).unwrap();
-            let text = parse_tx_body(&doc.root_element(), &[]).unwrap();
+            let text = parse_tx_body(&doc.root_element(), &[], (None, None)).unwrap();
             let value = serde_json::to_value(text).unwrap();
             assert_eq!(value["vert"], vert);
             assert_eq!(value["anchorCtr"], true);
@@ -2887,7 +3041,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         assert_eq!(text.paragraphs.len(), 2);
 
         let vp0: serde_json::Value = serde_json::to_value(&text.paragraphs[0]).unwrap();
@@ -2917,7 +3071,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let v: serde_json::Value = serde_json::to_value(&text).unwrap();
         assert_eq!(v["autoFit"], "norm");
         assert_eq!(v["fontScale"], 0.625);
@@ -2935,7 +3089,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&sp_xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let v: serde_json::Value = serde_json::to_value(&text).unwrap();
         assert_eq!(v["autoFit"], "sp");
         assert!(
@@ -2950,7 +3104,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&no_xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let v: serde_json::Value = serde_json::to_value(&text).unwrap();
         assert_eq!(v["autoFit"], "none");
     }
@@ -2976,7 +3130,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let run = &text.paragraphs[0].runs[0];
         assert!(
             matches!(run, ShapeTextRun::Text { .. }),
@@ -3007,7 +3161,8 @@ mod math_tests {
                   <a:latin typeface="Meiryo"{attrs}/></a:rPr><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
             );
             let doc = roxmltree::Document::parse(&xml).unwrap();
-            let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+            let text =
+                parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
             let run = text.paragraphs[0].runs[0].clone();
             let value = serde_json::to_value(&run).unwrap();
             match run {
@@ -3048,7 +3203,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let run = &text.paragraphs[0].runs[0];
         match run {
             ShapeTextRun::Text {
@@ -3099,7 +3254,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let v: serde_json::Value = serde_json::to_value(&text.paragraphs[0].runs[0]).unwrap();
         assert_eq!(v["fontFaceSym"], "Wingdings");
         assert_eq!(v["text"], "\u{f0fc}");
@@ -3123,7 +3278,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let run = &text.paragraphs[0].runs[0];
         let v: serde_json::Value = serde_json::to_value(run).unwrap();
         assert!(
@@ -3134,6 +3289,161 @@ mod math_tests {
             v.get("fontFaceCs").is_none(),
             "fontFaceCs omitted when absent"
         );
+    }
+
+    #[test]
+    fn paragraphs_keep_fields_break_sizes_and_empty_lines() {
+        let read = |body: &str| {
+            let xml = format!(r#"<xdr:txBody {NS}>{body}</xdr:txBody>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            parse_tx_body(&doc.root_element(), &[], (None, None))
+                .map(|text| serde_json::to_value(&text.paragraphs).unwrap())
+        };
+        // Shapes without text state a paragraph mark only.
+        assert!(read(r#"<a:p><a:endParaRPr sz="2400"/></a:p>"#).is_none());
+        let p = read(
+            r#"<a:p><a:fld id="{0}" type="TxLink"><a:rPr sz="900" b="1"/><a:pPr/><a:t>field</a:t></a:fld>
+              <a:br><a:rPr sz="3000"/></a:br><a:br/></a:p>
+              <a:p><a:endParaRPr sz="2400"/></a:p><a:p/>"#,
+        )
+        .unwrap();
+        assert_eq!(p[0]["runs"][0]["text"], "field");
+        assert_eq!(p[0]["runs"][0]["size"], 9.0);
+        assert_eq!(p[0]["runs"][0]["bold"], true);
+        assert_eq!(p[0]["runs"][1]["fontSize"], 30.0);
+        assert_eq!(p[0]["runs"][2], serde_json::json!({ "type": "break" }));
+        assert_eq!(p[1]["runs"][0]["text"], "");
+        assert_eq!(p[1]["runs"][0]["size"], 24.0);
+        assert_eq!(p[2]["runs"][0]["size"], 0.0);
+    }
+
+    #[test]
+    fn paragraph_direction_and_marker_decide_alignment_and_indent() {
+        let read = |p_pr: &str| {
+            let xml = format!(
+                r#"<xdr:txBody {NS}><a:p>{p_pr}<a:r><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let p = parse_tx_body(&doc.root_element(), &[], (None, None))
+                .unwrap()
+                .paragraphs
+                .remove(0);
+            (p.align, p.indent)
+        };
+        assert_eq!(read("").0, "l");
+        assert_eq!(read(r#"<a:pPr rtl="1"/>"#).0, "r");
+        assert_eq!(read(r#"<a:pPr rtl="1" algn="l"/>"#).0, "l");
+        assert_eq!(read(r#"<a:pPr marL="9" indent="-9"/>"#).1, Some(-9));
+        assert_eq!(
+            read(r#"<a:pPr marL="9" indent="-9"><a:buNone/></a:pPr>"#).1,
+            Some(-9)
+        );
+        assert_eq!(
+            read(r#"<a:pPr marL="9" indent="-9"><a:buChar char="x"/></a:pPr>"#).1,
+            Some(-9)
+        );
+        // A picture marker is not drawn: its text stands at the margin.
+        assert_eq!(
+            read(r#"<a:pPr marL="9" indent="-9"><a:buBlip/></a:pPr>"#).1,
+            None
+        );
+    }
+
+    #[test]
+    fn list_markers_and_defaults_come_from_the_paragraph_over_its_level() {
+        let xml = format!(
+            r#"<xdr:txBody {NS}><a:lstStyle>
+                 <a:lvl1pPr marL="20" indent="-9"><a:buClr><a:srgbClr val="00b050"/></a:buClr><a:buFont typeface="Wingdings"/><a:buChar char="§"/><a:defRPr sz="1800" b="1"/></a:lvl1pPr>
+                 <a:lvl2pPr marL="40"><a:buAutoNum type="alphaLcParenR" startAt="3"/></a:lvl2pPr>
+               </a:lstStyle>
+               <a:p><a:r><a:rPr b="0"/><a:t>x</a:t></a:r></a:p>
+               <a:p><a:pPr marL="7"><a:buSzPts val="600"/><a:buFontTx/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>
+               <a:p><a:pPr lvl="1"/><a:r><a:t>x</a:t></a:r></a:p>
+               <a:p><a:pPr><a:buNone/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>
+               <a:p><a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>
+               <a:p><a:pPr><a:buBlip/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>
+               <a:p><a:pPr lvl="2"/><a:r><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let text = parse_tx_body(&doc.root_element(), &[], (Some("Cambria"), None)).unwrap();
+        let bullets: Vec<_> = text
+            .paragraphs
+            .iter()
+            .map(|p| serde_json::to_value(&p.bullet).unwrap())
+            .collect();
+        assert_eq!(
+            bullets,
+            [
+                serde_json::json!({"type": "char", "char": "§", "color": "#00B050", "sizePct": null, "fontFamily": "Wingdings"}),
+                serde_json::json!({"type": "char", "char": "§", "color": "#00B050", "sizePct": null, "sizePts": 6.0, "fontFamily": null}),
+                serde_json::json!({"type": "autoNum", "numType": "alphaLcParenR", "startAt": 3, "color": null, "sizePct": null, "fontFamily": null, "lvl": 1}),
+                serde_json::Value::Null,
+                serde_json::json!({"type": "autoNum", "numType": "arabicPeriod", "startAt": null, "color": "#00B050", "sizePct": null, "fontFamily": "Cambria"}),
+                serde_json::Value::Null,
+                serde_json::json!({"type": "none", "lvl": 2}),
+            ]
+        );
+        assert_eq!(
+            text.paragraphs.iter().map(|p| p.mar_l).collect::<Vec<_>>(),
+            [
+                Some(20),
+                Some(7),
+                Some(40),
+                Some(20),
+                Some(20),
+                Some(20),
+                Some(914_400)
+            ]
+        );
+        let ShapeTextRun::Text { size, bold, .. } = &text.paragraphs[0].runs[0] else {
+            panic!("text run");
+        };
+        assert_eq!((*size, *bold), (18.0, false));
+    }
+
+    #[test]
+    fn body_overflow_is_stated_with_its_default() {
+        let read = |attrs: &str| {
+            let xml = format!(
+                r#"<xdr:txBody {NS}><a:bodyPr {attrs}/><a:p><a:r><a:t>x</a:t></a:r></a:p></xdr:txBody>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let text = parse_tx_body(&doc.root_element(), &[], (None, None)).unwrap();
+            (text.vert_overflow.unwrap(), text.horz_overflow.unwrap())
+        };
+        let pair = |v: &str, h: &str| (v.to_owned(), h.to_owned());
+        assert_eq!(read(""), pair("overflow", "overflow"));
+        assert_eq!(
+            read(r#"vertOverflow=" clip " horzOverflow="clip""#),
+            pair("clip", "clip")
+        );
+        // ST_TextHorzOverflowType has no `ellipsis`.
+        assert_eq!(
+            read(r#"vertOverflow="ellipsis" horzOverflow="ellipsis""#),
+            pair("ellipsis", "overflow")
+        );
+    }
+
+    #[test]
+    fn equation_controls_have_their_own_size_and_colour() {
+        let nodes = |control: &str| {
+            let xml = format!(
+                r#"<xdr:txBody {NS}><a:p><a14:m><m:oMathPara><m:oMath><m:d><m:dPr>{control}</m:dPr><m:e><m:r>
+                  <a:rPr sz="2000"/><m:t>n</m:t></m:r></m:e></m:d></m:oMath></m:oMathPara></a14:m></a:p></xdr:txBody>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let text = parse_tx_body(&doc.root_element(), &[], (None, None)).unwrap();
+            serde_json::to_string(&text.paragraphs[0].runs[0]).unwrap()
+        };
+        let own = nodes(
+            r#"<m:ctrlPr><a:rPr sz="1000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr></m:ctrlPr>"#,
+        );
+        assert!(
+            own.contains(r##""__size":0.5,"__color":"#FF0000""##),
+            "{own}"
+        );
+        let none = nodes("");
+        assert!(!none.contains("__size"), "{none}");
     }
 
     /// Companion to the Text-run case: the `Math` variant's `font_size` must
@@ -3152,7 +3462,7 @@ mod math_tests {
             </xdr:txBody>"#
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let text = parse_tx_body(&doc.root_element(), &[]).expect("txBody parses");
+        let text = parse_tx_body(&doc.root_element(), &[], (None, None)).expect("txBody parses");
         let run = &text.paragraphs[0].runs[0];
         assert!(
             matches!(run, ShapeTextRun::Math { .. }),
@@ -3234,7 +3544,8 @@ mod style_lnref_tests {
               <xdr:clientData/>
             </xdr:twoCellAnchor></xdr:wsDr>"#
         );
-        let mut anchors = parse_shape_anchors(&xml, &theme(), scheme, &HashMap::new());
+        let mut anchors =
+            parse_shape_anchors(&xml, &theme(), scheme, (None, None), &HashMap::new());
         assert_eq!(anchors.len(), 1, "one anchor expected");
         anchors.remove(0).shapes.remove(0)
     }
@@ -3460,7 +3771,13 @@ mod style_lnref_tests {
             );
             let mut rids = HashMap::new();
             rids.insert("rId1".to_string(), "xl/media/image1.png".to_string());
-            let anchors = parse_shape_anchors(&xml, &theme(), &ThemeFormatScheme::default(), &rids);
+            let anchors = parse_shape_anchors(
+                &xml,
+                &theme(),
+                &ThemeFormatScheme::default(),
+                (None, None),
+                &rids,
+            );
             assert!(
                 anchors.is_empty(),
                 "a cell-anchor pic belongs to ws.images, not ws.shape_groups: {anchors:?}"
@@ -3477,6 +3794,45 @@ mod style_lnref_tests {
             "",
         );
         assert_eq!(color.as_deref(), Some("#FF0000"), "sp still captured");
+    }
+
+    /// §20.1.4.1.17: runs without `<a:latin>` take the theme face that
+    /// `<a:fontRef>` names; without a style, the minor one.
+    #[test]
+    fn a_run_without_a_face_takes_the_theme_face_of_the_shape_style() {
+        let face_of = |style: &str, latin: &str| {
+            let xml = format!(
+                r#"<xdr:wsDr {NS}><xdr:oneCellAnchor>
+                  <xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+                  <xdr:ext cx="914400" cy="457200"/>
+                  <xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="S"/><xdr:cNvSpPr/></xdr:nvSpPr>
+                    <xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
+                    {style}
+                    <xdr:txBody><a:bodyPr/><a:p><a:r><a:rPr>{latin}</a:rPr><a:t>x</a:t></a:r></a:p></xdr:txBody>
+                  </xdr:sp><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>"#
+            );
+            let fonts = (Some("Cambria"), Some("Calibri"));
+            let scheme = ThemeFormatScheme::default();
+            let anchors = parse_shape_anchors(&xml, &theme(), &scheme, fonts, &HashMap::new());
+            let text = anchors[0].shapes[0].text.as_ref().expect("text");
+            match &text.paragraphs[0].runs[0] {
+                ShapeTextRun::Text { font_face, .. } => font_face.clone(),
+                _ => panic!("expected a text run"),
+            }
+        };
+        let style = |idx: &str| format!(r#"<xdr:style><a:fontRef idx="{idx}"/></xdr:style>"#);
+        assert_eq!(face_of(&style("minor"), "").as_deref(), Some("Calibri"));
+        assert_eq!(face_of(&style("major"), "").as_deref(), Some("Cambria"));
+        assert_eq!(face_of("", "").as_deref(), Some("Calibri"));
+        let own = r#"<a:latin typeface="Arial"/>"#;
+        assert_eq!(face_of(&style("minor"), own).as_deref(), Some("Arial"));
+        // The theme aliases name a face too, whatever the style says.
+        let alias = r#"<a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/>"#;
+        assert_eq!(face_of(&style("major"), alias).as_deref(), Some("Calibri"));
+        let alias = r#"<a:latin typeface="+mj-lt"/>"#;
+        assert_eq!(face_of(&style("minor"), alias).as_deref(), Some("Cambria"));
+        let empty = r#"<a:latin typeface=""/>"#;
+        assert_eq!(face_of(&style("major"), empty).as_deref(), Some("Cambria"));
     }
 
     /// ECMA-376 §20.5.2.24: a true `oneCellAnchor` records its anchor-level
@@ -3499,6 +3855,7 @@ mod style_lnref_tests {
             &xml,
             &theme(),
             &ThemeFormatScheme::default(),
+            (None, None),
             &HashMap::new(),
         );
         assert_eq!(anchors.len(), 1);
@@ -3514,6 +3871,55 @@ mod style_lnref_tests {
         assert!(json.contains("\"anchorTag\":\"oneCellAnchor\""), "{json}");
         assert!(json.contains("\"anchorExtCx\":1828800"), "{json}");
         assert!(json.contains("\"anchorExtCy\":685800"), "{json}");
+    }
+
+    /// ECMA-376 §20.5.2.1: an `absoluteAnchor` shape stands at `xdr:pos` on the
+    /// sheet with the `xdr:ext` size, whatever its own xfrm says.
+    #[test]
+    fn absoluteanchor_shape_and_group_stand_at_pos_with_ext() {
+        let sp = |id: u32| {
+            format!(
+                r#"<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="{id}" name="S"/><xdr:cNvSpPr/></xdr:nvSpPr>
+                <xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>
+                  <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp>"#
+            )
+        };
+        let absolute = |content: &str| {
+            format!(
+                r#"<xdr:absoluteAnchor><xdr:pos x="1000" y="-2000"/><xdr:ext cx="30000" cy="40000"/>{content}<xdr:clientData/></xdr:absoluteAnchor>"#
+            )
+        };
+        let group = format!(
+            r#"<xdr:grpSp><xdr:nvGrpSpPr/><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/><a:chOff x="0" y="0"/><a:chExt cx="914400" cy="457200"/></a:xfrm></xdr:grpSpPr>{}</xdr:grpSp>"#,
+            sp(3)
+        );
+        let xml = format!(
+            r#"<xdr:wsDr {NS}>{}{}</xdr:wsDr>"#,
+            absolute(&sp(2)),
+            absolute(&group)
+        );
+        let anchors = parse_shape_anchors(
+            &xml,
+            &theme(),
+            &ThemeFormatScheme::default(),
+            (None, None),
+            &HashMap::new(),
+        );
+        assert_eq!(anchors.len(), 2);
+        for a in &anchors {
+            assert_eq!(a.anchor_tag, Some(DrawingAnchorTag::AbsoluteAnchor));
+            assert_eq!(
+                (a.from_col, a.from_col_off, a.from_row, a.from_row_off),
+                (0, 1000, 0, -2000)
+            );
+            assert_eq!(
+                (a.to_col, a.to_col_off, a.to_row, a.to_row_off),
+                (0, 31000, 0, 38000)
+            );
+            assert_eq!((a.shapes[0].w, a.shapes[0].h), (1.0, 1.0));
+        }
+        let json = serde_json::to_string(&anchors[0]).unwrap();
+        assert!(json.contains("\"anchorTag\":\"absoluteAnchor\""), "{json}");
     }
 
     /// A twoCellAnchor `sp` is tagged from the actual XML element, carries no
@@ -3537,6 +3943,7 @@ mod style_lnref_tests {
             &xml,
             &theme(),
             &ThemeFormatScheme::default(),
+            (None, None),
             &HashMap::new(),
         );
         assert_eq!(anchors.len(), 1);
@@ -3596,6 +4003,7 @@ mod hidden_tests {
                 &sp_anchor(attr),
                 &theme(),
                 &ThemeFormatScheme::default(),
+                (None, None),
                 &HashMap::new(),
             );
             assert!(anchors.is_empty(), "hidden sp emitted (attr={attr})");
@@ -3609,6 +4017,7 @@ mod hidden_tests {
                 &sp_anchor(attr),
                 &theme(),
                 &ThemeFormatScheme::default(),
+                (None, None),
                 &HashMap::new(),
             );
             assert_eq!(anchors.len(), 1, "visible sp dropped (attr={attr})");
@@ -3667,6 +4076,7 @@ mod hidden_tests {
             &alt_content_shape_anchor("unk"),
             &theme(),
             &ThemeFormatScheme::default(),
+            (None, None),
             &HashMap::new(),
         );
         assert_eq!(anchors.len(), 1, "one anchor");
@@ -3688,6 +4098,7 @@ mod hidden_tests {
             &alt_content_shape_anchor("a14"),
             &theme(),
             &ThemeFormatScheme::default(),
+            (None, None),
             &HashMap::new(),
         );
         assert_eq!(anchors.len(), 1, "one anchor");
@@ -3736,6 +4147,7 @@ mod hidden_tests {
             &group("", r#" hidden="1""#),
             &theme(),
             &ThemeFormatScheme::default(),
+            (None, None),
             &HashMap::new(),
         );
         assert_eq!(a.len(), 1);
@@ -3746,6 +4158,7 @@ mod hidden_tests {
             &group(r#" hidden="1""#, ""),
             &theme(),
             &ThemeFormatScheme::default(),
+            (None, None),
             &HashMap::new(),
         );
         assert!(b.is_empty(), "hidden group leaked");
@@ -3793,6 +4206,7 @@ mod hidden_tests {
                     &nested_group_anchor(levels),
                     &theme(),
                     &ThemeFormatScheme::default(),
+                    (None, None),
                     &HashMap::new(),
                 )
             })
@@ -3817,6 +4231,7 @@ mod hidden_tests {
                     &nested_group_anchor(66),
                     &theme(),
                     &ThemeFormatScheme::default(),
+                    (None, None),
                     &HashMap::new(),
                 );
                 let error = governor
@@ -3873,6 +4288,7 @@ mod hidden_tests {
             &xml,
             &theme(),
             &ThemeFormatScheme::default(),
+            (None, None),
             &HashMap::new(),
         );
         assert!(
@@ -4077,6 +4493,24 @@ mod blip_svg_tests {
 
     /// Part 3 §9.3 substitutes the selected MCE branch before §20.5.2.24.
     /// A selected picture has the same optional child xfrm as a direct picture.
+    /// §20.5.2.1: a picture in an `absoluteAnchor` takes its position and size.
+    #[test]
+    fn absolute_anchor_picture_is_emitted_at_pos_with_ext() {
+        let png = [0x89u8, 0x50, 0x4e, 0x47];
+        let rels = HashMap::from([("rId1".to_string(), "../media/image1.png".to_string())]);
+        let mut archive = crate::XlsxZip::new(Cursor::new(build_media_zip(&png, &png))).unwrap();
+        let xml = r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:absoluteAnchor><xdr:pos x="1000" y="2000"/><xdr:ext cx="30000" cy="40000"/><xdr:pic><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic><xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#;
+        let anchors =
+            parse_drawing_anchors(xml, &rels, "xl/drawings/drawing1.xml", &mut archive, &[]);
+        assert_eq!(anchors.len(), 1);
+        let a = &anchors[0];
+        assert_eq!(a.anchor_tag, Some(DrawingAnchorTag::AbsoluteAnchor));
+        assert_eq!(
+            (a.from_col_off, a.from_row_off, a.to_col_off, a.to_row_off),
+            (1000, 2000, 31000, 42000)
+        );
+    }
+
     #[test]
     fn one_cell_anchor_selected_mce_picture_without_child_transform() {
         let pic = r#"<xdr:pic>
@@ -4106,7 +4540,13 @@ mod blip_svg_tests {
         let images =
             parse_drawing_anchors(&xml, &rels, "xl/drawings/drawing1.xml", &mut archive, &[]);
         let rid_urls = HashMap::from([("rId1".to_string(), "xl/media/image1.png".to_string())]);
-        let shapes = parse_shape_anchors(&xml, &[], &ThemeFormatScheme::default(), &rid_urls);
+        let shapes = parse_shape_anchors(
+            &xml,
+            &[],
+            &ThemeFormatScheme::default(),
+            (None, None),
+            &rid_urls,
+        );
         assert_eq!(
             images.len(),
             1,
@@ -5324,6 +5764,7 @@ mod group_transform_contract_tests {
             }),
             &[],
             &ThemeFormatScheme::default(),
+            (None, None),
             &HashMap::new(),
             &mut shapes,
             DepthGuard::root(),
@@ -5411,7 +5852,13 @@ mod connector_tests {
     }
 
     fn parse(xml: &str) -> Vec<ShapeAnchor> {
-        parse_shape_anchors(xml, &[], &ThemeFormatScheme::default(), &HashMap::new())
+        parse_shape_anchors(
+            xml,
+            &[],
+            &ThemeFormatScheme::default(),
+            (None, None),
+            &HashMap::new(),
+        )
     }
 
     /// A stand-alone `<xdr:sp>` with preset `prst` and extent `ext`.

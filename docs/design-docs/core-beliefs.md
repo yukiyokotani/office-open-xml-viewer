@@ -24,6 +24,20 @@ what the specification and Office do, how often documents hit it, and what a
 correct implementation costs users in bundle size and layout time. Then fix it,
 or record the measured trade-off for a decision.
 
+## Use what the browser has
+
+Use the browser's own capability wherever it has one: Canvas and its text
+shaping, the fonts of the page and the host, image decoding, WebCrypto. The
+library adds what Office needs on top of it and does not carry a second
+implementation, which users would download and this project would have to
+maintain and keep secure.
+
+Where a browser or a page lacks a capability, such as `crypto.subtle` on a page
+without HTTPS, say so in the error, and let the application supply it. Carry an
+implementation only when the browser has none for the job, or when a supported
+document cannot be shown correctly without it and the code is small. State the
+reason beside the code, as `packages/core/src/crypto/sha256.ts` does.
+
 ## Specification first
 
 Within that policy, be specification-first.
@@ -89,6 +103,10 @@ it for removal.
   Symbol, the Wingdings family, Webdings and six MT Extra codes. The code-point
   tables need the name because the same code means a different character in each
   font and the file identifies the font only by name.
+  One table of metrics is the only exception: the ascent and descent of Symbol,
+  Wingdings, Wingdings 2, Wingdings 3 and Webdings, read from the fonts' own
+  tables (`SYMBOL_FONT_SIDES`). Most hosts have no such font installed, and the
+  face that paints the converted characters instead has other metrics.
 - A CSS generic keyword can be an East Asian face, so stacks of Latin text name
   one Latin face per generic class ahead of it, the same for every authored font
   (`LATIN_GENERIC_FACES`).

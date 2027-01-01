@@ -330,6 +330,7 @@ pub(crate) fn fuzz_alternative(data: &[u8]) {
         path_paint: None,
         adjust_bounds: [None; 8],
         image_bytes: None,
+        line_join_stated: false,
     };
     let theme = metro::Theme::Readable {
         theme_xml: theme(),

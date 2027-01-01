@@ -1,11 +1,14 @@
+import { EMU_PER_PX } from '@silurus/ooxml-core';
 import type { Worksheet } from '../types.js';
-import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from './grid-geometry.js';
+import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW, type GridAxisGeometry } from './grid-geometry.js';
 
 type CellAnchoredObject = {
   readonly fromCol: number;
   readonly fromRow: number;
   readonly toCol: number;
+  readonly toColOff?: number;
   readonly toRow: number;
+  readonly toRowOff?: number;
 };
 
 const previewBounds = new WeakMap<Worksheet, { maxRow: number; maxCol: number }>();
@@ -37,10 +40,13 @@ export function inheritWorksheetPreviewBounds(source: Worksheet, target: Workshe
  * DrawingML objects. Two-cell anchors use zero-based markers (§20.5.2.33), so
  * an object ending at marker row 113 requires row 114 in the scroll extent.
  * Excel permits drawings well beyond the `<dimension>` / populated cell range;
- * ignoring them makes those authored objects unreachable in a viewer. */
+ * ignoring them makes those authored objects unreachable in a viewer. An object
+ * placed on the sheet itself (`absoluteAnchor`, §20.5.2.1) has both markers at
+ * cell A1, so its end is found on `axes`, the unscaled geometry. */
 export function worksheetContentBounds(
   ws: Worksheet,
   minimums: WorksheetContentMinimums = {},
+  axes?: { readonly row: GridAxisGeometry; readonly col: GridAxisGeometry },
 ): { maxRow: number; maxCol: number } {
   const preview = previewBounds.get(ws);
   let maxRow = Math.max(
@@ -72,6 +78,10 @@ export function worksheetContentBounds(
     const toCol = Number.isSafeInteger(anchor.toCol) ? anchor.toCol + 1 : 0;
     maxRow = Math.max(maxRow, fromRow, toRow);
     maxCol = Math.max(maxCol, fromCol, toCol);
+    if (axes && toRow === 1 && toCol === 1) {
+      maxRow = Math.max(maxRow, axes.row.indexAt((anchor.toRowOff ?? 0) / EMU_PER_PX).index);
+      maxCol = Math.max(maxCol, axes.col.indexAt((anchor.toColOff ?? 0) / EMU_PER_PX).index);
+    }
   }
   return {
     maxRow: Math.min(MAX_WORKSHEET_ROW, maxRow),

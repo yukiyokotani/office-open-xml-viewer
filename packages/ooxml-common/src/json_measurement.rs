@@ -109,6 +109,9 @@ struct LimitedJsonWriter {
 }
 
 impl Write for LimitedJsonWriter {
+    // serde hands over one token at a time, so this is the inner loop of every
+    // serialization. The size-optimized build would call through each layer.
+    #[inline(always)]
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let observed = (self.bytes.len() as u64).saturating_add(bytes.len() as u64);
         if observed > self.limit {
@@ -132,6 +135,12 @@ impl Write for LimitedJsonWriter {
         })?;
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
+    }
+
+    // `write` takes all bytes or fails, so the default retry loop has no use.
+    #[inline(always)]
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.write(bytes).map(drop)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -271,6 +280,7 @@ impl JsonMeasurementWriter {
         Ok(())
     }
 
+    #[inline(always)]
     fn flush_pending_surrogate(&mut self) -> io::Result<()> {
         if self.pending_high_surrogate.take().is_some() {
             // A lone UTF-16 surrogate decodes as U+FFFD, which occupies three
@@ -328,6 +338,8 @@ impl JsonMeasurementWriter {
 }
 
 impl Write for JsonMeasurementWriter {
+    // See `LimitedJsonWriter`.
+    #[inline(always)]
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let byte_count = u64::try_from(bytes.len()).map_err(|_| {
             io::Error::new(
@@ -431,6 +443,11 @@ impl Write for JsonMeasurementWriter {
             }
         }
         Ok(bytes.len())
+    }
+
+    #[inline(always)]
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.write(bytes).map(drop)
     }
 
     fn flush(&mut self) -> io::Result<()> {

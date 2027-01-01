@@ -120,7 +120,9 @@ export interface ImageFill {
   svgImagePath?: string;
   /** MIME type of the blip at {@link ImageFill.imagePath} (e.g. `image/png`). */
   mimeType: string;
-  /** `<a:blipFill@dpi>` used to convert native image pixels to a physical tile size. */
+  /** DPI that converts native image pixels to a physical tile size; without one
+   * the picture's own applies. A PPTX shape, table or background fill has none:
+   * PowerPoint ignores `<a:blipFill@dpi>`. */
   dpi?: number;
   /** `<a:blipFill@rotWithShape>`; absence is preserved because the schema has no default. */
   rotWithShape?: boolean;
@@ -266,9 +268,11 @@ export interface TextBody {
   paragraphs: Paragraph[];
   /** Default pt size from lstStyle (overrides renderer default when present) */
   defaultFontSize: number | null;
-  /** Inherited bold from layout/master defRPr (null = not set, use false as final default) */
+  /** Bold of the whole body, set by a table style only; list-style bold is per
+   *  paragraph (`defBold` / `defItalic`). null = not set. */
   defaultBold: boolean | null;
-  /** Inherited italic from layout/master defRPr (null = not set, use false as final default) */
+  /** Italic of the whole body, set by a table style only; list-style italic is per
+   *  paragraph (`defBold` / `defItalic`). null = not set. */
   defaultItalic: boolean | null;
   /** Text insets in EMU (defaults: lIns=rIns=91440, tIns=bIns=45720) */
   lIns: number;
@@ -392,7 +396,8 @@ export interface EquationRun {
   type: 'math';
   /** Parsed OMML node list. */
   nodes: MathNode[];
-  /** True for block (`m:oMathPara`) math, false for inline (`m:oMath`). */
+  /** True for an equation set as a display. In a presentation that is one with
+   *  nothing else on its line; beside text an `m:oMathPara` is set inline. */
   display: boolean;
   /** Paragraph default run size in pt, if declared; absent → renderer inherits. */
   fontSize?: number | null;

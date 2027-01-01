@@ -336,7 +336,7 @@ function memberContext(
   // Windows Word 16.0 #1881 controls: an AutoFit table whose effective tblW is
   // an absolute length keeps its saved grid up to that width beyond its
   // container (body column, past the page edge, two-column section column);
-  // a percentage or auto width fits the container. tblW never
+  // an auto width fits the container. An absolute tblW never
   // widens the grid here (the WORD_TABLE_ORIGIN_COMPATIBILITY center/end
   // controls keep a 468pt grid under a 540pt tblW).
   // A nested AutoFit table keeps the established cell fit: the #1881 nested
@@ -345,18 +345,20 @@ function memberContext(
   // separates them yet.
   const absolutePreferredPt = effectiveLayout !== 'fixed' && !state.inTableCell
     ? absoluteTablePreferredWidthPt(source) : null;
-  const maximumTableWidthPt = absolutePreferredPt === null ? containerMaximumPt
-    : Math.max(containerMaximumPt, Math.min(absolutePreferredPt, savedGridWidthPt));
-  const isFixedNestedTable = effectiveLayout === 'fixed'
-    && state.inTableCell;
-  // WORD_TABLE_MARGIN_HANG_SCOPE: where both outer margins hang outside the
-  // band (every mode but 15), a percentage tblW is a share of the band plus
-  // the first row's outer margins.
+  // WORD_TABLE_PERCENT_WIDTH: before mode 15 a percentage tblW is a share of
+  // the band plus the first row's outer margins.
   const firstRowCells = format.rows[0]?.cells;
-  const percentWidthBasePt = marginHang === 'all' && !state.compat.tableMode15Geometry && isTopLevelPageOwnedStory && firstRowCells
+  const percentWidthBasePt = !state.compat.tableMode15Geometry && !state.inTableCell && firstRowCells
     ? contentWPt + Math.max(0, firstRowCells[0]?.marginsPt.left ?? 0)
       + Math.max(0, firstRowCells.at(-1)?.marginsPt.right ?? 0)
     : contentWPt;
+  // The container does not limit that share either.
+  const percentPreferredPt = effectiveLayout !== 'fixed' && !state.inTableCell && absolutePreferredPt === null
+    ? projectEffectiveTablePreferredWidthPt(source, percentWidthBasePt) ?? 0 : 0;
+  const maximumTableWidthPt = absolutePreferredPt === null ? Math.max(containerMaximumPt, percentPreferredPt)
+    : Math.max(containerMaximumPt, Math.min(absolutePreferredPt, savedGridWidthPt));
+  const isFixedNestedTable = effectiveLayout === 'fixed'
+    && state.inTableCell;
 
   return Object.freeze({ source,
     tableIndentPt: nestedNegativeIndentIgnored && leading(table.jc) ? Math.max(0, tableIndentPt) : tableIndentPt,

@@ -24,6 +24,7 @@ impl Properties {
         let paragraph_typography_acquisition = self.direct_border_typography(bidi == Some(true));
 
         DocParagraph {
+            origin: None,
             paragraph_id: None,
             alignment: self.normalized_model_alignment().to_string(),
             indent_left: f64::from(left) / 20.0,
@@ -63,9 +64,10 @@ impl Properties {
             run_revisions: Vec::new(),
             complex_field_boundaries: Vec::new(),
             bookmarks: Vec::new(),
+            bookmarks_before: Vec::new(),
             comment_marks: Vec::new(),
             shading: match &self.shading {
-                Some(ShadingFill::Rgb(fill)) => Some(fill.clone()),
+                Some(ShadingFill::Rgb(fill) | ShadingFill::OverAuto(fill)) => Some(fill.clone()),
                 Some(ShadingFill::None) | None => None,
             },
             page_break_before: self.flag("pageBreakBefore", false),
@@ -76,6 +78,7 @@ impl Properties {
             mark_spec_vanish: false,
             measured_text: false,
             break_line_spaces: false,
+            heading_parts: None,
             widow_control: self.flag("widowControl", true),
             overflow_punct: self.flag("overflowPunct", true),
             adjust_right_ind: self.flag("adjustRightInd", true),

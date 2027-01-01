@@ -194,10 +194,12 @@ describe('docx undrawable blip (null base bitmap) is skipped, never crashes', ()
 
     const healthy = await render(async () => drawable);
     const broken = await render(async () => { throw new Error('corrupt image payload'); });
+    const oversized = await render(async () => { throw new OoxmlDecodedImageLimitError('image-pixels', 1, 2); });
 
     expect(healthy).toHaveLength(2);
     // The broken picture's box stays empty but keeps its authored width.
     expect(broken).toEqual([healthy[1]]);
+    expect(oversized).toEqual([healthy[1]]);
   });
 
   it('omits a corrupt SVG whose raster fallback is legitimately undrawable', async () => {
@@ -254,7 +256,7 @@ describe('docx undrawable blip (null base bitmap) is skipped, never crashes', ()
     await vi.waitFor(() => expect(getCachedBitmapByPath).toHaveBeenCalled());
 
     await renderDocumentToCanvas(imageDoc([]), canvas, 0, { dpr: 1, width: 400, fetchImage });
-    rejectDecode?.(new OoxmlDecodedImageLimitError('image-pixels', 1, 2));
+    rejectDecode?.(new OoxmlDecodedImageLimitError('active-decoded-bytes', 1, 2));
 
     await expect(stale).resolves.toBeUndefined();
   });

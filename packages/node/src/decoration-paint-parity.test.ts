@@ -10,7 +10,9 @@ import type { Styles, Worksheet } from '@silurus/ooxml-xlsx';
 import { loadSkiaForTests } from './test-imports';
 
 const skia = await loadSkiaForTests();
-const stops = [{ position: 0, color: '112233' }, { position: 1, color: 'DDEEFF' }];
+// Three stops: two alone take PowerPoint's own blend in the PPTX renderer
+// (renderer.gradient.test.ts), which main predates. This file compares frames.
+const stops = [{ position: 0, color: '112233' }, { position: .5, color: '778899' }, { position: 1, color: 'DDEEFF' }];
 type DecorationFill = NonNullable<Stroke['fill']>;
 const fills: Record<string, DecorationFill> = {
   pattern: { fillType: 'pattern', preset: 'pct50', fg: 'FF0000', bg: '0000FF' },
@@ -59,6 +61,8 @@ async function renderCase(route: string, fill: DecorationFill, painters: Pick<Pr
   ]] } : { kind: 'preset', name: body ? 'rightArrow' : 'line', adjustments: [] };
   const size = main && !custom ? 'sm' as const : 'lg' as const;
   const stroke = { color: '000000', width: main && !custom && !body ? 25 : 20, fill,
+    // A line that states no join is round now (core line-join.ts); main mitred it.
+    ...(body ? { lineJoin: 'miter' as const, miterLimit: 10 } : {}),
     ...(body || main === 'shaft' ? {} : { tailEnd: { type: custom && !main ? 'arrow' as const : 'triangle' as const, w: size, len: size } }),
   };
   if (route.startsWith('core')) {
@@ -103,6 +107,12 @@ describe.skipIf(!skia)('non-path-gradient paints retain main frames on rotated d
   it.each(routes)('%s retains pattern/solid/linear/circle and tiled native pixels', async route => {
     const current = { paintDrawingMLShape, renderSlide, renderViewport };
     for (const [name, fill] of Object.entries(fills)) {
+      // An untiled native gradient continues in the line end, where main turned
+      // it with the arrow (path-gradient-render.test.ts checks its pixels).
+      const continued = name === 'linear' || name === 'circle';
+      if (route.endsWith('connector') && continued) continue;
+      // A PPTX gradient line spans its stroke (pptx renderer.gradient.test.ts).
+      if (route === 'pptx-custom' && name === 'linear') continue;
       const now = await renderCase(route, fill, current);
       if (!route.endsWith('custom')) {
         expect(now, `${route}/${name}`).toEqual(await renderCase(route, fill, previous, 'head'));
@@ -124,6 +134,7 @@ describe.skipIf(!skia)('non-path-gradient paints retain main frames on rotated d
       }
       expect(compared, `${route}/${name} shaft`).toBeGreaterThan(1000);
       expect(mismatched, `${route}/${name} shaft`).toBe(0);
+      if (continued) continue;
       // Inside the new arms, compare the head brush with main's triangle head
       // wherever both paint a pixel's whole neighbourhood. Use premultiplied
       // colour: the two heads' raster coverage boxes differ, which resamples

@@ -9,11 +9,11 @@ import {
   graphemeClusterOffsets, isSymbolFontFamily, type HyperlinkTarget,
 } from '@silurus/ooxml-core';
 import { classifyPptxHyperlink } from '../hyperlink';
-import type { PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
+import { convertedSymbolMetrics, type PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
 import { emptyEastAsianSlotCjkLang, isEastAsianSlotSymbol } from '../east-asian-default.js';
 import { runTextFontData, type PptxFontSlot, type PptxTextFontData } from '../run-font-data.js';
 import {
-  breakDrawingMlText, measureDrawingMlAdvance, type DrawingMlInputRun,
+  breakDrawingMlText, drawingMlFirstLine, measureDrawingMlAdvance, type DrawingMlInputRun, type DrawingMlTabStop,
 } from '@silurus/ooxml-core/internal/drawingml-text';
 import { type RenderContext, emuToPx, hexToRgba } from './context.js';
 import type { LayoutSegment, LayoutLine } from './text-model.js';
@@ -55,17 +55,18 @@ export function paragraphHasBullet(para: Paragraph): boolean {
   );
 }
 
-/** First-line indent (ECMA-376 §21.1.2.2.7 `a:pPr@indent`) resolved to the px
- *  amount the FIRST line's TEXT is shifted right / narrowed by. A positive indent
- *  on a non-bullet paragraph narrows the first line and shifts its start right;
- *  a negative indent extends that line left of marL. Only a BULLETED paragraph
- *  resolves to 0: `indent` is the marker's hanging gutter, positioned separately
- *  (`bulletX = textX + raw indentPx`), not a change to the text's wrap width.
- *  Shared by the spAutoFit measurement ({@link naturalWidthExceedsBbox}), the
- *  wrap budget ({@link layoutParagraph}) and the draw-side `textXOffset`, so the
- *  three paths can never disagree. */
-export function firstLineIndentPxFor(hasBullet: boolean, indentPx: number): number {
-  return hasBullet ? 0 : indentPx;
+/** Start of a paragraph's first line (core `drawingMlFirstLine`) in px:
+ *  `markerPx` from the leading text edge, `indentPx` for the text from marL.
+ *  The indent is shared by the spAutoFit measurement
+ *  ({@link naturalWidthExceedsBbox}), the wrap budget ({@link layoutParagraph})
+ *  and the draw-side `textXOffset`, so the three paths can never disagree.
+ *  Computed in EMU, so that an ordinary hanging gutter leaves exactly 0. */
+export function paragraphFirstLine(
+  para: Paragraph, markerWidthPx: number, scale: number,
+): { markerPx: number; indentPx: number } {
+  const start = drawingMlFirstLine(para.marL, para.indent,
+    paragraphHasBullet(para) ? markerWidthPx / scale : undefined);
+  return { markerPx: emuToPx(start.marker, scale), indentPx: emuToPx(start.text - para.marL, scale) };
 }
 
 // The core predicate covers the RTL cs axis. DrawingML also routes Indic and
@@ -83,7 +84,7 @@ export function lineOverflowsWidth(
     if (seg.isTab) {
       width += seg.tabWidthPx ?? 0;
     } else if (seg.math) {
-      width += seg.math.width;
+      width += (seg.leadingLetterSpacingPx ?? 0) + seg.math.width;
     } else if (seg.text) {
       ctx.font = seg.font;
       width += (seg.leadingLetterSpacingPx ?? 0)
@@ -128,16 +129,16 @@ export function naturalWidthExceedsBbox(
   scale: number,
   rc: RenderContext,
   slideNumber?: number,
+  /** Advance of a paragraph's list marker, px. */
+  markerWidth: (para: Paragraph) => number = () => 0,
 ): boolean {
   const bodyDefaultFontPx = (body.defaultFontSize ?? 18) * PT_TO_EMU * scale;
   for (const para of body.paragraphs) {
     const marLPx = emuToPx(para.marL, scale);
     const marRPx = emuToPx(para.marR, scale);
-    const indentPx = emuToPx(para.indent, scale);
-    // The signed first-line indent is consumed only by a NON-bullet paragraph
-    // (firstLineIndentPxFor) — the SAME amount the wrap and draw
-    // passes use, so the measurement can't disagree with what actually renders.
-    const firstLineIndent = firstLineIndentPxFor(paragraphHasBullet(para), indentPx);
+    // The amount the wrap and draw passes use, so the measurement can't
+    // disagree with what actually renders.
+    const firstLineIndent = paragraphFirstLine(para, markerWidth(para), scale).indentPx;
     const textMaxW = bw - lPad - rPad - marLPx - marRPx - firstLineIndent;
     // Measure the input runs that layoutParagraph breaks and paint draws, so
     // each character is measured in its own font slot (ea/cs/sym faces and
@@ -148,6 +149,7 @@ export function naturalWidthExceedsBbox(
       '', scale, body.defaultBold ?? false, body.defaultItalic ?? false, 1, slideNumber, rc, false, ctx,
     );
     let lineW = 0;
+    const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
     let previous: LayoutSegment | undefined;
     for (const item of input) {
       if (item.type !== 'text') {
@@ -157,8 +159,9 @@ export function naturalWidthExceedsBbox(
       ctx.font = item.style.font;
       const letterSpacingPx = item.style.letterSpacingPx ?? 0;
       lineW += measureTextAdvance(ctx, item.text, letterSpacingPx);
-      // A run split at a font-slot seam keeps the spacing between its parts.
-      if (previous?.sourceRunId === item.style.sourceRunId) lineW += letterSpacingPx;
+      // As in layoutParagraph's fit.
+      if (!withinRun) lineW += Math.min(0, letterSpacingPx) + Math.max(0, previous?.letterSpacingPx ?? 0);
+      else if (previous?.sourceRunId === item.style.sourceRunId) lineW += letterSpacingPx;
       previous = item.style;
       if (lineW > textMaxW) return true;
     }
@@ -236,6 +239,45 @@ export function measureTextAdvance(
   }
   const internalBoundaries = Math.max(0, codePointCount(text) - 1);
   return ctx.measureText(text).width + letterSpacingPx * internalBoundaries;
+}
+
+/** The advance of a laid-out segment, or of `text`, a part of it. */
+export function segmentAdvance(ctx: CanvasRenderingContext2D, seg: LayoutSegment, text = seg.text): number {
+  return seg.uprightDigits
+    ? seg.uprightDigits.ascent + seg.uprightDigits.descent
+    : measureTextAdvance(ctx, text, seg.letterSpacingPx ?? 0);
+}
+
+/** The digit extent of the current font in a line of vertical table text. */
+function digitExtent(ctx: CanvasRenderingContext2D, sizePx: number): { ascent: number; descent: number } {
+  const metrics = ctx.measureText('0');
+  const ascent = metrics.fontBoundingBoxAscent;
+  const descent = metrics.fontBoundingBoxDescent;
+  return ascent > 0 && descent >= 0 ? { ascent, descent } : { ascent: sizePx, descent: 0 };
+}
+
+/**
+ * Upright digits, two at a time from the start of `text`, and what is between.
+ * A digit that carries a mark (a keycap emoji, say) is no digit here.
+ */
+function digitPieces(text: string): string[] {
+  return text.match(/(?:[0-9](?!\p{M})){1,2}|(?:[^0-9]|[0-9](?=\p{M}))+/gu) ?? [text];
+}
+const isDigitPiece = (text: string): boolean => /^[0-9]{1,2}$/.test(text);
+
+/** The styles of the runs whose first digit follows a digit of the run before:
+ * a pair never spans two runs, so such a run opens its own segment. */
+function digitSeams(input: readonly DrawingMlInputRun<LayoutSegment>[]): Set<LayoutSegment> {
+  const seams = new Set<LayoutSegment>();
+  let afterDigit = false;
+  for (const run of input) {
+    if (run.type !== 'text') afterDigit = false;
+    else if (run.text) {
+      if (afterDigit && /^[0-9]/.test(run.text)) seams.add(run.style);
+      afterDigit = /[0-9]$/.test(run.text);
+    }
+  }
+  return seams;
 }
 
 /**
@@ -374,6 +416,9 @@ export function paragraphInputRuns(
       continue;
     }
     if (run.type === 'math') {
+      // Each m:oMath of one m:oMathPara stands on its own line.
+      const continues = (run as { __continues?: true }).__continues;
+      if (continues) input.push({ type: 'break' });
       const render = preview ? undefined : equations?.renders.get(run.nodes);
       const emPx = run.fontSize != null
         ? run.fontSize * PT_TO_EMU * scale * fontScale : defaultFontSizePx;
@@ -388,6 +433,8 @@ export function paragraphInputRuns(
         underline: false, strikethrough: false,
         math: {
           nodes: run.nodes, render, display: run.display, width,
+          jc: (run as { __jc?: string }).__jc,
+          continues,
           ascent: render ? render.ascentEm * emPx : unavailable ? emPx : 0,
           descent: render ? render.descentEm * emPx : 0,
           fallbackText, unavailable,
@@ -522,12 +569,13 @@ export function paragraphInputRuns(
     // would without a metric (wholeFontMetrics settles which metric they keep).
     const splitShare = (share: PowerPointFaceMetrics | undefined) => share?.partial ? undefined : share;
     let groupFamily = family;
+    let groupSymbol = false;
     const latinShare = lineMetricFor(family, bold, italic, rc, measureCtx, fontDataFor('latin', family)) ?? null;
     const emitGroup = () => {
       if (group) {
         input.push({ type: 'text', text: group,
           style: { ...baseStyle, font: groupFont, lineMetric: groupShare,
-            lineMetricLatin: latinShare, faceFamily: groupFamily, faceFamilyLatin: family,
+            ...(groupSymbol ? { lineMetricMark: latinShare ?? undefined } : { lineMetricLatin: latinShare }), faceFamily: groupFamily, faceFamilyLatin: family,
             fontLatin: stackFontFor('latin', family, '') } });
       }
       group = '';
@@ -546,6 +594,7 @@ export function paragraphInputRuns(
     while (clusterStart < rawText.length) {
       const clusterEnd = Math.min(boundaryFrom(runOffset + clusterStart + 1), runEnd) - runOffset;
       const cluster = rawText.slice(clusterStart, clusterEnd);
+      const within = { run: rawText, at: clusterStart };
       clusterStart = clusterEnd;
       emitted = true;
       const ch = String.fromCodePoint(cluster.codePointAt(0) ?? 0);
@@ -560,9 +609,10 @@ export function paragraphInputRuns(
       let font = eaSymbol ? stackFontFor('ea', familyEa, cluster)
         : eaGlyph ? eaFont : csGlyph ? csFontFor(csFace, cluster) : stackFontFor('latin', family, cluster);
       let face = eaGlyph ? familyEa : csFace;
+      let symbolGlyph = false;
       // Measured in the stack that paints the cluster (`font` above).
       let share = lineMetricFor(face, bold, italic, eaGlyph ? eaRc : rc, measureCtx,
-        fontDataFor(eaGlyph ? eaSlot : csGlyph ? csSlot : 'latin', face), cluster, font);
+        fontDataFor(eaGlyph ? eaSlot : csGlyph ? csSlot : 'latin', face), cluster, font, within);
       // ECMA-376 §21.1.2.3.10: a:sym draws the F0-shifted symbol codes; a
       // symbol Latin face (§21.1.2.3.7) draws them and its bare codes. Each
       // is judged against the face this render selects (symbolFaceSegments).
@@ -580,7 +630,13 @@ export function paragraphInputRuns(
           glyph = segments.map((part) => part.text).join('') + cluster.slice(ch.length);
           font = buildFont(bold, italic, drawSizePx,
             converted ? 'sans-serif' : symbolFamily, rc, glyph);
-          share = undefined;
+          symbolGlyph = true;
+          // The symbol font sizes the line, whether the host paints it or its
+          // converted text, and the run's latin face does not beside it
+          // (PowerPoint's PDFs of 20 and 32 pt symbols of five fonts between
+          // runs of 20 pt Arial).
+          share = converted ? convertedSymbolMetrics(authoredFamilyOf(symbolFamily, rc))
+            : lineMetricFor(symbolFamily, bold, italic, rc, measureCtx, undefined, glyph, font);
           face = converted ? 'sans-serif' : symbolFamily;
         } else if (segments[0]!.text !== ch) {
           // A kept bare code written F0-shifted (core symbol-font.ts): the
@@ -599,6 +655,7 @@ export function paragraphInputRuns(
       groupShare = !group || groupShare === share ? share : undefined;
       group += glyph;
       groupFont = font;
+      groupSymbol = symbolGlyph;
       groupFamily = face;
       lastCluster = cluster;
     }
@@ -631,7 +688,7 @@ export function paragraphInputRuns(
     // stay apart, or the merged segment would drop one slot's share and a
     // purely visual difference (colour) would decide the line height.
     && a.lineMetric === b.lineMetric
-    && a.lineMetricLatin === b.lineMetricLatin;
+    && a.lineMetricLatin === b.lineMetricLatin && a.lineMetricMark === b.lineMetricMark;
   return { input, sameStyle, breakMarks };
 }
 
@@ -677,6 +734,34 @@ function powerPointKinsokuAcrossRuns(
 }
 
 /**
+ * A paragraph's tab stops in px from the leading text-inset edge: its
+ * `a:tabLst` (ECMA-376 §21.1.2.2.13) and marL, where PowerPoint and Excel stop
+ * a first line that hangs before it, whatever the list holds; a stop authored
+ * at that position keeps its alignment. In a right-to-left paragraph the
+ * distances run from the right edge, and `algn` l and r still name the
+ * physical side of the text that meets the stop (their PDFs). These rules are
+ * Office's, so only input admitted by the PPTX parser has them, like the
+ * lone-tab rule. Another producer states such a stop in the model
+ * instead; there it is as implicit as here, so the wrapping of an authored tab
+ * cell does not apply to it either.
+ */
+export function paragraphTabStops(para: Paragraph, scale: number, rc: RenderContext): DrawingMlTabStop[] {
+  const mirrored = para.rtl && rc.loneTabAtLeftStop ? { l: 'r', r: 'l' } as Record<string, string> : undefined;
+  const stops: DrawingMlTabStop[] = (para.tabStops ?? []).map((stop) => ({
+    pos: emuToPx(stop.pos, scale), algn: mirrored?.[stop.algn] ?? stop.algn,
+  }));
+  if (para.indent < 0 && para.marL > 0) {
+    const margin = emuToPx(para.marL, scale);
+    if (rc.loneTabAtLeftStop) {
+      if (!stops.some((stop) => stop.pos === margin)) stops.push({ pos: margin, algn: 'l', implicit: true });
+    } else if (!para.rtl && stops.length === 1 && stops[0].pos === margin && stops[0].algn === 'l') {
+      stops[0].implicit = true;
+    }
+  }
+  return stops;
+}
+
+/**
  * PowerPoint adapter for the shared DrawingML text phases. It resolves the
  * presentation theme, run formatting, fields, symbols, and equation rasters;
  * the core owns all soft break decisions. The resulting LayoutLine retains
@@ -696,29 +781,62 @@ export function layoutParagraph(
   slideNumber?: number,
   rc: RenderContext = { themeMajorFont: null, themeMinorFont: null, dpr: 1 },
   firstLineIndentPx: number = 0,
+  keepTerminalSpaces: boolean = false,
+  // Vertical (`eaVert`, `mongolianVert`) table text: ASCII digits stand
+  // upright, two side by side in one position of the line, as long as the
+  // font's line is high. Pairs start with the digits of a run, and no rule
+  // breaks a line inside one. Letters and punctuation stay sideways, and a
+  // shape's vertical text lays its digits on their side too (PowerPoint's
+  // PDFs of both).
+  uprightDigits: boolean = false,
 ): LayoutLine[] {
   const { input, sameStyle, breakMarks } = paragraphInputRuns(
     para, defaultFontSizePx, defaultColor, scale, defaultBold, defaultItalic, fontScale, slideNumber, rc, true, ctx,
   );
-  const marRPx = emuToPx(para.marR, scale);
+  // A break after a display equation ends its line and opens no empty one
+  // (PowerPoint's PDF, a:br last in the paragraph).
+  let last = input.length - 1;
+  if (input[last]?.type === 'break') {
+    let item: (typeof input)[number] | undefined;
+    do item = input[--last]; while (item?.type === 'text' && !item.text);
+    if (item?.type === 'object' && item.display) input.length = last + 1;
+  }
+  // Two display equations beside each other share a line (PDF: two m:oMathPara
+  // in one paragraph), so neither opens its own. Stacked text is not measured
+  // and keeps a column for each.
+  for (const item of input) if (item.type === 'object') item.display = false;
+  // rPr@spc follows every glyph with its own run's value, at the end of a run
+  // and of a line as well, and PowerPoint fits the line with it, positive or
+  // negative (its PDFs). The fit here deliberately leaves out a positive one
+  // after the last glyph: host fonts are often a fraction wider than the
+  // authored one, and a title that just fits would break inside a word.
+  // The application whose table rows follow their own rule spaces only between
+  // the characters of one run.
+  const withinRun = rc.tableRowHeightRule === 'fixedUnlessSlack';
+  const seams = uprightDigits ? digitSeams(input) : undefined;
   const broken = breakDrawingMlText(input, {
     maxWidth: maxWidthPx,
     firstLineIndent: firstLineIndentPx,
     measureText(text, style) {
       ctx.font = style.font;
-      return measureDrawingMlAdvance(ctx, text, style.letterSpacingPx ?? 0);
+      const spacing = style.letterSpacingPx ?? 0;
+      const trailing = withinRun || !text ? 0 : Math.min(0, spacing);
+      if (!uprightDigits || !/[0-9]/.test(text)) return measureDrawingMlAdvance(ctx, text, spacing) + trailing;
+      const { ascent, descent } = digitExtent(ctx, style.sizePx);
+      const pieces = digitPieces(text);
+      return pieces.reduce((sum, piece) => sum + (isDigitPiece(piece)
+        ? ascent + descent : measureDrawingMlAdvance(ctx, piece, spacing)), (pieces.length - 1) * spacing) + trailing;
     },
-    sameStyle,
-    boundaryAdvance: (left, right) => left.sourceRunId === right.sourceRunId
-      ? right.letterSpacingPx ?? 0 : 0,
-    tabStops: (para.tabStops ?? []).map((stop) => ({
-      pos: emuToPx(stop.pos, scale), algn: stop.algn,
-    })),
+    sameStyle: seams?.size ? (a, b) => sameStyle(a, b) && (a === b || !seams.has(b)) : sameStyle,
+    ...(uprightDigits ? { joinClusters: (left, right) => /^[0-9]{2}$/.test(left + right) } : {}),
+    boundaryAdvance: (left, right) => !withinRun ? Math.max(0, left.letterSpacingPx ?? 0)
+      : left.sourceRunId === right.sourceRunId ? right.letterSpacingPx ?? 0 : 0,
+    tabStops: paragraphTabStops(para, scale, rc),
     defaultTabSize: emuToPx(para.defTabSz ?? EMU_PER_INCH, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
     loneTabAtLeftStop: rc.loneTabAtLeftStop,
-    tabStartPen: (lineIndex) => para.rtl
-      ? marRPx : marLPx + (lineIndex === 0 ? firstLineIndentPx : 0),
+    keepTerminalSpaces,
+    tabStartPen: (lineIndex) => marLPx + (lineIndex === 0 ? firstLineIndentPx : 0),
     nonMonotoneMeasure: input.some((item) => item.type === 'text' && (item.style.letterSpacingPx ?? 0) < 0),
     eastAsianLineBreak: para.eaLnBrk !== false,
     kinsokuAcrossRuns: powerPointKinsokuAcrossRuns,
@@ -755,7 +873,8 @@ export function layoutParagraph(
   //   24 pt and 60 pt runs, in the run's face or another;
   // - #1663: the same marks without a face of their own (a:br without rPr,
   //   lang-only or size-only rPr / endParaRPr) contribute the face they
-  //   inherit from the list style. An omitted endParaRPr contributes nothing.
+  //   inherit from the list style. An omitted endParaRPr contributes the
+  //   latin face of the last run, which shows after a symbol only (pptx-037).
   // A mark alone on its line keeps its own size (the empty-line rules above).
   const followingMark = (mark: LayoutSegment, lineSegments: readonly LayoutSegment[]): LayoutSegment => {
     const previous = lineSegments[lineSegments.length - 1];
@@ -779,26 +898,33 @@ export function layoutParagraph(
       && !(isLastLine && endStyle)
       && input[line.lineFeedRun]?.type === 'text'
       ? [{ ...(input[line.lineFeedRun] as { style: LayoutSegment }).style, text: '' }]
-      : line.segments.map((part, index): LayoutSegment => {
-      if (part.type === 'text') {
-        const previous = line.segments[index - 1];
-        const leadingLetterSpacingPx = previous?.type === 'text'
-          && previous.style.sourceRunId === part.style.sourceRunId
-          ? part.style.letterSpacingPx : undefined;
-        return { ...part.style, text: part.text, leadingLetterSpacingPx };
-      }
+      : line.segments.flatMap((part, index): LayoutSegment | LayoutSegment[] => {
       if (part.type === 'tab') return { ...part.style, text: '', isTab: true, tabWidthPx: part.width };
-      return { ...part.style, text: '' };
+      const previous = line.segments[index - 1];
+      const leadingLetterSpacingPx = previous?.type === 'text'
+        && (!withinRun || previous.style.sourceRunId === part.style.sourceRunId)
+        ? previous.style.letterSpacingPx : undefined;
+      const segment = { ...part.style, text: part.type === 'text' ? part.text : '', leadingLetterSpacingPx };
+      if (!uprightDigits || !/[0-9]/.test(segment.text)) return segment;
+      ctx.font = segment.font;
+      const extent = digitExtent(ctx, segment.sizePx);
+      return digitPieces(segment.text).map((text, piece) => ({
+        ...segment, text,
+        ...(piece > 0 ? { leadingLetterSpacingPx: segment.letterSpacingPx } : {}),
+        ...(isDigitPiece(text) ? { uprightDigits: extent } : {}),
+      }));
     })),
     ];
     const endsInBreak = line.endBreakRun !== undefined && input[line.endBreakRun]?.type === 'break';
     const breakStyle = endsInBreak ? (input[line.endBreakRun!] as { style?: LayoutSegment }).style : undefined;
     const breakMark = endsInBreak ? breakMarks.get(line.endBreakRun!) : undefined;
     const hasText = line.segments.length > 0;
+    const last = content[content.length - 1];
     const metricMarks = hasText
       ? [
           ...(breakMark ? [followingMark(breakMark, content)] : []),
           ...(isLastLine && endMark ? [followingMark(endMark, content)] : []),
+          ...(isLastLine && !endMark && last?.lineMetricMark ? [{ ...last, text: '', lineMetric: last.lineMetricMark }] : []),
         ]
       : [];
     return {

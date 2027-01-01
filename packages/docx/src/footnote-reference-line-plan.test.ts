@@ -117,15 +117,14 @@ it('keeps a widow-controlled two-line paragraph together beside a continuing not
 
 it.each([
   // §17.3.1.44 widow unit of two lines: B01 references a 20-line note, B02 a
-  // one-line note. 20 + band 6 + fourteen head lines + 10 = 176 fit, so the
-  // first plan must leave B02's note its line instead of orphaning B01.
+  // one-line note. 20 + band 6 + fifteen lines of the first note = 176.
   { name: 'widow-controlled two-line', bodyLines: 2, secondReferenceLine: 1,
-    properties: { widowControl: true }, head: 14 },
+    properties: { widowControl: true }, head: 15 },
   // §17.3.1.14 keepLines unit of ten lines with the second reference on the
-  // final line: 100 + 6 + six head lines + 10 = 176.
+  // final line: 100 + 6 + seven lines = 176.
   { name: 'ten-line keepLines', bodyLines: 10, secondReferenceLine: 9,
-    properties: { keepLines: true }, head: 6 },
-])('reserves a later reference inside the $name body unit before planning the first', ({
+    properties: { keepLines: true }, head: 7 },
+])('starts the note of a later reference of the $name body unit behind the first one', ({
   bodyLines, secondReferenceLine, properties, head,
 }) => {
   const references = Array.from({ length: bodyLines }, (_, line) =>
@@ -137,11 +136,10 @@ it.each([
   const bodyText = lines('B', bodyLines).map((line, index) =>
     (index === 0 ? '1' : index === secondReferenceLine ? '2' : '') + line).join('');
   expect(pages(layout)).toEqual([
-    { body: [bodyText], notes: [lines('N', head).join(''), 'M01'] },
-    { body: [], notes: [lines('N', 20).slice(head).join('')] },
+    { body: [bodyText], notes: [lines('N', head).join('')] },
+    { body: [], notes: [lines('N', 20).slice(head).join(''), 'M01'] },
   ]);
-  expect(notesOnPage(layout.pages[0]!).map(note => note.source.storyInstance)).toEqual(['1', '2']);
-  expect(notesOnPage(layout.pages[0]!).map(note => note.separator.length > 0)).toEqual([true, false]);
+  expect(notesOnPage(layout.pages[1]!).map(note => note.separator.length > 0)).toEqual([true, false]);
 });
 
 it('moves a reference line past pages filled by an earlier note\'s carried lines', () => {
@@ -431,21 +429,129 @@ it('does not treat a carried line-free paragraph as an incoming note tail', () =
   expect(carried[0]!.story.blocks.map(block => block.kind === 'paragraph' ? block.lines.length : -1)).toEqual([0]);
 });
 
-it('leaves a one-line after-only note on the unchanged no-head fallback (N03)', () => {
+it('moves the last line with a one-line note that has no room below the space after (N03)', () => {
   // N03: 106 + 256 + band 10 + one note line = 382 > 380, 376 fits, but the
   // charged head capacity (18) cannot hold band + one real line (20), so no
-  // head exists to continue. That fallback is unchanged and pending an owner
-  // decision; Word 16.113.3 moved P25 and the note to page 2 instead. The
-  // case pins only that no separator-only or empty head is committed.
+  // head exists to continue. Word 16.113.3 moves P25 and the note to page 2
+  // (WORD_SPACE_AFTER_ABOVE_FOOTNOTES), and page 1 carries no note area.
   const f = { ...paragraph(lines('F', 10)), spaceAfter: 6 } as DocParagraph;
   const document = withExactSeparator(model([f, referenceClosing(lines('P', 25), 6)],
     [[paragraph(lines('N', 1))]]), 10);
   document.section.pageHeight = 400;
   const layout = render(document);
   expect(pages(layout)).toEqual([
-    { body: [lines('F', 10).join(''), lines('P', 25).join('') + '1'], notes: ['N01'] },
+    { body: [lines('F', 10).join(''), lines('P', 25).slice(0, 24).join('')], notes: [] },
+    { body: ['P251'], notes: ['N01'] },
   ]);
-  expect(notesOnPage(layout.pages[0]!)[0]!.flowBounds.heightPt).toBe(20);
+  expect(notesOnPage(layout.pages[1]!)[0]!.flowBounds.heightPt).toBe(20);
+});
+
+/** One row of one cell without margins or borders. */
+function keptTable(texts: readonly string[]): DocParagraph {
+  const none = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
+  return {
+    type: 'table', colWidths: [180], borders: none, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
+    jc: 'left', layout: 'fixed',
+    rows: [{ rowHeight: null, rowHeightRule: 'auto', isHeader: false, cells: [{
+      content: [{ ...paragraph(texts), keepNext: true }], colSpan: 1, vMerge: null, borders: none,
+      background: null, vAlign: 'top', widthPt: 180,
+    }] }],
+  } as unknown as DocParagraph;
+}
+
+// OpenDocument models (settings.__plainTableRowPagination): LibreOffice does
+// not keep two lines of a note together. 100 - 80 - 10 leaves room for one of
+// the five note lines.
+it.each([
+  { plain: false, first: [1, []] },
+  { plain: true, first: [2, ['N01']] },
+])('keeps two lines of a note together in Word documents only (plain $plain)', ({ plain, first }) => {
+  const document = withExactSeparator(model([paragraph(lines('F', 7)), paragraph(['R'], [['1']])],
+    [[paragraph(lines('N', 5), [], { widowControl: true })]]), 10);
+  document.section.pageHeight = 120;
+  if (plain) (document as { settings?: unknown }).settings = { __plainTableRowPagination: true };
+  const { body, notes } = pages(render(document))[0]!;
+  expect([body.length, notes]).toEqual(first);
+});
+
+// The row and its two notes are together higher than a page of narrow columns.
+// No page takes them, so a note may leave one line of its paragraph.
+it('opens a row whose notes exceed a page of narrow columns', () => {
+  const row = keptTable(['x']) as unknown as {
+    colWidths: number[]; rows: { cells: { content: DocParagraph[]; widthPt: number }[] }[];
+  };
+  row.colWidths = [55];
+  row.rows[0]!.cells[0]!.widthPt = 55;
+  row.rows[0]!.cells[0]!.content = [paragraph(['c'], [['1', '2']])];
+  const note = (label: string, count: number) => [paragraph(lines(label, count), [], { widowControl: true })];
+  const document = withExactSeparator(model([paragraph(['b']), row as unknown as DocParagraph],
+    [note('M', 3), note('N', 4)]), 10);
+  document.section.pageHeight = 90;
+  document.section.columns = { count: 3, spacePt: 5, equalWidth: true, sep: false, cols: [] };
+  expect(pages(render(document)).flatMap(({ notes }) => notes).join('')).toBe('M01M02M03N01N02N03N04');
+});
+
+// The row and its notes are higher than any page, below a line in the first
+// of three columns: the next column gains it nothing, an empty page takes it.
+it('opens a row in the first of several columns whose notes exceed the page', () => {
+  const row = keptTable(['x']) as unknown as { rows: { cells: { content: DocParagraph[] }[] }[] };
+  row.rows[0]!.cells[0]!.content = [paragraph(lines('c', 5), [['1', '2']])];
+  const note = (label: string) => [paragraph(lines(label, 12), [], { widowControl: true })];
+  const document = withExactSeparator(model([paragraph(['b', 'b', 'b']), row as unknown as DocParagraph], [note('M'), note('N')]), 10);
+  Object.assign(document.section, {
+    pageHeight: 120, pageWidth: 590, columns: { count: 3, spacePt: 15, equalWidth: true, sep: false, cols: [] },
+  });
+  Object.assign(document, { settings: { compatibilityMode: 14 } });
+  expect(pages(render(document)).flatMap(({ notes }) => notes).join('')).toBe([...lines('M', 12), ...lines('N', 12)].join(''));
+});
+
+// A table wider than its column lies over the next column, on its notes too:
+// two columns of 136.5pt, tables of 250pt, notes that nearly fill a column.
+it.each<{ name: string; build: (tools: {
+  p: (count: number, references?: readonly number[], after?: number) => DocParagraph;
+  table: (...rows: readonly (readonly [height: number, lines: number, notes: readonly number[]])[]) => DocParagraph;
+}) => { body: DocParagraph[]; notes: Record<number, DocParagraph[]> } }>([
+  { name: 'after a table with notes', build: ({ p, table }) => ({
+    body: [table([45, 3, [12, 13]]), p(4, [21]), table([25, 0, []], [25, 4, [22, 23]], [0, 4, []]), p(6, [29]), p(1, [32])],
+    notes: { 12: [p(6), p(5, [], 5), p(2), p(3, [], 5)], 13: [p(2), p(1)], 21: [p(7)], 22: [p(2)], 23: [p(7, [], 5), p(7)],
+      29: [p(5), p(5), p(2)], 32: [p(4), p(3), p(1)] },
+  }) },
+  { name: 'after paragraphs with notes', build: ({ p, table }) => ({
+    body: [p(6, [17]), p(3, [18, 19, 20]), p(4, [21]), table([25, 0, []], [0, 4, [22, 23]])],
+    notes: { 17: [p(4), p(2)], 18: [p(6)], 19: [p(1), p(1)], 20: [p(7), p(4, [], 5), p(2)], 21: [p(4), p(7)], 22: [p(2)], 23: [p(7), p(7)] },
+  }) },
+])('lays out a table over the notes of the next column ($name)', ({ build }) => {
+  const p = (count: number, references: readonly number[] = [], after = 0): DocParagraph => {
+    const content = paragraph(Array.from({ length: count }, () => 'text'), [], { widowControl: true });
+    return {
+      ...content, spaceAfter: after, lineSpacing: { value: 11.5, rule: 'exact', explicit: true },
+      runs: [...content.runs, ...references.map((id) => textRun(String(id), { noteRef: { kind: 'footnote', id: String(id) } }))],
+    } as unknown as DocParagraph;
+  };
+  const table = (...rows: readonly (readonly [number, number, readonly number[]])[]): DocParagraph => {
+    const one = keptTable(['x']) as unknown as { rows: { cells: object[] }[] };
+    const cell = (content: DocParagraph) => ({ ...one.rows[0]!.cells[0]!, widthPt: 125, content: [content] });
+    return {
+      ...one, colWidths: [125, 125], cellMarginTop: 5, cellMarginBottom: 3,
+      rows: rows.map(([height, count, notes]) => ({
+        ...one.rows[0]!, rowHeight: height || null, rowHeightRule: height ? 'atLeast' : 'auto', cells: [cell(p(0)), cell(p(count, notes))],
+      })),
+    } as unknown as DocParagraph;
+  };
+  const { body, notes } = build({ p, table });
+  const document = withExactSeparator(model(body, []), 11.5);
+  Object.assign(document, {
+    settings: { compatibilityMode: 14 },
+    footnotes: Object.entries(notes).map(([id, content]) => ({ id, content })),
+  });
+  Object.assign(document.section, {
+    pageWidth: 360, pageHeight: 360, marginTop: 36, marginRight: 36, marginBottom: 36, marginLeft: 36,
+    columns: { count: 2, spacePt: 15, equalWidth: true, sep: false, cols: [] },
+  });
+  const layout = render(document);
+  const printed = layout.pages.flatMap(notesOnPage).flatMap((note) => note.story.blocks)
+    .reduce((sum, block) => sum + (block.kind === 'paragraph' ? block.lines.length : 0), 0);
+  expect(printed).toBe(Object.values(notes).flat().reduce((sum, note) => sum + (note.runs.length + 1) / 2, 0));
 });
 
 it('continues a later completing reference of a widow unit under one reserved notice', () => {
@@ -539,4 +645,50 @@ it('charges page-dependent note acquisitions only up to each page\'s rejection f
   expect(layout.pages.flatMap(page => notesOnPage(page).map(note => note.source.storyInstance))).toEqual(ids);
   expect(layout.pages.flatMap(page => page.layers.body.map(text)).join(''))
     .toBe(ids.map((id, index) => id + label('B', index, 3)).join(''));
+});
+
+// WORD_FOOTNOTES_OF_LINE_WAIT.
+const inMode = (document: DocxDocumentModel, compatibilityMode: number) =>
+  Object.assign(document, { settings: { compatibilityMode } });
+
+it.each([
+  ['paragraph', 14], ['paragraph', 15], ['table cell', 14], ['table cell', 15],
+])('continues the first of two notes of one line of a %s before the second starts (mode %i)', (host, mode) => {
+  // Reference line 10 + band 6 + sixteen lines = 176 of 180. Note 1 is longer
+  // than a page: it was kept whole, as only the last note of the line could
+  // continue, and ran off the page.
+  const line = paragraph(['B01'], [['1', '2']]);
+  const table = keptTable(['x']) as unknown as { rows: { cells: { content: DocParagraph[] }[] }[] };
+  table.rows[0]!.cells[0]!.content = [line];
+  const layout = render(inMode(model([host === 'paragraph' ? line : table as unknown as DocParagraph],
+    [[paragraph(lines('N', 40))], [paragraph(['M01'])]]), mode));
+  expect(pages(layout).map(({ notes }) => notes)).toEqual([
+    [lines('N', 16).join('')], [lines('N', 33).slice(16).join('')], [lines('N', 40).slice(33).join(''), 'M01'],
+  ]);
+  for (const note of layout.pages.flatMap(notesOnPage)) {
+    expect(note.flowBounds.yPt + note.advancePt).toBeLessThanOrEqual(190);
+  }
+});
+
+it.each([
+  { mode: 14, expected: [
+    { body: [lines('P', 14).join(''), '12B01'], notes: ['N01N02'] },
+    { body: ['A01'], notes: ['N03N04', 'M01'] },
+  ] },
+  { mode: 15, expected: [
+    { body: [lines('P', 14).join('')], notes: [] },
+    { body: ['12B01', 'A01'], notes: ['N01N02N03N04', 'M01'] },
+  ] },
+])('ends a page in the first of two notes of a line below compatibility mode 15 only ($mode)', ({ mode, expected }) => {
+  // 140 + 10 + band 6 leave room for two of the four lines of note 1.
+  const line = paragraph(['B01'], [['1', '2']]);
+  expect(pages(render(inMode(model([paragraph(lines('P', 14)), line, paragraph(['A01'])],
+    [[paragraph(lines('N', 4))], [paragraph(['M01'])]]), mode)))).toEqual(expected);
+});
+
+it('prints three notes of one line one after the other', () => {
+  const layout = render(model([paragraph(['B01'], [['1', '2', '3']])],
+    [[paragraph(lines('N', 20))], [paragraph(lines('M', 20))], [paragraph(lines('Q', 20))]]));
+  expect(pages(layout).flatMap(({ notes }) => notes).join(''))
+    .toBe([...lines('N', 20), ...lines('M', 20), ...lines('Q', 20)].join(''));
 });

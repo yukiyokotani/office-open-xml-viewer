@@ -95,6 +95,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'availW'
   | 'setMeasureFont'
   | 'fontFamilyClasses'
+  | 'measureMath'
   | 'measurement'
   | 'textSegmentBox'
   | 'prospectiveSnapAdvance'
@@ -107,6 +108,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'lineEndIdeographicSpaceHangs'
   | 'justifiedCompressionAdmissionOnly'
   | 'justifiedShares'
+  | 'justifiedMarksHang'
   | 'lineFit'
   | 'isJustified'
   | 'stretchLastLine'
@@ -309,6 +311,11 @@ function processQueuedSegment(
     }
   }
   processTextSegment(context, seg as LayoutTextSeg);
+}
+
+/** Text of the spaces that hang at a line end, and nothing else. */
+function isLineEndSpace(context: Pick<BreakOpportunityIteratorContext, 'lineEndIdeographicSpaceHangs'>, text: string): boolean {
+  return text !== '' && !(context.lineEndIdeographicSpaceHangs ? /[^ \u3000]/u : /[^ ]/u).test(text);
 }
 
 function processTextSegment(context: BreakOpportunityIteratorContext, seg: LayoutTextSeg): void {
@@ -521,14 +528,13 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     && context.fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW())
     && candidateUnitIsSingleton(s, breakerState.queue.peek());
   if (!rubyCell && !ordinaryAdmissionCertified
-    && fitJustifiedCompression(context, s,
-      context.justifiedCompressionAdmissionOnly === true ? segmentBox : undefined,
+    && fitJustifiedCompression(context, s, segmentBox,
       // §17.3.1.16 under the tables: a line ended before a refused unit
       // moves its line-end-forbidden end down with it, as endLineBefore does
       // for every other unit.
       perLanguageTables(context.kinsoku) ? (width, pieces, piecesWidth) => {
         if (!endLineBefore(context, s, width, undefined, () => ({ pieces, width: piecesWidth }))) breakerState.queue.unshift(s);
-      } : undefined)) return;
+      } : undefined, context.justifiedMarksHang ? (pieces) => unitEndMarkPx(context, pieces) : undefined)) return;
   // A declined justified candidate re-measured its box; restore the fitted pair.
   s.leadingWordBoundaryPx = kernedSpacePair === 0 ? undefined : kernedSpacePair;
   s.measuredWidth = w;
@@ -594,6 +600,16 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     }
   }
 
+  // WORD_LINE_END_SPACES_START_NO_LINE.
+  if (isLineEndSpace(context, s.text)
+    && !rubyCell && breakerState.currentLine.length > 0
+    && context.widthPolicy === 'bounded' && !context.baseRtl
+    && !fitsLineWidth(breakerState.currentWidth + wForFit, availW())) {
+    s.measuredWidth = w;
+    addToLine(s, w, h, asc, desc);
+    return;
+  }
+
   placeOrSplitText(context, {
     s,
     w,
@@ -608,60 +624,14 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
 }
 
 function processMathSegment(context: BreakOpportunityIteratorContext, seg: LayoutMathSeg): void {
-  const {
-    breakerState,
-    flush,
-    addToLine,
-    scale,
-    availW,
-    setMeasureFont,
-    fontFamilyClasses,
-    measurement,
-  } = context;
-
-  const render = seg.mathMetadata;
-  if (!render || render.available === false) {
-    const emPx = seg.fontSize * scale;
-    setMeasureFont(buildFont(false, false, emPx, null, fontFamilyClasses));
-    const m = measurement.measureCurrentText(seg.fallbackText);
-    const w = m.width;
-    const asc = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? emPx * SYNTHETIC_ASCENT_EM;
-    const desc = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? emPx * SYNTHETIC_DESCENT_EM;
-    seg.measuredWidth = w;
-    seg.mathAscent = asc;
-    seg.mathDescent = desc;
-    if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
-      && !recordOnDemandFixedUnit(context, w)) {
-      flush(undefined, false, seg.src);
-    }
-    if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
-    addToLine(seg, w, seg.fontSize, Math.max(asc, emPx * SYNTHETIC_ASCENT_EM), Math.max(desc, emPx * SYNTHETIC_DESCENT_EM));
-    return;
-  }
-  const emPx = seg.fontSize * scale;
-  const w = render.widthEm * emPx;
-  const asc = render.ascentEm * emPx;
-  const desc = render.descentEm * emPx;
-  seg.measuredWidth = w;
-  // Ink extents (from the MathJax SVG viewBox) position the rasterized
-  // glyph relative to the baseline when drawing.
-  seg.mathAscent = asc;
-  seg.mathDescent = desc;
-  // …but the LINE BOX must reserve at least a normal single line for the
-  // run's font size. A short equation — e.g. a lone "−" — has near-zero ink
-  // height; using that as the line height would collapse the line (and the
-  // table row) and pin the glyph to the very top of the cell. Floor to the
-  // font's natural ascent/descent so math occupies a full line like text
-  // does (tall math — fractions, big operators — keeps its larger ink box).
-  const lineAsc = Math.max(asc, emPx * SYNTHETIC_ASCENT_EM);
-  const lineDesc = Math.max(desc, emPx * SYNTHETIC_DESCENT_EM);
+  const { breakerState, flush, addToLine, availW, measureMath } = context;
+  const { width: w, ascent, descent } = measureMath(seg, availW());
   if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
     && !recordOnDemandFixedUnit(context, w)) {
     flush(undefined, false, seg.src);
   }
   if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
-  addToLine(seg, w, seg.fontSize, lineAsc, lineDesc);
-  return;
+  addToLine(seg, w, seg.fontSize, ascent, descent);
 }
 
 function processImageSegment(context: BreakOpportunityIteratorContext, seg: LayoutImageSeg): void {
@@ -693,11 +663,15 @@ function processImageSegment(context: BreakOpportunityIteratorContext, seg: Layo
     seg.heightPt * scale, (seg.positionPt ?? 0) * scale,
   );
   seg.measuredWidth = w;
-  if (breakerState.currentLine.length > 0 && !fitsLineWidth(breakerState.currentWidth + w, availW())
+  const fitW = (seg.lineFitWidthPt ?? seg.widthPt) * scale;
+  // Anchor characters before the picture are part of the line it starts
+  // (WORD_OVERLONG_HEAD_AFTER_ANCHOR, for a picture WORD_SQUARE_WRAP_GAP).
+  const startsLine = breakerState.currentLine.every(isInklessLineItem);
+  if (!startsLine && !fitsLineWidth(breakerState.currentWidth + fitW, availW())
     && !recordOnDemandFixedUnit(context, w)) {
     flush(undefined, false, seg.src);
   }
-  if (breakerState.currentLine.length === 0 && !fitsLineWidth(w, availW())) context.forcedPlacement(w);
+  if (breakerState.currentLine.every(isInklessLineItem) && !fitsLineWidth(fitW, availW())) context.forcedPlacement(w);
   addToLine(seg, w, h, asc, desc);
   return;
 }
@@ -719,7 +693,8 @@ function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
       );
       addToLine(q, w, q.heightPt, ascentPx, descentPx);
     } else if ('math' in q) {
-      addToLine(q, q.measuredWidth || 0, q.fontSize, q.mathAscent || 0, q.mathDescent || 0);
+      const box = context.measureMath(q);
+      addToLine(q, box.width, q.fontSize, box.ascent, box.descent);
     } else {
       // The advance and line box every other placement of text commits: its
       // face's own sides, never the Canvas sides Chromium rounds to pixels.
@@ -811,7 +786,7 @@ function lineFilledByTab(context: BreakOpportunityIteratorContext, tab: LayoutSe
  * occur (intrinsic or unwrapped acquisition), it never forces the break. */
 function tabFollowingUnitOverflows(context: BreakOpportunityIteratorContext, gap: number): boolean {
   const { breakerState } = context;
-  if (breakerState.currentLine.length === 0 || context.widthPolicy !== 'bounded'
+  if (breakerState.currentLine.every(isInklessLineItem) || context.widthPolicy !== 'bounded'
     || glueLineNarrowed(context)) return false;
   const [head, follower] = breakerState.queue.peekPair();
   if (!wordTabGlueUnit(head, follower, context.characterGrid?.type === 'snapToChars', context.baseRtl)) return false;
@@ -821,9 +796,9 @@ function tabFollowingUnitOverflows(context: BreakOpportunityIteratorContext, gap
   );
 }
 
-/** WORD_TAB_GLUED_TO_FOLLOWING_TEXT was measured on lines no float narrows;
- * a float-narrowed line (or a gap beside a float) keeps the earlier behaviour,
- * where WORD_TAB_DISPLACED_READING_FRAME and WORD_FLOAT_GAP_FLOW own it. */
+/** On a line a float narrows WORD_TAB_GLUED_TO_FOLLOWING_TEXT has a form of its
+ * own (processTabSegment), and none before mode 15, where
+ * WORD_TAB_DISPLACED_READING_FRAME and WORD_FLOAT_GAP_FLOW own the line. */
 function glueLineNarrowed(context: BreakOpportunityIteratorContext): boolean {
   const { breakerState, maxWidth } = context;
   return breakerState.lineXOffset !== 0 || breakerState.lineMaxWidth !== maxWidth
@@ -882,7 +857,7 @@ function paragraphRestWidth(context: BreakOpportunityIteratorContext): number {
     }
     if ('lineBreak' in item) break;
     visited.push([item, 'text' in item ? context.segAdvance(item)
-      : 'math' in item ? item.measuredWidth
+      : 'math' in item ? context.measureMath(item).width
         : 'imagePath' in item && !item.anchor ? item.widthPt * scale : 0]);
   }
   for (let index = visited.length - 1; index >= 0; index -= 1) {
@@ -1268,6 +1243,27 @@ function processTabSegment(
   // A list label's separator tab (`LayoutSegSource.listLabel`) has no width
   // at a line start, and a stop at the line end does not fit it either.
   const listLabelTab = seg.listLabel !== undefined;
+  // WORD_TAB_GLUED_TO_FOLLOWING_TEXT: beside a float of a mode 15 document the
+  // tab and the first unit of the text after it take a gap together or not at
+  // all, and a line that starts with them looks for the next gap that holds
+  // both.
+  const head = breakerState.queue.peek();
+  if (breakerState.gapTransaction?.narrowed && !displacedFrame && !listLabelTab && !seg.libreOffice
+    && !(breakerState.isFirst && breakerState.numberingFirstLine)
+    && head !== undefined && 'text' in head && /^\S/u.test(head.text)) {
+    const unitWidth = context.minimalLegalTextWidth(head);
+    if (!context.fitsMeasuredWidth(breakerState.currentWidth + Math.max(0, tabWidth) + unitWidth, availW())) {
+      if (!breakerState.currentLine.every(isInklessLineItem)) {
+        breakBeforeTab();
+        return;
+      }
+      throw new LineGapRejection(unitWidth, undefined, undefined, (leftPx, rightPx) => {
+        const next = nextLineTabStop(leftPx + tabOriginPx, customStopsPx, defaultTabPt * scale, 0, false);
+        const start = next && tabAlignmentRole(next.alignment) === 'leading' ? Math.max(leftPx, next.pos - tabOriginPx) : leftPx;
+        return context.fitsMeasuredWidth(start + unitWidth, rightPx);
+      });
+    }
+  }
   if (listLabelTab && breakerState.currentLine.length === 0) {
     // Collapsed, it adds no metrics to the body's line either.
     seg.measuredWidth = 0;
@@ -1303,22 +1299,26 @@ function processTabSegment(
   return;
 }
 
-/** Whether `text`, of `segment`, fits the line once the East Asian mark it ends
- * with hangs. `before` are the pieces of the unit that are not placed yet,
- * `beforePx` wide, `previous` the character before `text` and `rest` the text
- * after it. */
+/** Whether `text`, of `segment`, fits the line once the East Asian mark or the
+ * Latin `.` or `,` it ends with hangs. `before` are the pieces of the unit
+ * that are not placed yet, `beforePx` wide, `previous` the character before
+ * `text` and `rest` the text after it. */
 function fitsWithHangingMark(
   context: BreakOpportunityIteratorContext, segment: LayoutTextSeg, text: string,
   before: ReturnType<typeof measureJoinedTextUnit>['pieces'], beforePx: number, previous: string | undefined, rest: string,
 ): boolean {
   const mark = lastCharacterOf(text);
-  if (!context.overflowPunct || mark === undefined || !isCjkBreakChar(mark.codePointAt(0)!)) return false;
+  const latin = mark === '.' || mark === ',';
+  if (!context.overflowPunct || mark === undefined || !(latin || isCjkBreakChar(mark.codePointAt(0)!))) return false;
   const head = text.slice(0, -mark.length);
   const widthPx = beforePx + (head ? context.strAdvance(segment, head) : 0);
   return markMayHang(context, segment, mark, () => head.length, head ? lastCharacterOf(head) : previous,
     () => rest ? String.fromCodePoint(rest.codePointAt(0)!) : undefined)
     && (fitsLineWidth(context.breakerState.currentWidth + widthPx, context.availW())
-      || recordOnDemandUnit(context, [...before, ...(head ? [{ segment, text: head }] : [])], widthPx));
+      || recordOnDemandUnit(context, [...before, ...(head ? [{ segment, text: head }] : [])], widthPx)
+      // WORD_LATIN_INTERWORD_XAVG_FLOOR: the spaces take what is left.
+      || (latin && before.every((piece) => latinSpacePieceEligible(piece.segment))
+        && context.fitLatinSpaces(segment, widthPx)));
 }
 
 /** fitsWithHangingMark for a joined unit (measureJoinedTextUnit), `fitWidth`
@@ -1334,6 +1334,10 @@ function joinedUnitFitsWithHangingMark(
   const text = last.text.replace(/ +$/, '');
   const rest = last.text.length < last.segment.text.length ? last.segment.text.slice(text.length)
     : unit.next !== undefined && 'text' in unit.next ? unit.next.text : '';
+  // WORD_LATIN_INTERWORD_XAVG_FLOOR: not at the paragraph end beside spaces
+  // the rule may narrow, as for a word of one piece.
+  if (unit.next === undefined && !rest && !isCjkBreakChar(text.codePointAt(text.length - 1) ?? 0)
+    && latinSpacesMayNarrow(context, last.segment)) return false;
   return fitsWithHangingMark(context, last.segment, text, unit.pieces.slice(0, -1),
     fitWidth - context.strAdvance(last.segment, text), lastCharacterOf(unit.pieces.at(-2)!.text), rest);
 }
@@ -1445,31 +1449,54 @@ function mixedSeamCandidate(
   return { pieces, fitWidth: width, hangingMarkPx: () => candidateHangingMarkPx(context, pieces) };
 }
 
-/** The advance of the mark that ends the text of `pieces` and may hang past
- * the line end (§17.3.1.21), or 0. */
+/** The character after the first `length` units of `segment`, which is queued
+ * itself unless it `leads` its unit. */
+function characterAfter(
+  context: BreakOpportunityIteratorContext, segment: LayoutTextSeg, length: number, leads: boolean,
+): string | undefined {
+  if (length < segment.text.length) return String.fromCodePoint(segment.text.codePointAt(length)!);
+  const unread = unreadFollowingCharacter(segment);
+  if (unread !== null) return unread;
+  let found = leads;
+  for (const follower of context.breakerState.queue) {
+    if (!('text' in follower)) return undefined;
+    if (found && follower.text.length > 0) return String.fromCodePoint(follower.text.codePointAt(0)!);
+    found ||= follower === segment;
+  }
+  return undefined;
+}
+
+/** {@link unitEndMarkPx} beside spaces that may narrow: there
+ * (WORD_LATIN_INTERWORD_XAVG_FLOOR) a Latin mark that ends the paragraph
+ * stays inside. */
 function candidateHangingMarkPx(
   context: BreakOpportunityIteratorContext,
   pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[],
 ): number {
   const { segment, text } = pieces.at(-1)!;
+  const mark = text.replace(/ +$/u, '').at(-1);
+  // The pieces after the first are the head of the queue.
+  return mark === undefined || (!isCjkBreakChar(mark.codePointAt(0)!) && text.length === segment.text.length
+    && context.breakerState.queue.length === pieces.length - 1) ? 0 : unitEndMarkPx(context, pieces);
+}
+
+/** The advance of the mark that ends the text of `pieces` and may hang past
+ * the line end (§17.3.1.21), or 0. */
+function unitEndMarkPx(
+  context: BreakOpportunityIteratorContext,
+  pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[],
+): number {
+  // Runs of nothing but spaces end no word.
+  let last = pieces.length - 1;
+  while (last > 0 && pieces[last]!.text.trim().length === 0) last -= 1;
+  const { segment, text } = pieces[last]!;
   const visible = text.replace(/ +$/u, '');
   const mark = visible.at(-1);
   if (mark === undefined) return 0;
   const at = visible.length - 1;
   const previous = at > 0 ? lastCharacterOf(visible.slice(0, at))
-    : pieces.length > 1 ? lastCharacterOf(pieces.at(-2)!.text) : lineEndCharacter(context.breakerState.currentLine);
-  const next = (): string | undefined => {
-    if (visible.length < segment.text.length) return segment.text[visible.length];
-    const unread = unreadFollowingCharacter(segment);
-    if (unread !== null) return unread;
-    let found = pieces.length === 1;
-    for (const follower of context.breakerState.queue) {
-      if (!('text' in follower)) return undefined;
-      if (found && follower.text.length > 0) return String.fromCodePoint(follower.text.codePointAt(0)!);
-      found ||= follower === segment;
-    }
-    return undefined;
-  };
+    : last > 0 ? lastCharacterOf(pieces[last - 1]!.text) : lineEndCharacter(context.breakerState.currentLine);
+  const next = (): string | undefined => characterAfter(context, segment, visible.length, last === 0);
   return previous !== undefined && previous !== ' ' && markMayHang(context, segment, mark, () => at, previous, next)
     ? context.strAdvance(segment, visible) - context.strAdvance(segment, visible.slice(0, at)) : 0;
 }
@@ -1526,6 +1553,9 @@ function settleLineStartKernedSpacePair(
  * leaves for the line's marks, 0 when it fits, undefined when refused or
  * when no mark on the line can compress.
  *
+ * No piece at all asks for the line as it stands, before a mark that hangs
+ * after it (WORD_LINE_END_PUNCTUATION_OVERHANG).
+ *
  * Admission reads exactly the text the fit measured: each piece's measured
  * text (a prefix of its segment for a joined group), less a hanging U+0020
  * suffix the fit width left out. */
@@ -1541,7 +1571,7 @@ function onDemandUnitOverflow(
   if (context.widthPolicy !== 'bounded' || (!breakerState.punctuationMarksSeen
     && !pieces.some((piece) => holdsMark(piece.segment, piece.text.length)))) return undefined;
   const last = pieces.at(-1);
-  if (last === undefined || !('text' in last.segment) || last.text.length === 0) return undefined;
+  if (last === undefined ? !breakerState.punctuationOverhangs : !('text' in last.segment) || last.text.length === 0) return undefined;
   if (!breakerState.currentLine.some((item) => holdsMark(item, 'text' in item ? item.text.length : 0))
     && !pieces.some((piece) => holdsMark(piece.segment, piece.text.length))) return undefined;
   const overflow = breakerState.currentWidth + unitWidth - availW();
@@ -1593,11 +1623,29 @@ function overhangAdmits(
   texts: readonly (string | undefined)[],
 ): boolean {
   const last = items.at(-1);
-  const centredPx = last !== undefined && 'text' in last
-    ? onDemandCentredEndPx(last, texts.at(-1) ?? last.text, context.scale, context.characterGrid) : 0;
+  const unitPieces = items.length - context.breakerState.currentLine.length;
+  let centredPx = 0;
+  // Without a piece the line goes on with the mark that hangs.
+  if (unitPieces > 0 && last !== undefined && 'text' in last) {
+    const text = texts.at(-1) ?? last.text;
+    centredPx = onDemandCentredEndPx(last, text, context.scale, context.characterGrid);
+    if (centredPx > 0) {
+      const next = characterAfter(context, last, text.length, unitPieces === 1);
+      // A mark that begins no line follows it on this one.
+      if (next !== undefined && context.kinsoku.enabled
+        && textBreakForbidden(text, next.codePointAt(0), context.kinsoku, undefined)) centredPx = 0;
+    }
+  }
   return wordLineEndOverhangWithinCapacity(overflow, { ...facts, capacity: facts.capacity - centredPx })
     && onDemandOverhangAdmits(items, context.strAdvance, context.scale, overflow, (before, lead) =>
       context.kinsoku.enabled && textBreakForbidden(before, lead, context.kinsoku, undefined), texts);
+}
+
+/** The text of `s` before the mark that ends it, as the pieces of a unit. */
+function headBeforeMark(s: LayoutTextSeg): readonly Readonly<{ segment: LayoutTextSeg; text: string }>[] {
+  const visible = s.text.replace(/ +$/u, '');
+  const text = visible.slice(0, -lastCharacterOf(visible)!.length);
+  return text ? [{ segment: s, text }] : [];
 }
 
 function recordOnDemandUnit(
@@ -1696,7 +1744,11 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
   } else if (admitsTrailingOverflowPunctuation
     // WORD_LATIN_INTERWORD_XAVG_FLOOR: spaces that cannot take the whole word
     // take what is left once its mark hangs.
-    || (widthBeforeHangingMark !== undefined && fitLatinSpaces(s, widthBeforeHangingMark))) {
+    || (widthBeforeHangingMark !== undefined && (fitLatinSpaces(s, widthBeforeHangingMark)
+      // WORD_LINE_END_PUNCTUATION_OVERHANG: so do the marks of the line, but
+      // for a Latin mark that ends the paragraph.
+      || (breakerState.punctuationOverhangs && breakerState.queue.length > 0 && recordOnDemandUnit(context,
+        headBeforeMark(s), widthBeforeHangingMark))))) {
     s.measuredWidth = w;
     addToLine(s, w, h, asc, desc);
     appendQueuedIdeographicSpaceSegment(s);
@@ -1974,7 +2026,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // The cell after the tab, and the word glued to it, run on through the
     // unread text of an overlong source (a line holding only tabs takes
     // this branch once per cell).
-    const tabsOnly = breakerState.currentLine.every((item) => 'isTab' in item && !item.ptab);
+    const tabsOnly = breakerState.currentLine.every((item) => isInklessLineItem(item) || ('isTab' in item && !item.ptab));
     const cellText = tabsOnly ? wholeOverlongRest(s) ?? s : s;
     const lastTab = breakerState.currentLine.at(-1);
     const unmeasuredDecimalFallback = lastTab !== undefined && 'isTab' in lastTab
@@ -2412,6 +2464,10 @@ function prepareAtomicTextFit(
       && group.pieces.every((piece) => piece.segment.seaBreaks === undefined);
     if (
       !anchorOnlyLine &&
+      // WORD_LINE_END_SPACES_START_NO_LINE takes a unit of spaces piece by piece.
+      !(isLineEndSpace(context, s.text)
+        && group.pieces.every((piece) => piece.text === '' || isLineEndSpace(context, piece.text))
+        && (group.next === undefined || ('text' in group.next && isLineEndSpace(context, group.next.text)))) &&
       !fitsLineWidth(breakerState.currentWidth + groupFitWidth, availW()) &&
       !joinedUnitFitsWithHangingMark(context, group, groupFitWidth) &&
       onDemandUnitOverflow(context, group.pieces, groupFitWidth) === undefined &&
@@ -2420,7 +2476,7 @@ function prepareAtomicTextFit(
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)
         && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined) &&
       // So does WORD_LATIN_INTERWORD_XAVG_FLOOR; each piece then fits.
-      !(group.pieces.every(({ segment }) => 'text' in segment && latinSpacePieceEligible(segment, context.characterGrid))
+      !(group.pieces.every(({ segment }) => 'text' in segment && latinSpacePieceEligible(segment))
         && context.fitLatinSpaces(s, groupFitWidth))
     ) {
       // A hard seam (an authored noBreakHyphen, glue) joins the unit, but an

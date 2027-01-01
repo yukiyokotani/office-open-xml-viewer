@@ -1,5 +1,12 @@
 use super::*;
 
+fn linked_role<'a>(
+    roles: &'a Option<BTreeMap<String, ChartExElementStyle>>,
+    name: &str,
+) -> Option<&'a ChartExElementStyle> {
+    roles.as_ref()?.get(name)
+}
+
 pub(super) fn parse_classic_impl(
     chart_root: Node,
     color_resolver: &dyn ColorResolver,
@@ -7,13 +14,16 @@ pub(super) fn parse_classic_impl(
     color_style_xml: Option<&str>,
     references: &mut dyn ChartReferenceResolver,
     image_resolver: &dyn ChartImageResolver,
+    omitted_switches: Option<bool>,
 ) -> Option<ChartModel> {
     let root = chart_root;
+    let switch = |node: Node, name: &str| bool_child(node, name).or(omitted_switches);
+    // Text properties of the whole chart.
+    let chart_props = child(root, "txPr").and_then(first_chart_text_character_props);
+    // Below version 14 an omitted switch is off.
+    let omitted_off = omitted_switches.filter(|on| !on);
     let plot_visible_only = child(root, "chart").and_then(|chart| bool_child(chart, "plotVisOnly"));
-    let legacy_chart_style = child(root, "style")
-        .and_then(|style| style.attribute("val"))
-        .and_then(|value| value.parse::<u8>().ok())
-        .filter(|value| (1..=48).contains(value));
+    let (legacy_chart_style, extended_style) = extract_classic_chart_style(root);
     let mapped_resolver =
         ChartColorMapping::from_chart_space(chart_root).map(|mapping| ChartMappedColorResolver {
             base: color_resolver,
@@ -437,7 +447,12 @@ pub(super) fn parse_classic_impl(
         .find(|node| node.is_element() && node.tag_name().name() == "serAx")
         .map(|axis| {
             let (title, title_font_size_hpt, title_font_bold, title_font_color) =
-                extract_axis_title_with_props_resolved(axis, color_resolver);
+                extract_axis_title_with_props_resolved(
+                    axis,
+                    color_resolver,
+                    chart_props,
+                    linked_role(&chart_style_roles, "axisTitle"),
+                );
             let (line_color, line_width_emu, line_hidden) =
                 extract_axis_line_style(axis, color_resolver);
             let line_dash = extract_axis_line_dash(axis);
@@ -456,7 +471,7 @@ pub(super) fn parse_classic_impl(
                 minor_gridline_style: child(axis, "minorGridlines")
                     .and_then(|node| parse_direct_chart_effect_style(node, color_resolver)),
                 title,
-                hidden: axis_is_deleted(axis),
+                hidden: axis_is_deleted(axis, omitted_switches),
                 orientation: extract_axis_orientation(axis),
                 tick_label_pos: extract_axis_tick_label_pos(axis),
                 tick_label_skip: positive_u32("tickLblSkip"),
@@ -639,7 +654,7 @@ pub(super) fn parse_classic_impl(
             perspective_authored: Some(
                 view.is_some_and(|node| child(node, "perspective").is_some()),
             ),
-            right_angle_axes: view.and_then(|node| bool_child(node, "rAngAx")),
+            right_angle_axes: view.and_then(|node| switch(node, "rAngAx")),
             right_angle_axes_authored: Some(
                 view.is_some_and(|node| child(node, "rAngAx").is_some()),
             ),
@@ -677,8 +692,14 @@ pub(super) fn parse_classic_impl(
     // a cached authored title disappear and triggered the series-name auto
     // title below.
     let mut title = chart_node.and_then(extract_chart_title_text);
-    let title_rich_runs = title_node_opt
-        .and_then(|title_node| parse_chart_title_rich_runs(title_node, color_resolver));
+    let title_rich_runs = title_node_opt.and_then(|title_node| {
+        parse_chart_title_rich_runs(
+            title_node,
+            color_resolver,
+            linked_role(&chart_style_roles, "title"),
+            chart_props,
+        )
+    });
     // Title font size in hundredths of a point — taken from the first
     // defRPr@sz or rPr@sz we find inside the title. ECMA-376 uses hpt for size.
     let title_font_size_hpt = title_node_opt.and_then(|t| {
@@ -850,22 +871,15 @@ pub(super) fn parse_classic_impl(
     // primary category axis, in either XML order of the axes (observed in Excel
     // 365). The pairing is adopted only when every group agrees with it. A
     // visible second axis takes the row below the first one, or the top with
-    // crosses="max" (PowerPoint control chart-2332-trend3). Two same-side date
-    // axes stay ambiguous.
+    // crosses="max" (PowerPoint control chart-2332-trend3). Date axes pair the
+    // same way; whether the second one has a date scale of its own is up to the
+    // renderer.
     let paired_category_axes = (|| {
         if is_scatter_axes || !combo_scatter_axis_ids.is_empty() || bar_pairs.is_some() {
             return None;
         }
         let positional = positional_real_cat_ax?;
-        // Date axes carry their own scale (base unit, bounds), so two of them
-        // are not assumed to share one category mapping.
-        if positional.tag_name().name() != "catAx" {
-            return None;
-        }
-        let same_side = |axis: &roxmltree::Node| {
-            axis.tag_name().name() == positional.tag_name().name()
-                && ax_pos(axis) == ax_pos(&positional)
-        };
+        let same_side = |axis: &roxmltree::Node| ax_pos(axis) == ax_pos(&positional);
         if !real_cat_ax_nodes
             .iter()
             .any(|axis| *axis != positional && same_side(axis))
@@ -976,8 +990,12 @@ pub(super) fn parse_classic_impl(
     });
     let secondary_ax_id = secondary_val_ax.as_ref().and_then(ax_id_of);
     let (val_min, val_max) = val_ax.map(extract_axis_min_max).unwrap_or((None, None));
-    let val_axis_hidden = val_ax.map(axis_is_deleted).unwrap_or(false);
-    let cat_axis_hidden = cat_ax.map(axis_is_deleted).unwrap_or(false);
+    let val_axis_hidden = val_ax
+        .map(|axis| axis_is_deleted(axis, omitted_switches))
+        .unwrap_or(false);
+    let cat_axis_hidden = cat_ax
+        .map(|axis| axis_is_deleted(axis, omitted_switches))
+        .unwrap_or(false);
 
     // Series
     let plot_area = root
@@ -1002,7 +1020,7 @@ pub(super) fn parse_classic_impl(
     if child(plot_area, "dTable").is_some_and(|table| !chart_data_table_paint_within_limit(table)) {
         return None;
     }
-    let data_table = extract_chart_data_table(plot_area, color_resolver);
+    let data_table = extract_chart_data_table(plot_area, color_resolver, omitted_switches);
 
     let classic_group_kind = |name: &str| -> Option<&'static str> {
         match name {
@@ -1234,8 +1252,7 @@ pub(super) fn parse_classic_impl(
                 bar_direction: child(*group, "barDir").and_then(|node| attr(&node, "val")),
                 scatter_style: child(*group, "scatterStyle").and_then(|node| attr(&node, "val")),
                 radar_style: child(*group, "radarStyle").and_then(|node| attr(&node, "val")),
-                vary_colors: child(*group, "varyColors")
-                    .map(|_| bool_child(*group, "varyColors").unwrap_or(true)),
+                vary_colors: switch(*group, "varyColors"),
                 gap_width,
                 overlap,
                 bubble_scale: child(*group, "bubbleScale")
@@ -1247,7 +1264,7 @@ pub(super) fn parse_classic_impl(
                 bubble_size_represents: child(*group, "sizeRepresents")
                     .and_then(|node| attr(&node, "val"))
                     .filter(|value| value == "area" || value == "w"),
-                show_negative_bubbles: bool_child(*group, "showNegBubbles"),
+                show_negative_bubbles: switch(*group, "showNegBubbles"),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -1536,7 +1553,7 @@ pub(super) fn parse_classic_impl(
             "clusteredBar" | "stackedBar" | "stackedBarPct"
         );
 
-    let series: Vec<ChartSeries> = ser_nodes
+    let mut series: Vec<ChartSeries> = ser_nodes
         .iter()
         .enumerate()
         .map(|(series_position, ser)| {
@@ -1606,7 +1623,7 @@ pub(super) fn parse_classic_impl(
                         .and_then(|tx| {
                             tx.children()
                                 .find(|n| n.is_element() && n.tag_name().name() == "v")
-                                .and_then(|v| v.text().map(|t| t.to_string()))
+                                .and_then(|v| v.text().map(xstring))
                         })
                 })
                 .unwrap_or_default();
@@ -1932,12 +1949,20 @@ pub(super) fn parse_classic_impl(
             // Used for data labels when `<c:dLbls>` carries no explicit `<c:numFmt>`
             // (ECMA-376 §21.2.2.121). "General" means "no format" → drop it so the
             // renderer's default integer/decimal formatter takes over.
+            // The cache is a snapshot, and writers other than Office leave it
+            // out or write General into it whatever the cells have. Then the
+            // format of the first source cell applies, as on a linked axis.
             let val_format_code = val_cache
                 .and_then(|cache| {
                     cache
                         .children()
                         .find(|n| n.is_element() && n.tag_name().name() == "formatCode")
-                        .and_then(|fc| fc.text().map(|t| t.to_string()))
+                        .and_then(|fc| fc.text().map(xstring))
+                })
+                .filter(|s| !s.is_empty() && s != "General")
+                .or_else(|| {
+                    let formula = reference_formula(child(*ser, val_tag)?)?;
+                    references.resolve_number_format(&formula)
                 })
                 .filter(|s| !s.is_empty() && s != "General");
             let cat_format_code = ser
@@ -1949,7 +1974,7 @@ pub(super) fn parse_classic_impl(
                     })
                 })
                 .and_then(|cache| child(cache, "formatCode"))
-                .and_then(|format| format.text().map(str::to_string))
+                .and_then(|format| format.text().map(xstring))
                 .filter(|format| !format.is_empty() && format != "General");
             let cat_format_builtin_id = ser
                 .children()
@@ -1998,7 +2023,7 @@ pub(super) fn parse_classic_impl(
                             formats.resize(idx + 1, None);
                         }
                         formats[idx] =
-                            attr(&point, "formatCode").filter(|format| !format.is_empty());
+                            xstring_attr(point, "formatCode").filter(|format| !format.is_empty());
                     }
                     formats
                         .iter()
@@ -2030,16 +2055,19 @@ pub(super) fn parse_classic_impl(
             // (§21.2.2.33) governs visibility. Scatter defaults to visible
             // markers even without an explicit flag.
             // §21.2.2.33 chart-type-level `<c:lineChart><c:marker>` — CT_Boolean,
-            // so a bare `<c:marker/>` enables markers (val default true); absent
-            // ⇒ false (line series draw no markers unless opted in).
-            let chart_marker_default = group.and_then(|g| bool_child(g, "marker")).unwrap_or(false);
+            // so a bare `<c:marker/>` enables markers (val default true). Office
+            // draws them without the element, too; a stock chart does not.
+            let owner = group.map(|g| g.tag_name().name());
+            let chart_marker_default = group
+                .and_then(|g| bool_child(g, "marker"))
+                .unwrap_or(owner == Some("lineChart"));
             // §21.2.2.194 states no default for an omitted element: Word,
             // PowerPoint and Excel draw a 2-D line or scatter series without
-            // `<c:smooth>` as a curve, except in files of Office 2007
-            // ([`super::Office2007Omissions`]).
+            // `<c:smooth>` as a curve, except in files below version 14, where
+            // one without `val` is straight, too ([`super::omitted_chart_switches`]).
             let chart_smooth_default = group.and_then(|owner| match owner.tag_name().name() {
-                "lineChart" => Some(bool_child(owner, "smooth").unwrap_or(true)),
-                "scatterChart" => Some(true),
+                "lineChart" => Some(switch(owner, "smooth").unwrap_or(true)),
+                "scatterChart" => Some(omitted_switches.unwrap_or(true)),
                 _ => None,
             });
             let marker_node = child(*ser, "marker");
@@ -2067,12 +2095,18 @@ pub(super) fn parse_classic_impl(
                 (None, true) => true,
                 _ => chart_marker_default,
             };
-            let automatic_marker_symbol = (chart_type == "scatter" && marker_symbol.is_none())
-                .then(|| {
-                    const SYMBOLS: [&str; 6] =
-                        ["diamond", "square", "triangle", "x", "star", "circle"];
-                    SYMBOLS[series_idx % SYMBOLS.len()].to_string()
-                });
+            // The nine symbols of ST_MarkerStyle in the order Office takes them,
+            // where neither the series nor a linked chart style names one.
+            let automatic_marker_symbol = (show_marker
+                && matches!(owner, Some("lineChart" | "scatterChart"))
+                && marker_symbol.is_none()
+                && chart_style_marker_symbol.is_none())
+            .then(|| {
+                const SYMBOLS: [&str; 9] = [
+                    "diamond", "square", "triangle", "x", "star", "circle", "plus", "dot", "dash",
+                ];
+                SYMBOLS[series_idx % SYMBOLS.len()].to_string()
+            });
 
             // Series-level `<c:dLbls>` defaults + per-idx custom labels, and
             // error bars (§21.2.2.20, resolved to absolute plus/minus arrays).
@@ -2083,6 +2117,7 @@ pub(super) fn parse_classic_impl(
                     color_resolver,
                     &dlbl_range_cache,
                     allow_direct_label_paints,
+                    omitted_switches,
                 );
             let direct_labels_node = child(*ser, "dLbls");
             let group_defaults = group
@@ -2099,6 +2134,7 @@ pub(super) fn parse_classic_impl(
                 group_defaults,
                 direct_series_data_labels,
                 direct_labels_node,
+                omitted_switches,
             );
             let data_label_overrides = direct_data_label_overrides;
             let visible_error_bar_values = (plot_visible_only == Some(true)).then(|| {
@@ -2125,8 +2161,19 @@ pub(super) fn parse_classic_impl(
                 *ser,
                 visible_error_bar_values.as_deref().unwrap_or(&values),
                 color_resolver,
+                omitted_switches,
             );
-            let invert_if_negative = bool_child(*ser, "invertIfNegative");
+            let invert_if_negative = bool_child(*ser, "invertIfNegative").or_else(|| {
+                // Only bars and bubbles have the switch.
+                group
+                    .is_some_and(|owner| {
+                        matches!(
+                            owner.tag_name().name(),
+                            "barChart" | "bar3DChart" | "bubbleChart"
+                        )
+                    })
+                    .then_some(omitted_switches)?
+            });
             let mut automatic_negative_style = None;
             let inverted_format = ser
                 .descendants()
@@ -2149,10 +2196,36 @@ pub(super) fn parse_classic_impl(
                 Some(ChartStylePaint::Unresolved) => (None, None),
                 None => (None, None),
             };
+            // Without the extension Office fills an inverted bar white and gives
+            // it a black line of 0.75 pt, whether the series has a solid fill of
+            // its own or none (Excel PDFs). Other fills are not measured.
+            let shape = child(*ser, "spPr");
+            let plain_inversion = invert_if_negative == Some(true)
+                && inverted_format.is_none()
+                && group.is_some_and(|owner| owner.tag_name().name() == "barChart")
+                && !shape.is_some_and(|shape| {
+                    shape.children().any(|node| {
+                        matches!(
+                            node.tag_name().name(),
+                            "noFill" | "gradFill" | "pattFill" | "blipFill" | "grpFill"
+                        )
+                    })
+                });
+            let inverted_fill = inverted_fill.or_else(|| {
+                plain_inversion.then(|| ChartStyleFill::Solid {
+                    color: "FFFFFF".to_owned(),
+                })
+            });
             let (inverted_line_color, inverted_line_width_emu, inverted_line_no_fill) =
-                inverted_format
-                    .map(|format| extract_sp_pr_ln_style(format, color_resolver))
-                    .unwrap_or((None, None, false));
+                match inverted_format {
+                    Some(format) => extract_sp_pr_ln_style(format, color_resolver),
+                    None if plain_inversion
+                        && shape.is_none_or(|shape| child(shape, "ln").is_none()) =>
+                    {
+                        (Some("000000".to_owned()), Some(9_525), false)
+                    }
+                    None => (None, None, false),
+                };
             let inverted_line_authored = inverted_format.map(|_| {
                 inverted_shape
                     .and_then(|shape| child(shape, "ln"))
@@ -2173,7 +2246,7 @@ pub(super) fn parse_classic_impl(
                     && child(owner, "grouping")
                         .and_then(|node| node.attribute("val"))
                         .is_none_or(|grouping| grouping == "clustered")
-                    && bool_child(owner, "varyColors") == Some(false)
+                    && switch(owner, "varyColors") == Some(false)
             }) && series_count == 1;
             let implicit_outline_only_negative_series = color_resolver
                 .implicit_outline_only_negative_column_style()
@@ -2319,13 +2392,20 @@ pub(super) fn parse_classic_impl(
                 // `<c:ser><c:smooth>` (§21.2.2.194) — line/area spline flag.
                 // Shared with the xlsx parser via ooxml-common so both honor the
                 // CT_Boolean implied-true semantics.
-                smooth: extract_series_smooth(*ser).or(chart_smooth_default),
+                smooth: extract_series_smooth(*ser)
+                    .filter(|_| {
+                        omitted_off.is_none()
+                            || chart_smooth_default.is_none()
+                            || child(*ser, "smooth").is_some_and(|n| n.attribute("val").is_some())
+                    })
+                    .or(chart_smooth_default),
                 // `<c:ser><c:trendline>` (§21.2.2.211) — regression lines. Shared
                 // extractor; the line color resolves through the pptx theme.
                 trend_lines: extract_series_trendlines_with_paint_policy(
                     *ser,
                     color_resolver,
                     allow_direct_label_paints,
+                    omitted_switches,
                 ),
                 // §21.2.2.198 `<c:spPr><a:ln><a:noFill/>` — series connecting line
                 // explicitly off. Only serialized when set, so byte-stable for
@@ -2343,36 +2423,35 @@ pub(super) fn parse_classic_impl(
         return None;
     }
 
-    // Auto-title compatibility (ECMA-376 §21.2.2.7
-    // `<c:autoTitleDeleted>`). The normative rule only says that a true value
-    // suppresses the chart title; a false or absent value does not itself
-    // create `<c:title>` (§21.2.2.210). Across the tested Office-produced
-    // boundary cases, Word synthesizes text for an empty `<c:title>` frame but
-    // leaves a named single-series chart untitled when that element is absent.
-    // For a frame that carries `<c:txPr>` but no `<c:tx>` text, Word's observed
-    // rule is:
-    //   * exactly ONE series  → the auto title is that single series' name
-    //   * two or more series   → NO auto title (a lone series name would be
-    //                            misleading, so Word shows none)
-    // We adopt only the single-series case; multi-series charts stay untitled,
-    // matching Word. The title's `<a:defRPr cap="all">` would uppercase the
-    // rendered glyphs ("PRODUCTION IN 2017"); chart-title `cap` is a display
-    // transform we do not yet apply, so the model carries the series name
-    // VERBATIM ("Production in 2017"). Making the title APPEAR is the goal; the
-    // caps transform is a separate, tracked rendering-layer limitation.
-    if title.is_none() && title_node_opt.is_some() {
-        // §21.2.2.7 `<c:autoTitleDeleted>` — CT_Boolean, so a bare element ⇒ true
-        // (the auto title is deleted, suppressing the single-series fallback
-        // title); absent ⇒ false (the existing title frame remains eligible).
-        let auto_title_deleted = chart_node
-            .and_then(|c| bool_child(c, "autoTitleDeleted"))
-            .unwrap_or(false);
-        if !auto_title_deleted && series.len() == 1 {
-            let ser_name = series[0].name.trim();
-            if !ser_name.is_empty() {
-                title = Some(ser_name.to_string());
+    // Automatic title. ECMA-376 §21.2.2.7 `<c:autoTitleDeleted>` says only when
+    // it is suppressed, not its text. In the PDFs of Word, PowerPoint and Excel
+    //   * a `<c:title>` without `<c:tx>` shows the name of the only series, else
+    //     "Chart Title" in the language of the application, which the file does
+    //     not record;
+    //   * without `<c:title>`, an explicit false shows the name of the only
+    //     series, and nothing for more series. An absent flag shows nothing;
+    //   * a pie shows its first series alone, which counts as the only one; a
+    //     doughnut shows all of them;
+    //   * a title whose text is authored but blank stays blank and keeps its room
+    //     (corpus specimen xlsx-034).
+    // The title's `<a:defRPr cap="all">` is not applied: the model keeps the name
+    // verbatim.
+    if title.is_none() {
+        let deleted = chart_node.and_then(|c| bool_child(c, "autoTitleDeleted").or(omitted_off));
+        let shows_first_series_only = matches!(chart_type.as_str(), "pie" | "pie3D" | "ofPie");
+        let only_name = match series.as_slice() {
+            [only, more @ ..] if more.is_empty() || shows_first_series_only => {
+                Some(only.name.trim()).filter(|name| !name.is_empty())
             }
-        }
+            _ => None,
+        };
+        title = match title_node_opt {
+            Some(node) if deleted != Some(true) && child(node, "tx").is_none() => {
+                Some(only_name.unwrap_or("Chart Title").to_owned())
+            }
+            None if deleted == Some(false) => only_name.map(str::to_owned),
+            _ => None,
+        };
     }
 
     // Chart-group data labels are on when a chart-level `<c:dLbls>` enables
@@ -2422,7 +2501,7 @@ pub(super) fn parse_classic_impl(
         color_resolver.default_chart_bg()
     };
     let chart_fill = chart_fill_style.fill;
-    let rounded_corners = extract_chart_space_rounded_corners(root);
+    let rounded_corners = extract_chart_space_rounded_corners(root).or(omitted_off);
 
     // <c:legend> + <c:legendPos val> — shared helper.
     let (show_legend, legend_pos) = extract_legend(root);
@@ -2608,12 +2687,24 @@ pub(super) fn parse_classic_impl(
                 Some(child(*series, source_tag))
             })
     };
+    // The value axis of a percent-stacked group shows shares of the total, not
+    // the values, so it keeps its own code. Of several groups on an axis the
+    // first decides, as for the source above.
+    let shows_shares = |axis_role: &str| {
+        plot_groups
+            .iter()
+            .find(|group| group.value_axis == axis_role && group.series_count > 0)
+            .is_some_and(|group| group.grouping.as_deref() == Some("percentStacked"))
+    };
     let axis_source = |axis_role: &str, category: bool| {
+        if !category && shows_shares(axis_role) {
+            return None;
+        }
         axis_source_node(axis_role, category).map(|source| match source {
             Some(source) if child(source, "numLit").is_some() => child(source, "numLit")
                 .and_then(|literal| child(literal, "formatCode"))
                 .and_then(|code| code.text())
-                .map(|code| AxisNumberFormatSource::Literal(code.to_string()))
+                .map(|code| AxisNumberFormatSource::Literal(xstring(code)))
                 .unwrap_or_else(|| AxisNumberFormatSource::Literal("General".to_string())),
             Some(source) => reference_formula(source)
                 .map(AxisNumberFormatSource::Formula)
@@ -2640,7 +2731,7 @@ pub(super) fn parse_classic_impl(
                 let numbers = reference
                     .and_then(|reference| child(reference, "numCache"))
                     .or_else(|| child(source, "numLit"))?;
-                child(numbers, "formatCode")?.text().map(str::to_string)
+                child(numbers, "formatCode")?.text().map(xstring)
             })
             .filter(|code| !code.is_empty() && code != "General")
     };
@@ -2675,8 +2766,12 @@ pub(super) fn parse_classic_impl(
             .as_ref()
             .and_then(|format| effective_axis_format_code(format, source, references));
         let (min, max) = extract_axis_min_max(ax);
-        let (t, title_size, title_bold, title_color) =
-            extract_axis_title_with_props_resolved(ax, color_resolver);
+        let (t, title_size, title_bold, title_color) = extract_axis_title_with_props_resolved(
+            ax,
+            color_resolver,
+            chart_props,
+            linked_role(&chart_style_roles, "axisTitle"),
+        );
         let resolved_title_bold = title_bold;
         let (line_color, line_width_emu, line_hidden) = extract_axis_line_style(ax, color_resolver);
         let line_dash = extract_axis_line_dash(ax);
@@ -2701,7 +2796,7 @@ pub(super) fn parse_classic_impl(
             min,
             max,
             title: t,
-            hidden: axis_is_deleted(ax),
+            hidden: axis_is_deleted(ax, omitted_switches),
             format_code,
             format_divisors: None,
             format_locales: Vec::new(),
@@ -2789,9 +2884,12 @@ pub(super) fn parse_classic_impl(
         SecondaryValueAxis {
             // Only the same-side pairing above (`paired_category_axes`) sets this;
             // the dispatcher keeps a group on such an axis to the shared-category
-            // routes that pairing opened.
+            // routes that pairing opened. A category axis and a date axis were
+            // told apart by their kind before, so their groups keep their routes.
             paired_beside_primary: paired_category_axes
-                .is_some_and(|(_, secondary)| secondary == axis)
+                .is_some_and(|(primary, secondary)| {
+                    secondary == axis && primary.tag_name() == secondary.tag_name()
+                })
                 .then_some(true),
             format_code: secondary_cat_source_code.or(parsed.format_code),
             ..parsed
@@ -2839,7 +2937,7 @@ pub(super) fn parse_classic_impl(
         plot_area
             .descendants()
             .find(|n| n.is_element() && n.tag_name().name() == "bubbleChart")
-            .and_then(|group| bool_child(group, "showNegBubbles"))
+            .and_then(|group| switch(group, "showNegBubbles"))
     } else {
         None
     };
@@ -2916,7 +3014,12 @@ pub(super) fn parse_classic_impl(
         };
         if is_cat {
             if cat_axis_title.is_none() {
-                let (t, sz, b, col) = extract_axis_title_with_props_resolved(ax, color_resolver);
+                let (t, sz, b, col) = extract_axis_title_with_props_resolved(
+                    ax,
+                    color_resolver,
+                    chart_props,
+                    linked_role(&chart_style_roles, "axisTitle"),
+                );
                 if t.is_some() {
                     cat_axis_title = t;
                     cat_axis_title_size = sz;
@@ -2935,7 +3038,12 @@ pub(super) fn parse_classic_impl(
                 }
             }
         } else if val_axis_title.is_none() {
-            let (t, sz, b, col) = extract_axis_title_with_props_resolved(ax, color_resolver);
+            let (t, sz, b, col) = extract_axis_title_with_props_resolved(
+                ax,
+                color_resolver,
+                chart_props,
+                linked_role(&chart_style_roles, "axisTitle"),
+            );
             if t.is_some() {
                 val_axis_title = t;
                 val_axis_title_size = sz;
@@ -2991,12 +3099,13 @@ pub(super) fn parse_classic_impl(
     // `<c:date1904>` (ECMA-376 §21.2.2.38) — direct child of `<c:chartSpace>`
     // (`root`). Shared with the xlsx parser via ooxml-common so both honor the
     // CT_Boolean implied-true semantics.
-    let date1904 = extract_chart_date1904(root);
+    let date1904 = extract_chart_date1904(root)
+        && (omitted_off.is_none() || child(root, "date1904").is_some());
 
     // `<c:chart><c:dispBlanksAs>` (ECMA-376 §21.2.2.42) — null-cell plotting for
     // line/area. Shared with the xlsx parser via ooxml-common.
     let disp_blanks_as = extract_disp_blanks_as(root);
-    let show_data_labels_over_max = extract_show_data_labels_over_max(root);
+    let show_data_labels_over_max = extract_show_data_labels_over_max(root).or(omitted_off);
 
     // ── Chart text font faces (CH10) ────────────────────────────────────────
     // Tick-label faces (`<c:catAx|valAx><c:txPr>…<a:latin>`), data-label face
@@ -3159,9 +3268,10 @@ pub(super) fn parse_classic_impl(
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "legend")
         .and_then(extract_legend_manual_layout);
-    let (legend_overlay, legend_entries) = extract_legend_overrides(root, color_resolver);
+    let (legend_overlay, legend_entries) =
+        extract_legend_overrides(root, color_resolver, omitted_switches);
 
-    let title_overlay = title_node_opt.and_then(|title| bool_child(title, "overlay"));
+    let title_overlay = title_node_opt.and_then(|title| switch(title, "overlay"));
 
     // Chart-title `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.88).
     let title_manual_layout = title_node_opt
@@ -3180,13 +3290,13 @@ pub(super) fn parse_classic_impl(
             Some(
                 first_series
                     .and_then(|series| series.parent())
-                    .and_then(|group| bool_child(group, "varyColors"))
+                    .and_then(|group| switch(group, "varyColors"))
                     .unwrap_or(true),
             )
         } else if is_bar_family && series_count == 1 {
             let vary = first_series
                 .and_then(|series| series.parent())
-                .and_then(|g| bool_child(g, "varyColors"));
+                .and_then(|g| switch(g, "varyColors"));
             if vary == Some(true) {
                 Some(true)
             } else {
@@ -3237,6 +3347,11 @@ pub(super) fn parse_classic_impl(
             &source_series_formatting_indices,
             None,
         );
+    if omitted_off.is_some() || extended_style {
+        if let Some(roles) = classic_chart_style_roles.as_mut() {
+            classic_style::apply_office_2007_axis_lines(legacy_chart_style.unwrap_or(2), roles);
+        }
+    }
     if legacy_chart_style.is_none() {
         // `c:style` is optional and has no schema default. Office retains its
         // style-2-compatible automatic mark/axis paints when it is omitted,
@@ -3271,6 +3386,24 @@ pub(super) fn parse_classic_impl(
             color_resolver,
             roles,
         );
+    }
+    // An automatic marker grows with the line of its series: `floor(2w + 3)` pt
+    // for a line `w` pt wide (Excel PDFs of twenty widths from 0.25 to 10 pt).
+    // One with an authored symbol keeps the schema default of 5.
+    let automatic_line_width = classic_chart_style_roles
+        .as_ref()
+        .and_then(|roles| roles.get("dataPointLine"))
+        .and_then(|role| role.line_width_emu);
+    if chart_style_marker_size_pt.is_none() {
+        for item in &mut series {
+            if item.automatic_marker_symbol.is_some() && item.marker_size.is_none() {
+                item.marker_size = item
+                    .line_width_emu
+                    .map(i64::from)
+                    .or(automatic_line_width.map(i64::from))
+                    .map(|emu| (2.0 * emu as f64 / 12_700.0 + 3.0).floor().clamp(2.0, 72.0));
+            }
+        }
     }
     // Surface value bands are neither source series nor source points. Their
     // count becomes final only after the Canvas renderer plans the value axis,
@@ -3389,6 +3522,94 @@ pub(super) fn parse_classic_impl(
             .iter()
             .any(Option::is_some)
             .then_some(classic_varying_point_chart_style_roles_by_group);
+    let chart_text_style = extract_chart_space_text_style(root, color_resolver);
+    // An automatic title is bold and in the text colour. Its size is 1.2 times
+    // the one the chart's own text properties give. Properties that say something
+    // else but no size stand for 10 pt, or 18 pt below version 14, and none at
+    // all for 18 pt (Office PDFs of corpus specimen xlsx-034 and of controls of
+    // all three applications). An authored title whose paragraph has an
+    // `<a:defRPr>` has the same size. The linked chart style belongs to the
+    // `<c:title>` element: without one, none of it applies, and with one its values
+    // stay in force where the chart names none.
+    let chart_text_size = chart_text_style.as_ref().and_then(|s| s.font_size_hpt);
+    let inherited_size = |linked: Option<&ChartExElementStyle>| match chart_text_size {
+        Some(size) => Some((f64::from(size) * 1.2).round() as i32),
+        None if linked.is_some_and(|s| s.font_size_hpt.is_some()) => None,
+        None => Some(
+            if omitted_off.is_none()
+                && chart_props.is_some_and(chart_text_props_own_visual_formatting)
+            {
+                1000
+            } else {
+                1800
+            },
+        ),
+    };
+    let (
+        title_font_size_hpt,
+        title_font_bold,
+        title_font_color,
+        title_font_face,
+        title_font_italic,
+    ) = if title.is_some() && title_node_opt.is_none_or(|node| child(node, "tx").is_none()) {
+        if let Some(roles) = chart_style_roles
+            .as_mut()
+            .filter(|_| title_node_opt.is_none())
+        {
+            roles.remove("title");
+        }
+        let linked = chart_style_roles
+            .as_ref()
+            .and_then(|roles| roles.get("title"));
+        let style = chart_text_style.as_ref();
+        let painted = chart_title_text_paint(chart_node, color_resolver).authored
+            || style.is_some_and(|s| s.font_paint_authored == Some(true))
+            || linked.is_some_and(|s| s.font_paint_authored == Some(true));
+        let bold = match chart_props.and_then(|props| chart_text_bool_attr(props, "b")) {
+            None if linked.is_some_and(|s| s.font_bold.is_some()) => None,
+            bold => Some(bold.unwrap_or(true)),
+        };
+        (
+            title_font_size_hpt.or(inherited_size(linked)),
+            title_font_bold.or(bold),
+            title_font_color.or_else(|| {
+                (!painted).then(|| {
+                    ["tx1", "dk1"]
+                        .iter()
+                        .find_map(|slot| color_resolver.resolve_scheme_color(slot))
+                        .unwrap_or_else(|| "000000".to_owned())
+                })
+            }),
+            title_font_face
+                .or_else(|| style.and_then(|s| s.font_face.clone()))
+                .or_else(|| title_node_opt.is_none().then(|| "+mn-lt".to_owned())),
+            title_font_italic.or_else(|| style.and_then(|s| s.font_italic)),
+        )
+    } else {
+        let linked = linked_role(&chart_style_roles, "title");
+        let (size, bold) = title_node_opt
+            .map(|node| rich_title_text_defaults(node, chart_props, linked))
+            .unwrap_or_default();
+        let rich = title_node_opt
+            .and_then(|node| child(node, "tx"))
+            .is_some_and(|tx| child(tx, "rich").is_some());
+        (
+            title_font_size_hpt
+                .or(size)
+                .or_else(|| inherited_size(linked).filter(|_| rich)),
+            bold.or(title_font_bold),
+            title_font_color,
+            title_font_face,
+            title_font_italic,
+        )
+    };
+    let title_rich_runs = title_rich_runs.or_else(|| {
+        let stated = title_font_bold
+            .or_else(|| chart_text_style.as_ref()?.font_bold)
+            .or_else(|| linked_role(&chart_style_roles, "title")?.font_bold);
+        let bold = stated.is_none().then_some(true);
+        spaced_plain_title_run(title.as_ref(), title_node_opt, chart_props, bold)
+    });
     Some(ChartModel {
         chart_type,
         title,
@@ -3403,7 +3624,7 @@ pub(super) fn parse_classic_impl(
         plot_groups: Some(plot_groups),
         vary_colors,
         chart_text_boxes: None,
-        chart_text_style: extract_chart_space_text_style(root, color_resolver),
+        chart_text_style,
         chart_area_style: parse_direct_chart_effect_style(root, color_resolver),
         plot_area_style: parse_direct_chart_effect_style(plot_area, color_resolver),
         legend_style: root

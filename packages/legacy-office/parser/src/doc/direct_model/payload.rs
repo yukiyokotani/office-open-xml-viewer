@@ -663,6 +663,7 @@ mod tests {
         section_value.section_start = Some(allocated("nextPage", 24));
         section_value.section_placement = Some(Box::new(docx_model::SectionPlacementWire {
             section_id: allocated("section:0", 32),
+            origin: 0,
             section_bidi: false,
             v_align: None,
             line_numbering: None,

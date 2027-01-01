@@ -246,12 +246,14 @@ describe('retained table layout', () => {
 
     // The frame joins the rules' centre lines: the top rule lies inside the
     // table below its edge, the bottom rule inside above the extended end.
+    // A 1.5pt rule, its 0.75pt gap and 0.75pt line make a 3pt band
+    // (WORD_TABLE_COMPOUND_BORDER_BAND).
     expect(layout.compoundBorderFrames).toEqual([{
-      bounds: { xPt: 10, yPt: 20.75, widthPt: 100, heightPt: 20 },
+      bounds: { xPt: 10, yPt: 21.5, widthPt: 100, heightPt: 20 },
       border: {
         authoredStyle: 'thinThickSmallGap',
         color: '#000000',
-        widthPt: 1.5,
+        widthPt: 3,
         style: 'compound',
       },
       segmentIndexes: [0, 1, 2, 3],

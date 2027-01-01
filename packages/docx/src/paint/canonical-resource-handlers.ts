@@ -1,4 +1,4 @@
-import { paintOptionalImagePlaceholder, renderChart } from '@silurus/ooxml-core';
+import { drawMathRaster, paintOptionalImagePlaceholder, renderChart } from '@silurus/ooxml-core';
 import { withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import type {
   ChartImageLookup,
@@ -39,7 +39,8 @@ function paintDrawableResource(
     }
     return;
   }
-  ctx.drawImage(
+  drawMathRaster(
+    ctx,
     drawable,
     bounds.xPt,
     bounds.yPt,

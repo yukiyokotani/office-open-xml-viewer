@@ -11,7 +11,8 @@ import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextSh
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import { symbolTextTurns } from '../line-breaker/vertical-text.js';
-import { indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
+import type { ResolvedFontMetric } from './text.js';
+import { fontLineBoxProjection, indexedFontMetrics, selectResourceMetric, selectedFontLineMetric, wordLineBoxes } from '../line-breaker/font-metrics.js';
 
 export interface NumberingMarkerTextLayout {
   readonly shape: TextShapeResult;
@@ -125,6 +126,8 @@ export function shapeNumberingMarkerText(
   scale: number,
   service: TextLayoutService | undefined,
   clusterGeometry = true,
+  /** Text converted from a symbol font takes that font's sides. */
+  symbolBox?: Partial<ResolvedFontMetric>,
 ): NumberingMarkerTextLayout | null {
   if (!service) return null;
   const request: { -readonly [K in keyof TextShapeRequest]: TextShapeRequest[K] } = {
@@ -150,13 +153,15 @@ export function shapeNumberingMarkerText(
   if (input.scriptClassLanguage !== undefined) request.scriptClassLanguage = input.scriptClassLanguage;
   const shape = service.shape(request);
   const metrics = indexedFontMetrics(service.fontMetrics ?? service.localMetrics ?? {});
+  // Another producer's markers keep Word's projection.
+  const projection = wordLineBoxes(service) ? fontLineBoxProjection(service, false) : 'word';
   let ascentPt = 0;
   let descentPt = 0;
   let intendedSinglePt = 0;
   let verticalAscentPt = 0;
   for (const span of shape.spans) {
-    const { resourceMetric, lineMetric } = selectedFontLineMetric(
-      selectResourceMetric(metrics, span.font, span.text), true, 'word',
+    const { resourceMetric, lineMetric } = symbolBox ? { resourceMetric: symbolBox, lineMetric: symbolBox } : selectedFontLineMetric(
+      selectResourceMetric(metrics, span.font, span.text), true, projection,
     );
     const design = resourceMetric?.lineHeightRatio != null ? resourceMetric : undefined;
     // Body text admits these same selected-face sides. Using raw Canvas boxes
@@ -287,6 +292,7 @@ export function resolveNumberingMarkerGeometry(
   }).join('');
   const markerText = numbering.picBulletImagePath ? ''
     : converted || !anyConverted ? judgedText : authoredKept();
+  const symbolBox = converted ? service.symbolLineBox?.({ ...keptSlots, text: numbering.text }) : undefined;
   const markerLayout = markerText
     ? shapeNumberingMarkerText(
         !converted ? keptInput
@@ -298,12 +304,14 @@ export function resolveNumberingMarkerGeometry(
         1,
         service,
         clusterGeometry,
+        symbolBox,
       ) ?? null
     : null;
   const markerShape = markerLayout?.shape ?? null;
   const turned = symbolTextTurns(symbolMarker && (slotted || isSymbolFontFamily(markerFamily)), markerText);
   const verticalCells = input.verticalGlyphs && markerShape?.spans.map((span) => input.verticalGlyphs!.planRun({
     turned,
+    ...(symbolBox ? { turnedCenterPt: (symbolBox.designAscentRatio - symbolBox.designDescentRatio) / 2 * markerInput.fontSizePt } : {}),
     text: span.text,
     font: canvasFontString(span.fontRoute, markerInput.fontSizePt, span.font.weight, span.font.style),
     fontKerning: numberingMarkerKerning(markerInput, span.text),
@@ -346,6 +354,14 @@ export function resolveNumberingMarkerGeometry(
           [...input.tabStops, { pos: Math.max(input.leadingIndentPt, origin) - origin, alignment: 'num', leader: 'none' }],
           input.defaultTabPt);
       bodyOffsetPt = stop ? stop.pos + (origin ?? 0) - input.leadingIndentPt : markerEndPt;
+    } else if (markerEndPt < 0) {
+      // `word-numbering-suffix-stop-inside-hanging-indent`
+      const ignoresIndent = input.compat?.doNotUseIndentAsNumberingTabStop === true;
+      const indentPt = input.leadingIndentPt - (input.suffixFrameOriginPt ?? 0);
+      const fromPt = indentPt + markerEndPt;
+      const custom = nextTabStop(fromPt, input.tabStops, 0);
+      const stop = custom ?? (ignoresIndent ? nextTabStop(fromPt, [], input.defaultTabPt) : null);
+      if (stop && (stop.pos < indentPt || (custom && ignoresIndent))) bodyOffsetPt = stop.pos - indentPt;
     }
   }
   // `word-numbering-hanging-region-suffix-body`: a nothing or space suffix

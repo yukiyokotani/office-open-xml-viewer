@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getCachedBitmapByPath,
   getCachedDuotoneBitmapByPath,
-  OoxmlDecodedImageLimitError,
 } from '@silurus/ooxml-core';
 import type { ImagePaintResourceDescriptor } from '../layout/types.js';
 import { createPaintResourceRegistry } from '../layout/paint-resources.js';
@@ -136,13 +135,7 @@ describe('DrawingML tile brush', () => {
       .toEqual({ xPt: 70, yPt: 25 });
   });
 
-  it('sizes the tile at the authored §20.1.8.14 blipFill DPI', () => {
-    // 192 DPI halves the physical size of 40x20 source pixels.
-    const brush = brushOf(descriptor({ flip: 'none' }, { blipDpi: 192 }));
-    expect([brush.tileWidthPt, brush.tileHeightPt]).toEqual([15, 7.5]);
-  });
-
-  it('uses the DPI declared by the blip when blipFill@dpi is zero or absent', async () => {
+  it('sizes the tile at the DPI declared by the blip', async () => {
     fixtures.resolution = { dpiX: 192, dpiY: 144 };
     const tiled = descriptor({ flip: 'none' });
     const decoded = await prepare(tiled);
@@ -239,8 +232,11 @@ describe('DrawingML tile brush', () => {
   it('refuses a cell over the shared surface ceilings before allocating it', async () => {
     const scratch = stubScratchCanvas();
     // A negative crop inset amplifies the 40x20 source to 200040 px wide.
-    await expect(prepare(descriptor({ flip: 'xy' }, { srcRect: { l: -2500, t: 0, r: -2500, b: 0 } })))
-      .rejects.toBeInstanceOf(OoxmlDecodedImageLimitError);
+    const tiled = descriptor({ flip: 'xy' }, { srcRect: { l: -2500, t: 0, r: -2500, b: 0 } });
+    // The page is painted without the fill: `null` marks it as left out.
+    expect((await preloadPaintImages([tiled],
+      [{ resourceKind: 'image', resourceKey: 'image:tile', widthPt: 612, heightPt: 792 }],
+      async () => new Blob())).get(drawingMLTileCellKey(tiled))).toBeNull();
     expect(scratch.sizes).toEqual([]);
   });
 

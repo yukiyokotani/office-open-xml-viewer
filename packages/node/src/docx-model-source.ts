@@ -1,6 +1,7 @@
 import {
   acquireDocxNodeDocument,
   createLayoutServices,
+  discardDocumentPullSession,
   errorPageLayoutReady,
   materializeDocumentPullLayoutSession,
   materializeDocumentPullSession,
@@ -34,6 +35,8 @@ import {
 } from './docx.ts';
 
 class SourceDocxDocumentSession extends DocxDocumentSessionImpl {
+  protected override readonly showsTrackedChanges = true;
+
   constructor(
     ...args: ConstructorParameters<typeof DocxDocumentSessionImpl>
   ) {
@@ -145,7 +148,7 @@ export async function openDocxPicturesSource(
   wasmModule: () => WebAssembly.Module,
 ): Promise<DocxPictureSession> {
   const { acquired } = await acquireDocxInput(
-    buffer, options, wasmModule, materializeDocumentPullSession,
+    buffer, options, wasmModule, discardDocumentPullSession,
   );
   return admitDocxPictureSession(acquired, options.signal);
 }

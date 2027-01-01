@@ -53,9 +53,15 @@ export interface DrawingMlBreakOptions<T> {
   firstLineIndent?: number;
   /** Resolve font and other run properties in the format adapter. */
   measureText(text: string, style: T): number;
+  /**
+   * Whether two neighbouring clusters of one input run take one position of
+   * the line together. They become one atom: no rule breaks a line inside it.
+   * `left` is the atom so far, so a host that joins pairs refuses a third.
+   */
+  joinClusters?(left: string, right: string): boolean;
   /** Adjacent authored runs may shape together only when all paint metadata agrees. */
   sameStyle?(left: T, right: T): boolean;
-  /** Advance at a style seam within one authored run (for `rPr@spc`). */
+  /** Advance after a text segment, before the next one or an object (for `rPr@spc`). */
   boundaryAdvance?(left: T, right: T): number;
   tabStops?: readonly DrawingMlTabStop[];
   /** `a:pPr@defTabSz` in canvas px; Office's ordinary fallback is 1 inch. */
@@ -87,6 +93,8 @@ export interface DrawingMlBreakOptions<T> {
   nonMonotoneMeasure?: boolean;
   /** Leave a fitting line-leading left tab alone if the next glyph cannot fit. */
   loneTabAtLeftStop?: boolean;
+  /** Keep the U+0020 spaces that end the paragraph (`wrap="none"`). */
+  keepTerminalSpaces?: boolean;
 }
 
 /** A text atom is one grapheme cluster (UAX #29) of one style. */
@@ -98,7 +106,8 @@ interface TextAtom<T> {
   run: number;
   /**
    * Set when the cluster spans same-style input runs: each run's UTF-16
-   * length within `text`, in order. Absent when one run supplies it all.
+   * length within `text`, in order. Also set, with one entry, on clusters
+   * that `joinClusters` joined. Absent on any other cluster of one run.
    */
   pieces?: { run: number; length: number }[];
   /** The cluster continues from the previous atom across a style seam:
@@ -226,7 +235,13 @@ export function breakDrawingMlText<T>(
       }
       while (next < pending.length && runStart[next] < to) startRun(false);
       if (pieces.length === 1) {
-        pushCluster(pieces[0].text, pending[pieces[0].index].style, pending[pieces[0].index].run);
+        const { text, index } = pieces[0];
+        const { run, style } = pending[index];
+        const left = options.joinClusters && regions.at(-1)!.at(-1);
+        if (left?.type === 'text' && left.run === run && options.joinClusters!(left.text, text)) {
+          left.text += text;
+          left.pieces = [{ run, length: left.text.length }];
+        } else pushCluster(text, style, run);
         continue;
       }
       let previous: TextAtom<T> | null = null;
@@ -248,17 +263,29 @@ export function breakDrawingMlText<T>(
     while (next < pending.length) startRun(true);
     pending = [];
   };
+  // The line after a display equation exists only when something follows: the
+  // end of the paragraph or an authored break ends the equation's own line.
+  let afterDisplay = false;
+  const startAfterDisplay = (): void => {
+    if (!afterDisplay) return;
+    afterDisplay = false;
+    regions.push([]);
+    regionLineFeedRun.push(-1);
+  };
   let runIndex = 0;
   for (const run of runs) {
     if (run.type === 'text') {
+      if (run.text) startAfterDisplay();
       runRegion.push(-1);
       pending.push({ run: runIndex, text: run.text, style: run.style });
       runIndex++;
       continue;
     }
     flushText();
+    if (run.type === 'object') startAfterDisplay();
     runRegion.push(regions.length - 1);
     if (run.type === 'break') {
+      afterDisplay = false;
       regionEndBreakRun[regions.length - 1] = runIndex;
       regions.push([]);
       regionLineFeedRun.push(-1);
@@ -268,16 +295,13 @@ export function breakDrawingMlText<T>(
     if (run.type === 'object') {
       // ECMA-376 §22.1 m:oMathPara is display math. It occupies its own visual
       // line: break after preceding text and before following text. An authored
-      // hard break already supplies the first edge.
+      // hard break already supplies either edge.
       if (run.display && regions.at(-1)!.length > 0) {
         regions.push([]);
         regionLineFeedRun.push(-1);
       }
       regions.at(-1)!.push({ type: 'object', style: run.style, run: runIndex, width: run.width, payload: run.payload });
-      if (run.display) {
-        regions.push([]);
-        regionLineFeedRun.push(-1);
-      }
+      afterDisplay = run.display === true;
       runIndex++;
       continue;
     }
@@ -293,11 +317,10 @@ export function breakDrawingMlText<T>(
     regionFirstLine.push(lines.length);
     // Office C05/C06: paragraph-terminal U+0020 spaces do not create a
     // continuation line, even across authored runs. An authored <a:br> is a
-    // line ending inside the paragraph: preserve its preceding spaces because
-    // they still advance a centred/right-aligned line (observed in an Office
-    // PDF with a space before <a:br>).
+    // line ending inside the paragraph: its preceding spaces stay in the line,
+    // and the format decides whether they advance an aligned one.
     // NBSP stays in either case.
-    if (regionIndex === regions.length - 1) {
+    if (regionIndex === regions.length - 1 && !options.keepTerminalSpaces) {
       while (atoms.length > 0 && isSpace(atoms.at(-1)!)) atoms.pop();
     }
 
@@ -380,8 +403,8 @@ export function breakDrawingMlText<T>(
     const isSingleExplicitTabCell = (index: number): boolean => {
       const tab = atoms[index];
       const first = atoms[index + 1];
-      if (tab?.type !== 'tab' || !options.tabStops?.length || first?.type !== 'text'
-          || !/^[\p{Script_Extensions=Latin}\p{Number}]$/u.test(first.text)) return false;
+      if (tab?.type !== 'tab' || !options.tabStops?.some((stop) => !stop.implicit) || first?.type !== 'text'
+          || !/^(?:[\p{Script_Extensions=Latin}\p{Number}]|[0-9]{2})$/u.test(first.text)) return false;
       // Cache the unchanged suffix predicate; repeated tab-cell probes must
       // neither copy nor rescan the remaining paragraph on each wrapped line.
       // Line starts only advance, so no later query can reach an already
@@ -471,10 +494,10 @@ export function breakDrawingMlText<T>(
       const items = segments.map((seg, i) => {
         if (seg.type === 'text') {
           seg.width = options.measureText(seg.text, seg.style);
-          const previous = segments[i - 1];
-          if (previous?.type === 'text') {
-            seg.width += options.boundaryAdvance?.(previous.style, seg.style) ?? 0;
-          }
+        }
+        const previous = segments[i - 1];
+        if (seg.type !== 'tab' && previous?.type === 'text') {
+          seg.width += options.boundaryAdvance?.(previous.style, seg.style) ?? 0;
         }
         if (seg.type === 'tab') {
           // The non-monotone scan reuses this prefix array after measuring its
@@ -573,6 +596,11 @@ export function breakDrawingMlText<T>(
       }
       return mins;
     };
+    /** The spacing of the text before an object, which `boundaryAdvance` adds. */
+    const seamBefore = (index: number): number => {
+      const previous = atoms[index - 1];
+      return previous?.type === 'text' ? options.boundaryAdvance?.(previous.style, atoms[index].style) ?? 0 : 0;
+    };
     const buildModel = (): NonMonotoneModel => {
       const segStart = new Int32Array(end).fill(-1);
       const segEnd = new Int32Array(end).fill(-1);
@@ -618,7 +646,7 @@ export function breakDrawingMlText<T>(
           }
           natural[t + 1] = base + (boundary === null ? text : text + boundary);
         } else {
-          natural[t + 1] = base + (atom.type === 'object' ? atom.width : 0);
+          natural[t + 1] = base + (atom.type === 'object' ? atom.width + seamBefore(t) : 0);
         }
         tailSum[t + 1] = tailSum[t] + tail[t];
       }
@@ -826,7 +854,7 @@ export function breakDrawingMlText<T>(
             openIsItem = true;
           } else {
             segFirst = -1;
-            open = atom.width;
+            open = atom.width + (index > lineStart ? seamBefore(index) : 0);
             openIsItem = true;
           }
         }

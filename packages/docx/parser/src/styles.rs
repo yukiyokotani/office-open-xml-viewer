@@ -460,12 +460,16 @@ impl ParaFmt {
     /// any source (no control measured a cancelling form under numbering),
     /// or it is not a main-body paragraph outside tables, the only context
     /// Word controls measured (the parser decides).
-    pub fn resolved_frame_pr(&self, keep_authored: bool) -> Option<crate::types::FramePr> {
+    pub fn resolved_frame_pr(
+        &self,
+        keep_authored: bool,
+        zero_y_is_inline: bool,
+    ) -> Option<crate::types::FramePr> {
         let facts = self.frame_pr.as_deref()?;
         if !keep_authored && self.frame_cancels() {
             return None;
         }
-        Some(facts.resolve())
+        Some(facts.resolve(zero_y_is_inline))
     }
 
     /// Whether [`Self::resolved_frame_pr`] would drop the frame unless the
@@ -504,7 +508,7 @@ impl ParaFmt {
 ///
 /// Defaults are applied by [`FramePrFacts::resolve`] after the whole cascade,
 /// using Word's documented values where they differ from ECMA-376
-/// ([MS-OI29500] 2.1.43 §17.3.1.11 d-g): hAnchor and vAnchor default to
+/// ([MS-OI29500] 2.1.43 §17.3.1.11 d-f): hAnchor defaults to
 /// `text`, `h="0"` means automatic height, and hRule defaults to `atLeast`
 /// when a nonzero `h` is present.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -674,7 +678,26 @@ impl FramePrFacts {
     }
 
     /// The effective frame after the cascade, with defaults applied.
-    pub fn resolve(&self) -> crate::types::FramePr {
+    ///
+    /// Vertical position (observed; ECMA-376 §17.3.1.11 makes `page` the
+    /// default anchor, [MS-OI29500] 2.1.43 g says Word uses `text`): Windows
+    /// Word 16.0.20625 controls (vAnchor absent, text, margin and page, each
+    /// with no y, y="0", "1", "720" and the yAlign values, modes 14 and 15)
+    /// place every frame without vAnchor like one with vAnchor="margin".
+    /// Before compatibility mode 15 a frame without y, with y="0" or with
+    /// yAlign="inline" stands at its anchor paragraph under every vAnchor
+    /// (`zero_y_is_inline`); y="1" is one twip there too. In mode 15 those
+    /// are the position 0 of the anchor. A drop cap stands at its paragraph.
+    /// `word-frame-placement-defaults` in the renderer compatibility inventory.
+    pub fn resolve(&self, zero_y_is_inline: bool) -> crate::types::FramePr {
+        let inline = zero_y_is_inline
+            && match self.y_align.as_deref() {
+                None => self.y.unwrap_or(0.0) == 0.0,
+                Some(align) => align == "inline",
+            };
+        let explicit_text = self.v_anchor.as_deref() == Some("text");
+        let drop_cap = !matches!(self.drop_cap.as_deref(), None | Some("none"));
+        let at_paragraph = !explicit_text && !drop_cap && inline;
         // [MS-OI29500] 2.1.43 d: Word treats h="0" as automatic height.
         let h = self.h.filter(|value| *value != 0.0);
         crate::types::FramePr {
@@ -687,10 +710,14 @@ impl FramePrFacts {
             lines: self.lines.unwrap_or(1),
             // ST_Wrap default "around" (§17.3.1.11 / §17.18.104).
             wrap: self.wrap.clone().unwrap_or_else(|| "around".to_string()),
-            // [MS-OI29500] 2.1.43 e/g: Word's hAnchor/vAnchor default is
-            // "text" (ECMA-376 states "page").
+            // [MS-OI29500] 2.1.43 e: Word's hAnchor default is "text"
+            // (ECMA-376 states "page").
             h_anchor: self.h_anchor.clone().unwrap_or_else(|| "text".to_string()),
-            v_anchor: self.v_anchor.clone().unwrap_or_else(|| "text".to_string()),
+            v_anchor: match &self.v_anchor {
+                Some(anchor) if !at_paragraph => anchor.clone(),
+                None if !at_paragraph && !drop_cap => "margin".to_string(),
+                _ => "text".to_string(),
+            },
             // [MS-OI29500] 2.1.43 d/f: atLeast when a nonzero h is present,
             // otherwise auto; an explicit rule with h="0" sizes automatically.
             h_rule: match h {
@@ -710,10 +737,10 @@ impl FramePrFacts {
             w_automatic: self.w.is_some() && self.literals[W] == ZERO,
             h,
             x: self.x,
-            y: self.y,
+            y: self.y.filter(|_| !at_paragraph),
             // ST_XAlign / ST_YAlign — supersede x/y when present (§17.3.1.11).
             x_align: self.x_align.clone(),
-            y_align: self.y_align.clone(),
+            y_align: self.y_align.clone().filter(|_| !at_paragraph),
         }
     }
 }
@@ -917,6 +944,14 @@ pub struct StyleMap {
     /// contextualSpacing (§17.3.1.9) does not apply to paragraphs in table
     /// cells (`parser::keeps_space_of_same_style_in_tables`).
     pub(crate) keeps_space_of_same_style_in_tables: bool,
+    /// Compatibility mode before 15, or none ([`FramePrFacts::resolve`]).
+    pub(crate) zero_frame_y_is_inline: bool,
+    /// The parse builds the final view (`final_view.rs`).
+    pub(crate) final_view: bool,
+    /// A header or footer names a style (`style_references`).
+    pub(crate) referenced: bool,
+    /// The document's `m:mathPr` (settings part, ECMA-376 §22.1.2.62).
+    pub(crate) math_settings: ooxml_common::math::MathSettings,
 }
 
 /// Library resource policy, not an ECMA-376 rule: §17.7.4.3 `basedOn` chains
@@ -1315,6 +1350,10 @@ impl StyleMap {
             doc_default_frame,
             has_undeclared_font,
             keeps_space_of_same_style_in_tables: false,
+            zero_frame_y_is_inline: false,
+            final_view: false,
+            referenced: false,
+            math_settings: Default::default(),
         }
     }
 
@@ -1330,6 +1369,10 @@ impl StyleMap {
             doc_default_frame: false,
             has_undeclared_font: false,
             keeps_space_of_same_style_in_tables: false,
+            zero_frame_y_is_inline: false,
+            final_view: false,
+            referenced: false,
+            math_settings: Default::default(),
         }
     }
 
@@ -1512,6 +1555,27 @@ impl StyleMap {
         paragraph
     }
 
+    /// The indents that beat those of a list level the paragraph style
+    /// selects: the ones of the nearest style that states a `w:numPr`, a
+    /// list or only a level, and of the styles based on it. Its ancestors stay
+    /// below the level (`word-list-style-indent-scope` in the compatibility
+    /// inventory).
+    /// Where no paragraph style states one, all of them count.
+    pub(crate) fn resolve_list_style_indents(&self, style_id: Option<&str>) -> ParaFmt {
+        let chain = style_id
+            .or(self.default_para_style_id.as_deref())
+            .map_or_else(Vec::new, |id| self.style_chain(id));
+        let end = chain
+            .iter()
+            .position(|style| style.para.num_id.is_some() || style.para.num_level.is_some())
+            .map_or(chain.len(), |selecting| selecting + 1);
+        let mut indents = ParaFmt::default();
+        for style in chain[..end].iter().rev() {
+            apply_indents(&mut indents, &style.para);
+        }
+        indents
+    }
+
     /// Like [`resolve_para`], but additionally layers a table style's resolved
     /// conditional formatting (`w:tblStylePr`'s `<w:rPr>`/`<w:pPr>`, §17.7.6)
     /// onto the cell's base formatting.
@@ -1570,6 +1634,12 @@ impl StyleMap {
             .as_deref()
             .map(|id| self.apply_style_chain(id, &mut merged_para, &mut merged_run))
             .unwrap_or_default();
+        // WORD_UNSTYLED_PARAGRAPH_WIDOW_CONTROL: without a paragraph style,
+        // widow control is off whatever the document defaults say; only the
+        // paragraph's own w:widowControl turns it on.
+        if !self.has_paragraph_style(effective_id.as_deref()) {
+            merged_para.widow_control = Some(false);
+        }
 
         // §17.7.3: the run effects combine across the table level (whole-table
         // style and its conditional formatting) and the paragraph level as
@@ -1584,6 +1654,13 @@ impl StyleMap {
         merged_run.effects = effects;
 
         (merged_para, merged_run)
+    }
+
+    /// Whether a paragraph that names `style_id` has a style: that one, or the
+    /// default paragraph style where the id names none.
+    fn has_paragraph_style(&self, style_id: Option<&str>) -> bool {
+        self.default_para_style_id.is_some()
+            || style_id.is_some_and(|id| self.styles.contains_key(id))
     }
 
     /// The style `id` and its `basedOn` ancestors, nearest first.
@@ -1779,17 +1856,8 @@ pub(crate) fn merge_tab_stops(
     out
 }
 
-/// Layer the paragraph format `src` OVER `dst`: every property `src` explicitly
-/// sets replaces `dst`'s. Used both for the style cascade (basedOn parent →
-/// child) and — via parser.rs — for a paragraph's DIRECT pPr over its resolved
-/// style. Keep this the single source of truth for "which paragraph properties
-/// override on merge"; the direct-formatting path reuses it so the two can never
-/// drift (a drift previously dropped direct pBdr / shd / pageBreakBefore — see
-/// `direct_paragraph_ppr_properties_survive_merge`).
-pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
-    if src.alignment.is_some() {
-        dst.alignment = src.alignment.clone();
-    }
+/// The indent half of [`apply_para`] (§17.3.1.12), each attribute by itself.
+pub(crate) fn apply_indents(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.indent_left.is_some() {
         dst.indent_left = src.indent_left;
     }
@@ -1808,6 +1876,20 @@ pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
     if src.indent_first_chars.is_some() {
         dst.indent_first_chars = src.indent_first_chars;
     }
+}
+
+/// Layer the paragraph format `src` OVER `dst`: every property `src` explicitly
+/// sets replaces `dst`'s. Used both for the style cascade (basedOn parent →
+/// child) and — via parser.rs — for a paragraph's DIRECT pPr over its resolved
+/// style. Keep this the single source of truth for "which paragraph properties
+/// override on merge"; the direct-formatting path reuses it so the two can never
+/// drift (a drift previously dropped direct pBdr / shd / pageBreakBefore — see
+/// `direct_paragraph_ppr_properties_survive_merge`).
+pub(crate) fn apply_para(dst: &mut ParaFmt, src: &ParaFmt) {
+    if src.alignment.is_some() {
+        dst.alignment = src.alignment.clone();
+    }
+    apply_indents(dst, src);
     if src.space_before.is_some() {
         dst.space_before = src.space_before;
     }
@@ -2267,7 +2349,8 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             fmt.space_before = Some(twips_to_pt(&v));
         }
         if let Some(v) = attr_w(sp, "after") {
-            fmt.space_after = Some(twips_to_pt(&v));
+            // ST_TwipsMeasure has no sign; the layout takes none either.
+            fmt.space_after = Some(twips_to_pt(&v).max(0.0));
         }
         if let Some(v) = attr_w(sp, "line") {
             let rule = attr_w(sp, "lineRule").unwrap_or_else(|| "auto".to_string());
@@ -2503,11 +2586,11 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             // adjacent borders, so they only need to be internally consistent.
             let width = attr_w(node, "sz")
                 .and_then(|s| s.parse::<f64>().ok())
-                .map(|v| v / 8.0)
+                .map(|v| v.max(0.0) / 8.0)
                 .unwrap_or(0.5);
             let space = attr_w(node, "space")
                 .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(1.0);
+                .map_or(1.0, |v| v.max(0.0));
             let color = attr_w(node, "color")
                 .filter(|c| c != "auto")
                 .map(|c| c.to_lowercase());
@@ -2578,8 +2661,8 @@ pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
             h_rule: attr_w(fp, "hRule"),
             h_space: twips("hSpace"),
             v_space: twips("vSpace"),
-            w: twips("w"),
-            h: twips("h"),
+            w: twips("w").map(|v| v.max(0.0)),
+            h: twips("h").map(|v| v.max(0.0)),
             x: twips("x"),
             y: twips("y"),
             x_align: attr_w(fp, "xAlign"),
@@ -3469,7 +3552,7 @@ fn parse_edge_border(node: roxmltree::Node) -> EdgeBorder {
     let style = attr_w(node, "val").unwrap_or_else(|| "none".to_string());
     let width = attr_w(node, "sz")
         .and_then(|v| v.parse::<f64>().ok())
-        .map(|v| v / 8.0)
+        .map(|v| v.max(0.0) / 8.0)
         .unwrap_or(0.5);
     let color = attr_w(node, "color")
         .filter(|c| c != "auto")
@@ -3505,7 +3588,7 @@ fn parse_raw_tbl_borders(node: roxmltree::Node) -> RawTblBorders {
     b
 }
 
-fn merge_raw_borders(dst: &mut RawTblBorders, src: &RawTblBorders) {
+pub(crate) fn merge_raw_borders(dst: &mut RawTblBorders, src: &RawTblBorders) {
     if src.top.is_some() {
         dst.top = src.top.clone();
     }
@@ -4077,7 +4160,7 @@ mod tests {
         let locked = para_fmt_from(r#"<w:framePr w:anchorLock="on"/>"#)
             .frame_pr
             .expect("framePr parses")
-            .resolve();
+            .resolve(false);
         assert!(locked.anchor_lock);
         let locked_wire = serde_json::to_value(&locked).expect("framePr serializes");
         assert_eq!(locked_wire["__anchorLock"], serde_json::json!(true));
@@ -4086,7 +4169,7 @@ mod tests {
         let unlocked = para_fmt_from(r#"<w:framePr/>"#)
             .frame_pr
             .expect("framePr parses")
-            .resolve();
+            .resolve(false);
         assert!(!unlocked.anchor_lock);
         let unlocked_wire = serde_json::to_value(&unlocked).expect("framePr serializes");
         assert!(unlocked_wire.get("__anchorLock").is_none());
@@ -4106,7 +4189,7 @@ mod tests {
             &mut paragraph,
             &para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#),
         );
-        let frame = paragraph.frame_pr.expect("framed").resolve();
+        let frame = paragraph.frame_pr.expect("framed").resolve(false);
         assert_eq!(
             (frame.h_anchor.as_str(), frame.x, frame.wrap.as_str()),
             ("page", Some(36.0), "auto")
@@ -4125,7 +4208,7 @@ mod tests {
             &mut cascade,
             &para_fmt_from(r#"<w:framePr w:wrap="notBeside"/>"#),
         );
-        let frame = cascade.frame_pr.expect("framePr inherits").resolve();
+        let frame = cascade.frame_pr.expect("framePr inherits").resolve(false);
         assert_eq!(frame.wrap, "notBeside");
         assert_eq!(frame.w, Some(468.0));
         assert_eq!(frame.x_align.as_deref(), Some("center"));
@@ -4141,17 +4224,80 @@ mod tests {
         let bare = para_fmt_from(r#"<w:framePr w:h="0" w:hRule="exact"/>"#)
             .frame_pr
             .unwrap()
-            .resolve();
+            .resolve(false);
         assert_eq!(
             (bare.h_anchor.as_str(), bare.v_anchor.as_str()),
-            ("text", "text")
+            ("text", "margin")
         );
         assert_eq!((bare.h, bare.h_rule.as_str()), (None, "auto"));
         let sized = para_fmt_from(r#"<w:framePr w:h="720"/>"#)
             .frame_pr
             .unwrap()
-            .resolve();
+            .resolve(false);
         assert_eq!((sized.h, sized.h_rule.as_str()), (Some(36.0), "atLeast"));
+    }
+
+    #[test]
+    fn frame_pr_places_a_frame_like_word_in_each_mode() {
+        // (attributes, before mode 15, mode 15) as (anchor, y, yAlign), from
+        // the Windows Word controls named at `resolve`.
+        type Place = (&'static str, Option<f64>, Option<&'static str>);
+        let text: Place = ("text", None, None);
+        let cases: [(&str, Place, Place); 12] = [
+            ("", text, ("margin", None, None)),
+            (r#"w:y="0""#, text, ("margin", Some(0.0), None)),
+            (
+                r#"w:y="720""#,
+                ("margin", Some(36.0), None),
+                ("margin", Some(36.0), None),
+            ),
+            (
+                r#"w:yAlign="center""#,
+                ("margin", None, Some("center")),
+                ("margin", None, Some("center")),
+            ),
+            (
+                r#"w:yAlign="inline""#,
+                text,
+                ("margin", None, Some("inline")),
+            ),
+            (r#"w:vAnchor="margin""#, text, ("margin", None, None)),
+            (
+                r#"w:vAnchor="margin" w:y="1""#,
+                ("margin", Some(0.05), None),
+                ("margin", Some(0.05), None),
+            ),
+            (
+                r#"w:vAnchor="page" w:y="0""#,
+                text,
+                ("page", Some(0.0), None),
+            ),
+            (
+                r#"w:vAnchor="page" w:yAlign="top""#,
+                ("page", None, Some("top")),
+                ("page", None, Some("top")),
+            ),
+            (r#"w:vAnchor="text""#, text, text),
+            (
+                r#"w:vAnchor="text" w:y="720""#,
+                ("text", Some(36.0), None),
+                ("text", Some(36.0), None),
+            ),
+            (r#"w:dropCap="drop""#, text, text),
+        ];
+        for (attributes, before, current) in cases {
+            let facts = para_fmt_from(&format!("<w:framePr {attributes}/>"))
+                .frame_pr
+                .unwrap();
+            for (zero_y_is_inline, want) in [(true, before), (false, current)] {
+                let frame = facts.resolve(zero_y_is_inline);
+                assert_eq!(
+                    (frame.v_anchor.as_str(), frame.y, frame.y_align.as_deref()),
+                    want,
+                    "{attributes} {zero_y_is_inline}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -4164,7 +4310,7 @@ mod tests {
             let mut cascade = ParaFmt::default();
             apply_para(&mut cascade, &para_fmt_from(TITLE));
             apply_para(&mut cascade, &para_fmt_from(subtitle));
-            cascade.resolved_frame_pr(false)
+            cascade.resolved_frame_pr(false, false)
         };
         assert!(
             frame(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
@@ -4178,7 +4324,7 @@ mod tests {
                 r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#,
             ),
         );
-        assert!(direct.resolved_frame_pr(false).is_none());
+        assert!(direct.resolved_frame_pr(false, false).is_none());
 
         let without_w = frame(r#"<w:framePr w:hRule="auto" w:wrap="auto" w:yAlign="inline"/>"#)
             .expect("the inherited width keeps the frame");
@@ -4234,11 +4380,11 @@ mod tests {
             &mut zero_y,
             &para_fmt_from(r#"<w:framePr w:w="0" w:hRule="auto" w:wrap="auto"/>"#),
         );
-        assert!(zero_y.resolved_frame_pr(false).is_none());
+        assert!(zero_y.resolved_frame_pr(false, false).is_none());
         assert!(para_fmt_from(
             r#"<w:framePr w:w="0" w:h="0" w:hRule="exact" w:hSpace="0" w:vSpace="0" w:vAnchor="margin" w:xAlign="left" w:y="0"/>"#
         )
-        .resolved_frame_pr(false)
+        .resolved_frame_pr(false, false)
         .is_none());
         // The inherited height matches any unpadded digit run under
         // hRule="auto"; every other value is compared literally, so padding,
@@ -4268,41 +4414,41 @@ mod tests {
         }
         assert!(
             para_fmt_from(r#"<w:framePr w:vAnchor="text" w:y="720" w:yAlign="inline"/>"#)
-                .resolved_frame_pr(false)
+                .resolved_frame_pr(false, false)
                 .is_some()
         );
         // Unmeasured forms keep the frame however default-like they read.
         assert!(
             para_fmt_from(r#"<w:framePr w:vAnchor="text" w:y="0" w:yAlign="inline"/>"#)
-                .resolved_frame_pr(false)
+                .resolved_frame_pr(false, false)
                 .is_some()
         );
         // A numbered paragraph is never judged cancelled (the parser decides).
         assert!(para_fmt_from(r#"<w:framePr w:wrap="auto"/>"#)
-            .resolved_frame_pr(true)
+            .resolved_frame_pr(true, false)
             .is_some());
         // A margin anchor with an offset keeps the frame, whatever yAlign
         // says; no control shows yAlign="inline" superseding it there.
         assert!(
             para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:y="720" w:yAlign="inline"/>"#)
-                .resolved_frame_pr(false)
+                .resolved_frame_pr(false, false)
                 .is_some()
         );
         assert!(
             para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:yAlign="inline"/>"#)
-                .resolved_frame_pr(false)
+                .resolved_frame_pr(false, false)
                 .is_some()
         );
         // A text-anchored frame without wrap is no measured form.
         assert!(
             para_fmt_from(r#"<w:framePr w:vAnchor="text" w:w="0" w:h="0" w:y="0"/>"#)
-                .resolved_frame_pr(false)
+                .resolved_frame_pr(false, false)
                 .is_some()
         );
         // Outside the measured context the authored frame is kept.
         assert!(
             para_fmt_from(r#"<w:framePr w:vAnchor="margin" w:wrap="auto"/>"#)
-                .resolved_frame_pr(true)
+                .resolved_frame_pr(true, false)
                 .is_some()
         );
         // Windows Word lays a margin anchor without an offset out as an
@@ -4312,7 +4458,9 @@ mod tests {
             r#"<w:framePr w:vAnchor="margin" w:w="0" w:h="0" w:y="0"/>"#,
         ] {
             assert!(
-                para_fmt_from(cancelled).resolved_frame_pr(false).is_none(),
+                para_fmt_from(cancelled)
+                    .resolved_frame_pr(false, false)
+                    .is_none(),
                 "{cancelled}"
             );
         }
@@ -4320,11 +4468,11 @@ mod tests {
         // Only a literal w="0" sizes automatically; an unparseable w keeps
         // main's exact zero.
         let literal = para_fmt_from(r#"<w:framePr w:w="0" w:wrap="around"/>"#)
-            .resolved_frame_pr(true)
+            .resolved_frame_pr(true, false)
             .unwrap();
         assert!(literal.w_automatic);
         let bogus = para_fmt_from(r#"<w:framePr w:w="bogus" w:wrap="around"/>"#)
-            .resolved_frame_pr(true)
+            .resolved_frame_pr(true, false)
             .unwrap();
         assert_eq!((bogus.w, bogus.w_automatic), (Some(0.0), false));
 
@@ -4334,7 +4482,7 @@ mod tests {
         defaults.frame_above_defaults = false;
         let mut paragraph = ParaFmt::default();
         apply_para(&mut paragraph, &defaults);
-        assert!(paragraph.resolved_frame_pr(false).is_some());
+        assert!(paragraph.resolved_frame_pr(false, false).is_some());
     }
 
     // Extreme XML depth is rejected before retaining a DOM or entering the
@@ -4815,6 +4963,54 @@ mod tests {
     }
 
     #[test]
+    fn widow_control_is_off_without_a_paragraph_style() {
+        // WORD_UNSTYLED_PARAGRAPH_WIDOW_CONTROL.
+        let own = r#"<w:style w:type="paragraph" w:styleId="Own"><w:name w:val="Own"/></w:style>"#;
+        let defaults = |ppr: &str| {
+            format!(
+                "<w:docDefaults><w:pPrDefault><w:pPr>{ppr}</w:pPr></w:pPrDefault></w:docDefaults>"
+            )
+        };
+        let normal = |default: &str, ppr: &str| {
+            format!(
+                r#"<w:style w:type="paragraph"{default} w:styleId="N"><w:name w:val="Normal"/><w:pPr>{ppr}</w:pPr></w:style>"#
+            )
+        };
+        let on = "<w:widowControl/>";
+        let off = r#"<w:widowControl w:val="0"/>"#;
+        let flag = r#" w:default="1""#;
+        // `None`: no style says anything, which the parser reads as on.
+        for (styles, style_id, expected) in [
+            (String::new(), None, Some(false)),
+            (defaults(""), None, Some(false)),
+            (defaults(on), None, Some(false)),
+            (own.to_string(), None, Some(false)),
+            (own.to_string(), Some("Missing"), Some(false)),
+            (
+                r#"<w:style w:type="character" w:default="1" w:styleId="C"/>"#.to_string(),
+                None,
+                Some(false),
+            ),
+            (own.to_string(), Some("Own"), None),
+            (normal(flag, ""), None, None),
+            (normal("", ""), None, None),
+            (normal(flag, ""), Some("Missing"), None),
+            (normal(flag, off), None, Some(false)),
+            (defaults(off) + &normal(flag, on), None, Some(true)),
+            (defaults(on) + &normal(flag, off), None, Some(false)),
+        ] {
+            let map = StyleMap::parse(&format!(
+                r#"<w:styles xmlns:w="{W_NS}">{styles}</w:styles>"#
+            ));
+            let (paragraph, _) = map.resolve_para(style_id, None);
+            assert_eq!(paragraph.widow_control, expected, "{styles} {style_id:?}");
+        }
+        // No styles part.
+        let (paragraph, _) = StyleMap::parse("").resolve_para(None, None);
+        assert_eq!(paragraph.widow_control, Some(false));
+    }
+
+    #[test]
     fn paragraph_style_named_normal_is_the_default_without_w_default() {
         let styles = |attrs: &str, name: &str| {
             StyleMap::parse(&format!(
@@ -5286,14 +5482,16 @@ mod tests {
         assert_eq!(f.line_spacing_val, Some(1.0));
         let f = para_fmt_from(r#"<w:spacing w:line="12pt" w:lineRule="exact"/>"#);
         assert_eq!(f.line_spacing_val, Some(12.0));
-        // Exponents, decimals and non-finite values are outside the union and
-        // keep the single-spacing fallback rather than a sub-ulp line pitch.
-        for invalid in ["2e-13", "0.5", "NaN", "inf"] {
+        // Exponents and non-finite values are outside the union and keep the
+        // single-spacing fallback rather than a sub-ulp line pitch.
+        for invalid in ["2e-13", "NaN", "inf"] {
             let f = para_fmt_from(&format!(
                 r#"<w:spacing w:line="{invalid}" w:lineRule="exact"/>"#
             ));
             assert_eq!(f.line_spacing_val, Some(12.0), "{invalid:?}");
         }
+        let f = para_fmt_from(r#"<w:spacing w:line="254.4" w:lineRule="auto"/>"#);
+        assert_eq!(f.line_spacing_val, Some(254.4 / 240.0));
         // A valid, representable universal measure stays finite.
         let f = para_fmt_from(&format!(
             r#"<w:spacing w:line="1{}pt" w:lineRule="exact"/>"#,

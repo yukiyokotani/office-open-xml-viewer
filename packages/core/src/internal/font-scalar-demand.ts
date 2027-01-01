@@ -12,3 +12,4 @@ export {
   chartPaintTexts,
   paintsTextFreeImage,
 } from '../fonts/chart-paint-texts.js';
+export { listNumberScalars } from '../fonts/list-number-scalars.js';

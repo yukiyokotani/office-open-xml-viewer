@@ -7,7 +7,7 @@
 // META_DIBBITBLT / META_DIBSTRETCHBLT, which store the DIB *packed* — header +
 // palette + pixels contiguously — via {@link decodePackedDib}).
 
-import { createAuxCanvas } from '../canvas/aux-canvas.js';
+import { createAuxCanvas, type AuxCanvas, type AuxContext } from '../canvas/aux-canvas.js';
 import { MAX_RASTER_DIMENSION, MAX_RASTER_PIXELS, OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError } from './pixel-budget.js';
 
 /**
@@ -33,8 +33,8 @@ export interface DecodedDib {
 
 /**
  * Minimal DIB decoder: BITMAPINFOHEADER (40 bytes) + pixel data, supporting
- * BI_RGB(0) at 32bpp (BGRA), 24bpp (BGR, 4-byte row padding) and 8bpp palette
- * (RGBQUAD palette after the header). `bmiOff`/`bitsOff` are byte offsets into
+ * BI_RGB(0) at 32bpp (BGRA), 24bpp (BGR, 4-byte row padding), 16bpp (5 bits per
+ * colour) and 1, 4 and 8bpp (RGBQUAD palette after the header). `bmiOff`/`bitsOff` are byte offsets into
  * `dv`. Returns `null` for unsupported headers/compression.
  */
 export function decodeDib(
@@ -56,7 +56,7 @@ export function decodeDib(
   const biBitCount = dv.getUint16(bmiOff + 14, true);
   const biCompression = dv.getUint32(bmiOff + 16, true);
   if (biCompression !== 0) return null; // BI_RGB only
-  if (![1, 4, 8, 24, 32].includes(biBitCount)) return null;
+  if (![1, 4, 8, 16, 24, 32].includes(biBitCount)) return null;
   const topDown = biHeightRaw < 0;
   const width = Math.abs(biWidth);
   const height = Math.abs(biHeightRaw);
@@ -145,6 +145,14 @@ export function decodeDib(
         putPx(dstRow, x, dv.getUint8(o + 2), dv.getUint8(o + 1), dv.getUint8(o), 255);
       }
       anyAlpha = true;
+    } else if (biBitCount === 16) {
+      // BI_RGB: blue in the low 5 bits, then green and red; the top bit is unused.
+      const channel = (value: number) => ((value & 31) * 255) / 31;
+      for (let x = 0; x < width; x++) {
+        const v = dv.getUint16(rowOff + x * 2, true);
+        putPx(dstRow, x, channel(v >> 10), channel(v >> 5), channel(v), 255);
+      }
+      anyAlpha = true;
     } else if (biBitCount === 8 && palette) {
       for (let x = 0; x < width; x++) {
         const idx = dv.getUint8(rowOff + x);
@@ -223,12 +231,27 @@ export function decodePackedDib(dv: DataView, dibOff: number, dibLen: number): D
   return decodeDib(dv, dibOff, bmiLen, bitsOff, bitsLen);
 }
 
+/** A decoded DIB on an auxiliary canvas (OffscreenCanvas, else a detached
+ * <canvas>), null in a headless environment. */
+export function dibToCanvas(dib: DecodedDib): AuxCanvas | null {
+  const canvas = createAuxCanvas(dib.width, dib.height);
+  const ctx = canvas?.getContext('2d') as AuxContext | null | undefined;
+  if (!canvas || !ctx) return null;
+  // Allocate via createImageData (avoids the ImageData-constructor typed-array
+  // overload mismatch) and copy the decoded RGBA in.
+  const image = ctx.createImageData(dib.width, dib.height) as ImageData;
+  image.data.set(dib.data);
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
 /**
  * Blit a decoded DIB into the device rect `[x0,y0]`–`[x1,y1]` on `ctx`, via a
  * temp OffscreenCanvas (`putImageData` the RGBA in, then `drawImage`-scale to the
  * dest). Returns `true` if it drew, `false` if OffscreenCanvas is unavailable (no
  * browser/worker canvas API) or any step throws. `x1<x0` / `y1<y0` are normalized
  * to absolute width/height (the top-left corner is the min of the two corners).
+ * `source` is the part of the bitmap to draw, from its top left; all by default.
  */
 export function blitDibToCtx(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -237,24 +260,19 @@ export function blitDibToCtx(
   y0: number,
   x1: number,
   y1: number,
+  source?: readonly [x: number, y: number, width: number, height: number],
 ): boolean {
   try {
-    // Shared aux canvas (OffscreenCanvas, else a detached <canvas>); null in a
-    // headless env ⇒ skip the blit and keep rendering, as before.
-    const tmp = createAuxCanvas(dib.width, dib.height);
-    if (!tmp) return false;
-    const tctx = tmp.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-    if (!tctx) return false;
-    // Allocate via createImageData (avoids the ImageData-constructor typed-array
-    // overload mismatch) and copy the decoded RGBA in.
-    const imgData = tctx.createImageData(dib.width, dib.height) as ImageData;
-    imgData.data.set(dib.data);
-    tctx.putImageData(imgData, 0, 0);
+    const bitmap = dibToCanvas(dib);
+    if (!bitmap) return false;
     const dx = Math.min(x0, x1);
     const dy = Math.min(y0, y1);
     const dw = Math.abs(x1 - x0);
     const dh = Math.abs(y1 - y0);
-    ctx.drawImage(tmp, dx, dy, dw, dh);
+    // Canvas draws only the part of the source rectangle inside the bitmap, in
+    // the matching part of the destination.
+    if (source) ctx.drawImage(bitmap, ...source, dx, dy, dw, dh);
+    else ctx.drawImage(bitmap, dx, dy, dw, dh);
     return true;
   } catch (error) {
     if (isOoxmlDecodedImageLimitError(error)) throw error;

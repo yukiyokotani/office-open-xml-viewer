@@ -10,7 +10,7 @@ export const WORD_NOTE_SEPARATOR_OFF_GRID = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'Issue #2362: in compatibility mode 15, the separator story keeps its natural single-line advance in lrTb and tbRl sections with an 18pt lines or linesAndChars grid, while numbered note paragraphs take the grid pitch. Explicit single automatic spacing and style snapToGrid=0 leave the separator unchanged. The typed conventional -1/0 stories load with or without settings listings. The PDF controls measure ordinary footnote separators; the same story acquisition handles continuation and endnote separators.',
+  description: 'Issue #2362: in compatibility mode 15, the separator story keeps its natural single-line advance in lrTb and tbRl sections with an 18pt lines or linesAndChars grid, while numbered note paragraphs take the grid pitch. Explicit single automatic spacing and style snapToGrid=0 leave the separator unchanged. Which story is used: word-note-separator-geometry. The PDF controls measure ordinary footnote separators; the same story acquisition handles continuation and endnote separators.',
 });
 
 export const WORD_DEFAULT_LINE_NUMBER_DISTANCE = defineCompatibilityRule({
@@ -31,7 +31,7 @@ export const WORD_CONTINUOUS_SECTION_PAGE_NUMBER_RESTART = defineCompatibilityRu
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Issue #804 records that Word anchors a continuous section page-number restart to the first physical page containing that section body content, even when another section owns the page top. An empty same-page region does not consume the restart. Evidence: issue #804 / PR #818 fixture, and the #1896 controls in Windows Word 16.0.20430 (a shared first page, a section starting near the page bottom, a section first painting on the next page, and a one-page document).',
+  description: 'Issue #804 records that Word anchors a continuous section page-number restart to the first physical page containing that section body content, even when another section owns the page top. An empty same-page region does not consume the restart. An authored page break is such content, although it paints nothing: a section that opens with one, alone in its paragraph or before text, restarts on the page the break stands on and its text takes the second number, while w:pageBreakBefore on its first paragraph restarts on the next page (Windows Word 16.0.20625 controls of continuous sections in modes 14 and 15). Evidence: issue #804 / PR #818 fixture, and the #1896 controls in Windows Word 16.0.20430 (a shared first page, a section starting near the page bottom, a section first painting on the next page, and a one-page document).',
 });
 
 export const WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION = defineCompatibilityRule({
@@ -43,7 +43,7 @@ export const WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION = defineCompatibilityRu
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'At the physical body edge, an undecorated non-terminal empty paragraph mark off the document grid is admitted only when its single line fits; an automatic multiple\'s extra space below that line may hang below the bottom margin. Windows Word controls (compatibility mode 14 with useFELayout, an ink paragraph following): on 16.0.20527 a Times New Roman 11pt mark (12.65pt single line) stays with 13.15pt left and moves with 12.15pt and 9.65pt left, although its baseline fits; on 16.0.20625 exact 12pt and 20pt lines, atLeast 12pt and 20pt lines, an Angsana New 16pt (Thai) and an MS Mincho 11pt (CJK) mark at single spacing all move 0.5pt below their full line; automatic 1.15, 1.5 and 2.0 multiples stay 0.5pt below their full line and move 0.6pt below the baseline. A bottom raised by a footer taller than the margin is judged alike off the grid (16.0.20625, a footer distance growing by 1pt over 42 sections, Calibri 11pt empty marks: 2.0 and single spacing keep the marks whose single line fits, 84 of 84 pages; a footnote area is unmeasured). The earlier baseline admission (issue #981, inferred from a private document) is withdrawn. On a document grid the mark keeps its centered natural/authored content box inside the body (Windows Word 16.0.20430 trr3 family D, 272 controls: modes 14/15, lines/linesAndChars, 16.4pt pitch, 11pt MS Mincho, zero/one preceding empty mark: 15pt remaining moves, 15.5–16.35pt stays, 16.4pt fully fits; Windows Word 16.0.20527, 20pt pitch, Times New Roman/MS Mincho 11pt marks: 16.0pt moves, 16.25pt moves, 16.5pt stays), so grid-only trailing leading may overhang; the complete advance remains retained. Other fonts/pitches use the same resolved metrics. Next-page section marks retain their separate blank-page suppression.',
+  description: 'At the physical body edge, an undecorated empty paragraph mark off the document grid is admitted only when its single line fits; an automatic multiple\'s extra space below that line may hang below the bottom margin. Windows Word controls (compatibility mode 14 with useFELayout, an ink paragraph following): on 16.0.20527 a Times New Roman 11pt mark (12.65pt single line) stays with 13.15pt left and moves with 12.15pt and 9.65pt left, although its baseline fits; on 16.0.20625 exact 12pt and 20pt lines, atLeast 12pt and 20pt lines, an Angsana New 16pt (Thai) and an MS Mincho 11pt (CJK) mark at single spacing all move 0.5pt below their full line; automatic 1.15, 1.5 and 2.0 multiples stay 0.5pt below their full line and move 0.6pt below the baseline. A bottom raised by a footer taller than the margin is judged alike off the grid (16.0.20625, a footer distance growing by 1pt over 42 sections, Calibri 11pt empty marks: 2.0 and single spacing keep the marks whose single line fits, 84 of 84 pages; a footnote area is unmeasured). The earlier baseline admission (issue #981, inferred from a private document) is withdrawn. On a document grid the mark keeps its centered natural/authored content box inside the body (Windows Word 16.0.20430 trr3 family D, 272 controls: modes 14/15, lines/linesAndChars, 16.4pt pitch, 11pt MS Mincho, zero/one preceding empty mark: 15pt remaining moves, 15.5–16.35pt stays, 16.4pt fully fits; Windows Word 16.0.20527, 20pt pitch, Times New Roman/MS Mincho 11pt marks: 16.0pt moves, 16.25pt moves, 16.5pt stays), so grid-only trailing leading may overhang; the complete advance remains retained. Other fonts/pitches use the same resolved metrics. What follows the mark does not matter: PDF exports of 8 documents on a grid, or with an automatic multiple off it, end on the page whose last empty mark fits this way, with nothing visible behind it. Next-page section marks retain their separate blank-page suppression.',
 });
 
 export const WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION = defineCompatibilityRule({
@@ -55,7 +55,7 @@ export const WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION = defineCompatibilityRule(
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'For the observed nextPage boundary, Word consumes an undecorated inkless paragraph that carries the section boundary on the outgoing page instead of creating an otherwise empty intermediate page solely for that non-painting mark. The following section still starts its requested page. Other section-start kinds remain outside this observation. Word for Windows 16.0.20625 does the same where a three-line footer, or a three-line header, moves the body edge (controls sb-footer-nextpage, sb-footer-nextpage-auto, sb-header-nextpage: 25 exact 24pt lines leave 12pt, the mark needs 24pt or one automatic line, and the next section starts at the top of page 2); a plain empty paragraph in the same place moves to page 2 (sb-footer-empty). A page with a footnote area stays outside this observation.',
+  description: 'Where the next section starts a page, Word consumes an undecorated inkless paragraph that carries the section boundary on the outgoing page instead of creating an otherwise empty intermediate page solely for that non-painting mark. The following section still starts its requested page. Word for Windows 16.0.20625 does the same where a three-line footer, or a three-line header, moves the body edge (controls sb-footer-nextpage, sb-footer-nextpage-auto, sb-header-nextpage: 25 exact 24pt lines leave 12pt, the mark needs 24pt or one automatic line, and the next section starts at the top of page 2); a plain empty paragraph in the same place moves to page 2 (sb-footer-empty). Windows PDFs of 12 documents (nextPage, evenPage and oddPage, modes 14 and 15, with and without a footnote on the page) show the same for each of 21 marks: with 0, 6 or 12pt left for a 12pt line, plain, numbered, with keepNext, with 10pt before and 8pt after, or with a heading style that has both, and after a table. A mark with text starts a page of its own. Not measured: a paragraph with keepNext before such a mark, and a mark with borders or shading, which draws neither here and is consumed like a plain one.',
 });
 
 export const WORD_BOOK_FOLD_GUTTER_RIGHT_EDGE = defineCompatibilityRule({
@@ -103,26 +103,18 @@ export function wordTrailingEmptyMarkAdmissionAllowancePt(input: Readonly<{
   /** No footnote area on the page; a header or footer may still reserve. */
   pageBottomIsFootnoteFree: boolean;
   physicalRegionBottomIsActive: boolean;
-  hasFollowingInk: boolean;
-  followsNextPageSectionBoundary: boolean;
+  /** The mark ends its section and the next one starts a page or is continuous. */
+  markStaysOnPage: boolean;
   markExtentPt: number;
   markOnLineGrid: boolean;
   markGridAfterLeadingPt?: number;
   markMultipleLeadingPt?: number;
 }>): number {
-  const eligible = !input.hasContinuationBoundary
-    && input.inkless
-    && input.undecorated
-    && !input.keepNext
-    && input.markReservePt === 0
-    && input.physicalRegionBottomIsActive;
-  if (!eligible) return 0;
-  // `word-section-mark-blank-page-suppression`: also where a tall header or
-  // footer moved the body edge, on a page without a footnote in any column.
-  if (input.followsNextPageSectionBoundary
-    && (input.pageBottomIsUnreserved || input.pageBottomIsFootnoteFree)) {
-    return Math.max(0, input.markExtentPt);
-  }
+  if (input.hasContinuationBoundary || !input.inkless || !input.undecorated || input.markReservePt !== 0) return 0;
+  // `word-section-mark-blank-page-suppression` and
+  // `word-continuous-section-mark-spacing`: whatever ends the body here.
+  if (input.markStaysOnPage) return Math.max(0, input.markExtentPt);
+  if (input.keepNext || !input.physicalRegionBottomIsActive) return 0;
   // Off the grid a bottom the footer raised is judged as the physical one.
   if (!input.pageBottomIsUnreserved && (input.markOnLineGrid || !input.pageBottomIsFootnoteFree)) return 0;
   // Windows trr3 family D contradicts the earlier full-cell empty-mark
@@ -130,11 +122,11 @@ export function wordTrailingEmptyMarkAdmissionAllowancePt(input: Readonly<{
   // just as WORD_GRID_LINE_CONTENT_FIT_ADMISSION does for plain text. The full
   // grid advance still positions successors; baseline-only admission is too lax.
   if (input.markOnLineGrid) {
-    return input.hasFollowingInk ? input.markGridAfterLeadingPt ?? 0 : 0;
+    return input.markGridAfterLeadingPt ?? 0;
   }
   // Off the grid the mark's single line must fit; an automatic multiple's
   // extra space below it may hang (no baseline allowance).
-  return input.hasFollowingInk ? input.markMultipleLeadingPt ?? 0 : 0;
+  return input.markMultipleLeadingPt ?? 0;
 }
 
 export const WORD_SECTION_TBRLV_TBLRV_PAGE_FRAME = defineCompatibilityRule({
@@ -194,7 +186,7 @@ export const WORD_HEADER_FOOTER_OFF_LINE_GRID = defineCompatibilityRule({
     version: '16.0.20527',
     platform: 'Windows',
   },
-  description: 'The line pitch of a §17.6.5 docGrid (types lines, linesAndChars and snapToChars) applies to the body but not to anything in a header or footer: top-level and framed paragraphs, table cells, and the text boxes the header or footer hosts (VML and DrawingML, inline and anchored, as complete stories or compatibility text) keep the paragraph\'s own line height. Evidence: Windows Word PDF exports of A4 sections with an 18pt line pitch, 10.5pt MS Mincho text and 36pt header/footer distances. A one-line header and footer in lrTb, tbRl, btLr and tbLrV sections under a "lines" grid, and in lrTb and tbRl under linesAndChars and snapToChars grids (charSpace 0): every header glyph box started 1.5pt below the header distance and every footer glyph box ended 1.5pt above the footer distance (a 13.6pt natural line), while body lines stayed centred in 18pt grid lines. Two-paragraph header and footer items in lrTb and tbRl under all three grid types, together and one at a time: plain paragraphs, a one-cell table, an inline and an anchored VML text box and an inline and an anchored DrawingML text box all advanced 13.5 to 13.7pt per line. In the snapToChars controls header and footer glyphs also kept their natural positions and advances while the body moved onto the character grid; a character grid with a non-zero charSpace in headers and footers is outside this evidence.',
+  description: 'A §17.6.5 docGrid (types lines, linesAndChars and snapToChars) applies to the body but not to anything in a header or footer: top-level and framed paragraphs, table cells, and the text boxes the header or footer hosts (VML and DrawingML, inline and anchored, as complete stories or compatibility text) keep the paragraph\'s own line height, their characters\' own advances (no charSpace, no cells) and the authored right indent. Evidence: Windows Word PDF exports of A4 sections with an 18pt line pitch, 10.5pt MS Mincho text and 36pt header/footer distances. A one-line header and footer in lrTb, tbRl, btLr and tbLrV sections under a "lines" grid, and in lrTb and tbRl under linesAndChars and snapToChars grids (charSpace 0): every header glyph box started 1.5pt below the header distance and every footer glyph box ended 1.5pt above the footer distance (a 13.6pt natural line), while body lines stayed centred in 18pt grid lines. Two-paragraph header and footer items in lrTb and tbRl under all three grid types, together and one at a time: plain paragraphs, a one-cell table, an inline and an anchored VML text box and an inline and an anchored DrawingML text box all advanced 13.5 to 13.7pt per line. In the snapToChars controls header and footer glyphs also kept their natural positions and advances while the body moved onto the character grid. Character grids with a charSpace, in mode 11, 14 and 15 documents (linesAndChars, charSpace 974 to 4542, sizes 9 to 11pt): the characters of header and footer paragraphs, with snapToGrid on or off, stood at their natural advances and right-aligned lines ended at the margin to within 0.2pt, while the body around them was set on the grid. Synthetic linesAndChars and snapToChars controls with charSpace 8192 and 8 to 10pt Latin text agreed to 0.4pt over a line for a top-level and a framed paragraph, a table cell, an anchored text box and a footer line.',
 });
 
 export const WORD_VERTICAL_UNDERLINE_OVER_SIDE = defineCompatibilityRule({

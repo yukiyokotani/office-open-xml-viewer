@@ -10,7 +10,9 @@ use crate::budget;
 use crate::odf_props::NS_CALCEXT;
 use crate::xml;
 use std::collections::HashMap;
-use xlsx_model::{CellRange, CfRule, CfStop, CfValue, ConditionalFormat, DataValidation};
+use xlsx_model::{
+    CellRange, CfRule, CfStop, CfValue, ConditionalFormat, DataBarAxis, DataValidation,
+};
 
 /// OpenFormula (`of:=SUM([.A1:.B2];[$Sheet2.C3])`) as SpreadsheetML formula
 /// text (`SUM(A1:B2,Sheet2!C3)`): references in brackets become A1 references
@@ -630,9 +632,13 @@ fn style_map_formats(
         for map in &found.maps {
             budget::tick(1)?;
             let shift = base_shift(map.base_cell_address.as_deref(), at);
-            let dxf =
-                ctx.xfs
-                    .dxf_for(&ctx.store, &mut ctx.data, &ctx.faces, &map.apply_style_name)?;
+            let dxf = ctx.xfs.dxf_for(
+                &ctx.store,
+                &mut ctx.data,
+                &ctx.faces,
+                &map.apply_style_name,
+                false,
+            )?;
             if let Some(rule) = style_map_rule(&map.condition, Some(dxf), *priority, &anchor, shift)
             {
                 rules.push(rule);
@@ -729,7 +735,7 @@ fn cf_rule(
     let dxf = match style {
         Some(style) => Some(
             ctx.xfs
-                .dxf_for(&ctx.store, &mut ctx.data, &ctx.faces, style)?,
+                .dxf_for(&ctx.store, &mut ctx.data, &ctx.faces, style, true)?,
         ),
         None => None,
     };
@@ -781,8 +787,23 @@ fn cf_rule_with(
                     kind: "max".into(),
                     value: None,
                 }),
+                lengths: None,
+                axis: Some(DataBarAxis {
+                    position: node
+                        .attribute((NS_CALCEXT, "axis-position"))
+                        .filter(|p| matches!(*p, "middle" | "none"))
+                        .map(str::to_string),
+                    color: node
+                        .attribute((NS_CALCEXT, "axis-color"))
+                        .and_then(crate::odf_props::hex_color),
+                    negative_color: node
+                        .attribute((NS_CALCEXT, "negative-color"))
+                        .and_then(crate::odf_props::hex_color),
+                    ..Default::default()
+                }),
                 priority,
                 gradient: node.attribute((NS_CALCEXT, "gradient")) != Some("false"),
+                hide_value: node.attribute((NS_CALCEXT, "show-value")) == Some("false"),
                 active_formula: None,
                 ext_threshold_formula: false,
                 stop_if_true: false,
@@ -803,6 +824,7 @@ fn cf_rule_with(
                 reverse: false,
                 priority,
                 custom_icons: None,
+                hide_value: node.attribute((NS_CALCEXT, "show-value")) == Some("false"),
                 active_formula: None,
                 stop_if_true: false,
             })

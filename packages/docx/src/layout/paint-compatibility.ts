@@ -126,7 +126,7 @@ export const WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND = defineCompatibilityR
     kind: 'regression-test',
     reference: 'packages/docx/src/cell-shading-auto-contrast.test.ts#paints a color-less run white inside a near-black cell',
   },
-  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); the contrast threshold is library policy, bounded by Word only on an auto-fill pattern composite: its docx-037 PDFs (Windows and Mac) paint automatic text black on the pct50 #7F7F7F run shading.',
+  description: 'Resolve automatic or never-authored text color against the nearest effective run, paragraph, or cell background before applying the deterministic contrast picker. Classification: normative, ECMA-376 §17.3.2.6 color auto (chosen from the background behind the run); it does not say when to change colour. Word uses two limits. On cell or paragraph shading the text is white below a luma (0.299 R + 0.587 G + 0.114 B) of 60 and black from 60 on: a Windows Word PDF (compatibility mode 15) of every grey from #101010 to #7F7F7F, of red, green and blue alone in steps of 4, of blue rising on a dark grey, and of 27 other fills agrees with this at every colour. On run shading and highlights it agrees with the shared picker (white below 128) for the same 27 fills and the 16 highlight colours, except on an auto-fill pattern composite: its docx-037 PDFs (Windows and Mac) paint automatic text black on the pct50 #7F7F7F run shading. Run shading comes before paragraph shading, and that before cell shading.',
 });
 
 /** Automatic text color on an auto-fill pattern composite run background
@@ -136,6 +136,12 @@ export const WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND = defineCompatibilityR
  * paint black text there. Every other background keeps the core picker. */
 export function wordAutoTextColor(background: string): '#000000' | '#FFFFFF' {
   return Math.round(relativeLuma(background)) < 127 ? '#FFFFFF' : '#000000';
+}
+
+/** Automatic text colour on paragraph or cell shading
+ * (`word-auto-text-contrast-effective-background`). */
+export function wordAutoTextOnShading(background: string): '#000000' | '#FFFFFF' {
+  return relativeLuma(background) < 60 ? '#FFFFFF' : '#000000';
 }
 
 export const WORD_RUN_DECORATION_JUSTIFIED_ADVANCE = defineCompatibilityRule({
@@ -156,7 +162,7 @@ export const WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE = defineCompatibilityRule({
     version: '16.111.1',
     platform: 'macOS 26.5.2',
   },
-  description: 'In the observed horizontal LTR snapToChars matrix, retain trailing character-cell slack in line advance while ending a terminal underline at the retained final-glyph ink extent. Authored trailing spaces remain content, and RTL/vertical text stays outside this rule.',
+  description: 'In the observed horizontal LTR snapToChars matrix, retain trailing character-cell slack in line advance while ending a terminal underline at the retained final-glyph ink extent. Line-end spaces carry an underline with ulTrailSpace only (WORD_LINE_END_SPACE_HANGS), and RTL/vertical text stays outside this rule.',
 });
 
 export const WORD_PARAGRAPH_BORDER_FLOW_RESERVATION = defineCompatibilityRule({
@@ -327,6 +333,30 @@ export function wordUnwrappedTextBoxMaximumBandPt(
   return Math.max(0, containerWidthPt - inlineInsetsPt);
 }
 
+export const WORD_FLIPPED_SHAPE_TEXT = defineCompatibilityRule({
+  id: 'word-flipped-shape-text',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §20.1.7.6 flips a shape and does not say what becomes of its text. Windows Word mirrors no glyph: a horizontal flip only moves the text rectangle of the preset (§20.1.9.22) with the outline, and a vertical flip turns the text by half a turn about the centre of the shape, with the text rectangle flipped first. The text of a triangle turned over so stands in the lower half of the box, where the rectangle of the unflipped triangle is, and runs past the outline. Controls: right arrow and right triangle with flipH, triangle with flipV, each also turned by 0, 30, 90 and 180 degrees in part, zero insets. Not measured: vertical flips of presets whose text rectangle is not symmetric from left to right, and of vertical text, which keeps its direction (stacked WordArt excepted).',
+});
+
+export const WORD_UNWRAPPED_TEXT_BOX_EXTENT = defineCompatibilityRule({
+  id: 'word-unwrapped-text-box-extent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §20.1.10.85 none does not say which width the box itself keeps. Windows Word draws a horizontal unwrapped text box (bodyPr wrap="none", and VML mso-wrap-style:none) as wide as its widest line plus its left and right insets, wider or narrower than the stored extent, whatever the autofit: noAutofit, normAutofit, spAutoFit, and VML with and without mso-fit-shape-to-text (modes 14 and 15, stored 100pt, lines of about 40 and 145pt). The height stays the stored one except under spAutoFit or mso-fit-shape-to-text. A box placed by an offset keeps its left edge whatever the alignment of its text; wp:align and mso-position-horizontal left, center and right align the new width, and text around a wrapSquare box keeps clear of the new width. The lines are aligned within the new box. Measured on floating rectangles, and limited to them (prstGeom rect, v:rect and a text box shape); an inline rectangle takes the same rule. Not measured, and only grown under spAutoFit as before: every other outline, vertical, turned and grouped boxes; a box with a table or a tab does not shrink, and a box without text keeps its stored width.',
+});
+
 export const LIBRARY_UNWRAPPED_VERTICAL_TEXT_BOX_COLUMN_HEIGHT = defineCompatibilityRule({
   id: 'library-unwrapped-vertical-text-box-column-height',
   evidence: {
@@ -365,6 +395,15 @@ export const WORD_RUN_SHADOW_RIGHT = defineCompatibilityRule({
     reference: '[MS-OI29500] §2.1.93',
   },
   description: 'ECMA-376 §17.3.2.31 casts a run shadow beneath the text and to its right for left-to-right text and to its left for right-to-left text; Word always casts it beneath and to the right, whatever the direction of the text ([MS-OI29500] §2.1.93(a)).',
+});
+
+export const WORD_PICTURE_OUTLINE_OUTSIDE = defineCompatibilityRule({
+  id: 'word-picture-outline-outside',
+  evidence: {
+    kind: 'regression-test',
+    reference: 'packages/docx/src/paint/picture-outline.test.ts#lies outside the picture and reaches one device pixel under it',
+  },
+  description: 'ECMA-376 §20.1.2.2.24 knows a line centred on its edge or inset (a:ln@algn ctr, in), but none outside it. Word draws the line of a DrawingML picture (pic:spPr/a:ln) wholly outside the picture, with its centre half its width out on every side, and gives it no room in the layout. Evidence (observed Office behaviour): PDF exports of Word for Microsoft 365 on Windows for the 24 of 1457 surveyed documents that have such a line; the 74 of their 81 lines that could be located in the PDFs all lie so, at widths from 0.5pt to 6pt, on inline, anchored, grouped, cropped and dashed cases, and also where algn is ctr. Synthetic controls exported from Word for Windows (0, 6 and 12pt lines on rectangular inline pictures) agree and show the line cut at the edges of table cells and text boxes. Around a picture cut by another geometry the line follows that geometry: one surveyed picture (snip2DiagRect); other shapes follow PowerPoint. algn="in" does not occur in the survey; ignoring it follows PowerPoint, measured with controls.',
 });
 
 const OUTLINE_WIDTH_EM = 0.14 / 9;

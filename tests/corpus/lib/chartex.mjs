@@ -70,12 +70,13 @@ export function axes({ cat, val, val2 }) {
 }
 
 /** A whole chartEx part. data: [[id, dims XML], ...]; plot: plotAreaRegion
- * content (series); axesXml: axes(); legend: position or undefined. */
-export function chartExPart({ data, titleText, titlePt, plot, axesXml = '', legend, textPt }) {
+ * content (series); axesXml: axes(); legend: position or undefined; titleXml:
+ * the title element where it is not the usual text ('' for none). */
+export function chartExPart({ data, titleText, titlePt, titleXml = title(titleText, titlePt), plot, axesXml = '', legend, textPt }) {
   return XML_DECL + `<cx:chartSpace xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" `
     + `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:cx="${CHARTEX_NS}">`
     + `<cx:chartData>${data.map(([id, dims]) => `<cx:data id="${id}">${dims}</cx:data>`).join('')}</cx:chartData>`
-    + `<cx:chart>${title(titleText, titlePt)}<cx:plotArea><cx:plotAreaRegion>${plot}</cx:plotAreaRegion>${axesXml}</cx:plotArea>`
+    + `<cx:chart>${titleXml}<cx:plotArea><cx:plotAreaRegion>${plot}</cx:plotAreaRegion>${axesXml}</cx:plotArea>`
     + `${legend ? `<cx:legend pos="${legend}" align="ctr" overlay="0"/>` : ''}</cx:chart>`
     + `${spPr(`${fill(COLOR.paper)}<a:ln><a:noFill/></a:ln>`)}${txPr(textPt)}</cx:chartSpace>`;
 }

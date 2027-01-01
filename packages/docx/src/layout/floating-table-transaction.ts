@@ -64,9 +64,9 @@ export function resolvePointSpaceFloatingTableBoxPt(
   const verticalFrame = positioning.vertAnchor === 'page'
     ? frames.page
     : positioning.vertAnchor === 'margin' ? frames.margin : frames.text;
-  const x = positioning.xAlign
+  const x = (positioning.hangPt ?? 0) + (positioning.xAlign
     ? alignedHorizontal(positioning.xAlign, horizontalFrame.xPt, endX(horizontalFrame), widthPt)
-    : horizontalFrame.xPt + positioning.xPt;
+    : horizontalFrame.xPt + positioning.xPt);
   let y = positioning.yAlign && positioning.vertAnchor !== 'text'
     ? alignedVertical(positioning.yAlign, verticalFrame.yPt, endY(verticalFrame), heightPt)
     : verticalFrame.yPt + positioning.yPt;

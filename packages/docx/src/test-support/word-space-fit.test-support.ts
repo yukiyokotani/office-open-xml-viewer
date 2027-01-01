@@ -13,6 +13,7 @@ import { acquireParagraphLayout } from '../layout/paragraph.js';
 import { createTextLayoutService, type ResolvedFontMetric } from '../layout/text.js';
 import { buildSegments, layoutLines, type LayoutTextSeg, type LineLayoutEnvironment } from '../line-layout.js';
 import { paragraphAcquisitionInput } from '../parser-model.js';
+import type { DocGridCtx } from '../line-breaker/model.js';
 import type { DocParagraph, DocRun, DocxDocumentModel, DocxTextRun } from '../types.js';
 
 export interface Variant {
@@ -190,6 +191,8 @@ export interface StubParagraph {
   readonly justification: 'left' | 'both' | 'distribute' | 'center' | 'thaiDistribute' | 'lowKashida';
   /** Build uncached text services (for measurement counting). */
   readonly freshServices?: boolean;
+  /** `w:docGrid` of layoutStubParagraph. */
+  readonly characterGrid?: DocGridCtx;
   /** Custom tab stops of the retained paragraph. */
   readonly tabStops?: readonly import('../types.js').TabStop[];
 }
@@ -267,7 +270,7 @@ export function layoutStubParagraph(paragraph: StubParagraph) {
   const segments = buildStubSegments(paragraph);
   const justified = paragraph.justification === 'both' || paragraph.justification === 'distribute';
   return layoutLines(canvas, segments, paragraph.bandPt, 0, 1, [], undefined, {}, 0, undefined,
-    undefined, 36, 0, false, justified, paragraph.justification === 'distribute', undefined,
+    paragraph.characterGrid, 36, 0, false, justified, paragraph.justification === 'distribute', undefined,
     'bounded', undefined, paragraph.overflowPunct === true).map((line) => line.segments.map((segment) => ({
     text: (segment as LayoutTextSeg).text ?? '',
     width: Math.round(segment.measuredWidth * 1e6) / 1e6,

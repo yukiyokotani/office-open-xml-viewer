@@ -59,11 +59,9 @@ describe('Node openers and legacy model sources', () => {
   });
 
   // MS-DOC 2.6.1 sprmCShd80 (0x4866) with a hatch pattern, blue on
-  // red, is valid character shading that the direct reader does not support:
-  // its atomic gate rejects the whole model. A break control is a character
-  // with its own piece formatting, so formatting confined to that one control
-  // must reach the same gate as text, a tab or a line break, not be emitted as
-  // a plain break.
+  // red, is valid character shading that the direct reader does not support.
+  // A break control is a character with its own piece formatting; the shading
+  // is left out there as on text, and the break and the text stay.
   const hatchedShading = concat(little16(0x4866), little16(2 | 6 << 5 | 14 << 10));
   const confinedToControl = (text: string) => buildDocFixture({ text, formattingRuns: [
     { end: 1, properties: new Uint8Array() },
@@ -72,22 +70,22 @@ describe('Node openers and legacy model sources', () => {
   ] });
   const bodyTypes = (document: { body: unknown[] }) => (document.body as { type: string }[]).map(element => element.type);
 
-  it('reject unsupported character formatting confined to a line-break control', async () => {
-    await expect(materializeDocxDocument(confinedToControl('A\u000bB\r'), { legacyDoc: testDocSource() }))
-      .rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'doc', reason: 'source-subset' } });
+  it('leave out unsupported character formatting confined to a line-break control', async () => {
+    const [marked, plain] = await Promise.all([confinedToControl('A\u000bB\r'), buildDocFixture({ text: 'A\u000bB\r' })]
+      .map(bytes => materializeDocxDocument(bytes, { legacyDoc: testDocSource() })));
+    expect(marked!.body).toEqual(plain!.body);
   });
 
   it.each([
     { kind: 'page', control: '\f' },
     { kind: 'column', control: '\u000e' },
-  ])('reject unsupported character formatting confined to a $kind break', async ({ kind, control }) => {
+  ])('leave out unsupported character formatting confined to a $kind break', async ({ kind, control }) => {
     const source = testDocSource();
-    await expect(materializeDocxDocument(confinedToControl(`A${control}B\r`), { legacyDoc: source }))
-      .rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'doc', reason: 'source-subset' } });
-    // The gate rejects this input only: the same source still opens a valid
-    // document whose plain break of the same kind is kept in the model.
+    const marked = await materializeDocxDocument(confinedToControl(`A${control}B\r`), { legacyDoc: source });
     const plain = await materializeDocxDocument(buildDocFixture({ text: `A${control}B\r` }), { legacyDoc: source });
     expect(bodyTypes(plain)).toContain(`${kind}Break`);
+    expect(bodyTypes(marked)).toEqual(bodyTypes(plain));
+    expect(JSON.stringify(marked.body)).toContain('"B"');
   });
 
   // MS-DOC 2.6.4 sprmSTextFlow (0x5033) carries an MS-ODRAW 2.4.5 MSOTXFL.
@@ -169,14 +167,14 @@ describe('Node openers and legacy model sources', () => {
       .rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'doc', reason: 'source-subset' } });
   });
 
-  it('keep horizontal-in-vertical text admitted only in tbRl sections', async () => {
+  it('keep horizontal-in-vertical text in every section flow', async () => {
     // MS-DOC 2.6.1 sprmCFELayout: FarEastLayoutOperand cb 6, UFEL fTNY, ID.
     const tny = concat(little16(0xca78), new Uint8Array([6, 1, 0, 0, 0, 0, 0]));
     const withFlow = (flow: number) => buildDocFixture({ text: 'Body\r', characterProperties: tny, sectionProperties: textFlow(flow) });
     const vertical = await loadDoc(withFlow(1));
     expect(JSON.stringify(vertical.body)).toContain('"eastAsianVert":true');
     for (const flow of [0, 2, 3, 4, 5]) {
-      await expect(loadDoc(withFlow(flow)), `MSOTXFL ${flow}`).rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'doc', reason: 'source-subset' } });
+      expect(JSON.stringify((await loadDoc(withFlow(flow))).body), `MSOTXFL ${flow}`).toContain('"Body"');
     }
   });
 

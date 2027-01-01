@@ -300,7 +300,14 @@ pub(crate) fn render_runs_md(runs: &[TextRun], out: &mut MarkdownWriter) {
             // (two trailing spaces + newline).
             TextRun::Break { .. } => markup("  \n", out, &mut line_start),
             // Equations have no faithful markdown form; emit their flattened text.
-            TextRun::Math { nodes, .. } => text(&nodes_to_text(nodes), out, &mut line_start),
+            TextRun::Math {
+                nodes, continues, ..
+            } => {
+                if *continues {
+                    markup("  \n", out, &mut line_start);
+                }
+                text(&nodes_to_text(nodes), out, &mut line_start);
+            }
             TextRun::Text(t) => {
                 let raw = &t.text;
                 // Empty / whitespace-only runs (separators between formatted
@@ -604,7 +611,8 @@ mod tests {
                     ..ChartSeries::default()
                 }],
                 ..ChartModel::default()
-            },
+            }
+            .into(),
         };
         let mut out = MarkdownWriter::new(u64::MAX);
 

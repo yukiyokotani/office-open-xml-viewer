@@ -293,6 +293,12 @@ function overlaps(a: LayoutRect, b: LayoutRect, operandMagnitude = 0): boolean {
     && strictlyLessBeyondLayoutPrecision(b.yPt, a.yPt + a.heightPt, operandMagnitude);
 }
 
+/** The part of `bounds` in the inline extent of `domain`. */
+function withinInlineExtent(domain: LayoutRect, bounds: LayoutRect): LayoutRect {
+  const xPt = Math.max(domain.xPt, bounds.xPt);
+  return { ...bounds, xPt, widthPt: Math.max(0, Math.min(domain.xPt + domain.widthPt, bounds.xPt + bounds.widthPt) - xPt) };
+}
+
 function contains(outer: LayoutRect, inner: LayoutRect): boolean {
   return atMostWithinLayoutPrecision(outer.xPt, inner.xPt)
     && atMostWithinLayoutPrecision(outer.yPt, inner.yPt)
@@ -1144,9 +1150,19 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout, seal: boole
         const distinctNoteStories = firstDomain?.id !== secondDomain?.id
           && (firstDomain?.kind === 'footnote' || firstDomain?.kind === 'endnote')
           && (secondDomain?.kind === 'footnote' || secondDomain?.kind === 'endnote');
+        // A body table wider than its column lies over the next one, over its
+        // body text and its notes alike: only the column's own notes stop it.
+        const boundsOf = (candidate: PaintNode, domain: FlowDomain | undefined): LayoutRect =>
+          bodyAndNote && domain?.kind === 'body' && candidate.kind === 'table'
+            ? withinInlineExtent(domain.logicalBounds, candidate.flowBounds) : candidate.flowBounds;
+        // A mark that joins the next section (WORD_SECTION_MARK_DRAWINGS_JOIN_NEXT)
+        // has no line: after a space that runs on under the notes it lies
+        // among them and covers nothing.
+        const bodyNode = firstDomain?.kind === 'body' ? first : second;
+        if (bodyAndNote && bodyNode.flowBounds.heightPt === 0) continue;
         if (
           (sameDomain || bodyAndNote || distinctNoteStories)
-          && overlaps(first.flowBounds, second.flowBounds, pageMagnitudePt)
+          && overlaps(boundsOf(first, firstDomain), boundsOf(second, secondDomain), pageMagnitudePt)
         ) {
           throw new LayoutInvariantError('FLOW_OVERLAP', `${first.id} overlaps ${second.id}`);
         }

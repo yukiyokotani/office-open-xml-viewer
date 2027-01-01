@@ -1,5 +1,6 @@
 import { recordFinalViewUsages } from './document-content.js';
-import { attachFinalViewSource } from './layout/final-view-source.js';
+import { buildDocxCompatProfile } from './layout/compat-profile.js';
+import { attachFinalViewSource, type FinalViewPlaces, type FinalViewRunPlace } from './layout/final-view-source.js';
 import type { DocParagraph, DocRun, DocxDocumentModel, HeadersFooters } from './types.js';
 import { docxRenderedFontFamilies } from './document-content.js';
 import { docxScriptCjkLanguage } from './font-plan.js';
@@ -9,6 +10,8 @@ import { docDefaultFontSizePt } from './layout/measurement-environment.js';
 import {
   normalizeInternalDocumentModel,
   normalizeOwnedInternalDocumentModel,
+  paragraphsOfMarkupOnly,
+  noteShapeHostRuns,
   documentTypographySettingsInput,
   paragraphAcquisitionInput,
   reservedNoteSeparatorParagraphAcquisitionInput,
@@ -18,6 +21,7 @@ import {
   documentPageObjects,
   producerDocumentSettings,
   runsProjectWithoutSource,
+  type InternalDocParagraph,
   type InternalShapeRun,
   type RetainedParagraphInput,
   type NormalizedDocumentInput,
@@ -49,6 +53,7 @@ import {
   type LayoutTableAcquisitionFact,
 } from './layout/layout-source-store.js';
 import { paginatedFlowHasPaginationDependentFields } from './layout/pagination-fields.js';
+import { hasReferenceField } from './layout/reference-fields.js';
 import { deepFreezePlainData } from './layout/plain-data.js';
 import { projectDocumentSnapshotResources } from './layout/production-paint-resources.js';
 import { sourceKey } from './layout/source-key.js';
@@ -80,6 +85,8 @@ export interface LayoutSourceModelAdapter {
 export interface FinalViewModel {
   readonly document: DocxDocumentModel;
   readonly blocks: readonly FinalViewBlocks[];
+  /** Absent where every paragraph is at the same path in the markup view. */
+  readonly places?: FinalViewPlaces;
 }
 
 export type FinalViewBlocks =
@@ -110,10 +117,46 @@ interface OwnedFinalView {
   readonly document: DocxDocumentModel;
   /** Index in the markup view's body of each block taken from there. */
   readonly markupIndices: ReadonlyMap<number, number>;
+  readonly places: FinalViewPlaces;
+  /** Lengths of the two bodies as sent. */
+  readonly hostIndices: readonly [final: number, markup: number];
 }
 
-/** Give the final view its body. `markupBody` is still as parsed. */
-function ownedFinalView(finalView: FinalViewModel, markupBody: readonly BodyElement[]): OwnedFinalView {
+/** The places with those of the paragraph that layout appends to each body
+ * for the shapes of the notes it references (parser-model.ts). */
+function withNoteShapePlaces(
+  { sections, stories, noteShapes = [] }: FinalViewPlaces,
+  final: DocxDocumentModel,
+  markup: DocxDocumentModel,
+): FinalViewPlaces {
+  const hosted = noteShapeHostRuns(final);
+  if (hosted.length === 0) return { sections, stories };
+  const [finalHost, markupHost] = [final.body.length, markup.body.length];
+  const markupRuns = new Map(noteShapeHostRuns(markup).map(({ note, first }) => [note, first]));
+  const moved = new Map(noteShapes.map(([note, run, place]) => [`${note} ${run}`, place]));
+  const firstRuns = new Map(hosted.map(({ note, first }) => [note, first]));
+  const runs = hosted.flatMap(({ note, first, count }) => Array.from({ length: count }, (_, run): FinalViewRunPlace => {
+    const place = moved.has(`${note} ${run}`) ? moved.get(`${note} ${run}`)! : run;
+    const start = markupRuns.get(note);
+    return [first + run, 0, place === null || start === undefined ? null : [[markupHost], start + place]];
+  }));
+  return {
+    sections,
+    stories: [
+      { story: 'body', storyInstance: 'body', paragraphs: [[[finalHost], [markupHost], runs]] },
+      // A box among the shapes is named after its note until its host is known.
+      ...stories.map((story) => ({
+        ...story,
+        storyInstance: story.storyInstance.replace(/noteShapes:(\w+:[^:]*):\.(\d+)/, (_, note: string, run: string) =>
+          `body:body:${finalHost}.${(firstRuns.get(note) ?? 0) + Number(run)}`),
+      })),
+    ],
+  };
+}
+
+/** Give the final view its body. `markup` is still as parsed. */
+function ownedFinalView(finalView: FinalViewModel, markup: DocxDocumentModel): OwnedFinalView {
+  const markupBody = markup.body;
   const body: BodyElement[] = [];
   const markupIndices = new Map<number, number>();
   for (const blocks of finalView.blocks) {
@@ -126,13 +169,27 @@ function ownedFinalView(finalView: FinalViewModel, markupBody: readonly BodyElem
       body.push(detachedBlock(markupBody[index]!));
     }
   }
-  return { document: { ...finalView.document, body }, markupIndices };
+  const document = { ...finalView.document, body };
+  return {
+    document,
+    markupIndices,
+    hostIndices: [body.length, markupBody.length],
+    places: withNoteShapePlaces(finalView.places ?? { sections: [], stories: [] }, document, markup),
+  };
+}
+
+/** Record which blocks of the graph that becomes the markup view's store the
+ * final view does not share. */
+function recordMarkupOnly({ body }: DocxDocumentModel, final: OwnedFinalView | undefined): void {
+  if (!final) return;
+  const shared = new Set(final.markupIndices.values());
+  body.forEach((element, index) => { if (!shared.has(index)) paragraphsOfMarkupOnly.add(element); });
 }
 
 /** Pair the store of the final view with the markup view's. */
 function attachOwnedFinalView(
   markup: LayoutSourceStore,
-  { document, markupIndices }: OwnedFinalView,
+  { document, markupIndices, places, hostIndices }: OwnedFinalView,
 ): void {
   const retainedInput: RetainedParagraphInput = ({ story, storyInstance, path }) => {
     const index = story === 'body' ? markupIndices.get(path[0]!) : undefined;
@@ -140,7 +197,10 @@ function attachOwnedFinalView(
     const block = markup.blocks.resolve({ story, storyInstance, path: [index, ...path.slice(1)] });
     return block.type === 'paragraph' ? block as unknown as ReturnType<RetainedParagraphInput> : undefined;
   };
-  attachFinalViewSource(markup, sealedOwnedModel(document, retainedInput));
+  attachFinalViewSource(markup, sealedOwnedModel(document, retainedInput), {
+    ...places,
+    blocks: new Map([...markupIndices, hostIndices]),
+  });
 }
 
 const adapters = new WeakMap<object, LayoutSourceModelAdapter>();
@@ -231,10 +291,8 @@ function traverseParagraphSources(
         // the public run union. Advance public identity only for retained runs so
         // text-box story identities remain aligned with parser acquisition.
         let publicRunIndex = 0;
-        retained.runs.forEach((run, authoredRunIndex) => {
-          if (run.type === 'unavailableDrawing') return;
-          const publicRun = element.runs[publicRunIndex++] as DocRun | undefined;
-          if (run.type !== 'shape' || publicRun?.type !== 'shape') return;
+        const visitTextBox = (publicRun: DocRun | undefined, authoredRunIndex: number): void => {
+          if (publicRun?.type !== 'shape') return;
           const content = (publicRun as InternalShapeRun).textBoxContent;
           if (!content) return;
           const textBoxRoot: SourceRef = {
@@ -244,6 +302,15 @@ function traverseParagraphSources(
           };
           retainStory(content as BodyElement[], textBoxRoot);
           visitBody(content as BodyElement[], textBoxRoot);
+        };
+        retained.runs.forEach((run, authoredRunIndex) => {
+          if (run.type === 'unavailableDrawing') return;
+          const publicRun = element.runs[publicRunIndex++] as DocRun | undefined;
+          if (run.type === 'shape') visitTextBox(publicRun, authoredRunIndex);
+        });
+        // Note shapes the paragraph carries, numbered after its runs.
+        (element as InternalDocParagraph).__carriedAnchorRuns?.forEach((run, index) => {
+          visitTextBox(run, retained.runs.length + index);
         });
       } else if (element.type === 'table') {
         retainTable(element, { ...root, path });
@@ -558,7 +625,8 @@ export function layoutSourceModelAdapterFromOwnedModel(
 ): LayoutSourceModelAdapter {
   const cached = adapters.get(publicInput);
   if (cached) return cached;
-  const ownedFinal = finalView && ownedFinalView(finalView, publicInput.body);
+  const ownedFinal = finalView && ownedFinalView(finalView, publicInput);
+  recordMarkupOnly(ownedLayoutInput, ownedFinal);
   const normalizedPublic = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(publicInput));
   const normalizedPrivate = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(ownedLayoutInput));
   const adapter = buildLayoutSourceModelAdapter(normalizedPublic, normalizedPrivate, true, publicInput, capabilities);
@@ -576,7 +644,8 @@ export function layoutSourceStoreFromOwnedModel(
   ownedLayoutInput: DocxDocumentModel,
   finalView?: FinalViewModel,
 ): LayoutSourceStore {
-  const ownedFinal = finalView && ownedFinalView(finalView, ownedLayoutInput.body);
+  const ownedFinal = finalView && ownedFinalView(finalView, ownedLayoutInput);
+  recordMarkupOnly(ownedLayoutInput, ownedFinal);
   const source = sealedOwnedModel(ownedLayoutInput);
   if (ownedFinal) attachOwnedFinalView(source, ownedFinal);
   return source;
@@ -677,6 +746,8 @@ function buildLayoutSourceModelAdapter(
     privateDocument.body,
     footnotes,
     [...storyBodies(privateDocument), ...endnotes.map((note) => note.content), ...separatorStories],
+    [privateDocument.section.pageNumType, ...privateDocument.body.map((element) => (
+      element.type === 'sectionBreak' ? element.pageNumType : null))].some((numbers) => numbers?.start != null || numbers?.fmt != null),
   );
   // One model walk yields both facts (vertical-render-capability.ts). It
   // stops at a vertical section, as the vertical-only walk did before
@@ -714,7 +785,8 @@ function buildLayoutSourceModelAdapter(
     ...(producerDocumentSettings(privateDocument).__plainFontLineBoxes === true ? { plainLineBoxes: true } : {}),
     ...(producerDocumentSettings(privateDocument).__libreOfficeLineBoxes === true ? { libreOfficeLineBoxes: true } : {}),
     ...(producerDocumentSettings(privateDocument).__libreOfficeMsWordGridMetrics === true ? { libreOfficeMsWordGridMetrics: true } : {}),
-    ...(producerDocumentSettings(privateDocument).__libreOfficeNoExternalLeading === true ? { libreOfficeNoExternalLeading: true } : {}),
+    ...(producerDocumentSettings(privateDocument).__libreOfficeNoExternalLeading === true
+      || buildDocxCompatProfile(producerDocumentSettings(privateDocument)).leavesOutLineGap ? { noExternalLeading: true } : {}),
   };
 
   // Acquire while parser sidecars are still attached. On the builder-owned
@@ -725,10 +797,22 @@ function buildLayoutSourceModelAdapter(
   const paragraphFacts: LayoutParagraphAcquisitionFact[] = [];
   const tableFacts: LayoutTableAcquisitionFact[] = [];
   const textBoxStories: { source: SourceRef; body: BodyElement[] }[] = [];
+  const referenceParagraphs: SourceRef[] = [];
+  const bookmarkParagraphs: { source: SourceRef; names: string[] }[] = [];
+  const styleReferences = (privateDocument as import('./parser-model.js').InternalDocxDocumentModel).__styleReferences;
   traverseParagraphSources(privateDocument, privateProjections, (paragraph, source, retained) => {
     const key = sourceKey(source);
     if (paragraphInputs.has(key)) throw new Error(`Duplicate paragraph source: ${key}`);
     paragraphInputs.set(key, retained);
+    if (hasReferenceField(retained)) {
+      referenceParagraphs.push(deepFreezePlainData({ ...source, path: [...source.path] }));
+    }
+    const { __bookmarksBefore: before = [], bookmarks = [] } = paragraph as InternalDocParagraph;
+    if (source.story === 'body' && before.length + bookmarks.length > 0) {
+      // Those of a hidden paragraph before a break stand on the page before it.
+      const next = privateDocument.body[source.path[0]! + 1]?.type;
+      bookmarkParagraphs.push({ source, names: [...before, ...next === 'pageBreak' || next === 'columnBreak' ? [] : bookmarks] });
+    }
     if (collectRunLanguage && !carriesRunLanguage) {
       // (Classified only where the mark or numbering level holds language fields.)
       const markFacts = (paragraph as { paragraphMarkFontFacts?: Readonly<Record<string, unknown>> | null })
@@ -1010,6 +1094,10 @@ function buildLayoutSourceModelAdapter(
     hasPaginationFields,
     requiresDomVerticalGlyphLayout,
     carriesRunLanguage,
+    ...(styleReferences ? { styleReferences: Object.freeze([...styleReferences]) } : {}),
+    ...(referenceParagraphs.length > 0
+      ? { referenceParagraphs: Object.freeze(referenceParagraphs), bookmarkParagraphs: deepFreezePlainData(bookmarkParagraphs) }
+      : {}),
     fatalParse: fatalParse === null ? null : deepFreezePlainData(fatalParse),
   });
   const adapter = Object.freeze({ document: publicInput.document, source });

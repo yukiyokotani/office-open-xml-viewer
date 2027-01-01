@@ -111,6 +111,9 @@ pub(super) fn project(
     let mut cf12_left: Option<(usize, (u16, u16), usize)> = None;
     // A CFEx with fIsCF12 waiting for its CF12: (format, anchor).
     let mut extension: Option<(usize, (u16, u16))> = None;
+    // LibreOffice writes the CondFmt of a rule BIFF8 cannot hold (a data bar,
+    // a colour scale, an icon set) without its CF.
+    const MISSING_RULES: &str = "XLS conditional format lacks its rules";
     let incomplete = |classic: &usize, cf12: &Option<(usize, (u16, u16), usize)>| {
         *classic != 0 || cf12.is_some_and(|(_, _, left)| left != 0)
     };
@@ -121,7 +124,7 @@ pub(super) fn project(
         match *kind {
             0x01b0 | 0x0879 => {
                 if incomplete(&classic_left, &cf12_left) {
-                    return Err(unsupported("XLS conditional format lacks its rules"));
+                    crate::rejection::skipped(MISSING_RULES);
                 }
                 let (format, ccf, id, anchor) = if *kind == 0x01b0 {
                     cond_fmt(data)?
@@ -166,12 +169,12 @@ pub(super) fn project(
                     *left -= 1;
                     (*format, *anchor)
                 };
-                let rule = cf12(data, context, anchor, dxfs)?;
-                output[format].rules.push(rule);
+                let rule = with_text(cf12(data, context, anchor, dxfs))?;
+                output[format].rules.extend(rule);
             }
             0x087b => {
                 if incomplete(&classic_left, &cf12_left) {
-                    return Err(unsupported("XLS conditional format lacks its rules"));
+                    crate::rejection::skipped(MISSING_RULES);
                 }
                 if u16_at(data, 0)? != 0x087b {
                     return Err(unsupported("invalid XLS CFEx header"));
@@ -185,9 +188,8 @@ pub(super) fn project(
                     .ok_or_else(|| unsupported("duplicate XLS CondFmt identifier"))?;
                 match is_cf12 {
                     0 => {
-                        if let Some(rule) = cfex(data, classic, context, dxfs)? {
-                            output[classic.format].rules.push(rule);
-                        }
+                        let rule = with_text(cfex(data, classic, context, dxfs))?;
+                        output[classic.format].rules.extend(rule.flatten());
                     }
                     1 => {
                         if data.len() != 18 {
@@ -205,7 +207,7 @@ pub(super) fn project(
         return Err(unsupported("XLS CFEx lacks its CF12 record"));
     }
     if incomplete(&classic_left, &cf12_left) {
-        return Err(unsupported("XLS conditional format lacks its rules"));
+        crate::rejection::skipped(MISSING_RULES);
     }
     if classics
         .iter()
@@ -214,6 +216,18 @@ pub(super) fn project(
         classic_rules(classics, context, &mut output, dxfs)?;
     }
     Ok(output)
+}
+
+/// A rule, or `None` for one with a formula the decompiler has no text for:
+/// the workbook opens without it.
+fn with_text<T>(rule: Result<T, String>) -> Result<Option<T>, String> {
+    match rule {
+        Err(error) if formula::without_text(&error) => {
+            crate::rejection::skipped("XLS conditional formatting formula without a projection");
+            Ok(None)
+        }
+        rule => rule.map(Some),
+    }
 }
 
 /// CF rules of a worksheet without CFEx records, as Excel 2003 and other
@@ -238,12 +252,17 @@ fn classic_rules(
     let mut priority = 0;
     for classic in classics {
         for rule in classic.rules.into_iter().flatten() {
+            if !matches!(rule.ct, 1 | 2) {
+                // LibreOffice writes 0 for a rule BIFF8 has no type for.
+                crate::rejection::skipped("invalid XLS conditional formatting rule type");
+                continue;
+            }
             priority += 1;
             let dxf_id = push_dxf(dxfs, rule.dxf)?;
             // icfTemplate names the plain rules after ct: cell value 0,
             // formula 1 (2.4.43 CF12).
             let template = u16::from(rule.ct == 2);
-            output[classic.format].rules.push(condition(
+            let rule = condition(
                 rule.ct,
                 rule.cp,
                 rule.rgce1,
@@ -255,7 +274,8 @@ fn classic_rules(
                 true,
                 dxf_id,
                 context,
-            )?);
+            );
+            output[classic.format].rules.extend(with_text(rule)?);
         }
     }
     Ok(())
@@ -491,7 +511,8 @@ fn condition(
             crate::rejection::ignored_value(TEMPLATE);
             expression(cp, rgce1, rgce2, &formula, dxf_id, priority, stop_if_true)
         }
-        // CF 2.4.42 ct is 1 or 2; `cf12` projects its other types.
+        // CF 2.4.42 ct is 1 or 2; `cf12` projects its other types and
+        // `classic_rules` leaves an undefined one out.
         _ => Err(unsupported("invalid XLS conditional formatting rule type")),
     }
 }
@@ -940,14 +961,12 @@ fn databar(
         *data.get(4).ok_or_else(truncated)?,
         *data.get(5).ok_or_else(truncated)?,
     );
-    // The model's data bar is drawn from the left across the full cell
-    // width with the value shown. Excel's PDF of a workbook whose CFDatabar
-    // stores flags 0 and lengths 0..100 shows left-to-right gradient bars
-    // with the cell values, and Excel stores flags 2 for a bar whose value
-    // is hidden ("show bar only"; its PDF prints the bars alone). The model
-    // states neither that option, the direction (bit 0) nor other bar
-    // lengths, so such a rule is drawn as the model's bar.
-    if flags & 0x03 != 0 || minimum != 0 || maximum != 100 {
+    // The model's data bar is drawn from the left. Excel's PDF of a workbook whose CFDatabar stores flags 0 and
+    // lengths 0..100 shows left-to-right gradient bars with the cell values,
+    // and Excel stores flags 2 for a bar whose value is hidden ("show bar
+    // only"; its PDF prints the bars alone). The model does not state
+    // the direction (bit 0), so such a rule is drawn as the model's bar.
+    if flags & 0x01 != 0 {
         crate::rejection::approximated("unsupported XLS data bar display", ());
     }
     let color = color(data, 6, context)?;
@@ -958,10 +977,13 @@ fn databar(
             color,
             min,
             max,
+            lengths: ((minimum, maximum) != (0, 100)).then_some((minimum, maximum)),
+            axis: None,
             priority,
             // CF12 data bars have no fill-type field; Excel draws them with
             // its 2007 gradient (observed in the same PDF).
             gradient: true,
+            hide_value: flags & 0x02 != 0,
             active_formula: None,
             // BIFF has no linked x14 extension facts.
             ext_threshold_formula: false,
@@ -1012,12 +1034,8 @@ fn multistate(
     if states != expected {
         return Err(unsupported("unsupported XLS icon set display"));
     }
-    // fIconOnly (bit 0) hides the cell value, which the model's icon set
-    // cannot state: the icon is drawn beside the value. The other bits but
-    // fReverse (bit 2) are reserved and "MUST be ignored".
-    if flags & 0x01 != 0 {
-        crate::rejection::approximated("unsupported XLS icon set display", ());
-    }
+    // Of the bits but fIconOnly (bit 0) and fReverse (bit 2) MS-XLS says that
+    // they are reserved and "MUST be ignored".
     let mut offset = 6;
     let mut cfvos = Vec::with_capacity(states);
     for _ in 0..states {
@@ -1038,6 +1056,7 @@ fn multistate(
             reverse: flags & 0x04 != 0,
             priority,
             custom_icons: None,
+            hide_value: flags & 0x01 != 0,
             active_formula: None,
             stop_if_true: false,
         },
@@ -1581,34 +1600,21 @@ mod tests {
     }
 
     #[test]
-    fn display_options_the_model_cannot_state_draw_the_models_rule() {
+    fn display_options_hide_the_value_or_draw_the_models_rule() {
         take_best_effort();
-        // fIconOnly: the icons are drawn beside the values.
-        let plain = project_records(&[
-            (0x0879, cond_fmt12(1)),
-            (0x087a, cf12(6, 4, 0, &[], &icon_set(0x04, 1))),
-        ])
-        .unwrap();
-        assert!(take_best_effort().is_empty());
         let icon_only = project_records(&[
             (0x0879, cond_fmt12(1)),
             (0x087a, cf12(6, 4, 0, &[], &icon_set(0x05, 1))),
         ])
         .unwrap();
-        assert_eq!(
-            take_best_effort(),
-            [(BestEffort::Approximated, "unsupported XLS icon set display")]
-        );
-        assert_eq!(
-            serde_json::to_value(&icon_only).unwrap(),
-            serde_json::to_value(&plain).unwrap()
-        );
+        assert!(take_best_effort().is_empty());
         assert!(matches!(
             &icon_only[0].rules[0],
-            xlsx_model::CfRule::IconSet { reverse: true, icon_set, .. } if icon_set == "3Signs"
+            xlsx_model::CfRule::IconSet { reverse: true, hide_value: true, icon_set, .. }
+                if icon_set == "3Signs"
         ));
-        // A data bar that hides its value (flags 2), runs from the right
-        // (flags 1) or has other lengths is the model's bar.
+        // A data bar that runs from the right (flags 1) is the
+        // model's bar; other lengths than 0 and 100 are kept.
         let bar = |flags: u8, minimum: u8, maximum: u8| {
             let mut bar = vec![0, 0, 0, flags, minimum, maximum];
             bar.extend(rgb(1, 2, 3));
@@ -1620,16 +1626,19 @@ mod tests {
         assert!(take_best_effort().is_empty());
         assert_eq!(plain[0]["rules"][0]["type"], "dataBar");
         assert_eq!(plain[0]["rules"][0]["color"], "#010203");
-        for (flags, minimum, maximum) in [(2, 0, 100), (1, 0, 100), (0, 10, 90)] {
-            assert_eq!(
-                serde_json::to_value(bar(flags, minimum, maximum)).unwrap(),
-                plain
-            );
-            assert_eq!(
-                take_best_effort(),
-                [(BestEffort::Approximated, "unsupported XLS data bar display")]
-            );
-        }
+        let mut bar_only = plain.clone();
+        bar_only[0]["rules"][0]["hideValue"] = true.into();
+        assert_eq!(serde_json::to_value(bar(2, 0, 100)).unwrap(), bar_only);
+        assert!(take_best_effort().is_empty());
+        let mut shorter = plain.clone();
+        shorter[0]["rules"][0]["lengths"] = serde_json::json!([10, 90]);
+        assert_eq!(serde_json::to_value(bar(0, 10, 90)).unwrap(), shorter);
+        assert!(take_best_effort().is_empty());
+        assert_eq!(serde_json::to_value(bar(1, 0, 100)).unwrap(), plain);
+        assert_eq!(
+            take_best_effort(),
+            [(BestEffort::Approximated, "unsupported XLS data bar display")]
+        );
     }
 
     /// DXFN12 body: a DXFN that changes nothing, then an XFExtNoFRT with
@@ -1821,6 +1830,60 @@ mod tests {
         ));
     }
 
+    /// LibreOffice writes the CondFmt of a data bar, a colour scale or an icon
+    /// set without a CF, and a CF of type 0 for some other rules.
+    #[test]
+    fn rules_biff8_cannot_hold_leave_the_others() {
+        let formula = [0x1d, 1];
+        let formats = project_records(&[
+            (0x01b0, cond_fmt(1, 1)),
+            (0x01b0, cond_fmt(2, 1)),
+            (0x01b1, cf(0, 0, &[])),
+            (0x01b0, cond_fmt(3, 1)),
+            (0x01b1, cf(2, 0, &formula)),
+            (0x0879, cond_fmt12(2)),
+        ])
+        .unwrap();
+        let rules: Vec<_> = formats.iter().map(|format| format.rules.len()).collect();
+        assert_eq!(rules, [0, 0, 1, 0]);
+    }
+
+    /// A formula rule naming a defined name the workbook lacks, or an add-in
+    /// function, is left out of its format; the rule beside it stays.
+    #[test]
+    fn rules_whose_formula_has_no_text_are_left_out() {
+        let name = [0x43, 1, 0, 0, 0];
+        let function = [0x59, 0, 0, 1, 0, 0, 0];
+        let known = [0x1d, 1];
+        for unknown in [&name[..], &function] {
+            let formats = project_records(&[
+                (0x01b0, cond_fmt(1, 2)),
+                (0x01b1, cf(2, 0, unknown)),
+                (0x01b1, cf(2, 0, &known)),
+            ])
+            .unwrap();
+            assert!(matches!(
+                formats[0].rules[..],
+                [xlsx_model::CfRule::Expression { priority: 2, .. }]
+            ));
+            let formats = project_records(&[
+                (0x01b0, cond_fmt(1, 1)),
+                (0x01b1, cf(2, 0, unknown)),
+                (0x087b, cf_ex(1, 0, 1, 0, &[])),
+                (0x0879, cond_fmt12(2)),
+                (0x087a, cf12(6, 4, 0, unknown, &icon_set(0, 1))),
+                (0x087a, cf12(6, 4, 0, &known, &icon_set(0, 1))),
+            ])
+            .unwrap();
+            let rules: Vec<_> = formats.iter().map(|format| format.rules.len()).collect();
+            assert_eq!(rules, [0, 1]);
+        }
+        // A formula that cannot be read still rejects.
+        assert!(
+            project_records(&[(0x01b0, cond_fmt(1, 1)), (0x01b1, cf(2, 0, &name[..3])),]).is_err()
+        );
+    }
+
     #[test]
     fn unprojected_rules_are_rejected() {
         let valid = cf12(6, 4, 0, &[], &icon_set(0, 1));
@@ -1843,10 +1906,9 @@ mod tests {
                 (0x0879, cond_fmt12(1)),
                 (0x087a, cf12(6, 3, 0, &[], &icon_set(0, 1))),
             ],
-            // Missing and orphan rules.
-            vec![(0x0879, cond_fmt12(2)), (0x087a, valid.clone())],
+            // An orphan rule.
             vec![(0x087a, valid.clone())],
-            // A CondFmt without rules; a formula rule without a formula.
+            // A truncated CondFmt; a formula rule without a formula.
             vec![(0x01b0, vec![0; 20])],
             vec![(0x0879, cond_fmt12(1)), (0x087a, cf12(2, 1, 0, &[], &[]))],
         ] {

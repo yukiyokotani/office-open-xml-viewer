@@ -50,7 +50,7 @@ it.each(['main', 'worker'] as const)('rasterizes SVG through the supported %s de
   expect(images.size).toBe(1);
   expect(written).toEqual([[230, 230, 230, 255, 230, 230, 230, 255]]);
   if (realm === 'worker') expect(workerDecoder).toHaveBeenCalledWith(expect.any(Blob), {
-    targetWidthPx: 2, targetHeightPx: 1,
+    targetWidthPx: 2, targetHeightPx: 1, maxPixels: MAX_IMAGE_EFFECT_BASE_PIXELS,
   });
 });
 
@@ -131,12 +131,11 @@ describe('aspect-mismatched SVG pictures (#1950)', () => {
     expect([...images.values()][0]).toBeInstanceOf(HostImage);
   });
 
-  it('still rejects a worker SVG raster beyond the coverage grid', async () => {
+  it('still leaves out a worker SVG raster beyond the coverage grid', async () => {
     vi.stubGlobal('Image', undefined);
     const close = vi.fn();
     const oversized = vi.fn(async () => ({ width: 960, height: 960, close }) as unknown as ImageBitmap);
-    await expect(preload(0.9, fetchSvgOnly(), oversized))
-      .rejects.toMatchObject({ code: 'ooxml-decoded-image-limit', metric: 'image-pixels' });
+    await expect(preload(0.9, fetchSvgOnly(), oversized)).resolves.toEqual(new Map());
     expect(close).toHaveBeenCalledTimes(1);
   });
 });

@@ -35,7 +35,6 @@ import {
   categoryTickLabelGapPx,
   axisTitleMargin,
   valueTickLabelGapPx,
-  resolveManualLayoutRect,
   axisTitleBreakThicknessPx,
 } from '../layout.js';
 import type { ChartFrame, ChartPad } from '../layout.js';
@@ -62,6 +61,7 @@ import {
 } from '../chart-ex-column-paint.js';
 import {
   chartDataPointStyleRole,
+  chartLabelFrame,
   chartModelIsChartEx,
   chartSeriesVariesByPoint,
   rawLinkedChartStyleRole,
@@ -91,11 +91,11 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, horizontalLabelRoomPx, horizontalTickLabels, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import type { DataLabelLegendKey } from '../shared/legend.js';
+import { drawAxisTick, horizontalLabelRoomPx, horizontalTickLabels, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, valueGridOrAxisVisible, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
-import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } from '../shared/title.js';
+import { chartExTitleBand, drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import type { MeasuredTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots, scatterUsesCategoryAxis } from '../category-slots.js';
@@ -105,14 +105,14 @@ import {
 import { drawSideCategoryLevels, planSideCategoryLevels, type SideCategoryLevels } from '../shared/side-category-levels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
-import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
+import { drawLineGroupDecorations, markersAboveUpDownBars, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, scaledErrorBars } from '../shared/error-bars.js';
 import { drawsLinesOverHorizontalBars, usesVisibleSecondaryCategories } from '../plot-groups.js';
 import { axisPairPitchPx, axisPairTitlePx, joinedPlotSide, paintHorizontalBarPairs, type BarPairPart } from './horizontal-bar-pair.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { drawScatterSeriesLayer, scatterCoordinates } from '../shared/scatter-paint.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { clamp, appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin, dashPatternForPreset } from '../shared/geometry.js';
+import { clamp, appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin, setPresetLineDash } from '../shared/geometry.js';
 
 import { chartExDataPointFill, chartExDataPointPaint, paintClassicDataPointPath, paintClassicDataPointRect, applyChartExSeriesLineStyle, applyResolvedChartExLineStyle, chartExLegendSeries, resolveChartExLineChain, resolveChartExPointFill, resolveChartExPointLine, chartExSolidLineCarrier } from '../shared/chartex-style.js';
 
@@ -462,7 +462,7 @@ function* paintBarChart(
   // so the plot shrinks to avoid overlap.
   // Shared frame bands, see officeTitleBand and OFFICE_AXIS_PT.
   const titleBand: MeasuredTitleBand = isChartExColumn
-    ? measuredCartesianTitleBand(ctx, chart, w, h, ptToPx)
+    ? chartExTitleBand(ctx, chart, w, h, ptToPx)
     : officeTitleBand(ctx, chart, w, h, ptToPx);
   // Axis-label font (XML @sz when set) — sizes the bottom tick-label band the
   // same way the line/area families do.
@@ -1237,14 +1237,6 @@ function* paintBarChart(
         pad.r = legRightW + plotRightPad(leg, chart.legendOverlay === true, w * 0.03)
           + (primaryAxisRight ? primaryW : secondaryW);
       }
-      pad.t = manualHorizontalLegendPlotInset(
-        chart, leg, 't', x, y, w, h, pad.t, secondaryTopBandH > 0,
-      );
-      if (secondaryBottomBandH > 0) {
-        pad.b = manualHorizontalLegendPlotInset(
-          chart, leg, 'b', x, y, w, h, pad.b, true,
-        );
-      }
 
       // `layoutTarget="outer"` includes tick labels and axis titles, but not the
       // chart title or legend. Convert only those measured axis bands to the inner
@@ -1552,16 +1544,16 @@ function* paintBarChart(
         pointIndex,
       ))
       : isChartExColumn
-        ? barSeries.flatMap((series, index) => [
-          chartExDataPointPaint(
+        ? [
+          ...barSeries.map((series, index) => chartExDataPointPaint(
             chart, barStyleIndices[index], barSeries.length, series.chartexStyle, series.color,
-          ),
-          ...trendlineLegendSeries([series]).map(() => undefined),
-        ])
+          )),
+          ...trendlineLegendSeries(barSeries).map(() => undefined),
+        ]
         : [];
     drawLegendForLayout(
       ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph,
-      titleH + 2, ptToPx, legendPaints,
+      titleH, ptToPx, legendPaints,
     );
   };
   if (pw <= 0 || ph <= 0) {
@@ -1623,7 +1615,7 @@ function* paintBarChart(
     else paint();
   };
   const valueLabelFont = ctx.font;
-  if (!chart.valAxisHidden) {
+  if (valueGridOrAxisVisible(chart)) {
     // Minor gridlines (under the majors) when the file declares them.
     const minorGrid = valMinorGridStroke(chart, ptToPx);
     for (const val of plan.minorLines) {
@@ -1639,7 +1631,7 @@ function* paintBarChart(
       }
     }
     const drawMajorGrid = drawValMajorGridlines(chart);
-    const drawLabels = chart.valAxisTickLabelPos !== 'none';
+    const drawLabels = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
     for (const val of plan.majorLines) {
       // The zero line is the emphasized gridline (`si === 0` was that line only
       // while the axis was anchored at 0; with a negative minimum it moves up).
@@ -1763,7 +1755,9 @@ function* paintBarChart(
   const drawValLine = !chart.valAxisHidden && !chart.valAxisLineHidden && chart.valAxisLineColor != null;
   const valueAxisX = px0 + valueAxis.axis * pw;
   const valueAxisY = py0 + ph - valueAxis.axis * ph + (valueAxis.axis === valueAxis.labels ? valueLabelShift : 0);
-  const primaryCatAxisY = !isH ? valY(primaryCatCrossValue) : py0 + ph;
+  // Areas map their values upwards also beside horizontal bars.
+  const overlayBaseY = valY(primaryCatCrossValue);
+  const primaryCatAxisY = isH ? py0 + ph : overlayBaseY;
   const categoryCrossing = plan.frac(primaryCatCrossValue);
   const primaryCatAxisX = isH
     ? valX(primaryCatCrossValue) + (categoryCrossing === (categoryLabelsRight ? 1 : 0) ? categoryLabelShift : 0) : px0;
@@ -2093,7 +2087,7 @@ function* paintBarChart(
     const { lineScale, lineCount, lineX } = overlayGeometry(series);
     const secondary = sec != null && series.useSecondaryAxis === true;
     const toAxisY = secondary ? toYSecondarySeries : toYPrimaryLine;
-    const axisY = lineScale ? secondaryCatAxisY : secondary ? secondaryBarBaseY : primaryCatAxisY;
+    const axisY = lineScale ? secondaryCatAxisY : secondary ? secondaryBarBaseY : overlayBaseY;
     const onLogAxis = ((secondary ? sec.logBase : chart.valAxisLogBase) ?? 0) >= 2;
     const yOf = (value: number): number => onLogAxis && value <= 0 ? axisY : toAxisY(value);
     // A blank in a stack counts as 0 (PowerPoint control export: gap is ignored).
@@ -2209,7 +2203,7 @@ function* paintBarChart(
       const { lineScale, lineCount, lineX } = overlayGeometry(members[0]);
       paintWithin(ctx, valueRows, () => drawDropLineEnvelopes(
         ctx, members, lineCount, lineX, overlayYMap,
-        series => lineScale ? secondaryCatAxisY : sec && isSecondarySeries(series) ? secondaryBarBaseY : primaryCatAxisY,
+        series => lineScale ? secondaryCatAxisY : sec && isSecondarySeries(series) ? secondaryBarBaseY : overlayBaseY,
         (series, index) => series.values[index] == null ? null : overlayValue(series, index),
       ));
     }
@@ -2539,7 +2533,7 @@ function* paintBarChart(
                 : undefined,
               label.textStyle,
               ptToPx,
-              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              chartLabelFrame(chartModelIsChartEx(chart), mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox)),
               shapeRotationDeg,
               labelSpan,
               isStackedGroup,
@@ -2640,7 +2634,7 @@ function* paintBarChart(
                 : undefined,
               label.textStyle,
               ptToPx,
-              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              chartLabelFrame(chartModelIsChartEx(chart), mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox)),
               shapeRotationDeg,
               labelSpan,
               isStackedGroup,
@@ -3038,6 +3032,7 @@ function* paintBarChart(
   }
 
   if (lineSeries.length > 0 && (!isH || linesOverBars)) {
+    const markersAboveBars: Array<() => void> = [];
     const drawDecorations = (phase: 'background' | 'foreground'): void => {
       // No control shows them over horizontal bars.
       if (isH) return;
@@ -3154,35 +3149,39 @@ function* paintBarChart(
       const seriesMarkersVisible = s.showMarker !== false && s.markerSymbol !== 'none';
       const drawMarkers = seriesMarkersVisible || hasVisiblePointMarkerOverride(s);
       const hasMarkerDetail = seriesHasResolvedMarkerDetail(chart, s, sourceIndex);
-      if (drawMarkers) {
-        for (let ci = 0; ci < lineCount; ci++) {
-          if (s.sourceHidden?.[ci] === true) continue;
-          const v = s.values[ci];
-          if (v == null) continue;
-          const lx = lineX(ci);
-          const ly = yOf(plotted(ci));
-          if (leavesPlot(ly, py0, ph) || leavesPlot(lx, px0, pw)) continue;
-          const point = pointOverrides.get(ci);
-          const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
-          if (symbol === 'none') continue;
-          if (hasMarkerDetail || pointHasMarkerDetail(point)) {
-            const lineWidthEmu = point?.markerLineWidthEmu ?? s.markerLineWidthEmu;
-            drawChartMarker(
-              ctx, chart, s, point, ci, lx, ly, symbol,
-              point?.markerSize ?? s.markerSize ?? 5,
-              markerFillColorFor(s, point, ci, color),
-              point?.markerLine ?? s.markerLine ?? null,
-              ptToPx,
-              lineWidthEmu != null ? axisLineWidthPx(lineWidthEmu, ptToPx) : undefined,
-              markerFillPaintFor(s, point, ci),
-              shapeRotationDeg,
-            );
-          } else {
-            ctx.fillStyle = color;
-            ctx.beginPath(); ctx.arc(lx, ly, 3, 0, Math.PI * 2); ctx.fill();
+      const paintMarkers = (): void => {
+        if (drawMarkers) {
+          for (let ci = 0; ci < lineCount; ci++) {
+            if (s.sourceHidden?.[ci] === true) continue;
+            const v = s.values[ci];
+            if (v == null) continue;
+            const lx = lineX(ci);
+            const ly = yOf(plotted(ci));
+            if (leavesPlot(ly, py0, ph) || leavesPlot(lx, px0, pw)) continue;
+            const point = pointOverrides.get(ci);
+            const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
+            if (symbol === 'none') continue;
+            if (hasMarkerDetail || pointHasMarkerDetail(point)) {
+              const lineWidthEmu = point?.markerLineWidthEmu ?? s.markerLineWidthEmu;
+              drawChartMarker(
+                ctx, chart, s, point, ci, lx, ly, symbol,
+                point?.markerSize ?? s.markerSize ?? 5,
+                markerFillColorFor(s, point, ci, color),
+                point?.markerLine ?? s.markerLine ?? null,
+                ptToPx,
+                lineWidthEmu != null ? axisLineWidthPx(lineWidthEmu, ptToPx) : undefined,
+                markerFillPaintFor(s, point, ci),
+                shapeRotationDeg,
+              );
+            } else {
+              ctx.fillStyle = color;
+              ctx.beginPath(); ctx.arc(lx, ly, 3, 0, Math.PI * 2); ctx.fill();
+            }
           }
         }
-      }
+      };
+      if (!isH && markersAboveUpDownBars(chart, s, styleIndex)) markersAboveBars.push(paintMarkers);
+      else paintMarkers();
       // Trendlines (`<c:trendline>`, §21.2.2.211) for the combo line series.
       drawSeriesTrendlines(
         ctx, s, color,
@@ -3203,6 +3202,7 @@ function* paintBarChart(
       }
     }
     drawDecorations('foreground');
+    for (const paintMarkers of markersAboveBars) paintMarkers();
     if (clipLineToDatePlot) ctx.restore();
   }
   for (const drawLabels of deferredOverlayLabels) drawLabels();
@@ -3452,7 +3452,7 @@ function drawBarErrorBars(
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
   ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
-  ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
+  setPresetLineDash(ctx, eb.dash, eb.style?.lineCap);
   const capHalf = errorBarCapHalfPx(ptToPx);
   for (let ci = 0; ci < n; ci++) {
     if (s.values[ci] == null) continue;
@@ -3511,52 +3511,4 @@ function categoryTickInwardExtentPx(
 ): number {
   return axisTickOutwardExtentPx(mode === 'in' ? 'out' : mode === 'cross' ? 'cross' : null,
     level, lineWidth, ptToPx, labelAscentPx);
-}
-
-/** Expand the automatic plot inset only when the authored legend box is
- * outside the plot on its reserved side. Keep the automatic gap for the
- * axis bands between the legend and the plot. */
-function manualHorizontalLegendPlotInset(
-  chart: ChartModel,
-  legend: MeasuredLegendLayout | null,
-  side: 't' | 'b',
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  automaticInset: number,
-  /** Only with a secondary category band on this side: without one, a top
-   *  legend keeps the long-standing rule that the plot clears the moved box
-   *  wherever it was dragged. */
-  gateByHalf: boolean,
-): number {
-  if (!legend?.office
-    || legend.side !== side
-    || chart.legendOverlay === true
-    || chart.legendManualLayout == null) return automaticInset;
-  const { box } = legend.office;
-  const defaultBox = { ...box, x: x + box.x, y: y + box.y };
-  const manualBox = resolveManualLayoutRect(
-    chart.legendManualLayout,
-    { x, y, w, h },
-    defaultBox,
-  );
-  if (!manualBox) return automaticInset;
-  // With a secondary category band on this side, a legend dragged to the
-  // opposite half of the chart (Excel keeps legendPos and writes the new box)
-  // no longer occupies the band, so it reserves only the automatic inset and
-  // the band keeps the plot sized. Otherwise the plot clears the moved box,
-  // however far into the chart it was dragged.
-  const boxCentreY = manualBox.y + manualBox.h / 2;
-  if (side === 'b') {
-    if (gateByHalf && boxCentreY < y + h / 2) return automaticInset;
-    const automaticGap = Math.max(0, defaultBox.y - (y + h - automaticInset));
-    return Math.max(automaticInset, y + h - manualBox.y + automaticGap);
-  }
-  if (gateByHalf && boxCentreY > y + h / 2) return automaticInset;
-  const automaticGap = Math.max(0, y + automaticInset - (defaultBox.y + defaultBox.h));
-  return Math.max(
-    automaticInset,
-    manualBox.y + manualBox.h - y + automaticGap,
-  );
 }

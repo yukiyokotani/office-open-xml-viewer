@@ -1885,6 +1885,12 @@ export interface ChartTextRun {
   language?: string | null;
   /** DrawingML baseline shift normalized to a fraction of the font size. */
   baseline?: number | null;
+  /**
+   * Inter-character spacing in points. Positive values add space; negative
+   * values tighten (`a:rPr@spc`, ECMA-376 §21.1.2.3.9). Only the runs of a
+   * chart title carry and use it.
+   */
+  letterSpacing?: number;
   /** Effective `<a:pPr algn>` for the paragraph that owns this run. */
   paragraphAlign?: 'l' | 'ctr' | 'r' | 'just' | 'dist' | string | null;
 }
@@ -1952,9 +1958,9 @@ export interface ChartexBoxSeries {
 
 /** A chartEx box-and-whisker chart: unique categories + one series per column. */
 export interface ChartexBoxWhisker {
-  /** True when the source omits a category dimension and each ChartEx series
-   * is itself one category/box. Such diagonal data must not be clustered a
-   * second time by the total series count. */
+  /** True when the source omits a category dimension: `categories` are then the
+   * series names, and each series has values only in the category of its own
+   * index. The boxes are drawn side by side in one category labelled `1`. */
   oneBoxPerSeries?: boolean;
   /** Unique category labels in first-seen order. */
   categories: string[];
@@ -2156,7 +2162,8 @@ export interface SecondaryValueAxis {
   /** The axis shares the primary category axis's position and was
    *  paired with it through the chart groups' axis IDs (only when used as
    *  `secondaryCatAxis`): the form Excel writes for a secondary-axis combo.
-   *  Absent when the axis sits on another side and was resolved by position. */
+   *  Absent when the axis sits on another side, or is a date axis beside a
+   *  category axis or the reverse, and was resolved without them. */
   pairedBesidePrimary?: boolean | null;
   /** `<c:crosses>` / `<c:crossesAt>` retained for axis placement. */
   crosses?: string | null;

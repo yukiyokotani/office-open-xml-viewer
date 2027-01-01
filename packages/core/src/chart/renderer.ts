@@ -37,7 +37,7 @@ import type { ChartRegionMapRenderer } from './region-map-contract.js';
 import type { ChartExRenderer } from './chart-ex-contract.js';
 
 export { resolveChartExLabel } from './chart-ex-label.js';
-import { chartModelIsChartEx, withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
+import { chartFrameLineJoin, chartModelIsChartEx, withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
 import { withSparseStyleIndexCache } from './sparse-style-index.js';
 
 import { applyPlotVisibleOnly } from './source-visibility.js';
@@ -57,6 +57,7 @@ import { drawChartTextBoxes, CHART_SPACE_CORNER_RADIUS_PT, chartSpaceRoundedPath
 import { renderBarChart, renderHorizontalBarPairs } from './families/bar.js';
 import { renderLineChart } from './families/line.js';
 import { renderStockChart } from './families/stock.js';
+import { withTextLineBoxes } from './shared/fonts.js';
 import { renderSurfaceChart } from './families/surface.js';
 import { renderAreaChart } from './families/area.js';
 import { renderPieChart, renderOfPieChart } from './families/pie.js';
@@ -69,7 +70,7 @@ export { legendEntryColor } from './shared/legend.js';
 export { drawAxisTitles } from './shared/axis.js';
 export { measuredLegendReserve, drawLegendForLayout } from './shared/legend.js';
 export { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx, wrapMeasuredText } from './shared/axis.js';
-export { measuredCartesianTitleBand, drawChartTitleForLayout } from './shared/title.js';
+export { chartExTitleBand, drawChartTitleForLayout } from './shared/title.js';
 export { drawMarker } from './shared/markers.js';
 export { richDataLabelOptions, drawBoundedDataLabelText, chartLabelPaintWorkCount } from './shared/data-labels.js';
 export { chartExStyleColor, chartExDataPointFill, chartExMarkerPaint, chartExDataPointPaint, chartExFillStyle, paintClassicDataPointPath, paintClassicDataPointRect, resolveChartExSeriesLineStyle, applyResolvedChartExLineStyle, applyChartExSeriesLineStyle, chartExLegendSeries } from './shared/chartex-style.js';
@@ -133,7 +134,7 @@ const classicFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
 
 /** Paint a classic family. A title with `<c:overlay val="1"/>` (§21.2.2.132)
  *  takes no room and is painted last, as in PDF exports from Word. The surface
- *  family, whose title band is unmeasured, keeps the band. */
+ *  family keeps the band: no control has such a title. */
 function paintClassicFamily(
   family: ClassicFamilyRenderer, ctx: CanvasRenderingContext2D, chart: ChartModel, rect: ChartRect,
   ptToPx: number, rotation: number,
@@ -189,12 +190,11 @@ function strokeChartAreaOutline(
     ? Math.max(0.5, chart.chartBorderWidthEmu / EMU_PER_PT) * ptToPx
     : 1;
   ctx.setLineDash(dashPatternForLine(
-    chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth,
+    chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth, chart.chartBorderCap,
   ));
   ctx.lineCap = chart.chartBorderCap === 'rnd'
     ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
-  ctx.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
-    ? chart.chartBorderJoin : 'miter';
+  ctx.lineJoin = chartFrameLineJoin(chart, chart.chartBorderJoin);
   const outset = chartAreaOutlineOutset(chart, ptToPx);
   strokeChartFrameRect(
     ctx, x - outset, y - outset, w + outset * 2, h + outset * 2,
@@ -528,7 +528,7 @@ export function renderChart(
   regionalFormat?: string,
 ): void {
   withPatternPointScale(ctx, ptToPx, () => withChartStyleIndexCache(() => {
-    withSparseStyleIndexCache(() => {
+    withSparseStyleIndexCache(() => withTextLineBoxes(() => {
       withChartImageLookup(imageLookup, () => {
         // Standalone callers can hand the original model to an injected
         // renderer. Document loads attach their concrete tag to the paint view.
@@ -552,6 +552,6 @@ export function renderChart(
           );
         }, undefined, effectConsumers);
       });
-    });
+    }));
   }));
 }

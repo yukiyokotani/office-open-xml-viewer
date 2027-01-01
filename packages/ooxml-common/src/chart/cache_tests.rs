@@ -441,7 +441,7 @@ mod tests {
             block("z", "4"),
         );
         let d = root_of(&xml);
-        let bars = parse_error_bars(d.root_element(), &[Some(1.0)], &FixtureResolver);
+        let bars = parse_error_bars(d.root_element(), &[Some(1.0)], &FixtureResolver, None);
         assert_eq!(bars.len(), 2);
         assert_eq!((bars[0].dir.as_str(), bars[0].plus[0]), ("y", Some(1.0)));
         assert_eq!((bars[1].dir.as_str(), bars[1].plus[0]), ("x", Some(2.0)));
@@ -462,7 +462,7 @@ mod tests {
         );
         let d = root_of(&xml);
         let values = vec![Some(10.0), Some(20.0), None];
-        let bars = parse_error_bars(d.root_element(), &values, &FixtureResolver);
+        let bars = parse_error_bars(d.root_element(), &values, &FixtureResolver, None);
         assert_eq!(bars.len(), 1);
         let b = &bars[0];
         assert_eq!(b.dir, "y");
@@ -490,7 +490,7 @@ mod tests {
         );
         let d = root_of(&xml);
         let values = vec![Some(100.0), Some(-50.0), None];
-        let bars = parse_error_bars(d.root_element(), &values, &FixtureResolver);
+        let bars = parse_error_bars(d.root_element(), &values, &FixtureResolver, None);
         assert_eq!(bars.len(), 1);
         let b = &bars[0];
         assert_eq!(b.dir, "x");
@@ -504,7 +504,7 @@ mod tests {
     fn parse_error_bars_absent_returns_empty() {
         let xml = format!(r#"<c:ser xmlns:c="{C_NS}"><c:val/></c:ser>"#);
         let d = root_of(&xml);
-        assert!(parse_error_bars(d.root_element(), &[], &FixtureResolver).is_empty());
+        assert!(parse_error_bars(d.root_element(), &[], &FixtureResolver, None).is_empty());
     }
 
     /// Sparse `<c:pt idx>` cache: `ptCount=11` but only two points are present

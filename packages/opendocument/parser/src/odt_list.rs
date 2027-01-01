@@ -1047,6 +1047,7 @@ impl<'a> Reader<'a> {
                 styles: label.styles.into(),
                 parent: Some(0),
                 link: None,
+                field_in: None,
             });
             (contexts.len() - 1) as u32
         };
@@ -1083,10 +1084,22 @@ impl<'a> Reader<'a> {
             Follow::Space => Some(" "),
             Follow::Nothing => None,
         };
+        // A label in right-to-left text takes the complex font as the text
+        // does (`emit_runs`).
+        let complex = if paragraph.bidi == Some(true) && class != ScriptClass::Complex {
+            let mut complex = self.run_properties(contexts, context, ScriptClass::Complex)?;
+            complex.size *= label.relative_size.unwrap_or(1.0);
+            Some(complex)
+        } else {
+            None
+        };
         let mut runs = Vec::with_capacity(2);
         for text in std::iter::once(label.text.as_str()).chain(separator) {
             budget::tick(1)?;
             let mut run = properties.text_run();
+            if let Some(complex) = &complex {
+                complex.fill_complex_slot(&mut run);
+            }
             run.text = text.to_string();
             run.list_label = Some(label.align.wire());
             runs.push(DocRun::Text(Box::new(run)));

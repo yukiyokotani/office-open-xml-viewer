@@ -71,13 +71,9 @@ function projectTextRun(
     const corner = mapAffinePoint(pointToCss, geometry.bounds);
     const height = geometry.bounds.heightPt * blockScale;
     return {
-      source: {
-        story: geometry.source.story,
-        storyInstance: geometry.source.storyInstance,
-        path: [...geometry.source.path],
-      },
+      ...(geometry.source ? { source: { ...geometry.source, path: [...geometry.source.path] } } : {}),
       ...(geometry.paragraphId !== undefined ? { paragraphId: geometry.paragraphId } : {}),
-      sourceRunIndex: geometry.sourceRunIndex,
+      ...(geometry.sourceRunIndex !== undefined ? { sourceRunIndex: geometry.sourceRunIndex } : {}),
       inlineContent: geometry.inlineContent,
       text: '',
       x: corner.xPt,
@@ -113,11 +109,7 @@ function projectTextRun(
     placement.fontStyle,
   )) ? referenceTextFont(font) : null;
   const run: DocxTextRunInfo = {
-    source: {
-      story: geometry.source.story,
-      storyInstance: geometry.source.storyInstance,
-      path: [...geometry.source.path],
-    },
+    ...(geometry.source ? { source: { ...geometry.source, path: [...geometry.source.path] } } : {}),
     ...(geometry.paragraphId !== undefined
       ? { paragraphId: geometry.paragraphId }
       : {}),

@@ -39,7 +39,7 @@ describe('a horizontal section is laid out as before the upright table rule', ()
     }
   });
 
-  it('refers to the note of a repeated header row on every page that repeats it', () => {
+  it('prints the note of a repeated header row on the page of the source row alone', () => {
     // 39 rows of at least 30 pt over two pages; row 1 is a header row
     // (w:tblHeader) holding a footnote reference.
     const noted = table(39, 30)
@@ -48,7 +48,7 @@ describe('a horizontal section is laid out as before the upright table rule', ()
     expect(noted).toContain('<w:tblHeader/>');
     const pages = layOutPages('lrTb', [noted, P], 1, 360, undefined, undefined, { footnote: paragraph('note') });
     expect(pages).toHaveLength(2);
-    expect(pages.map((page) => page.noteIds)).toEqual([['1'], ['1']]);
+    expect(pages.map((page) => page.noteIds)).toEqual([['1'], []]);
   });
 
   it('cuts a continued note with its continuation notice', () => {

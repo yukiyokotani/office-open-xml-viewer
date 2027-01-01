@@ -1,6 +1,7 @@
 //! Bounded reader for one BIFF8 chart substream (MS-XLS 2.1.7.20.1). It keeps
 //! the records the projection needs in typed form and never interprets
 //! formulas: series content comes from the chart data cache (2.2.3.2).
+use super::super::shapes::txo_content;
 use super::super::{u16_at, u32_at, unsupported, Record};
 use super::checksum;
 use std::collections::BTreeMap;
@@ -16,6 +17,8 @@ mod id {
     pub const BOF: u16 = 0x0809;
     pub const EOF: u16 = 0x000a;
     pub const CONTINUE: u16 = 0x003c;
+    pub const MSO_DRAWING: u16 = 0x00ec;
+    pub const TXO: u16 = 0x01b6;
     pub const CHART: u16 = 0x1002;
     pub const SERIES: u16 = 0x1003;
     pub const DATA_FORMAT: u16 = 0x1006;
@@ -27,6 +30,7 @@ mod id {
     pub const SERIES_TEXT: u16 = 0x100d;
     pub const FONT: u16 = 0x0031;
     pub const FONT_X: u16 = 0x1026;
+    pub const AL_RUNS: u16 = 0x1050;
     pub const DEFAULT_TEXT: u16 = 0x1024;
     pub const CHART_FORMAT: u16 = 0x1014;
     pub const LEGEND: u16 = 0x1015;
@@ -95,6 +99,7 @@ pub(crate) enum GroupKind {
         stacked: bool,
         percent: bool,
         gap: u16,
+        /// As c:overlap counts: pcOverlap (MS-XLS 2.4.15) with the other sign.
         overlap: i16,
     },
     Line {
@@ -151,6 +156,27 @@ pub(crate) struct ThreeD {
     pub depth: u16,
     pub gap: u16,
     pub flags: u16,
+}
+
+impl ThreeD {
+    /// The chain of View 3-D properties (CrtMlFrt, 2.4.70, with xmltkParent
+    /// 0x0037). For horizontal bars Chart3d holds only right-angle axes turned
+    /// by 0 to 44 degrees; Excel stores any other view here. MS-XLS 2.5.326 has
+    /// XmlTkRAngAxOffFrt repeat fPerspective = 1, but the files Excel writes
+    /// have it beside fPerspective = 0, which it overrides.
+    /// XmlTkHeightPercent only repeats an automatic pcHeight.
+    fn apply_overrides(&mut self, data: &[u8]) {
+        for (tag, value) in chain_tokens(data, 0x37) {
+            let signed = value as i32;
+            match tag {
+                0x4d if value <= 200 => self.perspective = value as u16,
+                0x4e if (-90..=90).contains(&signed) => self.rotation_x = signed as i16,
+                0x4f if value <= 360 => self.rotation_y = value as u16,
+                0x50 if value != 0 => self.flags |= 1,
+                _ => {}
+            }
+        }
+    }
 }
 
 fn three_d(data: &[u8]) -> Result<ThreeD, String> {
@@ -348,12 +374,12 @@ impl DateUnits {
     }
 }
 
-/// The tags of the tokens in the chain of an axis (CrtMlFrt, 2.4.70, with
-/// xmltkParent 0x0004), and the first byte of each value.
-fn axis_tokens(data: &[u8]) -> Vec<(u16, u8)> {
+/// The tags of the tokens in a chain with the given xmltkParent (CrtMlFrt,
+/// 2.4.70), and each value: a DWORD in full, of the others the first byte.
+fn chain_tokens(data: &[u8], parent: u8) -> Vec<(u16, u32)> {
     let mut tokens = Vec::new();
     // FrtHeader, cb, recordVersion and unused, xmltkParent.
-    if data.get(18..20) != Some(&[4, 0][..]) {
+    if data.get(18..20) != Some(&[parent, 0][..]) {
         return tokens;
     }
     let mut at = 20usize;
@@ -374,10 +400,12 @@ fn axis_tokens(data: &[u8]) -> Vec<(u16, u8)> {
             },
             _ => break,
         };
-        let Some(&first) = value.get(..length).and_then(|value| value.first()) else {
-            break;
+        let number = match (value.get(..length), kind) {
+            (Some(&[a, b, c, d]), 4) => u32::from_le_bytes([a, b, c, d]),
+            (Some(&[first, ..]), _) => first.into(),
+            _ => break,
         };
-        tokens.push((u16::from_le_bytes([low, high]), first));
+        tokens.push((u16::from_le_bytes([low, high]), number));
         at = at.saturating_add(4).saturating_add(length);
     }
     tokens
@@ -430,6 +458,57 @@ pub(crate) struct LabelText {
     pub position: Option<&'static str>,
     /// DataLabExtContents.rgchSep, `None` for the automatic separator.
     pub separator: Option<String>,
+    pub frame: Option<Format>,
+}
+
+/// A text shape on a chart: its corners in 1/4000 of the chart area
+/// (OfficeArtClientAnchorChart, 2.5.194; Excel writes negative ones for a
+/// shape that begins outside) and its TxO (2.4.329).
+#[derive(Debug, Clone)]
+pub(crate) struct TextBox {
+    pub corners: [i32; 4],
+    /// dxTextLeft, dyTextTop, dxTextRight, dyTextBottom and WrapText of the
+    /// shape (MS-ODRAW 2.3.21), where stated.
+    pub text_properties: [Option<u32>; 5],
+    /// TxO.grbit: hAlignment and vAlignment.
+    pub alignment: u16,
+    pub text: Vec<u16>,
+    /// FormatRun (2.5.132): the first character of a run and its FontIndex.
+    pub runs: Vec<(u16, u16)>,
+}
+
+type ChartShape = ([i32; 4], [Option<u32>; 5]);
+
+/// The place and the text properties of the last shape of an MsoDrawing
+/// record in a chart. Shapes in a group have no client anchor.
+fn chart_shape(mut bytes: &[u8]) -> Option<ChartShape> {
+    let mut corners = None;
+    let mut properties = [None; 5];
+    while bytes.len() >= 8 {
+        let options = u16_at(bytes, 0).ok()?;
+        let kind = u16_at(bytes, 2).ok()?;
+        let length = u32_at(bytes, 4).ok()? as usize;
+        bytes = &bytes[8..];
+        if options & 0xf == 0xf {
+            if kind == 0xf004 {
+                (corners, properties) = (None, [None; 5]);
+            }
+            continue;
+        }
+        let (data, rest) = bytes.split_at(length.min(bytes.len()));
+        if kind == 0xf00b {
+            for property in data.as_chunks::<6>().0.iter().take(options as usize >> 4) {
+                let slot = usize::from(u16_at(property, 0).ok()?).wrapping_sub(0x81);
+                if let Some(slot) = properties.get_mut(slot) {
+                    *slot = u32_at(property, 2).ok();
+                }
+            }
+        } else if kind == 0xf010 && data.len() == 18 {
+            corners = Some([2, 6, 10, 14].map(|at| u32_at(data, at).unwrap_or(0) as i32));
+        }
+        bytes = rest;
+    }
+    Some((corners?, properties))
 }
 
 /// Text.dlp (MS-XLS 2.4.324). 0 is the default of the chart type. 0xA is a
@@ -455,9 +534,21 @@ pub(crate) struct RawChart {
     pub groups: Vec<Group>,
     pub axes: Vec<Axis>,
     pub title: Option<String>,
+    /// The formatting runs of the title: first UTF-16 unit and font index.
+    pub title_runs: Vec<(u16, u16)>,
     /// The place of a moved title: CrtLayout12 of its Text.
     pub title_layout: Option<Layout>,
     pub axis_titles: BTreeMap<(usize, u16), String>,
+    /// The place and Text.trot (2.4.324) of an axis title.
+    pub axis_title_places: BTreeMap<(usize, u16), (Option<Layout>, u16)>,
+    /// FontX.iFont of the axis titles, by axis group and ObjectLink like them.
+    pub axis_title_fonts: BTreeMap<(usize, u16), u16>,
+    /// The frames of the chart title, of the axis titles and of the legend.
+    pub title_frame: Option<Format>,
+    pub axis_title_frames: BTreeMap<(usize, u16), Format>,
+    pub legend_frame: Option<Format>,
+    /// The text shapes drawn on the chart.
+    pub text_boxes: Vec<TextBox>,
     /// Data label texts by (series, point), point 0xffff for the whole series
     /// (ObjectLink wLinkObj 4).
     pub label_texts: BTreeMap<(u16, u16), LabelText>,
@@ -498,6 +589,7 @@ struct Block {
     records: Vec<(u16, Vec<u8>)>,
     data_format: Option<(u16, u16, u16)>,
     text_link: Option<u16>,
+    runs: Vec<(u16, u16)>,
     /// ObjectLink wLinkVar1 and wLinkVar2.
     link_target: Option<(u16, u16)>,
     number_format: Option<NumberFormat>,
@@ -507,11 +599,15 @@ struct Block {
     /// The checksum of CrtLayout12 (2.4.66) for a Text. While one opens, its
     /// parent holds the part of the Text record.
     text_checksum: u32,
+    /// Text.trot, held by the parent likewise.
+    text_rotation: u16,
     layout: Option<Layout>,
     group: Option<Group>,
     axis: Option<Axis>,
     legend: Option<Legend>,
     font: Option<u16>,
+    /// The Frame of a Text or Legend.
+    frame: Option<Format>,
     /// DefaultText.id when the record precedes this Text.
     default_text: Option<u16>,
 }
@@ -524,17 +620,20 @@ impl Block {
             records: Vec::new(),
             data_format: None,
             text_link: None,
+            runs: Vec::new(),
             link_target: None,
             number_format: None,
             label_position: None,
             label_separator: None,
             text: None,
             text_checksum: 0,
+            text_rotation: 0,
             layout: None,
             group: None,
             axis: None,
             legend: None,
             font: None,
+            frame: None,
             default_text: None,
         }
     }
@@ -641,6 +740,7 @@ pub(crate) fn read(
     let mut default_text = None;
     let mut text_position = None;
     let mut text_bytes = 0usize;
+    let mut shape = None;
     let mut index = 1usize;
     while index < records.len() {
         let record = records[index];
@@ -648,6 +748,34 @@ pub(crate) fn read(
         match record.kind {
             id::EOF => return Ok(chart),
             id::BOF => return Err(unsupported("nested BIFF substream inside a chart")),
+            // The client textbox of a shape is a record of its own, without
+            // an anchor, and the TxO follows it.
+            id::MSO_DRAWING => shape = chart_shape(record.data).or(shape),
+            id::TXO => {
+                // A shape that cannot be read does not take the chart along.
+                let content = shape
+                    .take()
+                    .and_then(|shape| Some((shape, txo_content(records, index - 1).ok()?)));
+                if let Some(((corners, text_properties), (text, runs))) = content {
+                    text_bytes = text_bytes.saturating_add(text.len() * 2 + runs.len());
+                    if text_bytes > MAX_TEXT_BYTES {
+                        return Err(crate::rejection::resource("chart text budget exceeded"));
+                    }
+                    // Without the TxOLastRun, which ends the text.
+                    let runs = runs.as_chunks::<8>().0.iter().rev().skip(1).rev();
+                    if !text.is_empty() {
+                        chart.text_boxes.push(TextBox {
+                            corners,
+                            text_properties,
+                            alignment: u16_at(record.data, 0)?,
+                            text,
+                            runs: runs
+                                .map(|run| Ok((u16_at(run, 0)?, u16_at(run, 2)?)))
+                                .collect::<Result<_, String>>()?,
+                        });
+                    }
+                }
+            }
             id::BEGIN => {
                 if stack.len() >= MAX_DEPTH {
                     return Err(crate::rejection::resource(
@@ -668,7 +796,10 @@ pub(crate) fn read(
                         Owner::ChartFormat => block.group = parent.group.take(),
                         Owner::Axis => block.axis = parent.axis.take(),
                         Owner::Legend => block.legend = parent.legend.take(),
-                        Owner::Text => block.text_checksum = parent.text_checksum,
+                        Owner::Text => {
+                            block.text_checksum = parent.text_checksum;
+                            block.text_rotation = parent.text_rotation;
+                        }
                         _ => {}
                     }
                 }
@@ -784,6 +915,7 @@ pub(crate) fn read(
                 let moved = u16_at(record.data, 28).is_ok_and(|flags| flags & 0xf == 0xa);
                 if let Some(block) = stack.last_mut() {
                     block.text_checksum = u32::from(moved);
+                    block.text_rotation = u16_at(record.data, 30).unwrap_or(0);
                 }
                 text_position = label_position(record.data);
                 pending = Some(Owner::Text);
@@ -812,6 +944,29 @@ pub(crate) fn read(
                     block.font = Some(font);
                     if let Some(axis) = block.axis.as_mut() {
                         axis.font = Some(font);
+                    }
+                }
+            }
+            // AlRuns: cRuns, then each FormatRun with the character it starts at
+            // and its font. The first one stands for the text in place of FontX.
+            id::AL_RUNS => {
+                if let Some(block) = stack.last_mut() {
+                    block.runs = record
+                        .data
+                        .get(2..)
+                        .unwrap_or_default()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|run| {
+                            (
+                                u16::from_le_bytes([run[0], run[1]]),
+                                u16::from_le_bytes([run[2], run[3]]),
+                            )
+                        })
+                        .collect();
+                    if let Some(&(_, font)) = block.runs.first() {
+                        block.font = Some(font);
                     }
                 }
             }
@@ -1110,7 +1265,7 @@ pub(crate) fn read(
             id::CRT_ML_FRT => {
                 // It follows the AxcExt of its axis.
                 if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
-                    for (tag, value) in axis_tokens(record.data) {
+                    for (tag, value) in chain_tokens(record.data, 0x04) {
                         match tag {
                             // XmlTkNoMultiLvlLbl, a Boolean.
                             0x2e => axis.no_multi_level = value != 0,
@@ -1122,6 +1277,14 @@ pub(crate) fn read(
                             _ => {}
                         }
                     }
+                }
+                // It follows the Chart3d of its chart group.
+                if let Some(view) = stack
+                    .last_mut()
+                    .and_then(|b| b.group.as_mut())
+                    .and_then(|group| group.three_d.as_mut())
+                {
+                    view.apply_overrides(record.data);
                 }
             }
             id::VALUE_RANGE => {
@@ -1251,7 +1414,7 @@ fn group_kind(record: Record<'_>) -> Result<GroupKind, String> {
         id::BAR => {
             let flags = u16_at(data, 4)?;
             GroupKind::Bar {
-                overlap: u16_at(data, 0)? as i16,
+                overlap: (u16_at(data, 0)? as i16).saturating_neg(),
                 gap: u16_at(data, 2)?,
                 horizontal: flags & 1 != 0,
                 stacked: flags & 2 != 0,
@@ -1317,6 +1480,9 @@ fn finish_block(
                 Some(parent) if parent.owner == Owner::Chart && chart.chart_format.is_none() => {
                     chart.chart_format = Some(block.format);
                 }
+                Some(parent) if matches!(parent.owner, Owner::Text | Owner::Legend) => {
+                    parent.frame = Some(block.format);
+                }
                 _ => {}
             }
         }
@@ -1374,17 +1540,28 @@ fn finish_block(
                         font: block.font,
                         position: block.label_position,
                         separator: block.label_separator.take(),
+                        frame: block.frame.take(),
                     },
                 );
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
+                chart.title_runs = std::mem::take(&mut block.runs);
                 chart.title_layout = block.layout;
+                chart.title_frame = block.frame.take();
             }
             if let (Some(link), Some(text)) = (block.text_link, block.text.take()) {
                 match link {
                     1 => chart.title = Some(text),
                     2 | 3 | 7 => {
+                        if let Some(font) = block.font {
+                            chart.axis_title_fonts.insert((axis_parent, link), font);
+                        }
+                        if let Some(frame) = block.frame.take() {
+                            chart.axis_title_frames.insert((axis_parent, link), frame);
+                        }
+                        let place = (block.layout, block.text_rotation);
+                        chart.axis_title_places.insert((axis_parent, link), place);
                         chart.axis_titles.insert((axis_parent, link), text);
                     }
                     _ => {}
@@ -1394,6 +1571,7 @@ fn finish_block(
         Owner::Legend => {
             if let Some(group) = stack.last_mut().and_then(|parent| parent.group.as_mut()) {
                 group.legend = block.legend;
+                chart.legend_frame = block.frame;
             }
         }
         Owner::Axis => {

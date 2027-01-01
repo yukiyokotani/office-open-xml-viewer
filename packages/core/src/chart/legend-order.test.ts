@@ -1,4 +1,5 @@
-// The order of the legend entries in control exports of Word for Windows.
+// The order of the legend entries in control exports of Word for Windows, with
+// trendlines in those of Excel (final-charts-r2).
 import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartPlotGroup, ChartSeries } from '../types/chart';
 import { renderChart } from './renderer.js';
@@ -128,9 +129,36 @@ describe('order of the legend entries', () => {
     expect(order(chart, renderSimpleThreeDChart)).toBe(FILE);
   });
 
-  it('keeps a trendline behind its series', () => {
-    const chart = model([{ kind: 'bar', dir: 'bar', names: 'STU' }]);
-    chart.series[1].trendLines = [{ trendlineType: 'linear' }] as unknown as ChartSeries['trendLines'];
-    expect(order(chart).replace(/Linear.*?\)/, '~')).toBe('U T ~ S');
+  /** Trendlines per series, and the entries that are deleted. */
+  const trends = (groups: Group[], counts: number[], deleted: number[] = [], over: Partial<ChartModel> = {}): string => {
+    const chart = model(groups, { ...over, legendEntries: deleted.map(idx => ({ idx, deleted: true })) as ChartModel['legendEntries'] });
+    counts.forEach((count, index) => {
+      const names = ['V', 'W', 'X', 'Y'].slice(counts.slice(0, index).reduce((a, b) => a + b, 0));
+      chart.series[index].trendLines = names.slice(0, count).map(name => ({ trendlineType: 'linear', name })) as unknown as ChartSeries['trendLines'];
+    });
+    const drawn = order(chart);
+    expect(order({ ...chart, plotGroups: groups.length > 1 ? chart.plotGroups : undefined })).toBe(drawn);
+    return drawn;
+  };
+  const columns: Group = { kind: 'bar', names: 'STU' };
+  const bars: Group = { ...columns, dir: 'bar' };
+
+  it('lists the trendlines behind all series, in file order also where the series are reversed', () => {
+    expect(trends([columns], [0, 1, 0])).toBe('S T U V');
+    expect(trends([columns], [2, 0, 1])).toBe('S T U V W X');
+    expect(trends([bars], [0, 1, 0])).toBe('U T S V');
+    expect(trends([bars], [2, 0, 1])).toBe('U T S V W X');
+    expect(trends([bars], [2, 0, 1], [], { legendPos: 'b' })).toBe('U T S V W X');
+    expect(trends([bars], [2, 0, 1], [], { catAxisOrientation: 'maxMin' })).toBe('S T U V W X');
+    expect(trends([{ kind: 'line', names: 'S' }, { kind: 'bar', names: 'TU' }], [1, 1, 1])).toBe('S T U V W X');
+  });
+
+  it('deletes a trendline entry by its index behind all series', () => {
+    expect(trends([columns], [0, 1, 0], [1])).toBe('S U V');
+    expect(trends([columns], [0, 1, 0], [2])).toBe('S T V');
+    expect(trends([columns], [0, 1, 0], [3])).toBe('S T U');
+    expect(trends([bars], [0, 1, 0], [1])).toBe('U S V');
+    expect(trends([bars], [0, 1, 0], [3])).toBe('U T S');
+    expect(trends([{ kind: 'line', names: 'S' }, { kind: 'bar', names: 'TU' }], [1, 1, 1], [3])).toBe('S T U W X');
   });
 });

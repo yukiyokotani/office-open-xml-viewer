@@ -242,7 +242,10 @@ test('positions and lengths lie on the grid', async () => {
           if (lineDepth >= 0 && el.depth === lineDepth + 1 && el.name !== 'a:noFill' && /Fill$/.test(el.name)) outlined = true;
           if (el.name === 'a:bodyPr' && el.attrs.size) {
             const expected = String(outlined ? OUTLINED_INSET : 0);
-            if (['lIns', 'tIns', 'rIns', 'bIns'].some((k) => el.attrs.get(k) !== expected)) {
+            // A case about the insets (`insets: true`) uses whole gutters.
+            const fits = (value) => value === expected || (c.insets && Number(value) % PPTX.GUTTER === 0)
+              || (c.insets && Number(value) % PPTX.STEP === 0);
+            if (['lIns', 'tIns', 'rIns', 'bIns'].some((k) => !fits(el.attrs.get(k)))) {
               bad(`text body insets (${outlined ? 'outlined' : 'unoutlined'} shape)`);
             }
           }

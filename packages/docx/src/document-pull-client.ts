@@ -30,7 +30,11 @@ type DocumentUnit =
   | { readonly kind: 'body'; readonly body: BodyElement[] }
   | { readonly kind: 'finalViewBody'; readonly body: BodyElement[] }
   | { readonly kind: 'finalViewUnchanged'; readonly start: number; readonly count: number }
-  | { readonly kind: 'finalViewComplete'; readonly document: DocxDocumentModel }
+  | {
+    readonly kind: 'finalViewComplete';
+    readonly document: DocxDocumentModel;
+    readonly places?: FinalViewModel['places'];
+  }
   | { readonly kind: 'complete'; readonly document: DocxDocumentModel };
 
 export interface MaterializeDocumentPullOptions {
@@ -48,6 +52,8 @@ export interface MaterializeDocumentPullOptions {
 }
 
 interface DocumentPullAccumulator<TResult> {
+  /** The result reads no final view: its blocks are validated and dropped. */
+  readonly discardsFinalView?: true;
   acceptBody(body: BodyElement[]): void;
   /** `finalView`: the view without markup, where a tracked deletion gives it
    * blocks of its own (layout/final-view-source.ts). It is layout input only
@@ -73,6 +79,21 @@ export async function materializeDocumentPullSession(
       document.body = body;
       return document;
     },
+  });
+}
+
+/** Drain for the producer's effects alone: every unit is validated and
+ * acknowledged, and a model source builds its picture store, but no block
+ * outlives its unit. For a session that reads pictures and never the model. */
+export async function discardDocumentPullSession(
+  transport: WorkerBridgeTransport<PullSessionResponse<ArrayBuffer, number>>,
+  identity: PullSessionIdentity<number>,
+  options: MaterializeDocumentPullOptions = {},
+): Promise<void> {
+  return drainDocumentPullSession(transport, identity, options, {
+    discardsFinalView: true,
+    acceptBody: () => undefined,
+    complete: () => undefined,
   });
 }
 
@@ -202,7 +223,7 @@ async function drainDocumentPullSession<TResult>(
           if (unit.kind === 'finalViewUnchanged' && unit.start + unit.count > bodyLength) {
             throw new RangeError('DOCX final view refers to blocks the markup view does not have');
           }
-          finalViewBlocks.push(unit);
+          if (!accumulator.discardsFinalView) finalViewBlocks.push(unit);
           await chunk.ack({ signal: options.signal });
           continue;
         }
@@ -210,7 +231,11 @@ async function drainDocumentPullSession<TResult>(
           throw new TypeError('DOCX terminal document must not duplicate streamed body blocks');
         }
         if (unit.kind === 'finalViewComplete') {
-          finalView = { document: unit.document, blocks: finalViewBlocks };
+          finalView = {
+            document: unit.document,
+            blocks: finalViewBlocks,
+            ...(unit.places ? { places: unit.places } : {}),
+          };
           await chunk.ack({ signal: options.signal });
           continue;
         }

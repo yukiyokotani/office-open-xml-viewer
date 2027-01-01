@@ -197,6 +197,8 @@ test('relative links in agent knowledge resolve', () => {
   const sources = [
     ...agentsFiles(),
     ...docsFiles(),
+    join(ROOT, 'CONTRIBUTING.md'),
+    join(ROOT, 'SECURITY.md'),
     ...walk(join(ROOT, '.agents'), (name) => name === 'SKILL.md'),
     ...tracked().filter((path) => /(^|\/)README\.md$/.test(path) && !path.startsWith('docs/')).map((path) => join(ROOT, path)),
   ];
@@ -258,6 +260,8 @@ test('Markdown exists only under the allowed names and places', () => {
     'SKILL.md',
     'CHANGELOG.md',
     'CODE_OF_CONDUCT.md',
+    'CONTRIBUTING.md',
+    'SECURITY.md',
     'THIRD_PARTY_NOTICES.md',
   ]);
   const stray = tracked().filter((path) => {

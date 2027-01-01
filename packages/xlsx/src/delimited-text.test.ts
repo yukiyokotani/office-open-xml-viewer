@@ -32,7 +32,7 @@ describe('delimited worksheet preview input', () => {
         height: null,
         cells: [
           { row: 2, col: 1, value: { type: 'text', text: '00123' } },
-          { row: 2, col: 2, value: { type: 'text', text: 'first line\nsecond, line' } },
+          { row: 2, col: 2, value: { type: 'text', text: 'first line\nsecond, line', explicitBreaks: true } },
         ],
       },
       {
@@ -95,10 +95,12 @@ describe('delimited worksheet preview input', () => {
     expect(worksheet.rows[1]?.cells[1]?.value).toEqual({
       type: 'text',
       text: 'first\nsecond',
+      explicitBreaks: true,
     });
     expect(worksheet.rows[2]?.cells[1]?.value).toEqual({
       type: 'text',
       text: 'third\nfourth',
+      explicitBreaks: true,
     });
   });
 

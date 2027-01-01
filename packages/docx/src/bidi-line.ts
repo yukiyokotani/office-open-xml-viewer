@@ -4,7 +4,7 @@ import type { BidiEngine } from '@silurus/ooxml-core';
 import {
   resolveSegmentNativeLevelUnits,
   computeSegmentLineVisualOrder, computeSegmentLineSourceCellOrder, segmentLineHasRtl,
-  type SegmentLineSourceCell,
+  type ParagraphLevelSpan, type SegmentLineSourceCell,
   type SegmentLineVisualOrder, type SegmentLineBidiOptions,
   getDefaultBidiEngine, getBidiEngineLifecycleToken,
   certifyNativeSegmentLineOrder,
@@ -18,6 +18,7 @@ const options = Object.freeze({
   directionFromAnyOdd: true,
   // Compatibility shape text: only an rtl mark names a direction.
   isolateDirection: (segment: unknown) => wordRunDirectionSpan(segment) === 'rtl' ? 'rtl' as const : undefined,
+  paragraphLevels: (segment: unknown) => (segment as { bidiSpan?: ParagraphLevelSpan }).bidiSpan,
 });
 export type LineVisualOrder = SegmentLineVisualOrder;
 export type LineOrderModel = 'line-level' | 'word';
@@ -32,7 +33,7 @@ export function paragraphLineOrderModel(input: Readonly<{ runDirectionUnauthored
 export const segmentsHaveRtl = (segments: readonly unknown[]): boolean =>
   segmentLineHasRtl(segments, options);
 // WORD_RUN_DIRECTION_ISOLATE: paragraphs whose runs name their direction.
-const authoredOptions = Object.freeze({ ...options, isolateDirection: wordRunDirectionSpan });
+const authoredOptions = Object.freeze({ ...options, isolateDirection: wordRunDirectionSpan, paragraphLevels: undefined });
 /** Acquisition-only source units. The authored scope is assembled once from
  * the complete original source, never reconstructed from generated children. */
 export const resolveNativeSourceLevelUnits = (segments: readonly unknown[], baseRtl: boolean) =>
@@ -166,9 +167,12 @@ export type LineOrderResolver = (
 type OrderSegmentFacts = Readonly<{
   text: string | undefined; tab: boolean; rtl: boolean; digits: boolean;
   isolate: ReturnType<typeof wordRunDirectionSpan>;
+  span: ParagraphLevelSpan | undefined;
   /** The ruby cell the segment is a piece of (withRubyCellIsolates). */
   cell: unknown;
 }>;
+const sameSpan = (a: ParagraphLevelSpan | undefined, b: ParagraphLevelSpan | undefined): boolean =>
+  a?.levels === b?.levels && a?.start === b?.start;
 const orderText = (segment: unknown): string | undefined => {
   const text = (segment as { text?: unknown }).text;
   return typeof text === 'string' ? text : undefined;
@@ -212,6 +216,7 @@ export function createLineOrderResolver(): LineOrderResolver {
           && fact.rtl === (policy.isRtlMarked?.(segment) === true)
           && fact.digits === (policy.digitsAsAN?.(segment) === true)
           && fact.isolate === policy.isolateDirection?.(segment)
+          && sameSpan(fact.span, policy.paragraphLevels?.(segment))
           && fact.cell === rubyCellOfItem(segment);
       })) return entry.visual;
     entry = undefined;
@@ -221,6 +226,7 @@ export function createLineOrderResolver(): LineOrderResolver {
       text: orderText(segment), tab: policy.isTab?.(segment) === true,
       rtl: policy.isRtlMarked?.(segment) === true, digits: policy.digitsAsAN?.(segment) === true,
       isolate: policy.isolateDirection?.(segment),
+      span: policy.paragraphLevels?.(segment),
       cell: rubyCellOfItem(segment),
     }));
     const computed = withRubyCellIsolates(segments, baseRtl, (items) =>

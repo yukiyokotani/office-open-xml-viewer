@@ -8,6 +8,9 @@ export interface DrawingMlTabItem {
 export interface DrawingMlTabStop {
   pos: number;
   algn: string;
+  /** Not in `a:tabLst`: the host's own stop, such as the left margin a hanging
+   * first line tabs to. */
+  implicit?: true;
 }
 
 /** Resolve the first reachable explicit stop, falling back to the default grid. */

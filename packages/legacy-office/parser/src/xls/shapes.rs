@@ -459,6 +459,7 @@ impl Shapes {
                         {
                             *adj = preset_adjustments(kind, &legacy, rect.width, rect.height);
                         }
+                        measure_emu_paths(&mut info.geom, rect.width, rect.height);
                         if flat && info.text.take().is_some() {
                             crate::rejection::skipped("XLS text of a shape without an extent");
                         }
@@ -907,29 +908,38 @@ impl Leaf {
             )?,
             None => None,
         };
-        // pInscribe: the text rectangle inside the path. The model lays
-        // text out in the shape's bounds.
-        if custom && inscribed && text.is_some() {
-            crate::rejection::approximated("XLS freeform text rectangles are not projected", ());
-        }
+        // LibreOffice writes type 4095 for a shape without a type of its own.
+        let untyped = freeform || source.kind == 4095;
         let decoded = if custom {
-            let decoded = geometry.decode(&mut 1_000_000usize)?;
-            if decoded.is_none() && freeform {
-                return Err(unsupported(
-                    "XLS freeform uses guide formulas or path escapes",
-                ));
-            }
-            decoded
+            geometry
+                .decode(&mut 1_000_000usize)?
+                .filter(|decoded| untyped || !decoded.emu())
         } else {
             None
         };
+        // pInscribe: the text rectangle inside the path. The model lays
+        // text out in the shape's bounds.
+        // Measured in Excel: its PDF of LibreOffice's files shows no text in
+        // a shape whose text rectangle is guide formulas in a space without
+        // an extent, as it reads that rectangle as a speck. The text is kept
+        // on purpose; LibreOffice shows it.
+        if custom && inscribed && text.is_some() {
+            crate::rejection::approximated("XLS freeform text rectangles are not projected", ());
+        }
+        if decoded.is_none() && freeform {
+            return Err(unsupported(
+                "XLS freeform uses guide formulas or path escapes",
+            ));
+        }
         let (geom, preset) = match decoded {
             Some(decoded) => {
                 // Each path carries its authored noFill/noLine escape
                 // (ECMA-376 path@fill/@stroke, see `custom_geometry`). Whether
                 // Excel fills an open subpath of a filled shape is not
                 // established (PowerPoint does not), so such a path is rejected.
+                // The paths LibreOffice writes in EMU follow PowerPoint.
                 if fill.is_some()
+                    && !decoded.emu()
                     && decoded
                         .paths()
                         .any(|path| path.authored_fill() && !path.fill())
@@ -960,7 +970,7 @@ impl Leaf {
                 )
             }
         };
-        let (join, miter) = paint.details.join();
+        let (join, miter) = paint.details.join(source.kind);
         let end = |index: usize| {
             line.as_ref()
                 .and(paint.details.line_end(index))
@@ -1062,7 +1072,8 @@ fn preset_adjustments(
 }
 
 /// Decoded OfficeArt paths as the shape model's custom geometry, in the
-/// path's own coordinate space (MS-ODRAW 2.3.6.1-4 geoLeft..geoBottom).
+/// path's own coordinate space (MS-ODRAW 2.3.6.1-4 geoLeft..geoBottom). A
+/// path in EMU keeps the size 0 until the shape's own is resolved.
 fn custom_geometry(decoded: &crate::officeart::geometry::Decoded) -> xlsx_model::ShapeGeom {
     use crate::officeart::geometry::DecodedCommand;
     let (w, h) = (decoded.width() as f64, decoded.height() as f64);
@@ -1075,8 +1086,10 @@ fn custom_geometry(decoded: &crate::officeart::geometry::Decoded) -> xlsx_model:
             // ECMA-376 §20.1.9.15 path@fill="none" / path@stroke="0". The
             // authored flag is used: PowerPoint's open-path fill veto has no
             // Excel evidence.
-            fill: (!path.authored_fill()).then(|| "none".to_owned()),
+            fill: (!path.authored_fill() || (decoded.emu() && !path.fill()))
+                .then(|| "none".to_owned()),
             stroke: path.stroke(),
+            even_odd: false,
             commands: path
                 .commands()
                 .map(|command| match command {
@@ -1098,13 +1111,19 @@ fn custom_geometry(decoded: &crate::officeart::geometry::Decoded) -> xlsx_model:
                             y3: y3 as f64,
                         }
                     }
-                    // MS-ODRAW quarter ellipse decoded in degree units; XLSX
-                    // arcTo uses 60000ths of a degree (ECMA-376 20.1.9.3).
-                    DecodedCommand::Arc { wr, hr, start, .. } => xlsx_model::PathCmd::ArcTo {
-                        wr: wr as f64,
-                        hr: hr as f64,
-                        st_ang: f64::from(start) * 60_000.0,
-                        sw_ang: -90.0 * 60_000.0,
+                    // XLSX arcTo uses 60000ths of a degree (ECMA-376
+                    // 20.1.9.3).
+                    DecodedCommand::Arc {
+                        wr,
+                        hr,
+                        start,
+                        sweep,
+                        ..
+                    } => xlsx_model::PathCmd::ArcTo {
+                        wr,
+                        hr,
+                        st_ang: start * 60_000.0,
+                        sw_ang: sweep * 60_000.0,
                     },
                     DecodedCommand::Close => xlsx_model::PathCmd::Close,
                 })
@@ -1112,6 +1131,15 @@ fn custom_geometry(decoded: &crate::officeart::geometry::Decoded) -> xlsx_model:
         })
         .collect();
     xlsx_model::ShapeGeom::Custom { paths }
+}
+
+/// Give paths in EMU (`custom_geometry`) the shape's own size as their space.
+fn measure_emu_paths(geom: &mut xlsx_model::ShapeGeom, width: f64, height: f64) {
+    if let xlsx_model::ShapeGeom::Custom { paths } = geom {
+        for path in paths.iter_mut().filter(|path| path.w == 0.0) {
+            (path.w, path.h) = (width.max(1.0), height.max(1.0));
+        }
+    }
 }
 
 /// A grouped picture: the store entry's media, cropped as the sheet pictures
@@ -1266,6 +1294,15 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
     let index = records
         .binary_search_by_key(&offset, |record| record.offset)
         .map_err(|_| unsupported("BIFF TxO record is not a record boundary"))?;
+    Ok(String::from_utf16_lossy(&txo_content(records, index)?.0))
+}
+
+/// The UTF-16 text of the TxO record at `index` and the bytes of its
+/// formatting runs, with the TxOLastRun.
+pub(super) fn txo_content(
+    records: &[Record<'_>],
+    index: usize,
+) -> Result<(Vec<u16>, Vec<u8>), String> {
     let txo = records[index].data;
     if txo.len() < 18 {
         return Err(unsupported("truncated BIFF TxO record"));
@@ -1282,13 +1319,11 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
     }
     let (units, mut next) = txo_characters(records, index, characters)?;
     // The formatting runs are part of the TxO: FormatRun (2.5.132) entries,
-    // then TxOLastRun (2.5.271) at cchText; none for an empty text. The
-    // callers take the text alone, so the characters at which the runs before
-    // the last one start are not read.
+    // then TxOLastRun (2.5.271) at cchText; none for an empty text.
     let invalid = || unsupported("invalid BIFF TxO formatting runs");
     if characters == 0 {
         return if run_bytes == 0 {
-            Ok(String::new())
+            Ok((units, Vec::new()))
         } else {
             Err(invalid())
         };
@@ -1309,7 +1344,7 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
     if runs.len() != run_bytes || usize::from(u16_at(&runs, run_bytes - 8)?) != characters {
         return Err(invalid());
     }
-    Ok(String::from_utf16_lossy(&units))
+    Ok((units, runs))
 }
 
 /// The framing of a TxO's ObjFmla (MS-XLS 2.5.187), the last field of the
@@ -1663,6 +1698,7 @@ fn text(
             space_line: None,
             space_before: None,
             space_after: None,
+            bullet: None,
             def_tab_sz: None,
             tab_stops: Vec::new(),
             runs: paragraph_runs,
@@ -1682,6 +1718,8 @@ fn text(
         },
         font_scale: None,
         ln_spc_reduction: None,
+        vert_overflow: None,
+        horz_overflow: None,
         l_ins: i64::from(margins[0]),
         t_ins: i64::from(margins[1]),
         r_ins: i64::from(margins[2]),

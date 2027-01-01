@@ -13,7 +13,10 @@ export interface DrawingMlTextRect {
   height: number;
 }
 
-/** ECMA-376 §21.1.2.1.1: all four `bodyPr` insets affect the text rectangle. */
+/** ECMA-376 §21.1.2.1.1: all four `bodyPr` insets affect the text rectangle.
+ * Opposite insets that together exceed the box leave no extent, at the
+ * midpoint of the two crossed edges: PowerPoint's and Excel's PDFs set text
+ * there for every anchor (and, in PowerPoint, every alignment and `vert`). */
 export function drawingMlTextRect(
   width: number,
   height: number,
@@ -25,8 +28,8 @@ export function drawingMlTextRect(
   const top = insets.tIns * pxPerEmu;
   const bottom = insets.bIns * pxPerEmu;
   return {
-    left,
-    top,
+    left: left + right > width ? (left + width - right) / 2 : left,
+    top: top + bottom > height ? (top + height - bottom) / 2 : top,
     width: Math.max(0, width - left - right),
     height: Math.max(0, height - top - bottom),
   };
@@ -129,13 +132,15 @@ export function drawingMlParagraphSpacing(
     : naturalLineHeight * (spacing.val / 100000);
 }
 
-/** ECMA-376 §20.1.7.2 `a:bodyPr@anchor` for the line block. */
+/** ECMA-376 §20.1.7.2 `a:bodyPr@anchor` for the line block. A block taller
+ * than the rectangle keeps its anchored edge (Excel's PDF of insets that
+ * leave no height). */
 export function drawingMlBlockTop(
   anchor: string | undefined,
   rect: DrawingMlTextRect,
   blockHeight: number,
 ): number {
   if (anchor === 'ctr') return rect.top + (rect.height - blockHeight) / 2;
-  if (anchor === 'b') return rect.top + Math.max(0, rect.height - blockHeight);
+  if (anchor === 'b') return rect.top + rect.height - blockHeight;
   return rect.top;
 }

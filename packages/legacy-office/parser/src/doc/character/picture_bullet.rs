@@ -6,14 +6,14 @@
 //! piece PRM and the list level's grpprlChpx. [MS-DOC] 2.9.336 forbids both
 //! in a style's UpxChpx; a referenced style's value is kept with a `Style`
 //! origin only to decide ownership: disabled it changes nothing, a legal
-//! later layer replaces it, and an enabled winning one is refused. sprmCPlain
+//! later layer replaces it, and an enabled winning one is left out. sprmCPlain
 //! and sprmCIstd do not list them among their preserved properties, so either
 //! reset returns them to the paragraph (or character) style value.
 //!
 //! These are acquisition facts. A numbered paragraph's marker displays an
 //! enabled picture bullet in the box `pictures::Store::
 //! picture_bullet_display_box` establishes for its fNoAutoSize mode; an
-//! enabled flag anywhere else has no consumer and is refused.
+//! enabled flag anywhere else has no consumer and is left out.
 
 use super::super::{u32_at, unsupported};
 
@@ -67,7 +67,7 @@ impl PictureBullet {
     /// Decode one operand. Returns `None` for other codes, otherwise
     /// `Some(true)`: the operand is a retained fact. Whether an enabled
     /// picture bullet is displayable is decided by its consumer, the numbered
-    /// paragraph's marker (`Formatting::run_properties_with_table` refuses a
+    /// paragraph's marker (`Formatting::run_properties_with_table` records a
     /// winning enabled flag anywhere else).
     pub(super) fn apply(&mut self, code: u16, operand: &[u8]) -> Result<Option<bool>, String> {
         match code {

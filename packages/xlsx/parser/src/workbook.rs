@@ -13,6 +13,7 @@ use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::{attr_ns, is_x_ns, relationships};
 use ooxml_common::retained_package::{read_zip_string, FormatPackage};
 use ooxml_common::spreadsheet_color::resolve_color_attrs;
+use ooxml_common::xstring::{xstring, xstring_attr};
 use std::rc::Rc;
 
 pub(crate) const STYLES_PART: &str = "xl/styles.xml";
@@ -467,7 +468,7 @@ fn parse_workbook_sheets(doc: &roxmltree::Document) -> Vec<SheetMeta> {
     let mut sheets = Vec::new();
     for node in doc.descendants() {
         if node.tag_name().name() == "sheet" && is_x_ns(node.tag_name().namespace()) {
-            let name = node.attribute("name").unwrap_or("Sheet").to_string();
+            let name = xstring_attr(node, "name").unwrap_or_else(|| "Sheet".to_string());
             let sheet_id = node
                 .attribute("sheetId")
                 .and_then(|v| v.parse().ok())
@@ -527,11 +528,10 @@ pub(crate) fn parse_defined_names_for_sheet(
                 continue;
             }
         }
-        let name = match node.attribute("name") {
-            Some(n) => n.to_string(),
-            None => continue,
+        let Some(name) = xstring_attr(node, "name") else {
+            continue;
         };
-        let formula = node.text().unwrap_or("").to_string();
+        let formula = xstring(node.text().unwrap_or(""));
         let definition = DefinedName { name, formula };
         if local.is_some() {
             locals.push(definition);

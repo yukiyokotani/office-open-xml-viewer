@@ -178,20 +178,21 @@ async function viewerPathShadeSamples(
   }, { source, width, slide, points });
 }
 
-test('published PPTX viewer retains rect point paint and shades shape tiles in main and worker modes', async ({ page }) => {
+test('published PPTX viewer shades plain boxes as a pyramid for rect and shape paths in main and worker modes', async ({ page }) => {
+  // Boxes of 200 px centred on (110, 120) and (350, 120), black at the centre,
+  // white at the edges. Each is sampled half way out along an axis, half way
+  // out on a diagonal, and three quarters out to the left.
   const samples = await viewerPathShadeSamples(page, '/consumer/path-gradient.pptx', 480, 0,
-    [[60, 120], [60, 70], [300, 120], [300, 70]]);
-  // Rect point foci retain main's radial field: its diagonal half-box sample
-  // is ~180. Shape point foci still use box isolines (~128 at both samples).
-  const expected = [128, 180, 128, 128];
+    [[60, 120], [60, 70], [35, 70], [300, 120], [300, 70], [275, 70]]);
+  // The larger of the two offsets gives the shade. A flat fill cannot reach
+  // both levels, and a radial field has ~180 on the diagonal.
+  const expected = [128, 128, 190, 128, 128, 190];
   for (const modeSamples of samples) for (const [index, pixel] of modeSamples.entries()) {
     expect(pixel[0]).toBeGreaterThanOrEqual(expected[index] - 4);
     expect(pixel[0]).toBeLessThanOrEqual(expected[index] + 4);
     expect(pixel.slice(1)).toEqual([pixel[0], pixel[0], 255]);
   }
   expect(samples[1]).toEqual(samples[0]);
-  expect(Math.abs(samples[0][1][0] - 128)).toBeGreaterThan(30);
-  expect(Math.abs(samples[0][2][0] - 90)).toBeGreaterThan(30);
 });
 
 test('local shape-path control slide reaches the published PPTX viewer in both modes', async ({ page }) => {

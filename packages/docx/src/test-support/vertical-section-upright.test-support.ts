@@ -147,6 +147,11 @@ function docx(
   stories: Stories = {},
 ): Uint8Array {
   const storyKinds = (['header', 'footer'] as const).filter((kind) => stories[kind] !== undefined);
+  // Lists the separator stories (word-note-separator-geometry).
+  const settings = (['footnote', 'endnote'] as const).filter((kind) => stories[kind] !== undefined)
+    .map((kind) => `<w:${kind}Pr><w:${kind} w:id="-1"/><w:${kind} w:id="0"/></w:${kind}Pr>`).join('')
+    + (stories.compatibilityMode === undefined ? '' : '<w:compat><w:compatSetting w:name="compatibilityMode"'
+      + ` w:uri="http://schemas.microsoft.com/office/word" w:val="${stories.compatibilityMode}"/></w:compat>`);
   const document = `<w:document xmlns:w="${W}" xmlns:r="${REL}"><w:body>${body.join('')}`
     + '<w:sectPr>'
     + storyKinds.map((kind) => `<w:${kind}Reference w:type="default" r:id="rId${kind}"/>`).join('')
@@ -171,7 +176,7 @@ function docx(
         : '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>')
       + (stories.endnote === undefined ? ''
         : '<Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>')
-      + (stories.compatibilityMode === undefined ? ''
+      + (settings === '' ? ''
         : '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>')
       + '</Types>')],
     ['_rels/.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
@@ -179,7 +184,7 @@ function docx(
     ['word/document.xml', xml(document)],
     ...(numberingLevel === undefined && styles === undefined && storyKinds.length === 0
       && stories.footnote === undefined && stories.endnote === undefined
-      && stories.compatibilityMode === undefined ? [] : [
+      && settings === '' ? [] : [
       ['word/_rels/document.xml.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         + (numberingLevel === undefined ? '' : `<Relationship Id="rIdNum" Type="${REL}/numbering" Target="numbering.xml"/>`)
         + (styles === undefined ? '' : `<Relationship Id="rIdStyles" Type="${REL}/styles" Target="styles.xml"/>`)
@@ -188,13 +193,12 @@ function docx(
           : `<Relationship Id="rIdFootnotes" Type="${REL}/footnotes" Target="footnotes.xml"/>`)
         + (stories.endnote === undefined ? ''
           : `<Relationship Id="rIdEndnotes" Type="${REL}/endnotes" Target="endnotes.xml"/>`)
-        + (stories.compatibilityMode === undefined ? ''
+        + (settings === '' ? ''
           : `<Relationship Id="rIdSettings" Type="${REL}/settings" Target="settings.xml"/>`)
         + '</Relationships>')],
     ] as Array<[string, Uint8Array]>),
-    ...(stories.compatibilityMode === undefined ? [] : [
-      ['word/settings.xml', xml(`<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode"`
-        + ` w:uri="http://schemas.microsoft.com/office/word" w:val="${stories.compatibilityMode}"/></w:compat></w:settings>`)],
+    ...(settings === '' ? [] : [
+      ['word/settings.xml', xml(`<w:settings xmlns:w="${W}">${settings}</w:settings>`)],
     ] as Array<[string, Uint8Array]>),
     ...(stories.footnote === undefined ? [] : [
       ['word/footnotes.xml', xml(`<w:footnotes xmlns:w="${W}">`

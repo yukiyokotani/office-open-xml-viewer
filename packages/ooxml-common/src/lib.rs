@@ -9,6 +9,7 @@
 pub mod blip;
 #[doc(hidden)]
 pub mod bounded_xml;
+pub mod bullet;
 pub mod chart;
 pub mod color;
 pub mod content_types;
@@ -39,4 +40,5 @@ pub mod theme;
 pub mod units;
 pub mod vml;
 pub mod xml_node;
+pub mod xstring;
 pub mod zip;

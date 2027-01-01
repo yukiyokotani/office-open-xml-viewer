@@ -364,6 +364,10 @@ pub(crate) fn finalize_projected_sheet_reusing(
                     drawings,
                     theme_colors,
                     shared.theme_format_scheme.as_ref(),
+                    (
+                        shared.theme_fonts.0.as_deref(),
+                        shared.theme_fonts.1.as_deref(),
+                    ),
                 ));
             }
         });
@@ -535,7 +539,7 @@ mod chartsheet_tests {
         let mut zip = zip::ZipWriter::new_append(Cursor::new(&mut bytes)).unwrap();
         zip.start_file("docProps/app.xml", SimpleFileOptions::default())
             .unwrap();
-        zip.write_all(br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#)
+        zip.write_all(br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Excel</Application><AppVersion>12.0000</AppVersion></Properties>"#)
             .unwrap();
         zip.finish().unwrap();
         assert_eq!(read(&bytes), Some(false));

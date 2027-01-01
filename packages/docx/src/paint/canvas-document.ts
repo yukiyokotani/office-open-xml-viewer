@@ -649,6 +649,7 @@ async function renderSelectedDocumentPageLeased<TTextRun>(
         if (image && descriptor.vmlFill) return acquireVmlImageBrush(descriptor, image);
         if (image && descriptor.tile) {
           const cell = images.get(drawingMLTileCellKey(descriptor));
+          if (cell === null) return unavailablePaintResourceHandle('picture tile is too large to compose');
           // A §20.1.8.55 window with no positive extent selects nothing.
           return acquireDrawingMLTileBrush(descriptor, image, cell as CanvasImageSource | null | undefined)
             ?? unavailablePaintResourceHandle('picture tile window selects no content');

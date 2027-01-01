@@ -153,11 +153,11 @@ describe('canonical body producer', () => {
   // suppress before-spacing after automatic overflow (modes 14/15, keepNext off/on).
   it.each([
     { kind: 'visible text', inkless: false, onlyTextualContent: true, expectedTopPt: 10 },
-    { kind: 'image only', inkless: false, onlyTextualContent: false, expectedTopPt: 16 },
+    { kind: 'inline picture', inkless: false, onlyTextualContent: false, pictures: true, expectedTopPt: 10 },
     { kind: 'mixed text and object', inkless: false, onlyTextualContent: false, expectedTopPt: 16 },
     { kind: 'empty mark', inkless: true, onlyTextualContent: false, expectedTopPt: 10 },
     { kind: 'unknown source', inkless: false, onlyTextualContent: undefined, expectedTopPt: 16 },
-  ])('suppresses automatic page-top spacing only for established $kind', ({ inkless, onlyTextualContent, expectedTopPt }) => {
+  ])('suppresses automatic page-top spacing only for established $kind', ({ inkless, onlyTextualContent, pictures, expectedTopPt }) => {
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -202,6 +202,7 @@ describe('canonical body producer', () => {
           contextualSpacing: false, styleId: null,
           inkless: index === 4 && inkless,
           ...(index === 4 && onlyTextualContent !== undefined ? { onlyTextualContent } : {}),
+          ...(index === 4 && pictures ? { onlyTextAndPictures: true as const } : {}),
         },
       })),
     }, services, { currentDateMs: 0 });

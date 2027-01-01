@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BOX_WHISKER_SLOT_GUTTER_FRACTION,
+  BOX_WHISKER_BOX_GAP_FRACTION,
   boxWhiskerGeometry,
   boxWhiskerPointCount,
   computeBoxWhiskerStats,
@@ -114,28 +114,22 @@ describe('computeBoxWhiskerStats', () => {
 });
 
 describe('boxWhiskerGeometry', () => {
-  it('uses stable equal series slots and a fixed 6% local gutter', () => {
-    const first = boxWhiskerGeometry(20, 400, 1, 2, 0, 0, 33);
-    const second = boxWhiskerGeometry(20, 400, 1, 2, 0, 1, 33);
-    expect(first).not.toBeNull();
-    expect(second).not.toBeNull();
-    expect(first?.boxWidth).toBeCloseTo(second?.boxWidth ?? 0, 10);
-    // gapWidth is expressed as a percentage of one box/series slot, not as a
-    // percentage of the complete multi-series group.  One category interval
-    // therefore contains `seriesCount + gapWidth / 100` slot units.
-    const seriesSlotWidth = 400 / (2 + 0.33);
-    expect(first?.boxWidth).toBeCloseTo(seriesSlotWidth * (1 - BOX_WHISKER_SLOT_GUTTER_FRACTION), 10);
-    expect((second?.centerX ?? 0) - (first?.centerX ?? 0)).toBeCloseTo(seriesSlotWidth, 10);
-    expect((second?.boxX ?? 0) - ((first?.boxX ?? 0) + (first?.boxWidth ?? 0)))
-      .toBeCloseTo(seriesSlotWidth * BOX_WHISKER_SLOT_GUTTER_FRACTION, 10);
-  });
+  it.each([[1, 100, 0.5], [2, 100, 0.5], [3, 100, 0.5], [6, 35, 1 / 1.35]])(
+    'gives %i boxes at gapWidth %i %% one group of the interval',
+    (series, gapWidth, share) => {
+      const first = boxWhiskerGeometry(20, 400, 1, series, 0, 0, gapWidth)!;
+      const last = boxWhiskerGeometry(20, 400, 1, series, 0, series - 1, gapWidth)!;
+      expect(last.boxX + last.boxWidth - first.boxX).toBeCloseTo(400 * share, 10);
+      expect((first.boxX + last.boxX + last.boxWidth) / 2).toBeCloseTo(220, 10);
+    },
+  );
 
-  it('does not multiply the authored gap around a many-series category group', () => {
-    const first = boxWhiskerGeometry(0, 600, 1, 6, 0, 0, 33);
-    expect(first?.boxWidth).toBeCloseTo(
-      (600 / (6 + 0.33)) * (1 - BOX_WHISKER_SLOT_GUTTER_FRACTION),
-      10,
-    );
+  it('leaves a tenth of a box between two boxes', () => {
+    const first = boxWhiskerGeometry(20, 400, 1, 2, 0, 0, 33)!;
+    const second = boxWhiskerGeometry(20, 400, 1, 2, 0, 1, 33)!;
+    expect(second.boxWidth).toBeCloseTo(first.boxWidth, 10);
+    expect(second.boxX - (first.boxX + first.boxWidth))
+      .toBeCloseTo(first.boxWidth * BOX_WHISKER_BOX_GAP_FRACTION, 10);
   });
 
   it('keeps a series position independent of whether peer series are populated', () => {

@@ -148,7 +148,7 @@ describe('inline objects on a line grid', () => {
     ['lines', false, auto(1), 221.2],
     [null, true, auto(1), 221.2],
     ['lines', true, exact(225), 225],
-    ['lines', true, atLeast(18), 221.2],
+    ['lines', true, atLeast(18), 240],
   ] as const)('advances the following paragraph with grid=%s, snap=%s, spacing=%j', async (
     gridType, snapToGrid, spacing, expectedAdvance,
   ) => {

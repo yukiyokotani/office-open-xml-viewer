@@ -143,13 +143,13 @@ const PML = 'application/vnd.openxmlformats-officedocument.presentationml';
  * { ext: contentType }, master?: { shapes, txStyles }, layout?: { shapes,
  * type, name, rels?: [[id, type, target]] from the layout (rId1 is the
  * master) }, slideBg?: '<p:bg>…', clrMapOvr?: '<a:overrideClrMapping …/>',
- * slides?: shape lists of slides 2.. (a deck; they share the layout, carry no
- * extra relationships and use the slide's background and colour map) } */
+ * slides?: slides 2.. (a deck; they share the layout and the colour map), each
+ * a shape list with the background of slide 1, or { shapes, bg, rels } } */
 export function pptxPackage(shapes, extra = {}) {
-  const slideXml = (list) => XML_DECL + `<p:sld ${NS}><p:cSld>${extra.slideBg ?? ''}${EMPTY_TREE}${list.join('')}</p:spTree></p:cSld>`
+  const slideXml = (list, bg = extra.slideBg) => XML_DECL + `<p:sld ${NS}><p:cSld>${bg ?? ''}${EMPTY_TREE}${list.join('')}</p:spTree></p:cSld>`
     + `<p:clrMapOvr>${extra.clrMapOvr ?? '<a:masterClrMapping/>'}</p:clrMapOvr></p:sld>`;
   const slide = slideXml(shapes);
-  const further = extra.slides ?? [];
+  const further = (extra.slides ?? []).map((s) => (Array.isArray(s) ? { shapes: s } : s));
   const types = contentTypes({
     'ppt/presentation.xml': `${PML}.presentation.main+xml`,
     'ppt/slideMasters/slideMaster1.xml': `${PML}.slideMaster+xml`,
@@ -180,9 +180,9 @@ export function pptxPackage(shapes, extra = {}) {
     'ppt/slideLayouts/_rels/slideLayout1.xml.rels': relationships([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml'], ...(extra.layout?.rels ?? [])]),
     'ppt/slides/slide1.xml': slide,
     'ppt/slides/_rels/slide1.xml.rels': relationships([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ...(extra.rels ?? [])]),
-    ...Object.fromEntries(further.flatMap((list, i) => [
-      [`ppt/slides/slide${i + 2}.xml`, slideXml(list)],
-      [`ppt/slides/_rels/slide${i + 2}.xml.rels`, relationships([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']])],
+    ...Object.fromEntries(further.flatMap((s, i) => [
+      [`ppt/slides/slide${i + 2}.xml`, slideXml(s.shapes, s.bg)],
+      [`ppt/slides/_rels/slide${i + 2}.xml.rels`, relationships([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ...(s.rels ?? [])])],
     ])),
     'ppt/theme/theme1.xml': THEME,
     ...(extra.parts ?? {}),

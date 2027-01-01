@@ -40,7 +40,7 @@ import { chartDateAxisPlan, drawAxisTitles, drawCategoryTickLabel, tickLabelGapP
 import { categoryPlotSpace } from '../shared/category-plot.js';
 import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { catLabelRotationRad, catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
+import { catLabelRotationRad, catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, catAxisReversed, drawValMajorGridlines, valueGridOrAxisVisible, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
@@ -49,7 +49,7 @@ import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
+import { categoryAxisCrossingValue, drawLineGroupDecorations, markersAboveUpDownBars } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { dateOrder } from '../date-axis.js';
@@ -151,18 +151,18 @@ export function renderAreaChart(
       percentTotalsByArea[areaIndex] = totals;
     }
     for (let categoryIndex = 0; categoryIndex < n; categoryIndex++) {
-      let positive = 0;
-      let negative = 0;
+      // One sum over positive and negative values, as in the stacked line and
+      // unlike stacked columns (Excel control export of final-charts-r1).
+      let running = 0;
       // Raw sums, divided as a whole, so a full percent stack is exactly 100.
       const scaled = (sum: number): number =>
         pct && totals ? sum / totals[categoryIndex] * multiplier : sum;
       for (const areaIndex of areaIndices) {
         const raw = areaSeries[areaIndex].series.values[categoryIndex] ?? 0;
-        const base = !stacked ? 0 : raw >= 0 ? positive : negative;
+        const base = stacked ? running : 0;
         areaBaseValues[areaIndex][categoryIndex] = scaled(base);
-        areaTopValues[areaIndex][categoryIndex] = scaled(base + raw);
-        if (raw >= 0) positive += raw;
-        else negative += raw;
+        running = base + raw;
+        areaTopValues[areaIndex][categoryIndex] = scaled(running);
       }
     }
   }
@@ -456,7 +456,7 @@ export function renderAreaChart(
   // axis rules, tick marks and value/category labels stay AFTER the series (drawn
   // further below) so they sit atop the plot. `<c:valAx><c:majorGridlines>` is on
   // by default (`drawValMajorGridlines`); `<c:minorGridlines>` only when declared.
-  if (!chart.valAxisHidden) {
+  if (valueGridOrAxisVisible(chart)) {
     const grid = valGridStroke(chart, ptToPx);
     const minorGrid = valMinorGridStroke(chart, ptToPx);
     // Minor gridlines (`<c:valAx><c:minorGridlines>`, §21.2.2.129) drawn first,
@@ -755,6 +755,7 @@ export function renderAreaChart(
     ));
   };
   drawLineDecorations('background');
+  const markersAboveBars: Array<() => unknown> = [];
   for (const { series: s, chartIndex } of lineSeries) {
     const pointOverrides = indexPointOverrides(s.dataPointOverrides);
     const color = chartColor(chartIndex, s);
@@ -804,26 +805,28 @@ export function renderAreaChart(
     }
     const seriesMarkersVisible = (s.showMarker === true || seriesHasMarkerDetail(s))
       && s.markerSymbol !== 'none';
-    if (seriesMarkersVisible || hasVisiblePointMarkerOverride(s)) {
-      for (let ci = 0; ci < n; ci++) {
-        if (s.sourceHidden?.[ci] === true) continue;
-        const value = s.values[ci];
-        if (value == null) continue;
-        const dpt = pointOverrides.get(ci);
-        const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
-        if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph) || leavesPlot(toX(ci), px0, pw)) continue;
-        drawChartMarker(
-          ctx, chart, s, dpt, ci, toX(ci), yOf(plottedOf(ci)), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
-          markerFillColorFor(s, dpt, ci, stroke),
-          dpt?.markerLine ?? s.markerLine ?? null, ptToPx,
-          (dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) != null
-            ? axisLineWidthPx((dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) as number, ptToPx)
-            : undefined,
-          markerFillPaintFor(s, dpt, ci), shapeRotationDeg,
-        );
+    const paintMarkers = (): void => {
+      if (seriesMarkersVisible || hasVisiblePointMarkerOverride(s)) {
+        for (let ci = 0; ci < n; ci++) {
+          if (s.sourceHidden?.[ci] === true) continue;
+          const value = s.values[ci];
+          if (value == null) continue;
+          const dpt = pointOverrides.get(ci);
+          const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
+          if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph) || leavesPlot(toX(ci), px0, pw)) continue;
+          drawChartMarker(
+            ctx, chart, s, dpt, ci, toX(ci), yOf(plottedOf(ci)), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
+            markerFillColorFor(s, dpt, ci, stroke),
+            dpt?.markerLine ?? s.markerLine ?? null, ptToPx,
+            (dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) != null
+              ? axisLineWidthPx((dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) as number, ptToPx)
+              : undefined,
+            markerFillPaintFor(s, dpt, ci), shapeRotationDeg,
+          );
+        }
       }
-    }
-    drawCategoryDataLabels(
+    };
+    const paintLabels = (): boolean => drawCategoryDataLabels(
       ctx, s, cats, n, toX, yOf, plottedOf, ph, ptToPx, chart.date1904 ?? false, false,
       chartFontFamily(chart, chart.dataLabelFontFace, 'minor'), chart.dataLabelPosition ?? 'r',
       { x, y, w, h },
@@ -843,6 +846,12 @@ export function renderAreaChart(
       chart.regionalFormat,
       ci => categoryNameLabel(chart, s, cats, ci, selectedCategoriesNumeric(chart, cats, catsNumeric, s)),
     );
+    if (mixed && markersAboveUpDownBars(chart, s, styleIndex)) {
+      markersAboveBars.push(paintMarkers, paintLabels);
+    } else {
+      paintMarkers();
+      paintLabels();
+    }
     drawSeriesTrendlines(
       ctx, s, stroke, trendlineAxis, yOf, ptToPx,
       {
@@ -852,6 +861,7 @@ export function renderAreaChart(
     );
   }
   drawLineDecorations('foreground');
+  for (const paintMarkers of markersAboveBars) paintMarkers();
 
   // Value-axis tick marks + labels. The gridlines themselves were already laid
   // down UNDER the series (above the fill loop); here we only add the tick marks

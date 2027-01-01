@@ -3,7 +3,7 @@ import type { ResolvedFontMetric } from './resource-metrics.js';
 import { quoteCssFontFamily } from '../internal/css-font-family.js';
 import { getGraphemeSegmenter } from '../text/sea-break.js';
 import type { CanvasFontBoxProbeContext } from './canvas-font-box.js';
-import { nativeRouteClusterOwned, nativeRouteOwnershipFonts, nativeRouteSentinelsWork } from './native-route-line-metrics.js';
+import { acceptNativeRouteClusters, nativeRouteClusterOwned, nativeRouteOwnershipFonts, nativeRouteSentinelsWork } from './native-route-line-metrics.js';
 
 export interface LocalFontNormalLine {
   readonly ascentRatio: number;
@@ -163,9 +163,9 @@ export type MeasuredFaceShare = 'whole' | 'part' | 'none';
 /** Blanks and default-ignorable characters (U+200B between Thai words). */
 const INKLESS_RE = /^[\s\p{Default_Ignorable_Code_Point}]*$/u;
 
-interface CoverageRoute {
-  /** Native judgement of one cluster; undefined when the realm cannot judge. */
-  readonly measure: (cluster: string) => boolean | undefined;
+interface FaceCoverage {
+  /** The font strings the judgement of a cluster compares. */
+  readonly fonts: readonly [string, string];
   /** Text results (bounded) and the per-cluster answers they are built from. */
   readonly results: Map<string, MeasuredFaceShare>;
   readonly clusters: Map<string, boolean>;
@@ -184,52 +184,57 @@ function clustersOf(text: string): Iterable<string> {
   if (!graphemes) return [text];
   return Array.from(graphemes.segment(text), (part) => part.segment);
 }
-const coverageResults = new WeakMap<ResolvedFontMetric, WeakMap<CanvasFontRoute, CoverageRoute>>();
+const coverageResults = new WeakMap<ResolvedFontMetric, FaceCoverage>();
 
 /** The share of `text` that the face a measured metric describes draws. No
  * per-span DOM reads or font loads; bounded weak caches die with the metric.
  * A measured metric (`nativeRoutePrimaryFamily`) describes its route's first
  * available face; its clusters are judged with the route sentinels
- * (native-route-line-metrics.ts). Clusters without ink never make a part: a
- * text whose visible clusters all fall back is `none`. */
+ * (native-route-line-metrics.ts). That proof names the face alone, so every
+ * route of a metric shares its answers. Clusters without ink never make a
+ * part: a text whose visible clusters all fall back is `none`. */
 export function localFontMetricShare(
   metric: ResolvedFontMetric, text: string, route: CanvasFontRoute | undefined,
 ): MeasuredFaceShare {
   const nativeList = metric.nativeRoutePrimaryFamily;
   if (!nativeList || !text) return !metric.requiresGlyphCoverage || text.length === 0 ? 'whole' : 'none';
   if (!route) return 'none';
-  let byRoute = coverageResults.get(metric);
-  if (!byRoute) { byRoute = new WeakMap(); coverageResults.set(metric, byRoute); }
-  let prepared = byRoute.get(route);
+  let prepared = coverageResults.get(metric);
   if (!prepared) {
-    // The metric is attached to exactly this route (by its family list and
-    // tuple); this realm's sentinels must work.
+    // The metric is attached to its routes by family list and tuple; this
+    // realm's sentinels must work.
     if (!nativeRouteSentinelsWork()) return 'none';
     const fonts = nativeRouteOwnershipFonts(nativeList, metric.weight ?? 400, metric.style ?? 'normal');
     prepared = {
-      measure: (cluster) => nativeRouteClusterOwned(fonts, cluster),
+      fonts,
       results: new Map(),
       clusters: new Map(),
     };
-    byRoute.set(route, prepared);
+    coverageResults.set(metric, prepared);
   }
   const cache = prepared.results;
   const cached = cache.get(text);
   if (cached !== undefined) return cached;
   // Native measurement happens once per distinct cluster, not per distinct
-  // text, so a document costs about as many probes as it has distinct
-  // clusters. Each cluster is measured on its own: a zero result for a whole
+  // text. Clusters that cannot join their neighbours are first tried
+  // together; any other is measured on its own: a zero result for a whole
   // text does not prove every cluster is owned (a joiner can absorb an
   // unsupported combining mark).
   let draws = false;
   let lacks = false;
+  let together = true;
+  const { fonts, clusters } = prepared;
   for (const cluster of clustersOf(text)) {
-    let owned = prepared.clusters.get(cluster);
+    if (together && !clusters.has(cluster)) {
+      together = acceptNativeRouteClusters(fonts, text, (plain) => clusters.has(plain),
+        (plain) => rememberCluster(clusters, plain, true));
+    }
+    let owned = clusters.get(cluster);
     if (owned === undefined) {
-      const measured = prepared.measure(cluster);
+      const measured = nativeRouteClusterOwned(fonts, cluster);
       if (measured === undefined) return 'none';
       owned = measured;
-      rememberCluster(prepared, cluster, owned);
+      rememberCluster(clusters, cluster, owned);
     }
     if (!owned) lacks = true;
     else if (!INKLESS_RE.test(cluster)) draws = true;
@@ -241,8 +246,8 @@ export function localFontMetricShare(
   return share;
 }
 
-function rememberCluster(prepared: CoverageRoute, cluster: string, owned: boolean): void {
+function rememberCluster(clusters: Map<string, boolean>, cluster: string, owned: boolean): void {
   // Resource-governance bound, unrelated to layout or coverage decisions.
-  if (prepared.clusters.size >= 4096) prepared.clusters.delete(prepared.clusters.keys().next().value!);
-  prepared.clusters.set(cluster, owned);
+  if (clusters.size >= 4096) clusters.delete(clusters.keys().next().value!);
+  clusters.set(cluster, owned);
 }

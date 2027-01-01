@@ -31,6 +31,8 @@ const ENCRYPTED_PACKAGE = 'EncryptedPackage';
  *   - `'invalid-password'`        — the password did not match the verifier.
  *   - `'unsupported-encryption'`  — not Agile (Standard / Extensible / other),
  *     or an unsupported cipher / hash within an Agile descriptor.
+ *   - `'no-webcrypto'`            — `crypto.subtle` is absent, as on an `http:`
+ *     page other than localhost.
  *   - `'corrupt'`                 — the CFB streams are missing or malformed.
  *
  * Never throws; all failures come back as `{ ok: false }`.

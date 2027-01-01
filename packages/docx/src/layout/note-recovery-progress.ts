@@ -50,9 +50,6 @@ export class NoteRecoveryProgress {
   private readonly prefix = new Map<string, Frontier>();
   private readonly live = new Map<string, Frontier>();
   private failure: Error | undefined;
-  private bandFailure: Error | undefined;
-  private revision = 0;
-  private bandStart = 0;
   private noteCommitted = false;
   private workSource: SourceRef | undefined;
 
@@ -71,7 +68,6 @@ export class NoteRecoveryProgress {
 
   authorize(failure: Error | undefined): void {
     this.failure ??= failure;
-    this.bandFailure ??= failure;
   }
 
   private commit(source: SourceRef, frontier: Frontier): void {
@@ -79,7 +75,6 @@ export class NoteRecoveryProgress {
     const previous = this.live.get(key) ?? this.prefix.get(key);
     if (!previous || after(frontier, previous)) {
       this.live.set(key, frontier);
-      this.revision++;
     }
   }
 
@@ -90,7 +85,7 @@ export class NoteRecoveryProgress {
         : [0, block.lines.at(-1)?.range.end ?? 0]);
     } else if (block.kind === 'table') {
       for (const row of block.rows) {
-        if (('ownership' in row && row.ownership === 'repeated-header') || row.repeatedHeader) continue;
+        if ('ownership' in row ? row.ownership === 'repeated-header' : row.repeatedHeader) continue;
         // Empty source rows/cells still consume an authored unit.
         if (row.cells.length === 0) this.commit(row.source, [0, 0]);
         for (const cell of row.cells) {
@@ -108,17 +103,12 @@ export class NoteRecoveryProgress {
     // A later ordinary note cannot erase this page's recovery work owner.
     if (this.recoveryWork?.allows(note.source)) this.workSource = note.source;
     this.noteCommitted = true;
-    this.revision++;
   }
 
+  /** Per page, not per column: a row that has no room beside its notes passes
+   * the empty columns of a page that holds content already, and they end. */
   assertProgress(): void {
     if (this.failure && this.live.size === 0 && !this.noteCommitted) throw this.failure;
-  }
-
-  openBand(): void {
-    if (this.bandFailure && this.revision === this.bandStart) throw this.bandFailure;
-    this.bandStart = this.revision;
-    this.bandFailure = undefined;
   }
 
   closePage(): void {
@@ -129,8 +119,7 @@ export class NoteRecoveryProgress {
 
   resetPage(): void {
     this.live.clear();
-    this.failure = this.bandFailure = undefined;
-    this.revision = this.bandStart = 0;
+    this.failure = undefined;
     this.noteCommitted = false;
     this.workSource = undefined;
   }

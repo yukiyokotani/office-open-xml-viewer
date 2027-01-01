@@ -162,4 +162,25 @@ describe('§17.3.1.9 contextualSpacing — body paginate+paint per-side gaps (is
       { styleId: 'CtxOther', spaceBefore: 12, contextualSpacing: true },
     )).toBeCloseTo(12, 5);
   });
+
+  it('moves the next line when the page end cuts the space after it would take back', () => {
+    // 380 pt of text area: the last line leaves `free` pt, less than its 12 pt
+    // space after. The next paragraph of its style drops that space, and may
+    // not take back more of it than the page held (Word: it moves on).
+    const exact = (value: number): Partial<DocParagraph> =>
+      ({ lineSpacing: { value, rule: 'exact' } as DocParagraph['lineSpacing'] });
+    const pagesWith = (free: number, over: Partial<DocParagraph>) => layoutDocument(doc([
+      para('FILL', exact(380 - 12 - free)),
+      para('PREV', { styleId: 'CtxPair', spaceAfter: 12, ...exact(12), ...over }),
+      para('CURR', { styleId: 'CtxPair', ...exact(12), ...over }),
+    ] as unknown as BodyElement[])).pages.length;
+    for (const free of [0, 5, 11]) expect(pagesWith(free, { contextualSpacing: true })).toBe(2);
+    expect(pagesWith(12, { contextualSpacing: true })).toBe(1);
+    // The collapse of both spaces rewinds in the same way.
+    expect(layoutDocument(doc([
+      para('FILL', exact(380 - 12 - 5)),
+      para('PREV', { spaceAfter: 12, ...exact(12) }),
+      para('CURR', { spaceBefore: 12, ...exact(12) }),
+    ] as unknown as BodyElement[])).pages.length).toBe(2);
+  });
 });

@@ -8,19 +8,21 @@ import type { TextLayoutService } from './text.js';
 
 type NoteKind = 'footnote' | 'endnote';
 
-export const NOTE_REFRESH_PREFIX_WORK_MULTIPLIER = 4;
-
-/** Resource policy, not an Office fit rule. A destination's geometrically
- * growing paragraph prefixes may spend at most four times its final prefix
- * (see note-paragraph-window.ts). Allocate two acquisition roles (template /
- * destination refresh), two uses (admission / retained placement) and two
- * convergence states (discovery / confirmation): 2 * 2 * 2 * 4 = 32.
- * These eight equivalent source sweeps are finite operational allowances,
- * not a claim that every input needs only two field passes: further passes,
- * reserve trials and replay compete for the same pool. Exhaustion preserves
- * the original rejection. Each note has its own allowance; unrelated source
- * buys no work. */
-export const NOTE_RECOVERY_WORK_MULTIPLIER = 8 * NOTE_REFRESH_PREFIX_WORK_MULTIPLIER;
+/** Resource policy, not an Office fit rule: how many times the source of a
+ * recovered note may be acquired and its lines be read, over all pages,
+ * trials, field passes and replays. Exhaustion preserves the original
+ * rejection. Each note has its own allowance; unrelated source buys no work.
+ *
+ * The allowance is for one pagination of the body. Page anchors, column
+ * balance and header reserves settle by paginating the body again, and each of
+ * those passes places every recovered note anew. A pass that opens with
+ * recovered notes therefore adds one allowance to the pool (openBodyPass).
+ * Their number is limited where they are started (anchorPassAllowance and the
+ * other pass limits), so the total work stays finite. */
+export const NOTE_RECOVERY_WORK_MULTIPLIER = 32;
+/** The same sweeps for the table of a note, in copies of its whole layout:
+ * each of them cuts the table at the end of a column by at most eight trials. */
+export const NOTE_TABLE_CUT_WORK_MULTIPLIER = 8 * NOTE_RECOVERY_WORK_MULTIPLIER;
 
 /** Internal control transfer, raised only at an established note-capacity
  * failure. Successful pagination never enables recovery. This is content
@@ -39,7 +41,10 @@ export class NoteOverflowRecoveryRequired extends Error {
 export class NoteOverflowPolicy {
   private readonly permitted = new Map<string, Error>();
   private readonly work = new Map<string, number>();
+  private bodyPasses = 1;
   private readonly sourceSizes = new Map<string, number>();
+  /** The largest layout of each note that was copied whole, in visits. */
+  private readonly layoutSizes = new Map<string, number>();
   private readonly retainedSizes = new WeakMap<object, number>();
   private readonly sourceTraversalSizes = new WeakMap<object, number>();
   private readonly textViews = new WeakMap<TextLayoutService, Map<string, TextLayoutService>>();
@@ -68,6 +73,10 @@ export class NoteOverflowPolicy {
       views.set(key, view);
     }
     return view;
+  }
+  /** Called where a pagination of the whole body starts. */
+  openBodyPass(): void {
+    if (this.permitted.size > 0) this.bodyPasses += 1;
   }
   /** How many note permissions have been granted; permissions only grow. */
   get permissionCount(): number { return this.permitted.size; }
@@ -107,7 +116,8 @@ export class NoteOverflowPolicy {
     const spent = this.work.get(key) ?? 0;
     // Even if a later oversized group exhausts its allowance, v0.89 would
     // already have stopped at the execution's first rejected group.
-    if (units > NOTE_RECOVERY_WORK_MULTIPLIER * (sourceUnits + 1) - spent) {
+    if (units > this.bodyPasses * (NOTE_RECOVERY_WORK_MULTIPLIER * (sourceUnits + 1)
+      + NOTE_TABLE_CUT_WORK_MULTIPLIER * (this.layoutSizes.get(key) ?? 0)) - spent) {
       throw this.originalFailure ?? failure;
     }
     this.work.set(key, spent + units);
@@ -160,7 +170,10 @@ export class NoteOverflowPolicy {
       if (sealed) sizes.set(value, size);
       return size;
     };
-    visit(input);
+    const size = visit(input);
+    // One sweep of a table visits its cells, many more than its characters:
+    // the allowance counts sweeps in the unit that they are charged in.
+    if (!sourceTraversal) this.layoutSizes.set(`${kind}:${id}`, Math.max(size, this.layoutSizes.get(`${kind}:${id}`) ?? 0));
   }
   recover(error: unknown): boolean {
     if (!(error instanceof NoteOverflowRecoveryRequired)) return false;

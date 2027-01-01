@@ -12,7 +12,7 @@ use crate::error::invalid;
 use crate::odp_units::{length_emu, EMU_PER_HMM};
 use std::collections::HashMap;
 
-use crate::xml::NS_DRAWOOO;
+use crate::xml::{self, NS_DRAWOOO};
 
 /// Implementation bound on the segments one shape may emit (all paths).
 pub const MAX_SEGMENTS_PER_SHAPE: usize = 200_000;
@@ -1109,10 +1109,7 @@ pub fn enhanced_geometry(
         work: 0,
         depth: 0,
     };
-    let path = node
-        .attribute((NS_DRAWOOO, "enhanced-path"))
-        .or_else(|| node.attribute((NS_DRAW, "enhanced-path")))
-        .unwrap_or("");
+    let path = xml::enhanced_path(node).unwrap_or("");
     let sub_views: Vec<f64> = node
         .attribute((NS_DRAWOOO, "sub-view-size"))
         .map(|s| {
@@ -1301,8 +1298,12 @@ fn build_paths(
     let mut finished = 0usize;
     let scale_for = |index: usize| -> (f64, f64, f64, f64) {
         if let (Some(&w), Some(&h)) = (sub_views.get(index * 2), sub_views.get(index * 2 + 1)) {
-            if w > 0.0 && h > 0.0 {
-                return (0.0, 0.0, frame.width / w, frame.height / h);
+            // A straight line's path has no extent on one axis (LibreOffice
+            // writes `sub-view-size="2771775 0"`): its coordinates there are
+            // 0, and the other axis keeps its scale.
+            if w > 0.0 || h > 0.0 {
+                let axis = |size: f64, view: f64| if view > 0.0 { size / view } else { 0.0 };
+                return (0.0, 0.0, axis(frame.width, w), axis(frame.height, h));
             }
         }
         (view.0, view.1, base_scale.0, base_scale.1)
@@ -1424,14 +1425,13 @@ fn build_paths(
                 let (t0, t1) = (v[4], v[5]);
                 let full = ((t0 as i64).rem_euclid(360)) == ((t1 as i64).rem_euclid(360))
                     && (t0.fract() == t1.fract());
-                // Angles are counter-clockwise on the page; the parametric
-                // y-down angle is their negation.
-                let start_t = -t0.to_radians();
-                let mut sweep = -(t1 - t0).to_radians();
+                // Clockwise on the page, as LibreOffice draws them.
+                let start_t = t0.to_radians();
+                let mut sweep = (t1 - t0).to_radians();
                 if full {
-                    sweep = -std::f64::consts::TAU;
-                } else if sweep > 0.0 {
-                    sweep -= std::f64::consts::TAU;
+                    sweep = std::f64::consts::TAU;
+                } else if sweep < 0.0 {
+                    sweep += std::f64::consts::TAU;
                 }
                 let first = (cx + rx * start_t.cos(), cy + ry * start_t.sin());
                 if cmd == 'U' || pen.is_none() {
@@ -1736,7 +1736,7 @@ pub fn end_tangent(segs: &[Seg]) -> Option<((f64, f64), (f64, f64))> {
     };
     let (dx, dy) = (end.0 - toward.0, end.1 - toward.1);
     let len = dx.hypot(dy);
-    (len > 1e-6).then(|| (end, (dx / len, dy / len)))
+    (len > 1e-6).then_some((end, (dx / len, dy / len)))
 }
 
 #[cfg(test)]
@@ -1765,6 +1765,27 @@ mod tests {
             let d = doc(&xml);
             let g = enhanced_geometry(d.root_element(), &frame()).unwrap();
             assert!(g.paths.iter().all(|p| p.segs.len() <= 3), "{path}: {g:?}");
+        }
+    }
+
+    /// LibreOffice writes a straight line as a path without extent on one
+    /// axis, in a view box of zeros.
+    #[test]
+    fn a_path_view_without_extent_on_one_axis_keeps_the_other_scale() {
+        for (view, path, end) in [
+            ("50000 0", "M 0 0 L 50000 0 F N", (360_000.0, 0.0)),
+            ("0 50000", "M 0 0 L 0 50000 F N", (0.0, 360_000.0)),
+        ] {
+            let xml = format!(
+                r#"<draw:enhanced-geometry {NS} svg:viewBox="0 0 0 0" drawooo:sub-view-size="{view}" draw:enhanced-path="{path}"/>"#
+            );
+            let d = doc(&xml);
+            let g = enhanced_geometry(d.root_element(), &frame()).unwrap();
+            let last = g.paths[0].segs.last().unwrap();
+            assert!(
+                matches!(last, Seg::Line(x, y) if (*x, *y) == end),
+                "{last:?}"
+            );
         }
     }
 
@@ -1959,5 +1980,23 @@ mod tests {
         assert_eq!(segs, vec![Seg::Move(2.0, 0.0), Seg::Line(7.0, 0.0)]);
         let (p, d) = start_tangent(&[Seg::Move(0.0, 0.0), Seg::Line(0.0, 5.0)]).unwrap();
         assert_eq!((p, d), ((0.0, 0.0), (0.0, -1.0)));
+    }
+
+    #[test]
+    fn ellipse_segments_run_clockwise() {
+        for path in ["U 50 50 50 50 0 180 N", "M 50 50 T 50 50 50 50 0 180 N"] {
+            let xml = format!(
+                r#"<draw:enhanced-geometry {NS} svg:viewBox="0 0 100 100" draw:enhanced-path="{path}"/>"#
+            );
+            let d = doc(&xml);
+            let g = enhanced_geometry(d.root_element(), &frame()).unwrap();
+            // From 3 o'clock to 9 o'clock below the centre.
+            let below = |y: f64| y > 180_000.0 - 1.0;
+            assert!(g.paths[0].segs.iter().all(|seg| match seg {
+                Seg::Move(_, y) | Seg::Line(_, y) => below(*y),
+                Seg::Cubic(.., y) => below(*y),
+                _ => true,
+            }));
+        }
     }
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fontFamilyOwningAscii, fontFamilyOwningText, SENTINELS, SENTINEL_UPM } from './route-sentinels';
+import { createFontDrawsTextProbe, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, SENTINELS, SENTINEL_UPM } from './route-sentinels';
 import { stackedFontDrawsVerticalForm } from '../drawingml-text/stacked-faces';
 import { parseFamilyList } from '../internal/css-font-family';
 
@@ -115,6 +115,60 @@ describe('fontFamilyOwningAscii', () => {
     expect(fontFamilyOwningAscii(partial, '12px "Wide Face", "Latin Face"')).toMatchObject({ family: 'Wide Face' });
     const one = fakeRealm({ 'Symbol Face': 'A', 'Wide Face': ascii });
     expect(fontFamilyOwningAscii(one, '12px "Symbol Face", "Wide Face"')).toBe('mixed');
+  });
+});
+
+describe('fontFamilyOwningEach', () => {
+  const kanji = '\u4e00\u4e8c\u4e09\u56db';
+  const font = '12px "Latin Face", "Han Face", "Wide Face", serif';
+
+  it('answers for each character what the character itself would', () => {
+    const realm = fakeRealm({ 'Latin Face': 'A', 'Han Face': kanji, 'Wide Face': `A${kanji}\u4e94` });
+    const each = fontFamilyOwningEach(realm, font, kanji);
+    expect(each).toMatchObject({ family: 'Han Face', pastGeneric: false });
+    for (const character of kanji) expect(fontFamilyOwningText(realm, font, character)).toEqual(each);
+    expect(fontFamilyOwningEach(realm, '12px "Latin Face", "Absent Face"', kanji)).toBeNull();
+  });
+
+  it('does not answer for characters that different families draw', () => {
+    const realm = fakeRealm({ 'Han Face': kanji.slice(0, 3), 'Wide Face': kanji });
+    expect(fontFamilyOwningEach(realm, font, kanji)).toBe('mixed');
+    // As one text it is the first family's that draws the whole of it.
+    expect(fontFamilyOwningText(realm, font, kanji)).toMatchObject({ family: 'Wide Face' });
+  });
+
+  it('takes the word of a caller that asked whether the realm can judge', () => {
+    const realm = fakeRealm({ 'Han Face': kanji });
+    const measure = vi.spyOn(realm, 'measureText');
+    expect(fontFamilyOwningEach(realm, font, kanji, false)).toBeUndefined();
+    expect(fontFamilyOwningText(realm, font, kanji, false)).toBeUndefined();
+    expect(measure).not.toHaveBeenCalled();
+    expect(fontFamilyOwningEach(realm, font, kanji, true)).toMatchObject({ family: 'Han Face' });
+    expect(measure).not.toHaveBeenCalledWith('A');
+  });
+
+  it('measures the sentinels once for a text, however long the list is', () => {
+    const count = (list: string) => {
+      const realm = fakeRealm({ 'Han Face': kanji });
+      const measure = vi.spyOn(realm, 'measureText');
+      expect(fontFamilyOwningText(realm, `12px ${list}`, kanji, true)).toMatchObject({ family: 'Han Face' });
+      return measure.mock.calls.length;
+    };
+    // Two sentinels alone and the owner before each; one more measurement for
+    // each family that lacks the text.
+    expect(count('"Han Face"')).toBe(4);
+    expect(count('"Absent A", "Absent B", "Han Face"')).toBe(6);
+  });
+});
+
+describe('createFontDrawsTextProbe', () => {
+  it('does not take a glyph as wide as a sentinel for a missing one', () => {
+    // The first family of this realm draws at 0.5 em, as sentinel A does.
+    const realm = fakeRealm({ 'Latin Face': 'AB' });
+    const draws = createFontDrawsTextProbe(realm, '12px "Latin Face"');
+    expect(draws('AB')).toBe(true);
+    expect(draws('A\u4e00')).toBe(false);
+    expect(draws('\u4e00')).toBe(false);
   });
 });
 

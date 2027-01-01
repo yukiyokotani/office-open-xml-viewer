@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use ooxml_common::ns::is_x_ns;
 use ooxml_common::resource::HardResourceLimitKind;
+use ooxml_common::xstring::decode_xstring;
 
 use crate::{
     checked_column_ordinal, worksheet_reference::parse_a1_range, CellRange, Row, SheetMeta,
@@ -25,7 +26,7 @@ impl DefinedColumns {
         for node in doc.descendants().filter(|node| {
             node.tag_name().name() == "definedName" && is_x_ns(node.tag_name().namespace())
         }) {
-            let Some(name) = node.attribute("name") else {
+            let Some(name) = node.attribute("name").map(decode_xstring) else {
                 continue;
             };
             if name.is_empty()
@@ -34,8 +35,8 @@ impl DefinedColumns {
             {
                 continue;
             }
-            let Some(col) =
-                checked_column_ordinal(name).filter(|&col| col <= SpreadsheetOrdinal::Column.max())
+            let Some(col) = checked_column_ordinal(&name)
+                .filter(|&col| col <= SpreadsheetOrdinal::Column.max())
             else {
                 continue;
             };

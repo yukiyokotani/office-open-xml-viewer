@@ -2,6 +2,7 @@
 //! Part 3 §20: `style:graphic-properties` and `style:drawing-page-properties`)
 //! mapped onto the PPTX paint model.
 
+use crate::odf_fill::state_middle;
 use crate::odp_media::Media;
 use crate::odp_style::{Nd, Props, Sheet};
 use crate::odp_units::{
@@ -357,6 +358,7 @@ fn ramp_fill(r: &Ramp, ramp_stops: &[(f64, String)]) -> Fill {
                     color: first.clone(),
                 });
             }
+            state_middle(&mut stops);
             let path = if matches!(r.style.as_str(), "square" | "rectangular") {
                 "rect"
             } else {
@@ -386,6 +388,7 @@ fn ramp_fill(r: &Ramp, ramp_stops: &[(f64, String)]) -> Fill {
             for (o, c) in ramp_stops {
                 push(&mut stops, b + (1.0 - b) * o, c.clone());
             }
+            state_middle(&mut stops);
             Fill::Gradient {
                 stops,
                 angle: ooxml_angle,
@@ -488,13 +491,23 @@ pub fn combined_gradient(g: Nd<'_>, og: Nd<'_>) -> Option<Fill> {
     Some(ramp_fill(&colour, &painted))
 }
 
+/// One CSS pixel (1/96 inch) in EMU.
+const EMU_PER_PX: f64 = 9_525.0;
+
+/// Width of a hatch line in EMU. LibreOffice draws hairlines one device pixel
+/// wide, which is half a CSS pixel on a 2x screen; a whole one paints a fine
+/// hatch half black. Just below that half, a browser still draws a hairline.
+const HATCH_LINE: u32 = 4_700;
+
 /// `draw:hatch` (§16.42) drawn exactly for an area of `area` EMU: parallel
 /// hairlines `draw:distance` apart at `draw:rotation` (counter-clockwise),
 /// a second family at +90° for `double` and a third at +45° for `triple`,
 /// over the area colour when `draw:fill-hatch-solid` is set. Lines run
 /// through the area centre, as LibreOffice's hatch texture is laid out on the
 /// object range. The SVG stretches over the area like a picture fill, so it
-/// turns and mirrors with the shape. `None` for an empty area.
+/// turns and mirrors with the shape. `width` and `height` state the area in CSS
+/// pixels: a Node canvas decodes the picture at that size, and EMU there would
+/// exceed the decoded image limit. `None` for an empty area.
 fn hatch_svg(h: Nd<'_>, bg: &str, opacity: f64, area: (f64, f64)) -> Option<Vec<u8>> {
     let (w, ht) = area;
     if !(w > 0.0 && ht > 0.0) {
@@ -556,8 +569,9 @@ fn hatch_svg(h: Nd<'_>, bg: &str, opacity: f64, area: (f64, f64)) -> Option<Vec<
     } else {
         String::new()
     };
+    let (px_w, px_h) = (w / EMU_PER_PX, ht / EMU_PER_PX);
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0} {ht:.0}" width="{w:.0}" height="{ht:.0}" preserveAspectRatio="none">{background}<path d="{d}" stroke="#{fg}" stroke-opacity="{opacity:.3}" stroke-width="9525" fill="none"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0} {ht:.0}" width="{px_w:.3}" height="{px_h:.3}" preserveAspectRatio="none">{background}<path d="{d}" stroke="#{fg}" stroke-opacity="{opacity:.3}" stroke-width="{HATCH_LINE}" fill="none"/></svg>"##
     );
     Some(svg.into_bytes())
 }
@@ -683,10 +697,8 @@ fn image_fill(
                     *dpi = Some(96);
                     (w / (pw as f64 * 9525.0), h / (ph as f64 * 9525.0))
                 }
-                _ => {
-                    *dpi = resource.dpi.map(|d| d.0.round().max(1.0) as u32);
-                    (1.0, 1.0)
-                }
+                // The renderer reads the resolution of the picture itself.
+                _ => (1.0, 1.0),
             };
             let offset = |name: &str| props.get(NS_DRAW, name).and_then(percent).unwrap_or(0.0);
             let (ox, oy) = (
@@ -966,6 +978,30 @@ pub fn page_fill(
     fill(props, ctx, area)
 }
 
+/// The colour behind text on the area of a cascade, for its automatic colour.
+/// None also for a picture, where the caller falls back to the slide:
+/// LibreOffice takes the mean of the picture, whose pixels are not read here.
+pub fn text_ground(props: &Props<'_>, sheet: &Sheet<'_>) -> Option<String> {
+    if props.get(NS_LOEXT, "fill-use-slide-background") == Some("true") {
+        return None;
+    }
+    let colour = |node: Nd<'_>, name: &str| node.attribute((NS_DRAW, name)).and_then(color);
+    crate::odf_props::text_ground(
+        |name| props.get(NS_DRAW, name),
+        |name| {
+            let node = sheet.named("gradient", name)?;
+            Some((
+                colour(node, "start-color").unwrap_or_else(|| "000000".into()),
+                colour(node, "end-color").unwrap_or_else(|| "FFFFFF".into()),
+            ))
+        },
+        |name| {
+            let node = sheet.named("hatch", name)?;
+            Some(colour(node, "color").unwrap_or_else(|| "000000".into()))
+        },
+    )
+}
+
 /// Whether the cascade states its own area fill (`draw:fill`).
 pub fn has_fill_attribute(props: &Props<'_>) -> bool {
     props.get(NS_DRAW, "fill").is_some()
@@ -1008,6 +1044,24 @@ mod tests {
         assert_eq!(stops[2].color, "FFFFFF");
     }
 
+    /// Two colours alone would take PowerPoint's curve in the renderer.
+    #[test]
+    fn a_two_colour_linear_gradient_states_its_middle() {
+        let xml = r##"<draw:gradient xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:name="g" draw:style="linear" draw:start-color="#000000" draw:end-color="#ff8000"/>"##;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let Some(Fill::Gradient { stops, .. }) = gradient_fill(doc.root_element(), &Props::new())
+        else {
+            panic!()
+        };
+        assert_eq!(
+            stops
+                .iter()
+                .map(|s| (s.position, s.color.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(0.0, "000000"), (0.5, "804000"), (1.0, "FF8000")]
+        );
+    }
+
     #[test]
     fn radial_gradient_puts_end_colour_at_the_centre() {
         let xml = r##"<draw:gradient xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:name="g" draw:style="radial" draw:cx="25%" draw:cy="50%" draw:start-color="#ff0000" draw:end-color="#0000ff"/>"##;
@@ -1025,5 +1079,23 @@ mod tests {
         assert_eq!(stops[0].color, "0000FF");
         assert_eq!(stops.last().unwrap().color, "FF0000");
         assert_eq!(fill_to_rect.unwrap().l, 0.25);
+    }
+
+    /// A stated resolution would replace the picture's own, which the header
+    /// read here does not always give (JPEG) and which can differ by axis.
+    #[test]
+    fn a_bitmap_tile_of_natural_size_leaves_the_resolution_to_the_picture() {
+        let resource = crate::odp_media::Resource {
+            mime: "image/png",
+            pixels: Some((64, 64)),
+            dpi: Some((72.0, 144.0)),
+            frame: None,
+        };
+        let fill = image_fill("p".into(), &resource, &Props::new(), 1.0, (9525.0, 9525.0));
+        let Fill::Image { dpi, tile, .. } = fill else {
+            panic!()
+        };
+        assert_eq!(dpi, None);
+        assert_eq!(tile.unwrap().sx, Some(1.0));
     }
 }

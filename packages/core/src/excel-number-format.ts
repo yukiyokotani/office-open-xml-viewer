@@ -45,7 +45,9 @@ export interface ParsedFormatSection {
 /** Parse a section's `[...]` modifiers (colour, condition, currency).
  *  Currency `[$sym-LCID]` is left *in* the body (its `$sym` is emitted as a
  *  literal by the tokenizer); only colour and condition brackets are consumed
- *  here. */
+ *  here. So is `[.]`, which no stored code has: a reader writes it into a section
+ *  whose decimal point shows only before a decimal (`0.##[.]`: 1 is `1`, where
+ *  `0.##` gives `1.`), and `[/]`, which asks for the nearest fraction. */
 export function parseFormatSection(section: string): ParsedFormatSection {
   let body = '';
   let color: string | undefined;
@@ -93,6 +95,10 @@ export function parseFormatSection(section: string): ParsedFormatSection {
   return { body, color, condition };
 }
 
+function takesNegativesOnly({ op, value }: SectionCondition): boolean {
+  return op === '<' ? value <= 0 : (op === '<=' || op === '=') && value < 0;
+}
+
 function testCondition(cond: SectionCondition, num: number): boolean {
   switch (cond.op) {
     case '<': return num < cond.value;
@@ -111,16 +117,15 @@ export interface SelectedFormatSection {
    *  index of the section's display divisor. */
   index: number;
   /** The section formats the value's magnitude (its literals carry the
-   *  sign): a positional negative section, or a negative value claimed by
-   *  a section's own condition. */
+   *  sign): a section for negative values, by position or condition. */
   useMagnitude: boolean;
 }
 
 /**
  * Choose the numeric section of `formatCode` for `value`, as worksheet
  * cells and chart labels both do. `null` when the code has no numeric
- * section; `'none'` when sections carry conditions and none matches with no
- * unconditional section to fall back on (Excel shows `#`).
+ * section; `'none'` when several sections carry conditions, none matches and
+ * no section is left to fall back on (Excel shows `#`).
  */
 export function selectFormatSection(
   value: number,
@@ -131,24 +136,30 @@ export function selectFormatSection(
   const textIndex = textSectionIndex(raw);
   const parsed = raw.filter((_, i) => i !== textIndex).map(parseFormatSection);
   if (parsed.length === 0) return null;
-  // Conditional sections (§18.8.30 "Specify conditions"): if any section
-  // carries a `[cond]`, section selection is condition-driven: the first
-  // section whose condition matches wins; a section without a condition is
-  // the "else". This overrides the positional pos/neg/zero rule.
+  // Conditional sections (§18.8.30 "Specify conditions"): the first section
+  // whose condition matches wins. Excel for Windows (control workbooks) reads
+  // the sections without one as follows: a first section takes the positive
+  // values, a second one before a third the negative values, and the last one
+  // is the "else". A lone section falls back on General.
   if (parsed.some(s => s.condition)) {
-    for (let index = 0; index < parsed.length; index++) {
-      const section = parsed[index];
-      if (!section.condition) return { section, index, useMagnitude: false };
-      if (testCondition(section.condition, value)) {
-        // A section selected by its own matching condition formats the
-        // value's magnitude: its literals carry the sign presentation, like
-        // the positional negative section (§18.8.30 p.1785 example
-        // `$0.00" Surplus";$-0.00" Shortage"`). The unconditional "else"
-        // keeps the value's sign, like the positional fallback.
-        return { section, index, useMagnitude: value < 0 };
-      }
+    const conditions = parsed.map((s, i) => s.condition
+      ?? (i === 0 ? { op: '>' as const, value: 0 } : i === 1 && parsed.length > 2 ? { op: '<' as const, value: 0 } : null));
+    let index = conditions.findIndex(c => !c || testCondition(c, value));
+    if (index < 0) {
+      if (parsed.length > 1) return 'none';
+      parsed.push(parseFormatSection('General'));
+      index = 1;
     }
-    return 'none';
+    // A section whose own condition takes negative values alone formats the
+    // magnitude, its literals carry the sign, like the positional negative
+    // section. Any other keeps the sign (`[<1000]0;0.0,"K"`), except an else
+    // in second place that is left with the negative values of `[>=0]`, or
+    // that follows a section for negative values.
+    const own = conditions[index];
+    const first = conditions[0]!;
+    const useMagnitude = value < 0 && (own ? takesNegativesOnly(own)
+      : index === 1 && first.op !== '=' && (takesNegativesOnly(first) || (first.op[0] === '>' && first.value <= 0)));
+    return { section: parsed[index], index, useMagnitude };
   }
   // Positional selection: positive;negative;zero (§18.8.31 p.1783).
   if (value > 0) return { section: parsed[0], index: 0, useMagnitude: false };
@@ -1005,4 +1016,31 @@ export function isDateFormatSection(body: string): boolean {
     }
   }
   return false;
+}
+
+/** The fraction shown for the non-negative `value` under a denominator of
+ *  `digits` placeholders, as Excel for Windows chooses it (300 values with
+ *  one to four digits each in a control workbook): the last convergent of the
+ *  continued fraction within the bound, so 0.1 under `?/?` is `0/1`, although
+ *  1/9 is nearer. The `nearest` fraction, which `[/]` asks for, can also be
+ *  the last semiconvergent. The denominators grow at least as fast as the
+ *  Fibonacci numbers, so the loop is short whatever the bound. A value that
+ *  overflowed (1.7e308 under `# ?/?%`) has no fraction: `0/1`. */
+export function fractionWithin(value: number, digits: number, nearest = false): [numerator: number, denominator: number] {
+  if (!Number.isFinite(value)) return [0, 1];
+  const largest = 10 ** Math.min(digits, 7) - 1;
+  let [p0, q0, p1, q1] = [0, 1, 1, 0];
+  let x = value;
+  for (;;) {
+    const term = Math.floor(x);
+    const q2 = q0 + term * q1;
+    if (q2 > largest) break;
+    [p0, q0, p1, q1] = [p1, q1, p0 + term * p1, q2];
+    const rest = x - term;
+    if (rest < 1e-10) return [p1, q1];
+    x = 1 / rest;
+  }
+  const steps = nearest ? Math.floor((largest - q0) / q1) : 0;
+  const [n, d] = [p0 + steps * p1, q0 + steps * q1];
+  return steps && Math.abs(n / d - value) < Math.abs(p1 / q1 - value) ? [n, d] : [p1, q1];
 }

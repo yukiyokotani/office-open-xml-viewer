@@ -5,8 +5,8 @@ import {
 } from '@silurus/ooxml-core/internal/font-stack';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import {
-  type CjkLang, type FontGenericClass, normalizeLocalFontMetricFamily, farEastFaceClass,
-  fontFamilyOwningAscii, fontFamilyOwningText,
+  type CjkLang, type FontGenericClass, normalizeLocalFontMetricFamily, farEastClassFromCharset,
+  faceDrawsAny, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork,
   type CanvasFontBoxProbeContext, type OwningFamily, cjkFallbackChain, cjkLangFromCharset,
   cssGenericFamily, genericClassFromFontData, isArabicCharset, symbolTextToUnicodeSegments,
   type SymbolTextSegment, substituteEntryCoversText,
@@ -285,7 +285,7 @@ const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
  *  asked one stay with their render, as does a generic's box. */
 const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
 
-export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), size: 0 });
+export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), farEast: new Map(), farEastControls: new Map(), roles: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
   return rc.lineFaces ??= createLineFaces();
@@ -320,36 +320,108 @@ function fontOwners(caches: RenderLineFaces, font: string): FontOwners {
   return owners;
 }
 
+/** Characters that are a grapheme cluster of their own beside each other and
+ *  always have ink: kana, ideographs and Hangul syllables. */
+const LONE_CJK_RE = /[\u3041-\u3096\u30a1-\u30fa\u30fc\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]/u;
+/** How far ahead of an asked character its run is read for others. */
+const OWNER_LOOKAHEAD = 256;
+
+/** The run that holds an asked text, at offset `at`. */
+export interface TextInRun { readonly run: string; readonly at: number }
+
 /** Texts are asked cluster by cluster, so the printable-ASCII ones, most of
- *  a Latin deck, share one proof per list. */
+ *  a Latin deck, share one proof per list, and the East Asian letters of a
+ *  run share theirs (`within`). */
 function owningFace(
   ctx: CanvasFontBoxProbeContext,
   render: RenderLineFaces,
   kept: RenderLineFaces,
   font: string,
   text: string,
+  within?: TextInRun,
 ): OwningFamily | null | undefined {
+  // Sentinels that load later are another state of the realm's faces, and so
+  // another `kept`. A realm without them (a Node canvas) is asked once.
+  if (!(kept.judgeable ??= sentinelsWork(ctx))) return undefined;
   const [here, across] = [fontOwners(render, font), fontOwners(kept, font)];
   const store = (owner: OwningFamily | null | 'mixed') =>
     owner && owner !== 'mixed' && !owner.pastGeneric ? across : here;
-  // An unjudged realm (sentinels not loaded yet) is asked again next time.
   if (PRINTABLE_ASCII_RE.test(text)) {
     let owner = across.ascii ?? here.ascii;
     if (owner === undefined) {
-      owner = fontFamilyOwningAscii(ctx, here.font);
+      owner = fontFamilyOwningAscii(ctx, here.font, true);
       if (owner === undefined) return undefined;
       store(owner).ascii = owner;
     }
     if (owner !== 'mixed') return owner;
   }
-  const cached = across.texts.get(text) ?? here.texts.get(text);
+  const known = (asked: string) => across.texts.get(asked) ?? here.texts.get(asked);
+  const cached = known(text);
   if (cached !== undefined) return cached;
-  const owner = fontFamilyOwningText(ctx, here.font, text);
-  if (owner !== undefined) {
+  const keep = (asked: string, owner: OwningFamily | null) => {
     countOwner(store(owner) === here ? render : kept);
-    store(owner).texts.set(text, owner);
+    store(owner).texts.set(asked, owner);
+  };
+  if (within && text.length === 1 && LONE_CJK_RE.test(text)) {
+    const letters = new Set(text);
+    for (const letter of within.run.slice(within.at, within.at + OWNER_LOOKAHEAD)) {
+      if (LONE_CJK_RE.test(letter) && known(letter) === undefined) letters.add(letter);
+    }
+    const settle = (asked: readonly string[]): void => {
+      const owner = fontFamilyOwningEach(ctx, here.font, asked.join(''), true);
+      if (owner === 'mixed' && asked.length > 1) {
+        const half = asked.length >> 1;
+        settle(asked.slice(0, half));
+        settle(asked.slice(half));
+      } else if (owner !== 'mixed' && owner !== undefined) {
+        for (const letter of asked) keep(letter, owner);
+      }
+    };
+    settle([...letters]);
+    const settled = known(text);
+    if (settled !== undefined) return settled;
   }
+  const owner = fontFamilyOwningText(ctx, here.font, text, true);
+  if (owner !== undefined) keep(text, owner);
   return owner;
+}
+
+/** Whether the owning face draws the ideograph or the Hangul syllable that
+ *  every East Asian code page of its script has. */
+function drawsFarEast(ctx: CanvasFontBoxProbeContext, owner: OwningFamily, faces: RenderLineFaces): boolean {
+  let draws = faces.farEast.get(owner.font);
+  if (draws === undefined) {
+    draws = faceDrawsAny(ctx, owner.family, owner.font, '\u4e00\uac00', faces.farEastControls);
+    faces.farEast.set(owner.font, draws);
+  }
+  return draws;
+}
+
+/** What `owner` is to the authored `family`: the face itself, or the private
+ *  one a source serves it under; the face a font source declares as the
+ *  substitute of the absent family for every script; or neither. Asked for
+ *  every cluster of a body of natural lines, so kept with the render, whose
+ *  sources do not change. */
+function faceRole(owner: string, family: string, rc: RenderContext): 'authored' | 'substitute' | 'other' {
+  const { roles } = renderLineFaces(rc);
+  let byOwner = roles.get(family);
+  if (!byOwner) roles.set(family, byOwner = new Map());
+  let role = byOwner.get(owner);
+  if (!role) {
+    const owns = (name: string): boolean => {
+      const key = fontFamilyKey(normalizeFontFamily(name, rc));
+      return fontFamilyKey(owner) === key || owner === rc.fontSources?.families.get(key);
+    };
+    if (owns(family)) {
+      role = 'authored';
+    } else {
+      const substitute = rc.fontSources?.substitutions
+        .get(fontFamilyKey(authoredFamilyOf(normalizeFontFamily(family, rc), rc)));
+      role = substitute && !substitute.script && owns(substitute.family) ? 'substitute' : 'other';
+    }
+    byOwner.set(owner, role);
+  }
+  return role;
 }
 
 /** A one-family Canvas font re-sized to the face-metrics probe size. */
@@ -370,9 +442,22 @@ function atProbeSize(font: string): string {
  * only a face proven to paint the authored family itself (a deck-embedded
  * face, or an authored family installed on this host).
  *
+ * `within` is the run `text` is one cluster of, whose other clusters are asked
+ * next with the same arguments.
+ *
  * `fontData` is the slot's DrawingML record of the AUTHORED face
  * (run-font-data.ts); its charset gives the #1604 Far East class (core
- * far-east-class.ts), only when that face paints.
+ * far-east-class.ts), only when that face paints. PowerPoint takes the class
+ * from the face itself: its PDFs give a face without a charset, as a theme
+ * font, the same line, also for Latin text alone. So a face without a record
+ * has the class when it draws East Asian letters; a canvas that cannot judge
+ * its faces goes by the text.
+ *
+ * Fitted text (SmartArt) takes the height of a line from the authored face or
+ * its declared substitute only: with the line of a taller stand-in it leaves
+ * the box it was fitted to, so there any other face keeps 1.2 × size. An
+ * ordinary body takes the line of the face that paints, which is nearer than
+ * 1.2 where an East Asian face with a taller line is absent.
  */
 export function lineMetricFor(
   family: string,
@@ -383,28 +468,31 @@ export function lineMetricFor(
   fontData?: PptxTextFontData,
   text = '',
   paintFont?: string,
+  within?: TextInRun,
 ): PowerPointFaceMetrics | undefined {
   if (!ctx) return undefined;
-  const farEast = farEastFaceClass({ charset: parseFontDataByte(fontData?.charset) });
+  const charset = parseFontDataByte(fontData?.charset);
+  const recorded = farEastClassFromCharset(charset);
+  const farEast = recorded ?? rc.naturalLines !== undefined;
   const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
   const [render, kept] = [renderLineFaces(rc), keptLineFaces(rc)];
-  const owner = owningFace(ctx, render, kept, font, text || ' ');
+  const owner = owningFace(ctx, render, kept, font, text || ' ', within);
   if (owner !== undefined) {
     if (!owner) return undefined;
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
-    let ownerFarEast = farEast && !owner.generic;
-    if (ownerFarEast) {
-      const key = fontFamilyKey(normalizeFontFamily(family, rc));
-      ownerFarEast = fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key);
-    }
-    return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
+    const fitted = rc.naturalLines === 'fitted';
+    const role = (farEast || fitted) && !owner.generic ? faceRole(owner.family, family, rc) : 'other';
+    const ownerFarEast = farEast && role === 'authored' && (recorded ?? (containsCjkScript(text) || drawsFarEast(ctx, owner, kept)));
+    const metrics = powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
+    return fitted && role === 'other' ? metrics?.unknown : metrics;
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
   const embedded = rc.embeddedFontAuthoredFamilies?.has(normalized) === true;
   if (!embedded && !familyInstalled(authoredFamilyOf(normalized, rc), rc)) return undefined;
-  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, render.metrics, text || ' ');
+  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''),
+    recorded ?? (farEast && containsCjkScript(text)), render.metrics, text || ' ');
 }
 
 /**

@@ -263,7 +263,11 @@ fn parse_blip_fill_with_color_resolver<F: FnMut(&str) -> Option<String>>(
         })
         .and_then(|node| attr_r(&node, "embed"))
         .and_then(|rid| resolve_blip(&rid));
-    let dpi = attr(&blip_fill, "dpi").and_then(|value| value.parse().ok());
+    // Office does not support the dpi attribute ([MS-OI29500] §21.3.2.2(a),
+    // which §20.1.8.14 refers to): PowerPoint's PDFs repeat a picture of 72, 96
+    // or 150 DPI at that resolution under dpi="150" too. The renderer reads the
+    // picture's own.
+    let dpi = None;
     let rot_with_shape = attr(&blip_fill, "rotWithShape")
         .map(|value| value == "1" || value.eq_ignore_ascii_case("true"));
     let alpha = None /* alpha is baked by the ordered blip chain */;
