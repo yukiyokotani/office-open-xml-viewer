@@ -430,6 +430,9 @@ function weekOfYear(date: Date, firstDay: number, minDays: number): number {
   return Math.floor((day - startOfWeekOne(year)) / (7 * DAY)) + 1;
 }
 
+/** Only literals, pads and metadata brackets stand before a seconds field. */
+const SECONDS_FIELD_NEXT = /^(?:"[^"]*"|[\\_*].|\[(?!s+\])[^\]]*\]|[^a-z"\\_*[])*\[?s/iu;
+
 /**
  * Format an Excel date serial with one date/time format section (callers
  * select the section; see splitFormatSections / isDateFormatSection).
@@ -498,6 +501,8 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
 
   let result = '';
   let i = 0;
+  // §18.8.30: `m` counts minutes after an hour field or before a seconds field.
+  // Literals between the fields (`h"時"mm"分"`, built-in 32) do not separate them.
   let prevWasHour = false;
 
   while (i < section.length) {
@@ -508,7 +513,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       i++;
       while (i < section.length && section[i] !== '"') result += section[i++];
       if (i < section.length) i++;
-      prevWasHour = false;
 
     } else if (ch === '[') {
       // ECMA-376 §18.8.30: `[h]` / `[m]` / `[s]` are elapsed-time tokens that
@@ -568,11 +572,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
       const escaped = section[i + 1];
       if (escaped !== undefined) result += escaped;
       i += 2;
-      // An escaped time separator (`h\:mm`) keeps the hour context, like the
-      // bare separators below.
-      if (escaped !== ':' && escaped !== '/' && escaped !== '-' && escaped !== '.' && escaped !== ' ') {
-        prevWasHour = false;
-      }
 
     } else if (ch === 'y' || ch === 'Y') {
       if (!validCalendar) return '#';
@@ -584,10 +583,7 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
     } else if (ch === 'm' || ch === 'M') {
       let n = 0;
       while (i < section.length && section[i].toLowerCase() === 'm') { n++; i++; }
-      // Determine month vs minutes:
-      //   minutes when immediately after h/hh, OR immediately before :s/:ss
-      const rest = section.slice(i).replace(/\[[^\]]*\]/g, '');
-      const isMinutes = prevWasHour || /^:s/i.test(rest);
+      const isMinutes = prevWasHour || SECONDS_FIELD_NEXT.test(section.slice(i));
       if (isMinutes) {
         result += n >= 2 ? String(mi).padStart(2, '0') : String(mi);
       } else {
@@ -697,10 +693,6 @@ export function formatExcelDateTime(serial: number, section: string, date1904 = 
     } else {
       result += ch;
       i++;
-      // Separators (:/-. space) don't reset the hour context for m/mm lookahead
-      if (ch !== ':' && ch !== '/' && ch !== '-' && ch !== '.' && ch !== ' ') {
-        prevWasHour = false;
-      }
     }
   }
 
