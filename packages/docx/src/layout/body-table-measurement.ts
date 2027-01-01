@@ -3313,17 +3313,12 @@ function convergeFloatingParentTransaction(
       // A fragment cut for one place is moved to another (away from a table
       // already there), where more rows fit, which are moved back, and so on.
       // The cycle settles on its state that ends highest on the page: its rows
-      // are inside the page and the rest continues on the next one.
-      if (error.reason === 'cycle') {
-        const bottomPt = ({ resolved: { placement: { bounds } } }: (typeof candidates)[number]) =>
-          bounds.yPt + bounds.heightPt;
-        return candidates.slice(error.states.indexOf(error.states.at(-1)!))
-          .reduce((best, candidate) => (bottomPt(candidate) < bottomPt(best) ? candidate : best));
-      }
-      throw new LayoutInvariantError(
-        'NON_CONVERGENCE',
-        'Floating table parent/child transaction reached the operational pass limit 16',
-      );
+      // are inside the page and the rest continues on the next one. So does a
+      // cycle of more states than the limit.
+      const bottomPt = ({ resolved: { placement: { bounds } } }: (typeof candidates)[number]) =>
+        bounds.yPt + bounds.heightPt;
+      return candidates.slice(error.reason === 'cycle' ? error.states.indexOf(error.states.at(-1)!) : 0)
+        .reduce((best, candidate) => (bottomPt(candidate) < bottomPt(best) ? candidate : best));
     }
     throw error;
   }

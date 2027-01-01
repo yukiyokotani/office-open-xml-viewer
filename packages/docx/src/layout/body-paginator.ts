@@ -7178,6 +7178,7 @@ function* paginateBodyPassSteps(
   uprightPins = new Map();
   uprightDrawingPins = new Map();
   textTables.page = -1;
+  pageTables.page = -1;
   // ECMA-376 §17.11.22: document-end notes are flow following the main
   // story, not decoration of its terminal page. Paginate them here through
   // the same column/page transitions, before draining footnote tails, so
@@ -8579,8 +8580,9 @@ function pageAnchorDestinationPlan(
           paragraphSource: node.source,
           pageIndex: page.pageIndex,
           // word-page-anchor-region-registration: register the drawing where
-          // its page opens, so every column and region of it wraps.
-          flowDomainId: page.sectionRegions[0]?.flowDomainIds[0] ?? node.flowDomainId,
+          // its section region opens on the page, so earlier columns of the
+          // region wrap around it too.
+          flowDomainId: regionFlowDomainOpening(page, node.flowDomainId),
         }));
       }
     }

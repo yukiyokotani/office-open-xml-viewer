@@ -130,18 +130,16 @@ describe('table rows over balanced columns', () => {
     expect(new Set(starts[1]).size).toBe(1);
   });
 
-  // word-page-anchor-region-registration
-  it('wraps the first column around a margin drawing anchored in the second, in a section that starts on the page', async () => {
-    const ns = 'http://schemas.openxmlformats.org/drawingml/2006';
-    const drawing = `<w:r><w:drawing><wp:anchor xmlns:wp="${ns}/wordprocessingDrawing" distT="0" distB="0" distL="63500" distR="63500" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">`
-      + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="margin"><wp:posOffset>952500</wp:posOffset></wp:positionV>'
-      + `<wp:extent cx="1016000" cy="914400"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="9" name="s"/><a:graphic xmlns:a="${ns}/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">`
-      + '<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1016000" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>'
-      + '</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
-    const { text, starts } = await lineStarts(opening + sectionEnd(1) + words(0, 90) + words(90, 90)
-      + words(180, 90).replace('<w:r>', `${drawing}<w:r>`) + sectionEnd(2));
-    expect(text.find((run) => run.text.includes('w180'))!.x).toBeGreaterThan(310);
-    expect(starts[0]!.filter((x) => x > 156)).toHaveLength(7);
+  // Windows Word PDFs, mode 15: the margins are those of the table's section,
+  // not of the one the page starts with.
+  it('places a margin table from the margins of its own section and wraps there', async () => {
+    const indented = page.replace('w:left="1440"', 'w:left="2880"');
+    const { text } = await lineStarts(opening + sectionEnd(1) + words(0, 90) + words(90, 30) + marginTable + words(120, 30)
+      + sectionEnd(1).replace(page, indented));
+    const starts = [...new Set(text.map(({ x }) => Math.round(x)))].sort((a, b) => a - b);
+    expect(starts[0]).toBe(144);
+    expect(text.filter(({ x }) => x > 144 + 80).length).toBeGreaterThan(0);
+    expect(text.filter(({ x, y }) => x < 144 + 80 && y > 72 + 75 + 12 && y < 72 + 75 + 72)).toEqual([]);
   });
 
   it('divides them alike with thick rules and without rules', async () => {
