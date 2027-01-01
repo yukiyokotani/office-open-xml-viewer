@@ -699,6 +699,8 @@ function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocatio
   const column = region.columns[columnIndexes.indexOf(state.flow.columnIndex)];
   if (!column) throw new Error('Missing active body column');
   const opening = state.pages.at(-1)?.accumulator.sectionRegions[0] ?? region;
+  const anchorMargins = opening !== region && placesDrawingsFromOpening(opening, region)
+    ? sideMarginsUnlike(opening, region) : undefined;
   return Object.freeze({
     pageIndex: state.flow.pageIndex,
     columnIndex: state.flow.columnIndex,
@@ -716,14 +718,7 @@ function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocatio
     }),
     ...(state.flow.cursorBlockPt === state.flow.pageContentStartBlockPt ? { opensPageColumn: true } : {}),
     pageExtentPt: state.flow.pageContentEndBlockPt - state.flow.pageContentStartBlockPt,
-    ...(opening !== region && placesDrawingsFromOpening(opening, region)
-      && (opening.section.geometry.marginLeft !== region.section.geometry.marginLeft
-        || opening.section.geometry.marginRight !== region.section.geometry.marginRight)
-      ? {
-        anchorMargins: Object.freeze({
-          marginLeft: opening.section.geometry.marginLeft, marginRight: opening.section.geometry.marginRight,
-        }),
-      } : {}),
+    ...(anchorMargins ? { anchorMargins } : {}),
   });
 }
 
@@ -736,6 +731,13 @@ function placesDrawingsFromOpening(opening: RegionSection, own: RegionSection): 
   const [from, to] = [opening.section, own.section];
   return sectionWritingMode(from) === 'horizontal-tb' && sectionWritingMode(to) === 'horizontal-tb'
     && from.geometry.marginTop === to.geometry.marginTop && from.geometry.marginBottom === to.geometry.marginBottom;
+}
+
+/** The side margins of `region`, where they are not those of `other`. */
+function sideMarginsUnlike(region: RegionSection, other: RegionSection) {
+  const { marginLeft, marginRight } = region.section.geometry;
+  return marginLeft === other.section.geometry.marginLeft && marginRight === other.section.geometry.marginRight
+    ? undefined : Object.freeze({ marginLeft, marginRight });
 }
 
 function transitionFactory(
@@ -1436,6 +1438,7 @@ type PageWrapDestination = Readonly<{
   kind: 'drawing';
   occurrenceId: string;
   paragraphSource: SourceRef;
+  sectionMargins?: BodyAcquisitionLocation['anchorMargins'];
   pageIndex: number;
   flowDomainId: string;
 }> | Readonly<{
@@ -8511,10 +8514,13 @@ function regionFlowDomainOpening(page: LayoutPage, flowDomainId: string): string
 }
 
 /** Where the page opens, for a drawing of it anchored in `flowDomainId`. */
-function pageFlowDomainOpening(page: LayoutPage, flowDomainId: string): string | undefined {
+function pageOpeningRegistration(page: LayoutPage, flowDomainId: string) {
   const opening = page.sectionRegions[0];
   const own = page.sectionRegions.find((region) => region.flowDomainIds.includes(flowDomainId));
-  return opening && own && placesDrawingsFromOpening(opening, own) ? opening.flowDomainIds[0] : undefined;
+  const openingDomainId = opening?.flowDomainIds[0];
+  if (!own || !openingDomainId || !placesDrawingsFromOpening(opening, own)) return undefined;
+  const sectionMargins = sideMarginsUnlike(own, opening);
+  return { flowDomainId: openingDomainId, ...(sectionMargins ? { sectionMargins } : {}) };
 }
 
 const placedTablesByInput = new WeakMap<BodyLayoutInput, ReadonlyMap<string, TableTextDistances>>();
@@ -8609,8 +8615,8 @@ function pageAnchorDestinationPlan(
           // word-page-anchor-region-registration: register the drawing where
           // its page opens, so every column and section of it wraps, or else
           // where its section region opens.
-          flowDomainId: (anchor.placedFromPage && pageFlowDomainOpening(page, node.flowDomainId))
-            || regionFlowDomainOpening(page, node.flowDomainId),
+          ...((anchor.placedFromPage && pageOpeningRegistration(page, node.flowDomainId))
+            || { flowDomainId: regionFlowDomainOpening(page, node.flowDomainId) }),
         }));
       }
     }
@@ -8634,6 +8640,7 @@ function plannedPageStartAnchors(
           kind: 'drawing' as const,
           occurrenceId: destination.occurrenceId,
           paragraphSource: destination.paragraphSource,
+          ...(destination.sectionMargins ? { sectionMargins: destination.sectionMargins } : {}),
         })
       : destination.kind === 'frame'
         ? Object.freeze({

@@ -185,6 +185,7 @@ import {
   anchorObstacleMove,
   projectPhysicalAnchorResult,
   resizeResolvedAnchorGeometry,
+  withSideMargins,
 } from './anchor-resolved-geometry.js';
 import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
@@ -3789,10 +3790,14 @@ function prescanBodyPageAnchors(
       : undefined;
     const uprightFrames = verticalSpace
       ? uprightPhysicalPageFrames(frames, sectionWritingMode(request.location.section))
-      : frames;
+      : request.location.anchorMargins ? withSideMargins(frames, request.location.anchorMargins) : frames;
+    // word-page-anchor-region-registration: the width counts from the margins
+    // of the anchor's section.
     const authored = resolveAnchorFrame({
       acquisition: payloads[0]!.run.anchorAcquisitionInput,
       frames: uprightFrames,
+      ...(verticalSpace ? {}
+        : { sizeFrames: anchor.sectionMargins ? withSideMargins(frames, anchor.sectionMargins) : frames }),
     });
     // An anchor without a position or a wrap kind has no place: its paragraph
     // leaves the drawing out and says why.

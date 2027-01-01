@@ -495,6 +495,9 @@ export interface PageAnchorPrescanInput {
         kind: 'drawing';
         occurrenceId: string;
         paragraphSource: SourceRef;
+        /** The side margins of the anchor's section, which its relative width
+         * counts from, where they are not those of `location`. */
+        sectionMargins?: NonNullable<BodyAcquisitionLocation['anchorMargins']>;
       }>
     | Readonly<{
         kind: 'floating-table';
