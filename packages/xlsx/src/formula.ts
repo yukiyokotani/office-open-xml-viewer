@@ -215,7 +215,7 @@ function admit(node: FormulaNode, sheet: SheetCtx, { anchorRow: row, anchorCol: 
   const budget = FORMULA_UNITS[kind];
   const estimate: Estimate = {
     limit: Math.min(budget, 2 * budget - store.admitted[kind]),
-    corners: [{ ...at, row, col }, { ...at, row: bottom, col: right }], units: 0,
+    corners: [{ ...at, row, col }, { ...at, row: bottom, col: right }], units: 0, searched: 0,
     times: (byRow, byCol) => (byRow ? rows : 1) * (byCol ? cols : 1),
   };
   const units = measure(node, estimate).units * rows * cols + estimate.units;
@@ -567,6 +567,8 @@ interface Estimate {
   units: number;
   /** The number of its cells, or of its rows or columns that hold them. */
   times(byRow: boolean, byCol: boolean): number;
+  /** Those of them that `largestExtents` takes, which runs once. */
+  searched: number;
   /** The units that are left for it. */
   limit: number;
 }
@@ -813,7 +815,7 @@ const absent = (n: FormulaNode | undefined): boolean => !n || (n.t === 'lit' && 
 function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, place: boolean | 'one' | 'rows'): Cost {
   const [corner] = estimate.corners;
   const at = named ? { ...corner, anchorRow: 1, anchorCol: 1 } : corner;
-  const before = estimate.units;
+  const before = estimate.units - estimate.searched;
   const name = n.t === 'call' ? n.name : '';
   const operands = operandsOf(n);
   const parts = operands.map((e, i) => measure(e, estimate, named, name ? name === 'OFFSET' && !i : true));
@@ -825,7 +827,7 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
   }
   if (!all.inputs.length) {
     // Computed for each rule anew, so it counts towards no limit only if it is linear.
-    if (all.units + estimate.units - before > LINEAR_UNITS * (corner.cellIndex.size + PAINT_ROWS * PAINT_COLS)) throw new FormulaFailure('unsupported');
+    if (all.units + estimate.units - estimate.searched - before > LINEAR_UNITS * (corner.cellIndex.size + PAINT_ROWS * PAINT_COLS)) throw new FormulaFailure('unsupported');
     Object.assign(n, writtenReference(n, at));
     return measure(n, estimate, named, place);
   }
@@ -843,7 +845,7 @@ function measureComputed(n: FormulaNode, estimate: Estimate, named: boolean, pla
   // viewport.
   const painted = estimate.times(all.inputs.some((input) => dependsOn(input.n, 'row')), all.inputs.some((input) => dependsOn(input.n, 'col')));
   const [height, cols] = extents[0] && extents[1] ? extents
-    : largestExtents(n, estimate, named, all.inputs, units + (estimate.units - before) / painted);
+    : largestExtents(n, estimate, named, all.inputs, units + (estimate.units - estimate.searched - before) / painted);
   const rows = keptRows(height, cols, lastRowOf(corner));
   // Beyond this size some cells would have a value and others none.
   if (place !== 'one' && (place === 'rows' ? height : rows * cols) > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
@@ -860,7 +862,9 @@ function largestExtents(n: FormulaNode, estimate: Estimate, named: boolean, inpu
   const moves = (axis: 'row' | 'col') => inputs.some((input) => dependsOn(input.n, axis));
   const bottom = moves('row') ? Math.max(first.row, Math.min(last.row, grid.lastRow)) : first.row;
   const right = moves('col') ? Math.max(first.col, Math.min(last.col, grid.lastCol)) : first.col;
-  estimate.units += (bottom - first.row + 1) * (right - first.col + 1) * units;
+  const search = (bottom - first.row + 1) * (right - first.col + 1) * units;
+  estimate.units += search;
+  estimate.searched += search;
   if (estimate.units > estimate.limit) throw new FormulaFailure('unsupported');
   const most: [number, number] = [1, 1];
   const at = { ...first, ...(named && { anchorRow: 1, anchorCol: 1 }) };
@@ -1782,9 +1786,9 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
 }
 
 /** Whether the value of a node is that of a reference, of which an aggregate
- * counts only the numbers. IF, CHOOSE and XLOOKUP pass a reference on. Where
- * only some of their arguments are one, and for the functions of which that is
- * not documented, a value that it matters for is unsupported. */
+ * counts only the numbers: these functions pass on the one they select. A text
+ * or a logical that may come from an argument that is no reference, where others
+ * are, is unsupported. */
 function refersTo(n: FormulaNode, value: EvalValue): boolean {
   const e = unnamed(n);
   if (e.t !== 'call') return /^(ref|range|span)$/u.test(e.t);
@@ -1792,10 +1796,13 @@ function refersTo(n: FormulaNode, value: EvalValue): boolean {
   if (name === 'OFFSET' || name === 'INDIRECT') return true;
   if (name === 'INDEX') return refersTo(args[0]!, value);
   if (!/^(IF|CHOOSE|IFS|SWITCH|IFERROR|IFNA|XLOOKUP)$/u.test(name)) return false;
-  const from = name === 'XLOOKUP' ? args.slice(2, 4) : args.slice(name === 'IFERROR' || name === 'IFNA' ? 0 : 1);
-  const refs = from.map((arg) => refersTo(arg, value));
-  if (!refs.includes(true)) return false;
-  if (/^(IF|CHOOSE|XLOOKUP)$/u.test(name) && !refs.includes(false) && (name !== 'IF' || refs.length > 1)) return true;
+  const from = args.filter((_, i) => (name === 'XLOOKUP' ? i === 2 || i === 3 : name === 'IFS' ? i % 2
+    : name === 'SWITCH' ? i && (i % 2 === 0 || i === args.length - 1) : i || name.startsWith('IFE') || name === 'IFNA'));
+  const others = from.filter((arg) => !refersTo(arg, value));
+  if (others.length === from.length) return false;
+  // An IF without its third argument may be FALSE.
+  const numeric = (arg: FormulaNode) => (arg.t === 'lit' ? typeof arg.v === 'number' || arg.v === null : /^(neg|pos|pct)$/u.test(arg.t));
+  if (value === null || (others.every(numeric) && !(value === false && name === 'IF' && args.length < 3))) return true;
   if (typeof value === 'number' || value instanceof FormulaErrorValue) return false;
   throw new FormulaFailure('unsupported');
 }
