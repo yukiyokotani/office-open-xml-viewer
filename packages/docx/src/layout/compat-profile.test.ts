@@ -37,7 +37,8 @@ function previousGates(s: DocxCompatSettingsInput) {
     storyNarrowedBandRowFirstUnit: s.__wholeHeaderFooterStories !== true && (mode === undefined || mode < 15),
     headerFooterTextWrapsTables: s.__wholeHeaderFooterStories === true || (mode !== undefined && mode >= 15),
     headerTextOverDrawings: s.__wholeHeaderFooterStories === true ? 'every'
-      : mode !== undefined && mode >= 15 ? 'none' : 'topAndBottom',
+      : mode !== undefined && mode >= 15 ? 'none' : 'before-mode15',
+    textLeavesCoveredColumn: mode !== undefined && mode >= 15,
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,

@@ -275,6 +275,7 @@ retained_struct!(ImageAnchor {
     anchor_tag,
     anchor_ext_cx,
     anchor_ext_cy,
+    turned_box,
     native_ext_cx,
     native_ext_cy,
     rotation,
@@ -463,6 +464,7 @@ retained_struct!(ShapeAnchor {
     anchor_tag,
     anchor_ext_cx,
     anchor_ext_cy,
+    turned_box,
     shapes
 });
 

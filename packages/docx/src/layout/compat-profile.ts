@@ -86,11 +86,12 @@ export interface DocxCompatProfile {
    * @compatRule word-body-table-at-story-table */
   readonly headerFooterTextWrapsTables: boolean;
   /** The drawings of a header that its own text is laid out over, as if they
-   * were not there: topAndBottom ones before compatibility mode 15, none from
-   * mode 15 on, and every one for a producer that shows stories whole
-   * (`__wholeHeaderFooterStories`).
+   * were not there: none from compatibility mode 15 on, and all before it
+   * (`before-mode15`, which holds for a footer too) and for a producer that shows stories whole (`every`,
+   * `__wholeHeaderFooterStories`). `before-mode15` keeps what it does with
+   * other full-width exclusions of the header.
    * @compatRule word-header-anchor-wrap */
-  readonly headerTextOverDrawings: 'none' | 'topAndBottom' | 'every';
+  readonly headerTextOverDrawings: 'none' | 'before-mode15' | 'every';
   /** An earlier or omitted compatibility mode of a Word source (not a
    * producer that shows stories whole) places a body table row that starts a
    * page whose interval a header or footer narrows whole past the band.
@@ -453,6 +454,10 @@ export interface DocxCompatProfile {
    * @compatRule word-square-wrap-gap
    * @compatRule word-keep-lines-picture-strips */
   readonly squareWrapGap: 'fit' | 'least' | 'sole';
+  /** From compatibility mode 15 on, text leaves a column of the page that
+   * drawings cover for the next one.
+   * @compatRule word-covered-column-line */
+  readonly textLeavesCoveredColumn: boolean;
   /**
    * Compatibility mode 15, the mode of the measured control, for main-body
    * paragraphs and cells of main-body tables (StoryContext.mainBodyFlow);
@@ -667,7 +672,7 @@ export function buildDocxCompatProfile(
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
     headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
-    headerTextOverDrawings: settings?.__wholeHeaderFooterStories === true ? 'every' : preMode15 ? 'topAndBottom' : 'none',
+    headerTextOverDrawings: settings?.__wholeHeaderFooterStories === true ? 'every' : preMode15 ? 'before-mode15' : 'none',
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: preMode15 && settings?.__plainTableRowPagination !== true ? 'whole' : 'continue',
     overBandHeaderRowMoves: settings?.__plainTableRowPagination !== true,
@@ -730,6 +735,7 @@ export function buildDocxCompatProfile(
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
     squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
+    textLeavesCoveredColumn: !preMode15,
     paragraphBorderBoxSplitsOnEdgeChange: settings?.__libreOfficeLineBoxes === true ? 'every-border' : mode15,
     tabDisplacedReadingFrame: preMode15,
     latinInterwordXavgFloor: latinLineEndRoom,

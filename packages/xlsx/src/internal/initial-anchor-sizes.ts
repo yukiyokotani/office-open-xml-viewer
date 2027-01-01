@@ -319,8 +319,11 @@ export function lookupInitialAnchorSize(
   return binding.sizes.get(anchor) ?? NON_RENDERABLE;
 }
 
-/** Display rectangle of `anchor` on `projection`: the single resolver applied
- * with that projection's bound prepared-initial size (if any). Paint, shape
+/** The object's own rectangle, before its `a:xfrm` rotation, for `anchor` on
+ * `projection`: the single resolver applied with that projection's bound
+ * prepared-initial size (if any). An anchor that holds the box after a quarter
+ * turn is turned back here, about its centre; a captured size stays in the
+ * anchor's sense, so it is turned back once. Paint, shape
  * groups, hit/outline projection and culling/decode sizing all call this so
  * they always agree on the same rectangle. */
 export function resolveWorksheetAnchorRect(
@@ -330,9 +333,12 @@ export function resolveWorksheetAnchorRect(
   rowAxis: CellAnchorAxis,
   scale: number,
 ): SheetAnchorRect {
-  return resolveCellAnchorRect(
+  const rect = resolveCellAnchorRect(
     anchor, colAxis, rowAxis, scale, lookupInitialAnchorSize(projection, anchor),
   );
+  if (!anchor.__turnedBox) return rect;
+  const { x, y, width, height } = rect;
+  return { x: x + (width - height) / 2, y: y + (height - width) / 2, width: height, height: width };
 }
 
 /** Mark a reference released (workbook reset / viewer destroy). Projections

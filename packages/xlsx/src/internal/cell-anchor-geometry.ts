@@ -36,6 +36,10 @@ export interface CellAnchorSizeFacts {
   readonly anchorTag?: DrawingAnchorTag;
   readonly anchorExtCx?: number;
   readonly anchorExtCy?: number;
+  /** Internal parser channel: the anchor holds the box after a quarter turn.
+   * The rule and its evidence are in `anchor_holds_turned_box`
+   * (packages/ooxml-common/src/drawing.rs). */
+  readonly __turnedBox?: boolean;
 }
 
 /** The single axis operation the resolver needs: scaled sheet-space px of the

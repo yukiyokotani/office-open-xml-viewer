@@ -61,7 +61,7 @@ import {
   type ParagraphPlacement as MeasurementPlacement,
   type TextMeasurer,
 } from '../paragraph-measure.js';
-import { createFloatWrapOracle } from './float-wrap-oracle.js';
+import { createFloatWrapOracle, type WrapOracle } from './float-wrap-oracle.js';
 import { firstFreeGapLeftPt, polygonMeetsRect, type FloatRect } from './float-wrap.js';
 import type { AnchorAcquisitionInput } from './anchor-input.js';
 import { retainedAnchorChildFrame } from './retained-anchor-child-frame.js';
@@ -3319,11 +3319,11 @@ export interface ParagraphAcquisitionOptions {
    * (DrawingLayout.anchorLayer.cellTopVertical).
    */
   readonly hostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
-  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header: the block
+  /** WORD_HEADER_ANCHOR_WRAP, set for a paragraph of a header or footer: the block
    * translation its flow still receives, through which the exclusion of a
    * page-placed drawing is stated in the story; or the drawings that the text
    * of the story is laid out over (DocxCompatProfile.headerTextOverDrawings). */
-  readonly headerWrapBand?: number | 'topAndBottom' | 'every';
+  readonly headerWrapBand?: number | 'before-mode15' | 'every';
   /**
    * The page frames that translation reaches, when they are not the
    * `anchorFrames` page: in a text box story, the destination page carried
@@ -7255,7 +7255,7 @@ function acquireAnchorOccurrence(
   const storyShiftPt = typeof headerWrapBand === 'number' && wrapOwnership === 'page' ? -headerWrapBand : 0;
   const wrapPolygon = wrapBounds ? effectiveResult.geometry.wrap.polygon?.points ?? rectanglePolygon(wrapBounds) : [];
   const exclusion = wrapBounds && effectiveResult.geometry.wrap.kind !== 'none'
-    && headerWrapBand !== 'every' && headerWrapBand !== effectiveResult.geometry.wrap.kind ? {
+    && typeof headerWrapBand !== 'string' ? {
     id: `${options.id}:anchor-exclusion:${occurrenceId}`,
     wrap: effectiveResult.geometry.wrap.kind,
     ...(effectiveResult.geometry.wrap.side
@@ -8787,31 +8787,45 @@ function measurementPlacement(
           stepThroughPolygons: throughWrapStepsLines,
           soleGapHoldsLine: squareWrapGap === 'sole',
         });
+  // WORD_COVERED_COLUMN_LINE
+  const { columnEndYPt } = options.placement;
+  const heldAtEnd = (fromPt: number, toPt: number): number => (
+    columnEndYPt !== undefined && toPt > columnEndYPt ? Math.max(fromPt, columnEndYPt) : toPt);
+  const wrap: WrapOracle = columnEndYPt === undefined ? exclusionOracle : {
+    ...exclusionOracle,
+    lineWindow(input) {
+      const window = exclusionOracle.lineWindow(input);
+      const topYPt = heldAtEnd(input.topYPt, window.topYPt);
+      return topYPt === window.topYPt ? window
+        : { topYPt, xOffsetPt: 0, maximumWidthPt: input.maximumWidthPt };
+    },
+    skipTopAndBottomBands: (input) => heldAtEnd(input.yPt, exclusionOracle.skipTopAndBottomBands(input)),
+  };
   return {
     ...options.placement,
     wrap: observeBand ? {
-      hasExclusions: exclusionOracle.hasExclusions,
-      statesLeastGaps: exclusionOracle.statesLeastGaps,
+      hasExclusions: wrap.hasExclusions,
+      statesLeastGaps: wrap.statesLeastGaps,
       lineWindow(input) {
-        const result = exclusionOracle.lineWindow(input);
+        const result = wrap.lineWindow(input);
         observeBand(Math.max(input.topYPt, result.topYPt), input.probeHeightPt,
           result.topYPt !== input.topYPt);
         return result;
       },
       skipTopAndBottomBands(input) {
-        const result = exclusionOracle.skipTopAndBottomBands(input);
+        const result = wrap.skipTopAndBottomBands(input);
         observeBand(Math.max(input.yPt, result), 0, result !== input.yPt);
         return result;
       },
       clearBreak(query) {
-        const result = exclusionOracle.clearBreak!(query);
+        const result = wrap.clearBreak!(query);
         // The break's line decides; a `nextLine` restart is a later
         // lineWindow query, observed there.
         observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, result === 'sameLine');
         return result;
       },
-      stripEnd: exclusionOracle.stripEnd,
-    } : exclusionOracle,
+      stripEnd: wrap.stripEnd,
+    } : wrap,
   };
 }
 
@@ -9006,6 +9020,7 @@ function paragraphAcquisitionKey(
   const {
     wrap,
     clearStopYPt,
+    columnEndYPt,
     ...plainPlacement
   } = options.placement;
   // The clear stop changes only a paragraph with a clearing break (§17.3.3.1
@@ -9080,6 +9095,7 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
+          ...(columnEndYPt === undefined ? [] : ['end', columnEndYPt]),
           ...(plainPlacement.keepsLinesInStrip === undefined ? []
             : plainPlacement.keepsLinesInStrip === 'afterFirst' ? ['afterFirst']
               : ['all', plainPlacement.keepsLinesInStrip.pageExtentPt ?? null]),

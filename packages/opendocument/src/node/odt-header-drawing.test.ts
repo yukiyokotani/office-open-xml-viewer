@@ -1,6 +1,6 @@
 // LibreOffice lays the text of a header out as if the images of the header
-// were not there, whatever their wrap; the body starts below one without room
-// beside it (word-header-anchor-wrap, the profile of whole stories).
+// were not there, whatever their wrap; the lines of the body wrap around them
+// (word-header-anchor-wrap, the profile of whole stories).
 // As in LibreOffice 26.8.2.2 PDFs of 72 such headers.
 import { describe, expect, it } from 'vitest';
 import { buildOdtFixture } from '../odt-fixture.js';
@@ -50,6 +50,13 @@ describe('an image in an ODT header', () => {
     [[wrap, 'page', 100], [wrap, 'page', 482], [wrap, 'paragraph', 100], [wrap, 'paragraph', 482]] as const
   )))('does not move the header text (wrap %s, from the %s, %dpt wide)', async (wrap, rel, widthPt) => {
     expect((await page(wrap, rel, widthPt)).header).toEqual([[57, 57], [57, 69], [57, 81]]);
+  });
+
+  it('wraps the lines of the body around it', async () => {
+    // It ends at x 156.7, and at y 140 or 188.7.
+    expect((await page('parallel', 'page', 100)).body).toEqual([[157, 93], [157, 105]]);
+    expect((await page('dynamic', 'paragraph', 100)).body).toEqual([[157, 93], [157, 105]]);
+    expect((await page('none', 'page', 100)).body).toEqual([[57, 140], [57, 152]]);
   });
 
   it('starts the body below one without room beside it', async () => {

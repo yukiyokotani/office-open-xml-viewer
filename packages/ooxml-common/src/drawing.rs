@@ -99,6 +99,29 @@ fn compose_rotation(
     parent_rotation + child_direction * child_rotation
 }
 
+/// Whether the spreadsheet anchor of an object with this `a:xfrm` rotation and
+/// flips holds its box after a quarter turn: the object's own box then has the
+/// same centre, with width and height exchanged.
+///
+/// ECMA-376 Part 1 does not say which box an anchor describes (20.5.2.1,
+/// 20.5.2.24, 20.5.2.33).
+/// Observed in Excel for Windows with 375 objects at 0 to 360 degrees, past a
+/// full turn and negative: the range is [45, 135) and [225, 315), to 1/60000
+/// degree. The angle counts reversed when exactly one
+/// flip is set, so 45 degrees with one flip is outside and
+/// 135 inside. It holds for shapes, pictures, connectors and groups, in all
+/// three kinds of anchor and every `editAs`, and for shapes, pictures and
+/// connectors saved as XLS. The size and place in `a:xfrm` have no influence.
+/// A chart frame is not turned at all.
+pub fn anchor_holds_turned_box(rotation_degrees: f64, flip_h: bool, flip_v: bool) -> bool {
+    let stored = if flip_h != flip_v {
+        -rotation_degrees
+    } else {
+        rotation_degrees
+    };
+    (45.0..135.0).contains(&stored.rem_euclid(180.0))
+}
+
 impl DrawingGroupTransform {
     pub const IDENTITY: Self = Self {
         scale_x: 1.0,
@@ -401,5 +424,57 @@ mod tests {
         assert!((mapped.rotation_degrees + 330.0).abs() < 1e-6);
         assert!(!mapped.flip_h);
         assert!(!mapped.flip_v);
+    }
+
+    /// The edges as Excel for Windows draws them.
+    #[test]
+    fn an_anchor_holds_the_turned_box_from_45_up_to_135_degrees() {
+        let unit = 1.0 / 60000.0;
+        for (degrees, turned) in [
+            (0.0, false),
+            (45.0 - unit, false),
+            (45.0, true),
+            (135.0 - unit, true),
+            (135.0, false),
+            (180.0, false),
+            (225.0, true),
+            (315.0 - unit, true),
+            (315.0, false),
+            (-45.0, false),
+            (-90.0, true),
+            (-135.0, true),
+            (405.0, true),
+            (495.0, false),
+        ] {
+            assert_eq!(
+                anchor_holds_turned_box(degrees, false, false),
+                turned,
+                "{degrees}"
+            );
+            assert_eq!(
+                anchor_holds_turned_box(degrees, true, true),
+                turned,
+                "{degrees}"
+            );
+        }
+        // One flip reverses the angle, which moves the closed edge.
+        for (degrees, turned) in [
+            (45.0, false),
+            (90.0, true),
+            (135.0, true),
+            (225.0, false),
+            (315.0, true),
+        ] {
+            assert_eq!(
+                anchor_holds_turned_box(degrees, true, false),
+                turned,
+                "{degrees}"
+            );
+            assert_eq!(
+                anchor_holds_turned_box(degrees, false, true),
+                turned,
+                "{degrees}"
+            );
+        }
     }
 }

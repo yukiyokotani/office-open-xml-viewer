@@ -30,7 +30,7 @@ import {
   pushFloatRect,
   registerFrameFloat,
 } from '../frame-geometry.js';
-import type { PageStoryTableExclusion } from './header-footer-reserve.js';
+import type { PageStoryDrawingExclusion, PageStoryTableExclusion } from './header-footer-reserve.js';
 import { translateTableLayout } from './retained-geometry-translation.js';
 import { resolveFloatingTableBoxPt } from '../float-table-geometry.js';
 import { xContainer, yContainer, resolveAnchorX, resolveAnchorY } from '../anchor-geometry.js';
@@ -731,6 +731,8 @@ function acquireBodyParagraphAtLocation(
         // The active body/column region's usable end, as the paginator
         // computes it (block end less the footnote reserve).
         clearStopYPt: location.availableBounds.yPt + location.availableBounds.heightPt,
+        ...(location.opensPageColumn && (exclusions.length > 0 || paragraph.runs.some((run) => run.type === 'anchorHost'))
+          ? { columnEndYPt: location.availableBounds.yPt + location.availableBounds.heightPt } : {}),
         suppressSpaceBefore: topBorder.suppressSpaceBefore,
         ...(paragraph.keepLines ? {
           keepsLinesInStrip: location.opensPageColumn ? 'afterFirst' as const : { pageExtentPt: location.pageExtentPt },
@@ -1185,15 +1187,16 @@ function layoutBodyStory(
   // content for every later transform, so the band is the identity.
   const storyFramed = request.pageFrames !== undefined;
   const band = request.bandTranslationPt ?? (storyFramed ? Object.freeze({ xPt: 0, yPt: 0 }) : undefined);
-  // WORD_HEADER_ANCHOR_WRAP: how a paragraph states the drawings of a header.
+  // WORD_HEADER_ANCHOR_WRAP: how a paragraph states the drawings of its header or footer.
   const { headerTextOverDrawings } = state.layoutSettings.compat;
-  const headerWrap = request.source.story !== 'header' ? {}
+  const headerWrap = request.source.story !== 'header'
+    && !(request.source.story === 'footer' && headerTextOverDrawings === 'before-mode15') ? {}
     : headerTextOverDrawings !== 'none' ? { headerWrapBand: headerTextOverDrawings }
     : band ? { headerWrapBand: band.yPt } : {};
   const headerFloats = candidate.floats;
   if (typeof headerWrap.headerWrapBand === 'string') {
     candidate.floats = headerFloats.filter(({ mode, kind }) => (
-      headerWrap.headerWrapBand === 'every' ? kind !== 'shape' : mode !== 'topAndBottom'));
+      kind !== 'shape' && (headerWrap.headerWrapBand === 'every' || mode !== 'topAndBottom')));
   } else if (headerWrap.headerWrapBand !== undefined) {
     const shiftPt = headerWrap.headerWrapBand;
     candidate.floats = headerFloats.map((float) => ({
@@ -3907,18 +3910,22 @@ const pageStoryTableEntries = new WeakSet<FloatRegistryEntryPt>();
 function registerBodyPageStoryTables(
   context: BodySessionDependencies,
   tables: readonly PageStoryTableExclusion[],
+  drawings: readonly PageStoryDrawingExclusion[] = [],
 ): void {
   const { sessionState } = context;
   const firstParagraphId = sessionState.floatRegistry.nextParagraphId;
   const { headerFooterTextWrapsTables } = context.state.layoutSettings.compat;
-  const entries = tables.map(({ id, bounds, exclusionBounds, overlap }, index): FloatRegistryEntryPt => Object.freeze({
+  const tableEntries = tables.map(({ id, bounds, exclusionBounds, overlap }, index): FloatRegistryEntryPt => Object.freeze({
     kind: 'table', occurrenceId: id, exclusionId: id, paragraphId: firstParagraphId + index,
     bounds, exclusionBounds,
     // WORD_BODY_TABLE_AT_STORY_TABLE: before mode 15 only the body table's
     // own tblOverlap="never" keeps the two apart.
     overlap: headerFooterTextWrapsTables ? overlap : 'overlap',
   }));
-  for (const entry of entries) pageStoryTableEntries.add(entry);
+  for (const entry of tableEntries) pageStoryTableEntries.add(entry);
+  const entries = [...tableEntries, ...drawings.map((drawing, index): FloatRegistryEntryPt => Object.freeze({
+    ...drawing, paragraphId: firstParagraphId + tables.length + index,
+  }))];
   const { coordinateSpace, flowDomainId, entries: baseEntries } = sessionState.floatRegistry;
   commitBodyFlowRegistryDelta(context, {
     floats: {
@@ -4809,7 +4816,7 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['resetPageAcquisition']>> {
       return resetBodyPageAcquisition(sessionDependencies, next);
     },
-    registerPageStoryTables: (tables) => registerBodyPageStoryTables(sessionDependencies, tables),
+    registerPageStoryTables: (tables, drawings) => registerBodyPageStoryTables(sessionDependencies, tables, drawings),
     capturePageAcquisition: () => captureBodyPageAcquisition(sessionDependencies),
     moveAcquisitionCursor: (next) =>
       setBodyAcquisitionLocation(services, state, sessionState, next),

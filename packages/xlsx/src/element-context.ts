@@ -171,8 +171,11 @@ function projectIntoPane(
   let anchor: CellAnchorLike | undefined;
   let rotation = 0;
   if (context.elementType === 'chart') anchor = worksheet.charts[context.elementIndex];
-  else if (context.elementType === 'image') anchor = worksheet.images[context.elementIndex];
-  else {
+  else if (context.elementType === 'image') {
+    const image = worksheet.images[context.elementIndex];
+    anchor = image;
+    rotation = image?.rotation ?? 0;
+  } else {
     anchor = (worksheet.shapeGroups ?? [])[context.elementIndex];
   }
   if (!anchor) return null;
