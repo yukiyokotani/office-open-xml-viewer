@@ -302,30 +302,58 @@ describe.skipIf(!skia || !docxMod || !rendererMod || !findMod || !highlightMod |
       expect(both.some((m) => m.term === 0)).toBe(false);
     });
 
-    it('ends a whole word at a note number, a tab and the words of a right-to-left line', async () => {
-      const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    /** The runs of the first page of a document with this body, as a viewer gets them. */
+    async function runsOf(body: string): Promise<Run[]> {
       const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
       const PKG = 'http://schemas.openxmlformats.org/package/2006';
       const TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
+      const level = (id: number, text: string, suff: string) =>
+        `<w:abstractNum w:abstractNumId="${id}"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>${suff}<w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>`;
       const doc = await docxMod!.openDocxDocument(storedZip({
-        '[Content_Types].xml': `<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="${TYPE}.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="${TYPE}.footnotes+xml"/></Types>`,
+        '[Content_Types].xml': `<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="${TYPE}.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="${TYPE}.footnotes+xml"/><Override PartName="/word/numbering.xml" ContentType="${TYPE}.numbering+xml"/></Types>`,
         '_rels/.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`,
-        'word/_rels/document.xml.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/footnotes" Target="footnotes.xml"/></Relationships>`,
-        'word/document.xml': `<w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>Policy</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r><w:r><w:tab/><w:t>Co</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>st</w:t></w:r></w:p><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd \u05d8\u05d5\u05d1</w:t></w:r></w:p></w:body></w:document>`,
+        'word/_rels/document.xml.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/footnotes" Target="footnotes.xml"/><Relationship Id="rId2" Type="${R}/numbering" Target="numbering.xml"/></Relationships>`,
+        'word/document.xml': `<w:document xmlns:w="${W}"><w:body>${body}</w:body></w:document>`,
         'word/footnotes.xml': `<w:footnotes xmlns:w="${W}"><w:footnote w:id="1"><w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+        'word/numbering.xml': `<w:numbering xmlns:w="${W}">${level(0, '1.%1', '')}${level(1, 'Article %1', '<w:suff w:val="space"/>')}${level(2, '%1', '<w:suff w:val="nothing"/>')}${[0, 1, 2].map((id) => `<w:num w:numId="${id + 1}"><w:abstractNumId w:val="${id}"/></w:num>`).join('')}</w:numbering>`,
       }), { factory, currentDate: 0 });
-      const runs: Run[] = [];
-      await doc.renderPage(0, { onTextRun: (run) => runs.push(run as Run) });
+      try {
+        const runs: Run[] = [];
+        await doc.renderPage(0, { onTextRun: (run) => runs.push(run as Run) });
+        return runs;
+      } finally {
+        await doc.close();
+      }
+    }
+    const r = (text: string, properties = '') =>
+      `<w:r><w:rPr>${properties}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+    const p = (content: string, properties = '') => `<w:p><w:pPr>${properties}</w:pPr>${content}</w:p>`;
+    const num = (id: number) => `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr>`;
+    const RTL = '<w:rtl/>';
+    const BIDI = '<w:bidi/>';
+
+    it.each([
+      ['a note number and a tab, not at a formatting change',
+        p(`${r('Policy')}<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r><w:r><w:tab/><w:t>Co</w:t></w:r>${r('st', '<w:b/>')}`),
+        ['Policy', 'Cost'], ['Co', 'st']],
+      ['automatic numbers', p(r('Scope'), num(1)) + p(r('Intro'), num(2)) + p(r('Third'), num(3)) + p(r('שלום', RTL), BIDI + num(1)),
+        ['Scope', 'Intro', 'Third', 'שלום'], []],
+      ['the words of a right-to-left line', p(r('שלום עולם טוב', RTL), BIDI), ['שלום', 'עולם', 'טוב'], []],
+      ['Latin words in a right-to-left line', p(r('שלום ', RTL) + r('alpha beta') + r(' עולם', RTL), BIDI) + p(r('טוב abc יפה', RTL), BIDI),
+        ['שלום', 'alpha', 'beta', 'עולם', 'טוב', 'abc', 'יפה'], []],
+      ['a right-to-left run that starts with a space', p(r('שלום ', RTL) + r('עו', RTL) + r('לם', `<w:b/>${RTL}`) + r(' טוב', RTL), BIDI),
+        ['שלום', 'טוב'], []],
+    ])('ends a whole word at %s', async (_where, body, words, parts) => {
+      const runs = await runsOf(body);
       const { DocxFindController } = findMod as {
         DocxFindController: new (count: () => number, collect: () => Promise<Run[]>) => {
-          find: (q: unknown, o?: unknown) => Promise<{ text: string; term: number }[]>;
+          find: (q: unknown, o?: unknown) => Promise<{ text: string }[]>;
         };
       };
-      const ctrl = new DocxFindController(() => 1, () => Promise.resolve(runs));
-      const query = ['Policy', 'Cost', '\u05e9\u05dc\u05d5\u05dd', '\u05e2\u05d5\u05dc\u05dd', '\u05d8\u05d5\u05d1', 'Co', 'st'];
-      const matches = await ctrl.find(query, { wholeWord: true });
-      expect(matches.map((m) => m.term).sort()).toEqual([0, 1, 2, 3, 4]);
-      await doc.close();
+      const matches = await new DocxFindController(() => 1, async () => runs)
+        .find([...words, ...parts], { wholeWord: true });
+      expect(matches.map((m) => m.text).sort()).toEqual([...words].sort());
     });
   },
 );
