@@ -211,14 +211,14 @@ describe('hitTestXlsxElementContext', () => {
   it('projects retained chart focus into the clipped viewport without scanning cells', () => {
     const ws = worksheet();
     const context = hitTestXlsxElementContext(ws, 0, { x: 100, y: 80 }, viewport)!;
-    const projection = projectXlsxElementContext(ws, context, viewport);
+    const [projection] = projectXlsxElementContext(ws, context, viewport);
 
     expect(projection).toMatchObject({
       clip: { x: 50, y: 22, width: 750, height: 578 },
       rect: { x: 50, y: 22 },
       rotation: 0,
     });
-    expect(projection!.rect.width).toBeGreaterThan(0);
-    expect(projection!.rect.height).toBeGreaterThan(0);
+    expect(projection.rect.width).toBeGreaterThan(0);
+    expect(projection.rect.height).toBeGreaterThan(0);
   });
 });
