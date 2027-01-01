@@ -177,7 +177,7 @@ describe.skipIf(!skia)('installOffscreenCanvasShim', () => {
       letterSpacing = '0px';
       measureText(text: string) {
         const width = text.length * 7 + (text.length + units) * parseFloat(this.letterSpacing);
-        return { width, actualBoundingBoxRight: width };
+        return { width, actualBoundingBoxRight: width - 1 };
       }
     }
     const native = Context.prototype.measureText;
@@ -186,6 +186,7 @@ describe.skipIf(!skia)('installOffscreenCanvasShim', () => {
     ctx.letterSpacing = '3px';
     await withNodeCanvasRuntime(fake, async () => {
       expect(ctx.measureText('IN').width).toBe(20);
+      expect(ctx.measureText('IN').actualBoundingBoxRight).toBe(19);
       expect(Context.prototype.measureText === native).toBe(units === 0);
     });
     expect(Context.prototype.measureText).toBe(native);

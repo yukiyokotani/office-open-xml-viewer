@@ -237,13 +237,14 @@ await session.close();
 ```
 
 In TypeScript, such a factory type-checks with `@napi-rs/canvas` 1.2 and with
-`skia-canvas` 2.0, 3.0 and 4.0.
+`skia-canvas` 2.0, 3.0 and 4.0, if the bytes are passed as
+`Buffer.from(bytes as Uint8Array)`.
 
 The project tests with `skia-canvas` 4. A factory of version 2 still works, but version 4
 measures and draws text and effects as a browser does where version 2 does not. Text that
 Word sets without kerning is drawn without it, marks in Japanese lines close up by their
-ink, and glows, shadows and soft edges have their full width instead of half of it. Lines
-can therefore break elsewhere. To move from version 2:
+ink, and glows, shadows of shapes and soft edges have their full width instead of half of
+it (measured on Linux). Lines can therefore break elsewhere. To move from version 2:
 
 - Install `skia-canvas@4`. Its dependencies need Node.js 20 or later.
 - It takes its binary from an optional package `@skia-canvas/<platform>` and runs no

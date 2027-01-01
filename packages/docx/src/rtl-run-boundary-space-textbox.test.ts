@@ -10,8 +10,8 @@ import type { ShapeRun, ShapeText, ShapeTextRun } from './types.js';
 // retained text-box visual-order projection. That path
 // still drew an RTL segment's WHOLE logical string, including its trailing
 // inter-word space, with one `fillText`. Chrome moves that edge whitespace to
-// the segment's physical LEFT under `ctx.direction='rtl'`; skia-canvas does not,
-// leaving the space on the physical RIGHT and collapsing the gap to the next
+// the segment's physical LEFT under `ctx.direction='rtl'`; skia-canvas 2 does
+// not, leaving the space on the physical RIGHT and collapsing the gap to the next
 // reading word on the left.
 //
 // These tests acquire and paint retained text-box geometry with fixed-width mock glyphs.

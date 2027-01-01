@@ -77,8 +77,8 @@ function pixels(font: string, text: string): Buffer {
 }
 
 // A Node canvas has no FontFaceSet and so no route sentinels. Its text metrics
-// place the box of a system fallback glyph by the primary face, so a code that
-// no face draws measures differently in every family.
+// place the box of a missing glyph by the primary face, so a code that no face
+// draws measures differently in every family.
 describe.skipIf(!skia)('symbol text of metafiles on a Node canvas', () => {
   let directory: string;
   // The conversion tables go by family name: the `Symbol` here is a face with

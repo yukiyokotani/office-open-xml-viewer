@@ -777,9 +777,11 @@ it('preserves image host transforms with identity skew and renders affine text s
   }
   const text = (skew: number) => `<v:group style="width:180pt;height:150pt" coordsize="180,150"><v:shape style="left:20;top:20;width:100;height:40" fillcolor="red" stroked="f"><v:path textpathok="t"/><v:textpath on="t" fitshape="t" string="Fjp" style="font:20pt Arial"/><o:skew on="t" matrix="1,${skew},0,1,0,0" offset="0,0" origin="-.5,-.5"/></v:shape></v:group>`;
   // Skia puts the baseline of upright text on a whole pixel, and of skewed text
-  // where it is. A control with a trace of skew is free of that rounding.
+  // where it is. A control with a trace of skew is free of that rounding; the
+  // upright text anchors both within the rounding.
   const trace = .001;
   const plain = await renderVml(text(trace)), skewed = await renderVml(text(.5));
+  const upright = await renderVml(text(0).replace(/<o:skew[^>]*>/, ''));
   const mass = (pixels: Uint8ClampedArray) => {
     let x = 0, y = 0, n = 0;
     for (let i = 0; i < pixels.length; i += 4) {
@@ -788,7 +790,9 @@ it('preserves image host transforms with identity skew and renders affine text s
     }
     return {x:x/n, y:y/n};
   };
-  const a = mass(plain.pixels), b = mass(skewed.pixels);
+  const a = mass(plain.pixels), b = mass(skewed.pixels), u = mass(upright.pixels);
+  expect(a.x).toBeCloseTo(u.x, 0);
+  expect(Math.abs(a.y-u.y - trace*(u.x-20))).toBeLessThan(.6);
   expect(b.x).toBeCloseTo(a.x, 0);
   expect(Math.abs(b.y-a.y - (.5-trace)*(a.x-20))).toBeLessThan(.15);
   expect(skewed.diagnostics).toEqual([]);

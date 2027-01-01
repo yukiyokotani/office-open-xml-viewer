@@ -556,8 +556,8 @@ export function symbolCodeCoverage(
 /** The comparison for a canvas without a conclusive route: a drawn code
  *  measures differently from itself in a deliberately absent family, and from a
  *  missing glyph in the same font. The first alone passes for any installed face
- *  on a Node canvas, which places the box of a glyph the face lacks by the
- *  face's own metrics. The second alone passes for a glyph that another host
+ *  on a canvas that places the box of a glyph the face lacks by the face's own
+ *  metrics (skia-canvas 2 in every case, 4 where no font has the glyph). The second alone passes for a glyph that another host
  *  font supplies. */
 function createMissingFaceProbe(ctx: AnyCtx, family: string, styleWeight: string): (text: string) => boolean {
   const geometry = (prefix: string, text: string) => {

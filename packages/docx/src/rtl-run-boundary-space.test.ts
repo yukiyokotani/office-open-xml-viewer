@@ -16,8 +16,8 @@ import type {
 // TRAILING space) with a single `fillText`, relying on `ctx.direction='rtl'` to
 // place that trailing space on the segment's physical LEFT (toward the next
 // reading word). Chrome's Canvas does reorder the trailing whitespace, but
-// skia-canvas — the server/VRT/MCP rendering backend — does NOT: it left-anchors
-// the logical string and appends the trailing space on the physical RIGHT. In an
+// skia-canvas 2 did NOT (version 4 does): it left-anchored
+// the logical string and appended the trailing space on the physical RIGHT. In an
 // RTL paragraph the reading-next word sits to the physical LEFT, so the trailing
 // space lands on the wrong (outer) side and the two words render touching. For a
 // two-word run (e.g. an Arabic name cell "أحمد علي") the single inter-word gap
@@ -27,7 +27,7 @@ import type {
 // EDGE whitespace. For an RTL-direction segment that ends in whitespace, draw the
 // trailing-whitespace-TRIMMED glyphs anchored at `boxLeft + trailingSpaceWidth`
 // so the space always occupies the segment box's LEFT — identical output in both
-// Chrome and skia. The pen advance and the segment box (`onTextRun` / decorations)
+// Chrome and skia-canvas 2. The pen advance and the segment box (`onTextRun` / decorations)
 // are unchanged.
 //
 // The recording canvas uses a fixed-width mock glyph (`fontSize` px), so every
@@ -282,7 +282,7 @@ describe('ECMA-376 §17.3.1.6 RTL inter-word space at a run boundary (issue #929
     // The region-start segment's glyphs draw TRIMMED, shifted right by the
     // whitespace advance so the space (and its gap share) sits to their left;
     // the per-gap pitch is preserved. Before this fix the fitText branch drew
-    // the UNTRIMMED string at the box left edge (skia: space stranded on the
+    // the UNTRIMMED string at the box left edge (skia-canvas 2: space stranded on the
     // outer right, gap to دهو collapsed).
     const w1Fill = glyphFill(fills, W1)!;
     expect(/\s$/u.test(w1Fill.text)).toBe(false);
