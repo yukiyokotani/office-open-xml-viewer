@@ -8393,29 +8393,20 @@ function pageOwnedDrawingFlowPositions(layout: DocumentLayout) {
   return positions;
 }
 
-/** The page on which each page-placed table of a balanced section is registered
- * where its region opens (word-page-anchor-region-registration). */
-function balancedPageTables(input: BodyLayoutInput, balancePlan: BodyBalancePlan): ReadonlyMap<string, number> {
-  const pages = new Map<string, number>();
-  if (balancePlan.size === 0) return pages;
-  let target = balancePlan.get(input.initialSection.sectionOccurrenceId);
+/** The tables of `input` whose place is the same in every column of a page
+ * (word-page-table-page-registration). */
+function pagePlacedTables(input: BodyLayoutInput): Set<string> {
+  const keys = new Set<string>();
   for (const entry of input.sequence) {
-    if (entry.kind === 'begin-section') target = balancePlan.get(entry.section.sectionOccurrenceId);
-    else if (target && entry.kind === 'body-block' && entry.block.kind === 'table'
-      && entry.block.pagePlacedFloatingTable === true) {
-      pages.set(`table:${sourceKey(entry.block.source)}`, target.pageIndex);
+    if (entry.kind === 'body-block' && entry.block.kind === 'table' && entry.block.pagePlacedFloatingTable === true) {
+      keys.add(`table:${sourceKey(entry.block.source)}`);
     }
   }
-  return pages;
+  return keys;
 }
 
-/** `regionTables`: tables registered where their section region opens;
- * `balancedTables`: those registered there on one page. */
-function pageAnchorDestinationPlan(
-  layout: DocumentLayout,
-  regionTables?: ReadonlySet<string>,
-  balancedTables?: ReadonlyMap<string, number>,
-) {
+/** `pageTables`: tables registered where their page opens. */
+function pageAnchorDestinationPlan(layout: DocumentLayout, pageTables: ReadonlySet<string>) {
   const destinations = new Map<string, PageWrapDestination>();
   for (const page of layout.pages) {
     for (const node of page.layers.body) {
@@ -8431,19 +8422,17 @@ function pageAnchorDestinationPlan(
         // logical anchor at the following regular paragraph when that owner
         // differs from the table's current source-page assignment.
         const occurrenceId = bodyRootFloatingTablePlacementKey(node.source, page.pageIndex, 0, 0);
-        const key = `table:${sourceKey(node.source)}`;
-        destinations.set(key,
+        destinations.set(`table:${sourceKey(node.source)}`,
           Object.freeze({
             kind: 'floating-table',
             occurrenceId,
             tableSource: node.source,
             bounds: Object.freeze({ ...node.flowBounds }),
             pageIndex: page.pageIndex,
-            // word-page-anchor-region-registration: a table of balanced
-            // columns, and one that would otherwise alternate between columns
-            // (see the cycle recovery).
-            flowDomainId: regionTables?.has(key) || balancedTables?.get(key) === page.pageIndex
-              ? regionFlowDomainOpening(page, node.flowDomainId) : node.flowDomainId,
+            // word-page-table-page-registration, and a table that would
+            // otherwise alternate between columns (see the cycle recovery).
+            flowDomainId: pageTables.has(`table:${sourceKey(node.source)}`)
+              ? page.sectionRegions[0]?.flowDomainIds[0] ?? node.flowDomainId : node.flowDomainId,
           }));
         continue;
       }
@@ -8734,9 +8723,10 @@ function anchorStablePageLimit(
   events: readonly PageAnchorInputEvent[],
   appliedPlan: ReadonlyMap<string, PageWrapDestination> | null,
   snapshot: BodyPaginationPassResult,
+  pageTables: ReadonlySet<string>,
   appliedPlanComplete = true,
 ): Readonly<{ limit: number; prescanDisagreementPage: number }> {
-  const observed = pageAnchorDestinationPlan(snapshot.layout);
+  const observed = pageAnchorDestinationPlan(snapshot.layout, pageTables);
   let limit = livePageIndex(snapshot);
   // A disagreeing prescan on a closed page stays disagreeing for the rest of
   // this pass, so its page also caps every later snapshot of the pass.
@@ -9073,6 +9063,8 @@ function* convergeBodyAnchorsSteps(
   // balance has moved the text beside it. These documents are balanced between
   // whole passes (paginateBodyWithColumnBalancingSteps).
   let balancesOnPage = true;
+  // Tables that this run registers where their page opens.
+  const pageTables = pagePlacedTables(input);
   for (const entry of input.sequence) {
     if (entry.kind !== 'body-block') continue;
     if (entry.block.kind === 'paragraph' ? entry.block.framed !== undefined
@@ -9112,7 +9104,7 @@ function* convergeBodyAnchorsSteps(
     // A prescan disagreement on a closed page is permanent for this pass.
     let ceiling = Number.POSITIVE_INFINITY;
     return passPublicationObserver(publisher, carryBounded((pass) => {
-      const stable = anchorStablePageLimit(events, appliedPlan, pass, appliedPlanComplete());
+      const stable = anchorStablePageLimit(events, appliedPlan, pass, pageTables, appliedPlanComplete());
       ceiling = Math.min(ceiling, stable.prescanDisagreementPage);
       return stable.limit;
     }), {
@@ -9167,7 +9159,7 @@ function* convergeBodyAnchorsSteps(
     const overlapPermissions = overlapPolicy?.permissionCount ?? 0;
     const permissionsChanged = () => (overlapPolicy?.permissionCount ?? 0) !== overlapPermissions;
     const addDestinations = (pages: readonly LayoutPage[]) => {
-      for (const [key, destination] of pageAnchorDestinationPlan({ pages, diagnostics: [] })) {
+      for (const [key, destination] of pageAnchorDestinationPlan({ pages, diagnostics: [] }, pageTables)) {
         // A destination on a closed page cannot reappear on a later one; if
         // it ever did, the view would not be the plan, so stop overlapping.
         if (view.has(key)) {
@@ -9284,9 +9276,6 @@ function* convergeBodyAnchorsSteps(
       }),
     });
   }
-  // Tables that this run registers where their section region opens.
-  const regionTables = new Set<string>();
-  const balancedTables = balancedPageTables(input, balancePlan);
   // The plan the most recent converge step observed; at a fixed point it is
   // the plan its returned pass applied.
   let convergedPlan: ReadonlyMap<string, PageWrapDestination> = new Map();
@@ -9360,7 +9349,7 @@ function* convergeBodyAnchorsSteps(
                   publish ? anchorPassObserver(appliedPlan) : undefined,
                   appliedDeferrals.size > 0 ? appliedDeferrals : null,
                 );
-            const observed = pageAnchorDestinationPlan(pass.layout, regionTables, balancedTables);
+            const observed = pageAnchorDestinationPlan(pass.layout, pageTables);
             for (const [key, destination] of keptFrameCarries(appliedPlan, pass)) {
               observed.set(key, destination);
             }
@@ -9458,17 +9447,17 @@ function* convergeBodyAnchorsSteps(
         // A table that covers the column its text stood in moves the text to
         // the next column. Registered there it frees the first column again,
         // and the passes alternate between columns of one page. Such a table
-        // is registered where its region opens instead.
+        // is registered where its page opens instead.
         if (error.reason === 'cycle') {
           const columns = new Map<string, Set<string>>();
           for (const plan of cycle) for (const [key, destination] of plan) {
-            if (destination.kind !== 'floating-table' || regionTables.has(key)) continue;
+            if (destination.kind !== 'floating-table' || pageTables.has(key)) continue;
             const at = `${key}|${destination.pageIndex}`;
             columns.set(at, (columns.get(at) ?? new Set()).add(destination.flowDomainId));
           }
           const alternating = [...columns].filter(([, domains]) => domains.size > 1);
           if (alternating.length > 0) {
-            for (const [at] of alternating) regionTables.add(at.slice(0, at.lastIndexOf('|')));
+            for (const [at] of alternating) pageTables.add(at.slice(0, at.lastIndexOf('|')));
             remainingPasses -= error.passes;
             if (remainingPasses < 2) throw new ExactConvergenceError('limit', error.states, anchorPassLimit);
             restart = latest.carry;
@@ -9812,6 +9801,7 @@ function* paginateBodyWithColumnBalancingSteps(
   pageScoped = false,
 ): PaginationSteps<BodyPaginationPassResult> {
   let plan: BodyBalancePlan = new Map();
+  const pageTables = pagePlacedTables(input);
   const compat = input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE;
   let lastBodyEntry = input.sequence.length - 1;
   while (lastBodyEntry >= 0 && input.sequence[lastBodyEntry]!.kind !== 'body-block'
@@ -9852,7 +9842,7 @@ function* paginateBodyWithColumnBalancingSteps(
     // The rebalanced pass reads only the balance plan and the accepted anchor
     // plan of this one. Release this pass before the next one builds so two
     // whole layouts are never live at once.
-    const anchorPlan = pageAnchorDestinationPlan(pass.layout, undefined, balancedPageTables(input, plan));
+    const anchorPlan = pageAnchorDestinationPlan(pass.layout, pageTables);
     const scoped = pageScopedFloorProofPasses.has(pass);
     pass = null;
     pass = yield* paginateBodyWithAnchorConvergenceSteps(
@@ -9874,7 +9864,7 @@ function* paginateBodyWithColumnBalancingSteps(
       nextPlan.set(region.sectionOccurrenceId, Object.freeze({ pageIndex: terminal.pageIndex,
         targetPt: exactRetainedColumnBalanceTarget(input, pass.allocations, terminal, region),
       }));
-      const anchorPlan = pageAnchorDestinationPlan(pass.layout, undefined, balancedPageTables(input, nextPlan));
+      const anchorPlan = pageAnchorDestinationPlan(pass.layout, pageTables);
       const scoped = pageScopedFloorProofPasses.has(pass);
       pass = null;
       pass = yield* paginateBodyWithAnchorConvergenceSteps(input, services, options, reserves,
@@ -10117,7 +10107,7 @@ export function* paginateBodySteps(
         // Page-owned tables need one geometry-discovery pass and one exclusion
         // pass. Reuse the accepted geometry for this later reserve iteration
         // when stable; changed ownership still runs exact convergence anew.
-        anchorPlan: pageAnchorDestinationPlan(pass.layout),
+        anchorPlan: pageAnchorDestinationPlan(pass.layout, pagePlacedTables(input)),
         pageScopedFloorProof: pageScopedFloorProofPasses.has(pass),
       }),
       repaginate: function* reserveRepagination(reserves, carried) {

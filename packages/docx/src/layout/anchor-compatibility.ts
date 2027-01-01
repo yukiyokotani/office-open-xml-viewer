@@ -126,7 +126,19 @@ export const WORD_PAGE_ANCHOR_REGION_REGISTRATION = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'A page-owned drawing belongs to its page, not to the newspaper column its anchor line reaches: in a two-column control Word keeps column 1 wrapped below a margin-relative topAndBottom picture over column 1 while the anchor paragraph moves into column 2. Register such drawings where their section region opens on the page. A floating table (§17.4.57) anchored to the page or its margins in both directions does the same in balanced columns: in 16 two-column controls of compatibility mode 15 (Windows Word 16.0.20625), horzAnchor margin with vertAnchor margin or page, it stands over column 1, and every line of column 1 at its height wraps, also where balancing leaves the anchor in column 2. With horzAnchor text (16 controls) the table stands over the column that holds its anchor, and wraps the text there. Columns that no continuous section balances have no control: there a table is registered in the column that reaches it, except one that then alternates between columns of one page. That one is registered where the region opens: it moved its preceding text out of a column that it no longer covers, and the layout would not settle.',
+  description: 'A page-owned drawing belongs to its page, not to the newspaper column its anchor line reaches: in a two-column control Word keeps column 1 wrapped below a margin-relative topAndBottom picture over column 1 while the anchor paragraph moves into column 2. Register such drawings where their section region opens on the page.',
+});
+
+export const WORD_PAGE_TABLE_PAGE_REGISTRATION = defineCompatibilityRule({
+  id: 'word-page-table-page-registration',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'page-table-columns',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A floating table (§17.4.57) anchored to the page or its margins in both directions is an exclusion of its page: the text of every column it stands over wraps, whichever column holds its anchor. Register it where the page opens. Measured in 40 two-column controls with horzAnchor margin or page and vertAnchor margin or page: columns balanced before a continuous section, columns ended by a next-page section or the document, a full page before a balanced one, a section that starts in the middle of the page, and a table over column 2 with its anchor in column 1; compatibility modes 12, 14 and 15. With horzAnchor text (16 controls) the table stands over the column that holds its anchor, so it is registered in that column. Library policy, without a control: one of those that then alternates between the columns of a page, because it moved its preceding text out of a column that it no longer covers, is registered where the page opens too, or the layout would not settle.',
 });
 
 export const WORD_ZERO_RELATIVE_SIZE_EXTENT_FALLBACK = defineCompatibilityRule({
