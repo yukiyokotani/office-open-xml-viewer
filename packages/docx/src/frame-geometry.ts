@@ -22,6 +22,7 @@ import {
   FLOAT_OVERLAP_EPS,
   FLOAT_PAGE_RIGHT_SLACK,
   drawingMLAvoidance,
+  frameAvoidance,
   floatRectParticipant,
   floatingTableAvoidance,
   resolveFloatPlacement,
@@ -190,9 +191,10 @@ export function resolveAlignedPosV(
  * vAnchor="page" the container is the physical page [0, pageH]. The
  * vAnchor="margin" target is explicitly implementation-defined because
  * ECMA-376 does not specify the overflow clamp: use the owning margin band's
- * end, symmetric with the page case. Callers pass the same
+ * end, symmetric with the page case. Callers pass the
  * `frameYContainer(vAnchor,…)` band used for placement, so the target remains
- * consistent with the anchor semantics.
+ * consistent with the anchor semantics, except a footer's page-placed frame,
+ * which passes the page band (computeFrameBox `overflowBand`).
  *
  * Only meaningful for vAnchor=page/margin: the caller gates on that (vAnchor=text
  * is handled by pagination, and its band start/end ride the flow cursor, so this
@@ -222,6 +224,9 @@ export function computeFrameBox(
   contentW: number,
   contentH: number,
   anchorLineHPt: number,
+  /** 'page': a margin-anchored frame's overflow clamp uses the page, not the
+   * margin box (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
+  overflowBand: 'anchor' | 'page' = 'anchor',
 ): FrameBox {
   const isDropCap = fp.dropCap === 'drop' || fp.dropCap === 'margin';
 
@@ -232,6 +237,8 @@ export function computeFrameBox(
   const vBand = frameYContainer(fp.vAnchor, paraTop, contentH, state);
 
   // Frame width: explicit `w` (exact) else natural content width (§17.3.1.11 w).
+  // Paragraph-frame callers pass an authored 0 as automatic
+  // (wordParagraphFrameGeometry); table hosts keep the exact width.
   const frameW = fp.w != null ? fp.w : contentW;
 
   // Frame height. For a drop cap the height is `lines` × the anchor paragraph's
@@ -251,16 +258,23 @@ export function computeFrameBox(
           : contentH;
   }
 
+  // Exclusion padding: hSpace L/R applies only with wrap="around" (§17.3.1.11
+  // hSpace); vSpace top/bottom always.
+  const hSpacePt = fp.wrap === 'around' || fp.wrap === 'auto' ? fp.hSpace : 0;
+  const vSpacePt = fp.vSpace;
+
   // Horizontal placement.
-  //   dropCap="drop"   → inside the column/text margin (frame at band left).
-  //   dropCap="margin" → outside the margin (frame left = band left − frameW).
+  //   drop cap         → the anchor decides, not the value of dropCap
+  //                      (WORD_DROP_CAP_ANCHOR): hAnchor="page" ends the frame
+  //                      hSpace before the text margin of the page, but not
+  //                      past the page edge; others start it at the column.
   //   generic frame    → xAlign (left/center/right/inside/outside) supersedes x;
   //                      else absolute x offset from the hAnchor's left edge.
   let frameX: number;
-  if (fp.dropCap === 'drop') {
-    frameX = hx.left;
-  } else if (fp.dropCap === 'margin') {
-    frameX = hx.left - frameW;
+  if (isDropCap) {
+    frameX = fp.hAnchor === 'page'
+      ? Math.max(0, state.marginLeft - frameW - hSpacePt)
+      : state.contentX;
   } else if (fp.xAlign) {
     frameX = resolveAlignedPosH(fp.xAlign, hx.left, hx.right, frameW);
   } else {
@@ -286,13 +300,12 @@ export function computeFrameBox(
   // vAnchor="text" frame is excluded: its band moves with flow and pagination
   // owns keep-with-anchor behavior. See clampAbsBoxIntoContainer.
   if (fp.vAnchor === 'page' || fp.vAnchor === 'margin') {
-    frameY = clampAbsBoxIntoContainer(frameY, frameH, vBand);
+    frameY = clampAbsBoxIntoContainer(
+      frameY,
+      frameH,
+      overflowBand === 'page' ? frameYContainer('page', paraTop, contentH, state) : vBand,
+    );
   }
-
-  // Exclusion padding: hSpace L/R applies only with wrap="around" (§17.3.1.11
-  // hSpace); vSpace top/bottom always.
-  const hSpacePt = fp.wrap === 'around' || fp.wrap === 'auto' ? fp.hSpace : 0;
-  const vSpacePt = fp.vSpace;
 
   return {
     x: frameX,
@@ -364,8 +377,10 @@ export function pushFloatRect(state: FloatRegistrationState, o: PushFloatOpts): 
       moving,
       blockers: state.floats.map(floatRectParticipant),
       avoidance: o.kind === 'table'
-        ? floatingTableAvoidance(o.tableOverlap!, o.paraId)
-        : drawingMLAvoidance(o.allowOverlap ?? true, o.paraId),
+        ? floatingTableAvoidance()
+        : o.kind === 'frame'
+          ? frameAvoidance()
+          : drawingMLAvoidance(o.allowOverlap ?? true),
       rightBoundaryPt: state.pageWidth,
       overlapEpsilonPt: FLOAT_OVERLAP_EPS,
       rightBoundarySlackPt: FLOAT_PAGE_RIGHT_SLACK,
@@ -399,18 +414,29 @@ export function pushFloatRect(state: FloatRegistrationState, o: PushFloatOpts): 
 }
 
 /**
+ * The exclusion a framePr wrap imposes (mapping documented on
+ * {@link registerFrameFloat}). This is §17.18.104 ST_Wrap of w:framePr, not
+ * DrawingML wrapNone (§20.4.2.15), whose text does overlap its object.
+ */
+export function frameWrapExclusionMode(
+  fp: Pick<FramePr, 'wrap'>,
+): 'square' | 'topAndBottom' {
+  return fp.wrap === 'none' || fp.wrap === 'notBeside' ? 'topAndBottom' : 'square';
+}
+
+/**
  * Push the wrap-exclusion FloatRect for a resolved frame box onto
  * `state.floats` so following body text flows around the frame. No-op for
- * wrap="none" or a degenerate (zero-area) box. Shared by the renderer (after
- * drawing) and the paginator (so the anchor paragraph's measured height
- * accounts for the wrap). The exclusion x-range is COLUMN-relative (built in
- * frameXContainer from state.contentX/contentW for hAnchor="text"), so
+ * a degenerate (zero-area) box. Shared by the renderer (after drawing) and
+ * the paginator (so the anchor paragraph's measured height accounts for the
+ * wrap). The exclusion x-range is COLUMN-relative (built in frameXContainer
+ * from state.contentX/contentW for hAnchor="text"), so
  * resolveLineFloatWindow only constrains the matching column (#513).
  *
  * Wrap-mode → FloatRect mapping (ECMA-376 §17.18.104):
- *   none      → no exclusion (text may overlap; the frame is drawn absolutely
- *               and following text starts at its normal Y).
- *   notBeside → topAndBottom (text never sits beside the frame).
+ *   none, notBeside → topAndBottom: neither allows text to wrap around the
+ *               frame; text resumes on the next line that does not intersect
+ *               the frame's extents.
  *   around / auto → square side wrap. `word-frame-auto-wrap-around` records
  *               the application-defined mapping of auto to around.
  *   tight / through → a frame is a rectangle, so contour wrapping collapses to
@@ -420,11 +446,10 @@ export function pushFloatRect(state: FloatRegistrationState, o: PushFloatOpts): 
  */
 export function registerFrameFloat(box: FrameBox, fp: FramePr, state: FloatRegistrationState): void {
   if (box.registerExclusion === false) return;
-  if (fp.wrap === 'none') return;
+  const mode = frameWrapExclusionMode(fp);
   if (box.w <= 0 || box.h <= 0) return;
 
   const paraId = state.floatParaSeq++;
-  const mode: 'square' | 'topAndBottom' = fp.wrap === 'notBeside' ? 'topAndBottom' : 'square';
   // dist padding recovered from the box's pre-computed exclusion edges so the
   // unified builder reproduces xLeft=box.exLeft etc. exactly.
   pushFloatRect(state, {

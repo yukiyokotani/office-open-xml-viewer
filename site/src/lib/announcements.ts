@@ -8,6 +8,14 @@ export interface AnnouncementSection {
   readonly bullets?: readonly string[];
   readonly kind?: 'summary';
   readonly examples?: readonly AnnouncementExample[];
+  /** Site-internal guide pages for the section, rendered after its text. */
+  readonly links?: readonly AnnouncementLink[];
+}
+
+export interface AnnouncementLink {
+  readonly label: string;
+  /** Site-relative path, such as `/fonts`. */
+  readonly href: `/${string}`;
 }
 
 export interface AnnouncementExample {
@@ -35,6 +43,507 @@ export interface Announcement {
 }
 
 export const announcements: readonly Announcement[] = [
+  {
+    slug: 'v092-word-line-and-page-layout-and-charts',
+    date: '2026-12-28',
+    label: 'Release note',
+    version: 'v0.92.0',
+    title: 'Word line and page layout, heading outline and more chart types in v0.92.0',
+    summary: 'v0.92.0 adds a heading outline for Word documents, cancellation of load() with an AbortSignal, equations and picture reads in Node, and stand-alone rendering of EMF and WMF pictures. More chart combinations, Excel conditional-format formulas and DOC, XLS and PPT files are rendered. Line breaks, line heights, page ends and vertical text in Word documents, and the layout of charts, follow Office in more cases.',
+    audience: 'All Viewer and Node integrations. No public option or method is removed. Applications that store Word page numbers, applications with pixel baselines, and applications that rely on the fallback for missing fonts should read Upgrading.',
+    sections: [
+      {
+        title: 'In short',
+        kind: 'summary',
+        paragraphs: [
+          'Most applications need no code change. Word documents can break lines and pages at other places than in v0.91, and most charts and many slides change in some detail.',
+        ],
+        bullets: [
+          '`DocxDocument.getOutline()` lists the headings of a Word document with their level, text and page.',
+          'The `load()` methods of all three formats accept an `AbortSignal`.',
+          'In Node, documents can render equations, and the pictures of a Word document can be read without a canvas. The new entry `@silurus/ooxml/metafile` renders single EMF and WMF pictures.',
+          'Charts that mix areas, columns and lines, horizontal bars on a secondary axis and columns on two category axes are drawn instead of showing "Unsupported chart".',
+          'Word documents: fallbacks for missing fonts come from the font data of the document, and line breaking, line heights, page ends, tables and vertical text follow Word in more cases. Korean text breaks between words.',
+          'More DOC, XLS and PPT files open in the experimental legacy readers, among them DOC files with tracked deletions.',
+          'Workbooks written by the streaming writer of Apache POI (`SXSSFWorkbook`) open.',
+          'Equations load in applications built with webpack 5 and Next.js.',
+        ],
+      },
+      {
+        title: 'Heading outline and cancelling a load',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          '`getOutline()` returns the body headings as `DocxOutlineEntry` items, in main and worker mode. The Node session that `openDocxDocument` returns with a canvas factory has the same method.',
+          '`DocxDocument.load`, `PptxPresentation.load` and `XlsxWorkbook.load` accept `signal`. An abort before `load()` settles releases the fetch and the worker and rejects with an `AbortError`. With `progressiveLayout` the signal applies until the first pages are published; call `destroy()` after that.',
+        ],
+        examples: [
+          {
+            title: 'Cancel a load and list the headings',
+            code: `import { DocxDocument } from '@silurus/ooxml/docx';
+
+const controller = new AbortController();
+cancelButton.onclick = () => controller.abort();
+
+const doc = await DocxDocument.load('/report.docx', { signal: controller.signal });
+for (const { level, text, pageIndex } of await doc.getOutline()) {
+  console.log(level, text, pageIndex);
+}`,
+          },
+        ],
+      },
+      {
+        title: 'Equations and pictures in Node',
+        modules: ['Node', 'Metafile'],
+        paragraphs: [
+          '`openDocxDocument`, `openPptxPresentation` and `renderSlideNode` take the `math` engine of `@silurus/ooxml/math`. It needs a global `Path2D` from the canvas package.',
+          '`openDocxDocument` without a canvas factory returns a session that reads pictures, for DOCX, DOC and ODT files. This form takes the session options, `legacyDoc` and `odt`; options that only layout and rendering read are a type error there.',
+          '`@silurus/ooxml/metafile` renders the bytes of an EMF or WMF picture to a bitmap, in browsers and in Node. A target size that is not a positive finite number rejects with a `RangeError`. Documents draw such pictures without it.',
+        ],
+      },
+      {
+        title: 'Fonts in Word documents',
+        modules: ['DOCX', '@silurus/ooxml-legacy-office'],
+        rationale: 'The library cannot ship the fonts of Office. When a font is missing, line heights must not depend on whichever font the browser draws instead, because that moves the ends of pages.',
+        paragraphs: [
+          'The fallback for a missing font is chosen from the family, pitch, character set and PANOSE data that the document gives for it. DOC files now pass on the same data, and PPT files the family, pitch and character set. Alternate font names are looked up too. A font that is not installed, and for which the document records no such data, falls back to a sans-serif face, also when it is a serif or monospaced font; the `fonts` option supplies the real one.',
+          'With a font source, a document whose missing font names an alternate can load one more web font than before, so its first page can appear a little later.',
+          'When a Chinese, Japanese or Korean font is neither installed nor served, its single line is 1.3 times the font size, as for MS Mincho and MS Gothic in Word. A font served as a declared substitute takes the same height.',
+          'Symbol, Wingdings and Webdings bullets that are drawn with Unicode characters of another font take the line height of the symbol font. On macOS this applies to Symbol.',
+        ],
+        links: [{ label: 'Font sources guide', href: '/fonts' }],
+      },
+      {
+        title: 'Line and page layout in Word documents',
+        modules: ['DOCX'],
+        paragraphs: [
+          'The characters that cannot start or end a line follow tables per East Asian language, also across spaces. Korean text breaks at spaces and after dashes instead of between any two syllables. Which spaces and full-width marks give way for the last word of a line follows the compatibility mode of the document.',
+          'Spaces do not make a line higher than its text or its inline pictures, superscript and subscript count with the full size of their run, and one character that a font lacks does not change the height of the other lines.',
+          'The last line of a page or column stays when only its extra spacing does not fit, also above a tall footer, on a document grid and in vertical sections. A paragraph kept with the next is divided between two pages where Word divides it. In documents without a default paragraph style, which some programs generate, a single line can stand alone at a page end, as in Word. Columns on pages with footnotes are balanced by their own text.',
+          'In sections with several columns, a floating table that is placed from the margin or the page continues on the next page instead of printing over itself, and a table that goes on in a column of another width continues where its text was cut, in lines of the new width. Lines whose height comes from an inline picture take whole cells of the document grid.',
+          'A document with a "next column" section followed by a continuous section on the same page now opens.',
+          'Page numbers in tables of contents and other PAGEREF fields, and headings that headers and footers show with STYLEREF fields, follow the pages of the library instead of the text stored in the file.',
+          'Outline, shadow, emboss and imprint effects, horizontal rules and clearing breaks are rendered. With `showTrackedChanges`, tracked insertions and deletions take the colour of their author.',
+        ],
+      },
+      {
+        title: 'Vertical text',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          'In vertical Word sections, East Asian list labels stand upright, and other labels are turned and centred like the text of their line. Inline pictures are centred on their line, also in table cells and text boxes with upright vertical text. Footnotes and endnotes are placed around upright tables.',
+          'Vertical text is measured fewer times during layout, in browsers and in Node.',
+          'Excel shapes render vertical text, and PowerPoint renders the `mongolianVert` direction.',
+        ],
+      },
+      {
+        title: 'Charts and Excel conditional formats',
+        modules: ['Charts', 'XLSX'],
+        paragraphs: [
+          'Areas, columns and lines combine in any order on the primary or secondary value axis. Radar charts draw data labels, more trendline types show their equation, and an automatic category axis over dates becomes a date axis.',
+          'Automatic axis ranges and steps, category labels, legends, titles, data labels and automatic colours follow Office in more cases.',
+          'Conditional formats evaluate many more formulas from the cached cell values, among them lookup, statistical and date functions. A rule that cannot be evaluated does not apply its format.',
+          'Excel texts with `_xHHHH_` escapes such as `_x000D_` show the character instead of the escape, and a line feed in stacked cell text starts a new column.',
+        ],
+      },
+      {
+        title: 'Slides and equations',
+        modules: ['PPTX', 'DOCX', 'XLSX'],
+        paragraphs: [
+          'On PowerPoint slides, text stands in the text area of its shape and follows the stored autofit sizes, tiled pictures repeat, two-colour gradients blend as in PowerPoint, and links take the colour of the theme. In all three formats, tall brackets, braces and bars of equations are drawn without gaps, and the parts of an equation can differ in size and colour. An equation that stands alone on its line is set as a display equation.',
+        ],
+      },
+      {
+        title: 'Speed, memory and download size',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          'On generated files, v0.92.0 opens a Word document with 50 pages of text in 4.82 instead of 5.59 seconds, one with 200 equations in 1.44 instead of 2.14 seconds, and one with 400 footnotes in two columns in 13.6 instead of 20.0 seconds. A workbook with 45,000 rows of five numbers opens in 239 instead of 290 ms, one with 30 charts in 240 instead of 379 ms, and a presentation with 100 slides in 261 instead of 321 ms.',
+          'Opened again directly after it was destroyed, the same Word document takes 3.93 instead of 5.21 seconds and the same presentation 136 instead of 283 ms. After an edit, unchanged paragraphs of a Word document reuse their measurements for up to 30 seconds after the previous document is destroyed. For this, an open Word document keeps about 2 to 14 MB more memory.',
+          'Some files are slower. A Word document with a REF or PAGEREF field in every paragraph opens in 2.02 instead of 1.59 seconds, because the page numbers are now computed. A DOC file whose notes restart on each page opens in 12.7 instead of 5.2 seconds; the numbers of its notes used to be wrong. The first drawing of four pages with 200 equations takes 120 instead of 71 ms. Glows and soft edges are drawn as in PowerPoint and take longer: about 15 instead of 7 ms for a slide with twelve glows, and 100 instead of 61 ms to draw a slide with 120 soft edges again.',
+          'The compressed JavaScript of the Word entry and of the Node entry is about 15% larger than in v0.91.2; for Word with its parser, the download grows by about 7%.',
+        ],
+      },
+      {
+        title: 'Legacy and OpenDocument readers',
+        modules: ['@silurus/ooxml-legacy-office', '@silurus/ooxml-opendocument'],
+        paragraphs: [
+          'The experimental DOC, XLS and PPT readers skip or approximate a structure they do not support in more cases instead of rejecting the file. DOC files with tracked deletions open, and so do many files that LibreOffice saved as DOC, XLS or PPT. XLS files keep more of their stored chart layout, and their stock and bubble charts are drawn.',
+          'OpenDocument charts that mix columns, lines and areas draw every series. In ODT files, marks and digits in Hebrew and Arabic text stand in the right order, and text frames that may break between pages continue on the next page.',
+          'In ODS files, text runs over empty cells beside it instead of wrapping, unless the style of its cell asks for wrapping.',
+        ],
+      },
+      {
+        title: 'Excel files, slide effects, bundlers and memory',
+        modules: ['XLSX', 'PPTX', 'Math'],
+        paragraphs: [
+          'Workbooks written with `SXSSFWorkbook` of Apache POI 5.0.0 or later used to be rejected as not being an Office Open XML document. They open now.',
+          'In Excel, shapes, groups and pictures in an absolute anchor are drawn, and text in shapes follows the overflow settings, indents and writing direction of the file. Text that names no font takes the font of the workbook theme. `ShapeText.vertOverflow`, `ShapeText.horzOverflow` and `fontSize` on a break are new optional fields, and `DrawingAnchorTag` has the new value `absoluteAnchor`.',
+          'The built-in currency, accounting and fraction formats of Excel are shown also where the file does not contain the format code. The currency is then `$`, whatever the regional format.',
+          'On slides, shadows, glows and soft edges have the size that PowerPoint gives them; charts change their shadows and soft edges. Shadows used to spread up to three times too far.',
+          '`@silurus/ooxml/math` loads in webpack 5 and Next.js, where it used to fail. A Next.js server route that is built with webpack needs `serverExternalPackages: [\'@silurus/ooxml\']` for it.',
+          'A closed `PptxScrollViewer` releases its slides and their canvases, which used to stay in memory.',
+        ],
+      },
+      {
+        title: 'Upgrading',
+        paragraphs: [
+          'Update stored page numbers and image baselines: Word documents can paginate differently, and most charts, many slides and most equations change in some detail. Compare the differences with the document in Office.',
+          'Charts that leave out switches such as `c:delete` or `c:showVal` now read them as on, as Office does, except in files of Office 2007. Charts written by some programs can therefore show data labels or lose an axis; state the switch with `val="0"` to turn it off.',
+          'Korean documents change most of their line breaks. Word documents whose East Asian fonts are missing on the host can get other page counts than in v0.91. Pass `fonts` or install the fonts if a document must keep a certain face.',
+          'Without `showTrackedChanges`, a deleted paragraph mark in a Word document joins its paragraph with the next one, and deleted table rows and section breaks are gone. Page numbers, search, the outline and Markdown follow this.',
+          'For code that reads the slide model: a shape with a tiled picture fill is now a `ShapeElement` with an image fill instead of a `PictureElement`. In the models of all three formats, `display` of an equation now says how the equation is drawn, not whether the file has an `m:oMathPara`. In an equation that mixes font sizes or colours, objects such as fractions and roots stand inside nodes of kind `group`, and a linear fraction is a group instead of a `fraction` node.',
+          'TypeScript code that implements `DocxDocumentSession` itself, such as a test double, must add the new method `getOutline()`.',
+          'A Word picture that cannot be decoded leaves its box empty instead of making `renderPage` reject; TIFF decode errors, resource limits and invalid effect data still reject. In all three formats, a picture that by itself has too many pixels also leaves its box empty, where the whole page used to fail. When the parser worker is lost, the render of a slide or sheet that needs its pictures now rejects too, as that of a Word page already did.',
+          'When the browser cannot create another WebAssembly instance, DOC, XLS, PPT and OpenDocument sources reject with its own error and no longer with the code `parser-crashed`.',
+          'The worker of a destroyed document can stay idle for up to 30 seconds for the next load. Tests that expect it to be gone directly after `destroy()` need to allow for this.',
+          '`DocSettings.noLineBreaksBefore` and `noLineBreaksAfter` are deprecated. Use `DocSettings.kinsokuCustomTables`.',
+          'Upgrade `@silurus/ooxml-legacy-office` and `@silurus/ooxml-opendocument` together with `@silurus/ooxml`; their versions must match exactly. The changelog lists every change.',
+        ],
+        links: [{ label: 'Bundle size', href: '/bundle-size' }],
+      },
+    ],
+  },
+  {
+    slug: 'v091-regional-formats-and-word-layout',
+    date: '2026-12-02',
+    label: 'Release note',
+    version: 'v0.91.0',
+    title: 'Regional formats, Word page backgrounds and on-demand chart code in v0.91.0',
+    summary: 'v0.91.0 adds the regionalFormat option, which sets the regional settings used for spreadsheet numbers and dates, renders Word document backgrounds, footnotes beneath the text and per-page footnote numbering, and shapes Word text in its run language. Documents without classic charts no longer load the chart renderer. Many layout fixes bring DOCX, XLSX and PPTX closer to Office.',
+    audience: 'All Viewer and Node integrations. The deprecated useGoogleFonts option is removed; nothing else is removed or renamed. Applications that still pass useGoogleFonts, applications shown in non-English browsers, applications with pixel baselines and applications that compile against the low-level model types should read Upgrading.',
+    sections: [
+      {
+        title: 'In short',
+        kind: 'summary',
+        paragraphs: [
+          'This release lets each document choose its regional settings, renders more of what Word puts on a page, and keeps the classic chart renderer out of the first download of documents that have no charts.',
+        ],
+        bullets: [
+          'The `regionalFormat` option sets the decimal and group separators, built-in dates and month and day names for spreadsheet cells and chart text in XLSX, PPTX and DOCX. By default it follows the browser language.',
+          'Word page backgrounds (colour, gradient, picture, pattern and background drawings), footnotes placed beneath the text, footnote numbering that restarts on each page, and Word note number formats and separators now render as Word prints them.',
+          'Word text is shaped in its run language, so language-specific glyph forms appear where the font has them.',
+          'The classic chart renderer is loaded only when a document has a chart. Documents with charts render as before.',
+          'Layout fixes for Word tables, text boxes, vertical text, ruby, book-fold printing and Windows hosts; PowerPoint table rows, tabs and gradient text; and Excel formulas, hit testing and charts.',
+          'The experimental legacy DOC, XLS and PPT readers render many structures they used to reject, and DOC sources support `toMarkdown()`.',
+          'The deprecated `useGoogleFonts` option is removed, as announced in v0.90.0; a value still passed is ignored with a warning. Use `fonts: [googleFonts()]` to load Google Fonts.',
+        ],
+      },
+      {
+        title: 'Regional formats for numbers and dates',
+        modules: ['XLSX', 'PPTX', 'DOCX', 'Node'],
+        rationale: 'Excel paints a stored number format with the separators and date conventions of the reader\'s operating system. A browser library cannot read those settings, so the application can name them, and otherwise the browser language stands in for them.',
+        paragraphs: [
+          'The new `regionalFormat` load option takes `\'auto\'` (the default) or a BCP 47 language tag. It selects the painted decimal and group separators for `.` and `,` in number format codes and for General numbers, built-in formats 14 and 22, the system date and time formats `[$-F800]` and `[$-F400]`, and the month and day names of date codes without a language tag. It applies to spreadsheet cells, CSV and TSV previews, and charts in XLSX, PPTX and DOCX, in main and worker mode and in Node sessions.',
+          '`\'auto\'` resolves once at load from `navigator.languages`, then `navigator.language`, then the `Intl` default. It does not read `<html lang>`, which describes the page content and continues to guide `cjkFallback`. Each document keeps its own value, so two documents on one page can use different regional formats. An explicit tag is canonicalized; an invalid tag throws `TypeError` at load. A format code with its own `[$-LCID]` or language tag keeps that language for month and day names, and OpenDocument number styles keep their own language and country.',
+          'In an en-US browser, output is unchanged from v0.90.0. With a French regional format, for example, a General number paints as `1234,5` and built-in format 22 as `25/11/2026 13:05`; with ja-JP, untagged `mmm` paints `1月` instead of `Jan`.',
+        ],
+        examples: [
+          {
+            title: 'Paint numbers and dates with German regional settings',
+            code: `import { XlsxViewer } from '@silurus/ooxml/xlsx';
+
+const container = document.querySelector('#sheet') as HTMLElement;
+const viewer = new XlsxViewer(container, { regionalFormat: 'de-DE' });
+await viewer.load(await file.arrayBuffer());`,
+          },
+        ],
+      },
+      {
+        title: 'Word page backgrounds, footnotes and run language',
+        modules: ['DOCX'],
+        paragraphs: [
+          'Document backgrounds (`w:background`) now render when the document turns on background display, as Word prints them: a solid or theme colour, VML gradient, picture, tile and pattern fills, and DrawingML background drawings, painted behind the page border, headers, footers and body. Tiled DrawingML picture fills (`a:tile`) now render on shapes too, and VML colours written with a palette index resolve to their authored colour.',
+          'Footnotes whose section places them beneath the text start below the last body line of the page. Footnote numbering set to restart on each page numbers 1, 2, … on every page, endnotes without a number format use lower-case Roman numerals as in Word, and note separators take Word\'s default geometry and are laid out outside the section\'s document grid.',
+          'Text is now shaped in the language of its run (`w:lang`), so OpenType language forms (`locl`) appear in measurement and paint where the font has them, for example in Chinese, Japanese and Korean text set in a pan-CJK face. Line breaking is unchanged wherever the shaped widths agree. ODT documents opened through the OpenDocument add-on follow the same rule.',
+        ],
+      },
+      {
+        title: 'Word layout fixes',
+        modules: ['DOCX'],
+        paragraphs: [
+          'Table cells and fixed text boxes clip their text, pictures and shapes to the cell or box as Word does, and find, comments and the text layer follow the clipped text; `DocxTextRunInfo` reports the clip as `clips`. AutoFit tables resolve their columns from content and preferred widths, interior merged-cell borders and cell spacing are counted, and tables without rows, upright tables in vertical sections and keep-with-next chains paginate where Word places them.',
+          'Vertical sections (`tbRl`, `tbLrV`) centre their line boxes, set ruby guides upright and resolve anchored drawings in page coordinates; ruby honours `w:rubyAlign`. Book-fold and two-pages-per-sheet sections are laid out on the authored page with Word\'s margin and gutter rules. On Windows hosts that grid-fit fonts at small sizes, such as MS Mincho at 11 pt, lines are measured from proportional advances, so they no longer wrap early or add pages.',
+          'Further fixes cover footnote placement around tables and multi-column sections, anchored drawings and VML shapes in text boxes and notes, rotated inline drawings, frames, column breaks, continuous section marks, paragraph borders, HTML automatic spacing, header and footer line pitch, and three Japanese documents that failed layout.',
+        ],
+      },
+      {
+        title: 'PowerPoint, Excel and charts',
+        modules: ['PPTX', 'XLSX', 'Charts'],
+        paragraphs: [
+          'PowerPoint table rows grow to fit their wrapped text, and multi-column text in a table cell is laid out as one full-width column, as in PowerPoint. Tab stops and the default tab size resolve through the list-style chain, a tab at the start of a line stays alone on that line when nothing fits after its stop, as in PowerPoint, and gradient-filled text runs paint their gradient. Fast slide navigation no longer shows a stale render or media frame on the visible slide.',
+          'In Excel workbooks, cells that share a formula now report their own shifted formula, for example in `getSelectionContext()`. Lines and connectors are hit-tested against their drawn stroke instead of their bounding box.',
+          'A classic chart with a line group on a visible secondary category axis now renders instead of showing "Unsupported chart". Funnel and region-map ChartEx charts in XLSX and DOCX are selected as in PPTX, date axes with intervals below one day label each day once, and trendline labels with a position-only layout keep their R² line.',
+        ],
+      },
+      {
+        title: 'Chart renderer loaded on demand',
+        modules: ['DOCX', 'XLSX', 'PPTX', 'Node'],
+        rationale: 'Classic charts ship by default, but most documents have none. Loading the renderer only for documents that need it keeps it out of the first download of every other document.',
+        paragraphs: [
+          'The classic chart renderer is now a separate chunk of each format that loads when a document shows a chart. There is no new option: documents with charts render exactly as before, and a page, slide or sheet with a chart waits for the chunk before it paints, so no frame is drawn without its charts. Render workers include the chunk, Node imports it from the installed package, and an application bundler emits it with the rest of the package.',
+          'The published JavaScript files are also printed without whitespace, which reduces what a page loads when it uses the package without a bundler. Applications that re-bundle the package minify it themselves and are not affected by that change. Current measurements are on the bundle-size page.',
+        ],
+        links: [{ label: 'Bundle size', href: '/bundle-size' }],
+      },
+      {
+        title: 'Other fixes and additions',
+        modules: ['DOCX', 'XLSX', 'PPTX', 'Node', '@silurus/ooxml-legacy-office'],
+        paragraphs: [
+          '`resourceLimits.internalLimitScale` raises the internal work, byte and count ceilings by a factor from 1 to 1024 (default 1), for isolated backends with their own timeouts and process recycling. Depth ceilings stay fixed, and resource-limit errors report whether a ceiling is `scalable`.',
+          'The experimental legacy readers now render many structures that used to reject the whole file, among them Word fields, EQ fields, symbols and drawing wrap modes, Excel phonetic guides, cell comments and AutoFilter rows, and PowerPoint concentric shades, pattern and texture fills. Structures without Office evidence still reject with `unsupported-content`. `toMarkdown()` now works for `.doc` files opened with `legacyDoc`.',
+          'Packages with bytes after the end-of-central-directory record, such as a deck saved with a trailing newline, now open. The TIFF codec decodes PackBits-compressed strips. The site publishes `/llms.txt`, `/llms-full.txt` and Markdown versions of the API reference for tools and AI agents.',
+        ],
+      },
+      {
+        title: 'Upgrading',
+        paragraphs: [
+          'Apart from the deprecated `useGoogleFonts` option, no public option or method is removed or renamed, and most integrations need no code changes.',
+          'In a browser whose language is not English, spreadsheet numbers and dates now follow that language by default: number separators, built-in format 22, the system date and time formats and month and day names in untagged date codes change where v0.90.0 painted the en-US forms. To keep the en-US forms for every reader, pass `regionalFormat: \'en-US\'`; built-in format 14, which already followed the browser language, then uses en-US as well.',
+          'The release intentionally changes rendering for Word documents with backgrounds, footnotes beneath the text, per-page footnote numbering, endnotes without a number format, run languages and the layout rules listed above, and for PowerPoint tables whose text overflowed their rows. Applications with pixel baselines should review those differences against the authored document or an Office-produced reference.',
+          'Applications that draw `DocxTextRunInfo` overlays from `onTextRun` or `collectPageRuns()` should apply the new `clips` field, so overlays stop where the clipped text stops. TypeScript users of the low-level model types gain optional fields: `categoriesNumeric` and `categoryOuterLevels` on the chart model and `rowHeightRule` (`TableRowHeightRule`) on PowerPoint tables.',
+          'As announced in v0.90.0, `useGoogleFonts` is removed from the load option types. A value that is still passed at run time is ignored: it prints the deprecation warning once per JavaScript realm and loads no web fonts, but never throws. Replace `useGoogleFonts: true` with `fonts: [googleFonts()]`, which sends the same requests, and omit `useGoogleFonts: false`.',
+          'Upgrade `@silurus/ooxml-legacy-office` and `@silurus/ooxml-opendocument` together with `@silurus/ooxml`; their versions must match exactly.',
+        ],
+        links: [{ label: 'Font sources guide, including migration', href: '/fonts#migration' }],
+      },
+      {
+        title: 'Technical note',
+        paragraphs: [
+          'Without a bundler on a slow connection, an XLSX sheet discovers its first chart only when the worksheet is parsed, so the chart chunk then loads and that first chart can appear a little later than in v0.90.0, while chart-free workbooks import sooner. DOCX and PPTX start the load when the document loads, so it overlaps the load. Bundlers preload the chunk\'s dependencies in parallel.',
+          'Run languages are applied through the Canvas `lang` attribute only where the named font family is confirmed to be painting; other spans shape as untagged text, as before. Documents whose only language data is a document default language take slightly longer to lay out than in v0.90.0.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'v090-opendocument-and-font-sources',
+    date: '2026-11-16',
+    label: 'Release note',
+    version: 'v0.90.0',
+    title: 'Font sources and OpenDocument reading in v0.90.0',
+    summary: 'v0.90.0 adds the fonts option, which sets where web fonts are loaded from, and optional, experimental reading of ODP presentations, ODT documents and ODS spreadsheets. It renders Symbol and Wingdings text on every host and reduces the work in the font loading path when web fonts are enabled. The useGoogleFonts option is deprecated in favour of fonts: [googleFonts()].',
+    audience: 'All Viewer and Node integrations. Applications that pass useGoogleFonts, load web fonts under a Content Security Policy or compile against the low-level model types should read Upgrading.',
+    sections: [
+      {
+        title: 'In short',
+        kind: 'summary',
+        paragraphs: [
+          'This release adds application-configured font sources and an optional add-on that reads OpenDocument files. By default, no font is requested from any network host, and ordinary OOXML viewing loads no OpenDocument code.',
+        ],
+        bullets: [
+          'The `fonts` option loads web fonts from Google Fonts, a mirror or proxy, a hosted font service, your own files or your own resolver, for DOCX, XLSX and PPTX in main and worker mode.',
+          'The experimental `@silurus/ooxml-opendocument` add-on opens .odp, .odt and .ods files in the PPTX, DOCX and XLSX viewers.',
+          'Symbol, Wingdings, Wingdings 2, Wingdings 3 and Webdings text renders on every host instead of tofu or Latin letters.',
+          'With web fonts enabled, font loading does less work before first display; large XLSX sheets repaint without rebuilding their render index on every frame.',
+          '`useGoogleFonts` is deprecated: `useGoogleFonts: true` becomes `fonts: [googleFonts()]`. Under a Content Security Policy, the font file host must be allowed in `connect-src` as well as `font-src`.',
+        ],
+      },
+      {
+        title: 'OpenDocument add-on',
+        modules: ['@silurus/ooxml-opendocument/odp', '@silurus/ooxml-opendocument/odt', '@silurus/ooxml-opendocument/ods'],
+        rationale: 'Reading OpenDocument files into the existing models lets applications show them with the same viewers, without a conversion service.',
+        paragraphs: [
+          'The experimental `@silurus/ooxml-opendocument` add-on reads OpenDocument presentations, text documents and spreadsheets directly into the PPTX slide, DOCX document and XLSX workbook models; the ordinary renderers draw them, and no intermediate OOXML package is generated. Pass `odp` to the PPTX viewers and loaders, `odt` to the DOCX ones and `ods` to the XLSX ones, in the browser and in Node sessions.',
+          'The readers aim to render every feature they read, as ODF 1.3 specifies, with LibreOffice as the reference where the specification leaves a choice. Where the target model has no exact counterpart, a feature is drawn with its nearest equivalent; a few, listed as known differences, are not drawn. Only corrupt, encrypted or unsafe packages, or packages over a resource limit, are rejected. The readers never run scripts, macros or forms and never fetch external resources. This differs from the experimental legacy DOC/XLS/PPT readers, which in this release reject the whole document with `unsupported-content` when they meet a structure they cannot map (issue #2263).',
+          'ODP covers master pages, the style cascade, custom-shape geometry, gradient and bitmap fills, text, pictures, tables, speaker notes and charts. Importing a reader fetches nothing; its source module and WASM load only when a matching file is opened. For custom asset URLs, create one with `createOdp({ wasmUrl, moduleUrl })` (likewise `createOdt` and `createOds`).',
+        ],
+        examples: [
+          {
+            title: 'ODP presentations in the PPTX viewer',
+            code: `import { PptxViewer } from '@silurus/ooxml/pptx';
+import { odp } from '@silurus/ooxml-opendocument/odp';
+
+const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+const viewer = new PptxViewer(canvas, { odp });
+await viewer.load(await file.arrayBuffer()); // .odp, .otp or .pptx`,
+          },
+        ],
+        links: [{ label: 'OpenDocument files guide', href: '/opendocument' }],
+      },
+      {
+        title: 'Font sources',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        rationale: 'Applications differ in where they may fetch fonts from: a public CDN, a regional mirror, an internal proxy, a licensed font service or their own servers. The fonts option lets the application name its sources.',
+        paragraphs: [
+          'The new `fonts` load option takes an ordered list of sources built with `googleFonts()`, `fontCssApi()`, `fontCss()`, `fontFiles()` and `fontResolver()`. `googleFonts({ baseUrl })` sends the stylesheet requests to a Google-compatible mirror or proxy, and `googleFonts({ additionalFamilies })` adds Google families outside the preset catalog. `fontCssApi()` covers other per-family CSS APIs, `fontCss()` a static kit stylesheet, `fontFiles()` your own files or bytes, and `fontResolver()` authenticated or private services through a function that runs in the page.',
+          'Sources are consulted per family, in order; the first source that has a face claims the family, and a failure keeps the host font with a `console.warn` instead of rejecting the load. Every source takes `substitutions`, such as the exported `officeFontSubstitutions` (Calibri to Carlito, Cambria to Caladea and others). A `FontSource` is opaque, so create every entry with a factory. Font sources have fixed limits; a factory input beyond one throws the new `OoxmlError` code `font-source-limit`.',
+          'DOCX and XLSX now load only the `unicode-range` subsets that the document paints, as PPTX already did. DOCX also lays out a served face with Word\'s line rule from the face\'s own OpenType tables, so served fonts no longer set lines too tight. To read those tables, the library fetches the font files itself.',
+        ],
+        examples: [
+          {
+            title: 'A private resolver, then an internal Google-compatible mirror',
+            code: `import { fontResolver, googleFonts, officeFontSubstitutions } from '@silurus/ooxml';
+
+const privateFonts = fontResolver(async (demand, { signal }) => {
+  const response = await fetch('/api/fonts/resolve', {
+    method: 'POST',
+    body: JSON.stringify({ authoredFamilies: demand.authoredFamilies, fallbackFamilies: demand.fallbackFamilies }),
+    signal,
+  });
+  return response.json(); // FontFaceDeclaration[]
+}, { substitutions: officeFontSubstitutions });
+
+const viewer = new DocxViewer(canvas, {
+  fonts: [privateFonts, googleFonts({ baseUrl: 'https://fonts.internal.example' })],
+});`,
+          },
+        ],
+        links: [{ label: 'Font sources guide', href: '/fonts' }],
+      },
+      {
+        title: 'Symbol font rendering',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          'Text, `w:sym` and `a:sym` symbols and list markers in Symbol, Wingdings, Wingdings 2, Wingdings 3 and Webdings now render on every host. Greek letters and maths operators of Symbol, and the pictographs of the Wingdings and Webdings fonts, used to draw as tofu or as Latin letters wherever the font was missing or, like Apple\'s Symbol, not symbol-encoded.',
+          'Each code is checked against the face that actually paints it: a face that draws the code keeps its own glyph, as on Windows, and any other code becomes its Unicode character. A converted pictograph takes the text colour and is never drawn as a colour emoji: where only a colour emoji face has it, the authored code is kept. In XLSX this covers cell values, number-format output, rich-text runs, text boxes and slicer labels, and overflow, wrapping and automatic row heights follow the symbols as drawn.',
+        ],
+      },
+      {
+        title: 'Font loading and XLSX repaint performance',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          'With font sources enabled, more content now has a precise font demand: accented and other composed text, right-to-left text, ruby, vertical Word sections and table cells, most charts, raster and SVG pictures, and numbered or vertical PowerPoint text no longer make a document fetch every `unicode-range` subset of its families. Some content still does, for example metafile pictures, equations, region-map charts and Word vertical text boxes.',
+          'The font load path does less work on the main thread. Faces are built as their downloads land instead of after a whole batch; `googleFonts()` on its default origin downloads files with a wider parallel pool and, in pages without a service worker, decodes files from their downloaded bytes on the main thread only for the first MiB of a load and only while that has taken at most half of the load\'s time so far, registering the other files from their URLs so the browser decodes them off the main thread; `unicode-range` lists are parsed in one pass and families sliced alike share their range work; and the font-source code is imported while the worker parses instead of afterwards. The PowerPoint font-demand preflight no longer repeats work and keeps the opening slide it already transferred, and the XLSX workbook demand skips text the renderer already covers. Rendering is unchanged.',
+          'XLSX scrolling and repainting no longer rebuild the sheet render index on every frame, which made up most of each frame on very large sheets.',
+        ],
+      },
+      {
+        title: 'Other fixes and additions',
+        modules: ['DOCX', 'XLSX', 'PPTX', 'Node'],
+        paragraphs: [
+          'PowerPoint table cells now draw their diagonal borders, and end-of-paragraph run properties apply to stacked vertical text. XLSX inline-string cells now show their furigana when phonetic display is on. A DOCX whose main document part cannot be parsed now opens with the "could not be displayed" page instead of rejecting.',
+          'New additive APIs: `partFailures` and the `onPartFailure` viewer option list parts that failed to parse; `errorPlaceholder` replaces the placeholder\'s title and detail text; `getImage()` on DOCX and XLSX Node sessions returns picture bytes as PPTX sessions already did; and `PptxScrollViewer` gains `hiddenSlideMode` with `\'skip\'` and `\'dim\'` modes.',
+        ],
+      },
+      {
+        title: 'Upgrading',
+        paragraphs: [
+          'If you pass `useGoogleFonts`, migrate it. `useGoogleFonts: true` becomes `fonts: [googleFonts()]`, which sends the same stylesheet requests; `useGoogleFonts: false` is omitted. The alias still works in v0.90.0 with a warning printed once per JavaScript realm, and when `fonts` is also given, `fonts` wins: `useGoogleFonts` adds nothing, a warning is printed and nothing is thrown. From v0.91.0 it is ignored with the same warning and loads no web fonts, but never throws.',
+          'If your page has a Content Security Policy and loads web fonts, allow the font file host (for example `fonts.gstatic.com`) in `connect-src` as well as `font-src`: font files are now fetched by the library, and a blocked fetch falls back to the host fonts.',
+          'If your application inspects `OoxmlError.code`, one new code can appear: `font-source-limit`, thrown by a font source factory for a value beyond a fixed limit. It reports an application configuration problem, not a document problem.',
+          'TypeScript users of the low-level model types may see compile errors where the types now match the parser output: some fields became optional or nullable, and `ChartThreeD.view3DPresent` and PPTX `TableCell.diagonalTL`/`diagonalTR` are renamed to `view3dPresent` and `diagonalTl`/`diagonalTr`. The data sent by the parser is unchanged.',
+          'To try OpenDocument reading, install `@silurus/ooxml-opendocument` at exactly the same version as `@silurus/ooxml` and upgrade both together. The same exact-version rule applies to `@silurus/ooxml-legacy-office`; a mismatched pair fails before loading with `companion-runtime-mismatch`.',
+        ],
+        bullets: [
+          '`useGoogleFonts: true` → `fonts: [googleFonts()]`',
+          '`useGoogleFonts: false` → omit the option',
+          'A custom Google-compatible origin → `googleFonts({ baseUrl })`; other sources → `fontCssApi()`, `fontCss()`, `fontFiles()` or `fontResolver()`',
+        ],
+        links: [
+          { label: 'Font sources guide, including migration', href: '/fonts#migration' },
+          { label: 'OpenDocument files guide', href: '/opendocument' },
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'experimental-legacy-office',
+    date: '2026-10-19',
+    label: 'Release note',
+    version: 'v0.89.0',
+    title: 'Windows-Office layout, full picture effects and experimental legacy Office reading',
+    summary: 'v0.89.0 lays out Word documents from the fonts actually installed on the viewing host and from Windows Office observations, renders the full DrawingML picture-effect chain in every format, speeds up first display, hardens parsing against hostile input and adds optional, experimental reading of a supported subset of .doc, .xls and .ppt files. OOXML Viewer remains an OOXML viewer; legacy reading is enabled separately.',
+    audience: 'All Viewer and Node integrations. No migration is required; applications that branch on OoxmlError codes should handle the new codes listed below.',
+    sections: [
+      {
+        title: 'In short',
+        kind: 'summary',
+        paragraphs: [
+          'This release concentrates on dependable, spec-honest display. Word, Excel and PowerPoint layout now follows rules measured against Windows Office instead of single-sample constants, pictures keep their authored effects, first display is faster, and malformed or hostile files are bounded and rejected with typed errors.',
+        ],
+        bullets: [
+          'Lay out DOCX text from the installed face that actually paints, with Windows Word line, spacing, grid and table placement rules.',
+          'Render the full `CT_Blip` picture-effect chain, path gradients and preset patterns across DOCX, XLSX and PPTX.',
+          'Bring PowerPoint text, Excel cells and ChartEx charts closer to their Office hosts.',
+          'Paint the first XLSX viewport before the worksheet finishes loading, restore PPTX first-display speed and keep DOCX main-mode layout responsive.',
+          'Bound parser amplification, fail closed on resource budgets and stop document text from injecting Markdown links, HTML or shell commands.',
+          'Optionally preview a supported subset of .doc, .xls and .ppt files through the experimental `@silurus/ooxml-legacy-office` add-on.',
+        ],
+      },
+      {
+        title: 'Word layout from the host font and Windows Word rules',
+        modules: ['DOCX'],
+        rationale: 'Line heights and breaks are decided by the font that paints the text, so layout is computed from that font rather than from a guessed substitute or from the viewer\'s operating system.',
+        paragraphs: [
+          'Lines are sized from the installed face that paints each run, including absent authored faces and empty paragraph marks, and layout no longer depends on the viewer OS. Where Word for Windows and Word for Mac differ on identical font data, the release follows Windows.',
+          'Calibrated single-sample constants were replaced with rules derived from Windows Word controls: automatic spacing between East Asian and Latin text, justified interword compression and kerning, line-grid snapping for inline objects and minimum-spaced text, blank-header reserve, page-top spacing and footnote stacking.',
+          'Page-anchored floating tables now flow by their anchor as Word does, including moving to the next page and yielding to later tables, and floats from different paragraphs are placed where Word places them.',
+          'Picture bullets, picture brightness and contrast, grouped VML, inline groups, rotated text boxes and Word numbering-level behaviour now render as authored.',
+        ],
+      },
+      {
+        title: 'Picture effects, gradients and patterns in every format',
+        modules: ['DOCX', 'XLSX', 'PPTX'],
+        paragraphs: [
+          'Pictures render their complete DrawingML effect chain: colour changes, duotone, luminance, tints, blur, glow, shadows, soft edges, reflection, fill overlays and blend containers. Rectangular and outline path gradients, preset patterns with Office cell phase, WMF clipping and LZW TIFF strips are drawn as authored, and DrawingML line ends are sized like Office.',
+          'A picture-effect chain that is malformed or cannot be represented now raises `OoxmlError(\'unsupported-image-effect\')` instead of silently drawing a different image.',
+        ],
+      },
+      {
+        title: 'PowerPoint text, Excel sheets and charts',
+        modules: ['PPTX', 'XLSX', 'Charts'],
+        paragraphs: [
+          'PowerPoint text follows the list-style chain for faces and sizes, built-in and per-level paragraph spacing, font alignment, compatible line spacing, per-language East Asian and complex-script theme fonts, and stacked vertical WordArt. Table style fallbacks, theme overrides and equation fallbacks also match PowerPoint more closely.',
+          'Excel derives column widths from the workbook\'s first font, applies table and PivotTable style font colours as Excel does, formats time-only and fractional-second formats, keeps cached `TODAY()` and `NOW()` values and renders one-cell-anchored pictures. The viewer gains a sheet list popover from the tab navigation, whole-row and whole-column selection outlines, and resizing of several selected bands at once.',
+          'Box-and-whisker, histogram and Pareto ChartEx charts follow Office aggregation, binning and paint order, and date and time axis labels use the worksheet number formatter.',
+          'Chart category, value, legend, data-table, title and text-box labels now keep authored line breaks, including `<a:br>` in chart text, and a multi-paragraph chart title renders one line per paragraph.',
+        ],
+      },
+      {
+        title: 'Faster first display and lower memory',
+        paragraphs: [
+          'XLSX paints the first viewport exactly before the worksheet pull completes and evicts inactive worksheet models before failing on the workbook budget. PPTX first display regains the speed lost since v0.88.0. DOCX main-mode layout and finalization are sliced to keep the main thread responsive, and retained and peak heap are reduced. CJK line breaking is now linear in the text length.',
+        ],
+      },
+      {
+        title: 'Hardening against hostile input',
+        paragraphs: [
+          'Parsers bound style-chain, field-stack, theme-style, column-style and input-sized allocations, and parser and image budgets fail closed with messages that name the resource and stage. Markdown projections escape document text, so documents can no longer inject links, HTML or shell commands. The MCP server confines file access to its configured path scope, the VS Code extension limits its webview resource roots, and the zip dependency was upgraded for published Rust advisories.',
+          'Non-OOXML input raises `OoxmlError(\'not-ooxml\')`, and a DOCX numbering level that Word cannot open raises `OoxmlError(\'invalid-numbering\')`.',
+        ],
+      },
+      {
+        title: 'Experimental legacy Office reading, as an optional add-on',
+        modules: ['@silurus/ooxml-legacy-office'],
+        paragraphs: [
+          'The experimental `@silurus/ooxml-legacy-office` add-on opens supported binary Word, Excel and PowerPoint files in the same viewers used for DOCX, XLSX and PPTX. It reads directly into the existing models without generating an intermediate OOXML package, keeps legacy readers outside ordinary OOXML imports, and rejects unsupported input instead of displaying a partial document. Try experimental legacy previews locally in Try Yours, without uploading a file.',
+        ],
+      },
+      {
+        title: 'One add-on, three explicit sources',
+        modules: ['@silurus/ooxml-legacy-office/doc', '@silurus/ooxml-legacy-office/xls', '@silurus/ooxml-legacy-office/ppt'],
+        rationale: 'A separate package lets applications choose legacy previews without adding binary readers to ordinary OOXML viewing.',
+        paragraphs: [
+          'Install `@silurus/ooxml` and `@silurus/ooxml-legacy-office` together; their versions must match exactly. Import `legacyDoc`, `legacyXls` or `legacyPpt` and pass it to the matching viewer or Node session as `{ legacyDoc }`, `{ legacyXls }` or `{ legacyPpt }`, like the other opt-in modules. Importing a reader fetches nothing; it loads only when a matching file is opened. For custom asset URLs, create one with `createLegacyDoc({ wasmUrl, moduleUrl })` (likewise `createLegacyXls` and `createLegacyPpt`).',
+        ],
+        examples: [
+          {
+            title: 'Enable experimental DOC reading',
+            code: `import { DocxViewer } from '@silurus/ooxml/docx';
+import { legacyDoc } from '@silurus/ooxml-legacy-office/doc';
+
+const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+const viewer = new DocxViewer(canvas, { legacyDoc });
+await viewer.load(await file.arrayBuffer());`,
+          },
+        ],
+      },
+      {
+        title: 'An experimental subset with a conversion fallback',
+        paragraphs: [
+          'The readers support a bounded subset of each binary format. They do not execute macros, fields, formulas, actions or embedded objects. Unsupported structures reject the load; keep a conversion fallback for files the reader cannot represent. This is not a claim of Office fidelity.',
+        ],
+      },
+      {
+        title: 'Upgrading',
+        paragraphs: [
+          'No migration is required. Existing imports, options and loading calls keep working without code changes.',
+          'If your application inspects `OoxmlError.code`, four new codes can now appear: `not-ooxml` for files that are not Office documents, `unsupported-image-effect` for picture effects that cannot be drawn, `invalid-numbering` for Word numbering that Word itself cannot open, and `unsupported-content` for files the legacy add-on cannot read. Show them like any other load error.',
+          'Two optional settings are new. `xlsxWorksheetLimits` changes the worksheet size limits for one load, and `XlsxSheetViewer` options `minRows`, `minCols`, `marginRows` and `marginCols` set the minimum grid size and the blank rows and columns shown after the content.',
+          'To try the legacy add-on, install `@silurus/ooxml-legacy-office` at exactly the same version as `@silurus/ooxml`, configure only the sources you need, and upgrade both packages together from then on.',
+          'See the Legacy Office files guide for browser and Node examples, deployment assets, support boundaries and failure handling.',
+        ],
+      },
+    ],
+  },
   {
     slug: 'v088-chart-fidelity-and-safer-word-layout',
     date: '2026-09-21',
@@ -863,6 +1372,7 @@ viewer.setSelection('B2:D6');`,
         rationale: 'Selection details differ for text, cells and elements, so code must first check which kind it received.',
         paragraphs: [
           'The DocxSelectionContext and XlsxSelectionContext types can now contain selected text, XLSX cells, or an element such as a chart or picture. Check context.kind first so TypeScript knows which details are available.',
+          'Code that stores one branch can import its type directly: DocxTextSelectionContext for DOCX text and XlsxRangeSelectionContext for an XLSX cell range. The getter and callback keep the union type so a later kind can be handled without a second context API.',
           'The native DOCX helper readDocxSelectionContext() is renamed to readDocxTextSelectionContext() because it reads only a DOM text selection. Use DocxViewer.getSelectionContext() for the text-or-element union.',
           'PptxElementSelectionContext is renamed to PptxElementContext. The data shape is unchanged, and the new name also fits direct point queries where no Viewer selection exists.',
         ],
@@ -916,9 +1426,10 @@ if (context?.kind === 'text') {
           'Use ooxml_get_active_context for the active OOXML preview and its current text, range or element context. This replaces the earlier active-selection tool name and keeps one routing entry point for all three formats.',
         ],
         bullets: [
-          'Replace xlsx_get_sheet_names with xlsx_parse.',
+          'Replace xlsx_get_sheet_names with xlsx_parse, and read the names from sheets[].name in its result instead of a string array.',
           'Replace docx_get_paragraph with docx_get_body_element.',
-          'Replace pptx_get_shape and pptx_get_shape_text with pptx_get_element.',
+          'Replace pptx_get_shape and pptx_get_shape_text with pptx_get_element. Rename the shape_index argument to element_index; the result names the index elementIndex instead of shapeIndex. For the old text-only tool, read textBody from the element result when the element has text.',
+          'docx_get_body_element keeps the path and index arguments of docx_get_paragraph; the indexed body item is not always a paragraph (it can be a table or a break), so check its type before reading paragraph fields.',
           'Replace ooxml_get_active_selection with ooxml_get_active_context.',
         ],
       },
@@ -1055,8 +1566,9 @@ document.destroy();`,
           'parsePptx() → await materializePptxPresentation().',
           'parseXlsx() → await materializeXlsxWorkbookIndex() for metadata/index only.',
           'parseXlsxSheet() → await materializeXlsxWorksheet() for one caller-owned worksheet.',
-          'parseXlsxAllSheets() → await materializeXlsxWorkbook() for the index and every worksheet; this has the highest time and retained-memory cost.',
-          'PPTX image and media extraction → await session.getImage() or session.getMedia() on openPptxPresentation().',
+          'parseXlsxAllSheets() → await materializeXlsxWorkbook() for the index and every worksheet; this has the highest time and retained-memory cost. The result is { workbookIndex, worksheets } with worksheets in sheet-index order, replacing the old { workbook, worksheets } record keyed by sheet name.',
+          'extractPptxImage(buffer, path) → await session.getImage(path, mimeType) on openPptxPresentation(). It resolves to a Blob, not a Uint8Array: use new Uint8Array(await blob.arrayBuffer()) where bytes are needed. A size limit passed to the old helper moves to resourceLimits.maxArchiveEntryBytes in the session options.',
+          'extractPptxMedia(buffer, path) → await session.getMedia(path, mimeType?) on openPptxPresentation(), which also resolves to a Blob.',
         ],
         examples: [
           {
@@ -1076,7 +1588,7 @@ try {
       {
         title: 'Render one XLSX sheet into a canvas',
         paragraphs: [
-          'XlsxSheetViewer mounts one active worksheet viewport into a caller-owned canvas and includes sheet navigation, logical viewport, selection, search and zoom APIs without workbook tabs, footer controls or a native scrollbar.',
+          'XlsxSheetViewer mounts one active worksheet viewport into a caller-owned canvas and includes sheet navigation, logical viewport, selection, search and zoom APIs without workbook tabs or footer controls. Native worksheet scrollbars are shown by default; from 0.76.2, set showScrollbars: false only when the host provides its own viewport navigation.',
           'This is an XLSX-specific Viewer boundary. A worksheet is not treated as equivalent to a DOCX page or PPTX slide; each format keeps the Viewer split that matches its own document model.',
           'fromWorkbook() does not materialize an arbitrary first worksheet. The first goToSheet(index) materializes only the requested sheet, which keeps parse-once multi-window integrations efficient. The full XlsxViewer still starts its initial sheet display immediately.',
         ],
@@ -1241,6 +1753,21 @@ const viewer = new DocxViewer(canvas, {
 ];
 
 export const latestAnnouncements = announcements.slice(0, 3);
+
+export interface InlineSegment {
+  readonly text: string;
+  readonly code: boolean;
+}
+
+/** Split announcement prose on backticks: `name` renders as inline code. An
+ *  unpaired trailing backtick stays literal text. */
+export function inlineSegments(value: string): InlineSegment[] {
+  const parts = value.split('`');
+  if (parts.length % 2 === 0) parts[parts.length - 2] += '`' + parts.pop();
+  return parts
+    .map((text, index) => ({ text, code: index % 2 === 1 }))
+    .filter(({ text, code }) => code || text.length > 0);
+}
 
 export function formatAnnouncementDate(value: string): string {
   return new Intl.DateTimeFormat('en', {

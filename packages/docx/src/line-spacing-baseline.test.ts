@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { presentNativeRoutes } from './test-support/present-face.test-support.js';
 import { createLayoutServices } from './layout-runtime.js';
+import { layoutDocument } from './document-layout.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import { testFontSnapshot } from './layout/test-font-snapshot.js';
 import type {
@@ -139,6 +141,350 @@ const ASCENT = 8;
 const NATURAL = 10;
 const TOL = 0.05;
 
+describe('inline objects on a line grid', () => {
+  it.each([
+    ['lines', true, auto(1), 240],
+    ['linesAndChars', true, null, 240],
+    ['lines', false, auto(1), 221.2],
+    [null, true, auto(1), 221.2],
+    ['lines', true, exact(225), 225],
+    ['lines', true, atLeast(18), 240],
+  ] as const)('advances the following paragraph with grid=%s, snap=%s, spacing=%j', async (
+    gridType, snapToGrid, spacing, expectedAdvance,
+  ) => {
+    const picture = {
+      ...paragraph('', spacing), alignment: 'center', snapToGrid,
+      runs: [{ type: 'image', imagePath: 'word/media/picture.png', mimeType: 'image/png',
+        widthPt: 100, heightPt: 221.2, anchor: false }],
+    } as BodyElement;
+    const model = docWith(picture, paragraph('Following', auto(1)));
+    model.section.marginTop = 72;
+    model.section.docGridType = gridType;
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layoutServices = createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]), measureContext: canvas.getContext('2d'),
+    });
+    const first = layoutDocument(model, layoutServices).pages[0].layers.body[0];
+    if (first.kind !== 'paragraph') throw new Error('expected picture paragraph');
+    const image = first.lines[0].placements.find((item) => item.kind === 'resource');
+    // WORD_INLINE_OBJECT_EXACT_LINE: an exact line keeps its four-fifths
+    // baseline (the 20pt-grid exact control), so the picture stands on it;
+    // other rules centre the object in the allocated cells.
+    expect(image?.bounds.yPt).toBeCloseTo(spacing?.rule === 'exact'
+      ? 72 + spacing.value * 4 / 5 - 221.2
+      : 72 + (expectedAdvance - 221.2) / 2, 6);
+    const tops: number[] = [];
+    await renderDocumentToCanvas(model, canvas, 0, {
+      dpr: 1, width: 400, layoutServices,
+      onTextRun: (run) => { if (run.text === 'Following') tops.push(run.y); },
+    });
+    expect(tops).toHaveLength(1);
+    expect(tops[0]).toBeCloseTo(72 + expectedAdvance, 6);
+  });
+});
+
+describe('line-grid page-bottom admission', () => {
+  it.each([
+    [false, false], [true, false], [false, true], [true, true],
+  ])('charges the full grid cell beside a new footnote with continuation=%s, keepNext=%s', (allowFootnoteContinuation, keepNext) => {
+    const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+    caption.defaultFontSize = 16;
+    caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 },
+      { type: 'text', ...textRun(''), noteRef: { kind: 'footnote', id: '1' } }];
+    const model = docWith(...(keepNext
+      ? [paragraph('Preceding', exact(10)), { ...paragraph('Heading', exact(10)), keepNext } as BodyElement]
+      : [paragraph('Preceding', exact(20))]), caption);
+    model.footnotes = [{ id: '1', content: [paragraph('Note', exact(10))] }];
+    model.section.pageHeight = 54;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'), allowFootnoteContinuation,
+    }));
+    // 20pt preceding + 20pt cell + (6pt separator + 10pt note) exceeds
+    // 54pt, although the centered caption's natural box fits above the band.
+    expect(layout.pages).toHaveLength(2);
+    expect(layout.pages[0].layers.body).toHaveLength(1);
+    expect(layout.pages[0].layers.notes).toHaveLength(0);
+    expect(layout.pages[1].layers.body).toHaveLength(keepNext ? 2 : 1);
+    expect(layout.pages[1].layers.notes.some(node => node.kind === 'note')).toBe(true);
+  });
+
+  it('charges the full grid cell above an already committed footnote band', () => {
+    const preceding = paragraph('Preceding', exact(20)) as Extract<BodyElement, { type: 'paragraph' }>;
+    preceding.runs.push({ type: 'text', ...textRun(''), noteRef: { kind: 'footnote', id: '1' } });
+    const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+    caption.defaultFontSize = 16;
+    caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 }];
+    const model = docWith(preceding, caption);
+    model.footnotes = [{ id: '1', content: [paragraph('Note', exact(10))] }];
+    model.section.pageHeight = 54;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'),
+    }));
+    expect(layout.pages).toHaveLength(2);
+    expect(layout.pages.map(page => page.layers.body.length)).toEqual([1, 1]);
+    expect(layout.pages[0].layers.notes.some(node => node.kind === 'note')).toBe(true);
+    expect(layout.pages[1].layers.notes).toHaveLength(0);
+  });
+
+  it.each(['complete', 'continuing', 'keep-next'] as const)(
+    'charges a run-border caption its full grid cell on the %s path', path => {
+      const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+      caption.defaultFontSize = 16;
+      caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 }];
+      if (path === 'continuing') caption.runs.push(
+        { type: 'break', breakType: 'line' },
+        { type: 'text', ...textRun('Continuation'), fontSize: 16 },
+      );
+      for (const run of caption.runs) if (run.type === 'text') {
+        run.border = { style: 'single', color: '000000', width: 1, space: 1 };
+      }
+      const preceding = path === 'keep-next'
+        ? [paragraph('Preceding', exact(10)), { ...paragraph('Heading', exact(10)), keepNext: true } as BodyElement]
+        : [paragraph('Preceding', exact(20))];
+      const model = docWith(...preceding, caption);
+      model.section.pageHeight = 38;
+      model.section.docGridType = 'lines';
+      model.section.docGridLinePitch = 20;
+      const { canvas } = makeRecordingCanvas();
+      const layout = layoutDocument(model, createLayoutServices(model, {
+        localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+        measureContext: canvas.getContext('2d'),
+      }));
+      // Text ends at 38pt, but the run border paints through 41.5pt
+      // (cell + spacing + half the stroke).
+      // A continuation must defer that line; keep-next must move its heading too.
+      expect(layout.pages).toHaveLength(path === 'continuing' ? 3 : 2);
+      expect(layout.pages[0].layers.body).toHaveLength(1);
+      let borderCount = 0;
+      for (const page of layout.pages) for (const block of page.layers.body) {
+        if (block.kind !== 'paragraph') continue;
+        for (const line of block.lines) for (const rule of line.placements.flatMap(
+          placement => placement.kind === 'text' ? placement.runBorderFragments ?? [] : [])) {
+          borderCount += 1;
+          expect(Math.max(rule.from.yPt, rule.to.yPt) + rule.widthPt / 2).toBeLessThanOrEqual(38);
+        }
+      }
+      expect(borderCount).toBe((path === 'continuing' ? 2 : 1) * 4);
+    },
+  );
+
+  // Word's page-fit controls r25 (underline): the paint does not count.
+  it.each([
+    [{ underline: true }, 1], [{ strikethrough: true }, 1], [{ doubleStrikethrough: true }, 1],
+    [{ highlight: 'yellow' }, 1], [{ background: 'EEEEEE' }, 1],
+    [{ emphasisMark: 'dot' as const }, 2], [{ ruby: { text: 'Guide', fontSizePt: 8 } }, 2],
+  ])('fits a grid line with run formatting %j on %s page(s)', (decoration, pages) => {
+    const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+    caption.defaultFontSize = 16;
+    caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16, ...decoration }];
+    const model = docWith(paragraph('Preceding', exact(20)), caption);
+    model.section.pageHeight = 38;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'),
+    }));
+    expect(layout.pages).toHaveLength(pages);
+  });
+
+  // Word's page-fit controls r24, r26 and r28 (shading, borders, tab).
+  it.each([
+    ['side border', 1], ['between border', 1], ['bar border', 1], ['shading', 1],
+    ['tab', 1], ['bar tab', 1], ['numbering', 1], ['inline image', 2],
+  ] as const)(
+    'fits a grid line of a paragraph with %s on %s page(s)', (decoration, pages) => {
+      const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+      caption.defaultFontSize = 16;
+      caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 }];
+      if (decoration === 'bar border') {
+        // CT_PBdr's legacy bar is preserved in the private typography input,
+        // independently of the five public paragraph border edges.
+        const missing = { status: 'missing', raw: null, value: null } as const;
+        Object.assign(caption, { __paragraphTypographyAcquisition: { borders: { bar: {
+          val: { status: 'valid', raw: 'single', value: 'single' },
+          color: missing, themeColor: missing, themeTint: missing, themeShade: missing,
+          sizePt: { status: 'valid', raw: '8', value: 1 },
+          spacePt: { status: 'valid', raw: '0', value: 0 },
+          shadow: missing, frame: missing,
+        } } } });
+      } else if (decoration === 'shading') caption.shading = 'EEEEEE';
+      else if (decoration === 'tab') caption.runs.push({ type: 'text', ...textRun('\tT'), fontSize: 16 });
+      else if (decoration === 'bar tab') caption.tabStops = [{ pos: 40, alignment: 'bar', leader: 'none' }];
+      else if (decoration === 'numbering') caption.numbering = {
+        numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 20, tab: 20,
+      } as typeof caption.numbering;
+      else if (decoration === 'inline image') caption.runs.push({
+        type: 'image', imagePath: 'word/media/picture.png', mimeType: 'image/png',
+        widthPt: 10, heightPt: 16, anchor: false,
+      });
+      else caption.borders = {
+        top: null, left: null, right: null, bottom: null, between: null,
+        [decoration === 'side border' ? 'left' : 'between']:
+          { style: 'single', color: '000000', width: 1, space: 0 },
+      };
+      const model = docWith(paragraph('Preceding', exact(20)), caption);
+      model.section.pageHeight = 38;
+      model.section.docGridType = 'lines';
+      model.section.docGridLinePitch = 20;
+      const { canvas } = makeRecordingCanvas();
+      const layout = layoutDocument(model, createLayoutServices(model, {
+        localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+        measureContext: canvas.getContext('2d'),
+      }));
+      expect(layout.pages).toHaveLength(pages);
+    },
+  );
+
+  it('admits a continued line below a top border', () => {
+    const caption = paragraph('First', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+    caption.defaultFontSize = 16;
+    caption.runs = ['First', 'Second', 'Third'].flatMap((text, index) => [
+      ...(index ? [{ type: 'break' as const, breakType: 'line' as const }] : []),
+      { type: 'text' as const, ...textRun(text), fontSize: 16 },
+    ]);
+    caption.borders = {
+      top: { style: 'single', color: '000000', width: 1, space: 0 },
+      left: null, right: null, bottom: null, between: null,
+    };
+    const model = docWith(caption);
+    model.section.pageHeight = 38;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'),
+    }));
+    expect(layout.pages.map(page => page.layers.body.flatMap(block =>
+      block.kind === 'paragraph' ? block.lines.length : []))).toEqual([[1], [2]]);
+  });
+
+  it.each([[40, 2], [41.5, 2], [42, 1]])('keeps the grid caption bottom-border stroke inside body bottom %s', (bodyBottom, pages) => {
+    const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+    caption.defaultFontSize = 16;
+    caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 }];
+    caption.borders = {
+      top: null, left: null, right: null, between: null,
+      bottom: { style: 'single', color: '000000', width: 1, space: 1 },
+    };
+    const model = docWith(paragraph('Preceding', exact(20)), caption);
+    model.section.pageHeight = bodyBottom;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'),
+    }));
+    // Text ends at 38pt; the 1pt stroke lies 1pt below it, from 39 to 40pt
+    // past the 1pt space (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION), centred at
+    // 41.5pt in the retained cell geometry and ending at 42pt. Grid leading
+    // cannot exempt that ink.
+    expect(layout.pages).toHaveLength(pages);
+    const retained = layout.pages[pages - 1].layers.body.at(-1);
+    if (retained?.kind !== 'paragraph') throw new Error('expected caption paragraph');
+    const bottom = retained.borders.find(border => border.edge === 'bottom');
+    if (!bottom) throw new Error('expected bottom border');
+    expect(bottom.to.yPt + bottom.widthPt / 2).toBeLessThanOrEqual(bodyBottom);
+  });
+
+  it('preserves authored atLeast spacing at the page bottom on a grid', () => {
+    const model = docWith(paragraph('Preceding', exact(20)), paragraph('Minimum', atLeast(60)));
+    model.section.pageHeight = 70;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'),
+    }));
+    // 20 + 60 cannot fit a 70pt body, even though the glyphs alone would fit.
+    expect(layout.pages).toHaveLength(2);
+    const minimum = layout.pages[1].layers.body[0];
+    if (minimum.kind !== 'paragraph') throw new Error('expected minimum-spaced paragraph');
+    expect(minimum.advancePt).toBe(60);
+  });
+
+  it.each([[38, 2], [39, 1]])('charges the atLeast box when only added grid leading may cross body bottom %s', (bodyBottom, pages) => {
+    const model = docWith(paragraph('Preceding', exact(20)), paragraph('Minimum', atLeast(18)));
+    model.section.pageHeight = bodyBottom;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'),
+    }));
+    // 18pt authored box centered in a 20pt cell: only its last 1pt is grid leading.
+    expect(layout.pages).toHaveLength(pages);
+  });
+
+  it.each([
+    [false, false], [true, false], [true, true],
+  ])('admits a heading and grid caption together with keepNext=%s, border=%s', (keepNext, bordered) => {
+    const heading = { ...paragraph('Heading', exact(20)), keepNext } as BodyElement;
+    const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+    caption.defaultFontSize = 16;
+    caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 }];
+    if (bordered) caption.borders = {
+      top: null, left: null, right: null, between: null,
+      bottom: { style: 'single', color: '000000', width: 1, space: 1 },
+    };
+    const model = docWith(paragraph('Preceding', exact(20)), heading, caption);
+    model.section.pageHeight = 58;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'),
+    }));
+    // Natural content ends at 58pt; a bottom border ends at 61.5pt, so
+    // keepNext must move both the heading and caption when decorated.
+    expect(layout.pages).toHaveLength(bordered ? 2 : 1);
+    expect(layout.pages[0].layers.body.map(block => block.flowBounds.yPt))
+      .toEqual(bordered ? [0] : [0, 20, 40]);
+    if (bordered) expect(layout.pages[1].layers.body.map(block => block.flowBounds.yPt)).toEqual([0, 20]);
+  });
+
+  it.each([
+    [38, 1], // Natural box ends exactly at the body bottom; grid cell ends at 40.
+    [37, 2], // The same natural box crosses the body bottom.
+  ])('paginates a centered natural box with body bottom %s', (bodyBottom, pageCount) => {
+    const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
+    caption.defaultFontSize = 16;
+    caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 }];
+    const model = docWith(paragraph('Preceding', exact(20)), caption);
+    model.section.pageHeight = bodyBottom;
+    model.section.docGridType = 'lines';
+    model.section.docGridLinePitch = 20;
+    const { canvas } = makeRecordingCanvas();
+    const layout = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
+      measureContext: canvas.getContext('2d'),
+    }));
+    expect(layout.pages).toHaveLength(pageCount);
+    const retained = layout.pages[pageCount - 1].layers.body.at(-1);
+    if (retained?.kind !== 'paragraph') throw new Error('expected caption paragraph');
+    // Admission must preserve the full grid advance and centered paint geometry.
+    expect(retained.lines[0].advancePt).toBe(20);
+    expect(retained.lines[0].baselinePt).toBeCloseTo(
+      (pageCount === 1 ? 20 : 0) + 2 + 16 * 0.8, 6,
+    );
+  });
+});
+
 describe('Word for Mac uniform positioned text in an automatic line', () => {
   const arial = (text: string, position: number, size = 10, family = 'Arial'): BodyElement => {
     const p = paragraph(text, auto(276 / 240)) as Any;
@@ -158,18 +504,18 @@ describe('Word for Mac uniform positioned text in an automatic line', () => {
     const { canvas, fillTextCalls } = makeRecordingCanvas(ratios);
     const model = docWith(...paragraphs) as Any;
     model.fontFamilyClasses = { [family]: 'swiss' };
-    // The recording Canvas models a loaded Office face. Make that identity
-    // explicit so its pinned hhea reference is not lent to a CSS fallback.
-    const exactLocal = testFontSnapshot([{ family }]);
-    const key = family.toLowerCase();
-    exactLocal[key] = {
-      ...exactLocal[key], sourceIdentity: `office-local:local("${family}")`,
-    };
+    // The recording Canvas models the installed face; its route carries the
+    // face's measured normal line.
+    const nativeRouteMetrics = presentNativeRoutes(model, {
+      [family]: family === 'Calibri'
+        ? { unitsPerEm: 2048, ascent: 1950, descent: 550, lineGap: 0 }
+        : { unitsPerEm: 2048, ascent: 1854, descent: 434, lineGap: 67 },
+    });
     await renderDocumentToCanvas(model, canvas, 0, {
       dpr: 1,
       width: 400,
       layoutServices: createLayoutServices(model, {
-        localMetrics: exactLocal,
+        nativeRouteMetrics,
         measureContext: canvas.getContext('2d'),
       }),
     });
@@ -224,12 +570,14 @@ describe('Word for Mac uniform positioned text in an automatic line', () => {
     const raised = arial('A', 3) as Any;
     raised.lineSpacing = exact(15);
     const next = arial('B', 3) as Any;
-    next.lineSpacing = atLeast(15);
-    const last = arial('C', 3) as Any;
+    next.lineSpacing = exact(15);
+    const minimum = arial('C', 3) as Any;
+    minimum.lineSpacing = atLeast(15);
+    const last = arial('D', 3) as Any;
     last.lineSpacing = atLeast(15);
-    const y = await baselines(raised, next, last);
+    const y = await baselines(raised, next, minimum, last);
     expect(y[1]! - y[0]!).toBeCloseTo(15, 1);
-    expect(y[2]! - y[1]!).toBeGreaterThanOrEqual(15);
+    expect(y[3]! - y[2]!).toBeGreaterThanOrEqual(15);
   });
 });
 
@@ -272,21 +620,21 @@ describe('lineRule=auto (multiple spacing) pins the baseline at natural ascent �
   });
 });
 
-describe('lineRule=exact / atLeast keep the centred placement (regression guard, unchanged by #990)', () => {
-  it('exact 20pt centres the glyph box (half-leading above and below)', async () => {
+describe('lineRule=exact puts the baseline four fifths down; atLeast adds its space above the text', () => {
+  it('exact 20pt puts the baseline 16pt below the line top (WORD_EXACT_LINE_BASELINE)', async () => {
     const calls = await renderAndRead(paragraph('T', exact(20)));
     const t = calls.find((c) => c.text === 'T');
     expect(t).toBeDefined();
-    // Centred: top + (20 − 10)/2 + 8 = 13.
-    expect(t!.y).toBeCloseTo(13, TOL);
+    // Four fifths of 20pt, not the centred top + (20 − 10)/2 + 8 = 13.
+    expect(t!.y).toBeCloseTo(16, TOL);
   });
 
-  it('atLeast 20pt centres the glyph box (half-leading above and below)', async () => {
+  it('atLeast 20pt puts the added space above the glyph box (WORD_AT_LEAST_LINE_LEADING_BEFORE)', async () => {
     const calls = await renderAndRead(paragraph('T', atLeast(20)));
     const t = calls.find((c) => c.text === 'T');
     expect(t).toBeDefined();
-    // atLeast → max(natural 10, 20) = 20; centred: top + (20 − 10)/2 + 8 = 13.
-    expect(t!.y).toBeCloseTo(13, TOL);
+    // atLeast → max(natural 10, 20) = 20; the 10 added lie above: top + 10 + 8 = 18.
+    expect(t!.y).toBeCloseTo(18, TOL);
   });
 
   it('atLeast below natural collapses to natural (no extra, baseline at ascent)', async () => {
@@ -444,11 +792,11 @@ describe('text-box (shape) lineRule=auto pins the baseline — extra leading bel
     expect(yAuto1).toBeCloseTo(yNone, TOL); // 1.0× auto ≡ single spacing
   });
 
-  it('exact spacing still centres the glyph box (regression guard, unchanged by #990)', async () => {
-    // exact 20pt expands the box; the glyph stays centred, so its baseline sits
-    // BELOW the pinned auto baseline by the half-leading (extra/2 = 5).
+  it('exact spacing puts the baseline four fifths down the line (WORD_EXACT_LINE_BASELINE)', async () => {
+    // exact 20pt: the baseline sits 16pt below the line top, 8pt below the
+    // pinned auto baseline at the 8pt ascent.
     const yAuto1 = await renderTextbox('auto', 1.0);
     const yExact = await renderTextbox('exact', 20);
-    expect(yExact - yAuto1).toBeCloseTo((20 - NATURAL) / 2, TOL); // +5
+    expect(yExact - yAuto1).toBeCloseTo(20 * 4 / 5 - ASCENT, TOL); // +8
   });
 });

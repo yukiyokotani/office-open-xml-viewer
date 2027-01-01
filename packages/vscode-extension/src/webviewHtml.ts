@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-/** Origin that serves the Google Fonts *stylesheets* (`<link rel="stylesheet">`). */
+/** Origin that serves the Google Fonts *stylesheets*. */
 const GOOGLE_FONTS_CSS_ORIGIN = 'https://fonts.googleapis.com';
 /** Origin that serves the actual `.woff2` font binaries referenced by the CSS. */
 const GOOGLE_FONTS_FILES_ORIGIN = 'https://fonts.gstatic.com';
@@ -13,13 +13,15 @@ const GOOGLE_FONTS_FILES_ORIGIN = 'https://fonts.gstatic.com';
  * When `useGoogleFonts` is false the policy is fully offline: the only allowed
  * origin is the extension's own `cspSource`. When true we widen exactly two
  * directives, no more:
- *   - `style-src` gains {@link GOOGLE_FONTS_CSS_ORIGIN} because the library
- *     loads each Google Fonts CSS via an injected `<link rel="stylesheet">`.
- *   - `font-src` gains {@link GOOGLE_FONTS_FILES_ORIGIN} because the `@font-face`
- *     rules in that CSS point their `src:` at `fonts.gstatic.com` woff2 files.
- * `connect-src` is deliberately NOT widened: the preload path
- * (`packages/core/src/fonts/preload.ts`) never `fetch()`es either origin — the
- * browser font engine fetches the binaries, governed by `font-src`.
+ *   - `connect-src` gains {@link GOOGLE_FONTS_CSS_ORIGIN} and
+ *     {@link GOOGLE_FONTS_FILES_ORIGIN}: the font-source session
+ *     (`packages/core/src/fonts/source-session.ts`) `fetch()`es each Google
+ *     Fonts stylesheet itself and parses its `@font-face` rules (no
+ *     `<link rel="stylesheet">` is injected, so `style-src` stays as is), and
+ *     `fetch()`es the woff2 subsets the document needs so layout can read
+ *     their line metrics.
+ *   - `font-src` gains {@link GOOGLE_FONTS_FILES_ORIGIN}: a subset only a later
+ *     step needs is loaded by the browser font engine (`FontFace.load()`).
  */
 export function buildContentSecurityPolicy(
   cspSource: string,
@@ -29,9 +31,9 @@ export function buildContentSecurityPolicy(
   const fontSrc = useGoogleFonts
     ? `font-src ${cspSource} ${GOOGLE_FONTS_FILES_ORIGIN};`
     : `font-src ${cspSource};`;
-  const styleSrc = useGoogleFonts
-    ? `style-src 'unsafe-inline' ${GOOGLE_FONTS_CSS_ORIGIN};`
-    : `style-src 'unsafe-inline';`;
+  const connectSrc = useGoogleFonts
+    ? `connect-src ${cspSource} data: blob: ${GOOGLE_FONTS_CSS_ORIGIN} ${GOOGLE_FONTS_FILES_ORIGIN};`
+    : `connect-src ${cspSource} data: blob:;`;
 
   return [
     `default-src 'none';`,
@@ -41,8 +43,8 @@ export function buildContentSecurityPolicy(
     fontSrc,
     `script-src 'nonce-${nonce}' 'wasm-unsafe-eval';`,
     `worker-src data: blob:;`,
-    styleSrc,
-    `connect-src ${cspSource} data: blob:;`,
+    `style-src 'unsafe-inline';`,
+    connectSrc,
   ].join(' ');
 }
 
@@ -66,7 +68,9 @@ export function getWebviewHtml(
     vscode.Uri.joinPath(extensionUri, 'dist', 'webview.js'),
   );
   // esbuild emits parser WASM assets as relative URLs. The webview document
-  // has its own origin, so resolve those URLs beside webview.js.
+  // has its own origin, so resolve those URLs beside webview.js. The document
+  // fetches the parser WASM from there (`connect-src` cspSource) and hands the
+  // parser worker a Blob URL; see webview/parserWasmUrl.ts.
   const assetBaseUri = new URL('.', scriptUri.toString()).toString();
 
   const nonce = getNonce();

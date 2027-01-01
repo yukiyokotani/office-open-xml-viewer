@@ -1,8 +1,8 @@
 export interface FitTextRun {
   /** §17.3.2.14 w:val — target region width in TWIPS. undefined ⇒ not a fitText run. */
   fitTextValTwips?: number;
-  /** §17.3.2.14 w:id — links CONSECUTIVE fitText runs into ONE region. undefined ⇒
-   *  standalone region (an id-less fitText run never links to any neighbour). */
+  /** §17.3.2.14 w:id — links CONSECUTIVE fitText runs into ONE region.
+   *  undefined ⇒ id 0 (WORD_FIT_TEXT_OMITTED_ID_LINKING). */
   fitTextId?: number | string;
   /** Code-point count of the run. */
   charCount: number;
@@ -21,6 +21,18 @@ export interface FitTextRegion {
   charCount: number;
   perGapPx: number;
   trailingPadPx: number;
+  /** Horizontal glyph scale the region applies on top of each run's w:w:
+   *  `targetPx / naturalPx` when the region compresses, otherwise 1. */
+  glyphScale: number;
+}
+
+/** The region id of a fitText run (`WORD_FIT_TEXT_OMITTED_ID_LINKING`): an
+ *  omitted w:id is id 0. Integer ids compare by value (the XSD integer is
+ *  arbitrary precision, so BigInt, not Number). */
+function fitTextRegionId(id: number | string | undefined): string {
+  if (id === undefined) return '0';
+  const text = String(id).trim();
+  return /^[+-]?\d+$/.test(text) ? BigInt(text).toString() : text;
 }
 
 /** ECMA-376 §17.3.2.14. `scale` is px-per-pt. */
@@ -35,14 +47,13 @@ export function groupFitTextRegions(runs: FitTextRun[], scale: number): FitTextR
     }
 
     let end = start + 1;
-    if (first.fitTextId !== undefined) {
-      while (
-        end < runs.length &&
-        runs[end].fitTextValTwips !== undefined &&
-        runs[end].fitTextId === first.fitTextId
-      ) {
-        end += 1;
-      }
+    const id = fitTextRegionId(first.fitTextId);
+    while (
+      end < runs.length &&
+      runs[end].fitTextValTwips !== undefined &&
+      fitTextRegionId(runs[end].fitTextId) === id
+    ) {
+      end += 1;
     }
 
     let naturalPx = 0;
@@ -57,14 +68,19 @@ export function groupFitTextRegions(runs: FitTextRun[], scale: number): FitTextR
     // ECMA-376 §17.3.2.14 requires the region to occupy exactly w:val and
     // describes compression as “decreasing the size of each character”.
     // `word-fit-text-inter-character-expansion`: expand a multi-character region
-    // through inter-character gaps. Compression geometry remains unsupported;
-    // until separately adjudicated, keep each glyph at natural width and use the
-    // same gap formula. A one-character region has no gap, so its residual is
-    // trailing cell padding rather than glyph scaling.
-    const perGapPx = charCount > 1 ? (targetPx - naturalPx) / (charCount - 1) : 0;
-    const trailingPadPx = targetPx - naturalPx - Math.max(0, charCount - 1) * perGapPx;
+    // through inter-character gaps; a one-character region has no gap, so its
+    // residual is trailing cell padding rather than glyph scaling. The same
+    // rule compresses by scaling every glyph
+    // horizontally by target / natural (composed with w:w), with no gap and no
+    // padding, so the scaled glyphs tile the region exactly.
+    const compresses = naturalPx > targetPx && naturalPx > 0;
+    const glyphScale = compresses ? targetPx / naturalPx : 1;
+    const perGapPx = compresses ? 0 : charCount > 1 ? (targetPx - naturalPx) / (charCount - 1) : 0;
+    const trailingPadPx = compresses
+      ? 0
+      : targetPx - naturalPx - Math.max(0, charCount - 1) * perGapPx;
 
-    regions.push({ start, end, targetPx, naturalPx, charCount, perGapPx, trailingPadPx });
+    regions.push({ start, end, targetPx, naturalPx, charCount, perGapPx, trailingPadPx, glyphScale });
     start = end;
   }
 

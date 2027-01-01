@@ -6,24 +6,20 @@
 //! parsers from drifting on defaults, units, or colour resolution.
 
 use crate::color::{parse_color_node, ThemeResolver, TintMode};
+use crate::xml_node::{attr_f64, attr_i64, child};
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
-fn child<'a>(node: Node<'a, 'a>, name: &str) -> Option<Node<'a, 'a>> {
-    node.children()
-        .find(|candidate| candidate.is_element() && candidate.tag_name().name() == name)
-}
-
-fn attr_i64(node: Node<'_, '_>, name: &str) -> Option<i64> {
-    node.attribute(name)?.parse().ok()
-}
-
-fn attr_f64(node: Node<'_, '_>, name: &str) -> Option<f64> {
-    node.attribute(name)?.parse().ok()
+// ST_Percentage accepts Transitional integers and Strict percent lexemes
+// (ECMA-376 §20.1.10.40); one shared unit parser keeps them equivalent.
+fn attr_pct(node: Node<'_, '_>, name: &str) -> Option<f64> {
+    node.attribute(name)
+        .and_then(crate::units::drawingml_percentage_to_fraction)
 }
 
 /// ECMA-376 §20.1.8.45/40 outer or inner shadow.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Shadow {
     pub color: String,
@@ -48,6 +44,7 @@ pub struct Shadow {
 
 /// ECMA-376 §20.1.8.17 coloured glow halo.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Glow {
     pub color: String,
@@ -57,6 +54,7 @@ pub struct Glow {
 
 /// ECMA-376 §20.1.8.31 feathered edge.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SoftEdge {
     pub radius: i64,
@@ -64,6 +62,7 @@ pub struct SoftEdge {
 
 /// ECMA-376 §20.1.8.27 mirrored reflection.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Reflection {
     pub blur: i64,
@@ -82,6 +81,7 @@ pub struct Reflection {
 /// Canvas wire model. `unsupported` records other concrete effect children so
 /// callers can suppress lower-precedence defaults instead of guessing.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingMlEffects {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,9 +99,9 @@ pub struct DrawingMlEffects {
     pub unsupported: bool,
 }
 
-fn try_resolved_color<R: ThemeResolver + ?Sized>(
+fn try_resolved_color(
     node: Node<'_, '_>,
-    resolver: &R,
+    resolver: &dyn ThemeResolver,
     tint_mode: TintMode,
 ) -> Option<(String, f64)> {
     let color = parse_color_node(node, resolver, tint_mode)?;
@@ -114,9 +114,9 @@ fn try_resolved_color<R: ThemeResolver + ?Sized>(
 }
 
 /// Parse one `<a:outerShdw>` or `<a:innerShdw>` element.
-pub fn parse_shadow_effect<R: ThemeResolver + ?Sized>(
+pub fn parse_shadow_effect(
     node: Node<'_, '_>,
-    resolver: &R,
+    resolver: &dyn ThemeResolver,
     tint_mode: TintMode,
 ) -> Shadow {
     let (color, alpha) =
@@ -124,13 +124,13 @@ pub fn parse_shadow_effect<R: ThemeResolver + ?Sized>(
     Shadow {
         color,
         alpha,
-        blur: attr_i64(node, "blurRad").unwrap_or(0),
-        dist: attr_i64(node, "dist").unwrap_or(0),
-        dir: attr_f64(node, "dir").unwrap_or(0.0) / 60_000.0,
-        sx: attr_f64(node, "sx").map(|value| value / 100_000.0),
-        sy: attr_f64(node, "sy").map(|value| value / 100_000.0),
-        kx: attr_f64(node, "kx").map(|value| value / 60_000.0),
-        ky: attr_f64(node, "ky").map(|value| value / 60_000.0),
+        blur: attr_i64(&node, "blurRad").unwrap_or(0),
+        dist: attr_i64(&node, "dist").unwrap_or(0),
+        dir: attr_f64(&node, "dir").unwrap_or(0.0) / 60_000.0,
+        sx: attr_pct(node, "sx"),
+        sy: attr_pct(node, "sy"),
+        kx: attr_f64(&node, "kx").map(|value| value / 60_000.0),
+        ky: attr_f64(&node, "ky").map(|value| value / 60_000.0),
         algn: node.attribute("algn").map(ToOwned::to_owned),
         rot_with_shape: node
             .attribute("rotWithShape")
@@ -141,9 +141,9 @@ pub fn parse_shadow_effect<R: ThemeResolver + ?Sized>(
 /// Parse one `<a:effectLst>`. The caller owns precedence: in particular, an
 /// authored empty list is a meaningful clear and must remain distinguishable
 /// from an absent effect component.
-pub fn parse_effect_list<R: ThemeResolver + ?Sized>(
+pub fn parse_effect_list(
     effect_list: Node<'_, '_>,
-    resolver: &R,
+    resolver: &dyn ThemeResolver,
     tint_mode: TintMode,
 ) -> DrawingMlEffects {
     let supported = ["outerShdw", "innerShdw", "glow", "softEdge", "reflection"];
@@ -183,9 +183,9 @@ pub fn parse_effect_list<R: ThemeResolver + ?Sized>(
 }
 
 /// Parse one `<a:glow>` element.
-pub fn parse_glow_effect<R: ThemeResolver + ?Sized>(
+pub fn parse_glow_effect(
     node: Node<'_, '_>,
-    resolver: &R,
+    resolver: &dyn ThemeResolver,
     tint_mode: TintMode,
 ) -> Glow {
     let (color, alpha) =
@@ -193,28 +193,24 @@ pub fn parse_glow_effect<R: ThemeResolver + ?Sized>(
     Glow {
         color,
         alpha,
-        radius: attr_i64(node, "rad").unwrap_or(0),
+        radius: attr_i64(&node, "rad").unwrap_or(0),
     }
 }
 
 /// Parse one `<a:softEdge>` element.
 pub fn parse_soft_edge_effect(node: Node<'_, '_>) -> SoftEdge {
     SoftEdge {
-        radius: attr_i64(node, "rad").unwrap_or(0),
+        radius: attr_i64(&node, "rad").unwrap_or(0),
     }
 }
 
 /// Parse one `<a:reflection>` element with the CT_ReflectionEffect defaults.
 pub fn parse_reflection_effect(node: Node<'_, '_>) -> Reflection {
-    let pct = |name: &str, default: f64| {
-        attr_f64(node, name)
-            .map(|value| value / 100_000.0)
-            .unwrap_or(default)
-    };
+    let pct = |name: &str, default: f64| attr_pct(node, name).unwrap_or(default);
     Reflection {
-        blur: attr_i64(node, "blurRad").unwrap_or(0),
-        dist: attr_i64(node, "dist").unwrap_or(0),
-        dir: attr_f64(node, "dir").unwrap_or(0.0) / 60_000.0,
+        blur: attr_i64(&node, "blurRad").unwrap_or(0),
+        dist: attr_i64(&node, "dist").unwrap_or(0),
+        dir: attr_f64(&node, "dir").unwrap_or(0.0) / 60_000.0,
         st_a: pct("stA", 1.0),
         st_pos: pct("stPos", 0.0),
         end_a: pct("endA", 0.0),
@@ -228,6 +224,21 @@ pub fn parse_reflection_effect(node: Node<'_, '_>) -> Reflection {
 mod tests {
     use super::*;
     use crate::color::ThemeResolver;
+
+    #[test]
+    fn strict_percentages_retain_shadow_and_reflection_parameters() {
+        let xml = r#"<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <a:outerShdw sx="50%" sy="-25%"><a:srgbClr val="FF0000"/></a:outerShdw>
+            <a:reflection stA="50%" endA="25%" sx="75%" sy="-100%"/>
+        </a:effectLst>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let effects =
+            parse_effect_list(doc.root_element(), &FixtureResolver, TintMode::WordLiteral);
+        let shadow = effects.shadow.unwrap();
+        assert_eq!((shadow.sx, shadow.sy), (Some(0.5), Some(-0.25)));
+        let r = effects.reflection.unwrap();
+        assert_eq!((r.st_a, r.end_a, r.sx, r.sy), (0.5, 0.25, 0.75, -1.0));
+    }
 
     struct FixtureResolver;
 

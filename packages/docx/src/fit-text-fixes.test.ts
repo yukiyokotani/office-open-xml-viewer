@@ -23,7 +23,7 @@ import type {
 // Each block pins one adjudicated finding of the fitText adversarial review:
 //   1. a SINGLE-character region still occupies exactly `w:val` (the glyph sits
 //      at the region start at its natural width; the cell pads to the target —
-//      glyph stretching is deferred until compression ground truth exists),
+//      glyphs are never stretched, only scaled down when the region compresses),
 //   2. a TAB inside a fitText run splits the region at the tab boundary (a tab
 //      advance is not a glyph advance): each text fragment is its own region,
 //   3. fitted geometry reaches the selection/find overlays: `onTextRun` reports
@@ -80,8 +80,8 @@ describe('§17.3.2.14 single-character region (finding 1)', () => {
   it('a one-glyph region occupies exactly w:val (advance = target, glyph at region start)', () => {
     // One run "氏" (1 cp, 12 px natural), val=2400 twips = 120 pt. §17.3.2.14
     // displays the contents "in the width specified": the region cell is 120 px
-    // even though no inter-character gap exists. The glyph is NOT stretched
-    // (compression/stretch ground truth pending); the cell pads after it.
+    // even though no inter-character gap exists. The glyph is NOT stretched;
+    // the cell pads after it.
     const lines = layoutLines(
       makeLinearCtx(),
       buildSegments([modelRun('氏', { fitTextVal: 2400 })], ENV),
@@ -377,7 +377,8 @@ describe('selection span uses the drawn letter-spacing (finding 3)', () => {
       700, 900,
     );
     expect(layer.children).toHaveLength(1);
-    expect(layer.children[0].style['letter-spacing']).toBe('9.6px');
+    // In units of the layer width (700px), so it scales with the page.
+    expect(layer.children[0].style['letter-spacing']).toBe(`${(9.6 / 700) * 100}cqw`);
   });
 
   it('a run without letterSpacingPx keeps the letter-spacing reset (0)', () => {

@@ -5,35 +5,43 @@
 //! bundles. Extracted verbatim from `lib.rs`; the only non-move change is the
 //! `MasterBundle` → `ParsedMaster` type rename (fields unchanged).
 
-use crate::fill::{
-    parse_background, parse_blip_alpha, parse_cust_geom, parse_fill, parse_reflection, parse_xfrm,
-};
+use crate::fill::{parse_background, parse_cust_geom_with_paint, parse_fill, parse_xfrm};
 use crate::shape::{
     extract_decorative_shapes, resolve_picture_shape_properties, PictureShapeProperties,
 };
 use crate::text::{
-    empty_level_bullets, extract_level_bullets, extract_level_colors, extract_level_font_sizes,
-    extract_level_indents, extract_lvl1_font_size, has_any_level_bullet, has_any_level_color,
-    has_any_level_indent, has_any_level_size, merge_level_bullets, merge_level_colors,
-    merge_level_indents, merge_level_sizes, read_level_bullets, read_level_colors,
-    read_level_font_sizes, read_level_indents, text_property_color, BuMarker, LevelBullets,
-    LevelColors, LevelFontSizes, LevelIndents,
+    complete_level_sizes, empty_level_bullets, extract_level_bullets, extract_level_colors,
+    extract_level_faces, extract_level_font_sizes, extract_level_indents,
+    extract_level_run_properties_with_rels, extract_level_tabs, has_any_level_bullet,
+    has_any_level_color, has_any_level_face, has_any_level_indent, has_any_level_run_properties,
+    has_any_level_size, has_any_level_tab, merge_level_bullets, merge_level_colors,
+    merge_level_faces, merge_level_indents, merge_level_run_properties, merge_level_sizes,
+    merge_level_tabs, read_level_bullets, read_level_colors, read_level_faces,
+    read_level_font_sizes, read_level_indents, read_level_run_properties_with_rels,
+    read_level_tabs, resolve_latin_face, text_property_color, InheritedBodyPr, LevelBullets,
+    LevelColors, LevelFaces, LevelFontSizes, LevelIndent, LevelIndents, LevelParagraphs,
+    LevelRunProperties, LevelTabs, RunProperties, SharedLevelRunProperties,
+    DEFAULT_TEXT_STYLE_MAR_L, HARD_DEFAULT_FONT_SIZE, HARD_DEFAULT_TEXT_COLOR,
 };
 use crate::theme::{
-    bake_clr_map, parse_theme_part, resolve_theme_typeface, PptxSchemeResolver, PptxTheme,
-    PptxThemeSource,
+    bake_clr_map, parse_theme_part, PptxSchemeResolver, PptxTheme, PptxThemeSource,
 };
 use crate::types::*;
 use crate::{
-    attr, attr_f64, attr_i64, attr_r, build_smartart_drawings, child, find_rel_target_by_type,
+    attr, attr_r, build_smartart_drawings, child, find_rel_target_by_type,
     note_layout_master_parse, parse_preflighted_pptx_xml, parse_rels, read_zip_str, resolve_path,
     PptxZip,
 };
-use ooxml_common::blip::{mime_from_ext, parse_blip_duotone, parse_src_rect, Duotone, SrcRect};
+use ooxml_common::blip::{
+    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_stretched_src_rect, Duotone,
+    SrcRect,
+};
+use ooxml_common::custom_geometry::CustomTextRectangle;
 use ooxml_common::rels::relationship_part_path;
+use ooxml_common::retained_package::FormatPackage;
 use std::collections::HashMap;
 
-type MasterTextBodyPropertyMaps = (HashMap<String, [Option<i64>; 4]>, HashMap<String, String>);
+type MasterTextBodyPropertyMaps = HashMap<String, InheritedBodyPr>;
 
 /// Keyed first by idx (integer), then by type string.
 // `Clone` lets `parse_layout` cache one resolved `LayoutPlaceholders` per layout
@@ -49,20 +57,27 @@ pub(crate) struct LayoutPlaceholders {
     pub(crate) by_type: HashMap<String, Transform>,
     /// Fallback transforms from slide master (by ph_type), used when layout has no xfrm
     pub(crate) master_by_type: HashMap<String, Transform>,
-    /// Default font size (pt) per placeholder idx, from layout/master lstStyle
-    pub(crate) by_idx_font_size: HashMap<u32, f64>,
-    /// Default font size (pt) per placeholder type, from layout/master lstStyle
-    pub(crate) by_type_font_size: HashMap<String, f64>,
-    /// Master-only font sizes retained separately so an idx-bearing slide
-    /// placeholder that has no matching layout slot can still inherit the
-    /// master without borrowing an unrelated layout sibling of the same type.
-    pub(crate) by_type_master_font_size: HashMap<String, f64>,
-    /// Default Latin typeface per placeholder idx/type, inherited from the
-    /// layout placeholder's lstStyle and then the master txStyles. Theme font
-    /// tokens such as +mj-lt are resolved before storage.
-    pub(crate) by_idx_font_family: HashMap<u32, String>,
-    pub(crate) by_type_font_family: HashMap<String, String>,
-    pub(crate) by_type_master_font_family: HashMap<String, String>,
+    /// Per-list-level Latin typefaces per placeholder idx/type: the layout
+    /// placeholder's lstStyle merged per level over the master placeholder and
+    /// the master class style. Theme tokens are resolved before storage; a
+    /// level no tier names stays `None` and ends at the hard default in
+    /// `shape.rs` (issue #1620). The `master` map lets an idx-bearing slide
+    /// placeholder with no matching layout slot inherit the master without
+    /// borrowing an unrelated layout sibling of the same type.
+    pub(crate) by_idx_level_faces: HashMap<u32, LevelFaces>,
+    pub(crate) by_type_level_faces: HashMap<String, LevelFaces>,
+    pub(crate) by_type_master_level_faces: HashMap<String, LevelFaces>,
+    /// Layout placeholder slots that have no `<p:txBody>`, by idx and (for the
+    /// first slot of each type, the one the type-keyed maps represent) by type.
+    /// A slide placeholder bound to such a slot does not reach the master list
+    /// styles; see [`LayoutPlaceholders::is_list_style_cut`].
+    pub(crate) by_idx_without_text_body: std::collections::HashSet<u32>,
+    pub(crate) by_type_without_text_body: std::collections::HashSet<String>,
+    /// The presentation `defaultTextStyle` levels for ordinary (non-placeholder)
+    /// text, resolved against this master's theme.
+    pub(crate) default_text: DefaultTextLevels,
+    /// txStyles-only tier for an idx with no layout slot (`MasterStyleTier`).
+    pub(crate) styles: MasterStyleTier,
     /// Per-list-level default font sizes (pt) per placeholder idx — index 0..=8
     /// maps to lvl1pPr..lvl9pPr (ECMA-376 §21.1.2.4). Lets nested bullets shrink
     /// per level (e.g. body 28pt → lvl2 24pt → lvl3 20pt) instead of all using
@@ -74,6 +89,11 @@ pub(crate) struct LayoutPlaceholders {
     pub(crate) by_idx_level_colors: HashMap<u32, LevelColors>,
     pub(crate) by_type_level_colors: HashMap<String, LevelColors>,
     pub(crate) by_type_master_level_colors: HashMap<String, LevelColors>,
+    pub(crate) by_idx_level_run_properties: HashMap<u32, SharedLevelRunProperties>,
+    pub(crate) by_type_level_run_properties: HashMap<String, SharedLevelRunProperties>,
+    /// txStyles-only character properties for an idx with no layout slot
+    /// (see `MasterLevelRunProperties`).
+    pub(crate) by_type_master_level_run_properties: HashMap<String, SharedLevelRunProperties>,
     /// Per-list-level paragraph indents (`marL`/`marR`/`indent`, EMU) per
     /// placeholder idx — what a paragraph with no own `marL`/`marR`/`indent`
     /// inherits from the authored list-style cascade (ECMA-376 §21.1.2.4.13),
@@ -82,66 +102,41 @@ pub(crate) struct LayoutPlaceholders {
     /// Per-list-level paragraph indents per placeholder type.
     pub(crate) by_type_level_indents: HashMap<String, LevelIndents>,
     pub(crate) by_type_master_level_indents: HashMap<String, LevelIndents>,
+    /// Independent tab cascade. The idx map retains the bound slot's effective
+    /// tabs even when that slot has no txBody.
+    pub(crate) by_idx_level_tabs: HashMap<u32, LevelTabs>,
+    pub(crate) by_type_level_tabs: HashMap<String, LevelTabs>,
+    pub(crate) by_type_master_level_tabs: HashMap<String, LevelTabs>,
     /// Per-list-level inherited bullet (buChar/buAutoNum/buNone) per placeholder
     /// idx — what a paragraph with no explicit bullet inherits (ECMA-376 §19.7.10).
     pub(crate) by_idx_level_bullets: HashMap<u32, LevelBullets>,
     /// Per-list-level inherited bullet per placeholder type.
     pub(crate) by_type_level_bullets: HashMap<String, LevelBullets>,
     pub(crate) by_type_master_level_bullets: HashMap<String, LevelBullets>,
-    /// Default bold per placeholder type, from layout lstStyle defRPr b attribute
-    pub(crate) by_type_bold: HashMap<String, bool>,
-    /// Default italic per placeholder type, from layout lstStyle defRPr i attribute
-    pub(crate) by_type_italic: HashMap<String, bool>,
-    /// Default caps ("all"/"small") per placeholder type, from layout/master
-    /// lstStyle defRPr cap attribute (ECMA-376 §21.1.2.3.9;
-    /// ST_TextCapsType §20.1.10.64)
-    pub(crate) by_type_caps: HashMap<String, String>,
-    /// Default run reflection per placeholder type, inherited from layout or
-    /// master `lvl1pPr/defRPr/effectLst`.
-    pub(crate) by_type_reflection: HashMap<String, Reflection>,
     /// Vertical anchor ("t"/"ctr"/"b") per placeholder idx/type, from
     /// layout/master bodyPr. The idx tier prevents one of several same-type
     /// layout slots from leaking its alignment into its siblings.
     pub(crate) by_idx_anchor: HashMap<u32, String>,
     pub(crate) by_type_anchor: HashMap<String, String>,
     pub(crate) by_type_master_anchor: HashMap<String, String>,
-    /// Per-placeholder layout `bodyPr` text insets (`lIns`, `tIns`, `rIns`,
-    /// `bIns`). Each component stays optional so an omitted layout attribute
-    /// can continue through the theme/spec fallback instead of being replaced
-    /// by a synthetic layout default.
-    pub(crate) by_idx_text_insets: HashMap<u32, [Option<i64>; 4]>,
-    pub(crate) by_type_text_insets: HashMap<String, [Option<i64>; 4]>,
-    pub(crate) by_type_master_text_insets: HashMap<String, [Option<i64>; 4]>,
-    /// Text autofit mode inherited through the placeholder cascade. Autofit is
-    /// a child of `bodyPr`, not an attribute, but follows the same
-    /// slide → layout → master precedence as the body-property attributes.
-    pub(crate) by_idx_auto_fit: HashMap<u32, String>,
-    pub(crate) by_type_auto_fit: HashMap<String, String>,
-    pub(crate) by_type_master_auto_fit: HashMap<String, String>,
-    /// Default paragraph alignment per placeholder type, from layout/master lstStyle
-    pub(crate) by_type_alignment: HashMap<String, String>,
-    /// Paragraph alignment per placeholder idx — layout placeholder's own algn,
-    /// falling back to the master per-type alignment. Checked before the
-    /// type-keyed maps so a body placeholder resolves to its OWN idx's style,
-    /// not an unrelated typeless placeholder (ECMA-376 §19.3.1.x idx matching).
-    pub(crate) by_idx_alignment: HashMap<u32, String>,
-    /// Default East Asian line-break (eaLnBrk) per placeholder type, from the
-    /// layout lstStyle > lvl1pPr @eaLnBrk (ECMA-376 §21.1.2.2.7)
-    pub(crate) by_type_ea_ln_brk: HashMap<String, bool>,
-    /// Default space-before/after (hundredths of pt) per placeholder idx, from
-    /// the matching layout placeholder's lstStyle. The idx tier prevents one of
-    /// several same-type layout slots from leaking paragraph spacing into its
-    /// siblings (ECMA-376 §19.3.1.36 placeholder matching).
-    pub(crate) by_idx_space_before: HashMap<u32, i64>,
-    pub(crate) by_idx_space_after: HashMap<u32, i64>,
-    /// Default space-before (hundredths of pt) per placeholder type, from layout lstStyle
-    pub(crate) by_type_space_before: HashMap<String, i64>,
-    /// Default space-after (hundredths of pt) per placeholder type, from layout lstStyle
-    pub(crate) by_type_space_after: HashMap<String, i64>,
-    /// Default space-before from master txStyles (fallback when layout has none)
-    pub(crate) by_type_master_space_before: HashMap<String, i64>,
-    /// Default space-after from master txStyles (fallback when layout has none)
-    pub(crate) by_type_master_space_after: HashMap<String, i64>,
+    /// Per-placeholder layout `bodyPr` values (insets, wrap, vert, columns,
+    /// spcFirstLastPara, autofit child, prstTxWarp), each already merged with
+    /// the master value. Every field stays optional so an omitted attribute
+    /// continues to the master value and then the schema default instead of
+    /// being replaced by a synthetic layout default.
+    pub(crate) by_idx_body_pr: HashMap<u32, InheritedBodyPr>,
+    pub(crate) by_type_body_pr: HashMap<String, InheritedBodyPr>,
+    pub(crate) by_type_master_body_pr: HashMap<String, InheritedBodyPr>,
+    /// Per-level paragraph properties (`LevelParagraphs`) per placeholder
+    /// idx, from the matching layout placeholder's lstStyle. The idx tier
+    /// prevents one of several same-type layout slots from leaking them
+    /// into its siblings (ECMA-376 §19.3.1.36 placeholder matching).
+    pub(crate) by_idx_level_paragraphs: HashMap<u32, LevelParagraphs>,
+    /// The same per placeholder type, from layout lstStyle
+    pub(crate) by_type_level_paragraphs: HashMap<String, LevelParagraphs>,
+    /// The same from the master placeholders and txStyles
+    /// (fallback per level when the layout has none)
+    pub(crate) by_type_master_level_paragraphs: HashMap<String, LevelParagraphs>,
     /// Stroke per placeholder type from layout spPr > ln
     pub(crate) by_type_stroke: HashMap<String, Stroke>,
     /// Stroke per placeholder idx from layout spPr > ln
@@ -152,17 +147,6 @@ pub(crate) struct LayoutPlaceholders {
     /// components as an ordinary `p:pic`.
     pub(crate) by_type_picture_properties: HashMap<String, PictureShapeProperties>,
     pub(crate) by_idx_picture_properties: HashMap<u32, PictureShapeProperties>,
-    /// Default line spacing (spcPct val, e.g. 90000 = 90%) per placeholder idx, from layout lstStyle
-    pub(crate) by_idx_line_spacing: HashMap<u32, f64>,
-    /// Default line spacing (spcPct val) per placeholder type, from layout lstStyle
-    pub(crate) by_type_line_spacing: HashMap<String, f64>,
-    /// Paragraph alignment per placeholder type from master lstStyle > lvl1pPr algn (fallback)
-    pub(crate) by_type_master_alignment: HashMap<String, String>,
-    /// East Asian line-break per placeholder type from master lstStyle > lvl1pPr
-    /// @eaLnBrk (fallback when the layout has none) — ECMA-376 §21.1.2.2.7
-    pub(crate) by_type_master_ea_ln_brk: HashMap<String, bool>,
-    /// Default line spacing from master txStyles (fallback when layout has none)
-    pub(crate) by_type_master_line_spacing: HashMap<String, f64>,
     /// Inherited blipFill (data URL + src rect) per placeholder idx from layout spPr
     pub(crate) by_idx_blip_fill: HashMap<u32, InheritedBlipFill>,
     /// Inherited blipFill per placeholder type from layout spPr
@@ -193,6 +177,12 @@ pub(crate) struct LayoutPlaceholders {
 pub(crate) struct InheritedShapeGeometry {
     pub(crate) geometry: String,
     pub(crate) cust_geom: Option<Vec<Vec<PathCmd>>>,
+    pub(crate) cust_geom_paint: Option<Vec<PathPaint>>,
+    /// `a:rect` (ECMA-376 §20.1.9.22) in guide form. It is resolved against
+    /// the extent the shape is drawn at, which for an inherited placeholder
+    /// geometry is the slide's own transform, not the layout's.
+    #[serde(skip)]
+    pub(crate) cust_geom_text_rect: Option<CustomTextRectangle>,
     pub(crate) adjustments: [Option<f64>; 8],
 }
 
@@ -208,9 +198,12 @@ impl InheritedShapeGeometry {
         let cust_geom_node = child(sp_pr, "custGeom");
         let prst_geom_node = child(sp_pr, "prstGeom");
         if let Some(cust_geom_node) = cust_geom_node {
+            let parsed = parse_cust_geom_with_paint(cust_geom_node, shape_w, shape_h);
             return Some(Self {
                 geometry: "custGeom".to_owned(),
-                cust_geom: Some(parse_cust_geom(cust_geom_node, shape_w, shape_h)),
+                cust_geom: Some(parsed.paths),
+                cust_geom_paint: parsed.paint,
+                cust_geom_text_rect: CustomTextRectangle::parse(cust_geom_node),
                 adjustments: [None; 8],
             });
         }
@@ -224,34 +217,44 @@ impl InheritedShapeGeometry {
                     .collect()
             })
             .unwrap_or_default();
-        let adjustment = |index: usize| -> Option<f64> {
-            let expected_name = if index == 0 {
-                None
-            } else {
-                Some(format!("adj{}", index + 1))
-            };
-            gd_nodes
-                .iter()
-                .find(|n| {
-                    let name = attr(n, "name");
-                    if index == 0 {
-                        matches!(name.as_deref(), Some("adj") | Some("adj1"))
-                    } else {
-                        name == expected_name
-                    }
-                })
-                .or_else(|| gd_nodes.get(index))
-                .and_then(|gd| attr(gd, "fmla"))
-                .and_then(|fmla| fmla.strip_prefix("val ").map(str::to_owned))
-                .and_then(|value| value.parse::<f64>().ok())
-        };
-
         Some(Self {
             geometry,
             cust_geom: None,
-            adjustments: std::array::from_fn(adjustment),
+            cust_geom_paint: None,
+            cust_geom_text_rect: None,
+            adjustments: std::array::from_fn(|index| preset_adjustment(&gd_nodes, index)),
         })
     }
+}
+
+/// Adjust handle `index` (0 = `adj`/`adj1`) from a `<a:prstGeom><a:avLst>`'s
+/// `<a:gd>` guides, as PowerPoint shapes and connectors read it.
+///
+/// This intentionally differs from the DOCX/XLSX
+/// `ooxml_common::preset_geometry::parse_preset_adj`: when no guide carries
+/// the handle's name, the guide at the same position is used even in a named
+/// list, and the `val` operand is not trimmed. Changing it would move shapes
+/// in decks that author only some of a multi-handle preset's guides.
+pub(crate) fn preset_adjustment(gd_nodes: &[roxmltree::Node<'_, '_>], index: usize) -> Option<f64> {
+    let expected_name = if index == 0 {
+        None
+    } else {
+        Some(format!("adj{}", index + 1))
+    };
+    gd_nodes
+        .iter()
+        .find(|n| {
+            let name = attr(n, "name");
+            if index == 0 {
+                matches!(name.as_deref(), Some("adj") | Some("adj1"))
+            } else {
+                name == expected_name
+            }
+        })
+        .or_else(|| gd_nodes.get(index))
+        .and_then(|gd| attr(gd, "fmla"))
+        .and_then(|fmla| fmla.strip_prefix("val ").map(str::to_owned))
+        .and_then(|value| value.parse::<f64>().ok())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -266,6 +269,8 @@ pub(crate) struct InheritedBlipFill {
     /// blipFill, resolved through the theme. Inherited onto the slide picture
     /// placeholder that omits its own blipFill (see `shape.rs`).
     pub(crate) duotone: Option<Duotone>,
+    /// CT_Blip pixel effects on the same blipFill, inherited with it.
+    pub(crate) blip_effects: Vec<ooxml_common::blip::BlipEffect>,
 }
 
 impl LayoutPlaceholders {
@@ -294,58 +299,63 @@ impl LayoutPlaceholders {
             })
     }
 
-    /// Look up the inherited default font size for a placeholder (layout then master fallback).
-    /// Idx-strict per ECMA-376 §19.3.1.36 (see `lookup_fill`'s rationale).
-    pub(crate) fn lookup_font_size(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<f64> {
+    /// A slide placeholder whose matched layout slot has no `<p:txBody>` does
+    /// not inherit the master placeholder or master text styles. Observed with
+    /// PowerPoint for Mac PDF export (issue #1620): title, body, obj,
+    /// subTitle, dt, ftr and sldNum slots without a txBody rendered their text
+    /// in Arial 18 pt with no bullet, on masters with and without txStyles, while
+    /// the same placeholders bound to a slot WITH a txBody (even an empty one)
+    /// and placeholders with no matching slot at all used the master styles.
+    /// This cut applies to the list-style properties gated by the caller.
+    /// Tabs follow their own cascade through the same slot (issue #2376).
+    pub(crate) fn is_list_style_cut(&self, ph_type: &str, ph_idx: Option<u32>) -> bool {
         if let Some(i) = ph_idx {
-            return self.by_idx_font_size.get(&i).copied().or_else(|| {
-                self.by_type_master_font_size
-                    .get(ph_type)
-                    .copied()
-                    .or_else(|| {
-                        if ph_type == "obj" {
-                            self.by_type_master_font_size.get("").copied()
-                        } else {
-                            None
-                        }
-                    })
-            });
-        }
-        self.by_type_font_size.get(ph_type).copied().or_else(|| {
-            if ph_type == "body" {
-                self.by_type_font_size.get("").copied()
-            } else {
-                None
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self.by_idx_without_text_body.contains(&i);
             }
-        })
+            return false;
+        }
+        self.by_type_without_text_body.contains(ph_type)
     }
 
-    pub(crate) fn lookup_font_family(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<String> {
+    /// Per-list-level inherited Latin faces. Same idx-strict resolution as
+    /// `lookup_level_font_sizes`.
+    pub(crate) fn lookup_level_faces(&self, ph_type: &str, ph_idx: Option<u32>) -> LevelFaces {
         if let Some(i) = ph_idx {
-            return self.by_idx_font_family.get(&i).cloned().or_else(|| {
-                self.by_type_master_font_family
-                    .get(ph_type)
-                    .cloned()
-                    .or_else(|| {
-                        if ph_type == "obj" {
-                            self.by_type_master_font_family.get("").cloned()
-                        } else {
-                            None
-                        }
-                    })
-            });
-        }
-        self.by_type_font_family.get(ph_type).cloned().or_else(|| {
-            if ph_type == "body" {
-                self.by_type_font_family.get("").cloned()
-            } else {
-                None
+            // Bound slot: layout -> master placeholder -> class style,
+            // already merged. Unmatched idx: the style tier below.
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self.by_idx_level_faces.get(&i).cloned().unwrap_or_default();
             }
-        })
+            return self
+                .by_idx_level_faces
+                .get(&i)
+                .cloned()
+                .or_else(|| self.by_type_master_level_faces.get(ph_type).cloned())
+                .or_else(|| {
+                    if ph_type == "obj" {
+                        self.by_type_master_level_faces.get("").cloned()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_default();
+        }
+        self.by_type_level_faces
+            .get(ph_type)
+            .cloned()
+            .or_else(|| {
+                if ph_type == "body" {
+                    self.by_type_level_faces.get("").cloned()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default()
     }
 
     /// Per-list-level inherited default font sizes (lvl1..lvl9). Same idx-strict
-    /// resolution as `lookup_font_size`. All-None when the placeholder has no
+    /// resolution as `lookup_level_faces`. All-None when the placeholder has no
     /// per-level styling.
     pub(crate) fn lookup_level_font_sizes(
         &self,
@@ -353,6 +363,15 @@ impl LayoutPlaceholders {
         ph_idx: Option<u32>,
     ) -> LevelFontSizes {
         if let Some(i) = ph_idx {
+            // Bound slot: layout -> master placeholder -> class style,
+            // already merged. Unmatched idx: the style tier below.
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self
+                    .by_idx_level_sizes
+                    .get(&i)
+                    .copied()
+                    .unwrap_or([None; 9]);
+            }
             return self
                 .by_idx_level_sizes
                 .get(&i)
@@ -382,6 +401,15 @@ impl LayoutPlaceholders {
 
     pub(crate) fn lookup_level_colors(&self, ph_type: &str, ph_idx: Option<u32>) -> LevelColors {
         if let Some(i) = ph_idx {
+            // Bound slot: layout -> master placeholder -> class style,
+            // already merged. Unmatched idx: the style tier below.
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self
+                    .by_idx_level_colors
+                    .get(&i)
+                    .cloned()
+                    .unwrap_or_else(|| std::array::from_fn(|_| None));
+            }
             return self
                 .by_idx_level_colors
                 .get(&i)
@@ -409,11 +437,88 @@ impl LayoutPlaceholders {
             .unwrap_or_else(|| std::array::from_fn(|_| None))
     }
 
+    pub(crate) fn lookup_level_run_properties(
+        &self,
+        ph_type: &str,
+        ph_idx: Option<u32>,
+    ) -> LevelRunProperties {
+        let empty = || std::array::from_fn(|_| Default::default());
+        if let Some(i) = ph_idx {
+            // A bound layout slot carries layout ∪ master placeholder ∪ txStyles;
+            // an idx with no slot reaches txStyles only (MasterLevelRunProperties).
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self
+                    .by_idx_level_run_properties
+                    .get(&i)
+                    .map(|levels| LevelRunProperties::clone(levels))
+                    .unwrap_or_else(empty);
+            }
+            return self
+                .by_type_master_level_run_properties
+                .get(ph_type)
+                .map(|levels| LevelRunProperties::clone(levels))
+                .or_else(|| {
+                    (ph_type == "obj")
+                        .then(|| {
+                            self.by_type_master_level_run_properties
+                                .get("")
+                                .map(|levels| LevelRunProperties::clone(levels))
+                        })
+                        .flatten()
+                })
+                .unwrap_or_else(empty);
+        }
+        self.by_type_level_run_properties
+            .get(ph_type)
+            .map(|levels| LevelRunProperties::clone(levels))
+            .or_else(|| {
+                (ph_type == "body")
+                    .then(|| {
+                        self.by_type_level_run_properties
+                            .get("")
+                            .map(|levels| LevelRunProperties::clone(levels))
+                    })
+                    .flatten()
+            })
+            .unwrap_or_else(empty)
+    }
+
+    /// A bound slot uses its own layout/master chain. An unmatched idx goes
+    /// straight to the master class style.
+    pub(crate) fn lookup_level_tabs(
+        &self,
+        ph_type: &str,
+        ph_idx: Option<u32>,
+    ) -> Option<&LevelTabs> {
+        if let Some(idx) = ph_idx {
+            if self.by_idx_placeholder_type.contains_key(&idx) {
+                return self.by_idx_level_tabs.get(&idx);
+            }
+            return MasterStyleTier::get(&self.by_type_master_level_tabs, ph_type);
+        }
+        self.by_type_level_tabs.get(ph_type).or_else(|| {
+            if ph_type == "body" {
+                self.by_type_level_tabs.get("")
+            } else {
+                None
+            }
+        })
+    }
+
     /// Per-list-level inherited paragraph indents (lvl1..lvl9). Same idx-strict
     /// resolution as `lookup_level_font_sizes`. All-default (every axis None) when
     /// the placeholder has no authored per-level indent.
     pub(crate) fn lookup_level_indents(&self, ph_type: &str, ph_idx: Option<u32>) -> LevelIndents {
         if let Some(i) = ph_idx {
+            // Bound slot: layout -> master placeholder -> class style,
+            // already merged. Unmatched idx: the style tier below.
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self
+                    .by_idx_level_indents
+                    .get(&i)
+                    .copied()
+                    .unwrap_or_default();
+            }
             return self
                 .by_idx_level_indents
                 .get(&i)
@@ -445,6 +550,15 @@ impl LayoutPlaceholders {
     /// `lookup_level_font_sizes`. All-None when the placeholder inherits no bullet.
     pub(crate) fn lookup_level_bullets(&self, ph_type: &str, ph_idx: Option<u32>) -> LevelBullets {
         if let Some(i) = ph_idx {
+            // Bound slot: layout -> master placeholder -> class style,
+            // already merged. Unmatched idx: the style tier below.
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self
+                    .by_idx_level_bullets
+                    .get(&i)
+                    .cloned()
+                    .unwrap_or_else(empty_level_bullets);
+            }
             return self
                 .by_idx_level_bullets
                 .get(&i)
@@ -472,55 +586,10 @@ impl LayoutPlaceholders {
             .unwrap_or_else(empty_level_bullets)
     }
 
-    /// Look up inherited bold for this placeholder type.
-    pub(crate) fn lookup_bold(&self, ph_type: &str) -> Option<bool> {
-        self.by_type_bold.get(ph_type).copied().or_else(|| {
-            if ph_type == "body" {
-                self.by_type_bold.get("").copied()
-            } else {
-                None
-            }
-        })
-    }
-
-    /// Look up inherited italic for this placeholder type.
-    pub(crate) fn lookup_italic(&self, ph_type: &str) -> Option<bool> {
-        self.by_type_italic.get(ph_type).copied().or_else(|| {
-            if ph_type == "body" {
-                self.by_type_italic.get("").copied()
-            } else {
-                None
-            }
-        })
-    }
-
-    /// Look up inherited caps ("all"/"small") for this placeholder type.
-    pub(crate) fn lookup_caps(&self, ph_type: &str) -> Option<String> {
-        self.by_type_caps.get(ph_type).cloned().or_else(|| {
-            if ph_type == "body" {
-                self.by_type_caps.get("").cloned()
-            } else {
-                None
-            }
-        })
-    }
-
-    pub(crate) fn lookup_reflection(&self, ph_type: &str) -> Option<Reflection> {
-        self.by_type_reflection.get(ph_type).cloned().or_else(|| {
-            if ph_type == "body" {
-                self.by_type_reflection.get("").cloned()
-            } else {
-                None
-            }
-        })
-    }
-
-    /// Look up inherited vertical anchor for this placeholder. An anchor on the
-    /// exact idx-matched layout slot wins. PowerPoint otherwise retains the
-    /// layout's type-level placeholder fallback before consulting the master;
-    /// this preserves layouts whose first same-type slot carries the shared
-    /// anchor while still preventing it from overriding an explicitly authored
-    /// anchor on a later idx.
+    /// Look up inherited vertical anchor for this placeholder. One bound to a
+    /// layout slot by idx reads that slot, then the master, and never a sibling
+    /// slot of the same type: PowerPoint's PDF of a layout with a centred first
+    /// body slot starts the text of the others at the top.
     pub(crate) fn lookup_anchor(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<String> {
         let master = || {
             self.by_type_master_anchor
@@ -535,11 +604,13 @@ impl LayoutPlaceholders {
                 })
         };
         if let Some(i) = ph_idx {
+            if self.by_idx_placeholder_type.contains_key(&i) {
+                return self.by_idx_anchor.get(&i).cloned().or_else(master);
+            }
             return self
-                .by_idx_anchor
-                .get(&i)
+                .by_type_anchor
+                .get(ph_type)
                 .cloned()
-                .or_else(|| self.by_type_anchor.get(ph_type).cloned())
                 .or_else(|| {
                     if ph_type == "body" || ph_type == "obj" {
                         self.by_type_anchor.get("").cloned()
@@ -558,167 +629,73 @@ impl LayoutPlaceholders {
         })
     }
 
-    /// Look up layout placeholder text insets. An explicit idx is strict so a
-    /// body placeholder cannot borrow another body slot's margins.
-    pub(crate) fn lookup_text_insets(
+    /// Look up the layout/master `bodyPr` values for this placeholder. An
+    /// explicit idx is strict so a body placeholder cannot borrow another body
+    /// slot's properties.
+    pub(crate) fn lookup_body_pr(
         &self,
         ph_type: &str,
         ph_idx: Option<u32>,
-    ) -> Option<[Option<i64>; 4]> {
+    ) -> Option<InheritedBodyPr> {
         if let Some(i) = ph_idx {
             return self
-                .by_idx_text_insets
-                .get(&i)
-                .copied()
-                .or_else(|| self.by_type_master_text_insets.get(ph_type).copied());
-        }
-        self.by_type_text_insets
-            .get(ph_type)
-            .copied()
-            .or_else(|| self.by_type_master_text_insets.get(ph_type).copied())
-            .or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_text_insets
-                        .get("")
-                        .copied()
-                        .or_else(|| self.by_type_master_text_insets.get("").copied())
-                } else {
-                    None
-                }
-            })
-    }
-
-    pub(crate) fn lookup_auto_fit(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<String> {
-        if let Some(i) = ph_idx {
-            return self
-                .by_idx_auto_fit
+                .by_idx_body_pr
                 .get(&i)
                 .cloned()
-                .or_else(|| self.by_type_master_auto_fit.get(ph_type).cloned());
+                .or_else(|| self.by_type_master_body_pr.get(ph_type).cloned());
         }
-        self.by_type_auto_fit
+        self.by_type_body_pr
             .get(ph_type)
             .cloned()
-            .or_else(|| self.by_type_master_auto_fit.get(ph_type).cloned())
+            .or_else(|| self.by_type_master_body_pr.get(ph_type).cloned())
             .or_else(|| {
                 if ph_type == "body" {
-                    self.by_type_auto_fit
+                    self.by_type_body_pr
                         .get("")
                         .cloned()
-                        .or_else(|| self.by_type_master_auto_fit.get("").cloned())
+                        .or_else(|| self.by_type_master_body_pr.get("").cloned())
                 } else {
                     None
                 }
             })
     }
 
-    /// Look up inherited paragraph alignment for this placeholder.
-    ///
-    /// A placeholder identified by `idx` resolves through its own slot
-    /// (`by_idx_alignment`), which `parse_layout_placeholders` pre-seeds with the
-    /// master per-type default. Unlike `lookup_fill`, falling through to the
-    /// type map on an idx miss is intentional and safe (the seed already encodes
-    /// the master tier) — but the `""` (typeless) fallback is gated to
-    /// `ph_idx.is_none()` so an idx/typed placeholder never borrows an unrelated
-    /// typeless sibling's alignment (ECMA-376 §19.3.1.36 idx matching).
-    pub(crate) fn lookup_alignment(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<String> {
+    /// Per-level paragraph properties for this placeholder: the layout slot (by
+    /// idx when the placeholder has one, else by type), then the master, per
+    /// level and property. An idx binds one slot, whose type selects the master
+    /// values, and never reads a sibling slot of that type; an idx with no
+    /// layout slot takes the txStyles-only tier. The layout placeholder itself
+    /// inherits the master text style for its type (ECMA-376 §19.3.1.36 /
+    /// §19.3.1.51), so an idx-matched slot without own values still yields the
+    /// master values.
+    pub(crate) fn lookup_level_paragraphs(
+        &self,
+        ph_type: &str,
+        ph_idx: Option<u32>,
+    ) -> LevelParagraphs {
+        let master = &self.by_type_master_level_paragraphs;
         if let Some(i) = ph_idx {
-            if let Some(a) = self.by_idx_alignment.get(&i) {
-                return Some(a.clone());
-            }
+            let (own, inherited) = match self.by_idx_placeholder_type.get(&i) {
+                Some(slot_type) => (
+                    self.by_idx_level_paragraphs.get(&i),
+                    MasterStyleTier::get(master, slot_type),
+                ),
+                None => (None, MasterStyleTier::get(&self.styles.paragraphs, ph_type)),
+            };
+            return match (own, inherited) {
+                (Some(own), Some(inherited)) => own.or(inherited),
+                (one, other) => one.or(other).cloned().unwrap_or_default(),
+            };
         }
-        // The `""` fallback represents a typeless (idx-less, body-category)
-        // placeholder; only a placeholder that is itself typeless may use it.
-        let allow_empty = ph_idx.is_none() && ph_type == "body";
-        self.by_type_alignment
-            .get(ph_type)
-            .cloned()
-            .or_else(|| {
-                if allow_empty {
-                    self.by_type_alignment.get("").cloned()
-                } else {
-                    None
-                }
-            })
-            .or_else(|| self.by_type_master_alignment.get(ph_type).cloned())
-            .or_else(|| {
-                if allow_empty {
-                    self.by_type_master_alignment.get("").cloned()
-                } else {
-                    None
-                }
-            })
-    }
-
-    // ECMA-376 §21.1.2.2.7 eaLnBrk inheritance, mirroring lookup_alignment:
-    // layout per-type → layout generic ("") for body → master per-type →
-    // master generic. None means no ancestor specified it (parse_paragraph then
-    // applies the spec default of true).
-    pub(crate) fn lookup_ea_ln_brk(&self, ph_type: &str) -> Option<bool> {
-        self.by_type_ea_ln_brk
-            .get(ph_type)
-            .copied()
-            .or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_ea_ln_brk.get("").copied()
-                } else {
-                    None
-                }
-            })
-            .or_else(|| self.by_type_master_ea_ln_brk.get(ph_type).copied())
-            .or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_master_ea_ln_brk.get("").copied()
-                } else {
-                    None
-                }
-            })
-    }
-
-    pub(crate) fn lookup_space_before(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<i64> {
-        let layout = if let Some(idx) = ph_idx {
-            self.by_idx_space_before.get(&idx).copied()
-        } else {
-            self.by_type_space_before.get(ph_type).copied().or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_space_before.get("").copied()
-                } else {
-                    None
-                }
-            })
+        let by_type = |map: &HashMap<String, LevelParagraphs>| -> LevelParagraphs {
+            let own = map.get(ph_type).cloned().unwrap_or_default();
+            if ph_type == "body" {
+                own.or(&map.get("").cloned().unwrap_or_default())
+            } else {
+                own
+            }
         };
-        layout
-            .or_else(|| self.by_type_master_space_before.get(ph_type).copied())
-            .or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_master_space_before.get("").copied()
-                } else {
-                    None
-                }
-            })
-    }
-
-    pub(crate) fn lookup_space_after(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<i64> {
-        let layout = if let Some(idx) = ph_idx {
-            self.by_idx_space_after.get(&idx).copied()
-        } else {
-            self.by_type_space_after.get(ph_type).copied().or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_space_after.get("").copied()
-                } else {
-                    None
-                }
-            })
-        };
-        layout
-            .or_else(|| self.by_type_master_space_after.get(ph_type).copied())
-            .or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_master_space_after.get("").copied()
-                } else {
-                    None
-                }
-            })
+        by_type(&self.by_type_level_paragraphs).or(&by_type(master))
     }
 
     /// Look up inherited blipFill from the layout placeholder spPr. Used when a slide
@@ -796,7 +773,7 @@ impl LayoutPlaceholders {
     /// layout shape with the SAME idx — never a sibling body placeholder at a different
     /// idx (which would leak an unrelated region's colour).
     ///
-    /// The *master* `txStyles` tier (titleStyle/bodyStyle/otherStyle), however, is a
+    /// The *master* class-style tier (titleStyle/bodyStyle/defaultTextStyle), however, is a
     /// document-wide default keyed by placeholder *type* (§21.1.2.4 / §19.3.1) and is
     /// inherited regardless of idx. So when the idx-matched layout shape defines no
     /// colour, resolution must still fall through to `by_type_master_color`. Without
@@ -804,6 +781,11 @@ impl LayoutPlaceholders {
     /// no colour at all and the renderer defaults to black — instead of the master
     /// bodyStyle colour (e.g. `schemeClr bg1` = white on a dark theme). (sample-9 slide 2+)
     pub(crate) fn lookup_color(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<String> {
+        if let Some(i) = ph_idx {
+            if !self.by_idx_placeholder_type.contains_key(&i) {
+                return MasterStyleTier::get(&self.styles.color, ph_type).cloned();
+            }
+        }
         if let Some(i) = ph_idx {
             if let Some(c) = self.by_idx_color.get(&i) {
                 return Some(c.clone());
@@ -888,32 +870,6 @@ impl LayoutPlaceholders {
             }
         })
     }
-
-    /// Look up inherited line spacing (spcPct val, e.g. 90000 = 90%) for this placeholder.
-    /// Idx-strict per ECMA-376 §19.3.1.36 (see `lookup_fill`'s rationale).
-    pub(crate) fn lookup_line_spacing(&self, ph_type: &str, ph_idx: Option<u32>) -> Option<f64> {
-        if let Some(i) = ph_idx {
-            return self.by_idx_line_spacing.get(&i).copied();
-        }
-        self.by_type_line_spacing
-            .get(ph_type)
-            .copied()
-            .or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_line_spacing.get("").copied()
-                } else {
-                    None
-                }
-            })
-            .or_else(|| self.by_type_master_line_spacing.get(ph_type).copied())
-            .or_else(|| {
-                if ph_type == "body" {
-                    self.by_type_master_line_spacing.get("").copied()
-                } else {
-                    None
-                }
-            })
-    }
 }
 
 /// Parse bodyPr anchor ("t"/"ctr"/"b") from master placeholder shapes.
@@ -942,6 +898,7 @@ pub(crate) fn parse_master_anchors(root: roxmltree::Node<'_, '_>) -> HashMap<Str
             }
         }
     }
+    inherit_master_placeholder_classes(&mut map);
     map
 }
 
@@ -950,8 +907,7 @@ pub(crate) fn parse_master_anchors(root: roxmltree::Node<'_, '_>) -> HashMap<Str
 pub(crate) fn parse_master_text_body_properties(
     root: roxmltree::Node<'_, '_>,
 ) -> MasterTextBodyPropertyMaps {
-    let mut insets = HashMap::new();
-    let mut auto_fit = HashMap::new();
+    let mut map = HashMap::new();
     if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
         for sp in sp_tree
             .children()
@@ -967,314 +923,313 @@ pub(crate) fn parse_master_text_body_properties(
             let Some(body_pr) = child(sp, "txBody").and_then(|tb| child(tb, "bodyPr")) else {
                 continue;
             };
-            let value = [
-                attr_i64(&body_pr, "lIns"),
-                attr_i64(&body_pr, "tIns"),
-                attr_i64(&body_pr, "rIns"),
-                attr_i64(&body_pr, "bIns"),
-            ];
-            if value.iter().any(Option::is_some) {
-                insets.entry(ph_type.clone()).or_insert(value);
-            }
-            let mode = if child(body_pr, "spAutoFit").is_some() {
-                Some("sp")
-            } else if child(body_pr, "normAutofit").is_some() {
-                Some("norm")
-            } else if child(body_pr, "noAutofit").is_some() {
-                Some("none")
-            } else {
-                None
-            };
-            if let Some(mode) = mode {
-                auto_fit.entry(ph_type).or_insert_with(|| mode.to_owned());
+            let value = InheritedBodyPr::from_body_pr(body_pr);
+            if !value.is_empty() {
+                // Same-type master placeholders merge field by field: the
+                // first placeholder in document order that sets a field wins.
+                let merged = match map.remove(&ph_type) {
+                    Some(first) => InheritedBodyPr::or(first, &value),
+                    None => value,
+                };
+                map.insert(ph_type, merged);
             }
         }
     }
-    (insets, auto_fit)
-}
-
-/// txStyles style node → the placeholder types it defaults. ECMA-376 §19.3.1.52
-/// txStyles → titleStyle §19.3.1.49 / bodyStyle §19.3.1.5 / otherStyle §19.3.1.35.
-pub(crate) const MASTER_TXSTYLE_PH_TYPES: &[(&str, &[&str])] = &[
-    ("titleStyle", &["title", "ctrTitle"]),
-    ("bodyStyle", &["body", "subTitle", "obj", ""]),
-    ("otherStyle", &["dt", "ftr", "sldNum"]),
-];
-
-/// Parse paragraph alignment from master placeholder shapes' lstStyle > lvl1pPr algn attribute.
-/// Takes the shared, already-parsed master root (see `parse_master_anchors`).
-pub(crate) fn parse_master_alignments(root: roxmltree::Node<'_, '_>) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
-        {
-            let ph_node = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph");
-            if let Some(ph) = ph_node {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(algn) = child(sp, "txBody")
-                    .and_then(|tb| child(tb, "lstStyle"))
-                    .and_then(|ls| child(ls, "lvl1pPr"))
-                    .and_then(|lp| attr(&lp, "algn"))
-                {
-                    map.entry(ph_type).or_insert(algn);
-                }
-            }
-        }
-    }
-    // Fallback: master <p:txStyles> paragraph alignment (ECMA-376 §19.3.1.52
-    // txStyles → titleStyle §19.3.1.49 / bodyStyle §19.3.1.5 / otherStyle §19.3.1.35).
-    // Per-shape lstStyle (scanned above) wins via or_insert; this fills types
-    // whose master placeholder shape carried no explicit algn (the common case —
-    // PowerPoint stores title/body alignment in txStyles, not the shape lstStyle).
-    if let Some(tx_styles) = child(root, "txStyles") {
-        for &(style, types) in MASTER_TXSTYLE_PH_TYPES {
-            if let Some(algn) = child(tx_styles, style)
-                .and_then(|s| child(s, "lvl1pPr"))
-                .and_then(|lp| attr(&lp, "algn"))
-            {
-                for t in types {
-                    map.entry((*t).to_string()).or_insert_with(|| algn.clone());
-                }
-            }
-        }
-    }
+    inherit_master_placeholder_classes(&mut map);
     map
 }
 
-/// Parse master-level default East Asian line-break (eaLnBrk) per placeholder
-/// type from each placeholder shape's lstStyle > lvl1pPr @eaLnBrk
-/// (ECMA-376 §21.1.2.2.7). Mirrors parse_master_alignments. xsd:boolean.
-pub(crate) fn parse_master_ea_ln_brk(root: roxmltree::Node<'_, '_>) -> HashMap<String, bool> {
-    let mut map = HashMap::new();
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
-        {
-            let ph_node = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph");
-            if let Some(ph) = ph_node {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(v) = child(sp, "txBody")
-                    .and_then(|tb| child(tb, "lstStyle"))
-                    .and_then(|ls| child(ls, "lvl1pPr"))
-                    .and_then(|lp| attr(&lp, "eaLnBrk"))
-                {
-                    map.entry(ph_type).or_insert(v == "1" || v == "true");
-                }
-            }
+/// Placeholder classes and the list style whose Latin FACE and SIZE each one
+/// inherits after the layout and master placeholders (ECMA-376 §19.3.1.52
+/// txStyles, §19.2.1.8 defaultTextStyle). Every other list-style property
+/// keeps the txStyles mapping of `tx_style_nodes`.
+///
+/// * title / ctrTitle → master `titleStyle` (§19.3.1.49);
+/// * body / subTitle / obj / typeless → master `bodyStyle` (§19.3.1.5);
+/// * dt / ftr / sldNum → the presentation `defaultTextStyle`.
+///
+/// The last row is observed PowerPoint behaviour, not §19.3.1.35: with a
+/// master whose `otherStyle` named Trebuchet MS 16 pt (lvl1) and Gabriola
+/// 15 pt (lvl2), PowerPoint for Mac rendered date, footer and slide-number
+/// placeholders in the `defaultTextStyle` face and size of the paragraph's
+/// level (Century Gothic 20 pt; lvl2, which named no face, in Arial 20 pt),
+/// on masters with and without txStyles (issue #1620). Non-placeholder text
+/// on the slide, layout and master used `defaultTextStyle` as well, so no
+/// observed face or size came from `otherStyle`. Only face and size were
+/// observable in those controls, so the switch is limited to them.
+pub(crate) const TITLE_CLASS: &[&str] = &["title", "ctrTitle"];
+pub(crate) const BODY_CLASS: &[&str] = &["body", "subTitle", "obj", ""];
+pub(crate) const OTHER_CLASS: &[&str] = &["dt", "ftr", "sldNum"];
+
+/// The class list styles that supply the Latin face and size: `titleStyle` /
+/// `bodyStyle` from the master's effective txStyles (`effective_tx_styles`)
+/// and the presentation `defaultTextStyle` for the other class.
+pub(crate) fn class_style_nodes<'a, 'i>(
+    root: roxmltree::Node<'a, 'i>,
+    default_text_style: Option<roxmltree::Node<'a, 'i>>,
+) -> Vec<(roxmltree::Node<'a, 'i>, &'static [&'static str])> {
+    let mut out = Vec::new();
+    if let Some(tx_styles) = effective_tx_styles(root) {
+        if let Some(n) = child(tx_styles, "titleStyle") {
+            out.push((n, TITLE_CLASS));
+        }
+        if let Some(n) = child(tx_styles, "bodyStyle") {
+            out.push((n, BODY_CLASS));
         }
     }
-    map
+    if let Some(n) = default_text_style {
+        out.push((n, OTHER_CLASS));
+    }
+    out
 }
 
-/// Parse master-level default font sizes from txStyles (titleStyle / bodyStyle / otherStyle)
-/// and from individual placeholder shapes in the master spTree.
-/// Individual shape lstStyle takes priority over txStyles generic defaults.
-pub(crate) fn parse_master_font_sizes(root: roxmltree::Node<'_, '_>) -> HashMap<String, f64> {
-    let mut map = HashMap::new();
-
-    // Scan master spTree placeholder shapes first — per-shape lstStyle is more specific
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
-        {
-            let ph_node = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph");
-            if let Some(ph) = ph_node {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(tx_body) = child(sp, "txBody") {
-                    if let Some(sz) = extract_lvl1_font_size(tx_body) {
-                        map.entry(ph_type).or_insert(sz);
-                    }
-                }
-            }
-        }
-    }
-
-    // p:txStyles > a:titleStyle / a:bodyStyle / a:otherStyle as fallback
-    if let Some(tx_styles) = child(root, "txStyles") {
-        let style_ph_map: &[(&str, &[&str])] = MASTER_TXSTYLE_PH_TYPES;
-        for (style_name, ph_types) in style_ph_map {
-            let sz = child(tx_styles, style_name)
-                .and_then(|sn| child(sn, "lvl1pPr"))
-                .and_then(|lp| child(lp, "defRPr"))
-                .and_then(|rp| attr_f64(&rp, "sz"))
-                .map(|v| v / 100.0);
-            if let Some(fs) = sz {
-                for ph_type in *ph_types {
-                    map.entry(ph_type.to_string()).or_insert(fs);
-                }
-            }
-        }
-    } else {
-        // CT_SlideMaster permits txStyles to be omitted. In that case current
-        // PowerPoint supplies its application-level placeholder defaults:
-        // titles at 44 pt, body/subtitle placeholders at 28 pt, and object
-        // placeholders at 18 pt. Scope these
-        // compatibility defaults to presentation placeholders only; ordinary
-        // text boxes continue through their own authored/theme cascade.
-        for ph_type in ["title", "ctrTitle"] {
-            map.entry(ph_type.to_owned()).or_insert(44.0);
-        }
-        for ph_type in ["body", "subTitle"] {
-            map.entry(ph_type.to_owned()).or_insert(28.0);
-        }
-        for ph_type in ["obj", ""] {
-            map.entry(ph_type.to_owned()).or_insert(18.0);
-        }
-    }
-
-    map
+/// The master txStyles class mapping for every list-style property other than
+/// the Latin face and size: title/ctrTitle → titleStyle, body/subTitle/obj →
+/// bodyStyle, dt/ftr/sldNum → otherStyle (ECMA-376 §19.3.1.52). The #1620
+/// controls only evidence the face and size of the other class (which follow
+/// `class_style_nodes`), so the other properties keep this mapping.
+pub(crate) fn tx_style_nodes<'a, 'i>(
+    root: roxmltree::Node<'a, 'i>,
+) -> Vec<(roxmltree::Node<'a, 'i>, &'static [&'static str])> {
+    let Some(tx_styles) = effective_tx_styles(root) else {
+        return Vec::new();
+    };
+    [
+        ("titleStyle", TITLE_CLASS),
+        ("bodyStyle", BODY_CLASS),
+        ("otherStyle", OTHER_CLASS),
+    ]
+    .into_iter()
+    .filter_map(|(name, types)| child(tx_styles, name).map(|n| (n, types)))
+    .collect()
 }
 
-/// Default Latin typefaces from master placeholder lstStyle/txStyles. The
-/// specific placeholder shape wins over the generic title/body/other style,
-/// matching the font-size cascade above (ECMA-376 §19.3.1.52 and
-/// §21.1.2.3.7). Theme tokens are resolved against this master's theme.
-pub(crate) fn parse_master_font_families(
+/// The title and body styles PowerPoint applies to a master without
+/// `p:txStyles`, which CT_SlideMaster makes optional (ECMA-376 §19.3.1.42).
+///
+/// Observed (issues #1435, #1620, #1630; PowerPoint's reference PDF export):
+/// on masters without txStyles - with and without master placeholders, under
+/// two themes - every measured title and body paragraph at levels 1-5 was laid
+/// out exactly like the same text on a master whose txStyles spelled out:
+/// * title level 1: theme major Latin, 44 pt, line spacing 90 %, no space
+///   before, no bullet. Deeper title levels have no entry: they rendered in
+///   Arial 18 pt with single spacing and no indent, the hard defaults;
+/// * body levels 1-5: theme minor Latin at 28 / 24 / 20 / 18 / 18 pt, line
+///   spacing 90 %, space before 10 pt at level 1 and 5 pt below, a U+2022
+///   bullet, marL 0.25" plus 0.5" per level with a 0.25" hanging indent.
+///   PowerPoint's template names Arial for the bullet; a synthesized style
+///   names no face (no font is a library default), so the bullet follows the
+///   text's font (`buFontTx`, §21.1.2.4.7), which the document's theme
+///   selects.
+///
+/// * colour: title, subTitle and body text with no fill of its own rendered
+///   the theme tx1 through the slide's colour map (a dk1 of 10263F against
+///   the 000000 hard default), the default template's `schemeClr tx1` fill.
+///
+/// ctrTitle takes the title style and obj / subTitle / typeless the body style
+/// (`class_style_nodes`). These are the values of PowerPoint's default
+/// template. A supplementary control measured levels 6-9 the same way: body
+/// levels 6-9 continue at marL + 0.5" per level, 18 pt, 90 %, 5 pt before
+/// with the same bullet, and title levels 6-9 stay at the hard defaults; both
+/// laid out identically to a master with the template txStyles spelled out.
+/// No otherStyle is synthesized: no control observed one.
+const BUILT_IN_TX_STYLES: &str = concat!(
+    r#"<p:txStyles xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+    r#"<p:titleStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="90000"/></a:lnSpc>"#,
+    r#"<a:spcBef><a:spcPct val="0"/></a:spcBef><a:buNone/>"#,
+    r#"<a:defRPr sz="4400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>"#,
+    r#"<p:bodyStyle>"#,
+    r#"<a:lvl1pPr marL="228600" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="1000"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="2800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr>"#,
+    r#"<a:lvl2pPr marL="685800" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="2400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl2pPr>"#,
+    r#"<a:lvl3pPr marL="1143000" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl3pPr>"#,
+    r#"<a:lvl4pPr marL="1600200" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl4pPr>"#,
+    r#"<a:lvl5pPr marL="2057400" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl5pPr>"#,
+    r#"<a:lvl6pPr marL="2514600" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl6pPr>"#,
+    r#"<a:lvl7pPr marL="2971800" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl7pPr>"#,
+    r#"<a:lvl8pPr marL="3429000" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl8pPr>"#,
+    r#"<a:lvl9pPr marL="3886200" indent="-228600"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef><a:buFontTx/><a:buChar char="•"/><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl9pPr>"#,
+    r#"</p:bodyStyle></p:txStyles>"#,
+);
+
+static BUILT_IN_TX_STYLES_DOC: std::sync::LazyLock<roxmltree::Document<'static>> =
+    std::sync::LazyLock::new(|| {
+        roxmltree::Document::parse(BUILT_IN_TX_STYLES).expect("built-in txStyles is well-formed")
+    });
+
+/// The master's `p:txStyles`, or `BUILT_IN_TX_STYLES` when it has none.
+pub(crate) fn effective_tx_styles<'a, 'i>(
+    root: roxmltree::Node<'a, 'i>,
+) -> Option<roxmltree::Node<'a, 'i>> {
+    child(root, "txStyles").or_else(|| Some(BUILT_IN_TX_STYLES_DOC.root_element()))
+}
+
+/// A master placeholder's `txBody/lstStyle`.
+fn placeholder_list_style<'a, 'i>(sp: roxmltree::Node<'a, 'i>) -> Option<roxmltree::Node<'a, 'i>> {
+    child(sp, "txBody").and_then(|tb| child(tb, "lstStyle"))
+}
+
+/// Master placeholder shapes as (effective type, shape) in document order.
+fn master_placeholder_shapes<'a, 'i>(
+    root: roxmltree::Node<'a, 'i>,
+    with_placeholders: bool,
+) -> Vec<(String, roxmltree::Node<'a, 'i>)> {
+    if !with_placeholders {
+        return Vec::new();
+    }
+    let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) else {
+        return Vec::new();
+    };
+    sp_tree
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "sp")
+        .filter_map(|sp| {
+            let ph = sp
+                .descendants()
+                .find(|n| n.is_element() && n.tag_name().name() == "ph")?;
+            Some((attr(&ph, "type").unwrap_or_default(), sp))
+        })
+        .collect()
+}
+
+/// A master normally carries one title and one body placeholder. A layout or
+/// slide placeholder of another type in the same class inherits that master
+/// placeholder, as placeholder boxes already do (`LayoutPlaceholders::lookup`,
+/// obj → master body per §19.7.9). Observed for text (issue #1620): an obj
+/// slot took the master body placeholder's face and its buNone, not the
+/// bodyStyle face and bullet. Applied to the face, size, `bodyPr` (anchor,
+/// insets), the paragraph-level maps and the other character properties.
+const MASTER_PLACEHOLDER_CLASSES: [(&str, &[&str]); 2] =
+    [("title", &["ctrTitle"]), ("body", &["subTitle", "obj", ""])];
+
+fn inherit_master_placeholder_classes<T: Clone>(map: &mut HashMap<String, T>) {
+    for (source, targets) in MASTER_PLACEHOLDER_CLASSES {
+        if let Some(value) = map.get(source).cloned() {
+            for target in targets {
+                map.entry((*target).to_owned())
+                    .or_insert_with(|| value.clone());
+            }
+        }
+    }
+}
+
+/// Per-list-level Latin faces from the master, keyed by placeholder type: the
+/// master placeholder lstStyle wins per level over the class list style
+/// (ECMA-376 §19.3.1.52, §21.1.2.3.7). Tokens resolve against this master's
+/// theme, never the presentation-level theme: with a second master on its own
+/// theme, `+mj-lt` / `+mn-lt` text rendered in that master's fonts (#1620).
+pub(crate) fn parse_master_level_faces(
     root: roxmltree::Node<'_, '_>,
     theme: &HashMap<String, String>,
-) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let read_family = |def_rpr: roxmltree::Node<'_, '_>| {
-        child(def_rpr, "latin")
-            .and_then(|latin| attr(&latin, "typeface"))
-            .map(|face| resolve_theme_typeface(&face, theme))
-    };
+    default_text_style: Option<roxmltree::Node<'_, '_>>,
+) -> HashMap<String, LevelFaces> {
+    parse_master_level_faces_tier(root, theme, default_text_style, true)
+}
 
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
-        {
-            if let Some(ph) = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph")
-            {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(family) = child(sp, "txBody")
-                    .and_then(|tb| child(tb, "lstStyle"))
-                    .and_then(|ls| child(ls, "lvl1pPr"))
-                    .and_then(|lp| child(lp, "defRPr"))
-                    .and_then(read_family)
-                {
-                    map.entry(ph_type).or_insert(family);
-                }
+pub(crate) fn parse_master_level_faces_tier(
+    root: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    default_text_style: Option<roxmltree::Node<'_, '_>>,
+    with_placeholders: bool,
+) -> HashMap<String, LevelFaces> {
+    let mut map: HashMap<String, LevelFaces> = HashMap::new();
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(tx_body) = child(sp, "txBody") {
+            let faces = extract_level_faces(tx_body, theme);
+            if has_any_level_face(&faces) {
+                map.entry(ph_type).or_insert(faces);
             }
         }
     }
-
-    if let Some(tx_styles) = child(root, "txStyles") {
-        for &(style_name, ph_types) in MASTER_TXSTYLE_PH_TYPES {
-            if let Some(family) = child(tx_styles, style_name)
-                .and_then(|style| child(style, "lvl1pPr"))
-                .and_then(|lp| child(lp, "defRPr"))
-                .and_then(read_family)
-            {
-                for ph_type in ph_types {
-                    map.entry((*ph_type).to_owned())
-                        .or_insert_with(|| family.clone());
-                }
+    inherit_master_placeholder_classes(&mut map);
+    let generic: Vec<(LevelFaces, &[&str])> = class_style_nodes(root, default_text_style)
+        .into_iter()
+        .map(|(style, types)| (read_level_faces(style, theme), types))
+        .collect();
+    for (faces, types) in generic {
+        for t in types {
+            let merged = merge_level_faces(map.get(*t).unwrap_or(&LevelFaces::default()), &faces);
+            if has_any_level_face(&merged) {
+                map.insert((*t).to_owned(), merged);
             }
         }
     }
     map
 }
 
-/// Per-list-level default font sizes from the master, keyed by ph_type. Mirrors
-/// `parse_master_font_sizes` but captures every list level (lvl1pPr..lvl9pPr) so
-/// nested bullets inherit the correct shrinking sizes (ECMA-376 §21.1.2.4),
-/// not just the level-1 size. Per-shape lstStyle wins over the generic txStyles.
+/// Per-list-level default font sizes from the master, keyed by ph_type. The
+/// master placeholder lstStyle wins per level over the class list style; a
+/// level neither names stays `None` (hard default 18 pt, not the level-1 size:
+/// a body paragraph at lvl2 of a bodyStyle that defined only lvl1 rendered at
+/// 18 pt in PowerPoint, issue #1620).
 pub(crate) fn parse_master_level_font_sizes(
     root: roxmltree::Node<'_, '_>,
+    default_text_style: Option<roxmltree::Node<'_, '_>>,
+) -> HashMap<String, LevelFontSizes> {
+    parse_master_level_font_sizes_tier(root, default_text_style, true)
+}
+
+pub(crate) fn parse_master_level_font_sizes_tier(
+    root: roxmltree::Node<'_, '_>,
+    default_text_style: Option<roxmltree::Node<'_, '_>>,
+    with_placeholders: bool,
 ) -> HashMap<String, LevelFontSizes> {
     let mut map: HashMap<String, LevelFontSizes> = HashMap::new();
-
-    // Per-shape lstStyle first (more specific).
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
-        {
-            if let Some(ph) = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph")
-            {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(tx_body) = child(sp, "txBody") {
-                    let sizes = extract_level_font_sizes(tx_body);
-                    if has_any_level_size(&sizes) {
-                        map.entry(ph_type).or_insert(sizes);
-                    }
-                }
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(tx_body) = child(sp, "txBody") {
+            let sizes = extract_level_font_sizes(tx_body);
+            if has_any_level_size(&sizes) {
+                map.entry(ph_type).or_insert(sizes);
             }
         }
     }
-
-    // txStyles fallback.
-    if let Some(tx_styles) = child(root, "txStyles") {
-        let style_ph_map: &[(&str, &[&str])] = MASTER_TXSTYLE_PH_TYPES;
-        for (style_name, ph_types) in style_ph_map {
-            if let Some(style_node) = child(tx_styles, style_name) {
-                let sizes = read_level_font_sizes(style_node);
-                if has_any_level_size(&sizes) {
-                    for ph_type in *ph_types {
-                        map.entry(ph_type.to_string()).or_insert(sizes);
-                    }
-                }
+    inherit_master_placeholder_classes(&mut map);
+    let generic: Vec<(LevelFontSizes, &[&str])> = class_style_nodes(root, default_text_style)
+        .into_iter()
+        .map(|(style, types)| (read_level_font_sizes(style), types))
+        .collect();
+    for (sizes, types) in generic {
+        for t in types {
+            let merged = merge_level_sizes(map.get(*t).unwrap_or(&[None; 9]), &sizes);
+            if has_any_level_size(&merged) {
+                map.insert((*t).to_owned(), merged);
             }
         }
     }
-
     map
 }
 
 /// Per-list-level default run colours from the master placeholder cascade.
 /// Per-placeholder list styles win per level; missing levels fall back to the
-/// matching master txStyles category.
+/// matching class list style.
 pub(crate) fn parse_master_level_colors(
     root: roxmltree::Node<'_, '_>,
     theme: &HashMap<String, String>,
 ) -> HashMap<String, LevelColors> {
+    parse_master_level_colors_tier(root, theme, true)
+}
+
+pub(crate) fn parse_master_level_colors_tier(
+    root: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    with_placeholders: bool,
+) -> HashMap<String, LevelColors> {
     let mut specific: HashMap<String, LevelColors> = HashMap::new();
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
-        {
-            if let Some(ph) = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph")
-            {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(tx_body) = child(sp, "txBody") {
-                    let colors = extract_level_colors(tx_body, theme);
-                    if has_any_level_color(&colors) {
-                        specific.entry(ph_type).or_insert(colors);
-                    }
-                }
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(tx_body) = child(sp, "txBody") {
+            let colors = extract_level_colors(tx_body, theme);
+            if has_any_level_color(&colors) {
+                specific.entry(ph_type).or_insert(colors);
             }
         }
     }
 
     let mut generic: HashMap<String, LevelColors> = HashMap::new();
-    if let Some(tx_styles) = child(root, "txStyles") {
-        for (style_name, ph_types) in MASTER_TXSTYLE_PH_TYPES {
-            if let Some(style_node) = child(tx_styles, style_name) {
-                let colors = read_level_colors(style_node, theme);
-                if has_any_level_color(&colors) {
-                    for ph_type in *ph_types {
-                        generic.insert((*ph_type).to_owned(), colors.clone());
-                    }
-                }
+    for (style_node, ph_types) in tx_style_nodes(root) {
+        let colors = read_level_colors(style_node, theme);
+        if has_any_level_color(&colors) {
+            for ph_type in ph_types {
+                generic.insert((*ph_type).to_owned(), colors.clone());
             }
         }
     }
@@ -1288,80 +1243,171 @@ pub(crate) fn parse_master_level_colors(
     specific
 }
 
-/// Per-list-level paragraph indents (`marL`/`marR`/`indent`, EMU) from the master,
-/// keyed by ph_type. Mirrors `parse_master_level_font_sizes` exactly (same per-shape
-/// lstStyle then `txStyles` tiers via `MASTER_TXSTYLE_PH_TYPES`): a master body
-/// `<a:lvlNpPr@marL>` is what a slide body paragraph with no own `marL` inherits
-/// (ECMA-376 §21.1.2.4.13). KNOWN SHARED GAP: no presentation `defaultTextStyle`
-/// tier (§19.2.1.8, the lowest authored fallback) — the parser reads it for neither
-/// indents nor font sizes nor bullets, so this stays at parity rather than adding a
-/// tier only here; closing it is a separate cross-cutting change.
+/// Per-level CT_TextCharacterProperties from the master placeholder lstStyle
+/// and txStyles (`tx_style_nodes`). Merge each property so a partial master
+/// placeholder defRPr still receives the omitted fields from its matching
+/// txStyle (§21.1.2.4). The Latin face and size of these levels are replaced
+/// by the resolved chain in shape.rs.
+pub(crate) fn parse_master_level_run_properties(
+    root: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    master_rels: &HashMap<String, String>,
+    master_part: &str,
+) -> MasterLevelRunProperties {
+    parse_master_level_run_properties_tier(root, theme, master_rels, master_part, true)
+}
+
+pub(crate) fn parse_master_level_run_properties_tier(
+    root: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    master_rels: &HashMap<String, String>,
+    master_part: &str,
+    with_placeholders: bool,
+) -> MasterLevelRunProperties {
+    let mut specific = HashMap::new();
+    let mut styles: HashMap<String, LevelRunProperties> = HashMap::new();
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(body) = child(sp, "txBody") {
+            let props = extract_level_run_properties_with_rels(body, theme, master_rels)
+                .map(|p| p.with_part_targets(master_part));
+            if has_any_level_run_properties(&props) {
+                specific.entry(ph_type).or_insert(props);
+            }
+        }
+    }
+    // Observed (#1620 controls): an obj and a typeless slot bound to a layout
+    // slot took the master BODY placeholder's colour, bold, italic, underline
+    // and caps, exactly like a body slot.
+    inherit_master_placeholder_classes(&mut specific);
+    for (style, ph_types) in tx_style_nodes(root) {
+        let props = read_level_run_properties_with_rels(style, theme, master_rels)
+            .map(|p| p.with_part_targets(master_part));
+        if has_any_level_run_properties(&props) {
+            for ph_type in ph_types {
+                styles.insert((*ph_type).to_owned(), props.clone());
+                specific
+                    .entry((*ph_type).to_owned())
+                    .and_modify(|own| *own = merge_level_run_properties(own, &props))
+                    .or_insert_with(|| props.clone());
+            }
+        }
+    }
+    let share = |levels: HashMap<String, LevelRunProperties>| {
+        levels
+            .into_iter()
+            .map(|(key, value)| (key, value.into()))
+            .collect()
+    };
+    MasterLevelRunProperties {
+        placeholders: share(specific),
+        styles: share(styles),
+    }
+}
+
+/// Master character properties per placeholder type, in two tiers.
+/// `placeholders`: the master placeholder lstStyle merged over txStyles, for a
+/// slide placeholder bound to a layout slot. `styles`: txStyles alone, for a
+/// slide placeholder whose idx has NO layout slot. Observed (#1620 controls):
+/// body, obj and typeless placeholders with an unmatched idx took bodyStyle's
+/// colour, bold, italic, underline and caps and NOT those of the master body
+/// placeholder's lstStyle, while the same types bound to a layout slot took
+/// the master placeholder's values.
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct MasterLevelRunProperties {
+    pub(crate) placeholders: HashMap<String, SharedLevelRunProperties>,
+    pub(crate) styles: HashMap<String, SharedLevelRunProperties>,
+}
+
+/// Per-list-level paragraph indents (`marL`/`marR`/`indent`, EMU) from the
+/// master, keyed by ph_type: master placeholder lstStyle, then the class list
+/// style (ECMA-376 §21.1.2.4.13).
 pub(crate) fn parse_master_level_indents(
     root: roxmltree::Node<'_, '_>,
 ) -> HashMap<String, LevelIndents> {
+    parse_master_level_indents_tier(root, true)
+}
+
+pub(crate) fn parse_master_level_indents_tier(
+    root: roxmltree::Node<'_, '_>,
+    with_placeholders: bool,
+) -> HashMap<String, LevelIndents> {
     let mut map: HashMap<String, LevelIndents> = HashMap::new();
-
-    // Per-shape lstStyle first (more specific).
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
-        {
-            if let Some(ph) = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph")
-            {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(tx_body) = child(sp, "txBody") {
-                    let indents = extract_level_indents(tx_body);
-                    if has_any_level_indent(&indents) {
-                        map.entry(ph_type).or_insert(indents);
-                    }
-                }
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(tx_body) = child(sp, "txBody") {
+            let indents = extract_level_indents(tx_body);
+            if has_any_level_indent(&indents) {
+                map.entry(ph_type).or_insert(indents);
             }
         }
     }
-
-    // txStyles fallback.
-    if let Some(tx_styles) = child(root, "txStyles") {
-        let style_ph_map: &[(&str, &[&str])] = MASTER_TXSTYLE_PH_TYPES;
-        for (style_name, ph_types) in style_ph_map {
-            if let Some(style_node) = child(tx_styles, style_name) {
-                let indents = read_level_indents(style_node);
-                if has_any_level_indent(&indents) {
-                    for ph_type in *ph_types {
-                        map.entry(ph_type.to_string()).or_insert(indents);
-                    }
-                }
+    inherit_master_placeholder_classes(&mut map);
+    for (style_node, ph_types) in tx_style_nodes(root) {
+        let indents = read_level_indents(style_node);
+        if has_any_level_indent(&indents) {
+            // Per level and axis: a master placeholder that indents only
+            // some levels keeps the class style's other levels (§21.1.2.4).
+            for ph_type in ph_types {
+                map.entry(ph_type.to_string())
+                    .and_modify(|existing| *existing = merge_level_indents(existing, &indents))
+                    .or_insert(indents);
             }
         }
-    } else {
-        // Office application defaults observed with an omitted txStyles tier:
-        // level-1 body/subtitle paragraphs use an 18 pt hanging gutter. Only
-        // this observed boundary is synthesized; object/content placeholders
-        // and deeper levels remain unstyled.
-        let mut level_one: LevelIndents = Default::default();
-        level_one[0].mar_l = Some(228_600);
-        level_one[0].indent = Some(-228_600);
-        for ph_type in ["body", "subTitle"] {
-            map.entry(ph_type.to_owned()).or_insert(level_one);
-        }
     }
-
     map
 }
 
-/// Per-list-level bullets from the master, keyed by ph_type. Mirrors
-/// `parse_master_level_font_sizes`: a master body placeholder's `<a:buChar>` (or
-/// the `bodyStyle` `<a:lvlNpPr>` bullets) is what a slide body paragraph with no
-/// explicit bullet inherits (ECMA-376 §19.7.10 / §21.1.2.4). Per-shape lstStyle
-/// wins over the generic txStyles.
+/// PowerPoint PDF controls (issue #2376) resolve the master placeholder's
+/// tabs over its class style for bound slots. Unmatched idx values see only
+/// the class style. The same master placeholder classes as indents apply.
+fn parse_master_level_tabs(
+    root: roxmltree::Node<'_, '_>,
+    with_placeholders: bool,
+) -> HashMap<String, LevelTabs> {
+    let mut map = HashMap::new();
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(style) = placeholder_list_style(sp) {
+            let tabs = read_level_tabs(style);
+            if has_any_level_tab(&tabs) {
+                map.entry(ph_type).or_insert(tabs);
+            }
+        }
+    }
+    inherit_master_placeholder_classes(&mut map);
+    for (style, ph_types) in tx_style_nodes(root) {
+        let tabs = read_level_tabs(style);
+        if has_any_level_tab(&tabs) {
+            for &ph_type in ph_types {
+                map.entry(ph_type.to_owned())
+                    .and_modify(|existing| {
+                        *existing = merge_level_tabs(std::mem::take(existing), &tabs);
+                    })
+                    .or_insert_with(|| tabs.clone());
+            }
+        }
+    }
+    map
+}
+
+/// Per-list-level bullets from the master, keyed by ph_type: a master
+/// placeholder's lstStyle bullets merged per group over the class list style
+/// (ECMA-376 §19.7.10 / §21.1.2.4).
 pub(crate) fn parse_master_level_bullets(
     root: roxmltree::Node<'_, '_>,
     theme: &HashMap<String, String>,
     master_rels: &HashMap<String, String>,
-    master_dir: &str,
+    master_part: &str,
     zip: &mut PptxZip,
+) -> HashMap<String, LevelBullets> {
+    parse_master_level_bullets_tier(root, theme, master_rels, master_part, zip, true)
+}
+
+pub(crate) fn parse_master_level_bullets_tier(
+    root: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    master_rels: &HashMap<String, String>,
+    master_part: &str,
+    zip: &mut PptxZip,
+    with_placeholders: bool,
 ) -> HashMap<String, LevelBullets> {
     let mut map: HashMap<String, LevelBullets> = HashMap::new();
 
@@ -1369,235 +1415,372 @@ pub(crate) fn parse_master_level_bullets(
     // part directory (ECMA-376 §21.1.2.4.2), mirroring the master background.
     let mut resolve_blip = |rid: &str| -> Option<String> {
         let target = master_rels.get(rid)?;
-        let path = resolve_path(master_dir, target);
-        // Verify the part exists so a listed-but-missing rId yields None and the
-        // bullet falls through to Bullet::Inherit (matches the variant's doc
-        // comment), mirroring the master background resolver. `index_for_name`
-        // checks the central directory only (no inflate), unlike the former
-        // `read_zip_bytes` which decompressed the entry just to discard it.
+        let path = resolve_path(master_part, target);
+        // Existence check only (central directory, no inflate): a listed but
+        // missing rId falls through to Bullet::Inherit.
         zip.index_for_name(&path)?;
         Some(path)
     };
 
-    // Per-shape lstStyle first (more specific).
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
-        {
-            if let Some(ph) = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph")
-            {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(tx_body) = child(sp, "txBody") {
-                    let bullets = extract_level_bullets(tx_body, theme, &mut resolve_blip);
-                    if has_any_level_bullet(&bullets) {
-                        map.entry(ph_type).or_insert(bullets);
-                    }
-                }
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(tx_body) = child(sp, "txBody") {
+            let bullets = extract_level_bullets(tx_body, theme, &mut resolve_blip);
+            if has_any_level_bullet(&bullets) {
+                map.entry(ph_type).or_insert(bullets);
             }
         }
     }
 
-    // txStyles fallback. Within the master tier the per-shape placeholder
-    // `lstStyle` (above) is MORE specific than the generic `txStyles`, but the
-    // two are still resolved per-group: a per-shape entry that declares only a
-    // marker inherits its colour/size/font from the matching `txStyles` level
-    // (ECMA-376 §21.1.2.4 — the four bullet groups inherit independently). So
-    // merge the existing per-shape entry (primary) over the txStyles bullets
-    // (fallback) rather than dropping txStyles wholesale.
-    if let Some(tx_styles) = child(root, "txStyles") {
-        let style_ph_map: &[(&str, &[&str])] = MASTER_TXSTYLE_PH_TYPES;
-        for (style_name, ph_types) in style_ph_map {
-            if let Some(style_node) = child(tx_styles, style_name) {
-                let bullets = read_level_bullets(style_node, theme, &mut resolve_blip);
-                if has_any_level_bullet(&bullets) {
-                    for ph_type in *ph_types {
-                        map.entry(ph_type.to_string())
-                            .and_modify(|existing| {
-                                *existing = merge_level_bullets(existing, &bullets)
-                            })
-                            .or_insert_with(|| bullets.clone());
-                    }
-                }
+    // An obj slot took the master body placeholder's buNone, not the
+    // bodyStyle bullet (#1620 controls).
+    inherit_master_placeholder_classes(&mut map);
+    // txStyles fallback, resolved per bullet group: a per-shape entry that
+    // declares only a marker inherits its colour/size/font from the matching
+    // txStyles level (ECMA-376 §21.1.2.4, the four groups are independent).
+    for (style_node, ph_types) in tx_style_nodes(root) {
+        let bullets = read_level_bullets(style_node, theme, &mut resolve_blip);
+        if has_any_level_bullet(&bullets) {
+            for ph_type in ph_types {
+                map.entry(ph_type.to_string())
+                    .and_modify(|existing| *existing = merge_level_bullets(existing, &bullets))
+                    .or_insert_with(|| bullets.clone());
             }
         }
-    } else {
-        // Office application defaults observed with an omitted txStyles tier:
-        // level-1 body/subtitle paragraphs use a round bullet. Keep every
-        // decoration group inherited so marker colour/size/typeface follows
-        // the resolved text, and do not extrapolate to object/deeper levels.
-        let mut level_one = empty_level_bullets();
-        level_one[0].marker = Some(BuMarker::Char("•".to_owned()));
-        for ph_type in ["body", "subTitle"] {
-            map.entry(ph_type.to_owned())
-                .or_insert_with(|| level_one.clone());
-        }
     }
-
     map
 }
 
-/// Parse default bold/italic from master txStyles (titleStyle / bodyStyle / otherStyle)
-/// > lvl1pPr > defRPr @b and @i. Keyed by ph_type.
-/// > Only populated when the attribute is explicitly present on the master.
-type MasterTxStyleRunProperties = (
-    HashMap<String, bool>,
-    HashMap<String, bool>,
-    HashMap<String, String>,
-    HashMap<String, Reflection>,
-);
-
-pub(crate) fn parse_master_txstyle_run_properties(
-    root: roxmltree::Node<'_, '_>,
-) -> MasterTxStyleRunProperties {
-    let mut bold_map: HashMap<String, bool> = HashMap::new();
-    let mut italic_map: HashMap<String, bool> = HashMap::new();
-    // ECMA-376 §21.1.2.3.9, ST_TextCapsType §20.1.10.64: cap="all"/"small"
-    // on the master txStyles defRPr —
-    // e.g. a template titleStyle with cap="all" upper-cases every title.
-    let mut caps_map: HashMap<String, String> = HashMap::new();
-    let mut reflection_map: HashMap<String, Reflection> = HashMap::new();
-    let Some(tx_styles) = child(root, "txStyles") else {
-        return (bold_map, italic_map, caps_map, reflection_map);
-    };
-    let style_ph_map: &[(&str, &[&str])] = MASTER_TXSTYLE_PH_TYPES;
-    for (style_name, ph_types) in style_ph_map {
-        let def_rpr = child(tx_styles, style_name)
-            .and_then(|sn| child(sn, "lvl1pPr"))
-            .and_then(|lp| child(lp, "defRPr"));
-        let b = def_rpr
-            .and_then(|rp| attr(&rp, "b"))
-            .map(|v| v == "1" || v == "true");
-        let i = def_rpr
-            .and_then(|rp| attr(&rp, "i"))
-            .map(|v| v == "1" || v == "true");
-        let c = def_rpr
-            .and_then(|rp| attr(&rp, "cap"))
-            .filter(|v| v == "all" || v == "small");
-        let reflection = def_rpr
-            .and_then(|rp| child(rp, "effectLst"))
-            .and_then(parse_reflection);
-        if let Some(bv) = b {
-            for t in *ph_types {
-                bold_map.entry(t.to_string()).or_insert(bv);
-            }
-        }
-        if let Some(iv) = i {
-            for t in *ph_types {
-                italic_map.entry(t.to_string()).or_insert(iv);
-            }
-        }
-        if let Some(cv) = c {
-            for t in *ph_types {
-                caps_map.entry(t.to_string()).or_insert(cv.clone());
-            }
-        }
-        if let Some(value) = reflection {
-            for t in *ph_types {
-                reflection_map
-                    .entry(t.to_string())
-                    .or_insert_with(|| value.clone());
-            }
-        }
-    }
-    (bold_map, italic_map, caps_map, reflection_map)
-}
-
-/// Parse default text color from master txStyles (titleStyle/bodyStyle/otherStyle)
-/// > lvl1pPr > defRPr > solidFill, and from per-placeholder shapes in the master spTree's
-/// > txBody > lstStyle > lvl1pPr > defRPr > solidFill. Keyed by ph_type.
-/// > Shape-level lstStyle takes priority over txStyles generic defaults.
+/// Parse default text color from the master placeholder lstStyle > lvl1pPr >
+/// defRPr, then the class list styles. Keyed by ph_type.
 pub(crate) fn parse_master_txstyle_color(
     root: roxmltree::Node<'_, '_>,
     theme: &HashMap<String, String>,
 ) -> HashMap<String, String> {
+    parse_master_txstyle_color_tier(root, theme, true)
+}
+
+pub(crate) fn parse_master_txstyle_color_tier(
+    root: roxmltree::Node<'_, '_>,
+    theme: &HashMap<String, String>,
+    with_placeholders: bool,
+) -> HashMap<String, String> {
     let mut map: HashMap<String, String> = HashMap::new();
-
-    // Scan master spTree placeholder shapes first — per-shape lstStyle is more specific.
-    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
-        for sp in sp_tree
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
+    for (ph_type, sp) in master_placeholder_shapes(root, with_placeholders) {
+        if let Some(color) = child(sp, "txBody")
+            .and_then(|tb| child(tb, "lstStyle"))
+            .and_then(|ls| child(ls, "lvl1pPr"))
+            .and_then(|lp| child(lp, "defRPr"))
+            .and_then(|rp| text_property_color(rp, theme))
         {
-            let ph_node = sp
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "ph");
-            if let Some(ph) = ph_node {
-                let ph_type = attr(&ph, "type").unwrap_or_default();
-                if let Some(color) = child(sp, "txBody")
-                    .and_then(|tb| child(tb, "lstStyle"))
-                    .and_then(|ls| child(ls, "lvl1pPr"))
-                    .and_then(|lp| child(lp, "defRPr"))
-                    .and_then(|rp| text_property_color(rp, theme))
-                {
-                    map.entry(ph_type).or_insert(color);
-                }
+            map.entry(ph_type).or_insert(color);
+        }
+    }
+    // Authored txStyles only: the built-in template styles of a master
+    // without them colour their own list levels (`parse_master_level_colors`),
+    // and a title's level-1 fill must not become the default of its deeper
+    // levels, which keep the hard default.
+    let authored_tx_styles = child(root, "txStyles").is_some();
+    for (style_node, ph_types) in tx_style_nodes(root)
+        .into_iter()
+        .filter(|_| authored_tx_styles)
+    {
+        if let Some(color) = child(style_node, "lvl1pPr")
+            .and_then(|lp| child(lp, "defRPr"))
+            .and_then(|rp| text_property_color(rp, theme))
+        {
+            for ph_type in ph_types {
+                map.entry(ph_type.to_string()).or_insert(color.clone());
             }
         }
     }
-
-    // Fall back to p:txStyles > titleStyle/bodyStyle/otherStyle > lvl1pPr > defRPr > solidFill.
-    if let Some(tx_styles) = child(root, "txStyles") {
-        let style_ph_map: &[(&str, &[&str])] = MASTER_TXSTYLE_PH_TYPES;
-        for (style_name, ph_types) in style_ph_map {
-            if let Some(color) = child(tx_styles, style_name)
-                .and_then(|sn| child(sn, "lvl1pPr"))
-                .and_then(|lp| child(lp, "defRPr"))
-                .and_then(|rp| text_property_color(rp, theme))
-            {
-                for ph_type in *ph_types {
-                    map.entry(ph_type.to_string()).or_insert(color.clone());
-                }
-            }
-        }
-    }
-
     map
 }
 
-/// Parse default paragraph spacing from master txStyles.
-/// Returns (space_before_map, space_after_map, line_spacing_map) keyed by ph_type string.
-/// space_before/after values are in hundredths of a point (same as Paragraph.space_before/after).
-/// Note: line_spacing_map is intentionally NOT populated. Inheriting txStyles lnSpc hurts VRT
-/// scores because our font substitutes (sans-serif) have different em-square metrics than the
-/// original Aptos font, so applying the master's 120% line spacing over-expands text layout.
-pub(crate) fn parse_master_txstyle_spacing(
+/// Per-level paragraph properties (`LevelParagraphs`) from the master, keyed by ph_type: a master placeholder's lstStyle (with the class mapping
+/// of `MASTER_PLACEHOLDER_CLASSES`) wins per level and property over the
+/// txStyles class style.
+pub(crate) fn parse_master_level_paragraphs(
     root: roxmltree::Node<'_, '_>,
-) -> (
-    HashMap<String, i64>,
-    HashMap<String, i64>,
-    HashMap<String, f64>,
-) {
-    let mut before_map: HashMap<String, i64> = HashMap::new();
-    let mut after_map: HashMap<String, i64> = HashMap::new();
-    let line_map: HashMap<String, f64> = HashMap::new(); // intentionally not populated
-    let tx_styles = match child(root, "txStyles") {
-        Some(n) => n,
-        None => return (before_map, after_map, line_map),
-    };
-    let style_ph_map: &[(&str, &[&str])] = MASTER_TXSTYLE_PH_TYPES;
-    for (style_name, ph_types) in style_ph_map {
-        let lvl1 = child(tx_styles, style_name).and_then(|sn| child(sn, "lvl1pPr"));
-        let spc_before = lvl1
-            .and_then(|lp| child(lp, "spcBef"))
-            .and_then(|s| child(s, "spcPts").and_then(|n| attr_i64(&n, "val")));
-        let spc_after = lvl1
-            .and_then(|lp| child(lp, "spcAft"))
-            .and_then(|s| child(s, "spcPts").and_then(|n| attr_i64(&n, "val")));
-        if let Some(v) = spc_before {
-            for ph_type in *ph_types {
-                before_map.entry(ph_type.to_string()).or_insert(v);
-            }
+) -> HashMap<String, LevelParagraphs> {
+    parse_master_level_paragraphs_tier(root, true)
+}
+
+pub(crate) fn parse_master_level_paragraphs_tier(
+    root: roxmltree::Node<'_, '_>,
+    with_placeholders: bool,
+) -> HashMap<String, LevelParagraphs> {
+    let mut map: HashMap<String, LevelParagraphs> = HashMap::new();
+    let mut read = |list_style: Option<roxmltree::Node<'_, '_>>, types: &[&str]| {
+        let Some(levels) = list_style
+            .map(LevelParagraphs::read)
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        for ph_type in types {
+            let entry = map.entry((*ph_type).to_owned()).or_default();
+            *entry = entry.or(&levels);
         }
-        if let Some(v) = spc_after {
-            for ph_type in *ph_types {
-                after_map.entry(ph_type.to_string()).or_insert(v);
-            }
+    };
+    // Master placeholder lstStyle first (with the class mapping), then txStyles.
+    let placeholders = master_placeholder_shapes(root, with_placeholders);
+    for (ph_type, sp) in &placeholders {
+        read(placeholder_list_style(*sp), &[ph_type.as_str()]);
+    }
+    for (source, targets) in MASTER_PLACEHOLDER_CLASSES {
+        if let Some((_, sp)) = placeholders.iter().find(|(t, _)| t == source) {
+            read(placeholder_list_style(*sp), targets);
         }
     }
-    (before_map, after_map, line_map)
+    for (style_node, ph_types) in tx_style_nodes(root) {
+        read(Some(style_node), ph_types);
+    }
+    map
+}
+
+/// The txStyles-only tier of every list-style map, for a slide placeholder
+/// whose idx has no layout slot. Observed (#1620 controls): body, obj and
+/// typeless placeholders with an unmatched idx took bodyStyle's colour, bold,
+/// italic, underline and caps, not the master placeholder lstStyle's, while
+/// the same types bound to a layout slot took the master placeholder's values.
+/// Every per-level and paragraph map follows the same two tiers:
+///
+/// * bound to a layout slot: layout slot -> master placeholder (obj, subTitle
+///   and typeless use the master body placeholder) -> class style;
+/// * unmatched idx: class style only (this tier);
+/// * dt/ftr/sldNum: face and size from defaultTextStyle, every other property
+///   from otherStyle (`class_style_nodes` / `tx_style_nodes`).
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct MasterStyleTier {
+    pub(crate) faces: HashMap<String, LevelFaces>,
+    pub(crate) sizes: HashMap<String, LevelFontSizes>,
+    pub(crate) colors: HashMap<String, LevelColors>,
+    pub(crate) indents: HashMap<String, LevelIndents>,
+    pub(crate) tabs: HashMap<String, LevelTabs>,
+    pub(crate) bullets: HashMap<String, LevelBullets>,
+    pub(crate) paragraphs: HashMap<String, LevelParagraphs>,
+    pub(crate) color: HashMap<String, String>,
+}
+
+impl MasterStyleTier {
+    /// Resolve against `theme` (the master's, or a clrMapOvr slide's).
+    pub(crate) fn parse(
+        root: roxmltree::Node<'_, '_>,
+        theme: &HashMap<String, String>,
+        master_rels: &HashMap<String, String>,
+        master_part: &str,
+        default_text_style: Option<roxmltree::Node<'_, '_>>,
+        zip: &mut PptxZip,
+    ) -> Self {
+        MasterStyleTier {
+            faces: parse_master_level_faces_tier(root, theme, default_text_style, false),
+            sizes: parse_master_level_font_sizes_tier(root, default_text_style, false),
+            colors: parse_master_level_colors_tier(root, theme, false),
+            indents: parse_master_level_indents_tier(root, false),
+            tabs: parse_master_level_tabs(root, false),
+            bullets: parse_master_level_bullets_tier(
+                root,
+                theme,
+                master_rels,
+                master_part,
+                zip,
+                false,
+            ),
+            paragraphs: parse_master_level_paragraphs_tier(root, false),
+            color: parse_master_txstyle_color_tier(root, theme, false),
+        }
+    }
+
+    pub(crate) fn get<'a, T>(map: &'a HashMap<String, T>, ph_type: &str) -> Option<&'a T> {
+        map.get(ph_type)
+            .or_else(|| if ph_type == "obj" { map.get("") } else { None })
+    }
+}
+
+/// The presentation `defaultTextStyle` levels that ordinary (non-placeholder)
+/// text inherits: text boxes, autoshapes and table cells on slides, layouts and
+/// masters (ECMA-376 §19.2.1.8). Tokens resolve against the master theme.
+/// Observed (issue #1620): a text box took the level's face and size; a level
+/// without `<a:latin>` rendered in Arial at the level's size, not the level-1
+/// face and not the theme minor font.
+#[derive(Clone, Default, serde::Serialize)]
+pub(crate) struct DefaultTextLevels {
+    pub(crate) faces: LevelFaces,
+    pub(crate) sizes: LevelFontSizes,
+    /// Every other character property of the level defRPr except the fill
+    /// (`colors`). The ea/cs typefaces stay tokens; they resolve per run
+    /// language (issue #1627).
+    pub(crate) run_properties: SharedLevelRunProperties,
+    /// Observed (#1628 controls): text boxes whose defaultTextStyle level set
+    /// no marL started at the inset at levels 2 and 3.
+    pub(crate) indents: LevelIndents,
+    pub(crate) paragraphs: LevelParagraphs,
+    pub(crate) bullets: LevelBullets,
+    /// The text colour per level, complete at every level
+    /// (`default_text_level_colors`). Empty only outside a presentation
+    /// (standalone shapes, SmartArt drawings), where no defaultTextStyle applies.
+    pub(crate) colors: LevelColors,
+    /// The list style table-cell text inherits (`parse_table_text_levels`).
+    pub(crate) table: TableTextLevels,
+    /// Presentation list-style tabs for ordinary shapes.
+    pub(crate) tabs: LevelTabs,
+}
+
+/// The text colour each defaultTextStyle level gives ordinary text, resolved
+/// against `theme`, the slide's effective colour map (§19.3.1.6 clrMap, then
+/// the layout's and slide's §19.3.1.7 clrMapOvr).
+///
+/// Observed (issue #1989, PowerPoint PDF export of synthetic decks whose
+/// master swaps the map to bg1=dk1 tx1=lt1 bg2=dk2 tx2=lt2, with distinctive
+/// dk1/lt1/dk2/lt2 values and every source in a distinct colour):
+/// * Text boxes, autoshapes without a fontRef colour, grouped text boxes and
+///   the non-placeholder text of layouts and masters took their level's fill
+///   through the effective map: lvl1 tx1 rendered lt1, lvl2 tx2 rendered lt2;
+///   a slide or layout overrideClrMapping flipped them back to dk1/dk2.
+/// * A level without a fill, under a defaultTextStyle that exists, rendered
+///   000000 at every level and under both maps; not dk1 (a 1F3F5F dk1), not
+///   tx1, not the defPPr fill and not the master otherStyle fill.
+/// * A presentation without a defaultTextStyle rendered tx1 at every level.
+/// * The master otherStyle fills never applied to this text.
+pub(crate) fn default_text_level_colors(
+    default_text_style: Option<roxmltree::Node<'_, '_>>,
+    theme: &HashMap<String, String>,
+) -> LevelColors {
+    match default_text_style {
+        Some(node) => read_level_colors(node, theme)
+            .map(|color| Some(color.unwrap_or_else(|| HARD_DEFAULT_TEXT_COLOR.to_owned()))),
+        None => {
+            let tx1 = theme
+                .get("tx1")
+                .cloned()
+                .unwrap_or_else(|| HARD_DEFAULT_TEXT_COLOR.to_owned());
+            std::array::from_fn(|_| Some(tx1.clone()))
+        }
+    }
+}
+
+/// The list-level properties table-cell text inherits: the slide master's
+/// `otherStyle`, which ECMA-376 §19.3.1.35 describes as the style of text
+/// that is neither title nor body.
+///
+/// Observed (issue #1628, PowerPoint's reference PDF export), with every
+/// source at a distinct size:
+/// * A cell paragraph took the size, alignment and marL of its own level of
+///   the master's otherStyle, in every table style (built-in, custom, none)
+///   and in placeholder graphic frames. The size did not come from
+///   defaultTextStyle, bodyStyle or the layout slot.
+/// * A level otherStyle does not define ended at 18 pt with no indent. Its
+///   defPPr had no effect.
+/// * otherStyle's Latin face and colour did not apply: the face is the table
+///   style's, else the theme minor font (`complete_table_cell_faces`).
+/// * A master with no otherStyle (no txStyles, or txStyles without one) laid
+///   cells out at 18 pt with marL 0.5" per level, PowerPoint's default
+///   otherStyle.
+///
+/// Only size, alignment and indents were observable; the other paragraph and
+/// character properties of otherStyle are not applied here.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct TableTextLevels {
+    pub(crate) sizes: LevelFontSizes,
+    pub(crate) indents: LevelIndents,
+    pub(crate) tabs: LevelTabs,
+    /// Alignment only.
+    pub(crate) paragraphs: LevelParagraphs,
+}
+
+impl Default for TableTextLevels {
+    /// PowerPoint's default otherStyle: 18 pt, marL 0.5" per level.
+    fn default() -> Self {
+        let mut indents: LevelIndents = Default::default();
+        for (lvl, indent) in indents.iter_mut().enumerate() {
+            indent.mar_l = Some(lvl as i64 * 457_200);
+            indent.indent = Some(0);
+        }
+        TableTextLevels {
+            sizes: [Some(HARD_DEFAULT_FONT_SIZE); 9],
+            indents,
+            tabs: Default::default(),
+            paragraphs: Default::default(),
+        }
+    }
+}
+
+/// Build [`TableTextLevels`] from a slide master's `txStyles/otherStyle`.
+pub(crate) fn parse_table_text_levels(root: roxmltree::Node<'_, '_>) -> TableTextLevels {
+    let Some(other) = child(root, "txStyles").and_then(|tx| child(tx, "otherStyle")) else {
+        return TableTextLevels::default();
+    };
+    let indents = read_level_indents(other);
+    TableTextLevels {
+        sizes: complete_level_sizes(&read_level_font_sizes(other)),
+        indents: std::array::from_fn(|lvl| LevelIndent {
+            mar_l: Some(indents[lvl].mar_l.unwrap_or(0)),
+            mar_r: indents[lvl].mar_r,
+            indent: Some(indents[lvl].indent.unwrap_or(0)),
+        }),
+        paragraphs: LevelParagraphs::read_alignment(other),
+        tabs: read_level_tabs(other),
+    }
+}
+
+/// The character properties each defaultTextStyle level gives ordinary text,
+/// resolved against `theme` like `default_text_level_colors`.
+pub(crate) fn default_text_level_run_properties(
+    default_text_style: Option<roxmltree::Node<'_, '_>>,
+    theme: &HashMap<String, String>,
+) -> SharedLevelRunProperties {
+    default_text_style
+        .map(|node| {
+            read_level_run_properties_with_rels(node, theme, &HashMap::new())
+                .map(RunProperties::without_fill)
+                .into()
+        })
+        .unwrap_or_default()
+}
+
+/// The bullets of the defaultTextStyle levels. A picture bullet names a
+/// relationship of the presentation part, which is not at hand: it is left out.
+pub(crate) fn default_text_level_bullets(
+    default_text_style: Option<roxmltree::Node<'_, '_>>,
+    theme: &HashMap<String, String>,
+) -> LevelBullets {
+    default_text_style
+        .map(|node| read_level_bullets(node, theme, &mut |_| None))
+        .unwrap_or_default()
+}
+
+/// Build [`DefaultTextLevels`]. When the presentation has no defaultTextStyle
+/// at all PowerPoint behaves as if every level named the theme minor Latin
+/// font at 18 pt with marL 0.5" per level: text boxes at lvl1 and lvl2 rendered in the master's minor
+/// font at 18 pt (issue #1620), unlike a present level that omits the face.
+pub(crate) fn parse_default_text_levels(
+    default_text_style: Option<roxmltree::Node<'_, '_>>,
+    theme: &HashMap<String, String>,
+) -> DefaultTextLevels {
+    match default_text_style {
+        Some(node) => DefaultTextLevels {
+            faces: read_level_faces(node, theme),
+            sizes: read_level_font_sizes(node),
+            run_properties: default_text_level_run_properties(Some(node), theme),
+            indents: read_level_indents(node),
+            paragraphs: LevelParagraphs::read(node),
+            bullets: default_text_level_bullets(Some(node), theme),
+            colors: default_text_level_colors(Some(node), theme),
+            tabs: read_level_tabs(node),
+            table: TableTextLevels::default(),
+        },
+        None => DefaultTextLevels {
+            faces: std::array::from_fn(|_| resolve_latin_face("+mn-lt", theme)),
+            sizes: [Some(HARD_DEFAULT_FONT_SIZE); 9],
+            indents: DEFAULT_TEXT_STYLE_MAR_L.map(|mar_l| LevelIndent {
+                mar_l: Some(mar_l),
+                ..Default::default()
+            }),
+            colors: default_text_level_colors(None, theme),
+            table: TableTextLevels::default(),
+            ..Default::default()
+        },
+    }
 }
 
 pub(crate) fn parse_master_transforms(root: roxmltree::Node<'_, '_>) -> HashMap<String, Transform> {
@@ -1631,43 +1814,39 @@ pub(crate) fn parse_master_transforms(root: roxmltree::Node<'_, '_>) -> HashMap<
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_layout_placeholders(
     root: roxmltree::Node<'_, '_>,
-    master_font_sizes: &HashMap<String, f64>,
-    master_font_families: &HashMap<String, String>,
+    master_level_faces: &HashMap<String, LevelFaces>,
+    default_text: &DefaultTextLevels,
+    master_styles: &MasterStyleTier,
     master_level_font_sizes: &HashMap<String, LevelFontSizes>,
     master_level_colors: &HashMap<String, LevelColors>,
+    master_level_run_properties: &MasterLevelRunProperties,
     master_level_indents: &HashMap<String, LevelIndents>,
+    master_level_tabs: &HashMap<String, LevelTabs>,
     master_level_bullets: &HashMap<String, LevelBullets>,
     master_anchors: &HashMap<String, String>,
-    master_text_insets: &HashMap<String, [Option<i64>; 4]>,
-    master_auto_fit: &HashMap<String, String>,
+    master_body_pr: &HashMap<String, InheritedBodyPr>,
     master_transforms: &HashMap<String, Transform>,
-    master_alignments: &HashMap<String, String>,
-    master_ea_ln_brk: &HashMap<String, bool>,
-    master_space_before: &HashMap<String, i64>,
-    master_space_after: &HashMap<String, i64>,
-    master_line_spacing: &HashMap<String, f64>,
+    master_level_paragraphs: &HashMap<String, LevelParagraphs>,
     theme_source: &(impl PptxThemeSource + ?Sized),
-    layout_dir: &str,
+    layout_part: &str,
     layout_rels: &HashMap<String, String>,
     zip: &mut PptxZip,
 ) -> LayoutPlaceholders {
     let theme = theme_source.colors();
     let mut lph = LayoutPlaceholders {
         master_by_type: master_transforms.clone(),
-        by_type_master_font_size: master_font_sizes.clone(),
-        by_type_master_font_family: master_font_families.clone(),
-        by_type_master_level_sizes: master_level_font_sizes.clone(),
-        by_type_master_level_colors: master_level_colors.clone(),
-        by_type_master_level_indents: master_level_indents.clone(),
-        by_type_master_level_bullets: master_level_bullets.clone(),
+        by_type_master_level_faces: master_styles.faces.clone(),
+        default_text: default_text.clone(),
+        styles: master_styles.clone(),
+        by_type_master_level_sizes: master_styles.sizes.clone(),
+        by_type_master_level_colors: master_styles.colors.clone(),
+        by_type_master_level_run_properties: master_level_run_properties.styles.clone(),
+        by_type_master_level_indents: master_styles.indents.clone(),
+        by_type_master_level_tabs: master_styles.tabs.clone(),
+        by_type_master_level_bullets: master_styles.bullets.clone(),
         by_type_master_anchor: master_anchors.clone(),
-        by_type_master_text_insets: master_text_insets.clone(),
-        by_type_master_auto_fit: master_auto_fit.clone(),
-        by_type_master_alignment: master_alignments.clone(),
-        by_type_master_ea_ln_brk: master_ea_ln_brk.clone(),
-        by_type_master_space_before: master_space_before.clone(),
-        by_type_master_space_after: master_space_after.clone(),
-        by_type_master_line_spacing: master_line_spacing.clone(),
+        by_type_master_body_pr: master_body_pr.clone(),
+        by_type_master_level_paragraphs: master_level_paragraphs.clone(),
         ..Default::default()
     };
 
@@ -1679,6 +1858,7 @@ pub(crate) fn parse_layout_placeholders(
         None => return lph,
     };
 
+    let mut seen_types: std::collections::HashSet<String> = std::collections::HashSet::new();
     for sp in sp_tree
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "sp")
@@ -1702,13 +1882,10 @@ pub(crate) fn parse_layout_placeholders(
             .and_then(|ls| child(ls, "lvl1pPr"));
         let layout_def_rpr: Option<roxmltree::Node<'_, '_>> =
             layout_lvl1_ppr.and_then(|lp| child(lp, "defRPr"));
-        let layout_font_size = layout_def_rpr
-            .and_then(|rp| attr_f64(&rp, "sz"))
-            .map(|v| v / 100.0);
-        let layout_font_family = layout_def_rpr
-            .and_then(|rp| child(rp, "latin"))
-            .and_then(|latin| attr(&latin, "typeface"))
-            .map(|face| resolve_theme_typeface(&face, theme));
+        let layout_level_faces: LevelFaces = child(sp, "txBody")
+            .map(|tx_body| extract_level_faces(tx_body, theme))
+            .unwrap_or_default();
+        let has_text_body = child(sp, "txBody").is_some();
         // Per-level sizes from the layout placeholder's own lstStyle (all
         // lvlNpPr), used to give nested bullets their shrinking sizes.
         let layout_level_sizes: LevelFontSizes = child(sp, "txBody")
@@ -1717,6 +1894,12 @@ pub(crate) fn parse_layout_placeholders(
         let layout_level_colors: LevelColors = child(sp, "txBody")
             .map(|tx_body| extract_level_colors(tx_body, theme))
             .unwrap_or_else(|| std::array::from_fn(|_| None));
+        let layout_level_run_properties = child(sp, "txBody")
+            .map(|tx_body| {
+                extract_level_run_properties_with_rels(tx_body, theme, layout_rels)
+                    .map(|p| p.with_part_targets(layout_part))
+            })
+            .unwrap_or_else(|| std::array::from_fn(|_| Default::default()));
         // Per-level indents (marL/marR/indent) from the layout placeholder's own
         // lstStyle, the inherited list-indent cascade (ECMA-376 §21.1.2.4.13).
         let layout_level_indents: LevelIndents = child(sp, "txBody")
@@ -1727,7 +1910,7 @@ pub(crate) fn parse_layout_placeholders(
         // rels + part directory, mirroring the layout-spPr blipFill above.
         let mut resolve_layout_blip = |rid: &str| -> Option<String> {
             let target = layout_rels.get(rid)?;
-            let path = resolve_path(layout_dir, target);
+            let path = resolve_path(layout_part, target);
             // Verify the part exists so a listed-but-missing rId yields None and
             // the bullet falls through to Bullet::Inherit (matches the variant's
             // doc comment), mirroring the master/layout background resolvers.
@@ -1739,73 +1922,27 @@ pub(crate) fn parse_layout_placeholders(
         let layout_level_bullets: LevelBullets = child(sp, "txBody")
             .map(|tb| extract_level_bullets(tb, theme, &mut resolve_layout_blip))
             .unwrap_or_else(empty_level_bullets);
-        let layout_bold = layout_def_rpr
-            .and_then(|rp| attr(&rp, "b"))
-            .map(|v| v == "1" || v == "true");
-        let layout_italic = layout_def_rpr
-            .and_then(|rp| attr(&rp, "i"))
-            .map(|v| v == "1" || v == "true");
-        let layout_caps = layout_def_rpr
-            .and_then(|rp| attr(&rp, "cap"))
-            .filter(|v| v == "all" || v == "small");
-        let layout_reflection = layout_def_rpr
-            .and_then(|rp| child(rp, "effectLst"))
-            .and_then(parse_reflection);
         let layout_color: Option<String> =
             layout_def_rpr.and_then(|rp| text_property_color(rp, theme));
-        let layout_alignment: Option<String> = layout_lvl1_ppr
-            .and_then(|lp| attr(&lp, "algn"))
-            .map(|a| a.to_string());
-        // ECMA-376 §21.1.2.2.7 eaLnBrk from the layout placeholder's lvl1pPr.
-        let layout_ea_ln_brk: Option<bool> = layout_lvl1_ppr
-            .and_then(|lp| attr(&lp, "eaLnBrk"))
-            .map(|v| v == "1" || v == "true");
-        let layout_space_before: Option<i64> = layout_lvl1_ppr
-            .and_then(|lp| child(lp, "spcBef"))
-            .and_then(|s| child(s, "spcPts"))
-            .and_then(|s| attr_i64(&s, "val"));
-        let layout_space_after: Option<i64> = layout_lvl1_ppr
-            .and_then(|lp| child(lp, "spcAft"))
-            .and_then(|s| child(s, "spcPts"))
-            .and_then(|s| attr_i64(&s, "val"));
-        // lnSpc > spcPct val (e.g. 90000 = 90%)
-        let layout_line_spacing: Option<f64> = layout_lvl1_ppr
-            .and_then(|lp| child(lp, "lnSpc"))
-            .and_then(|ls| child(ls, "spcPct"))
-            .and_then(|s| attr_f64(&s, "val"));
+        let layout_level_paragraphs = child(sp, "txBody")
+            .and_then(|tb| child(tb, "lstStyle"))
+            .map(LevelParagraphs::read)
+            .filter(|levels| !levels.is_empty());
 
         let layout_body_pr = child(sp, "txBody").and_then(|tb| child(tb, "bodyPr"));
         // Layout bodyPr anchor; fall back to master anchor map.
         let layout_anchor: Option<String> = layout_body_pr
             .and_then(|bp| attr(&bp, "anchor"))
             .map(|a| a.to_string());
-        let layout_text_insets: [Option<i64>; 4] = [
-            layout_body_pr.and_then(|bp| attr_i64(&bp, "lIns")),
-            layout_body_pr.and_then(|bp| attr_i64(&bp, "tIns")),
-            layout_body_pr.and_then(|bp| attr_i64(&bp, "rIns")),
-            layout_body_pr.and_then(|bp| attr_i64(&bp, "bIns")),
-        ];
-        let layout_auto_fit = layout_body_pr.and_then(|body_pr| {
-            if child(body_pr, "spAutoFit").is_some() {
-                Some("sp".to_owned())
-            } else if child(body_pr, "normAutofit").is_some() {
-                Some("norm".to_owned())
-            } else if child(body_pr, "noAutofit").is_some() {
-                Some("none".to_owned())
-            } else {
-                None
-            }
-        });
-        let master_insets = master_text_insets
-            .get(&layout_ph_type)
-            .copied()
-            .unwrap_or([None; 4]);
-        let effective_text_insets =
-            std::array::from_fn(|i| layout_text_insets[i].or(master_insets[i]));
-        let has_effective_text_inset = effective_text_insets.iter().any(Option::is_some);
-        let effective_auto_fit = layout_auto_fit
-            .clone()
-            .or_else(|| master_auto_fit.get(&layout_ph_type).cloned());
+        // Every modelled bodyPr value merges layout → master attribute by
+        // attribute (see InheritedBodyPr for the PowerPoint evidence).
+        let effective_body_pr = layout_body_pr
+            .map(InheritedBodyPr::from_body_pr)
+            .unwrap_or_default()
+            .or(&master_body_pr
+                .get(&layout_ph_type)
+                .cloned()
+                .unwrap_or_default());
 
         // A picture placeholder inherits the same CT_ShapeProperties component
         // cascade as an ordinary picture. Resolve the layout's local/style
@@ -1829,7 +1966,7 @@ pub(crate) fn parse_layout_placeholders(
         let layout_blip_fill: Option<InheritedBlipFill> = child(sp_pr, "blipFill").and_then(|bf| {
             let rid = child(bf, "blip").and_then(|b| attr_r(&b, "embed"))?;
             let rel_target = layout_rels.get(&rid)?;
-            let image_path = resolve_path(layout_dir, rel_target);
+            let image_path = resolve_path(layout_part, rel_target);
             // Verify the part exists so a dangling rId yields None (no inherited
             // fill), preserving the prior data-URL behaviour. `index_for_name`
             // reads the central directory only (no inflate), unlike the former
@@ -1839,8 +1976,8 @@ pub(crate) fn parse_layout_placeholders(
             Some(InheritedBlipFill {
                 image_path,
                 mime_type,
-                src_rect: parse_src_rect(bf),
-                alpha: parse_blip_alpha(bf),
+                src_rect: parse_stretched_src_rect(bf),
+                alpha: None, /* alpha is baked by the ordered blip chain */
                 // §20.1.8.23 duotone on the layout placeholder blipFill, resolved
                 // through the theme; inherited onto the slide picture placeholder.
                 duotone: parse_blip_duotone(
@@ -1848,6 +1985,20 @@ pub(crate) fn parse_layout_placeholders(
                     &PptxSchemeResolver { theme },
                     ooxml_common::color::TintMode::PowerPointLinear,
                 ),
+                // CT_Blip pixel effects travel with the inherited blipFill.
+                blip_effects: {
+                    let mut effects = parse_blip_effects(
+                        bf,
+                        &PptxSchemeResolver { theme },
+                        ooxml_common::color::TintMode::PowerPointLinear,
+                    );
+                    ooxml_common::blip::resolve_blip_effect_images(&mut effects, &mut |rid| {
+                        layout_rels
+                            .get(rid)
+                            .map(|target| resolve_path(layout_part, target))
+                    });
+                    effects
+                },
             })
         });
 
@@ -1860,23 +2011,44 @@ pub(crate) fn parse_layout_placeholders(
             let ph_idx: Option<u32> = attr(&ph, "idx").and_then(|v| v.parse().ok());
             let ph_type = attr(&ph, "type").unwrap_or_else(|| "obj".to_owned());
 
+            // The type-keyed maps below keep the first slot of each type.
+            let first_of_type = seen_types.insert(ph_type.clone());
+            if !has_text_body && first_of_type {
+                lph.by_type_without_text_body.insert(ph_type.clone());
+            }
+            // A slot without txBody still inherits master tabs (#2376).
+            let mut tabs = child(sp, "txBody")
+                .map(extract_level_tabs)
+                .unwrap_or_default();
+            if let Some(master_tabs) = master_level_tabs.get(&ph_type) {
+                tabs = merge_level_tabs(tabs, master_tabs);
+            }
+            let has_tabs = has_any_level_tab(&tabs);
+            if first_of_type && has_tabs {
+                lph.by_type_level_tabs.insert(ph_type.clone(), tabs.clone());
+            }
             if let Some(idx) = ph_idx {
+                let new_slot = !lph.by_idx_placeholder_type.contains_key(&idx);
+                if new_slot && has_tabs {
+                    lph.by_idx_level_tabs.insert(idx, tabs);
+                }
                 lph.by_idx_placeholder_type
                     .entry(idx)
                     .or_insert_with(|| ph_type.clone());
+                if new_slot && !has_text_body {
+                    lph.by_idx_without_text_body.insert(idx);
+                }
                 if let Some(ref t) = t_opt {
                     lph.by_idx.entry(idx).or_insert_with(|| t.clone());
                 }
-                // Prefer layout font size; fall back to master
-                let fs = layout_font_size.or_else(|| master_font_sizes.get(&ph_type).copied());
-                if let Some(fs) = fs {
-                    lph.by_idx_font_size.entry(idx).or_insert(fs);
-                }
-                let family = layout_font_family
-                    .clone()
-                    .or_else(|| master_font_families.get(&ph_type).cloned());
-                if let Some(family) = family {
-                    lph.by_idx_font_family.entry(idx).or_insert(family);
+                let level_faces = merge_level_faces(
+                    &layout_level_faces,
+                    master_level_faces
+                        .get(&ph_type)
+                        .unwrap_or(&LevelFaces::default()),
+                );
+                if has_any_level_face(&level_faces) {
+                    lph.by_idx_level_faces.entry(idx).or_insert(level_faces);
                 }
                 // Per-level: layout lstStyle wins per level, else master.
                 let level_sizes = merge_level_sizes(
@@ -1893,6 +2065,20 @@ pub(crate) fn parse_layout_placeholders(
                 );
                 if has_any_level_color(&level_colors) {
                     lph.by_idx_level_colors.entry(idx).or_insert(level_colors);
+                }
+                let empty_run = std::array::from_fn(|_| Default::default());
+                let level_run = merge_level_run_properties(
+                    &layout_level_run_properties,
+                    master_level_run_properties
+                        .placeholders
+                        .get(&ph_type)
+                        .map(|levels| &**levels)
+                        .unwrap_or(&empty_run),
+                );
+                if has_any_level_run_properties(&level_run) {
+                    lph.by_idx_level_run_properties
+                        .entry(idx)
+                        .or_insert(level_run.into());
                 }
                 // Per-level indents: layout lstStyle wins per axis/level, else master.
                 let level_indents = merge_level_indents(
@@ -1921,24 +2107,13 @@ pub(crate) fn parse_layout_placeholders(
                         .entry(idx)
                         .or_insert_with(|| layout_picture_properties.clone());
                 }
-                if let Some(ls) = layout_line_spacing {
-                    lph.by_idx_line_spacing.entry(idx).or_insert(ls);
+                if let Some(v) = layout_level_paragraphs.clone() {
+                    lph.by_idx_level_paragraphs.entry(idx).or_insert(v);
                 }
-                if let Some(v) = layout_space_before {
-                    lph.by_idx_space_before.entry(idx).or_insert(v);
-                }
-                if let Some(v) = layout_space_after {
-                    lph.by_idx_space_after.entry(idx).or_insert(v);
-                }
-                if has_effective_text_inset {
-                    lph.by_idx_text_insets
+                if !effective_body_pr.is_empty() {
+                    lph.by_idx_body_pr
                         .entry(idx)
-                        .or_insert(effective_text_insets);
-                }
-                if let Some(ref mode) = effective_auto_fit {
-                    lph.by_idx_auto_fit
-                        .entry(idx)
-                        .or_insert_with(|| mode.clone());
+                        .or_insert_with(|| effective_body_pr.clone());
                 }
                 if let Some(ref bf) = layout_blip_fill {
                     lph.by_idx_blip_fill.entry(idx).or_insert(bf.clone());
@@ -1954,14 +2129,6 @@ pub(crate) fn parse_layout_placeholders(
                         .entry(idx)
                         .or_insert_with(|| geometry.clone());
                 }
-                // Alignment for this idx: layout's own algn, else master per-type
-                // (incl. master txStyles, now folded into master_alignments).
-                let idx_algn = layout_alignment
-                    .clone()
-                    .or_else(|| master_alignments.get(&ph_type).cloned());
-                if let Some(a) = idx_algn {
-                    lph.by_idx_alignment.entry(idx).or_insert(a);
-                }
                 // ECMA-376 §19.3.1.36: idx binds the slide placeholder to this
                 // exact layout slot. Preserve its vertical anchor independently
                 // from same-type siblings; fall back to the master for this type.
@@ -1972,18 +2139,16 @@ pub(crate) fn parse_layout_placeholders(
                     lph.by_idx_anchor.entry(idx).or_insert(a);
                 }
             }
-            let effective_fs =
-                layout_font_size.or_else(|| master_font_sizes.get(&ph_type).copied());
-            if let Some(fs) = effective_fs {
-                lph.by_type_font_size.entry(ph_type.clone()).or_insert(fs);
-            }
-            let effective_family = layout_font_family
-                .clone()
-                .or_else(|| master_font_families.get(&ph_type).cloned());
-            if let Some(family) = effective_family {
-                lph.by_type_font_family
+            let type_level_faces = merge_level_faces(
+                &layout_level_faces,
+                master_level_faces
+                    .get(&ph_type)
+                    .unwrap_or(&LevelFaces::default()),
+            );
+            if has_any_level_face(&type_level_faces) {
+                lph.by_type_level_faces
                     .entry(ph_type.clone())
-                    .or_insert(family);
+                    .or_insert(type_level_faces);
             }
             let type_level_sizes = merge_level_sizes(
                 &layout_level_sizes,
@@ -2003,6 +2168,20 @@ pub(crate) fn parse_layout_placeholders(
                 lph.by_type_level_colors
                     .entry(ph_type.clone())
                     .or_insert(type_level_colors);
+            }
+            let empty_run = std::array::from_fn(|_| Default::default());
+            let type_level_run = merge_level_run_properties(
+                &layout_level_run_properties,
+                master_level_run_properties
+                    .placeholders
+                    .get(&ph_type)
+                    .map(|levels| &**levels)
+                    .unwrap_or(&empty_run),
+            );
+            if has_any_level_run_properties(&type_level_run) {
+                lph.by_type_level_run_properties
+                    .entry(ph_type.clone())
+                    .or_insert(type_level_run.into());
             }
             let type_level_indents = merge_level_indents(
                 &layout_level_indents,
@@ -2025,44 +2204,21 @@ pub(crate) fn parse_layout_placeholders(
                     .entry(ph_type.clone())
                     .or_insert(type_level_bullets);
             }
-            if let Some(b) = layout_bold {
-                lph.by_type_bold.entry(ph_type.clone()).or_insert(b);
-            }
-            if let Some(i) = layout_italic {
-                lph.by_type_italic.entry(ph_type.clone()).or_insert(i);
-            }
-            if let Some(c) = layout_caps.clone() {
-                lph.by_type_caps.entry(ph_type.clone()).or_insert(c);
-            }
-            if let Some(reflection) = layout_reflection.clone() {
-                lph.by_type_reflection
+            if let Some(v) = layout_level_paragraphs {
+                // Per level and property, the first same-type slot that sets it.
+                let entry = lph
+                    .by_type_level_paragraphs
                     .entry(ph_type.clone())
-                    .or_insert(reflection);
+                    .or_default();
+                *entry = entry.or(&v);
             }
-            if let Some(a) = layout_alignment {
-                lph.by_type_alignment.entry(ph_type.clone()).or_insert(a);
-            }
-            if let Some(e) = layout_ea_ln_brk {
-                lph.by_type_ea_ln_brk.entry(ph_type.clone()).or_insert(e);
-            }
-            if let Some(v) = layout_space_before {
-                lph.by_type_space_before.entry(ph_type.clone()).or_insert(v);
-            }
-            if let Some(v) = layout_space_after {
-                lph.by_type_space_after.entry(ph_type.clone()).or_insert(v);
-            }
-            if let Some(ls) = layout_line_spacing {
-                lph.by_type_line_spacing
-                    .entry(ph_type.clone())
-                    .or_insert(ls);
-            }
-            if has_effective_text_inset {
-                lph.by_type_text_insets
-                    .entry(ph_type.clone())
-                    .or_insert(effective_text_insets);
-            }
-            if let Some(mode) = effective_auto_fit {
-                lph.by_type_auto_fit.entry(ph_type.clone()).or_insert(mode);
+            if !effective_body_pr.is_empty() {
+                // Per field, the first same-type layout placeholder that sets it.
+                let merged = match lph.by_type_body_pr.remove(&ph_type) {
+                    Some(first) => first.or(&effective_body_pr),
+                    None => effective_body_pr,
+                };
+                lph.by_type_body_pr.insert(ph_type.clone(), merged);
             }
             // Anchor: layout bodyPr > fall back to master anchor map
             let effective_anchor = layout_anchor
@@ -2105,13 +2261,8 @@ pub(crate) fn parse_layout_placeholders(
     // type. The loop above only materializes type entries that also occur in
     // the layout, so fill the absent types from the master after all layout
     // overlays have won.
-    for (ph_type, value) in master_font_sizes {
-        lph.by_type_font_size
-            .entry(ph_type.clone())
-            .or_insert(*value);
-    }
-    for (ph_type, value) in master_font_families {
-        lph.by_type_font_family
+    for (ph_type, value) in master_level_faces {
+        lph.by_type_level_faces
             .entry(ph_type.clone())
             .or_insert_with(|| value.clone());
     }
@@ -2122,6 +2273,16 @@ pub(crate) fn parse_layout_placeholders(
     }
     for (ph_type, value) in master_level_colors {
         lph.by_type_level_colors
+            .entry(ph_type.clone())
+            .or_insert_with(|| value.clone());
+    }
+    for (ph_type, value) in &master_level_run_properties.placeholders {
+        lph.by_type_level_run_properties
+            .entry(ph_type.clone())
+            .or_insert_with(|| value.clone());
+    }
+    for (ph_type, value) in master_level_tabs {
+        lph.by_type_level_tabs
             .entry(ph_type.clone())
             .or_insert_with(|| value.clone());
     }
@@ -2182,6 +2343,25 @@ impl Default for ParsedLayout {
     }
 }
 
+impl ParsedLayout {
+    /// With no usable layout, tabs take the unmatched-slot class style.
+    /// Ordinary text still takes the presentation defaultTextStyle levels.
+    pub(crate) fn without_layout(
+        default_text: &DefaultTextLevels,
+        master_styles: &MasterStyleTier,
+    ) -> Self {
+        ParsedLayout {
+            placeholders: LayoutPlaceholders {
+                default_text: default_text.clone(),
+                by_type_master_level_tabs: master_styles.tabs.clone(),
+                by_type_level_tabs: master_styles.tabs.clone(),
+                ..LayoutPlaceholders::default()
+            },
+            ..ParsedLayout::default()
+        }
+    }
+}
+
 /// ECMA-376 §19.3.1.38/§19.3.1.39 showMasterSp: absent / "1" / "true" ⇒ true;
 /// "0" / "false" ⇒ false. Read from a slide or layout root element.
 pub(crate) fn read_show_master_sp(node: roxmltree::Node<'_, '_>) -> bool {
@@ -2201,23 +2381,21 @@ pub(crate) fn read_show_master_sp(node: roxmltree::Node<'_, '_>) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_layout(
     layout_xml: &str,
-    master_font_sizes: &HashMap<String, f64>,
-    master_font_families: &HashMap<String, String>,
+    master_level_faces: &HashMap<String, LevelFaces>,
+    default_text: &DefaultTextLevels,
+    master_styles: &MasterStyleTier,
     master_level_font_sizes: &HashMap<String, LevelFontSizes>,
     master_level_colors: &HashMap<String, LevelColors>,
+    master_level_run_properties: &MasterLevelRunProperties,
     master_level_indents: &HashMap<String, LevelIndents>,
+    master_level_tabs: &HashMap<String, LevelTabs>,
     master_level_bullets: &HashMap<String, LevelBullets>,
     master_anchors: &HashMap<String, String>,
-    master_text_insets: &HashMap<String, [Option<i64>; 4]>,
-    master_auto_fit: &HashMap<String, String>,
+    master_body_pr: &HashMap<String, InheritedBodyPr>,
     master_transforms: &HashMap<String, Transform>,
-    master_alignments: &HashMap<String, String>,
-    master_ea_ln_brk: &HashMap<String, bool>,
-    master_space_before: &HashMap<String, i64>,
-    master_space_after: &HashMap<String, i64>,
-    master_line_spacing: &HashMap<String, f64>,
+    master_level_paragraphs: &HashMap<String, LevelParagraphs>,
     theme_source: &(impl PptxThemeSource + ?Sized),
-    layout_dir: &str,
+    layout_part: &str,
     layout_rels: &HashMap<String, String>,
     zip: &mut PptxZip,
 ) -> ParsedLayout {
@@ -2226,40 +2404,38 @@ pub(crate) fn parse_layout(
         Ok(d) => d,
         // Unparseable layout → same as no layout: default placeholders/bg and
         // showMasterSp = true (the slide's own flag still applies downstream).
-        Err(_) => return ParsedLayout::default(),
+        Err(_) => return ParsedLayout::without_layout(default_text, master_styles),
     };
     let root = doc.root_element();
 
     let placeholders = parse_layout_placeholders(
         root,
-        master_font_sizes,
-        master_font_families,
+        master_level_faces,
+        default_text,
+        master_styles,
         master_level_font_sizes,
         master_level_colors,
+        master_level_run_properties,
         master_level_indents,
+        master_level_tabs,
         master_level_bullets,
         master_anchors,
-        master_text_insets,
-        master_auto_fit,
+        master_body_pr,
         master_transforms,
-        master_alignments,
-        master_ea_ln_brk,
-        master_space_before,
-        master_space_after,
-        master_line_spacing,
+        master_level_paragraphs,
         theme_source,
-        layout_dir,
+        layout_part,
         layout_rels,
         zip,
     );
 
-    // Layout-level bg (rels = layout rels, part dir = layout_dir). Verbatim from
+    // Layout-level bg (rels = layout rels, part dir = layout_part). Verbatim from
     // the former inline layout-bg block in `parse_slide`; the slide decides
     // whether to use it (only when its own bg chain is empty).
     let background: Option<Fill> = child(root, "cSld").and_then(|n| {
         let mut resolve = |rid: &str| -> Option<String> {
             let target = layout_rels.get(rid)?;
-            let path = resolve_path(layout_dir, target);
+            let path = resolve_path(layout_part, target);
             // Existence check only — central-directory lookup, no inflate.
             zip.index_for_name(&path)?;
             Some(path)
@@ -2285,12 +2461,12 @@ pub(crate) fn parse_layout(
 #[derive(serde::Serialize)]
 pub(crate) struct ParsedMaster {
     /// The master's effective theme palette, with the master's `<p:clrMap>`
-    /// pre-baked (logical names → slot hex). Includes font/line/objectDefault
+    /// pre-baked (logical names → slot hex). Includes font/line
     /// keys exactly as `parse_theme_colors` produced them.
     pub(crate) theme: PptxTheme,
     pub(crate) master_xml: Option<String>,
     pub(crate) master_rels: HashMap<String, String>,
-    pub(crate) master_dir: String,
+    pub(crate) master_part: String,
     pub(crate) master_smartart_drawings: HashMap<String, String>,
     pub(crate) master_bg: Option<Fill>,
     /// The master's own decorative (non-placeholder) spTree shapes, resolved ONCE
@@ -2301,25 +2477,21 @@ pub(crate) struct ParsedMaster {
     /// (see `parse_slide`), so these frozen-against-master-theme elements are used
     /// only by the common no-override slides.
     pub(crate) master_decorative: Vec<SlideElement>,
-    pub(crate) master_font_sizes: HashMap<String, f64>,
-    pub(crate) master_font_families: HashMap<String, String>,
+    pub(crate) master_level_faces: HashMap<String, LevelFaces>,
+    /// Presentation defaultTextStyle levels resolved against this master's theme.
+    pub(crate) default_text: DefaultTextLevels,
+    /// txStyles-only tier, resolved against this master's theme.
+    pub(crate) master_styles: MasterStyleTier,
     pub(crate) master_level_font_sizes: HashMap<String, LevelFontSizes>,
     pub(crate) master_level_colors: HashMap<String, LevelColors>,
+    pub(crate) master_level_run_properties: MasterLevelRunProperties,
     pub(crate) master_level_indents: HashMap<String, LevelIndents>,
+    pub(crate) master_level_tabs: HashMap<String, LevelTabs>,
     pub(crate) master_level_bullets: HashMap<String, LevelBullets>,
     pub(crate) master_anchors: HashMap<String, String>,
-    pub(crate) master_text_insets: HashMap<String, [Option<i64>; 4]>,
-    pub(crate) master_auto_fit: HashMap<String, String>,
+    pub(crate) master_body_pr: HashMap<String, InheritedBodyPr>,
     pub(crate) master_transforms: HashMap<String, Transform>,
-    pub(crate) master_alignments: HashMap<String, String>,
-    pub(crate) master_ea_ln_brk: HashMap<String, bool>,
-    pub(crate) master_space_before: HashMap<String, i64>,
-    pub(crate) master_space_after: HashMap<String, i64>,
-    pub(crate) master_line_spacing: HashMap<String, f64>,
-    pub(crate) master_bold: HashMap<String, bool>,
-    pub(crate) master_italic: HashMap<String, bool>,
-    pub(crate) master_caps: HashMap<String, String>,
-    pub(crate) master_reflection: HashMap<String, Reflection>,
+    pub(crate) master_level_paragraphs: HashMap<String, LevelParagraphs>,
     pub(crate) master_color: HashMap<String, String>,
 }
 
@@ -2340,8 +2512,14 @@ pub(crate) struct EffectiveMaster {
     pub(crate) master_color: HashMap<String, String>,
     /// Master list-level colours re-resolved against `theme`.
     pub(crate) master_level_colors: HashMap<String, LevelColors>,
+    pub(crate) master_level_run_properties: MasterLevelRunProperties,
     /// Master per-level bullet colors re-resolved against `theme`.
     pub(crate) master_level_bullets: HashMap<String, LevelBullets>,
+    /// txStyles-only tier re-resolved against `theme`.
+    pub(crate) master_styles: MasterStyleTier,
+    /// Presentation defaultTextStyle levels with their colours re-resolved
+    /// against `theme` (`default_text_level_colors`).
+    pub(crate) default_text: DefaultTextLevels,
 }
 
 /// Build a `ParsedMaster` for the master at `master_path` (a ZIP path such as
@@ -2353,12 +2531,14 @@ pub(crate) struct EffectiveMaster {
 /// has no `/theme` relationship of its own (keeps simple single-theme decks and
 /// malformed packages working).
 ///
-/// TODO: themeOverride (slide/layout `/themeOverride`, ECMA-376 §14.2.7) is not
-/// yet honored — overrides on the layout or slide would replace parts of the
-/// master theme. Out of scope for per-slide master resolution.
+/// A slide/layout theme override supplies `effective_theme` before extraction:
+/// fonts and style-matrix recipes in inherited master content must be resolved
+/// again as well as colors (CT_BaseStylesOverride, §20.1.6.12).
 pub(crate) fn build_master_bundle(
     master_path: &str,
     fallback_theme: &PptxTheme,
+    effective_theme: Option<&PptxTheme>,
+    default_text_style_xml: Option<&str>,
     zip: &mut PptxZip,
 ) -> ParsedMaster {
     let master_xml_opt: Option<String> = if master_path.is_empty() {
@@ -2367,12 +2547,13 @@ pub(crate) fn build_master_bundle(
         read_zip_str(zip, master_path).ok()
     };
 
-    let master_dir: String = master_path
-        .rsplit_once('/')
-        .map(|(dir, _)| dir.to_owned())
-        .unwrap_or_else(|| "ppt/slideMasters".to_owned());
+    let master_part = if master_path.is_empty() {
+        "ppt/slideMasters/slideMaster.xml".to_owned()
+    } else {
+        master_path.to_owned()
+    };
 
-    // Master rels: `<master_dir>/_rels/<file>.rels`.
+    // Master rels: `<master_part>/_rels/<file>.rels`.
     let master_rels_xml: String = if master_path.is_empty() {
         // An empty path is the explicit no-master fallback, not an OPC source
         // part. It has no relationship part; deriving `_rels/.rels` would read
@@ -2387,16 +2568,18 @@ pub(crate) fn build_master_bundle(
     // The master's own theme (slide→…→slideMaster→theme). Fall back to the
     // presentation theme when the master declares no /theme relationship.
     let theme_path: Option<String> =
-        find_rel_target_by_type(&master_rels_xml, "/theme").map(|t| resolve_path(&master_dir, &t));
-    let mut theme = theme_path
-        .as_deref()
-        .map(|path| parse_theme_part(path, zip))
-        .unwrap_or_else(|| fallback_theme.clone());
+        find_rel_target_by_type(&master_rels_xml, "/theme").map(|t| resolve_path(&master_part, &t));
+    let mut theme = effective_theme.cloned().unwrap_or_else(|| {
+        theme_path
+            .as_deref()
+            .map(|path| parse_theme_part(path, zip))
+            .unwrap_or_else(|| fallback_theme.clone())
+    });
     // Bake the master's <p:clrMap> logical-name → slot mapping into the theme.
     bake_clr_map(&mut theme, master_xml_opt.as_deref());
 
     let master_smartart_drawings: HashMap<String, String> =
-        build_smartart_drawings(&master_rels_xml, &master_dir, zip);
+        build_smartart_drawings(&master_rels_xml, &master_part, zip);
 
     // Parse the master XML EXACTLY ONCE and share the resulting `Document` across
     // every master-derived extractor below (D4: previously each `parse_master_*`
@@ -2416,7 +2599,7 @@ pub(crate) fn build_master_bundle(
         let c_sld = child(root, "cSld")?;
         let mut resolve = |rid: &str| -> Option<String> {
             let target = master_rels.get(rid)?;
-            let path = resolve_path(&master_dir, target);
+            let path = resolve_path(&master_part, target);
             // Existence check only — central-directory lookup, no inflate
             // (former `read_zip_bytes` decompressed the entry just to discard it).
             zip.index_for_name(&path)?;
@@ -2425,34 +2608,48 @@ pub(crate) fn build_master_bundle(
         parse_background(c_sld, &theme, &mut resolve)
     });
 
-    let master_font_sizes = master_root.map(parse_master_font_sizes).unwrap_or_default();
-    let master_font_families = master_root
-        .map(|root| parse_master_font_families(root, &theme))
+    // The presentation `<p:defaultTextStyle>` (see `default_text_style_fragment`).
+    let dts_doc: Option<roxmltree::Document<'_>> =
+        default_text_style_xml.and_then(|xml| parse_preflighted_pptx_xml(xml).ok());
+    let dts: Option<roxmltree::Node<'_, '_>> = dts_doc.as_ref().and_then(|doc| {
+        doc.descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "defaultTextStyle")
+    });
+    let mut default_text = parse_default_text_levels(dts, &theme);
+    if let Some(root) = master_root {
+        default_text.table = parse_table_text_levels(root);
+    }
+    let master_styles = master_root
+        .map(|root| MasterStyleTier::parse(root, &theme, &master_rels, &master_part, dts, zip))
+        .unwrap_or_default();
+    let master_level_faces = master_root
+        .map(|root| parse_master_level_faces(root, &theme, dts))
         .unwrap_or_default();
     let master_level_font_sizes = master_root
-        .map(parse_master_level_font_sizes)
+        .map(|root| parse_master_level_font_sizes(root, dts))
         .unwrap_or_default();
     let master_level_colors = master_root
         .map(|root| parse_master_level_colors(root, &theme))
         .unwrap_or_default();
+    let master_level_run_properties = master_root
+        .map(|root| parse_master_level_run_properties(root, &theme, &master_rels, &master_part))
+        .unwrap_or_default();
     let master_level_indents = master_root
-        .map(parse_master_level_indents)
+        .map(|root| parse_master_level_indents(root))
+        .unwrap_or_default();
+    let master_level_tabs = master_root
+        .map(|root| parse_master_level_tabs(root, true))
         .unwrap_or_default();
     let master_level_bullets = master_root
-        .map(|root| parse_master_level_bullets(root, &theme, &master_rels, &master_dir, zip))
+        .map(|root| parse_master_level_bullets(root, &theme, &master_rels, &master_part, zip))
         .unwrap_or_default();
     let master_anchors = master_root.map(parse_master_anchors).unwrap_or_default();
-    let (master_text_insets, master_auto_fit) = master_root
+    let master_body_pr = master_root
         .map(parse_master_text_body_properties)
         .unwrap_or_default();
     let master_transforms = master_root.map(parse_master_transforms).unwrap_or_default();
-    let master_alignments = master_root.map(parse_master_alignments).unwrap_or_default();
-    let master_ea_ln_brk = master_root.map(parse_master_ea_ln_brk).unwrap_or_default();
-    let (master_space_before, master_space_after, master_line_spacing) = master_root
-        .map(parse_master_txstyle_spacing)
-        .unwrap_or_default();
-    let (master_bold, master_italic, master_caps, master_reflection) = master_root
-        .map(parse_master_txstyle_run_properties)
+    let master_level_paragraphs = master_root
+        .map(|root| parse_master_level_paragraphs(root))
         .unwrap_or_default();
     let master_color = master_root
         .map(|root| parse_master_txstyle_color(root, &theme))
@@ -2467,10 +2664,11 @@ pub(crate) fn build_master_bundle(
     if let Some(root) = master_root {
         extract_decorative_shapes(
             root,
-            &master_dir,
+            &master_part,
             &master_rels,
             &master_smartart_drawings,
             &theme,
+            &default_text,
             zip,
             &mut master_decorative,
         );
@@ -2480,29 +2678,23 @@ pub(crate) fn build_master_bundle(
         theme,
         master_xml: master_xml_opt,
         master_rels,
-        master_dir,
+        master_part,
         master_smartart_drawings,
         master_bg,
         master_decorative,
-        master_font_sizes,
-        master_font_families,
+        master_level_faces,
+        default_text,
+        master_styles,
         master_level_font_sizes,
         master_level_colors,
+        master_level_run_properties,
         master_level_indents,
+        master_level_tabs,
         master_level_bullets,
         master_anchors,
-        master_text_insets,
-        master_auto_fit,
+        master_body_pr,
         master_transforms,
-        master_alignments,
-        master_ea_ln_brk,
-        master_space_before,
-        master_space_after,
-        master_line_spacing,
-        master_bold,
-        master_italic,
-        master_caps,
-        master_reflection,
+        master_level_paragraphs,
         master_color,
     }
 }
@@ -2511,7 +2703,7 @@ pub(crate) fn build_master_bundle(
 mod placeholder_geometry_tests {
     use super::*;
     use crate::shape::parse_shape;
-    use crate::text::{BuMarker, BulletProps};
+    use crate::text::{BuMarker, BulletProps, ParagraphSpacing};
     use std::io::Cursor;
 
     fn empty_zip() -> PptxZip {
@@ -2520,9 +2712,70 @@ mod placeholder_geometry_tests {
         PptxZip::new(cursor).unwrap()
     }
 
+    #[test]
+    fn layout_partial_run_defaults_keep_master_pattern_and_other_fields() {
+        let master = r#"<p:sldMaster
+          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:cSld><p:spTree/></p:cSld><p:txStyles>
+            <p:bodyStyle><a:lvl1pPr><a:defRPr b="0" i="1" sz="3400">
+              <a:pattFill prst="dnDiag"><a:fgClr><a:srgbClr val="D21D54"/></a:fgClr>
+                <a:bgClr><a:srgbClr val="12CED4"/></a:bgClr></a:pattFill>
+            </a:defRPr></a:lvl1pPr></p:bodyStyle>
+          </p:txStyles>
+        </p:sldMaster>"#;
+        let layout = r#"<p:sldLayout
+          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:cSld><p:spTree><p:sp>
+            <p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/>
+              <p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+            <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle>
+              <a:lvl1pPr><a:defRPr b="1"/></a:lvl1pPr>
+            </a:lstStyle><a:p/></p:txBody>
+          </p:sp></p:spTree></p:cSld>
+        </p:sldLayout>"#;
+        let master_doc = roxmltree::Document::parse(master).unwrap();
+        let layout_doc = roxmltree::Document::parse(layout).unwrap();
+        let theme = HashMap::new();
+        let master_runs = parse_master_level_run_properties(
+            master_doc.root_element(),
+            &theme,
+            &HashMap::new(),
+            "ppt/slideMasters/slideMaster1.xml",
+        );
+        let mut zip = empty_zip();
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &HashMap::new(),
+            &crate::master::DefaultTextLevels::default(),
+            &crate::master::MasterStyleTier::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &master_runs,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &theme,
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let level = placeholders.lookup_level_run_properties("body", Some(1));
+        let value = serde_json::to_value(&level[0]).unwrap();
+        assert_eq!(value["bold"], true);
+        assert_eq!(value["italic"], true);
+        assert_eq!(value["font_size"], 34.0);
+        assert!(value["fill"].to_string().contains("dnDiag"));
+    }
+
     fn parse_layout_with_master(
         layout_shape: &str,
-        master_font_sizes: &HashMap<String, f64>,
+        master_level_sizes: &HashMap<String, LevelFontSizes>,
     ) -> LayoutPlaceholders {
         let xml = format!(
             r#"<p:sldLayout
@@ -2535,23 +2788,24 @@ mod placeholder_geometry_tests {
         let mut zip = empty_zip();
         parse_layout_placeholders(
             doc.root_element(),
-            master_font_sizes,
-            &HashMap::<String, String>::new(),
-            &HashMap::<String, LevelFontSizes>::new(),
+            &HashMap::<String, LevelFaces>::new(),
+            &DefaultTextLevels::default(),
+            &MasterStyleTier {
+                sizes: master_level_sizes.clone(),
+                ..Default::default()
+            },
+            master_level_sizes,
             &HashMap::<String, LevelColors>::new(),
+            &MasterLevelRunProperties::default(),
             &HashMap::<String, LevelIndents>::new(),
+            &HashMap::new(),
             &HashMap::<String, LevelBullets>::new(),
             &HashMap::<String, String>::new(),
-            &HashMap::<String, [Option<i64>; 4]>::new(),
-            &HashMap::<String, String>::new(),
+            &HashMap::<String, InheritedBodyPr>::new(),
             &HashMap::<String, Transform>::new(),
-            &HashMap::<String, String>::new(),
-            &HashMap::<String, bool>::new(),
-            &HashMap::<String, i64>::new(),
-            &HashMap::<String, i64>::new(),
-            &HashMap::<String, f64>::new(),
+            &HashMap::<String, LevelParagraphs>::new(),
             &HashMap::new(),
-            "ppt/slideLayouts",
+            "ppt/slideLayouts/slideLayout1.xml",
             &HashMap::new(),
             &mut zip,
         )
@@ -2576,7 +2830,7 @@ mod placeholder_geometry_tests {
             placeholders,
             &HashMap::new(),
             &HashMap::new(),
-            "ppt/slides",
+            "ppt/slides/slide1.xml",
             None,
             &mut zip,
         )
@@ -2588,23 +2842,867 @@ mod placeholder_geometry_tests {
     /// absent. The values below are bounded to an Office-produced matrix that
     /// distinguishes title, body/subtitle, and object placeholders. These are
     /// application defaults, not fabricated defaults for ordinary text boxes.
+    /// ECMA-376 §19.3.1.51 txStyles: a placeholder without its own or a layout
+    /// lnSpc inherits the master lnSpc of its type, level by level. An
+    /// idx-matched layout placeholder without lnSpc also falls through to the
+    /// master, and a level the layout does not set keeps the master's value.
     #[test]
-    fn master_without_tx_styles_uses_powerpoint_placeholder_font_defaults() {
+    fn master_tx_styles_line_spacing_is_inherited() {
+        let xml = r#"<p:sldMaster
+          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:cSld><p:spTree/></p:cSld>
+          <p:txStyles>
+            <p:titleStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="85000"/></a:lnSpc></a:lvl1pPr></p:titleStyle>
+            <p:bodyStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="90000"/></a:lnSpc></a:lvl1pPr>
+              <a:lvl2pPr><a:lnSpc><a:spcPct val="80000"/></a:lnSpc><a:spcBef><a:spcPts val="500"/></a:spcBef></a:lvl2pPr></p:bodyStyle>
+          </p:txStyles>
+        </p:sldMaster>"#;
+        let pct = |val: f64| Some(ooxml_common::text::SpaceLine::Pct { val });
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let spacing = parse_master_level_paragraphs(doc.root_element());
+        assert_eq!(spacing["title"].line[0], pct(85000.0));
+        // The title style sets level 1 only; level 2 is not borrowed from it.
+        assert_eq!(spacing["title"].line[1], None);
+        assert_eq!(spacing["body"].line[..2], [pct(90000.0), pct(80000.0)]);
+        assert_eq!(
+            spacing["body"].before[1],
+            Some(ParagraphSpacing::Points(500))
+        );
+        assert_eq!(spacing["obj"].line[0], pct(90000.0));
+        assert!(!spacing.contains_key("dt"));
+
+        // idx 11 and 12 are bound layout slots; an unmatched idx reads the
+        // txStyles-only tier.
+        let mut layout_12 = LevelParagraphs::default();
+        layout_12.line[0] = pct(120000.0);
+        let placeholders = LayoutPlaceholders {
+            by_idx_placeholder_type: HashMap::from([
+                (11, "body".to_owned()),
+                (12, "body".to_owned()),
+            ]),
+            by_idx_level_paragraphs: HashMap::from([(12, layout_12)]),
+            by_type_master_level_paragraphs: spacing.clone(),
+            styles: MasterStyleTier {
+                paragraphs: spacing,
+                ..Default::default()
+            },
+            ..LayoutPlaceholders::default()
+        };
+        assert_eq!(
+            placeholders.lookup_level_paragraphs("body", Some(40)).line[0],
+            pct(90000.0)
+        );
+        assert_eq!(
+            placeholders.lookup_level_paragraphs("body", Some(11)).line[0],
+            pct(90000.0)
+        );
+        let slot_12 = placeholders.lookup_level_paragraphs("body", Some(12));
+        assert_eq!(slot_12.line[..2], [pct(120000.0), pct(80000.0)]);
+        assert_eq!(
+            placeholders.lookup_level_paragraphs("title", None).line[0],
+            pct(85000.0)
+        );
+        assert!(placeholders
+            .lookup_level_paragraphs("dt", Some(3))
+            .is_empty());
+    }
+
+    /// Review regression (#1630): list-level indents and spacing merge per
+    /// level and per axis. A master placeholder that indents only level 1 keeps
+    /// the built-in body style's other levels, and an authored point value
+    /// (`spcPts`) of lnSpc / spcBef / spcAft survives the cascade.
+    #[test]
+    fn partial_master_list_levels_merge_per_level_and_axis() {
+        use ooxml_common::text::SpaceLine;
+        let xml = r#"<p:sldMaster
+          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:cSld><p:spTree>
+            <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+              <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle>
+                <a:lvl1pPr marL="342900"><a:spcAft><a:spcPct val="20000"/></a:spcAft></a:lvl1pPr>
+                <a:lvl3pPr><a:lnSpc><a:spcPts val="3000"/></a:lnSpc><a:spcBef><a:spcPts val="700"/></a:spcBef></a:lvl3pPr>
+              </a:lstStyle><a:p/></p:txBody></p:sp>
+          </p:spTree></p:cSld>
+        </p:sldMaster>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let indents = parse_master_level_indents(doc.root_element());
+        let body = indents["body"];
+        // Level 1: marL from the placeholder, indent from the built-in style.
+        assert_eq!(
+            (body[0].mar_l, body[0].indent),
+            (Some(342_900), Some(-228_600))
+        );
+        // Level 3 untouched by the placeholder: the built-in (90 pt, -18 pt).
+        assert_eq!(
+            (body[2].mar_l, body[2].indent),
+            (Some(1_143_000), Some(-228_600))
+        );
+
+        let spacing = parse_master_level_paragraphs(doc.root_element());
+        let body = &spacing["body"];
+        assert_eq!(body.line[2], Some(SpaceLine::Pts { val: 30.0 }));
+        assert_eq!(body.before[2], Some(ParagraphSpacing::Points(700)));
+        assert_eq!(body.after[0], Some(ParagraphSpacing::Percent(20000.0)));
+        // Unset properties keep the built-in values per level.
+        assert_eq!(body.line[0], Some(SpaceLine::Pct { val: 90000.0 }));
+        assert_eq!(body.before[0], Some(ParagraphSpacing::Points(1000)));
+        assert_eq!(body.line[1], Some(SpaceLine::Pct { val: 90000.0 }));
+    }
+
+    const PML_A: &str = r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
+
+    fn parse_shape_with_theme(
+        shape: &str,
+        placeholders: &LayoutPlaceholders,
+        theme: &HashMap<String, String>,
+    ) -> ShapeElement {
+        let xml = format!(r#"<p:sp {PML_A}>{shape}</p:sp>"#);
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let mut zip = empty_zip();
+        parse_shape(
+            doc.root_element(),
+            placeholders,
+            theme,
+            &HashMap::new(),
+            "ppt/slides/slide1.xml",
+            None,
+            &mut zip,
+        )
+        .unwrap()
+    }
+
+    fn paragraph_faces(shape: &ShapeElement) -> Vec<(Option<String>, Option<f64>, bool)> {
+        shape
+            .text_body
+            .as_ref()
+            .unwrap()
+            .paragraphs
+            .iter()
+            .map(|p| {
+                (
+                    p.def_font_family.clone(),
+                    p.def_font_size,
+                    matches!(p.bullet, Bullet::Char { .. }),
+                )
+            })
+            .collect()
+    }
+
+    /// Issue #1620 (PowerPoint for Mac PDF export): a slide placeholder bound
+    /// to a layout slot WITHOUT a txBody renders in Arial 18 pt with no bullet
+    /// even though the master has txStyles; a slot with a txBody and an idx with
+    /// no slot both reach the master body style.
+    #[test]
+    fn layout_slot_without_text_body_cuts_master_list_styles() {
+        let master = format!(
+            r#"<p:sldMaster {PML_A}><p:cSld><p:spTree/></p:cSld><p:txStyles>
+              <p:titleStyle><a:lvl1pPr><a:defRPr sz="4000"><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>
+              <p:bodyStyle>
+                <a:lvl1pPr><a:buFont typeface="Arial"/><a:buChar char="&#8226;"/><a:defRPr sz="2400"><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr>
+                <a:lvl2pPr><a:buChar char="&#8226;"/><a:defRPr sz="2000"><a:latin typeface="Courier New"/></a:defRPr></a:lvl2pPr>
+              </p:bodyStyle></p:txStyles></p:sldMaster>"#
+        );
+        let theme = HashMap::from([
+            ("+mj-lt".to_owned(), "Georgia".to_owned()),
+            ("+mn-lt".to_owned(), "Verdana".to_owned()),
+        ]);
+        let master_doc = roxmltree::Document::parse(&master).unwrap();
+        let root = master_doc.root_element();
+        let layout = format!(
+            r#"<p:sldLayout {PML_A}><p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>
+              <p:sp><p:nvSpPr><p:cNvPr id="3" name="B1"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>
+              <p:sp><p:nvSpPr><p:cNvPr id="4" name="B2"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="2"/></p:nvPr></p:nvSpPr><p:spPr/>
+                <p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+            </p:spTree></p:cSld></p:sldLayout>"#
+        );
+        let layout_doc = roxmltree::Document::parse(&layout).unwrap();
+        let mut zip = empty_zip();
+        let styles = MasterStyleTier::parse(
+            root,
+            &theme,
+            &HashMap::new(),
+            "ppt/slideMasters/slideMaster1.xml",
+            None,
+            &mut zip,
+        );
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &parse_master_level_faces(root, &theme, None),
+            &DefaultTextLevels::default(),
+            &styles,
+            &parse_master_level_font_sizes(root, None),
+            &HashMap::new(),
+            &MasterLevelRunProperties::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &parse_master_level_bullets(
+                root,
+                &theme,
+                &HashMap::new(),
+                "ppt/slideMasters/slideMaster1.xml",
+                &mut zip,
+            ),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &theme,
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let body = |ph: &str| {
+            format!(
+                r#"<p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/>
+                  <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>a</a:t></a:r></a:p>
+                  <a:p><a:pPr lvl="1"/><a:r><a:t>b</a:t></a:r></a:p></p:txBody>"#
+            )
+        };
+        let arial = |size: f64| {
+            (
+                Some(crate::text::HARD_DEFAULT_LATIN_FACE.to_owned()),
+                Some(size),
+                false,
+            )
+        };
+
+        let cut = parse_shape_with_theme(
+            &body(r#"<p:ph type="body" idx="1"/>"#),
+            &placeholders,
+            &theme,
+        );
+        assert_eq!(paragraph_faces(&cut), vec![arial(18.0), arial(18.0)]);
+        let title = parse_shape_with_theme(&body(r#"<p:ph type="title"/>"#), &placeholders, &theme);
+        assert_eq!(paragraph_faces(&title), vec![arial(18.0), arial(18.0)]);
+
+        let styled = vec![
+            (Some("Verdana".to_owned()), Some(24.0), true),
+            (Some("Courier New".to_owned()), Some(20.0), true),
+        ];
+        let with_body = parse_shape_with_theme(
+            &body(r#"<p:ph type="body" idx="2"/>"#),
+            &placeholders,
+            &theme,
+        );
+        assert_eq!(paragraph_faces(&with_body), styled);
+        let no_slot = parse_shape_with_theme(
+            &body(r#"<p:ph type="body" idx="7"/>"#),
+            &placeholders,
+            &theme,
+        );
+        assert_eq!(paragraph_faces(&no_slot), styled);
+    }
+
+    /// Issue #1620: levels do not inherit from level 1; a present level with no
+    /// latin and an absent level both end at Arial (18 pt when no size), and a
+    /// theme token naming an empty slot falls through like an absent face.
+    #[test]
+    fn placeholder_levels_end_at_the_hard_default() {
+        let master = format!(
+            r#"<p:sldMaster {PML_A}><p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>
+                <p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Constantia"/></a:defRPr></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>
+              </p:spTree></p:cSld><p:txStyles>
+              <p:titleStyle><a:lvl1pPr><a:defRPr sz="4000"><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>
+              <p:bodyStyle><a:lvl1pPr><a:defRPr sz="2400"><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr>
+                <a:lvl3pPr><a:defRPr sz="1600"/></a:lvl3pPr></p:bodyStyle></p:txStyles></p:sldMaster>"#
+        );
+        // An empty major font: `+mj-lt` is unspecified, not "".
+        let theme = HashMap::from([
+            ("+mj-lt".to_owned(), String::new()),
+            ("+mn-lt".to_owned(), "Candara".to_owned()),
+        ]);
+        let doc = roxmltree::Document::parse(&master).unwrap();
+        let faces = parse_master_level_faces(doc.root_element(), &theme, None);
+        let sizes = parse_master_level_font_sizes(doc.root_element(), None);
+        let placeholders = LayoutPlaceholders {
+            by_type_level_faces: faces.clone(),
+            by_type_master_level_faces: faces,
+            by_type_level_sizes: sizes.clone(),
+            by_type_master_level_sizes: sizes,
+            ..Default::default()
+        };
+        let text = |ph: &str| {
+            format!(
+                r#"<p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/>
+                  <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>1</a:t></a:r></a:p>
+                  <a:p><a:pPr lvl="1"/><a:r><a:t>2</a:t></a:r></a:p>
+                  <a:p><a:pPr lvl="2"/><a:r><a:t>3</a:t></a:r></a:p></p:txBody>"#
+            )
+        };
+        let faces_sizes = |shape: &ShapeElement| {
+            paragraph_faces(shape)
+                .into_iter()
+                .map(|(f, s, _)| (f.unwrap(), s.unwrap()))
+                .collect::<Vec<_>>()
+        };
+        // The obj slot takes the master BODY placeholder's lstStyle face.
+        let obj = parse_shape_with_theme(&text(r#"<p:ph idx="5"/>"#), &placeholders, &theme);
+        assert_eq!(
+            faces_sizes(&obj),
+            vec![
+                ("Constantia".to_owned(), 24.0),
+                (crate::text::HARD_DEFAULT_LATIN_FACE.to_owned(), 18.0),
+                (crate::text::HARD_DEFAULT_LATIN_FACE.to_owned(), 16.0),
+            ]
+        );
+        let title = parse_shape_with_theme(&text(r#"<p:ph type="title"/>"#), &placeholders, &theme);
+        assert_eq!(
+            faces_sizes(&title)[0],
+            (crate::text::HARD_DEFAULT_LATIN_FACE.to_owned(), 40.0)
+        );
+    }
+
+    /// Issue #1620: ordinary text takes the defaultTextStyle level, a style
+    /// fontRef major/minor overrides only its face, and an explicit empty
+    /// typeface is the hard default face rather than an inherited face.
+    #[test]
+    fn ordinary_text_uses_default_text_style_and_font_ref() {
+        let theme = HashMap::from([
+            ("+mj-lt".to_owned(), "Cambria".to_owned()),
+            ("+mn-lt".to_owned(), String::new()),
+        ]);
+        let dts = format!(
+            r#"<p:defaultTextStyle {PML_A}>
+              <a:lvl1pPr><a:defRPr sz="2000"><a:latin typeface="Century Gothic"/></a:defRPr></a:lvl1pPr>
+              <a:lvl2pPr><a:defRPr sz="2000"/></a:lvl2pPr></p:defaultTextStyle>"#
+        );
+        let dts_doc = roxmltree::Document::parse(&dts).unwrap();
+        let placeholders = LayoutPlaceholders {
+            default_text: parse_default_text_levels(Some(dts_doc.root_element()), &theme),
+            ..Default::default()
+        };
+        let shape = |style: &str, runs: &str| {
+            format!(
+                r#"<p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+                  <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>{style}
+                  <p:txBody><a:bodyPr/><a:lstStyle/>{runs}</p:txBody>"#
+            )
+        };
+        let two_levels = r#"<a:p><a:r><a:t>1</a:t></a:r></a:p><a:p><a:pPr lvl="1"/><a:r><a:t>2</a:t></a:r></a:p>"#;
+        let text_box = parse_shape_with_theme(&shape("", two_levels), &placeholders, &theme);
+        assert_eq!(
+            paragraph_faces(&text_box),
+            vec![
+                (Some("Century Gothic".to_owned()), Some(20.0), false),
+                (
+                    Some(crate::text::HARD_DEFAULT_LATIN_FACE.to_owned()),
+                    Some(20.0),
+                    false
+                ),
+            ]
+        );
+        let font_ref = |idx: &str| {
+            format!(
+                r#"<p:style><a:lnRef idx="0"/><a:fillRef idx="0"/><a:effectRef idx="0"/><a:fontRef idx="{idx}"/></p:style>"#
+            )
+        };
+        let major = parse_shape_with_theme(
+            &shape(&font_ref("major"), two_levels),
+            &placeholders,
+            &theme,
+        );
+        assert_eq!(
+            paragraph_faces(&major)
+                .into_iter()
+                .map(|(f, s, _)| (f.unwrap(), s.unwrap()))
+                .collect::<Vec<_>>(),
+            vec![("Cambria".to_owned(), 20.0), ("Cambria".to_owned(), 20.0)]
+        );
+        let none =
+            parse_shape_with_theme(&shape(&font_ref("none"), two_levels), &placeholders, &theme);
+        assert_eq!(paragraph_faces(&none), paragraph_faces(&text_box));
+
+        let runs = r#"<a:p><a:r><a:rPr><a:latin typeface=""/></a:rPr><a:t>e</a:t></a:r>
+          <a:r><a:rPr><a:latin typeface="+mn-lt"/></a:rPr><a:t>t</a:t></a:r></a:p>"#;
+        let body = parse_shape_with_theme(&shape("", runs), &placeholders, &theme)
+            .text_body
+            .unwrap();
+        let paragraph = &body.paragraphs[0];
+        let run_faces: Vec<_> = paragraph
+            .runs
+            .iter()
+            .map(|run| match run {
+                TextRun::Text(t) => t.font_family.clone(),
+                _ => None,
+            })
+            .collect();
+        // "" is the hard default face; `+mn-lt` naming an empty slot is
+        // unspecified and falls to the paragraph's defaultTextStyle face.
+        assert_eq!(
+            run_faces,
+            vec![
+                Some(crate::text::HARD_DEFAULT_LATIN_FACE.to_owned()),
+                Some("Century Gothic".to_owned())
+            ]
+        );
+        assert_eq!(paragraph.def_font_family.as_deref(), Some("Century Gothic"));
+    }
+
+    #[test]
+    fn master_without_tx_styles_uses_built_in_title_and_body_styles() {
         let xml = r#"<p:sldMaster
           xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
           xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
           <p:cSld><p:spTree/></p:cSld>
         </p:sldMaster>"#;
         let doc = roxmltree::Document::parse(xml).unwrap();
+        let theme = HashMap::from([
+            ("+mj-lt".to_owned(), "Calibri Light".to_owned()),
+            ("+mn-lt".to_owned(), "Calibri".to_owned()),
+        ]);
 
-        let sizes = parse_master_font_sizes(doc.root_element());
-        assert_eq!(sizes.get("title"), Some(&44.0));
-        assert_eq!(sizes.get("ctrTitle"), Some(&44.0));
-        assert_eq!(sizes.get("body"), Some(&28.0));
-        assert_eq!(sizes.get("subTitle"), Some(&28.0));
-        assert_eq!(sizes.get("obj"), Some(&18.0));
-        assert_eq!(sizes.get(""), Some(&18.0));
-        assert_eq!(sizes.get("dt"), None);
+        let sizes = parse_master_level_font_sizes(doc.root_element(), None);
+        let faces = parse_master_level_faces(doc.root_element(), &theme, None);
+        let indents = parse_master_level_indents(doc.root_element());
+        let mut zip = empty_zip();
+        let bullets = parse_master_level_bullets(
+            doc.root_element(),
+            &theme,
+            &HashMap::new(),
+            "ppt/slideMasters/slideMaster1.xml",
+            &mut zip,
+        );
+
+        for title in TITLE_CLASS {
+            assert_eq!(sizes[*title][0], Some(44.0));
+            // Chain values keep theme tokens (issue #1627).
+            assert_eq!(faces[*title][0].as_deref(), Some("+mj-lt"));
+        }
+        // Every body-class type, obj included, gets the built-in body style.
+        for body in BODY_CLASS {
+            assert_eq!(sizes[*body][0], Some(28.0));
+            assert_eq!(faces[*body][0].as_deref(), Some("+mn-lt"));
+            assert_eq!(indents[*body][0].mar_l, Some(228_600));
+            assert_eq!(indents[*body][0].indent, Some(-228_600));
+            match bullets[*body][0].resolve() {
+                Bullet::Char {
+                    ch, font_family, ..
+                } => {
+                    assert_eq!(ch, "•");
+                    // The synthesized style names no face: the bullet
+                    // follows the text (buFontTx).
+                    assert_eq!(font_family, None);
+                }
+                other => panic!("expected the built-in body bullet, got {other:?}"),
+            }
+        }
+        // Body levels 2-9 (#1630 controls, levels 1-5 and 6-9): 24 / 20 / 18 pt
+        // and 18 pt below, marL + 0.5" per level, the same hanging
+        // follow-text bullet, theme minor face.
+        for (level, size) in [
+            (1, 24.0),
+            (2, 20.0),
+            (3, 18.0),
+            (4, 18.0),
+            (5, 18.0),
+            (8, 18.0),
+        ] {
+            assert_eq!(sizes["body"][level], Some(size));
+            // The chain keeps the theme token (issue #1627).
+            assert_eq!(faces["body"][level].as_deref(), Some("+mn-lt"));
+            assert_eq!(
+                indents["body"][level].mar_l,
+                Some(228_600 + 457_200 * level as i64)
+            );
+            assert_eq!(indents["body"][level].indent, Some(-228_600));
+            assert!(matches!(
+                bullets["body"][level].resolve(),
+                Bullet::Char { .. }
+            ));
+        }
+        // The title style has level 1 only; deeper title levels end at the
+        // hard defaults (Arial 18 pt, no indent).
+        assert_eq!(sizes["title"][1], None);
+        assert_eq!(faces["title"][1], None);
+        assert!(indents
+            .get("title")
+            .is_none_or(|levels| levels[1].mar_l.is_none()));
+        assert!(!sizes.contains_key("dt"));
+    }
+
+    /// #1435 control: on a master without txStyles, title, subTitle and body
+    /// text with no fill renders the theme tx1 through the slide's colour map
+    /// (the default template's fill), not the 000000 hard default.
+    #[test]
+    fn master_without_tx_styles_colours_title_and_body_text_tx1() {
+        let xml = r#"<p:sldMaster
+          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:cSld><p:spTree/></p:cSld>
+        </p:sldMaster>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        // A dark map: tx1 resolves to lt1.
+        let theme = HashMap::from([
+            ("dk1".to_owned(), "10263F".to_owned()),
+            ("lt1".to_owned(), "F9F9F9".to_owned()),
+            ("tx1".to_owned(), "F9F9F9".to_owned()),
+        ]);
+        let colors = parse_master_level_colors(doc.root_element(), &theme);
+        for class in TITLE_CLASS {
+            assert_eq!(colors[*class][0].as_deref(), Some("F9F9F9"), "{class}");
+            // Deeper title levels keep the hard default.
+            assert_eq!(colors[*class][1], None, "{class}");
+        }
+        for class in BODY_CLASS {
+            for (level, color) in colors[*class].iter().enumerate().take(9) {
+                assert_eq!(color.as_deref(), Some("F9F9F9"), "{class} {level}");
+            }
+        }
+        // The level-1 fill stays on its level: it is no shape-wide default,
+        // which would colour the deeper title levels too.
+        assert!(parse_master_txstyle_color(doc.root_element(), &theme).is_empty());
+    }
+
+    /// Review regression (#1620 x #1625): only the Latin face and size of
+    /// dt/ftr/sldNum switch to defaultTextStyle. Every other character
+    /// property of a footer still inherits master otherStyle.
+    /// #1620/#1992 controls: a list style's defPPr has no effect at any tier,
+    /// neither its face and size nor its other character properties (bold).
+    #[test]
+    fn def_ppr_character_properties_are_ignored() {
+        let dts = format!(
+            r#"<p:defaultTextStyle {PML_A}><a:defPPr><a:defRPr sz="1900"><a:latin typeface="Perpetua"/></a:defRPr></a:defPPr>
+              <a:lvl1pPr><a:defRPr sz="2000"><a:latin typeface="Century Gothic"/></a:defRPr></a:lvl1pPr></p:defaultTextStyle>"#
+        );
+        let dts_doc = roxmltree::Document::parse(&dts).unwrap();
+        let theme = HashMap::new();
+        let placeholders = LayoutPlaceholders {
+            default_text: parse_default_text_levels(Some(dts_doc.root_element()), &theme),
+            ..Default::default()
+        };
+        let text_box = parse_shape_with_theme(
+            r#"<p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+              <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>
+              <p:txBody><a:bodyPr/><a:lstStyle><a:defPPr><a:defRPr sz="1500" b="1"><a:latin typeface="Garamond"/></a:defRPr></a:defPPr>
+                <a:lvl2pPr><a:defRPr><a:latin typeface="Corbel"/></a:defRPr></a:lvl2pPr></a:lstStyle>
+                <a:p><a:r><a:t>1</a:t></a:r></a:p><a:p><a:pPr lvl="1"/><a:r><a:t>2</a:t></a:r></a:p></p:txBody>"#,
+            &placeholders,
+            &theme,
+        );
+        let runs: Vec<_> = text_box
+            .text_body
+            .unwrap()
+            .paragraphs
+            .iter()
+            .map(|p| match &p.runs[0] {
+                TextRun::Text(t) => (t.font_family.clone(), t.font_size, t.bold),
+                _ => panic!("text run expected"),
+            })
+            .collect();
+        assert_eq!(
+            runs,
+            vec![
+                (Some("Century Gothic".to_owned()), Some(20.0), None),
+                (Some("Corbel".to_owned()), Some(18.0), None),
+            ]
+        );
+    }
+
+    /// #1620 controls: obj and typeless slots bound to a layout slot take the
+    /// master BODY placeholder's character properties; an idx with no layout
+    /// slot (body included) takes only txStyles.
+    #[test]
+    fn obj_slots_and_unmatched_idx_character_properties() {
+        let master = format!(
+            r#"<p:sldMaster {PML_A}><p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>
+                <p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr b="1" cap="all"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>
+              </p:spTree></p:cSld><p:txStyles><p:bodyStyle><a:lvl1pPr><a:defRPr b="0"><a:solidFill><a:srgbClr val="0070C0"/></a:solidFill></a:defRPr></a:lvl1pPr></p:bodyStyle></p:txStyles></p:sldMaster>"#
+        );
+        let layout = format!(
+            r#"<p:sldLayout {PML_A}><p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:cNvPr id="2" name="B"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+              <p:sp><p:nvSpPr><p:cNvPr id="3" name="O"/><p:cNvSpPr/><p:nvPr><p:ph type="obj" idx="2"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+              <p:sp><p:nvSpPr><p:cNvPr id="4" name="T"/><p:cNvSpPr/><p:nvPr><p:ph idx="3"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+            </p:spTree></p:cSld></p:sldLayout>"#
+        );
+        let master_doc = roxmltree::Document::parse(&master).unwrap();
+        let layout_doc = roxmltree::Document::parse(&layout).unwrap();
+        let theme = HashMap::new();
+        let mut zip = empty_zip();
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &HashMap::new(),
+            &DefaultTextLevels::default(),
+            &crate::master::MasterStyleTier::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &parse_master_level_run_properties(
+                master_doc.root_element(),
+                &theme,
+                &HashMap::new(),
+                "ppt/slideMasters/slideMaster1.xml",
+            ),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &theme,
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let run = |ph: &str| {
+            let shape = parse_shape_with_theme(
+                &format!(
+                    r#"<p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/>
+                      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>t</a:t></a:r></a:p></p:txBody>"#
+                ),
+                &placeholders,
+                &theme,
+            );
+            match &shape.text_body.unwrap().paragraphs[0].runs[0] {
+                TextRun::Text(t) => (t.color.clone(), t.bold, t.caps.clone()),
+                _ => panic!("text run expected"),
+            }
+        };
+        let master_ph = (
+            Some("C00000".to_owned()),
+            Some(true),
+            Some("all".to_owned()),
+        );
+        let body_style = (Some("0070C0".to_owned()), Some(false), None);
+        assert_eq!(run(r#"<p:ph type="body" idx="1"/>"#), master_ph);
+        assert_eq!(run(r#"<p:ph type="obj" idx="2"/>"#), master_ph);
+        assert_eq!(run(r#"<p:ph idx="3"/>"#), master_ph);
+        assert_eq!(run(r#"<p:ph type="body" idx="7"/>"#), body_style);
+        assert_eq!(run(r#"<p:ph type="obj" idx="8"/>"#), body_style);
+        assert_eq!(run(r#"<p:ph idx="9"/>"#), body_style);
+    }
+
+    /// Review regression (#1620 round 3): an idx with no layout slot reads
+    /// the txStyles tier only for every per-level map, colour included; a
+    /// bound slot still reads the master placeholder. Also: a footer's
+    /// eaLnBrk falls back to otherStyle.
+    #[test]
+    fn unmatched_idx_colour_and_footer_ea_ln_brk_follow_the_style_tier() {
+        let master = format!(
+            r#"<p:sldMaster {PML_A}><p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>
+                <p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>
+              </p:spTree></p:cSld><p:txStyles><p:bodyStyle><a:lvl1pPr><a:defRPr sz="2400"/></a:lvl1pPr></p:bodyStyle>
+              <p:otherStyle><a:lvl1pPr eaLnBrk="0"/></p:otherStyle></p:txStyles></p:sldMaster>"#
+        );
+        let layout = format!(
+            r#"<p:sldLayout {PML_A}><p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:cNvPr id="2" name="B"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+              <p:sp><p:nvSpPr><p:cNvPr id="3" name="F"/><p:cNvSpPr/><p:nvPr><p:ph type="ftr" idx="11"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+            </p:spTree></p:cSld></p:sldLayout>"#
+        );
+        let master_doc = roxmltree::Document::parse(&master).unwrap();
+        let layout_doc = roxmltree::Document::parse(&layout).unwrap();
+        let root = master_doc.root_element();
+        let theme = HashMap::new();
+        let mut zip = empty_zip();
+        let styles = MasterStyleTier::parse(
+            root,
+            &theme,
+            &HashMap::new(),
+            "ppt/slideMasters/slideMaster1.xml",
+            None,
+            &mut zip,
+        );
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &HashMap::new(),
+            &DefaultTextLevels::default(),
+            &styles,
+            &HashMap::new(),
+            &parse_master_level_colors(root, &theme),
+            &MasterLevelRunProperties::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &parse_master_level_paragraphs(root),
+            &theme,
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let first_paragraph = |ph: &str| {
+            let shape = parse_shape_with_theme(
+                &format!(
+                    r#"<p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/>
+                      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>t</a:t></a:r></a:p></p:txBody>"#
+                ),
+                &placeholders,
+                &theme,
+            );
+            shape.text_body.unwrap().paragraphs.remove(0)
+        };
+        assert_eq!(
+            first_paragraph(r#"<p:ph type="body" idx="1"/>"#)
+                .def_color
+                .as_deref(),
+            Some("C00000")
+        );
+        assert_eq!(
+            first_paragraph(r#"<p:ph type="body" idx="7"/>"#).def_color,
+            None
+        );
+        assert!(!first_paragraph(r#"<p:ph type="ftr" idx="11"/>"#).ea_ln_brk);
+    }
+
+    #[test]
+    fn footer_keeps_other_style_character_properties() {
+        let master = format!(
+            r#"<p:sldMaster {PML_A}><p:cSld><p:spTree/></p:cSld><p:txStyles>
+              <p:otherStyle><a:lvl1pPr><a:defRPr sz="1600" b="1"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill>
+                <a:latin typeface="Trebuchet MS"/></a:defRPr></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>"#
+        );
+        let dts = format!(
+            r#"<p:defaultTextStyle {PML_A}><a:lvl1pPr><a:defRPr sz="2000"><a:latin typeface="Century Gothic"/></a:defRPr></a:lvl1pPr></p:defaultTextStyle>"#
+        );
+        let master_doc = roxmltree::Document::parse(&master).unwrap();
+        let dts_doc = roxmltree::Document::parse(&dts).unwrap();
+        let root = master_doc.root_element();
+        let dts = Some(dts_doc.root_element());
+        let theme = HashMap::new();
+        let layout = format!(
+            r#"<p:sldLayout {PML_A}><p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:cNvPr id="2" name="F"/><p:cNvSpPr/><p:nvPr><p:ph type="ftr" idx="11"/></p:nvPr></p:nvSpPr><p:spPr/>
+                <p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+            </p:spTree></p:cSld></p:sldLayout>"#
+        );
+        let layout_doc = roxmltree::Document::parse(&layout).unwrap();
+        let mut zip = empty_zip();
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &parse_master_level_faces(root, &theme, dts),
+            &DefaultTextLevels::default(),
+            &crate::master::MasterStyleTier::default(),
+            &parse_master_level_font_sizes(root, dts),
+            &HashMap::new(),
+            &parse_master_level_run_properties(
+                root,
+                &theme,
+                &HashMap::new(),
+                "ppt/slideMasters/slideMaster1.xml",
+            ),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &theme,
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let footer = parse_shape_with_theme(
+            r#"<p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr/><p:nvPr><p:ph type="ftr" idx="11"/></p:nvPr></p:nvSpPr><p:spPr/>
+              <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>f</a:t></a:r></a:p></p:txBody>"#,
+            &placeholders,
+            &theme,
+        );
+        let paragraph = &footer.text_body.unwrap().paragraphs[0];
+        let TextRun::Text(run) = &paragraph.runs[0] else {
+            panic!("expected a text run");
+        };
+        assert_eq!(run.bold, Some(true));
+        assert_eq!(run.color.as_deref(), Some("C00000"));
+        assert_eq!(run.font_family.as_deref(), Some("Century Gothic"));
+        assert_eq!(run.font_size, Some(20.0));
+    }
+
+    #[test]
+    fn other_placeholders_take_default_text_style_not_other_style() {
+        let master = r#"<p:sldMaster
+          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:cSld><p:spTree/></p:cSld>
+          <p:txStyles>
+            <p:titleStyle><a:lvl1pPr><a:defRPr sz="3600"/></a:lvl1pPr></p:titleStyle>
+            <p:bodyStyle><a:lvl1pPr><a:defRPr sz="2400"/></a:lvl1pPr></p:bodyStyle>
+            <p:otherStyle><a:lvl1pPr><a:defRPr sz="1600"><a:latin typeface="Trebuchet MS"/></a:defRPr></a:lvl1pPr></p:otherStyle>
+          </p:txStyles>
+        </p:sldMaster>"#;
+        let dts = r#"<p:defaultTextStyle
+          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <a:lvl1pPr><a:defRPr sz="2000"><a:latin typeface="Century Gothic"/></a:defRPr></a:lvl1pPr>
+          <a:lvl2pPr><a:defRPr sz="2000"/></a:lvl2pPr>
+        </p:defaultTextStyle>"#;
+        let master_doc = roxmltree::Document::parse(master).unwrap();
+        let dts_doc = roxmltree::Document::parse(dts).unwrap();
+        let root = master_doc.root_element();
+        let dts = Some(dts_doc.root_element());
+        let theme = HashMap::new();
+
+        let sizes = parse_master_level_font_sizes(root, dts);
+        let faces = parse_master_level_faces(root, &theme, dts);
+        assert_eq!(sizes["title"][0], Some(36.0));
+        assert_eq!(sizes["body"][0], Some(24.0));
+        for other in OTHER_CLASS {
+            assert_eq!(sizes[*other][0], Some(20.0));
+            assert_eq!(faces[*other][0].as_deref(), Some("Century Gothic"));
+            // A present level without <a:latin> has no face (hard default).
+            assert_eq!(sizes[*other][1], Some(20.0));
+            assert_eq!(faces[*other][1], None);
+        }
+        // Without a defaultTextStyle, otherStyle still supplies nothing.
+        assert!(!parse_master_level_faces(root, &theme, None).contains_key("dt"));
+        assert!(!parse_master_level_font_sizes(root, None).contains_key("dt"));
+    }
+
+    #[test]
+    fn default_text_levels_synthesize_theme_minor_when_absent() {
+        let theme = HashMap::from([("+mn-lt".to_owned(), "Verdana".to_owned())]);
+        let absent = parse_default_text_levels(None, &theme);
+        assert!(absent.faces.iter().all(|f| f.as_deref() == Some("+mn-lt")));
+        assert!(absent.sizes.iter().all(|s| *s == Some(18.0)));
+
+        let dts = r#"<p:defaultTextStyle
+          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <a:lvl2pPr><a:defRPr sz="2000"/></a:lvl2pPr>
+        </p:defaultTextStyle>"#;
+        let doc = roxmltree::Document::parse(dts).unwrap();
+        let present = parse_default_text_levels(Some(doc.root_element()), &theme);
+        assert_eq!(
+            present.faces[1], None,
+            "a present level without latin is not the theme minor"
+        );
+        assert_eq!(present.sizes[1], Some(20.0));
+
+        // #1620 (no defaultTextStyle): a level-2 text box paragraph started
+        // 0.5" in. #1628: a present level that sets no marL starts at 0.
+        assert_eq!(absent.indents[1].mar_l, Some(457_200));
+        assert_eq!(present.indents[1].mar_l, None);
+    }
+
+    /// #1630 / #1628: a plain paragraph whose cascade sets no marL starts at
+    /// the inset in a placeholder (title levels 2-5) and at its
+    /// defaultTextStyle level's marL in ordinary text.
+    #[test]
+    fn plain_paragraph_implicit_indent_follows_its_default_list_style() {
+        let paragraph = |shape: &str, placeholders: &LayoutPlaceholders| {
+            let shape = parse_slide_shape(shape, placeholders);
+            shape.text_body.unwrap().paragraphs[0].mar_l
+        };
+        let title = r#"<p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+            <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr lvl="1"/><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"#;
+        let text_box = r#"<p:nvSpPr><p:cNvPr id="3" name="TextBox"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>
+            <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr lvl="2"/><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"#;
+        let mut placeholders = LayoutPlaceholders::default();
+        placeholders.default_text.indents[2].mar_l = Some(914_400);
+        assert_eq!(paragraph(title, &placeholders), 0);
+        assert_eq!(paragraph(text_box, &placeholders), 914_400);
+        placeholders.default_text.indents[2].mar_l = None;
+        assert_eq!(paragraph(text_box, &placeholders), 0);
     }
 
     #[test]
@@ -2661,7 +3759,15 @@ mod placeholder_geometry_tests {
 
     #[test]
     fn typeless_layout_slot_uses_schema_default_text_style() {
-        let master_sizes = HashMap::from([("body".to_owned(), 28.0), ("obj".to_owned(), 18.0)]);
+        let level = |size: f64| -> LevelFontSizes {
+            let mut sizes = [None; 9];
+            sizes[0] = Some(size);
+            sizes
+        };
+        let master_sizes = HashMap::from([
+            ("body".to_owned(), level(28.0)),
+            ("obj".to_owned(), level(24.0)),
+        ]);
         let placeholders = parse_layout_with_master(
             r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Content"/><p:cNvSpPr/>
                  <p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>
@@ -2680,61 +3786,7 @@ mod placeholder_geometry_tests {
         // value from an unrelated master slot that happens to reuse the same
         // idx in a two-content layout.
         assert_eq!(shape.placeholder_type.as_deref(), Some("obj"));
-        assert_eq!(shape.text_body.unwrap().default_font_size, Some(18.0));
-    }
-
-    #[test]
-    fn missing_tx_styles_supply_only_observed_level_one_body_list_defaults() {
-        let xml = r#"<p:sldMaster
-          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
-          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-          <p:cSld><p:spTree/></p:cSld>
-        </p:sldMaster>"#;
-        let doc = roxmltree::Document::parse(xml).unwrap();
-        let indents = parse_master_level_indents(doc.root_element());
-        let mut zip = empty_zip();
-        let bullets = parse_master_level_bullets(
-            doc.root_element(),
-            &HashMap::new(),
-            &HashMap::new(),
-            "ppt/slideMasters",
-            &mut zip,
-        );
-
-        assert_eq!(indents["body"][0].mar_l, Some(228_600));
-        assert_eq!(indents["body"][0].indent, Some(-228_600));
-        assert_eq!(indents["subTitle"][0].mar_l, Some(228_600));
-        assert!(!indents.contains_key("obj"));
-        match bullets["body"][0].resolve() {
-            Bullet::Char { ch, .. } => assert_eq!(ch, "•"),
-            other => panic!("expected implicit body bullet, got {other:?}"),
-        }
-        match bullets["subTitle"][0].resolve() {
-            Bullet::Char { ch, .. } => assert_eq!(ch, "•"),
-            other => panic!("expected implicit subtitle bullet, got {other:?}"),
-        }
-        assert!(!bullets.contains_key("obj"));
-    }
-
-    #[test]
-    fn authored_master_tx_styles_override_powerpoint_placeholder_defaults() {
-        let xml = r#"<p:sldMaster
-          xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
-          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-          <p:cSld><p:spTree/></p:cSld>
-          <p:txStyles>
-            <p:titleStyle><a:lvl1pPr><a:defRPr sz="3600"/></a:lvl1pPr></p:titleStyle>
-            <p:bodyStyle><a:lvl1pPr><a:defRPr sz="2400"/></a:lvl1pPr></p:bodyStyle>
-            <p:otherStyle><a:lvl1pPr><a:defRPr sz="1200"/></a:lvl1pPr></p:otherStyle>
-          </p:txStyles>
-        </p:sldMaster>"#;
-        let doc = roxmltree::Document::parse(xml).unwrap();
-
-        let sizes = parse_master_font_sizes(doc.root_element());
-
-        assert_eq!(sizes.get("title"), Some(&36.0));
-        assert_eq!(sizes.get("body"), Some(&24.0));
-        assert_eq!(sizes.get("dt"), Some(&12.0));
+        assert_eq!(shape.text_body.unwrap().default_font_size, Some(24.0));
     }
 
     #[test]
@@ -2800,8 +3852,11 @@ mod placeholder_geometry_tests {
         let placeholders = parse_layout_placeholders(
             doc.root_element(),
             &HashMap::new(),
+            &crate::master::DefaultTextLevels::default(),
+            &crate::master::MasterStyleTier::default(),
             &HashMap::new(),
             &HashMap::new(),
+            &MasterLevelRunProperties::default(),
             &HashMap::new(),
             &HashMap::new(),
             &master_bullets,
@@ -2810,12 +3865,7 @@ mod placeholder_geometry_tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            "ppt/slideLayouts",
+            "ppt/slideLayouts/slideLayout1.xml",
             &HashMap::new(),
             &mut zip,
         );
@@ -2847,13 +3897,23 @@ mod placeholder_geometry_tests {
             </p:txStyles>
           </p:sldMaster>"#;
         let doc = roxmltree::Document::parse(xml).unwrap();
-        let (_, _, caps, reflections) = parse_master_txstyle_run_properties(doc.root_element());
+        let levels = parse_master_level_run_properties(
+            doc.root_element(),
+            &HashMap::new(),
+            &HashMap::new(),
+            "ppt/slideMasters/slideMaster1.xml",
+        );
 
-        assert_eq!(caps.get("title").map(String::as_str), Some("all"));
-        assert_eq!(caps.get("ctrTitle").map(String::as_str), Some("all"));
         for ph_type in ["title", "ctrTitle"] {
-            let reflection = reflections
-                .get(ph_type)
+            let [first, second, ..] = &levels.styles[ph_type][..] else {
+                panic!("missing levels for {ph_type}");
+            };
+            assert_eq!(first.caps.as_deref(), Some("all"));
+            // Level 2 is not level 1.
+            assert!(second.caps.is_none() && second.reflection.is_none());
+            let reflection = first
+                .reflection
+                .as_ref()
                 .unwrap_or_else(|| panic!("missing reflection for {ph_type}"));
             assert_eq!(reflection.blur, 12_700);
             assert!((reflection.st_a - 0.48).abs() < 1e-9);
@@ -2907,11 +3967,18 @@ mod placeholder_geometry_tests {
     #[test]
     fn slide_placeholder_falls_back_to_master_text_body_properties() {
         let placeholders = LayoutPlaceholders {
-            by_type_master_text_insets: HashMap::from([(
+            by_type_master_body_pr: HashMap::from([(
                 "body".to_owned(),
-                [Some(0), Some(0), Some(0), Some(0)],
+                InheritedBodyPr {
+                    insets: [Some(0), Some(0), Some(0), Some(0)],
+                    auto_fit: Some(crate::text::InheritedAutoFit {
+                        mode: "none".to_owned(),
+                        font_scale: None,
+                        ln_spc_reduction: None,
+                    }),
+                    ..InheritedBodyPr::default()
+                },
             )]),
-            by_type_master_auto_fit: HashMap::from([("body".to_owned(), "none".to_owned())]),
             ..LayoutPlaceholders::default()
         };
         let slide = r#"
@@ -2928,6 +3995,665 @@ mod placeholder_geometry_tests {
         assert_eq!(body.auto_fit, "none");
     }
 
+    /// Issue #1618: every modelled bodyPr value cascades slide → layout →
+    /// master → schema default, attribute by attribute, as PowerPoint renders
+    /// it. The master sets each value; layout idx 11 omits them (master wins),
+    /// idx 12 sets different values including explicit defaults (layout wins),
+    /// and the slide's own value always wins.
+    #[test]
+    fn placeholder_body_properties_cascade_through_layout_and_master() {
+        let master = r#"
+          <p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree><p:sp>
+              <p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+              <p:spPr/>
+              <p:txBody><a:bodyPr wrap="none" vert="vert270" numCol="3" spcCol="914400" rtlCol="1"
+                spcFirstLastPara="1"><a:prstTxWarp prst="textArchUp"><a:avLst/></a:prstTxWarp>
+                <a:normAutofit fontScale="50000" lnSpcReduction="20000"/></a:bodyPr><a:lstStyle/><a:p/></p:txBody>
+            </p:sp></p:spTree></p:cSld>
+          </p:sldMaster>"#;
+        let master_doc = roxmltree::Document::parse(master).unwrap();
+        let master_body_pr = parse_master_text_body_properties(master_doc.root_element());
+        let layout = r#"<p:sldLayout
+              xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld><p:spTree>
+                <p:sp><p:nvSpPr><p:cNvPr id="2" name="a"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="11"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+                <p:sp><p:nvSpPr><p:cNvPr id="3" name="b"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="12"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr wrap="square" vert="vert" numCol="2" spcCol="0" rtlCol="0"
+                    spcFirstLastPara="0"><a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp><a:noAutofit/>
+                    </a:bodyPr><a:lstStyle/><a:p/></p:txBody></p:sp>
+              </p:spTree></p:cSld></p:sldLayout>"#;
+        let layout_doc = roxmltree::Document::parse(layout).unwrap();
+        let mut zip = empty_zip();
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &HashMap::new(),
+            &crate::master::DefaultTextLevels::default(),
+            &crate::master::MasterStyleTier::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &MasterLevelRunProperties::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &master_body_pr,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let slide = |idx: u32, body_pr: &str| {
+            parse_slide_shape(
+                &format!(
+                    r#"<p:nvSpPr><p:cNvPr id="4" name="s"/><p:cNvSpPr/>
+                      <p:nvPr><p:ph type="body" idx="{idx}"/></p:nvPr></p:nvSpPr>
+                    <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>
+                    <p:txBody>{body_pr}<a:lstStyle/><a:p><a:r><a:t>Hg</a:t></a:r></a:p></p:txBody>"#
+                ),
+                &placeholders,
+            )
+            .text_body
+            .expect("placeholder text body")
+        };
+        let summary = |b: &TextBody| {
+            (
+                b.wrap.clone(),
+                b.vert.clone(),
+                b.num_col,
+                b.spc_col,
+                b.rtl_col,
+                b.spc_first_last_para,
+                b.text_warp.as_ref().map(|w| w.preset.clone()),
+                b.auto_fit.clone(),
+                b.font_scale,
+                b.ln_spc_reduction,
+            )
+        };
+
+        let from_master = slide(11, "<a:bodyPr/>");
+        assert_eq!(
+            summary(&from_master),
+            (
+                "none".into(),
+                "vert270".into(),
+                3,
+                914_400,
+                true,
+                true,
+                Some("textArchUp".into()),
+                "norm".into(),
+                Some(0.5),
+                Some(0.2)
+            )
+        );
+        let from_layout = slide(12, "<a:bodyPr/>");
+        assert_eq!(
+            summary(&from_layout),
+            (
+                "square".into(),
+                "vert".into(),
+                2,
+                0,
+                false,
+                false,
+                None,
+                "none".into(),
+                None,
+                None
+            )
+        );
+        let slide_wins = slide(
+            11,
+            r#"<a:bodyPr wrap="square" vert="horz" numCol="1" spcCol="0" rtlCol="0"
+                spcFirstLastPara="0"><a:prstTxWarp prst="textNoShape"><a:avLst/></a:prstTxWarp>
+                <a:normAutofit fontScale="62500"/></a:bodyPr>"#,
+        );
+        assert_eq!(
+            summary(&slide_wins),
+            (
+                "square".into(),
+                "horz".into(),
+                1,
+                0,
+                false,
+                false,
+                None,
+                "norm".into(),
+                Some(0.625),
+                None
+            )
+        );
+    }
+
+    /// ECMA-376 §21.1.2.4: a list style holds the properties of each level on
+    /// its own. At every tier (txStyles, master placeholder, layout slot, own
+    /// lstStyle) a paragraph takes its level's values, never level 1's.
+    #[test]
+    fn placeholder_paragraphs_take_the_properties_of_their_own_level() {
+        let sp = |ph: &str, levels: &str| {
+            format!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="x"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle>{levels}</a:lstStyle><a:p/></p:txBody></p:sp>"#
+            )
+        };
+        let level = |n: usize, attributes: &str, run: &str| {
+            format!("<a:lvl{n}pPr {attributes}><a:defRPr {run}/></a:lvl{n}pPr>")
+        };
+        let master = format!(
+            r#"<p:sldMaster {PML_A}><p:cSld><p:spTree>{}</p:spTree></p:cSld><p:txStyles><p:bodyStyle>{}{}</p:bodyStyle></p:txStyles></p:sldMaster>"#,
+            sp(
+                r#"<p:ph type="body"/>"#,
+                &level(3, r#"algn="r" fontAlgn="b""#, "")
+            ),
+            level(
+                1,
+                r#"algn="ctr" rtl="1" eaLnBrk="0" fontAlgn="t""#,
+                r#"b="1" i="1" cap="all""#
+            ),
+            level(2, r#"algn="just""#, r#"i="1""#),
+        );
+        let layout = format!(
+            r#"<p:sldLayout {PML_A}><p:cSld><p:spTree>{}</p:spTree></p:cSld></p:sldLayout>"#,
+            sp(
+                r#"<p:ph type="body" idx="1"/>"#,
+                &level(4, r#"algn="dist" eaLnBrk="0""#, r#"b="1""#)
+            ),
+        );
+        let master_doc = roxmltree::Document::parse(&master).unwrap();
+        let layout_doc = roxmltree::Document::parse(&layout).unwrap();
+        let root = master_doc.root_element();
+        let part = "ppt/slideMasters/slideMaster1.xml";
+        let (theme, rels) = (HashMap::new(), HashMap::new());
+        let mut zip = empty_zip();
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &HashMap::new(),
+            &DefaultTextLevels::default(),
+            &MasterStyleTier::parse(root, &theme, &rels, part, None, &mut zip),
+            &HashMap::new(),
+            &HashMap::new(),
+            &parse_master_level_run_properties(root, &theme, &rels, part),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &parse_master_level_paragraphs(root),
+            &theme,
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let read = |idx: u32| -> Vec<_> {
+            let own = level(5, r#"algn="ctr" rtl="1""#, r#"cap="small""#);
+            let paragraphs: String = (0..6)
+                .map(|lvl| format!(r#"<a:p><a:pPr lvl="{lvl}"/><a:r><a:t>t</a:t></a:r></a:p>"#))
+                .collect();
+            let body = parse_slide_shape(
+                &format!(
+                    r#"<p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="{idx}"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle>{own}</a:lstStyle>{paragraphs}</p:txBody>"#
+                ),
+                &placeholders,
+            )
+            .text_body
+            .unwrap();
+            assert_eq!((body.default_bold, body.default_italic), (None, None));
+            body.paragraphs
+                .into_iter()
+                .map(|p| {
+                    let TextRun::Text(run) = &p.runs[0] else {
+                        panic!("a text run")
+                    };
+                    (
+                        p.alignment.clone(),
+                        p.rtl,
+                        p.ea_ln_brk,
+                        p.font_algn.clone().unwrap_or_default(),
+                        (
+                            run.bold.or(p.def_bold).unwrap_or(false),
+                            run.italic.or(p.def_italic).unwrap_or(false),
+                            run.caps.clone().unwrap_or_default(),
+                        ),
+                    )
+                })
+                .collect()
+        };
+        let row = |algn: &str, rtl, ea_ln_brk, font_algn: &str, bold, italic, caps: &str| {
+            (
+                algn.to_owned(),
+                rtl,
+                ea_ln_brk,
+                font_algn.to_owned(),
+                (bold, italic, caps.to_owned()),
+            )
+        };
+        let first = row("ctr", true, false, "t", true, true, "all");
+        let second = row("just", false, true, "", false, true, "");
+        let fifth = row("ctr", true, true, "", false, false, "small");
+        let none = row("l", false, true, "", false, false, "");
+        // Bound to the layout slot.
+        assert_eq!(
+            read(1),
+            [
+                first.clone(),
+                second.clone(),
+                row("r", false, true, "b", false, false, ""),
+                row("dist", false, false, "", true, false, ""),
+                fifth.clone(),
+                none.clone(),
+            ]
+        );
+        // An idx without a layout slot: the class style only.
+        assert_eq!(
+            read(7),
+            [first, second, none.clone(), none.clone(), fifth, none]
+        );
+    }
+
+    /// ECMA-376 §19.2.1.8: ordinary text takes the paragraph and character
+    /// properties of its defaultTextStyle level, below the shape's lstStyle.
+    #[test]
+    fn text_box_paragraphs_take_their_default_text_style_level() {
+        let dts = r#"<p:defaultTextStyle
+              xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <a:lvl1pPr marL="0" algn="l"><a:defRPr sz="1800"/></a:lvl1pPr>
+              <a:lvl2pPr marL="500000" marR="7000" indent="-200000" algn="ctr" rtl="1" eaLnBrk="0" fontAlgn="t">
+                <a:lnSpc><a:spcPct val="80000"/></a:lnSpc><a:spcBef><a:spcPts val="600"/></a:spcBef>
+                <a:buChar char="*"/><a:defRPr sz="2000" b="1" u="sng" cap="all" spc="300"/></a:lvl2pPr>
+              <a:lvl3pPr marL="800000" algn="r"/>
+            </p:defaultTextStyle>"#;
+        let doc = roxmltree::Document::parse(dts).unwrap();
+        let placeholders = LayoutPlaceholders {
+            default_text: parse_default_text_levels(Some(doc.root_element()), &HashMap::new()),
+            ..Default::default()
+        };
+        let shape = parse_slide_shape(
+            r#"<p:nvSpPr><p:cNvPr id="3" name="TextBox"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>
+            <p:txBody><a:bodyPr/><a:lstStyle><a:lvl3pPr algn="just"/></a:lstStyle>
+              <a:p><a:r><a:t>a</a:t></a:r></a:p><a:p><a:pPr lvl="1"/><a:r><a:t>b</a:t></a:r></a:p>
+              <a:p><a:pPr lvl="2"/><a:r><a:t>c</a:t></a:r></a:p>
+              <a:p><a:pPr lvl="2"><a:buChar char="-"/></a:pPr><a:r><a:t>d</a:t></a:r></a:p></p:txBody>"#,
+            &placeholders,
+        );
+        let paragraphs = shape.text_body.unwrap().paragraphs;
+        let [a, b, c, d] = paragraphs.as_slice() else {
+            panic!("four paragraphs")
+        };
+        let place = |p: &Paragraph| (p.mar_l, p.mar_r, p.indent, p.alignment.clone());
+        assert_eq!(place(a), (0, 0, 0, "l".to_owned()));
+        assert_eq!(place(b), (500_000, 7_000, -200_000, "ctr".to_owned()));
+        assert_eq!(place(c), (800_000, 0, 0, "just".to_owned()));
+        assert_eq!((b.rtl, b.ea_ln_brk), (true, false));
+        assert_eq!(b.font_algn.as_deref(), Some("t"));
+        assert_eq!(b.space_before, Some(600));
+        assert_eq!(
+            b.space_line,
+            Some(ooxml_common::text::SpaceLine::Pct { val: 80000.0 })
+        );
+        assert!(matches!(&b.bullet, Bullet::Char { ch, .. } if ch == "*"));
+        let TextRun::Text(run) = &b.runs[0] else {
+            panic!("a text run")
+        };
+        assert_eq!(run.bold.or(b.def_bold), Some(true));
+        assert!(run.underline);
+        assert_eq!(run.caps.as_deref(), Some("all"));
+        assert_eq!(run.letter_spacing, Some(3.0));
+        // Level 2 is not the default of the other levels.
+        for p in [a, c] {
+            let TextRun::Text(run) = &p.runs[0] else {
+                panic!("a text run")
+            };
+            assert_ne!(run.bold.or(p.def_bold), Some(true));
+            assert!(!run.underline && run.caps.is_none());
+            assert!(p.space_before.is_none() && p.space_line.is_none());
+        }
+        // A bullet on a level without an indent keeps the implicit list metrics.
+        assert_eq!((d.mar_l, d.indent), (1_028_700, -342_900));
+    }
+
+    /// Issue #1619: compatLnSpc follows the placeholder cascade, reproducing
+    /// the PowerPoint control slides G1-G6. Master M1 authors compatLnSpc="1";
+    /// under it layout idx 11 omits the value (G4) and idx 12 authors "0" (G5),
+    /// and a slide "0" overrides the master (G6). Master M0 authors nothing;
+    /// under it the value can only come from the layout (idx 13, G3) or the
+    /// slide (G2), otherwise it stays unset (G1). A non-placeholder text box
+    /// never takes it from the master or layout.
+    /// Review probe (#1636): a bound slot whose own chain has no fontAlgn must
+    /// not read a same-type sibling slot's value.
+    #[test]
+    fn bound_slot_font_algn_ignores_sibling_slots() {
+        let layout = r#"<p:sldLayout
+              xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld><p:spTree>
+                <p:sp><p:nvSpPr><p:cNvPr id="2" name="a"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+                <p:sp><p:nvSpPr><p:cNvPr id="3" name="b"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="3"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr fontAlgn="t"/></a:lstStyle><a:p/></p:txBody></p:sp>
+              </p:spTree></p:cSld></p:sldLayout>"#;
+        let layout_doc = roxmltree::Document::parse(layout).unwrap();
+        let mut zip = empty_zip();
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &HashMap::new(),
+            &DefaultTextLevels::default(),
+            &MasterStyleTier::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &MasterLevelRunProperties::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let font_algn = |idx| {
+            let [first, ..] = placeholders
+                .lookup_level_paragraphs("body", Some(idx))
+                .font_algn;
+            first
+        };
+        assert_eq!(font_algn(1), None);
+        assert_eq!(font_algn(3), Some("t".to_owned()));
+        assert_eq!(font_algn(7), None);
+    }
+
+    /// ECMA-376 §21.1.2.2.7 pPr@fontAlgn follows the eaLnBrk tiers: the
+    /// paragraph, the body lstStyle, the layout placeholder, the master
+    /// placeholder and then the master txStyles. Only t / ctr / b survive:
+    /// PowerPoint lays out omitted, auto and base identically (#1619), and an
+    /// explicit base on a nearer tier still overrides an inherited t.
+    #[test]
+    fn font_algn_cascades_through_layout_and_master() {
+        let master = r#"<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld><p:spTree>
+                <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr fontAlgn="b"/></a:lstStyle><a:p/></p:txBody></p:sp>
+              </p:spTree></p:cSld>
+              <p:txStyles><p:titleStyle><a:lvl1pPr fontAlgn="t"/></p:titleStyle>
+                <p:bodyStyle><a:lvl1pPr fontAlgn="ctr"/></p:bodyStyle><p:otherStyle><a:lvl1pPr/></p:otherStyle></p:txStyles>
+            </p:sldMaster>"#;
+        let master_doc = roxmltree::Document::parse(master).unwrap();
+        let styles = MasterStyleTier {
+            paragraphs: parse_master_level_paragraphs_tier(master_doc.root_element(), false),
+            ..Default::default()
+        };
+        let layout = r#"<p:sldLayout
+              xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld><p:spTree>
+                <p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+                <p:sp><p:nvSpPr><p:cNvPr id="3" name="b"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+                <p:sp><p:nvSpPr><p:cNvPr id="4" name="c"/><p:cNvSpPr/><p:nvPr><p:ph type="pic" idx="2"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr fontAlgn="base"/></a:lstStyle><a:p/></p:txBody></p:sp>
+                <p:sp><p:nvSpPr><p:cNvPr id="5" name="d"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="3"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr fontAlgn="t"/></a:lstStyle><a:p/></p:txBody></p:sp>
+                <p:sp><p:nvSpPr><p:cNvPr id="6" name="e"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="4"/></p:nvPr></p:nvSpPr>
+                  <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr fontAlgn="b"/></a:lstStyle><a:p/></p:txBody></p:sp>
+              </p:spTree></p:cSld></p:sldLayout>"#;
+        let layout_doc = roxmltree::Document::parse(layout).unwrap();
+        let mut zip = empty_zip();
+        let placeholders = parse_layout_placeholders(
+            layout_doc.root_element(),
+            &HashMap::new(),
+            &DefaultTextLevels::default(),
+            &styles,
+            &HashMap::new(),
+            &HashMap::new(),
+            &MasterLevelRunProperties::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &parse_master_level_paragraphs(master_doc.root_element()),
+            &HashMap::new(),
+            "ppt/slideLayouts/slideLayout1.xml",
+            &HashMap::new(),
+            &mut zip,
+        );
+        let effective = |nv_pr: &str, lst: &str, p_pr: &str| {
+            parse_slide_shape(
+                &format!(
+                    r#"<p:nvSpPr><p:cNvPr id="5" name="s"/><p:cNvSpPr/>{nv_pr}</p:nvSpPr>
+                    <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>
+                    <p:txBody><a:bodyPr/><a:lstStyle>{lst}</a:lstStyle><a:p>{p_pr}<a:r><a:t>Hg</a:t></a:r></a:p></p:txBody>"#
+                ),
+                &placeholders,
+            )
+            .text_body
+            .expect("text body")
+            .paragraphs[0]
+                .font_algn
+                .clone()
+        };
+        let title = r#"<p:nvPr><p:ph type="title"/></p:nvPr>"#;
+        let body = r#"<p:nvPr><p:ph type="body" idx="1"/></p:nvPr>"#;
+        let pic = r#"<p:nvPr><p:ph type="pic" idx="2"/></p:nvPr>"#;
+        let some = |v: &str| Some(v.to_owned());
+        // The master title placeholder (b) wins over titleStyle (t).
+        assert_eq!(effective(title, "", ""), some("b"));
+        // bodyStyle reaches a body placeholder with no placeholder value.
+        assert_eq!(effective(body, "", ""), some("ctr"));
+        // A layout base overrides every master tier and is emitted as None.
+        assert_eq!(effective(pic, "", ""), None);
+        // The shape's own lstStyle and the paragraph win, in that order.
+        assert_eq!(
+            effective(body, r#"<a:lvl1pPr fontAlgn="t"/>"#, ""),
+            some("t")
+        );
+        assert_eq!(
+            effective(
+                body,
+                r#"<a:lvl1pPr fontAlgn="t"/>"#,
+                r#"<a:pPr fontAlgn="auto"/>"#
+            ),
+            None
+        );
+        assert_eq!(
+            effective(title, "", r#"<a:pPr fontAlgn="ctr"/>"#),
+            some("ctr")
+        );
+        // An unknown token is ignored like an omitted one.
+        assert_eq!(
+            effective(body, "", r#"<a:pPr fontAlgn="middle"/>"#),
+            some("ctr")
+        );
+        // Same-type body slots keep their own values (idx binding), and an
+        // idx with no layout slot reads the class tier (bodyStyle).
+        let slot = |idx: u32| format!(r#"<p:nvPr><p:ph type="body" idx="{idx}"/></p:nvPr>"#);
+        assert_eq!(effective(&slot(3), "", ""), some("t"));
+        assert_eq!(effective(&slot(4), "", ""), some("b"));
+        assert_eq!(effective(&slot(9), "", ""), some("ctr"));
+        // Probe: the untouched idx 1 slot keeps the master body value even
+        // though its siblings (idx 3, 4) author fontAlgn.
+        assert_eq!(effective(&slot(1), "", ""), some("ctr"));
+        // An ordinary text box takes no placeholder tier.
+        assert_eq!(effective("<p:nvPr/>", "", ""), None);
+    }
+
+    #[test]
+    fn compat_ln_spc_cascades_through_layout_and_master() {
+        let placeholders = |master_attr: &str| {
+            let master = format!(
+                r#"<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree><p:sp>
+                    <p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+                    <p:spPr/><p:txBody><a:bodyPr{master_attr}/><a:lstStyle/><a:p/></p:txBody>
+                  </p:sp></p:spTree></p:cSld></p:sldMaster>"#
+            );
+            let master_doc = roxmltree::Document::parse(&master).unwrap();
+            let master_body_pr = parse_master_text_body_properties(master_doc.root_element());
+            let layout = r#"<p:sldLayout
+                  xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree>
+                    <p:sp><p:nvSpPr><p:cNvPr id="2" name="a"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="11"/></p:nvPr></p:nvSpPr>
+                      <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>
+                    <p:sp><p:nvSpPr><p:cNvPr id="3" name="b"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="12"/></p:nvPr></p:nvSpPr>
+                      <p:spPr/><p:txBody><a:bodyPr compatLnSpc="0"/><a:lstStyle/><a:p/></p:txBody></p:sp>
+                    <p:sp><p:nvSpPr><p:cNvPr id="4" name="c"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="13"/></p:nvPr></p:nvSpPr>
+                      <p:spPr/><p:txBody><a:bodyPr compatLnSpc="1"/><a:lstStyle/><a:p/></p:txBody></p:sp>
+                  </p:spTree></p:cSld></p:sldLayout>"#;
+            let layout_doc = roxmltree::Document::parse(layout).unwrap();
+            let mut zip = empty_zip();
+            parse_layout_placeholders(
+                layout_doc.root_element(),
+                &HashMap::new(),
+                &DefaultTextLevels::default(),
+                &MasterStyleTier::default(),
+                &HashMap::new(),
+                &HashMap::new(),
+                &MasterLevelRunProperties::default(),
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                &master_body_pr,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                "ppt/slideLayouts/slideLayout1.xml",
+                &HashMap::new(),
+                &mut zip,
+            )
+        };
+        let effective = |placeholders: &LayoutPlaceholders, nv_pr: &str, body_pr: &str| {
+            parse_slide_shape(
+                &format!(
+                    r#"<p:nvSpPr><p:cNvPr id="5" name="s"/><p:cNvSpPr/>{nv_pr}</p:nvSpPr>
+                    <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>
+                    <p:txBody>{body_pr}<a:lstStyle/><a:p><a:r><a:t>Hg</a:t></a:r></a:p></p:txBody>"#
+                ),
+                placeholders,
+            )
+            .text_body
+            .expect("text body")
+            .compat_ln_spc
+        };
+        let ph = |idx: u32| format!(r#"<p:nvPr><p:ph type="body" idx="{idx}"/></p:nvPr>"#);
+        let text_box = "<p:nvPr/>";
+
+        let m1 = placeholders(r#" compatLnSpc="1""#);
+        assert_eq!(
+            effective(&m1, &ph(11), "<a:bodyPr/>"),
+            Some(true),
+            "G4 master"
+        );
+        assert_eq!(
+            effective(&m1, &ph(12), "<a:bodyPr/>"),
+            Some(false),
+            "G5 layout over master"
+        );
+        assert_eq!(
+            effective(&m1, &ph(11), r#"<a:bodyPr compatLnSpc="0"/>"#),
+            Some(false),
+            "G6 slide over master"
+        );
+        assert_eq!(effective(&m1, text_box, "<a:bodyPr/>"), None, "text box");
+
+        let m0 = placeholders("");
+        assert_eq!(effective(&m0, &ph(11), "<a:bodyPr/>"), None, "G1 control");
+        assert_eq!(
+            effective(&m0, &ph(11), r#"<a:bodyPr compatLnSpc="1"/>"#),
+            Some(true),
+            "G2 slide"
+        );
+        assert_eq!(
+            effective(&m0, &ph(13), "<a:bodyPr/>"),
+            Some(true),
+            "G3 layout"
+        );
+        assert_eq!(
+            effective(&m0, &ph(12), r#"<a:bodyPr compatLnSpc="true"/>"#),
+            Some(true)
+        );
+    }
+
+    /// Several same-type master placeholders: each bodyPr field comes from the
+    /// first placeholder in document order that sets it, so an inset on one
+    /// and an autofit child on another both survive.
+    #[test]
+    fn master_body_properties_merge_same_type_placeholders_per_field() {
+        let xml = r#"
+          <p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+                <p:txBody><a:bodyPr lIns="0"/></p:txBody></p:sp>
+              <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="2"/></p:nvPr></p:nvSpPr>
+                <p:txBody><a:bodyPr lIns="12700"><a:normAutofit fontScale="50000"/></a:bodyPr></p:txBody></p:sp>
+            </p:spTree></p:cSld>
+          </p:sldMaster>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let master_body_pr = parse_master_text_body_properties(doc.root_element());
+        let body = master_body_pr.get("body").expect("master body bodyPr");
+        assert_eq!(body.insets, [Some(0), None, None, None]);
+        let fit = body
+            .auto_fit
+            .as_ref()
+            .expect("autofit from the second placeholder");
+        assert_eq!((fit.mode.as_str(), fit.font_scale), ("norm", Some(0.5)));
+
+        let placeholders = LayoutPlaceholders {
+            by_type_master_body_pr: master_body_pr,
+            ..LayoutPlaceholders::default()
+        };
+        let slide = r#"
+          <p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/>
+            <p:nvPr><p:ph type="body" idx="10"/></p:nvPr>
+          </p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Body</a:t></a:r></a:p></p:txBody>"#;
+        let tb = parse_slide_shape(slide, &placeholders)
+            .text_body
+            .expect("placeholder text body");
+        assert_eq!(tb.l_ins, 0);
+        assert_eq!((tb.auto_fit.as_str(), tb.font_scale), ("norm", Some(0.5)));
+    }
+
+    /// `ctrTitle` and `subTitle` take the master's title and body `bodyPr`,
+    /// as they take its position and text styles.
+    #[test]
+    fn title_slide_placeholders_inherit_master_body_properties() {
+        let xml = r#"
+          <p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <p:cSld><p:spTree>
+              <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                <p:txBody><a:bodyPr lIns="0" anchor="ctr"/></p:txBody></p:sp>
+              <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+                <p:txBody><a:bodyPr lIns="12700" anchor="b"/></p:txBody></p:sp>
+            </p:spTree></p:cSld>
+          </p:sldMaster>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let body_pr = parse_master_text_body_properties(doc.root_element());
+        let anchors = parse_master_anchors(doc.root_element());
+        assert_eq!(body_pr["ctrTitle"].insets[0], Some(0));
+        assert_eq!(anchors["ctrTitle"], "ctr");
+        assert_eq!(body_pr["subTitle"].insets[0], Some(12700));
+        assert_eq!(anchors["subTitle"], "b");
+    }
+
     #[test]
     fn master_text_body_properties_preserve_explicit_zero_insets() {
         let xml = r#"
@@ -2939,13 +4665,14 @@ mod placeholder_geometry_tests {
             </p:sp></p:spTree></p:cSld>
           </p:sldMaster>"#;
         let doc = roxmltree::Document::parse(xml).unwrap();
-        let (insets, auto_fit) = parse_master_text_body_properties(doc.root_element());
+        let body_pr = parse_master_text_body_properties(doc.root_element());
+        let body = body_pr.get("body").expect("master body bodyPr");
 
+        assert_eq!(body.insets, [Some(0), Some(0), Some(0), Some(0)]);
         assert_eq!(
-            insets.get("body"),
-            Some(&[Some(0), Some(0), Some(0), Some(0)])
+            body.auto_fit.as_ref().map(|fit| fit.mode.as_str()),
+            Some("none")
         );
-        assert_eq!(auto_fit.get("body").map(String::as_str), Some("none"));
     }
 
     #[test]
@@ -2996,7 +4723,7 @@ mod placeholder_geometry_tests {
     }
 
     #[test]
-    fn idx_placeholder_without_anchor_retains_layout_type_fallback() {
+    fn idx_placeholder_does_not_borrow_defaults_of_a_same_type_slot() {
         let placeholders = parse_layout_geometry(
             r#"
               <p:sp>
@@ -3004,7 +4731,8 @@ mod placeholder_geometry_tests {
                   <p:nvPr><p:ph type="body" idx="1"/></p:nvPr>
                 </p:nvSpPr>
                 <p:spPr/>
-                <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p/></p:txBody>
+                <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle>
+                  <a:lvl1pPr algn="r" eaLnBrk="0"><a:defRPr b="1" i="1" cap="all"/></a:lvl1pPr></a:lstStyle><a:p/></p:txBody>
               </p:sp>
               <p:sp>
                 <p:nvSpPr><p:cNvPr id="3" name="Body instance"/><p:cNvSpPr/>
@@ -3015,10 +4743,31 @@ mod placeholder_geometry_tests {
               </p:sp>"#,
         );
 
+        let of = |idx| {
+            let paragraphs = placeholders.lookup_level_paragraphs("body", Some(idx));
+            let runs = placeholders.lookup_level_run_properties("body", Some(idx));
+            (
+                placeholders.lookup_anchor("body", Some(idx)),
+                paragraphs.alignment[0].clone(),
+                paragraphs.ea_ln_brk[0],
+                runs[0].bold,
+                runs[0].italic,
+                runs[0].caps.clone(),
+            )
+        };
+        let own = |v: &str| Some(v.to_owned());
         assert_eq!(
-            placeholders.lookup_anchor("body", Some(10)).as_deref(),
-            Some("ctr"),
+            of(1),
+            (
+                own("ctr"),
+                own("r"),
+                Some(false),
+                Some(true),
+                Some(true),
+                own("all")
+            ),
         );
+        assert_eq!(of(10), (None, None, None, None, None, None));
     }
 
     const LAYOUT_ELLIPSE: &str = r#"

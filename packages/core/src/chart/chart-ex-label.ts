@@ -5,7 +5,10 @@ import type {
   ChartModel,
   ChartSeries,
 } from '../types/chart.js';
-import { effectiveDataLabelText } from './data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst } from './data-label-content.js';
+import { chartLabelFrame, chartModelIsChartEx } from './effective-style.js';
+import { chartFormatSections } from './chart-number-format.js';
+import type { ChartLabelSource, ChartLabelText } from './chart-number-format.js';
 import {
   dataLabelIsDeleted,
   effectiveDataLabelTextStyle,
@@ -15,6 +18,9 @@ import { mergeChartLabelBoxes } from './label-box.js';
 
 export interface ResolvedChartExLabel {
   text: string;
+  /** `text` with the positions of its generated group separators, for the
+   * bounded wrapper. */
+  source: ChartLabelText;
   showLegendKey: boolean;
   position?: string;
   fontColor?: string;
@@ -39,7 +45,8 @@ export function resolveChartExLabel(
   chart: ChartModel,
   series: ChartSeries | null | undefined,
   index: number,
-  category: string,
+  /** The category text; a formatted one keeps its held positions. */
+  category: ChartLabelSource,
   value: number,
   defaults: {
     visible: boolean;
@@ -75,7 +82,9 @@ export function resolveChartExLabel(
     ?? definition?.formatCode
     ?? chart.dataLabelFormatCode
     ?? null;
-  const text = effectiveDataLabelText({
+  const chartEx = chartModelIsChartEx(chart);
+  const source = effectiveDataLabelLabel({
+    regionalFormat: chart.regionalFormat,
     customText: override?.text,
     showCategory: showCatName,
     showSeries: showSerName,
@@ -87,13 +96,19 @@ export function resolveChartExLabel(
     valueDivisor: displayUnitDivisor(valueDisplayUnits),
     percentRatio,
     formatCode: authoredFormatCode ?? series.valFormatCode ?? null,
-    percentFormatCode: authoredFormatCode ?? '0%',
+    formatSections: override?.formatCode != null ? null : chartFormatSections(definition),
+    percentFormatCode: override?.formatCode ?? definition?.percentFormatCode ?? authoredFormatCode ?? '0%',
+    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(definition, 'percentFormat'),
     date1904: chart.date1904,
-    separator: override?.separator ?? definition?.separator,
+    // The order and the default separator of ChartEx are not measured.
+    separator: override?.separator ?? definition?.separator ?? (chartEx ? ' ' : null),
+    categoryFirst: chartEx || labelCategoryFirst(definition),
   });
+  const text = source.text;
   if (!text && !showLegendKey) return null;
   return {
     text,
+    source,
     showLegendKey,
     position: override?.position ?? definition?.position,
     fontColor: override?.fontColor ?? definition?.fontColor,
@@ -101,7 +116,7 @@ export function resolveChartExLabel(
     fontBold: override?.fontBold ?? definition?.fontBold,
     fontFace: override?.fontFace ?? definition?.fontFace,
     manualLayout: override?.manualLayout,
-    labelBox: mergeChartLabelBoxes(override?.labelBox, definition?.labelBox),
+    labelBox: chartLabelFrame(chartEx, mergeChartLabelBoxes(override?.labelBox, definition?.labelBox)),
     richRuns: override?.text ? override.richRuns : undefined,
     textStyle: effectiveDataLabelTextStyle(override, definition),
   };

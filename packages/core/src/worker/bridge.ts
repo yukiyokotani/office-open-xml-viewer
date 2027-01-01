@@ -25,6 +25,9 @@
  * timers and listeners are torn down on settle so nothing leaks.
  */
 
+import { createAbortError } from '../internal/abort.js';
+import { archiveUnavailableError } from './archive-unavailable.js';
+
 /** The subset of the DOM `Worker` interface the bridge depends on. Keeping it
  *  structural lets tests substitute an in-memory fake. The real `Worker`
  *  satisfies this — it exposes the `error` / `messageerror` events too. */
@@ -66,6 +69,13 @@ export interface WorkerBridgeOptions<TRes> {
    * the historical behaviour. A per-request `timeoutMs` takes precedence.
    */
   readonly timeoutMs?: number;
+  /**
+   * First correlation id this bridge allocates. A recycled worker
+   * (recycling-pool.ts) can still post replies to its previous owner's
+   * requests; starting above that owner's ids keeps such a reply from
+   * resolving a new request that happens to reuse the id.
+   */
+  readonly firstRequestId?: number;
 }
 
 /** Per-request escape-hatch options for {@link WorkerBridge.request}. */
@@ -115,9 +125,7 @@ interface PendingEntry<TRes> {
 /** Build an `AbortError`-flavoured Error without depending on the environment's
  *  `DOMException` constructor (absent in some worker/test runtimes). */
 function abortError(): Error {
-  const err = new Error('worker request aborted');
-  err.name = 'AbortError';
-  return err;
+  return createAbortError('worker request aborted');
 }
 
 export class WorkerBridge<TRes = unknown> {
@@ -132,6 +140,7 @@ export class WorkerBridge<TRes = unknown> {
   constructor(worker: WorkerLike, opts: WorkerBridgeOptions<TRes>) {
     this._worker = worker;
     this._opts = opts;
+    this._nextId = opts.firstRequestId ?? 1;
     this._worker.addEventListener('message', this._handle);
     this._worker.addEventListener('messageerror', this._handleWorkerError);
     this._worker.addEventListener('error', this._handleWorkerError);
@@ -183,7 +192,7 @@ export class WorkerBridge<TRes = unknown> {
     const opaqueOriginHint = e.type === 'error' && !detail && globalThis.origin === 'null'
       ? ': this page has an opaque origin; a sandboxed iframe without allow-same-origin can block Worker loading'
       : '';
-    this._failure ??= new Error(`Worker error${detail}${opaqueOriginHint}`);
+    this._failure ??= archiveUnavailableError(`Worker error${detail}${opaqueOriginHint}`);
     this._rejectAll(this._failure);
   };
 
@@ -269,7 +278,7 @@ export class WorkerBridge<TRes = unknown> {
           if (cb.onOrphanedResponse) this._orphaned.set(id, cb.onOrphanedResponse);
           cb.cleanup();
           notifyCancel('timeout');
-          cb.reject(new Error(`worker request timed out after ${timeoutMs}ms`));
+          cb.reject(archiveUnavailableError(`worker request timed out after ${timeoutMs}ms`));
         }, timeoutMs);
       }
 
@@ -346,11 +355,32 @@ export class WorkerBridge<TRes = unknown> {
   /** Terminate once and reject every still-pending request. Repeated calls are no-ops. */
   terminate(): void {
     if (this._terminated) return;
+    this._detach();
+    this._worker.terminate();
+  }
+
+  /**
+   * End this bridge's ownership without terminating the worker, so a
+   * recycling pool can hand the worker to its next owner. Pending requests
+   * reject exactly as {@link terminate} rejects them. Returns the first id the
+   * next owner's bridge may allocate, or `undefined` when the worker is
+   * unusable (already terminated, or failed), in which case it is terminated.
+   */
+  release(): number | undefined {
+    if (this._terminated) return undefined;
+    if (this._failure) {
+      this.terminate();
+      return undefined;
+    }
+    this._detach();
+    return this._nextId;
+  }
+
+  private _detach(): void {
     this._terminated = true;
     this._worker.removeEventListener('message', this._handle);
     this._worker.removeEventListener('messageerror', this._handleWorkerError);
     this._worker.removeEventListener('error', this._handleWorkerError);
-    this._worker.terminate();
     this._rejectAll(new Error('Worker terminated'));
     this._orphaned.clear();
   }

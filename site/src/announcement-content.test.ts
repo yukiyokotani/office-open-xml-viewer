@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { announcements } from './lib/announcements';
 
 const articlePage = readFileSync(new URL('./pages/announcements/[slug].astro', import.meta.url), 'utf8');
+const releaseVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version as string;
 const bundleSizePage = readFileSync(new URL('./pages/bundle-size.astro', import.meta.url), 'utf8');
 const productionPage = readFileSync(new URL('./pages/production.astro', import.meta.url), 'utf8');
 const apiReference = readFileSync(new URL('./components/ApiReference.astro', import.meta.url), 'utf8');
@@ -324,23 +325,14 @@ describe('v0.81 ChartEx migration guide', () => {
 
 describe('stable documentation boundaries', () => {
   it('keeps the current bundle measurements on one stable page', () => {
-    expect(bundleSizePage).toContain('Current production assets for v0.88.0');
-    expect(bundleSizePage).toContain('DOCX static JavaScript');
-    expect(bundleSizePage).toMatch(/<td>2,082 KiB<\/td>\s*<td>508 KiB<\/td>/);
-    expect(bundleSizePage).toContain('XLSX static JavaScript');
-    expect(bundleSizePage).toMatch(/<td>1,389 KiB<\/td>\s*<td>333 KiB<\/td>/);
-    expect(bundleSizePage).toContain('PPTX static JavaScript');
-    expect(bundleSizePage).toMatch(/<td>1,432 KiB<\/td>\s*<td>336 KiB<\/td>/);
-    expect(bundleSizePage).toContain('<tr><th>DOCX parser WASM</th><td>1,900 KiB</td><td>787 KiB</td></tr>');
-    expect(bundleSizePage).toContain('<tr><th>XLSX parser WASM</th><td>1,683 KiB</td><td>690 KiB</td></tr>');
-    expect(bundleSizePage).toContain('<tr><th>PPTX parser WASM</th><td>1,782 KiB</td><td>700 KiB</td></tr>');
+    expect(bundleSizePage).toContain(`Current production assets for v${releaseVersion}`);
+    for (const format of ['DOCX', 'XLSX', 'PPTX']) {
+      expect(bundleSizePage).toContain(`${format} static JavaScript`);
+      expect(bundleSizePage).toContain(`<th>${format} parser WASM</th>`);
+    }
     expect(bundleSizePage).toContain('ChartEx');
     expect(bundleSizePage.match(/<th>TIFF image codec<\/th>/g)).toHaveLength(1);
-    expect(bundleSizePage).toContain('<td>22.2 KiB</td><td>6.7 KiB</td>');
-    expect(bundleSizePage).not.toContain('3.9 KiB');
-    expect(bundleSizePage).not.toContain('7.3 KiB');
-    expect(bundleSizePage).not.toContain('3.1 KiB');
-    expect(productionPage).toContain('A small TIFF reuse');
+    expect(productionPage).toContain('Standalone TIFF preview');
     expect(productionPage).toContain('it is not a');
     expect(productionPage).toContain('general-purpose TIFF library');
     expect(productionPage).toContain('await tiff.render(bytes)');
@@ -478,5 +470,46 @@ describe('resource-governance announcement', () => {
     expect(articlePage).toContain('aside, .article-body { min-width: 0; overflow-wrap: anywhere; }');
     expect(articlePage).toContain('grid-template-columns: minmax(0, 1fr);');
     expect(articlePage).toContain('overflow-x: auto;');
+  });
+});
+
+describe('v0.92.0 release note', () => {
+  const announcement = announcements.find((item) => item.slug === 'v092-word-line-and-page-layout-and-charts');
+
+  it('leads the announcements with the summary and ends with upgrade guidance', () => {
+    expect(announcements[0]).toBe(announcement);
+    expect(announcement).toMatchObject({ label: 'Release note', version: 'v0.92.0' });
+    expect(announcement?.sections[0]).toMatchObject({ title: 'In short', kind: 'summary' });
+    expect(announcement?.sections.at(-1)?.title).toBe('Upgrading');
+  });
+
+  it('states the pagination change and keeps measurements on the bundle-size page', () => {
+    const text = JSON.stringify(announcement);
+    expect(text).toContain('Update stored page numbers and image baselines');
+    expect(text).toContain('a shape with a tiled picture fill is now a `ShapeElement`');
+    expect(text).not.toMatch(/\b(?:KB|KiB|MiB)\b|\bgzip\b/);
+    expect(text).not.toMatch(/private\/|sample-\d+/i);
+    expect(announcement?.sections.flatMap((section) => section.links ?? []).map(({ href }) => href)).toContain('/bundle-size');
+  });
+});
+
+describe('v0.91.0 release note', () => {
+  const announcement = announcements.find((item) => item.slug === 'v091-regional-formats-and-word-layout');
+
+  it('has the summary, upgrade guidance and a final technical note', () => {
+    expect(announcement).toMatchObject({ label: 'Release note', version: 'v0.91.0' });
+    expect(announcement?.sections[0]).toMatchObject({ title: 'In short', kind: 'summary' });
+    expect(announcement?.sections.at(-2)?.title).toBe('Upgrading');
+    expect(announcement?.sections.at(-1)?.title).toBe('Technical note');
+  });
+
+  it('states the default regional-format change and keeps measurements on the bundle-size page', () => {
+    const text = JSON.stringify(announcement);
+    expect(text).toContain('regionalFormat');
+    expect(text).toContain("regionalFormat: 'en-US'");
+    expect(text).toContain('Apart from the deprecated `useGoogleFonts` option, no public option or method is removed or renamed');
+    expect(text).not.toMatch(/\b(?:KB|KiB|MiB)\b|\bgzip\b/);
+    expect(text).not.toMatch(/private\/|sample-\d+/i);
+    expect(announcement?.sections.flatMap((section) => section.links ?? []).map(({ href }) => href)).toContain('/bundle-size');
   });
 });

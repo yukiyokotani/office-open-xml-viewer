@@ -5,6 +5,7 @@ import type {
   Matrix2DData,
 } from '../layout/types.js';
 import type { ResolvedPaintResource } from './resource-session.js';
+import type { TextAdvanceLookup } from '@silurus/ooxml-core';
 
 export interface PaintPageOptions {
   readonly scale: number;
@@ -12,10 +13,14 @@ export interface PaintPageOptions {
 }
 
 export interface PaintCanvas2D {
+  /** Native backing surface and transform, optional on recording contexts. */
+  readonly canvas?: Readonly<{ width: number; height: number }>;
+  getTransform?(): Matrix2DData;
   globalAlpha: number;
   fillStyle: string | CanvasGradient | CanvasPattern;
   strokeStyle: string | CanvasGradient | CanvasPattern;
   lineWidth: number;
+  lineJoin: CanvasLineJoin;
   font: string;
   textAlign: CanvasTextAlign;
   textBaseline: CanvasTextBaseline;
@@ -28,6 +33,7 @@ export interface PaintCanvas2D {
   strokeRect(x: number, y: number, width: number, height: number): void;
   setLineDash(segments: number[]): void;
   fillText(text: string, x: number, y: number): void;
+  strokeText(text: string, x: number, y: number): void;
   translate(x: number, y: number): void;
   rotate(angle: number): void;
   scale(x: number, y: number): void;
@@ -48,6 +54,7 @@ export type CanvasPaintResourceHandler<K extends PaintResourceDescriptorKind> = 
   resource: ResolvedPaintResource<K>,
   bounds: LayoutRect,
   ctx: PaintCanvas2D,
+  coverageBounds?: LayoutRect,
 ) => void;
 
 export type CanvasPaintResourceHandlers = Readonly<{
@@ -60,13 +67,21 @@ export interface CanvasPaintResourcePainter {
     kind: PaintResourceKind,
     bounds: LayoutRect,
     ctx: PaintCanvas2D,
+    coverageBounds?: LayoutRect,
   ): void;
 }
 
 export interface CanvasPaintContext {
   readonly ctx: PaintCanvas2D;
+  /** Painting already happens inside a line's retained frame (layout/types.ts
+   * ParagraphLayout.lineFrame): nested stories, such as the text of an inline
+   * shape, must not apply their own line frame again. */
+  readonly lineFramed?: true;
   readonly scale: number;
   readonly dpr: number;
+  /** Page-to-device frame for DrawingML pattern fills. Chart and VML hosts
+   * keep their own fill-coordinate policy. */
+  readonly patternPageToDevice?: DOMMatrix2DInit;
   /** Document-level fallback retained independently from any enclosing
    * DrawingML text-box `fontRef` color override. */
   readonly documentDefaultTextColor?: string;
@@ -82,4 +97,16 @@ export interface CanvasPaintContext {
   readonly textBoxVerticalMode?: 'vert' | 'vert270' | 'eaVert' | 'mongolianVert';
   /** The page paint plan owns anchored drawings for this retained root. */
   readonly omitAnchoredDrawings?: boolean;
+  /** A text-box story paints its page-owned anchored drawings itself, in its
+   * host frame (WORD_STORY_VML_PAGE_POSITION); its blocks skip them. */
+  readonly omitPageOwnedAnchoredDrawings?: boolean;
+  /** WORD_CELL_CONTENT_CLIP: the cell content clip, in the coordinates of
+   * the paragraph being painted, for a cell paragraph whose VML pictures or
+   * anchored drawings paint outside it. Never inherited by nested stories. */
+  readonly cellContentClip?: LayoutRect;
+  /** Layout measurement's reference-advance decisions (core
+   * reference-advances.ts): a retained shorthand layout measured at the
+   * reference em is drawn there under a linear scale, so the shaped glyph
+   * advances are the retained ones. Read-only; paint never probes. */
+  readonly textAdvances?: TextAdvanceLookup;
 }

@@ -7,6 +7,7 @@ import type {
   TextClusterLayout,
   TextDecorationLayout,
 } from './types.js';
+import { DECORATION_LINE_WIDTH_EM } from '@silurus/ooxml-core';
 import { retainedBorderTreatment } from './border-treatment.js';
 import type { GlyphInkBounds, GlyphMeasurement } from './text.js';
 
@@ -42,46 +43,6 @@ export function centeredLeaderGlyphOrigins(
   }));
 }
 
-export interface RubyGuideSpanInput extends Omit<RetainedGlyphPaintOperation, 'origin'> {
-  readonly offsetPt: number;
-}
-
-export function rubyPaintOperations(input: Readonly<{
-  baseOrigin: PointPt;
-  baseAdvancePt: number;
-  guideAdvancePt: number;
-  raisePt?: number;
-  /** Used only for the specification-independent touching-ink fallback. */
-  baseInkTopPt?: number;
-  guideInkBottomFromBaselinePt?: number;
-  spans: readonly RubyGuideSpanInput[];
-}>): readonly RetainedGlyphPaintOperation[] {
-  let baselinePt: number;
-  if (input.raisePt !== undefined) {
-    baselinePt = input.baseOrigin.yPt - input.raisePt;
-  } else if (
-    input.baseInkTopPt !== undefined
-    && input.guideInkBottomFromBaselinePt !== undefined
-  ) {
-    baselinePt = input.baseInkTopPt - input.guideInkBottomFromBaselinePt;
-  } else {
-    throw new Error(
-      'Ruby geometry requires authored w:hpsRaise or retained base/guide ink bounds',
-    );
-  }
-  const startXPt = input.baseOrigin.xPt
-    + (input.baseAdvancePt - input.guideAdvancePt) / 2;
-  return input.spans.map((span) => ({
-    text: span.text,
-    origin: { xPt: startXPt + span.offsetPt, yPt: baselinePt },
-    fontRoute: span.fontRoute,
-    fontSizePt: span.fontSizePt,
-    fontWeight: span.fontWeight,
-    fontStyle: span.fontStyle,
-    color: span.color,
-  }));
-}
-
 type RetainedInkMetric = Pick<GlyphMeasurement, 'ascentPt' | 'descentPt' | 'inkBounds'>;
 
 function inkTop(metric: RetainedInkMetric): number {
@@ -102,6 +63,32 @@ function inkStrokeWidth(metric: RetainedInkMetric): number {
   return inkHeight;
 }
 
+/**
+ * The ink of the glyph a rule is taken from (`_` or `-`) on an engine that
+ * clamps ink extents at the baseline. WebKit reports the ink of every glyph
+ * as reaching at least the baseline, so the far edge of the glyph is measured
+ * and its near edge, and with it the thickness, is not. A hyphen whose ink
+ * ends exactly on the baseline tells such an engine (a text face draws it
+ * above the baseline).
+ * The rule keeps the measured edge and takes the library's thickness for
+ * rules whose own cannot be read.
+ */
+export function clampedRuleProbe<Metric extends RetainedInkMetric>(
+  glyph: '_' | '-',
+  probe: Metric,
+  hyphen: () => RetainedInkMetric,
+  fontSizePt: number,
+): Metric {
+  const ink = probe.inkBounds;
+  if (!ink || (glyph === '_' ? ink.ascentPt : ink.descentPt) !== 0
+    || (glyph === '_' ? hyphen() : probe).inkBounds?.descentPt !== 0) return probe;
+  const widthPt = fontSizePt * DECORATION_LINE_WIDTH_EM;
+  const reachPt = glyph === '_' ? ink.descentPt : ink.ascentPt;
+  if (!(reachPt > widthPt)) return probe;
+  return { ...probe, inkBounds: { ...ink, ...(glyph === '_'
+    ? { ascentPt: widthPt - reachPt } : { descentPt: widthPt - reachPt }) } };
+}
+
 function underlineStyle(authored: string | undefined): TextDecorationLayout['style'] {
   if (authored === 'double' || authored === 'dbl') return 'double';
   if (authored?.includes('dot')) return 'dotted';
@@ -114,19 +101,29 @@ export function retainedWavePath(
   from: PointPt,
   to: PointPt,
   strokeWidthPt: number,
+  /** -1 starts the wave toward logical top (horizontal underline), 1 toward
+   * logical bottom (an underline reflected to the over side). */
+  phase: -1 | 1 = -1,
 ): readonly PointPt[] {
   const widthPt = Math.max(0, to.xPt - from.xPt);
   const stepPt = strokeWidthPt * 2;
   const count = Math.max(1, Math.ceil(widthPt / stepPt));
   return Array.from({ length: count + 1 }, (_, index) => ({
     xPt: from.xPt + widthPt * index / count,
-    yPt: from.yPt + (index % 2 === 0 ? -strokeWidthPt / 2 : strokeWidthPt / 2),
+    yPt: from.yPt + (index % 2 === 0 ? phase : -phase) * strokeWidthPt / 2,
   }));
 }
 
+/** The phase a retained wave path was generated with, so regenerating it
+ * (merging, trimming) keeps a reflected wave reflected. */
+export function retainedWavePhase(decoration: Readonly<{ from: PointPt; path?: readonly PointPt[] }>): -1 | 1 {
+  const first = decoration.path?.[0];
+  return first !== undefined && first.yPt > decoration.from.yPt ? 1 : -1;
+}
+
 /** Retains underline and strike geometry from selected-face glyph probes. `_`
- * supplies the face's low-line position/thickness; `-` and `=` supply the
- * strike bands. The actual run ink is the collision boundary when a face's
+ * supplies the face's low-line position/thickness; `-` supplies the strike
+ * (`word-strike-geometry`). The actual run ink is the collision boundary when a face's
  * native low-line would otherwise intersect a descending glyph. */
 export function retainedTextDecorations(input: Readonly<{
   origin: PointPt;
@@ -137,18 +134,21 @@ export function retainedTextDecorations(input: Readonly<{
   strike?: Readonly<{
     double: boolean;
     probe: RetainedInkMetric;
-    doubleProbe?: RetainedInkMetric;
-    /** Stroke colour override (markup-view revision strikes use the stable
-     *  author colour); absent = the run text colour. */
-    color?: string;
   }>;
 }>): readonly TextDecorationLayout[] {
   const decorations: TextDecorationLayout[] = [];
   const rightPt = input.origin.xPt + input.advancePt;
   if (input.underline) {
-    const strokeWidthPt = inkStrokeWidth(input.underline.probe);
-    const nativeCenterPt = input.origin.yPt
-      + (inkTop(input.underline.probe) + inkBottom(input.underline.probe)) / 2;
+    const nativeWidthPt = inkStrokeWidth(input.underline.probe);
+    // Half the distance from the baseline to the upper edge of the low line.
+    const thickTopPt = input.underline.authoredStyle === 'thick'
+      ? Math.max(0, inkTop(input.underline.probe) / 2) : undefined;
+    // `word-thick-underline-geometry`
+    const strokeWidthPt = thickTopPt === undefined
+      ? nativeWidthPt : nativeWidthPt / 2 + Math.max(1, thickTopPt);
+    const nativeCenterPt = input.origin.yPt + (thickTopPt === undefined
+      ? (inkTop(input.underline.probe) + inkBottom(input.underline.probe)) / 2
+      : thickTopPt + strokeWidthPt / 2);
     const clearCenterPt = input.origin.yPt + inkBottom(input.base) + strokeWidthPt / 2;
     const centerPt = Math.max(nativeCenterPt, clearCenterPt);
     const style = underlineStyle(input.underline.authoredStyle);
@@ -181,22 +181,14 @@ export function retainedTextDecorations(input: Readonly<{
   }
   if (input.strike) {
     const strokeWidthPt = inkStrokeWidth(input.strike.probe);
-    const strikeColor = input.strike.color ?? input.color;
-    if (input.strike.double && input.strike.doubleProbe) {
-      const topPt = input.origin.yPt + inkTop(input.strike.doubleProbe) + strokeWidthPt / 2;
-      const bottomPt = input.origin.yPt + inkBottom(input.strike.doubleProbe) - strokeWidthPt / 2;
-      for (const yPt of [topPt, bottomPt]) decorations.push({
-        kind: 'strikethrough', color: strikeColor, widthPt: strokeWidthPt, style: 'solid',
-        from: { xPt: input.origin.xPt, yPt }, to: { xPt: rightPt, yPt },
-      });
-    } else {
-      const yPt = input.origin.yPt
-        + (inkTop(input.strike.probe) + inkBottom(input.strike.probe)) / 2;
-      decorations.push({
-        kind: 'strikethrough', color: strikeColor, widthPt: strokeWidthPt, style: 'solid',
-        from: { xPt: input.origin.xPt, yPt }, to: { xPt: rightPt, yPt },
-      });
-    }
+    const centerPt = input.origin.yPt
+      + (inkTop(input.strike.probe) + inkBottom(input.strike.probe)) / 2;
+    const centersPt = input.strike.double
+      ? [centerPt - strokeWidthPt, centerPt + strokeWidthPt] : [centerPt];
+    for (const yPt of centersPt) decorations.push({
+      kind: 'strikethrough', color: input.color, widthPt: strokeWidthPt, style: 'solid',
+      from: { xPt: input.origin.xPt, yPt }, to: { xPt: rightPt, yPt },
+    });
   }
   return decorations;
 }
@@ -226,6 +218,13 @@ export function retainedEmphasisGlyphs(input: Readonly<{
   clusterInk: readonly RetainedEmphasisClusterInk[];
   mark: RetainedEmphasisMarkInput;
   scaleX: number;
+  /** The colour of the mark over the cluster at a source offset, where the
+   * piece holds several (TextPlacement.paintSpans). */
+  colorAt?: (offset: number) => RetainedEmphasisMarkInput['color'];
+  /** By cluster: the left edge of the cluster's glyph where it is painted,
+   * when that is not its logical pen from `origin` (a piece with
+   * right-to-left text paints in visual order). */
+  glyphStartsPt?: readonly number[];
 }>): readonly RetainedGlyphPaintOperation[] {
   const markWidthPt = input.mark.inkBounds.xMaxPt - input.mark.inkBounds.xMinPt;
   const markHeightPt = input.mark.inkBounds.ascentPt + input.mark.inkBounds.descentPt;
@@ -235,11 +234,16 @@ export function retainedEmphasisGlyphs(input: Readonly<{
   const operations: RetainedGlyphPaintOperation[] = [];
   for (const ink of input.clusterInk) {
     if (/^\s+$/u.test(ink.text)) continue;
-    const cluster = input.clusters.find((candidate) =>
+    const index = input.clusters.findIndex((candidate) =>
       candidate.range.start === ink.range.start && candidate.range.end === ink.range.end);
+    const cluster = input.clusters[index];
     if (!cluster) throw new Error('Retained emphasis cluster ink does not match shaped cluster geometry');
-    const baseLeftPt = input.origin.xPt + cluster.offset.xPt + ink.ink.xMinPt * input.scaleX;
-    const baseRightPt = input.origin.xPt + cluster.offset.xPt + ink.ink.xMaxPt * input.scaleX;
+    // The ink is measured from the cluster's pen, which a cluster that is a
+    // whole grid cell keeps inside its advance (glyphOffsetPt).
+    const penPt = input.glyphStartsPt?.[index]
+      ?? input.origin.xPt + cluster.offset.xPt + (cluster.glyphOffsetPt ?? 0);
+    const baseLeftPt = penPt + ink.ink.xMinPt * input.scaleX;
+    const baseRightPt = penPt + ink.ink.xMaxPt * input.scaleX;
     const markOriginXPt = (baseLeftPt + baseRightPt) / 2
       - (input.mark.inkBounds.xMinPt + input.mark.inkBounds.xMaxPt) / 2;
     const above = input.authored !== 'underDot';
@@ -253,7 +257,7 @@ export function retainedEmphasisGlyphs(input: Readonly<{
       fontSizePt: input.mark.fontSizePt,
       fontWeight: input.mark.fontWeight,
       fontStyle: input.mark.fontStyle,
-      color: input.mark.color,
+      color: input.colorAt?.(ink.range.start) ?? input.mark.color,
       inkBounds: input.mark.inkBounds,
     });
   }

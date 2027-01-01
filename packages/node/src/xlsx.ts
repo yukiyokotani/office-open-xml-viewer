@@ -1,5 +1,10 @@
+import { resolveRegionalFormat } from '@silurus/ooxml-core';
 import type { ParsedWorkbook, Row, Worksheet } from '@silurus/ooxml-xlsx';
-import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
+import {
+  OoxmlResourceLimitError,
+  type ModelSource,
+  type OoxmlResourceUsageSnapshot,
+} from '@silurus/ooxml-core';
 import {
   decodeOoxmlResourceUsage,
   parseResourceLimitError,
@@ -10,12 +15,16 @@ import {
 // The Node facade consumes the format-owned coordinator through its explicit
 // internal entry point rather than reconstructing XLSX orchestration here.
 import {
+  DEFAULT_XLSX_WORKSHEET_POLICY,
+  normalizeXlsxWorksheetPolicy,
+  type NormalizedXlsxWorksheetPolicy,
   acquireXlsxNodeSession,
   addWorksheetCacheUsage,
   addWorksheetUsage,
   assertWorksheetCacheUsage,
   assertWorksheetJsonBytes,
   assertWorksheetModelUsage,
+  bindWorksheetPolicy,
   completeWorksheetUsage,
   measureRows,
   XlsxWorksheetPullClient,
@@ -25,7 +34,10 @@ import {
   type XlsxNodeArchive,
 } from '@silurus/ooxml-xlsx/internal/session';
 import { InProcessPullTransport } from '@silurus/ooxml-core/internal/in-process-pull-transport';
+import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
+import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
 import type { OoxmlNodeSessionOptions } from './session-options.ts';
+import { toUint8 } from './input-normalization.ts';
 import { createLazyWasmModule, resolveWasm } from './wasm-loader.ts';
 import { usingOwnedSession } from '@silurus/ooxml-core/internal/owned-session';
 
@@ -50,7 +62,29 @@ export interface MaterializedXlsxWorkbook {
 }
 
 /** Options for the bounded Node workbook session. */
-export type OpenXlsxWorkbookOptions = OoxmlNodeSessionOptions;
+export type OpenXlsxWorkbookOptions = OoxmlNodeSessionOptions & {
+  /**
+   * Opt-in model source for workbook input that is not an OOXML package (a
+   * `ModelSource<'xlsx'>`). When its `claim()` accepts the bytes, it opens them
+   * in this realm; otherwise the ordinary OOXML path runs unchanged.
+   */
+  readonly legacyXls?: ModelSource<'xlsx'>;
+  /**
+   * Opt-in model source for OpenDocument spreadsheet input (a `ModelSource<'xlsx'>`, such as the
+   * one an OpenDocument companion package exports). It is asked after
+   * `legacyXls`; when its `claim()` accepts the raw bytes it opens them through its
+   * own module, otherwise the ordinary OOXML path runs unchanged. A source for
+   * another format is a `TypeError`. Omitting this option imports and runs
+   * nothing extra.
+   */
+  readonly ods?: ModelSource<'xlsx'>;
+  /**
+   * Canvas for a selected model source's Normal-font measurement. Without it,
+   * cell-anchored drawings of such a source are placed with the grid's
+   * fallback maximum digit width (8 px) instead of a measured one.
+   */
+  readonly factory?: import('./render.ts').NodeCanvasFactory;
+};
 
 export type XlsxWorksheetRowChunk =
   | {
@@ -81,6 +115,18 @@ export interface XlsxWorkbookSession {
   readonly sheetNames: ReadonlyArray<string>;
   readonly resourceUsage: OoxmlResourceUsageSnapshot | undefined;
   worksheetRows(sheetIndex: number): AsyncGenerator<XlsxWorksheetRowChunk, void, void>;
+  /**
+   * Raw bytes of one picture a worksheet model names (an image's
+   * `imagePath`), as a Blob of `mimeType` (default
+   * `application/octet-stream`). For a `.xlsx` any picture part is served (a
+   * part whose content type is `image/*`); for a `legacyXls` / `ods` source,
+   * the paths its model gives its pictures. Another path rejects with a
+   * `TypeError` (or the archive's not-found error) and leaves the session
+   * usable. Reads charge the session's archive budgets, results are kept in a
+   * bounded raw-part cache, a resource-limit failure fails the session, and
+   * the call rejects after `close()`.
+   */
+  getImage(path: string, mimeType?: string): Promise<Blob>;
   close(): Promise<void>;
 }
 
@@ -93,15 +139,28 @@ export async function openXlsxWorkbook(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenXlsxWorkbookOptions = {},
 ): Promise<XlsxWorkbookSession> {
+  resolveRegionalFormat(options.regionalFormat);
+  const policy = normalizeXlsxWorksheetPolicy(options);
+  // Rebind the local parameter to an immutable policy capture so later caller
+  // mutation cannot affect this session, while keeping the canonical
+  // `options.legacyXls !== undefined` branch shape recognized by the
+  // source-boundary gate.
+  options = { ...options, xlsxWorksheetLimits: policy.worksheet };
+  if (__OOXML_MODEL_SOURCES__ && (options.legacyXls !== undefined || options.ods !== undefined)) {
+    const { openXlsxSource } = await import('./xlsx-model-source.ts');
+    return openXlsxSource(buffer, options, getXlsxWasmModule);
+  }
   const bytes = toUint8(buffer);
   const acquired = await acquireXlsxNodeSession(bytes, getXlsxWasmModule(), options);
   return new XlsxWorkbookSessionImpl(
     acquired.closeArchive,
-    acquired.archive,
+    acquired.archive as XlsxNodeArchive,
     acquired.workbookIndex,
     acquired.metrics,
     acquired.usage,
     options.signal,
+    acquired.worksheetPolicy,
+    acquired.internalLimitScale,
   );
 }
 
@@ -109,12 +168,19 @@ type ActiveWorksheetOperation = {
   cleanupPromise?: Promise<void>;
 };
 
-class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
+/** Realm-local, non-public per-session normalized worksheet policy binding. */
+const sessionWorksheetPolicies = new WeakMap<object, NormalizedXlsxWorksheetPolicy>();
+
+function sessionWorksheetPolicy(session: object): NormalizedXlsxWorksheetPolicy {
+  return sessionWorksheetPolicies.get(session) ?? DEFAULT_XLSX_WORKSHEET_POLICY;
+}
+
+export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   readonly workbookIndex: ReadonlyParsedWorkbook;
   readonly sheetCount: number;
   readonly sheetNames: ReadonlyArray<string>;
 
-  private readonly pull: WorksheetPullWorker;
+  protected pull: Pick<WorksheetPullWorker, 'dispatchSafely' | 'open' | 'reserveOpen' | 'reset'>;
   private readonly transport: InProcessPullTransport<PullSessionResponse<ArrayBuffer, number>>;
   private readonly worksheetPullClient: XlsxWorksheetPullClient;
   private active: ActiveWorksheetOperation | undefined;
@@ -124,6 +190,9 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   private completedWorksheets = 0;
   private rowBatches = 0;
   private emittedRows = 0;
+  private released = false;
+  private resourceFailure: OoxmlResourceLimitError | undefined;
+  private readonly rawParts: BoundedRawPartCache;
 
   constructor(
     private readonly closeArchive: () => void,
@@ -132,7 +201,11 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
     private readonly metrics: OoxmlResourceMetricsSession,
     usage: OoxmlResourceUsageSnapshot | undefined,
     private readonly signal?: AbortSignal,
+    policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
+    internalLimitScale = 1,
   ) {
+    this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
+    sessionWorksheetPolicies.set(this, policy);
     this.workbookIndex = freezeRecursively(workbook);
     this.sheetNames = Object.freeze(this.workbookIndex.workbook.sheets.map((sheet) => sheet.name));
     this.sheetCount = this.sheetNames.length;
@@ -146,11 +219,12 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
       () => undefined,
     );
     this.worksheetPullClient = new XlsxWorksheetPullClient({
+      internalLimitScale,
       transport: this.transport,
       sharedStrings: workbook.sharedStrings,
       open: async (sheetIndex, sheetName, identity) => {
         this.pull.reserveOpen(identity);
-        await this.pull.open(sheetIndex, sheetName, identity);
+        await this.pull.open(sheetIndex, sheetName, identity, internalLimitScale);
       },
       onUsage: (nextUsage) => {
         this.lastUsage = nextUsage;
@@ -161,8 +235,13 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
 
   get resourceUsage(): OoxmlResourceUsageSnapshot | undefined {
     if (this.closed) return this.lastUsage;
+    return this.refreshResourceUsage();
+  }
+
+  private refreshResourceUsage(): OoxmlResourceUsageSnapshot | undefined {
     try {
       this.lastUsage = decodeUsage(this.archive.resource_usage());
+      this.metrics.observeUsage(this.lastUsage);
     } catch {
       // Keep the last valid diagnostic after a trapped or closing archive.
     }
@@ -178,7 +257,7 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   async *worksheetRows(
     sheetIndex: number,
   ): AsyncGenerator<XlsxWorksheetRowChunk, void, void> {
-    if (this.closed) throw new Error('XLSX workbook session is closed');
+    this.assertOpen();
     if (this.active) throw new Error('another XLSX worksheet row stream is already active');
     if (!Number.isSafeInteger(sheetIndex) || sheetIndex < 0) {
       throw new RangeError('sheetIndex must be a non-negative safe integer');
@@ -194,6 +273,9 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
         this.signal,
       )) {
         if (this.closed) throw new Error('XLSX workbook session is closed');
+        // Browser viewers may paint from this provisional shell. The Node row
+        // stream keeps its established rows-then-terminal contract.
+        if (unit.kind === 'preview') continue;
         if (unit.kind === 'rows') {
           this.rowBatches += 1;
           this.emittedRows += unit.rows.length;
@@ -206,6 +288,7 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
           };
           continue;
         }
+        bindWorksheetPolicy(unit.worksheet, sessionWorksheetPolicy(this));
         yield {
           kind: 'finished',
           worksheet: unit.worksheet,
@@ -235,11 +318,53 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
     }
   }
 
+  async getImage(path: string, mimeType = 'application/octet-stream'): Promise<Blob> {
+    this.assertOpen();
+    let picture: boolean | undefined;
+    try {
+      picture = this.archive.is_picture_part?.(path);
+      // The first check reads [Content_Types].xml: account for it even when
+      // the path is then refused.
+      if (picture !== undefined) this.refreshResourceUsage();
+    } catch (error) {
+      throw this.imageFailure(error);
+    }
+    if (picture === false) {
+      throw new TypeError('XLSX getImage(): the path does not name a picture part (a part whose content type is image/*)');
+    }
+    return this.rawParts.get(path, mimeType, () => {
+      // A load scheduled before close() never reaches the freed archive.
+      if (this.released) throw new Error('XLSX workbook session is closed');
+      throwIfAborted(this.signal, 'XLSX workbook session was aborted');
+      const bytes = this.archive.extract_image(path);
+      this.refreshResourceUsage();
+      return new Blob([bytes as BlobPart], { type: mimeType });
+    }).catch((error: unknown) => {
+      throw this.imageFailure(error);
+    });
+  }
+
+  /** Only a resource-limit overrun fails the session; a non-picture or
+   * missing path rejects that getImage() call alone. */
+  private imageFailure(error: unknown): unknown {
+    const normalized = parseResourceLimitError(error) ?? error;
+    if (normalized instanceof OoxmlResourceLimitError) {
+      this.resourceFailure ??= normalized;
+      this.metrics.fail(normalized);
+    }
+    return normalized;
+  }
+
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise;
     this.closed = true;
     this.closePromise = this.release();
     return this.closePromise;
+  }
+
+  private assertOpen(): void {
+    if (this.closed) throw new Error('XLSX workbook session is closed');
+    if (this.resourceFailure) throw this.resourceFailure;
   }
 
   private cleanupOperation(
@@ -275,6 +400,8 @@ class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
       }
     }
     this.transport.terminate();
+    this.rawParts.clear();
+    this.released = true;
     try {
       this.closeArchive();
     } catch (error) {
@@ -331,18 +458,20 @@ export async function materializeXlsxWorkbook(
   return usingOwnedSession(
     () => openXlsxWorkbook(buffer, options),
     async (session) => {
+      const policy = sessionWorksheetPolicy(session);
       const worksheets: Worksheet[] = [];
       let retainedUsage: WorksheetCacheUsage = {
         rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0,
       };
       for (let sheetIndex = 0; sheetIndex < session.sheetCount; sheetIndex += 1) {
         const materialized = await materializeWorksheetFromSession(session, sheetIndex);
-        const nextUsage = addWorksheetCacheUsage(retainedUsage, materialized.usage);
+        const nextUsage = addWorksheetCacheUsage(retainedUsage, materialized.usage, {}, policy);
         assertWorksheetCacheUsage(
           nextUsage,
           'materialize-workbook',
           undefined,
           materialized.resourceUsage,
+          policy,
         );
         retainedUsage = nextUsage;
         worksheets.push(materialized.worksheet);
@@ -363,6 +492,7 @@ async function materializeWorksheetFromSession(
   usage: WorksheetModelUsage & { jsonBytes: number };
   resourceUsage?: OoxmlResourceUsageSnapshot;
 }> {
+  const policy = sessionWorksheetPolicy(session);
   const rows: Row[] = [];
   let modelUsage: WorksheetModelUsage = { rows: 0, cells: 0, ownedUtf8Bytes: 0 };
   let retainedUsage: (WorksheetModelUsage & { jsonBytes: number }) | undefined;
@@ -371,35 +501,40 @@ async function materializeWorksheetFromSession(
   for await (const chunk of session.worksheetRows(sheetIndex)) {
     resourceUsage = chunk.usage ?? resourceUsage;
     if (chunk.kind === 'rows') {
-      const nextUsage = addWorksheetUsage(modelUsage, measureRows(chunk.rows));
+      const nextUsage = addWorksheetUsage(modelUsage, measureRows(chunk.rows, policy), policy);
       assertWorksheetModelUsage(
         nextUsage,
         'materialize-worksheet',
         undefined,
         resourceUsage,
+        policy,
       );
       rows.push(...chunk.rows);
       modelUsage = nextUsage;
     } else {
       terminal = chunk.worksheet;
+      bindWorksheetPolicy(terminal, policy);
       terminal.rows = terminal.parseError ? [] : rows;
       const measured = completeWorksheetUsage(
         terminal,
         terminal.parseError
           ? { rows: 0, cells: 0, ownedUtf8Bytes: 0 }
           : modelUsage,
+        policy,
       );
       assertWorksheetModelUsage(
         measured,
         'materialize-worksheet',
         undefined,
         resourceUsage,
+        policy,
       );
       assertWorksheetJsonBytes(
         measured.jsonBytes,
         'materialize-worksheet',
         undefined,
         resourceUsage,
+        policy,
       );
       modelUsage = measured;
       retainedUsage = measured;
@@ -436,6 +571,4 @@ function decodeUsage(bytes: Uint8Array): OoxmlResourceUsageSnapshot | undefined 
   }
 }
 
-function toUint8(buffer: ArrayBuffer | Uint8Array): Uint8Array {
-  return buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer as ArrayBuffer);
-}
+declare const __OOXML_MODEL_SOURCES__: boolean;

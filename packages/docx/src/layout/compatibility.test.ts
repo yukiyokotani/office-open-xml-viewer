@@ -1,15 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   defineCompatibilityRule,
-  LINE_START_GAP_EPS_PT,
-  WORD_FLOAT_DIFFERENT_PARAGRAPH_DISPLACEMENT,
   WORD_EMPTY_MARK_FLOAT_SIDE_GAP,
-  WORD_PAGE_ANCHORED_TABLE_COLLISION_DEFERRAL,
-  WORD_MIN_LINE_START_PT,
-  WORD_SQUARE_LINE_START_ONE_INCH,
   WORD_SECTION_BTLR_TBRL_PAGE_FRAME,
   wordEmptyMarkMinimumStartWidthPx,
-  wordMinLineStartPx,
 } from './compatibility.js';
 import {
   WORD_PRE_BREAK_ANCHOR_PARAGRAPH,
@@ -18,7 +12,6 @@ import {
   WORD_CONTEXTUAL_SPACING_PER_SIDE,
   WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION,
   WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION,
-  WORD_TERMINAL_COLUMN_BREAK,
   wordFramePositionExtendsLineBox,
   wordFinalParagraphAdmissionExtentPt,
 } from './body-pagination-compatibility.js';
@@ -29,6 +22,7 @@ import {
   WORD_PARAGRAPH_ANCHOR_PRE_SPACING_ORIGIN,
   WORD_VERTICAL_SECTION_PHYSICAL_HEADER_FOOTER,
   WORD_VERTICAL_SECTION_PHYSICAL_DRAWING_LAYER,
+  WORD_VERTICAL_SECTION_FLOW_ANCHOR_FRAMES,
   WORD_ZERO_RELATIVE_SIZE_EXTENT_FALLBACK,
   wordPageLevelAnchorY,
   wordPreservesLowerLayerSameParagraphComposition,
@@ -37,7 +31,7 @@ import {
 import {
   WORD_AUTO_MULTIPLE_BASELINE_PIN,
   WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY,
-  WORD_BALANCED_CONSECUTIVE_SPACE_CELL,
+  WORD_BALANCED_SPACE_CELL,
   WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA,
   WORD_CJK_BOTH_INTER_CHARACTER_EXPANSION,
   WORD_DEGENERATE_LINE_SPACING_SINGLE,
@@ -46,50 +40,47 @@ import {
   WORD_FAR_EAST_SINGLE_LINE_FACTOR,
   WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION,
   WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
-  WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED,
+  WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
+  wordCharacterSpacingKeepsPunctuationCells,
+  WORD_GRID_SPECIFIED_LINE_CELLS,
+  WORD_AT_LEAST_LINE_LEADING_BEFORE,
   WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT,
   WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE,
   WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL,
   WORD_JUSTIFICATION_LEADING_INDENT_EXCLUSION,
-  WORD_JUSTIFIED_CANDIDATE_SEPARATOR_FIT,
+  WORD_COLLAPSIBLE_LINE_EDGE_VISIBLE_FIT,
   WORD_MIXED_ANCHOR_VISIBLE_LINE_METRICS,
   WORD_NUMBERING_MARKER_OVERFLOW_TAB_ADVANCE,
   WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK,
   WORD_NUMBERING_SUFFIX_COINCIDENT_LIST_TAB,
+  WORD_NUMBERING_SUFFIX_STOP_INSIDE_HANGING_INDENT,
   WORD_NUMERIC_DECIMAL_TAB_INFERENCE,
   WORD_OVERFLOW_PUNCTUATION_LANGUAGE_SETS,
   WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
-  WORD_RUBY_PARAGRAPH_UNIFORM_LINE_ADVANCE,
+  WORD_RUBY_LINE_HEIGHT,
   WORD_RTL_DECIMAL_TAB_PHYSICAL_ALIGNMENT,
   WORD_SNAP_TO_CHARS_EAST_ASIAN_CELL_FIT,
   WORD_SOURCE_RUN_SPACE_SEQUENCE,
   WORD_TAB_STOP_PAGE_EDGE_CLAMP,
   WORD_TABLE_CELL_IGNORES_GRID_RIGHT_INDENT_ADJUSTMENT,
   WORD_THAI_DISTRIBUTE_CLUSTER_POLICY,
-  WORD_UNIFORM_RUN_POSITION_LEADING,
-  wordAutoMultipleCenterBoxPx,
-  wordBalancedConsecutiveSpaceCellApplies,
+  WORD_POSITIONED_RUN_LINE_BOX,
+  wordBalancedSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordBalancedSpaceCellAdjustmentApplies,
   wordDegenerateLineSpacingIsSingle,
   wordEastAsianGridLineCells,
   wordFarEastSingleLinePx,
   wordOpenTypeAutoLineRatios,
-  wordFirstJustifiedContentSegment,
-  wordGridAtLeastLineHeightPx,
   wordGridRightIndentAdjustmentPt,
   wordUseFeLayoutParagraphMarkGridAdvancePx,
   wordUseFeLayoutInheritedGridHeightPx,
-  wordCandidateFitWidthPx,
   wordDocumentCharacterCompressionApplies,
   wordJapanesePunctuationRetainedExtentPt,
   wordNumberingSuffixAcceptsCoincidentListTab,
-  wordRubyUniformLineHeightPx,
   wordSnapToCharsEastAsianCellCount,
   wordSourceRunSpaceContinuesSequence,
   wordContainerAllowsGridRightIndentAdjustment,
-  wordUniformRunPositionPaintPt,
-  wordVisibleLineMetricPx,
 } from './line-compatibility.js';
 import {
   WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND,
@@ -98,6 +89,8 @@ import {
   WORD_RUN_DECORATION_JUSTIFIED_ADVANCE,
   WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE,
   WORD_TRACK_CHANGE_AUTHOR_COLORS,
+  WORD_TRACK_CHANGE_MOVE_COLOR,
+  WORD_TRACK_CHANGE_NO_AUTHOR_COLOR,
   WORD_TRACK_CHANGE_AUTHOR_PALETTE,
   WORD_TRACK_CHANGE_BAR,
   WORD_TRACK_CHANGE_DECORATION,
@@ -106,22 +99,19 @@ import {
 import {
   WORD_KASHIDA_FINAL_FORM_PRIORITY,
   WORD_NEUTRAL_SCRIPT_ATTACHMENT,
-  WORD_RTL_COMPLEX_SCRIPT_EUROPEAN_DIGITS_AN,
-  WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
   WORD_VERTICAL_TU_CORNER_PLACEMENT,
   wordKashidaFinalFormApplies,
   wordNeutralAttachesToActiveScript,
   wordPreservesVerticalTuCorner,
-  wordRtlAmbiguousCharacter,
 } from './script-compatibility.js';
 import {
   WORD_BOOK_FOLD_GUTTER_RIGHT_EDGE,
+  WORD_TWO_PAGE_SHEET_IMPOSITION,
   WORD_CONTINUOUS_SECTION_PAGE_NUMBER_RESTART,
   WORD_DEFAULT_LINE_NUMBER_DISTANCE,
   WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION,
   WORD_DEFAULT_LINE_NUMBER_DISTANCE_PT,
   WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION,
-  wordBookFoldGutterEdge,
   wordContinuousSectionRestartDisplayNumber,
   wordLineNumberDistancePt,
   wordTrailingEmptyMarkAdmissionAllowancePt,
@@ -131,7 +121,6 @@ import {
   WORD_CELL_VERTICAL_ALIGNMENT_INK_BLOCK,
   WORD_EXACT_ROW_HEIGHT_BOTTOM_PADDING,
   WORD_EXACT_ROW_VERTICAL_CLIP_ONLY,
-  WORD_AUTHORED_AUTO_ROW_HEIGHT_FLOOR,
   WORD_EFFECTIVE_FLOATING_TABLE_POSITIONING,
   WORD_FIRST_ROW_TABLE_EXCEPTION_SCOPE,
   WORD_OMITTED_ROW_HEIGHT_RULE_AT_LEAST,
@@ -143,18 +132,17 @@ import {
   WORD_TABLE_BORDER_WEIGHT_PRECEDENCE,
   WORD_TABLE_BORDER_STYLE_PRECEDENCE,
   WORD_TABLE_CELL_SPACING_SCOPE_SHADOW,
-  WORD_TABLE_INDENT_ALL_ALIGNMENTS,
+  WORD_TABLE_ORIGIN_COMPATIBILITY,
   WORD_TABLE_MARGIN_SCOPE_SHADOW,
   WORD_TRAILING_STRUCTURAL_CELL_MARKER,
   WORD_VERTICAL_MERGE_TERMINAL_BORDER,
   WORD_VERTICAL_SECTION_UPRIGHT_BLOCK_TABLE,
+  WORD_UPRIGHT_TABLE_REWRAPPED_STRIP,
   wordAlignedTableOriginPt,
   wordAutofitEmptyParagraphHasNoIntrinsicContent,
-  wordAuthoredAutoRowHeightUsesFloor,
   wordAuthoredBorderParticipates,
-  wordClipsOverPageCantSplitRow,
+  wordOverPageCantSplitRow,
   wordRelocatesParallelParagraphRowCut,
-  wordDropsTrailingStructuralCellMarker,
   wordExactRowFloorPt,
   wordExactRowVerticalClipBounds,
   wordSpacedCellInsideBorderOverridesTable,
@@ -163,6 +151,9 @@ import {
   wordTableMarginValuePt,
   wordTableRowHeightRule,
 } from './table-compatibility.js';
+import { isStructuralTrailingParagraph } from './table-cell-blocks.js';
+import { characterSpacingControlCompresses } from '../line-breaker/text-runs.js';
+import { buildDocxCompatProfile } from './compat-profile.js';
 
 describe('defineCompatibilityRule', () => {
   it('retains explicit Microsoft evidence as immutable data', () => {
@@ -223,6 +214,11 @@ describe('defineCompatibilityRule', () => {
       evidence: { kind: 'regression-test', reference: 'a test somewhere' },
       description: 'Invalid regression evidence',
     })).toThrow(/path#test-title/);
+    expect(() => defineCompatibilityRule({
+      id: 'bad-library-policy-reference',
+      evidence: { kind: 'library-policy', reference: 'a test somewhere' },
+      description: 'Library policy without a pinning test',
+    })).toThrow(/path#test-title/);
   });
 
   it('records the approved Word section btLr page-frame difference', () => {
@@ -243,7 +239,6 @@ describe('defineCompatibilityRule', () => {
   it('pins every regression-test reference to a concrete repository test', () => {
     const rules = [
       WORD_SECTION_BTLR_TBRL_PAGE_FRAME,
-      WORD_TERMINAL_COLUMN_BREAK,
       WORD_PRE_BREAK_ANCHOR_PARAGRAPH,
       WORD_PRE_BREAK_INLINE_DRAWING_GROUP,
       WORD_CONTINUOUS_SECTION_MARK_SPACING,
@@ -251,13 +246,12 @@ describe('defineCompatibilityRule', () => {
     ];
 
     expect(rules.map((rule) => (
-      rule.evidence.kind === 'regression-test' ? rule.evidence.reference : null
+      'reference' in rule.evidence ? rule.evidence.reference : null
     ))).toEqual([
       'packages/docx/src/layout/coordinate-space.test.ts#maps Transitional text direction %s to %s',
-      'packages/docx/src/pagination.test.ts#ignores a terminal last-column break before a hard page boundary',
-      'packages/docx/src/pagination.test.ts#does not push an anchor-only pre-break paragraph to a new page just for its empty mark',
+        'packages/docx/src/pagination.test.ts#does not push an anchor-only pre-break paragraph to a new page just for its empty mark',
       'packages/docx/src/pagination.test.ts#moves a preceding image with its pre-break callout when the pair only fits fresh',
-      'packages/docx/src/body-layout-input.test.ts#projects mutually exclusive collapsed-mark and drop-previous-after roles',
+      'packages/docx/src/body-layout-input.test.ts#gives the collapsed role to the section mark alone',
       'packages/docx/src/contextual-spacing-body-paint.test.ts#paints the adjudicated six-case gap table',
     ]);
   });
@@ -314,31 +308,6 @@ describe('Word table row-cut observations', () => {
   });
 });
 
-describe('float compatibility evidence', () => {
-  it('keeps the measured square line-start threshold behind one named rule', () => {
-    expect(WORD_SQUARE_LINE_START_ONE_INCH.evidence).toMatchObject({
-      kind: 'regression-test',
-    });
-    expect(WORD_MIN_LINE_START_PT).toBe(72);
-    expect(LINE_START_GAP_EPS_PT).toBe(0.05);
-    expect(wordMinLineStartPx(1)).toBeCloseTo(71.95, 10);
-  });
-
-  it('names the established different-paragraph displacement policy', () => {
-    expect(WORD_FLOAT_DIFFERENT_PARAGRAPH_DISPLACEMENT).toMatchObject({
-      id: 'word-float-different-paragraph-displacement',
-      evidence: { kind: 'regression-test' },
-    });
-  });
-
-  it('names absolute floating-table collision deferral as compatibility behavior', () => {
-    expect(WORD_PAGE_ANCHORED_TABLE_COLLISION_DEFERRAL).toMatchObject({
-      id: 'word-page-anchored-table-collision-deferral',
-      evidence: { kind: 'regression-test' },
-    });
-  });
-});
-
 describe('layout compatibility inventory', () => {
   it("uses Word's observed 18pt line-number distance only when omitted", () => {
     expect(WORD_DEFAULT_LINE_NUMBER_DISTANCE_PT).toBe(18);
@@ -356,10 +325,11 @@ describe('layout compatibility inventory', () => {
       WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION,
       WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION,
       WORD_BOOK_FOLD_GUTTER_RIGHT_EDGE,
+      WORD_TWO_PAGE_SHEET_IMPOSITION,
       WORD_EXACT_ROW_HEIGHT_BOTTOM_PADDING,
       WORD_TABLE_BORDER_LAYER_CASCADE,
       WORD_SPACED_CELL_INSIDE_BORDER_CONFLICT,
-      WORD_TABLE_INDENT_ALL_ALIGNMENTS,
+      WORD_TABLE_ORIGIN_COMPATIBILITY,
       WORD_EXACT_ROW_VERTICAL_CLIP_ONLY,
       WORD_OVER_PAGE_CANT_SPLIT_CLIP,
       WORD_POSITIONED_TABLE_ADJACENCY_EXCLUSION,
@@ -369,16 +339,18 @@ describe('layout compatibility inventory', () => {
       WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT,
       WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE,
       WORD_RTL_DECIMAL_TAB_PHYSICAL_ALIGNMENT,
-      WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED,
+      WORD_GRID_SPECIFIED_LINE_CELLS,
+      WORD_AT_LEAST_LINE_LEADING_BEFORE,
       WORD_DEGENERATE_LINE_SPACING_SINGLE,
       WORD_AUTO_MULTIPLE_BASELINE_PIN,
       WORD_MIXED_ANCHOR_VISIBLE_LINE_METRICS,
       WORD_JUSTIFICATION_LEADING_INDENT_EXCLUSION,
-      WORD_JUSTIFIED_CANDIDATE_SEPARATOR_FIT,
+      WORD_COLLAPSIBLE_LINE_EDGE_VISIBLE_FIT,
       WORD_OVERFLOW_PUNCTUATION_LANGUAGE_SETS,
       WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
+      WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
       WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY,
-      WORD_RUBY_PARAGRAPH_UNIFORM_LINE_ADVANCE,
+      WORD_RUBY_LINE_HEIGHT,
       WORD_FIT_TEXT_INTER_CHARACTER_EXPANSION,
       WORD_CJK_BOTH_INTER_CHARACTER_EXPANSION,
       WORD_THAI_DISTRIBUTE_CLUSTER_POLICY,
@@ -386,13 +358,12 @@ describe('layout compatibility inventory', () => {
       WORD_NUMBERING_MARKER_OVERFLOW_TAB_ADVANCE,
       WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK,
       WORD_NUMBERING_SUFFIX_COINCIDENT_LIST_TAB,
+      WORD_NUMBERING_SUFFIX_STOP_INSIDE_HANGING_INDENT,
       WORD_TAB_STOP_PAGE_EDGE_CLAMP,
       WORD_DICTIONARY_SEA_ATOMIC_CHUNK,
       WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
-      WORD_UNIFORM_RUN_POSITION_LEADING,
+      WORD_POSITIONED_RUN_LINE_BOX,
       WORD_NEUTRAL_SCRIPT_ATTACHMENT,
-      WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
-      WORD_RTL_COMPLEX_SCRIPT_EUROPEAN_DIGITS_AN,
       WORD_KASHIDA_FINAL_FORM_PRIORITY,
       WORD_VERTICAL_TU_CORNER_PLACEMENT,
       WORD_PARAGRAPH_SHADING_BORDER_BOX,
@@ -405,6 +376,7 @@ describe('layout compatibility inventory', () => {
       WORD_PARAGRAPH_BORDER_FLOW_RESERVATION,
       WORD_EMPTY_MARK_FLOAT_SIDE_GAP,
       WORD_VERTICAL_SECTION_PHYSICAL_DRAWING_LAYER,
+      WORD_VERTICAL_SECTION_FLOW_ANCHOR_FRAMES,
       WORD_PAGE_LEVEL_FLOAT_PRESCAN,
       WORD_PARAGRAPH_ANCHOR_PRE_SPACING_ORIGIN,
       WORD_VERTICAL_SECTION_PHYSICAL_HEADER_FOOTER,
@@ -412,7 +384,6 @@ describe('layout compatibility inventory', () => {
       WORD_LOWER_LAYER_SAME_PARAGRAPH_ANCHOR_COMPOSITION,
       WORD_TABLE_BORDER_WEIGHT_PRECEDENCE,
       WORD_OMITTED_ROW_HEIGHT_RULE_AT_LEAST,
-      WORD_AUTHORED_AUTO_ROW_HEIGHT_FLOOR,
       WORD_EFFECTIVE_FLOATING_TABLE_POSITIONING,
       WORD_TABLE_CELL_SPACING_SCOPE_SHADOW,
       WORD_TABLE_MARGIN_SCOPE_SHADOW,
@@ -421,6 +392,7 @@ describe('layout compatibility inventory', () => {
       WORD_CELL_VERTICAL_ALIGNMENT_INK_BLOCK,
       WORD_VERTICAL_MERGE_TERMINAL_BORDER,
       WORD_VERTICAL_SECTION_UPRIGHT_BLOCK_TABLE,
+      WORD_UPRIGHT_TABLE_REWRAPPED_STRIP,
       WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION,
       WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION,
     ];
@@ -428,14 +400,6 @@ describe('layout compatibility inventory', () => {
     expect(new Set(rules.map((rule) => rule.id)).size).toBe(rules.length);
     expect(rules.every(Object.isFrozen)).toBe(true);
     expect(rules.every((rule) => Object.isFrozen(rule.evidence))).toBe(true);
-  });
-
-  it('isolates uniform w:position leading without changing mixed-run displacement', () => {
-    expect(wordUniformRunPositionPaintPt(6, 6)).toBe(3);
-    expect(wordUniformRunPositionPaintPt(-6, -6)).toBe(-3);
-    expect(wordUniformRunPositionPaintPt(6, 0)).toBe(6);
-    expect(WORD_UNIFORM_RUN_POSITION_LEADING.description)
-      .not.toMatch(/sample|private|\.docx|\.pdf/i);
   });
 
   it('records the anonymized Word observation for lower-layer anchor composition', () => {
@@ -485,6 +449,34 @@ describe('layout compatibility inventory', () => {
       punctuationInkEndPt: 6,
       ideographicCellAdvancePt: 10,
     })).toBe(6);
+    expect(WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.evidence).toEqual({
+      kind: 'office-observation',
+      syntheticFixtureId: 'docx-031-japanese-grid',
+      application: 'Microsoft Word for Microsoft 365',
+      version: '16.0',
+      platform: 'Windows 11 and macOS 26',
+    });
+    expect(WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.description)
+      .not.toMatch(/sample|private|\.docx|\.pdf/i);
+    const mode15 = buildDocxCompatProfile({ compatibilityMode: 15 });
+    expect(mode15.characterSpacingKeepsPunctuationCells).toBe(true);
+    for (const alignment of [undefined, 'left', 'start', 'center', 'right', 'end']) {
+      expect(wordCharacterSpacingKeepsPunctuationCells(mode15, alignment)).toBe(true);
+    }
+    // Word narrows marks of a justified mode-15 line (docx-036 section D).
+    for (const alignment of ['justify', 'distribute', 'lowKashida', 'thaiDistribute']) {
+      expect(wordCharacterSpacingKeepsPunctuationCells(mode15, alignment)).toBe(false);
+    }
+    for (const mode of [undefined, 11, 12, 14]) {
+      const profile = buildDocxCompatProfile({ compatibilityMode: mode });
+      expect(profile.characterSpacingKeepsPunctuationCells).toBe(false);
+      expect(wordCharacterSpacingKeepsPunctuationCells(profile, 'left')).toBe(false);
+    }
+    expect(characterSpacingControlCompresses('、', 'compressPunctuation', false)).toBe(true);
+    expect(characterSpacingControlCompresses('、', 'compressPunctuation', true)).toBe(false);
+    expect(characterSpacingControlCompresses('」', 'compressPunctuationAndJapaneseKana', true)).toBe(false);
+    expect(characterSpacingControlCompresses('か', 'compressPunctuationAndJapaneseKana', true)).toBe(true);
+    expect(characterSpacingControlCompresses('か', 'compressPunctuation', true)).toBe(false);
     expect(WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY.evidence).toEqual({
       kind: 'office-observation',
       syntheticFixtureId: 'authored-character-spacing-punctuation-pitch',
@@ -503,31 +495,33 @@ describe('layout compatibility inventory', () => {
     });
     expect(wordSourceRunSpaceContinuesSequence('deadline ', ' ')).toBe(true);
     expect(wordSourceRunSpaceContinuesSequence('deadline', ' ')).toBe(false);
-    expect(WORD_BALANCED_CONSECUTIVE_SPACE_CELL.evidence).toEqual({
+    expect(WORD_BALANCED_SPACE_CELL.evidence).toEqual({
       kind: 'office-observation',
-      syntheticFixtureId: 'single-double-byte-width-space-grid-matrix',
+      syntheticFixtureId: 'balanced-space-neighbour-matrix',
       application: 'Microsoft Word',
-      version: '16.111.1',
-      platform: 'macOS 26.5.2',
+      version: '16.0.20625',
+      platform: 'Windows',
     });
-    expect(WORD_BALANCED_CONSECUTIVE_SPACE_CELL.description)
+    expect(WORD_BALANCED_SPACE_CELL.description)
       .not.toMatch(/sample|private|\.docx|\.pdf/i);
-    expect(wordBalancedConsecutiveSpaceCellApplies(1)).toBe(false);
-    expect(wordBalancedConsecutiveSpaceCellApplies(2)).toBe(true);
-    expect(wordBalancedConsecutiveSpaceCellApplies(8)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(0, false, false)).toBe(false);
+    expect(wordBalancedSpaceCellApplies(1, true, true)).toBe(false);
+    expect(wordBalancedSpaceCellApplies(1, true, false)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(1, false, true)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(2, true, true)).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies(undefined)).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies('linesAndChars')).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies('snapToChars')).toBe(false);
     expect(WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA.evidence).toEqual({
       kind: 'office-observation',
-      syntheticFixtureId: 'single-double-byte-width-grid-observation-matrix',
+      syntheticFixtureId: 'balance-grid-delta-character-class-sweep',
       application: 'Microsoft Word',
-      version: '16.111.1',
-      platform: 'macOS 26.5.2',
+      version: '16.0.20625',
+      platform: 'Windows',
     });
     expect(wordBalancedLinesAndCharsGridDeltaFactor('A', 'ascii')).toBe(0.5);
     expect(wordBalancedLinesAndCharsGridDeltaFactor(' ', 'ascii')).toBe(0.5);
-    expect(wordBalancedLinesAndCharsGridDeltaFactor('\u3000', 'eastAsia')).toBe(0.5);
+    expect(wordBalancedLinesAndCharsGridDeltaFactor('\u3000', 'eastAsia')).toBe(1);
     expect(wordBalancedLinesAndCharsGridDeltaFactor('日', 'eastAsia')).toBe(1);
     expect(wordBalancedLinesAndCharsGridDeltaFactor('Ａ', 'eastAsia')).toBe(1);
     expect(WORD_TABLE_CELL_IGNORES_GRID_RIGHT_INDENT_ADJUSTMENT.evidence).toEqual({
@@ -626,20 +620,20 @@ describe('layout compatibility inventory', () => {
       { xPt: -5, yPt: 30, widthPt: 40, heightPt: 50 },
       { xPt: 5, yPt: 10, widthPt: 100, heightPt: 200 },
     )).toEqual({ xPt: -5, yPt: 30, widthPt: 110, heightPt: 50 });
-    expect(wordClipsOverPageCantSplitRow({
-      compatibility: 'word',
-      availableHeightPt: 99.99995,
-      freshPageHeightPt: 100,
-      epsilonPt: 0.0001,
-    })).toBe(true);
-    expect(wordClipsOverPageCantSplitRow({
-      compatibility: 'standard',
-      availableHeightPt: 100,
-      freshPageHeightPt: 100,
-      epsilonPt: 0.0001,
-    })).toBe(false);
+    const overPage = { compatibility: 'word' as const, availableHeightPt: 99.99995, freshPageHeightPt: 100, epsilonPt: 0.0001, hasSelectableUnit: () => true, refersToFootnote: () => false };
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'continue', hasSelectableUnit: () => false })).toBe('clip');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'continue', freshPageHeightPt: 0 })).toBe('continue');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'whole', hasSelectableUnit: () => { throw new Error('not asked'); } })).toBe('whole');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: undefined })).toBe('clip');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'auto', policy: 'continue' })).toBe('continue');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'atLeast', policy: 'whole' })).toBe('whole');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'exact', policy: 'continue' })).toBe('clip');
+    expect(wordOverPageCantSplitRow({ ...overPage, heightRule: 'exact', policy: 'whole' })).toBe('clip');
+    expect(wordOverPageCantSplitRow({ ...overPage, availableHeightPt: 90, heightRule: 'auto', policy: 'whole' })).toBeNull();
+    expect(wordOverPageCantSplitRow({
+      ...overPage, compatibility: 'standard', availableHeightPt: 100, heightRule: 'auto', policy: 'whole',
+    })).toBeNull();
     expect(wordContinuousSectionRestartDisplayNumber(4, 8, 6)).toBe(6);
-    expect(wordBookFoldGutterEdge()).toBe('right');
     const trailingMark = {
       hasContinuationBoundary: false,
       inkless: true,
@@ -647,23 +641,35 @@ describe('layout compatibility inventory', () => {
       keepNext: false,
       markReservePt: 0,
       pageBottomIsUnreserved: true,
+      pageBottomIsFootnoteFree: true,
       physicalRegionBottomIsActive: true,
-      hasFollowingInk: true,
-      followsNextPageSectionBoundary: false,
+      markStaysOnPage: false,
       markExtentPt: 12,
-      markBelowBaselinePt: 3,
       markOnLineGrid: false,
     };
-    expect(wordTrailingEmptyMarkAdmissionAllowancePt(trailingMark)).toBe(3);
+    // Off the grid the whole mark line must fit (Windows Word, excess4).
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt(trailingMark)).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
       ...trailingMark,
-      hasFollowingInk: false,
+      markStaysOnPage: true,
+    })).toBe(12);
+    // Neither what moved the body edge nor keepNext matters there.
+    const beforePageSection = { ...trailingMark, markStaysOnPage: true };
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforePageSection, pageBottomIsUnreserved: false })).toBe(12);
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({
+      ...beforePageSection, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,
+      physicalRegionBottomIsActive: false, keepNext: true,
+    })).toBe(12);
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({ ...beforePageSection, undecorated: false })).toBe(0);
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({
+      ...trailingMark, markMultipleLeadingPt: 3, pageBottomIsUnreserved: false,
+    })).toBe(3);
+    expect(wordTrailingEmptyMarkAdmissionAllowancePt({
+      ...trailingMark, markMultipleLeadingPt: 3, pageBottomIsUnreserved: false, pageBottomIsFootnoteFree: false,
     })).toBe(0);
     expect(wordTrailingEmptyMarkAdmissionAllowancePt({
-      ...trailingMark,
-      hasFollowingInk: false,
-      followsNextPageSectionBoundary: true,
-    })).toBe(12);
+      ...trailingMark, markOnLineGrid: true, markGridAfterLeadingPt: 3, pageBottomIsUnreserved: false,
+    })).toBe(0);
     expect(WORD_SECTION_MARK_BLANK_PAGE_SUPPRESSION.evidence).toEqual({
       kind: 'office-observation',
       syntheticFixtureId: 'next-page-section-mark-bottom-edge-admission',
@@ -684,22 +690,6 @@ describe('layout compatibility inventory', () => {
       20,
       { pos: 20, alignment: 'left' },
     )).toBe(false);
-    expect(wordCandidateFitWidthPx({
-      widthPx: 60,
-      trailingSpacePx: 12,
-      lineWillJustify: true,
-    })).toBe(60);
-    expect(wordCandidateFitWidthPx({
-      widthPx: 60,
-      trailingSpacePx: 12,
-      lineWillJustify: true,
-      wrapNarrowed: true,
-    })).toBe(48);
-    expect(wordCandidateFitWidthPx({
-      widthPx: 60,
-      trailingSpacePx: 12,
-      lineWillJustify: false,
-    })).toBe(48);
   });
 
   it('pins East Asian grid allocation and the untabled Far East metric factor', () => {
@@ -722,17 +712,36 @@ describe('layout compatibility inventory', () => {
     };
     expect(wordOpenTypeAutoLineRatios({ ...hhea, farEastCodePage: false }))
       .toEqual({ lineHeightRatio: 1.1, designAscentRatio: 0.9, designDescentRatio: 0.2 });
-    expect(wordOpenTypeAutoLineRatios({ ...hhea, farEastCodePage: true }))
+    expect(wordOpenTypeAutoLineRatios({ ...hhea, winAscent: 800, winDescent: 200, farEastCodePage: true }))
       .toEqual({ lineHeightRatio: 1.3, designAscentRatio: 0.95, designDescentRatio: 0.35 });
     expect(wordOpenTypeAutoLineRatios({ ...hhea, hheaLineGap: -100, farEastCodePage: false }))
       .toEqual({ lineHeightRatio: 0.9, designAscentRatio: 0.7, designDescentRatio: 0.2 });
   });
 
-  it('pins the eight track-change author colors independently of author indexing', () => {
+  it('uses the Far East usWin box when hhea differs, including grid boundaries', () => {
+    const metrics = {
+      unitsPerEm: 2048, hheaAscent: 1802, hheaDescent: -455, hheaLineGap: 1024,
+      winAscent: 2017, winDescent: 619, farEastCodePage: true,
+    };
+    const line = wordOpenTypeAutoLineRatios(metrics)!;
+    expect(line.lineHeightRatio).toBeCloseTo(1.6732421875, 12);
+    expect(line.designAscentRatio).toBeCloseTo((2017 + 0.15 * 2636) / 2048, 12);
+    expect(line.designDescentRatio).toBeCloseTo((619 + 0.15 * 2636) / 2048, 12);
+    expect([[8, 12], [12, 20], [20, 30]].map(([size, pitch]) =>
+      wordEastAsianGridLineCells(size * line.lineHeightRatio, pitch) * pitch))
+      .toEqual([24, 40, 60]);
+    expect(wordOpenTypeAutoLineRatios({ ...metrics, winAscent: undefined })).toBeNull();
+    expect(wordOpenTypeAutoLineRatios({ ...metrics, winDescent: -1 })).toBeNull();
+  });
+
+  it('pins the track-change colors independently of author indexing', () => {
     expect(WORD_TRACK_CHANGE_AUTHOR_COLORS).toEqual([
-      '#C00000', '#0070C0', '#00B050', '#7030A0',
-      '#E97132', '#196B24', '#9E480E', '#525252',
+      '#D13438', '#0078D4', '#5C2E91', '#498205', '#CC3595', '#7160E8',
+      '#038387', '#6D5700', '#CF0F1F', '#4E6AED', '#B146C2', '#394146',
+      '#0B6A0B',
     ]);
+    expect(WORD_TRACK_CHANGE_NO_AUTHOR_COLOR).toBe('#605E5C');
+    expect(WORD_TRACK_CHANGE_MOVE_COLOR).toBe('#2C6234');
     expect(Object.isFrozen(WORD_TRACK_CHANGE_AUTHOR_COLORS)).toBe(true);
   });
 
@@ -740,16 +749,31 @@ describe('layout compatibility inventory', () => {
     expect(wordTrackChangeDecoration('insertion')).toEqual({
       underline: true,
       strike: false,
+      double: false,
     });
     expect(wordTrackChangeDecoration('deletion')).toEqual({
       underline: false,
       strike: true,
+      double: false,
+    });
+    expect(wordTrackChangeDecoration('moveTo')).toEqual({
+      underline: true,
+      strike: false,
+      double: true,
+    });
+    expect(wordTrackChangeDecoration('moveFrom')).toEqual({
+      underline: false,
+      strike: true,
+      double: true,
     });
     expect(wordTrackChangeDecoration(null)).toEqual({
       underline: false,
       strike: false,
+      double: false,
     });
     expect(Object.isFrozen(wordTrackChangeDecoration('insertion'))).toBe(true);
+    expect(Object.isFrozen(wordTrackChangeDecoration('moveTo'))).toBe(true);
+    expect(Object.isFrozen(wordTrackChangeDecoration('moveFrom'))).toBe(true);
   });
 
   it('keeps neutral characters attached to the active script slice', () => {
@@ -766,7 +790,6 @@ describe('layout compatibility inventory', () => {
     expect(wordPageLevelAnchorY('line', false)).toBe(false);
     expect(wordPageLevelAnchorY(null, false)).toBe(true);
     expect(wordPageLevelAnchorY(undefined, true)).toBe(false);
-    expect(wordGridAtLeastLineHeightPx(28, 18, 18)).toBe(28);
     const markGridAdvance = (
       lineSpacing: Parameters<typeof wordUseFeLayoutParagraphMarkGridAdvancePx>[0]['lineSpacing'],
       gridAllocationActive = true,
@@ -790,22 +813,6 @@ describe('layout compatibility inventory', () => {
     expect(markGridAdvance({ rule: 'atLeast', value: -1, explicit: true }, false)).toBe(16);
     expect(wordDegenerateLineSpacingIsSingle('exact', 0)).toBe(true);
     expect(wordDegenerateLineSpacingIsSingle('atLeast', 0)).toBe(false);
-    expect(wordAutoMultipleCenterBoxPx(true, false, 10, 12, 24)).toBe(12);
-    expect(wordAutoMultipleCenterBoxPx(true, true, 10, 12, 6)).toBe(6);
-    expect(wordVisibleLineMetricPx(20, 8)).toBe(8);
-    expect(wordVisibleLineMetricPx(20, undefined)).toBe(20);
-    expect(wordFirstJustifiedContentSegment(
-      [{ text: '  ' }, { text: 'body' }],
-      false,
-    )).toBe(1);
-    expect(wordFirstJustifiedContentSegment(
-      [{ text: '  ' }, { text: 'body' }],
-      true,
-    )).toBe(0);
-    expect(wordRubyUniformLineHeightPx(true, [12, 18, 14])).toBe(18);
-    expect(wordRubyUniformLineHeightPx(false, [12, 18, 14])).toBe(0);
-    expect(wordRtlAmbiguousCharacter('.')).toBe(true);
-    expect(wordRtlAmbiguousCharacter('A')).toBe(false);
     expect(wordKashidaFinalFormApplies(3, 3)).toBe(true);
     expect(wordKashidaFinalFormApplies(2, 3)).toBe(false);
     expect(wordPreservesVerticalTuCorner(0xfe11)).toBe(true);
@@ -821,9 +828,6 @@ describe('layout compatibility inventory', () => {
     expect(wordTableBorderWeight('unknown', 2)).toBe(0);
     expect(wordTableRowHeightRule('auto', false)).toBe('atLeast');
     expect(wordTableRowHeightRule('auto', true)).toBe('auto');
-    expect(wordAuthoredAutoRowHeightUsesFloor('auto', 0)).toBe(true);
-    expect(wordAuthoredAutoRowHeightUsesFloor('auto', Number.POSITIVE_INFINITY)).toBe(true);
-    expect(wordAuthoredAutoRowHeightUsesFloor('atLeast', 10)).toBe(false);
     expect(wordTableCellSpacingValuePt('pct', null)).toBe(0);
     expect(wordTableCellSpacingValuePt('dxa', 4)).toBe(4);
     expect(wordTableMarginValuePt({
@@ -838,29 +842,14 @@ describe('layout compatibility inventory', () => {
   });
 
   it('drops only an empty trailing paragraph after a non-paragraph cell block', () => {
-    expect(wordDropsTrailingStructuralCellMarker({
-      contentLength: 2,
-      previousKind: 'table',
-      lastKind: 'paragraph',
-      lastParagraphRunCount: 0,
-    })).toBe(true);
-    expect(wordDropsTrailingStructuralCellMarker({
-      contentLength: 2,
-      previousKind: 'paragraph',
-      lastKind: 'paragraph',
-      lastParagraphRunCount: 0,
-    })).toBe(false);
-    expect(wordDropsTrailingStructuralCellMarker({
-      contentLength: 2,
-      previousKind: 'table',
-      lastKind: 'paragraph',
-      lastParagraphRunCount: 1,
-    })).toBe(false);
-    expect(wordDropsTrailingStructuralCellMarker({
-      contentLength: 1,
-      previousKind: undefined,
-      lastKind: 'paragraph',
-      lastParagraphRunCount: 0,
-    })).toBe(false);
+    type CellContent = Parameters<typeof isStructuralTrailingParagraph>[0];
+    const content = (...blocks: readonly object[]) => blocks as unknown as CellContent;
+    const table = { type: 'table' };
+    const empty = { type: 'paragraph', runs: [] };
+    const filled = { type: 'paragraph', runs: [{}] };
+    expect(isStructuralTrailingParagraph(content(table, empty), 1)).toBe(true);
+    expect(isStructuralTrailingParagraph(content(empty, empty), 1)).toBe(false);
+    expect(isStructuralTrailingParagraph(content(table, filled), 1)).toBe(false);
+    expect(isStructuralTrailingParagraph(content(empty), 0)).toBe(false);
   });
 });

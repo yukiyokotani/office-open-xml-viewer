@@ -4,6 +4,9 @@ import type {
   ChartModel,
   ChartSeries,
 } from '../types/chart';
+import { classicPlotDispatch, indexChartPlotGroups, usesVisibleSecondaryCategories } from './plot-groups.js';
+import { categoriesAreDates, sourceFormatCode } from './category-tick-label.js';
+import { sharedCategoriesNumeric } from './category-spacing.js';
 
 interface VisibilityPlan {
   keep: number[];
@@ -68,6 +71,7 @@ function applyPlanToSeries(series: ChartSeries, plan: VisibilityPlan): ChartSeri
     ...series,
     values: select(series.values, plan) ?? [],
     categories: select(series.categories, plan),
+    categoryOuterLevels: series.categoryOuterLevels?.map(level => select(level, plan) ?? []),
     sourceHidden: select(series.sourceHidden, plan),
     dataPointColors: select(series.dataPointColors, plan),
     dataLabelColors: select(series.dataLabelColors, plan),
@@ -134,7 +138,7 @@ function projectPlotGroups(
   });
 }
 
-export const EXCEL_AUTOMATIC_SCATTER_MARKERS = [
+const EXCEL_AUTOMATIC_SCATTER_MARKERS = [
   'diamond', 'square', 'triangle', 'x', 'star', 'circle',
 ] as const;
 
@@ -186,13 +190,50 @@ function applyExcelFilteredScatterAutomaticStyle(
   return styled;
 }
 
+/** `c:auto`: an automatic category axis over dates is a date axis (Word,
+ * PowerPoint and Excel control exports of auto-date-r1). Its label skip counts
+ * the units of the automatic interval: days on a short axis, months over two
+ * years (date-skip-r1). An authored date axis has no label skip. It stays a
+ * category axis where the painters have no date axis: in 3-D and beside a second
+ * category axis that is drawn. */
+function withAutomaticDateAxis(chart: ChartModel): ChartModel {
+  if (chart.catAxisIsDate === true) {
+    return chart.catAxisTickLabelSkip == null ? chart : { ...chart, catAxisTickLabelSkip: undefined };
+  }
+  if (chart.catAxisAutoType !== true || chart.threeD != null
+    || !/line|area|bar|stock/i.test(chart.chartType)
+    || chart.secondaryCatAxis != null && chart.secondaryCatAxis.hidden !== true
+    || (chart.categoryLevels?.length ?? 0) > 1 || !categoriesAreDates(chart)) return chart;
+  const dated = { ...chart, catAxisIsDate: true };
+  // Of a source in General the linked labels take the format of the first date.
+  const [{ catFormatCode: source, catFormatCodes: points }] = chart.series;
+  if (points && !(source && sourceFormatCode(source)) && chart.catAxisNumberFormat?.sourceLinked !== false) {
+    dated.catAxisFormatCode = points[chart.categories.findIndex(category => category.trim() !== '')];
+  }
+  return classicPlotDispatch(dated) === classicPlotDispatch(chart) ? dated : chart;
+}
+
+/** A date axis has no place for a point without a date: PowerPoint and Excel
+ * drop it, and the line connects its neighbours. Without any date the categories
+ * are text (control exports chart-2332-dates2). */
+function withoutUndatedPoints(source: ChartModel): ChartModel {
+  const chart = withAutomaticDateAxis(source);
+  if (chart.catAxisIsDate !== true) return chart;
+  const undated = chart.categories.map(category => category.trim() === '');
+  if (!undated.includes(true)) return chart;
+  if (!undated.includes(false)) return { ...chart, catAxisIsDate: false };
+  // Text among the dates makes a text axis, which keeps every point.
+  if (chart.categories.some(category => !Number.isFinite(Number(category)))) return chart;
+  return withoutSourcePoints(chart, undated, false);
+}
+
 /**
  * Apply ECMA-376 §21.2.2.146 once, before any chart-family extent, stacking,
  * trendline, error-bar, or label work. Hosts only contribute aligned source
  * visibility facts; this shared step owns their rendering semantics.
  */
 export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
-  if (chart.plotVisibleOnly !== true) return chart;
+  if (chart.plotVisibleOnly !== true) return withoutUndatedPoints(chart);
 
   if (isScatterLike(chart)) {
     const keptSeriesIndices: number[] = [];
@@ -200,7 +241,7 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
       ...chart,
       series: chart.series.flatMap((series, seriesIndex) => {
         const effective = series.categories == null
-          ? { ...series, categories: chart.categories }
+          ? { ...series, categories: chart.categories, categoriesNumeric: sharedCategoriesNumeric(chart.categoriesNumeric, series) }
           : series;
         const hidden = effective.sourceHidden;
         const plan = hidden && makeVisibilityPlan(hidden, pointCount(effective));
@@ -223,20 +264,43 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
     };
   }
 
+  return withoutUndatedPoints(withoutSourcePoints(chart, chart.categorySourceHidden, true));
+}
+
+/** `hidden` marks shared categories; `ownPoints` also applies the masks of the series. */
+function withoutSourcePoints(
+  chart: ChartModel, hidden: readonly boolean[] | null | undefined, ownPoints: boolean,
+): ChartModel {
   const globalPointCount = Math.max(
     chart.categories.length,
     ...(chart.categoryLevels?.map(level => level.length) ?? []),
     ...chart.series.map(pointCount),
   );
-  const categoryPlan = chart.categorySourceHidden
-    ? makeVisibilityPlan(chart.categorySourceHidden, globalPointCount)
+  const categoryPlan = hidden
+    ? makeVisibilityPlan(hidden, globalPointCount)
     : null;
+  // The chart-level category mask describes the shared list from the
+  // first series. A distinct list on the other axis has different source rows.
+  const groups = categoryPlan && chart.secondaryCatAxis != null && chart.secondaryCatAxis.hidden !== true
+    && classicPlotDispatch(chart) !== 'unsupported'
+    && chart.plotGroups?.some(group => usesVisibleSecondaryCategories(chart, group))
+    ? indexChartPlotGroups(chart) : null;
+  const sharedCategoryAxis = groups?.[0]?.categoryAxis;
+  const distinctCategoryAxis = groups?.find((group, index) =>
+    group != null && group.categoryAxis !== sharedCategoryAxis && chart.series[index].categories?.length
+  )?.categoryAxis;
   const keptSeriesIndices: number[] = [];
   const series = chart.series.flatMap((source, seriesIndex) => {
-    const categoryFiltered = categoryPlan ? applyPlanToSeries(source, categoryPlan) : source;
-    if (categoryPlan?.keep.length === 0 || allSourcePointsHidden(categoryFiltered)) return [];
+    const onDistinctAxis = distinctCategoryAxis != null
+      && groups?.[seriesIndex]?.categoryAxis === distinctCategoryAxis;
+    // A scatter group beside columns has x values of its own (PowerPoint control
+    // export chart-review of a blank date); `sourceHidden` covers their rows.
+    const ownsXValues = source.seriesType === 'scatter' && source.categories?.length;
+    const plan = onDistinctAxis || ownsXValues ? null : categoryPlan;
+    const categoryFiltered = plan ? applyPlanToSeries(source, plan) : source;
+    if (plan?.keep.length === 0 || (ownPoints && allSourcePointsHidden(categoryFiltered))) return [];
     keptSeriesIndices.push(seriesIndex);
-    return [suppressHiddenSeriesPoints(categoryFiltered)];
+    return [ownPoints ? suppressHiddenSeriesPoints(categoryFiltered) : categoryFiltered];
   });
   const plotGroups = projectPlotGroups(chart, keptSeriesIndices);
   if (!categoryPlan) return { ...chart, series, plotGroups };
@@ -246,13 +310,23 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
     const mapped = categoryPlan.remap[index];
     return mapped >= 0 ? [mapped] : [];
   });
+  const categories = select(chart.categories, categoryPlan) ?? [];
+  // A series without its own list may state the provenance of the shared
+  // list it reads (`sharedCategoriesNumeric`). When filtering leaves no
+  // shared list, that statement has nothing to refer to and is dropped, so
+  // it cannot attach to whichever list the renderer falls back to.
+  const projectedSeries = categories.length === 0 && chart.categories.length > 0
+    ? series.map(entry => entry.categories == null && entry.categoriesNumeric !== undefined
+      ? { ...entry, categoriesNumeric: undefined }
+      : entry)
+    : series;
   return {
     ...chart,
-    categories: select(chart.categories, categoryPlan) ?? [],
+    categories,
     categoryLevels: chart.categoryLevels?.map(level => select(level, categoryPlan) ?? []),
     categorySourceHidden: select(chart.categorySourceHidden, categoryPlan),
     subtotalIndices,
-    series,
+    series: projectedSeries,
     plotGroups,
   };
 }

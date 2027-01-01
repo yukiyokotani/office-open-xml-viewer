@@ -1,3 +1,7 @@
+import {
+  DEFAULT_XLSX_WORKSHEET_POLICY,
+  type NormalizedXlsxWorksheetPolicy,
+} from './internal/worksheet-policy.js';
 import { OoxmlResourceLimitError, type OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
   decodeOoxmlResourceUsage,
@@ -9,9 +13,11 @@ import {
   type PullSessionCommand,
   type PullSessionIdentity,
   type PullSessionResponse,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { Row, Worksheet } from './types.js';
 import { decodeWorksheetPullChunk } from './worksheet-pull-codec.js';
+import { bindWorksheetPolicy } from './worksheet-policy-context.js';
 import {
   addWorksheetUsage,
   assertWorksheetJsonBytes,
@@ -39,7 +45,7 @@ export type { WorksheetWireChunk } from './worksheet-pull-codec.js';
 
 /** Format-owned XLSX driver composed with core's shared pull state machine. */
 export class WorksheetPullWorker {
-  readonly coordinator = new PullSessionHostCoordinator();
+  private coordinatorGeneration = new PullSessionHostCoordinator();
   private readonly sessions = new Map<number, {
     host: PullSessionHost<ArrayBuffer, number>;
     identity: PullSessionIdentity<number>;
@@ -62,7 +68,17 @@ export class WorksheetPullWorker {
     private readonly executeArchive: <T>(operation: (archive: WorksheetCursorArchive) => T) => T =
       (operation) => operation(this.requireArchive()),
     private readonly prepareRows?: (rows: Row[]) => void,
+    private readonly provisional?: {
+      preview: (sheetIndex: number, worksheet: Worksheet) => void;
+      stop: (sheetIndex: number) => void;
+    },
+    private readonly worksheetPolicy: () => NormalizedXlsxWorksheetPolicy =
+      () => DEFAULT_XLSX_WORKSHEET_POLICY,
   ) {}
+
+  get coordinator(): PullSessionHostCoordinator {
+    return this.coordinatorGeneration;
+  }
 
   /** Register synchronously before a worker handler's first await. */
   reserveOpen(identity: PullSessionIdentity<number>): void {
@@ -77,10 +93,27 @@ export class WorksheetPullWorker {
     return this.pendingOpens.size;
   }
 
+  /** An image in the first viewport must be readable while row credits are
+   * paused for painting. Serialize it with individual pulls, without waiting
+   * for the sheet session's terminal acknowledgement. */
+  runDuringPull<T>(operation: () => T): Promise<T> {
+    if (this.sessions.size === 0) return this.run(operation);
+    return this.coordinator.enqueue(async () => {
+      if (this.resourceFailure) throw this.resourceFailure;
+      try {
+        return operation();
+      } catch (error) {
+        if (error instanceof OoxmlResourceLimitError) this.resourceFailure ??= error;
+        throw error;
+      }
+    });
+  }
+
   async open(
     sheetIndex: number,
     name: string,
     identity: PullSessionIdentity<number>,
+    internalLimitScale = 1,
   ): Promise<void> {
     if (this.resourceFailure) throw this.resourceFailure;
     const pending = this.pendingOpens.get(identity.sessionId);
@@ -91,6 +124,9 @@ export class WorksheetPullWorker {
     ) {
       throw new Error('worksheet pull session open reservation is stale or missing');
     }
+    // Capture the policy synchronously, before any queued work, so a later
+    // document change cannot alter the limits this session was opened under.
+    const policy = this.worksheetPolicy();
     let completeOperation!: () => void;
     const completion = new Promise<void>((resolve) => {
       completeOperation = resolve;
@@ -104,7 +140,7 @@ export class WorksheetPullWorker {
       let terminalPending = false;
       const session = new PullSessionHost<ArrayBuffer, number>({
         ...identity,
-        maxByteCredit: XLSX_WORKSHEET_PULL_BYTES,
+        maxByteCredit: scaleWasmByteCredit(XLSX_WORKSHEET_PULL_BYTES, internalLimitScale),
         coordinator: this.coordinator,
         driver: {
           pull: () => {
@@ -114,17 +150,28 @@ export class WorksheetPullWorker {
             if (this.acceptWorksheet) {
               const decoded = decodeWorksheetPullChunk(bytes, done, undefined, this.prepareRows);
               try {
-                if (decoded.kind === 'rows') {
-                  const next = addWorksheetUsage(modelUsage, measureRows(decoded.rows));
+                if (decoded.kind === 'preview') {
+                  if (decoded.worksheet) {
+                    decoded.worksheet.rows = rows;
+                    bindWorksheetPolicy(decoded.worksheet, policy);
+                    this.provisional?.preview(sheetIndex, decoded.worksheet);
+                  }
+                } else if (decoded.kind === 'rows') {
+                  const next = addWorksheetUsage(
+                    modelUsage,
+                    measureRows(decoded.rows, policy),
+                    policy,
+                  );
                   assertWorksheetModelUsage(
                     next,
                     'get-worksheet-worker',
                     undefined,
                     this.readResourceUsage(),
+                    policy,
                   );
                   rows.push(...decoded.rows);
                   modelUsage = next;
-                } else terminal = decoded.worksheet;
+                } else if (decoded.kind === 'finished') terminal = decoded.worksheet;
               } catch (error) {
                 if (error instanceof OoxmlResourceLimitError) this.resourceFailure ??= error;
                 throw error;
@@ -149,20 +196,23 @@ export class WorksheetPullWorker {
                 const retainedModelUsage = terminal.parseError
                   ? { rows: 0, cells: 0, ownedUtf8Bytes: 0 }
                   : modelUsage;
-                const measured = completeWorksheetUsage(terminal, retainedModelUsage);
+                const measured = completeWorksheetUsage(terminal, retainedModelUsage, policy);
                 const resourceUsage = this.readResourceUsage();
                 assertWorksheetModelUsage(
                   measured,
                   'get-worksheet-worker',
                   undefined,
                   resourceUsage,
+                  policy,
                 );
                 assertWorksheetJsonBytes(
                   measured.jsonBytes,
                   'get-worksheet-worker',
                   undefined,
                   resourceUsage,
+                  policy,
                 );
+                bindWorksheetPolicy(terminal, policy);
                 const accepted = this.acceptWorksheet(
                   sheetIndex,
                   terminal,
@@ -181,6 +231,7 @@ export class WorksheetPullWorker {
             }
             terminalPending = false;
             this.sessions.delete(identity.sessionId);
+            this.provisional?.stop(sheetIndex);
             completeOperation();
           },
           cancel: () => {
@@ -190,6 +241,7 @@ export class WorksheetPullWorker {
               }
             } finally {
               this.sessions.delete(identity.sessionId);
+              this.provisional?.stop(sheetIndex);
               completeOperation();
             }
           },
@@ -200,6 +252,7 @@ export class WorksheetPullWorker {
               }
             } finally {
               this.sessions.delete(identity.sessionId);
+              this.provisional?.stop(sheetIndex);
               completeOperation();
             }
           },
@@ -359,6 +412,8 @@ export class WorksheetPullWorker {
     await this.operationTail;
     this.pendingOpens.clear();
     this.resourceFailure = undefined;
+    // A fatal pull poisons its coordinator for the lifetime of one workbook.
+    this.coordinatorGeneration = new PullSessionHostCoordinator();
   }
 
   private requireArchive(): WorksheetCursorArchive {
@@ -388,18 +443,12 @@ export class WorksheetPullWorker {
     }
   }
 
-  private readResourceUsage(): OoxmlResourceUsageSnapshot | undefined {
-    try {
-      return decodeOoxmlResourceUsage(
-        this.executeArchive((archive) => archive.sheet_cursor_resource_usage()),
-      );
-    } catch (error) {
-      // A corrupt container is deliberately represented by a deferred terminal
-      // placeholder and has no PackageOperation ledger. That one legacy state
-      // has no checkpoint; every real resource/worker error must still escape.
-      if (String(error).includes('worksheet cursor usage is unavailable')) return undefined;
-      throw error;
-    }
+  // Every opened worksheet cursor owns a PackageOperation ledger (the archive
+  // admits only OPC packages), so any checkpoint failure is a real error.
+  private readResourceUsage(): OoxmlResourceUsageSnapshot {
+    return decodeOoxmlResourceUsage(
+      this.executeArchive((archive) => archive.sheet_cursor_resource_usage()),
+    );
   }
 }
 

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { stableFingerprint } from './fingerprint.js';
 import {
   centeredLeaderGlyphOrigins,
+  clampedRuleProbe,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
   retainedTextDecorations,
-  rubyPaintOperations,
 } from './retained-typography.js';
 
 const fontRoute = {
@@ -56,6 +56,26 @@ describe('retained typography geometry', () => {
     expect(stableFingerprint('emphasis', circle)).toBe(stableFingerprint('emphasis', structuredClone(circle)));
   });
 
+  it('takes the thickness of a rule from library policy where the engine clamps ink at the baseline', () => {
+    // WebKit at 20pt: true ink of `-` 6.2 to 4.4 above, of `_` 2.6 to 4 below.
+    const metric = (ascentPt: number, descentPt: number) =>
+      ({ ascentPt: 18, descentPt: 4, inkBounds: { xMinPt: 0, xMaxPt: 10, ascentPt, descentPt } });
+    const clamped = metric(6.2, 0);
+    const strike = clampedRuleProbe('-', clamped, () => clamped, 20);
+    const low = clampedRuleProbe('_', metric(0, 4), () => clamped, 20);
+    const lines = retainedTextDecorations({
+      origin: { xPt: 0, yPt: 0 }, advancePt: 20, base: metric(14, 0), color: '#000',
+      underline: { color: '#000', probe: low }, strike: { double: false, probe: strike },
+    });
+    expect(lines.map(({ kind, widthPt, from }) => [kind, widthPt, from.yPt].join(' ')))
+      .toEqual(['underline 1 3.5', 'strikethrough 1 -5.7']);
+    // Measured near edges are kept, also of a low line that starts at the baseline.
+    const hyphen = metric(6.2, -4.4);
+    expect(clampedRuleProbe('-', hyphen, () => hyphen, 20)).toBe(hyphen);
+    const touching = metric(0, 2);
+    expect(clampedRuleProbe('_', touching, () => hyphen, 20)).toBe(touching);
+  });
+
   it('retains underline clearance and thickness from deliberately non-proportional ink', () => {
     const [underline] = retainedTextDecorations({
       origin: { xPt: 5, yPt: 10 }, advancePt: 20,
@@ -78,6 +98,30 @@ describe('retained typography geometry', () => {
       kind: 'underline', widthPt: 2, color: '#112233',
       from: { xPt: 5, yPt: 14 }, to: { xPt: 25, yPt: 14 },
     });
+  });
+
+  it.each([
+    // [low line centre, thickness, ink bottom] -> [top edge, thickness]
+    ['a small size', [1.4, 0.8, 0], [0.5, 1.4]],
+    ['a large size', [4.5, 1, 0], [2, 2.5]],
+    ['a descending glyph', [1.4, 0.8, 3], [3, 1.4]],
+  ] as const)('draws a thick underline as one rule for %s (word-thick-underline-geometry)', (_name, face, rule) => {
+    const [centerPt, thicknessPt, inkBottomPt] = face;
+    const underlines = retainedTextDecorations({
+      origin: { xPt: 5, yPt: 10 }, advancePt: 20,
+      base: { ascentPt: 9, descentPt: 4, inkBounds: { xMinPt: 0, xMaxPt: 20, ascentPt: 8, descentPt: inkBottomPt } },
+      color: '#000000',
+      underline: {
+        authoredStyle: 'thick', color: '#112233',
+        probe: { ascentPt: 2, descentPt: 2, inkBounds: {
+          xMinPt: 0, xMaxPt: 5, ascentPt: thicknessPt / 2 - centerPt, descentPt: centerPt + thicknessPt / 2,
+        } },
+      },
+    });
+    expect(underlines).toHaveLength(1);
+    expect(underlines[0]).toMatchObject({ kind: 'underline', style: 'solid', authoredStyle: 'thick' });
+    expect(underlines[0]!.widthPt).toBeCloseTo(rule[1], 9);
+    expect(underlines[0]!.from.yPt - underlines[0]!.widthPt / 2).toBeCloseTo(10 + rule[0], 9);
   });
 
   it('omits absent optional authored underline style from the canonical retained node', () => {
@@ -116,29 +160,6 @@ describe('retained typography geometry', () => {
       expect.objectContaining({ text: '.', origin: { xPt: 21.5, yPt: 14 } }),
       expect.objectContaining({ text: '.', origin: { xPt: 26.5, yPt: 14 } }),
     ]);
-  });
-
-  it('retains authored hpsRaise and rich shaped guide-span origins for ruby', () => {
-    expect(rubyPaintOperations({
-      baseOrigin: { xPt: 20, yPt: 30 },
-      baseAdvancePt: 20,
-      raisePt: 6,
-      guideAdvancePt: 12,
-      spans: [
-        { text: 'ふ', offsetPt: 0, fontRoute, fontSizePt: 5, fontWeight: 400, fontStyle: 'normal', color: { kind: 'explicit', color: '#111111' } },
-        { text: 'り', offsetPt: 6, fontRoute, fontSizePt: 6, fontWeight: 700, fontStyle: 'italic', color: { kind: 'explicit', color: '#222222' } },
-      ],
-    })).toEqual([
-      expect.objectContaining({ text: 'ふ', origin: { xPt: 24, yPt: 24 }, fontSizePt: 5 }),
-      expect.objectContaining({ text: 'り', origin: { xPt: 30, yPt: 24 }, fontWeight: 700, fontStyle: 'italic' }),
-    ]);
-  });
-
-  it('fails explicitly when ruby has neither authored raise nor retained ink geometry', () => {
-    expect(() => rubyPaintOperations({
-      baseOrigin: { xPt: 20, yPt: 30 }, baseAdvancePt: 20,
-      guideAdvancePt: 12, spans: [],
-    })).toThrow(/ruby geometry/i);
   });
 
   it('groups visually adjacent equal run borders and includes owned justification slack', () => {

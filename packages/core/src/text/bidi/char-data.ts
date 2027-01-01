@@ -13,7 +13,7 @@ import {
 export { UNICODE_VERSION } from './char-data.generated.js';
 
 /** Bidi_Class index (into BIDI_CLASS_NAMES) for a code point. */
-export function bidiClassIndex(cp: number): number {
+function bidiClassIndex(cp: number): number {
   // Binary search for the greatest range start <= cp. Ranges are gap-free and
   // cover [0, 0x110000), so a match always exists for valid code points.
   let lo = 0;
@@ -26,9 +26,20 @@ export function bidiClassIndex(cp: number): number {
   return BIDI_RANGE_CLASS[lo];
 }
 
+// ASCII is a fixed Unicode code-point domain, not a text-dependent cache.
+// Derive its 128 class indices from the same pinned UCD ranges once.
+const asciiClassIndices = (() => {
+  const indices = new Uint8Array(128);
+  for (let cp = 0; cp < indices.length; cp++) indices[cp] = bidiClassIndex(cp);
+  return indices;
+})();
+
 /** Bidi_Class for a code point (UAX#9 / UCD DerivedBidiClass). */
 export function bidiClass(cp: number): BidiClass {
-  return BIDI_CLASS_NAMES[bidiClassIndex(cp)] as BidiClass;
+  // Preserve the existing numeric fallback, including non-integer inputs.
+  const index = Number.isInteger(cp) && cp >= 0 && cp < 128
+    ? asciiClassIndices[cp] : bidiClassIndex(cp);
+  return BIDI_CLASS_NAMES[index] as BidiClass;
 }
 
 const mirrorMap: Map<number, number> = (() => {

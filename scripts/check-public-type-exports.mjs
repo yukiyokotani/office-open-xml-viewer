@@ -9,9 +9,11 @@ const require = createRequire(new URL('../package.json', import.meta.url));
 const ts = require('typescript-compiler-api');
 const typesDir = path.resolve(process.cwd(), 'dist/types');
 const formats = ['docx', 'pptx', 'xlsx'];
-const files = ['index', ...formats, 'math', 'three-d', 'region-map', 'chart-ex', 'tiff']
+const files = ['index', ...formats, 'math', 'three-d', 'region-map', 'chart-ex', 'tiff', 'metafile', 'internal-companion', 'node']
   .map((entry) => path.join(typesDir, `${entry}.d.ts`));
 
+const legacyTypesDir = path.resolve('packages/legacy-office/dist/types');
+files.push(...['doc', 'xls', 'ppt'].map(entry => path.join(legacyTypesDir, `${entry}.d.ts`)));
 const program = ts.createProgram(files, {
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -54,9 +56,29 @@ for (const [index, format] of formats.entries()) {
   );
 }
 
+// The `useGoogleFonts` deprecation message tells callers to import the font
+// source factories from the root entry as well as from the format entries.
+for (const name of ['fontCssApi', 'fontCss', 'fontFiles', 'fontResolver', 'googleFonts', 'googleFontsSubstitutions', 'officeFontSubstitutions']) {
+  let root = rootExports.get(name);
+  assert.ok(root, `Root declaration does not export font source factory ${name}.`);
+  if (root.flags & ts.SymbolFlags.Alias) root = checker.getAliasedSymbol(root);
+  for (const [index, exports] of formatExports.entries()) {
+    let direct = exports.get(name);
+    assert.ok(direct, `./${formats[index]} does not export font source factory ${name}.`);
+    if (direct.flags & ts.SymbolFlags.Alias) direct = checker.getAliasedSymbol(direct);
+    const rootType = checker.getTypeOfSymbol(root);
+    const directType = checker.getTypeOfSymbol(direct);
+    assert.ok(
+      checker.isTypeAssignableTo(rootType, directType) && checker.isTypeAssignableTo(directType, rootType),
+      `Root ${name} differs from the ./${formats[index]} export.`,
+    );
+  }
+}
+
 const sharedOoxmlTypes = [
   'LoadOptions',
   'OoxmlError',
+  'OoxmlUnsupportedContentDetails',
   'OoxmlErrorStage',
   'OoxmlFormat',
   'OoxmlResourceLimit',
@@ -88,12 +110,45 @@ for (const name of sharedOoxmlTypes) {
   }
 }
 
-const tiffExports = moduleExports(files.at(-1));
+const nodeExports = moduleExports(path.join(typesDir, 'node.d.ts'));
+for (const name of ['OoxmlError', 'OoxmlErrorCode', 'OoxmlUnsupportedContentDetails',
+  // The open context a model source module receives.
+  'ModelSourceOpenContext', 'ModelSourceResourcePolicy', 'ModelSourceWorksheetLimits']) {
+  const nodeType = declaredType(nodeExports, name, 'Node');
+  const formatType = declaredType(formatExports[0], name, 'DOCX');
+  assert.ok(checker.isTypeAssignableTo(nodeType, formatType) && checker.isTypeAssignableTo(formatType, nodeType),
+    `Node and format entries disagree on ${name}.`);
+}
+
+const tiffExports = moduleExports(path.join(typesDir, 'tiff.d.ts'));
 assert.deepEqual(
   [...tiffExports.keys()].sort(),
   ['TiffDecodeError', 'TiffRenderOptions', 'TiffRenderer', 'isTiffDecodeError', 'tiff'],
   'The ./tiff declaration entry must expose the runtime codec and its shared contract.',
 );
+
+const metafileExports = moduleExports(path.join(typesDir, 'metafile.d.ts'));
+assert.deepEqual(
+  [...metafileExports.keys()].sort(),
+  ['MetafileRenderOptions', 'MetafileRenderer', 'OoxmlDecodedImageLimitError', 'isOoxmlDecodedImageLimitError', 'metafile'],
+  'The ./metafile declaration entry must expose only the stand-alone renderer, its types and its error.',
+);
+
+for (const [entry, constant, factory, options] of [
+  ['doc', 'legacyDoc', 'createLegacyDoc', 'LegacyDocOptions'],
+  ['ppt', 'legacyPpt', 'createLegacyPpt', 'LegacyPptOptions'],
+  ['xls', 'legacyXls', 'createLegacyXls', 'LegacyXlsOptions'],
+]) {
+  const exports = moduleExports(path.join(legacyTypesDir, `${entry}.d.ts`));
+  assert.deepEqual(
+    [...exports.keys()].sort(),
+    [constant, options, factory].sort(),
+    `The ./${entry} declaration entry must preserve its default model source, factory and option types.`,
+  );
+}
+
+assert.deepEqual([...moduleExports(path.join(typesDir, 'internal-companion.d.ts')).keys()].sort(),
+  ['CompanionRuntimeMismatchError', 'MODEL_SOURCE_MODULE_PROTOCOL', 'assertCompanionRuntime'].sort());
 
 process.stdout.write(
   'Published declaration entries compile; root namespace exports and shared OOXML contracts match.\n',

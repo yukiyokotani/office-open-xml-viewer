@@ -1,3 +1,5 @@
+import { pptxPartFailureLog } from './part-failures.js';
+import type { TableExtents } from './table-hit-extents';
 import { vi } from 'vitest';
 import type { PptxPresentation, PresentSlideOptions, RenderSlideOptions, RenderSlideToBitmapOptions } from './presentation';
 import type { PresentationHandle } from './presentation-handle';
@@ -302,6 +304,14 @@ export function makeContainer(clientWidth = 800, clientHeight = 600): FakeEl {
   return c;
 }
 
+const resizeObservers = new Map<object, () => void>();
+
+/** Dispatch a resize through the observer registered on this viewer's container. */
+export function resizeViewer(viewer: unknown): void {
+  const host = (viewer as { _container: object })._container;
+  resizeObservers.get(host)?.();
+}
+
 /** Install a recording document + window + ResizeObserver into globals.
  *  Returns the last-constructed ResizeObserver callback so a test can fire a
  *  synthetic resize. Call `vi.unstubAllGlobals()` in afterEach. */
@@ -311,6 +321,7 @@ export function installDom(): {
   listenerCount(type: string): number;
   setSelection(selection: Selection | null): void;
 } {
+  resizeObservers.clear();
   let lastResizeCb: (() => void) | undefined;
   let currentSelection: Selection | null = null;
   const listeners = new Map<string, Array<(event: unknown) => void>>();
@@ -329,11 +340,13 @@ export function installDom(): {
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(cb: () => void) {
+      constructor(private readonly cb: () => void) {
         lastResizeCb = cb;
       }
-      observe(): void {}
-      disconnect(): void {}
+      observe(target: object): void { resizeObservers.set(target, this.cb); }
+      disconnect(): void {
+        for (const [target, cb] of resizeObservers) if (cb === this.cb) resizeObservers.delete(target);
+      }
     },
   );
   return {
@@ -373,6 +386,9 @@ export interface PresentationCall extends RenderCall {
  *  observable. */
 export class FakePptxEngine {
   destroyed = false;
+  /** #1974 — the engine's failure log, as a real presentation holds it. */
+  get _partFailureLog() { return pptxPartFailureLog(this); }
+  get partFailures() { return this._partFailureLog.list; }
   renderCalls: RenderCall[] = [];
   bitmapCalls: RenderCall[] = [];
   presentationCalls: PresentationCall[] = [];
@@ -560,6 +576,43 @@ export class FakePptxEngine {
     }
     if (this._layoutFailure !== undefined) throw this._layoutFailure;
   }
+  /** The viewers' render path (viewerRenders): the public methods here; a
+   *  render hands `onExtents` the extents `tableExtentsFor` gives. */
+  _renderSlide(
+    canvas: unknown, slide: number, opts: RenderSlideOptions,
+    onExtents?: (extents: TableExtents) => void,
+  ): Promise<void> {
+    const render = this.renderSlide(canvas, slide, opts);
+    const extents = this.tableExtentsFor?.(slide);
+    return extents && onExtents ? render.then(() => onExtents(extents)) : render;
+  }
+  _renderSlideToBitmap(
+    slide: number, opts: RenderSlideToBitmapOptions,
+    onExtents?: (bitmap: ImageBitmap, extents: TableExtents) => void,
+  ): Promise<ImageBitmap> {
+    const render = this.renderSlideToBitmap(slide, opts);
+    const extents = this.tableExtentsFor?.(slide);
+    return extents && onExtents ? render.then((bitmap) => { onExtents(bitmap, extents); return bitmap; }) : render;
+  }
+  _presentSlide(canvas: unknown, slide: number, opts: PresentSlideOptions, _publish: boolean): Promise<PresentationHandle> {
+    return this.presentSlide(canvas, slide, opts);
+  }
+  /** Table extents a render of `slide` attaches to its result (bitmap or
+   *  canvas), as the real presentation does (table-hit-extents.ts). */
+  tableExtentsFor?: (slide: number) => TableExtents | undefined;
+  /** The extents each viewer hit test passed (elementContextAtRender). */
+  readonly elementContextExtents: (TableExtents | undefined)[] = [];
+  /** The viewers' hit-test path: records the extents, then answers like
+   *  getElementContextAt (which tests may replace). */
+  _elementContextAt(
+    slideIndex: number,
+    point: PptxSlidePoint,
+    options: PptxElementContextOptions,
+    tableExtents: TableExtents | undefined,
+  ): Promise<PptxElementContext | null> {
+    this.elementContextExtents.push(tableExtents);
+    return this.getElementContextAt(slideIndex, point, options);
+  }
   getElementContextAt(
     slideIndex: number,
     point: PptxSlidePoint,
@@ -602,4 +655,22 @@ export class FakePptxEngine {
   asPres(): PptxPresentation {
     return this as unknown as PptxPresentation;
   }
+}
+
+/** Inspect internal controller contracts without adding methods to shipped viewers. */
+export function viewerState(viewer: unknown) {
+  const state = viewer as {
+    _slots: Map<number, { mediaInteractive?: boolean }>;
+    _baseScale(): number;
+    _renderEpoch: number;
+    _navigation: { contentAtViewportY(y: number): { unit: number; frac: number }; viewportYOf(unit: number, frac: number): number };
+  };
+  return {
+    mounted: () => [...state._slots.keys()],
+    interactive: () => [...state._slots].filter(([, slot]) => slot.mediaInteractive).map(([index]) => index),
+    baseScale: () => state._baseScale(),
+    epoch: () => state._renderEpoch,
+    contentAt: (y: number) => { const p = state._navigation.contentAtViewportY(y); return { slide: p.unit, frac: p.frac }; },
+    viewportYOf: (unit: number, frac: number) => state._navigation.viewportYOf(unit, frac),
+  };
 }

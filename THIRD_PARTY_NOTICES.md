@@ -63,10 +63,11 @@ package — noted here for completeness only.
 
 ## Rust / WebAssembly
 
-The three parser crates (`docx-parser`, `pptx-parser`, `xlsx-parser`) and
-their shared `ooxml-common` crate compile to the `*_parser_bg.wasm` binaries
-shipped in `dist/`. Their `wasm32-unknown-unknown` dependency graph is
-identical across all three crates (verified with `cargo license
+The three parser crates (`docx-parser`, `pptx-parser`, `xlsx-parser`), their
+shared `ooxml-common` crate compile to the WASM binaries shipped in `dist/`.
+The separate `@silurus/ooxml-legacy-office` companion ships its own readers and
+notices. The parser crates' `wasm32-unknown-unknown` dependency graph is identical across all
+three crates (verified with `cargo license
 --filter-platform wasm32-unknown-unknown`) and consists entirely of
 permissively-licensed crates — no copyleft (GPL/LGPL/AGPL) dependencies:
 
@@ -120,7 +121,7 @@ Unicode copyright header; not part of the npm tarball):
   Vertical_Orientation, UCD 17.0.0)
 - `packages/docx/scripts/ArabicShaping.txt` (Joining_Type / Joining_Group,
   UCD 17.0.0)
-- `packages/docx/scripts/DerivedJoiningType.txt` (UCD 17.0.0)
+- `packages/core/scripts/DerivedJoiningType.txt` (UCD 17.0.0)
 
 Shipped in `dist/` as UCD-derived data compiled from the above and from
 `LineBreak.txt` / `DerivedGeneralCategory.txt` / `EastAsianWidth.txt`
@@ -131,6 +132,77 @@ Arabic joining classes).
 
 The `unicode-ident` Rust crate listed above also carries `Unicode-3.0` in
 its SPDX expression for the same reason (embedded UCD-derived tables).
+
+## Symbol and dingbat font encoding tables
+
+Symbol-font text (Symbol, Wingdings, Wingdings 2, Wingdings 3, Webdings) is
+converted to Unicode with code tables shipped in `dist/`.
+
+### Adobe Symbol Encoding to Unicode
+
+`packages/core/src/fonts/symbol-encoding.ts` reproduces the mapping data of
+"Adobe Symbol Encoding to Unicode" (table version 1.0, 2011 July 12),
+<https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt>, with the
+deviations recorded in that file. The data is used under this notice, which
+is reproduced in full as its terms require:
+
+```text
+Copyright (c) 1991-2011 Unicode, Inc. All Rights reserved.
+
+This file is provided as-is by Unicode, Inc. (The Unicode Consortium). No
+claims are made as to fitness for any particular purpose. No warranties of
+any kind are expressed or implied. The recipient agrees to determine
+applicability of information provided. If this file has been provided on
+magnetic media by Unicode, Inc., the sole remedy for any claim will be
+exchange of defective media within 90 days of receipt.
+
+Unicode, Inc. hereby grants the right to freely use the information
+supplied in this file in the creation of products supporting the
+Unicode Standard, and to make copies of this file in any form for
+internal or external distribution as long as this notice remains
+attached.
+```
+
+### Wingdings, Wingdings 2, Wingdings 3 and Webdings
+
+`packages/core/src/fonts/dingbat-encoding.ts` records, for each code of these
+fonts, the Unicode character the Unicode Standard encoded for its glyph, as
+listed in the source reference of that encoding: Michel Suignard, "Status of
+encoding of Wingdings and Webdings Symbols", ISO/IEC JTC1/SC2/WG2 N4384 =
+UTC L2/12-368 (2012), section 7, <https://www.unicode.org/wg2/docs/n4384.pdf>.
+Only code-to-code-point correspondences are reproduced; no text, glyph image
+or font data from the document or the fonts is included.
+
+## DrawingML preset geometry data
+
+### Preset shape definitions (LibreOffice / ECMA-376)
+
+Preset shapes (`a:prstGeom`) are drawn from guide formulas and paths compiled
+into `packages/core/src/shape/preset-geometry/presets.json` (shipped in
+`dist/`) by `packages/pptx/scripts/extract-presets.mjs`. The generator input,
+`packages/pptx/scripts/preset-shape-definitions.xml`, is an unmodified copy of
+LibreOffice's `oox/source/drawingml/customshapes/presetShapeDefinitions.xml`
+at commit `500a70ba19d9c1207fd9121531950e55a70fd940` (not part of the npm
+tarball). That file is the ECMA-376 Part 1 `presetShapeDefinitions.xml`
+electronic insert with LibreOffice corrections (noSmoking, star24/star32,
+upArrow). The file carries no licence header; the LibreOffice project
+distributes its source under the Mozilla Public License 2.0. The source form
+is available in this repository and at the upstream URL below.
+
+- Source: <https://github.com/LibreOffice/core/blob/500a70ba19d9c1207fd9121531950e55a70fd940/oox/source/drawingml/customshapes/presetShapeDefinitions.xml>
+- Terms: Mozilla Public License 2.0, <https://www.mozilla.org/en-US/MPL/2.0/>
+
+### Preset text-warp definitions (ECMA-376)
+
+WordArt text warps (`a:prstTxWarp`) use envelope paths compiled into
+`packages/core/src/shape/preset-geometry/text-warp-presets.json` (shipped in
+`dist/`) by `packages/pptx/scripts/extract-text-warps.mjs`. The generator
+input, `packages/pptx/scripts/preset-text-warp-definitions.xml`, is an
+unmodified copy of the `presetTextWarpDefinitions.xml` electronic insert of
+ECMA-376 Part 1 (OfficeOpenXML-DrawingMLGeometries) (not part of the npm
+tarball).
+
+- Source: <https://ecma-international.org/publications-and-standards/standards/ecma-376/>
 
 ## License texts
 

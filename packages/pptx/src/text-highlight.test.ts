@@ -151,6 +151,25 @@ describe('paintHighlight — paints the marker box behind the glyphs', () => {
     expect(ctx.fillStyle).toBe('rgba(0,0,0,1)');
   });
 
+  // Windows PowerPoint 16.0.20430 (#1896): Arial at 48 pt draws the marker
+  // from baseline - 42.75 pt over 53.64 pt, the usWin extent ending at the
+  // bottom of the run's 1.2 x size line box. The face box is the measured
+  // Canvas font box; this context reports Arial's usWin box (1854 / 434 of
+  // 2048 units), as Canvas does on Windows.
+  it('uses the face glyph box ending at the run line box bottom', async () => {
+    const { powerPointFaceMetrics } = await import('./powerpoint-line-metrics.js');
+    const probe = { font: '', measureText: () => ({
+      fontBoundingBoxAscent: 1000 * 1854 / 2048, fontBoundingBoxDescent: 1000 * 434 / 2048,
+    }) as TextMetrics };
+    const arial = powerPointFaceMetrics(probe, '1000px "text-highlight usWin face"', false)!;
+    const { ctx, ops } = mockCtx();
+    paintHighlight(ctx, 0, 100, 30, 48, 'rgba(255,255,0,1)', 'rgba(0,0,0,1)', arial);
+    const rect = ops[0]!;
+    if (rect.op !== 'rect') throw new Error('expected a rect');
+    expect(rect.y + rect.h - 100).toBeCloseTo(-42.75 + 53.64, 1);
+    expect(rect.h).toBeCloseTo(53.64, 1);
+  });
+
   it('draws the box under a glyph painted afterwards (background then glyph)', () => {
     const { ctx, ops } = mockCtx();
     // Simulate the renderer's call order: paint the box, then the glyph.

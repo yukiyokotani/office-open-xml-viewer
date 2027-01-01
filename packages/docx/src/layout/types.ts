@@ -1,5 +1,8 @@
+import type { NoteSourceContinuation } from './body-layout-kernel.js';
+import type { LineBoundary } from '../line-layout.js';
+import type { ParagraphFragmentCursor } from './paragraph-pagination.js';
 import type { SectionLayoutContext } from '../layout-context.js';
-import type { DocxStorySource } from '../types.js';
+import type { DocxDiagnostic, DocxDiagnosticCode, DocxStorySource, FramePr } from '../types.js';
 import type {
   GlyphInkBounds,
   TextFontSlotPresence,
@@ -15,6 +18,7 @@ import type {
   Duotone,
   Fill,
   HyperlinkTarget,
+  Stroke,
 } from '@silurus/ooxml-core';
 
 export type { TextLayoutService } from './text.js';
@@ -33,6 +37,14 @@ export type DeepReadonly<T> =
   : T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
   : T;
 
+/* Retained-geometry primitives (`PointPt`, `LayoutRect`, `Matrix2DData`,
+ * `ClipPathData`) stay DOCX-local on purpose. They are plain data of the
+ * retained DOCX page result, with lengths in points, whereas
+ * core/src/types/common.ts models authored cross-format OOXML values (mostly
+ * EMU). `Matrix2DData` is a serialized affine result, not the DrawingML
+ * group-transform parsing in ooxml-common. XLSX and PPTX do not use these
+ * types; move them to core only when another format retains the same kind of
+ * page result. */
 export interface PointPt {
   readonly xPt: number;
   readonly yPt: number;
@@ -115,13 +127,29 @@ export type DrawingPaintCommand =
     }>
   | Readonly<{
       kind: 'drawingml-shape';
-      plan: DeepReadonly<DrawingMLShapePaintPlan>;
+      insetStroke?: boolean;
+      shadowPass?: boolean;
+      concentricFill?: Readonly<{
+        bounds?: LayoutRect;
+        focus: Readonly<{ l: number; t: number; width: number; height: number }>;
+        rings: readonly Readonly<{ outside: number; inside: number; color: string }>[];
+        centerColor: string;
+      }>;
+      /** Retained VML fill/shadow pass opacity, independent of other passes. */
+      opacity?: number;
+      plan: DeepReadonly<DrawingMLShapePaintPlan & { readonly resolvedGeometry: NonNullable<DrawingMLShapePaintPlan['resolvedGeometry']> }>;
     }>
   | Readonly<{
       /** A retained image resource clipped to the authored DrawingML shape. */
       kind: 'drawingml-image-fill';
-      plan: DeepReadonly<DrawingMLShapePaintPlan>;
+      strokeMask?: boolean;
+      maskBounds?: LayoutRect;
+      insetStroke?: boolean;
+      plan: DeepReadonly<DrawingMLShapePaintPlan & { readonly resolvedGeometry: NonNullable<DrawingMLShapePaintPlan['resolvedGeometry']> }>;
       resourceKey: string;
+      imageRotationDeg?: number;
+      imageFlipH?: boolean;
+      imageFlipV?: boolean;
       fillRect?: Readonly<{ l: number; t: number; r: number; b: number }>;
     }>
   | Readonly<{
@@ -155,6 +183,16 @@ export type DrawingPaintCommand =
       fill: DeepReadonly<Fill> | null;
       opacity: number;
       rotationDeg: number;
+      flipH?: boolean;
+      flipV?: boolean;
+      glyphTransform?: Matrix2DData;
+      imageResourceKey?: string;
+      maskBounds?: LayoutRect;
+      imageRotationDeg?: number;
+      imageFlipH?: boolean;
+      imageFlipV?: boolean;
+      /** Acquired glyph placements for §19.1.2.23 path fitting. */
+      pathSlices?: readonly Readonly<{ sourceX: number; sourceWidth: number; xPt: number; yPt: number; a: number; b: number; c: number; d: number }>[];
       /** True applies §19.1.2.23 fitshape; false preserves authored font size. */
       fitShape: boolean;
       fontSizePt: number;
@@ -175,8 +213,20 @@ export type DrawingPaintCommand =
       rect: LayoutRect;
       /** Keep a non-text graphic upright after the enclosing section-logical
        * frame is rotated into a vertical physical page. */
-      orientation?: 'upright-physical';
+      orientation?: UprightResourceOrientation;
     }>;
+
+/** Closed local counter-turn that keeps a non-text graphic upright in its
+ * owner section's physical page. `upright-physical` cancels the clockwise
+ * vertical frame (local quarter turn counter-clockwise);
+ * `upright-physical-counter-clockwise` cancels a native counter-clockwise
+ * (`sideways-lr`) frame (local quarter turn clockwise);
+ * `upright-physical-transposed` cancels the vertical-lr reflection of a
+ * graphic placed directly in that frame (local transpose). */
+export type UprightResourceOrientation =
+  | 'upright-physical'
+  | 'upright-physical-counter-clockwise'
+  | 'upright-physical-transposed';
 
 export interface DrawingLayout extends LayoutNodeBase {
   readonly kind: 'drawing';
@@ -196,10 +246,33 @@ export interface DrawingLayout extends LayoutNodeBase {
     sourceOrder: number;
     horizontalOwnership: 'page' | 'host';
     verticalOwnership: 'page' | 'host';
+    /** The resolved frame reads destination-page geometry even on host-owned axes. */
+    pageDependent?: true;
     /** Authored §20.4.2.3 cell ownership, independent of row-height containment. */
     layoutInCell?: true;
     /** @internal This occurrence contributes to its owning table-cell extent. */
     cellContainment?: true;
+    /** @internal `word-layout-in-cell-reference-box`: the block coordinate
+     * of this overlay is stated from the cell content top
+     * (TableCellLayout.blockShiftPt), not from its paragraph, which the
+     * cell's vAlign and the paragraph spacing move. Its text box story, its
+     * paint and its index entry all take that origin. */
+    cellTopVertical?: true;
+    /** @internal Present with `cellTopVertical`: the translation to the
+     * place this overlay has without the cell box, which it takes in a row
+     * split across pages (paragraph.ts paragraphInSplitRow). */
+    splitRowTranslationPt?: PointPt;
+    /** @internal WORD_CELL_CONTENT_CLIP: in an exact row this drawing keeps
+     * only the block interval of the cell clip
+     * (wordExactRowDrawingKeepsBlockIntervalOnly). */
+    exactRowBlockClip?: true;
+    /** WORD_ROTATED_CELL_FLOATING_PICTURE: painted without the clip of its
+     * rotated cell. */
+    escapesRotatedCellClip?: true;
+    /** A DOCX text-box story's VML shape placed from the page origin
+     * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
+     * the box's host frame, outside the box's transform and clip. */
+    storyPagePosition?: true;
   }>;
   readonly textBoxIds?: readonly LayoutNodeId[];
 }
@@ -227,7 +300,15 @@ export interface TextRange {
 }
 
 export type TextDirection = 'ltr' | 'rtl';
-export type WritingMode = 'horizontal-tb' | 'vertical-rl' | 'vertical-lr';
+/** `sideways-lr` is the counter-clockwise frame (lines advance upward, later
+ * lines to the right, every glyph rotated with the page). Only a native
+ * {@link SectionFlow} selects it; no OOXML token does. */
+export type WritingMode = 'horizontal-tb' | 'vertical-rl' | 'vertical-lr' | 'sideways-lr';
+
+/** Canonical per-section semantics normalized once from a producer's flow
+ * that no Transitional ST_TextDirection token expresses in this library:
+ * bottom to top (upward, later lines rightward, glyph tops left). */
+export type SectionFlow = 'bottomToTop';
 
 export type TextDecorationLayout = Readonly<{
   kind: 'underline' | 'strikethrough' | 'overline';
@@ -251,6 +332,15 @@ export interface RetainedGlyphPaintOperation {
   readonly fontWeight: number;
   readonly fontStyle: 'normal' | 'italic';
   readonly color: TextColorPolicy;
+  /** Present when the operation paints a contextual span whose acquisition
+   * set the kerning: 'normal' when it was pair-kerned
+   * (WORD_ARABIC_PAIR_KERNING), 'none' for a planned vertical ruby guide
+   * (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE). Absent operations paint one grapheme
+   * or keep the context's kerning. */
+  readonly kerning?: 'normal' | 'none';
+  /** The selected face's box (a horizontally shaped ruby guide unit): an
+   * upright frame centres a turned unit's box on its axis. */
+  readonly faceBoxPt?: Readonly<{ ascentPt: number; descentPt: number }>;
   /** Tight selected-face ink relative to this operation's baseline origin. */
   readonly inkBounds?: Readonly<{
     xMinPt: number;
@@ -258,6 +348,19 @@ export interface RetainedGlyphPaintOperation {
     ascentPt: number;
     descentPt: number;
   }>;
+  /** A vertical ruby guide cell (WORD_VERTICAL_RUBY_UPRIGHT_GUIDE): painted
+   * like a vertical base text cell of the same orientation. */
+  readonly glyphOrientation?: 'sideways' | 'upright' | 'rotate';
+  /** The unit belongs to a rightVertical guide column in a horizontal line
+   * (WORD_RUBY_ALIGN_PLACEMENT): `origin` is its physical point and it is
+   * painted in the frame of a tbRl line (turned a quarter clockwise about
+   * that point), so its glyph orientation and offset read as in a vertical
+   * section. */
+  readonly turnedColumn?: true;
+  readonly verticalFeature?: true;
+  readonly glyphOffsetPt?: PointPt;
+  /** A ruby guide unit's own advance along the run (WORD_RUBY_ALIGN_PLACEMENT). */
+  readonly advancePt?: number;
 }
 
 export type RetainedMarkPath = Readonly<{
@@ -284,6 +387,25 @@ export interface TextClusterLayout {
   readonly range: TextRange;
   readonly offset: PointPt;
   readonly advancePt: number;
+  /** The advance paint draws the cluster's glyph at, from its pen: its font
+   * advance with character scaling, without tracking, justification,
+   * distribution, kashida or grid-cell padding (which belong to `advancePt`
+   * and the pens). Absent where the glyph fills its advance. */
+  readonly glyphAdvancePt?: number;
+  /** Where the glyph's pen stands inside the advance, from `offset`, when
+   * the cluster is a whole grid cell rather than a pen: a planned vertical
+   * cluster on a §17.6.5 snapToChars grid, whose `offset` is the start of
+   * its cells and whose `advancePt` is the cells. Absent where `offset` is
+   * the pen. */
+  readonly glyphOffsetPt?: number;
+}
+
+/** One joined form of a tracked cursive operation (trackedCursivePieces). */
+export interface JoinedTextPiece {
+  /** Source letters between the join controls that select their forms. */
+  readonly text: string;
+  /** Left edge along the line, from the operation's origin. */
+  readonly offsetPt: number;
 }
 
 export interface TextPaintOp {
@@ -306,6 +428,13 @@ export interface TextPaintOp {
   readonly glyphOffsetPt?: PointPt;
   /** `kashida` permits acquisition-inserted U+0640 glyphs over one source range. */
   readonly sourceMapping?: 'identity' | 'kashida';
+  /** WORD_CONDENSED_SPACING_ADVANCE_FLOOR: this operation draws one cluster
+   * whose advance took the zero floor; its glyph's natural advance. RTL paint
+   * anchors the glyph's trailing (left) edge on the pen with it. */
+  readonly naturalAdvancePt?: number;
+  /** Paint alone: drawn without Canvas tracking in place of `text`, which
+   * with its range, offset and spacing still describes the operation. */
+  readonly joinedPieces?: readonly JoinedTextPiece[];
   /** Selected-face ink relative to this operation's alphabetic baseline.
    * Pagination may consume it, but paint must never reconstruct it. */
   readonly inkBounds?: GlyphInkBounds;
@@ -347,12 +476,49 @@ export interface RetainedRunTypographyFacts {
   }>;
 }
 
+/** Retained geometry of ECMA-376 §17.3.2.23 outline, §17.3.2.31 shadow and
+ * §17.3.2.13 / §17.3.2.18 emboss / imprint (`word-run-text-effects`). Paint
+ * takes every colour from the run's resolved colour. */
+export interface RetainedTextEffects {
+  /** Glyphs are stroked at this width instead of filled. */
+  readonly outlineWidthPt?: number;
+  /** A copy is painted first at `offset` from each glyph, in the run colour
+   * carried `tint` of the way towards white. */
+  readonly shadow?: Readonly<{ offset: PointPt; tint: number }>;
+  /** Emboss: copies at the origin (the run colour carried `tint` of the way
+   * towards white) and two steps up-left, the glyph one step up-left.
+   * Imprint: the same towards down-right. */
+  readonly relief?: Readonly<{ kind: 'emboss' | 'imprint'; stepPt: number; tint: number }>;
+}
+
 export interface TextPlacement {
+  /** The kashida plan's tatweel insertions (code point index into `text`,
+   * count) this piece paints: its one paint operation holds them while the
+   * retained clusters keep their natural advances. Geometry derived from the
+   * piece reads them (visual-cluster-geometry). */
+  readonly kashidaInsertions?: readonly Readonly<{ beforeCp: number; count: number }>[];
   readonly kind: 'text';
+  /** Authored discretionary '-' ink has an empty logical source owner.
+   * Paint still consumes text/paintOps; copy and find consume the typed owner. */
+  readonly optionalHyphenGlyph?: true;
   readonly text: string;
+  /** Semantic rFonts ranges relative to this physical shape unit's text. */
+  readonly semanticSlotSpans?: import('./text.js').TextShapeSpan['semanticSlotSpans'];
   /** Parsed run occurrence retained for destination-page field convergence. */
   readonly sourceRunIndex?: number;
+  /** Formatting-only runs share one glyph sequence. Ownership ranges stay
+   * separate so overlays/fields can address every original source occurrence. */
+  readonly sourceRuns?: readonly Readonly<{
+    range: TextRange;
+    sourceRunIndex: number;
+    role?: 'field-result';
+    dependency?: TextPlacement['dependency'];
+  }>[];
   readonly role?: 'content' | 'numbering-marker' | 'field-result';
+  /** A numbering label hidden by its level rPr (§17.9.24 + §17.3.2.41 vanish):
+   * it keeps its geometry for every layout consumer and is never painted or
+   * exposed as text (canvas-text paint, text-index). */
+  readonly hidden?: true;
   readonly dependency?: 'page' | 'total-pages' | 'date' | 'time' | 'document';
   readonly noteReference?: Readonly<{ kind: 'footnote' | 'endnote'; id: string }>;
   readonly range: TextRange;
@@ -370,6 +536,34 @@ export interface TextPlacement {
   /** Immutable contextual paint operations. Normally one whole-run operation. */
   readonly paintOps: readonly TextPaintOp[];
   readonly color: TextColorPolicy;
+  /** FORMATTING_SEAM_NO_BREAK: the text of runs that differ only in paint is
+   * one shaped text, and this piece holds more than one of their paints.
+   * Its geometry (clusters, operations, advances) is that of the one text,
+   * never shaped or measured apart; each span is the stretch of it that
+   * takes one run's paint. A cluster belongs to the span that holds its
+   * first character (a ligature of two paints takes the first), and a span
+   * names its clusters by their indices in `clusters` (`start` to `end`,
+   * exclusive; the spans' together are all of them, in order): ownership
+   * never depends on source offsets, which a continuation rebases.
+   *
+   * `intervals` are the stretches along the line the span's clusters stand
+   * in, from `bounds.xPt`; all spans' together tile the piece, and
+   * `decorations` and `highlightFragments` hold every span's over them.
+   *
+   * `color`, `highlight` and `background` are not read for such a piece;
+   * paint fills its operations as paint-span-draws.ts paintSpanDraws reads
+   * them off the placement it is given. */
+  readonly paintSpans?: readonly Readonly<{
+    clusters: Readonly<{ start: number; end: number }>;
+    /** The first of the source runs whose paint this is. */
+    sourceRunIndex: number;
+    color: TextColorPolicy;
+    /** The highlight, else the run shading, behind the span's text. */
+    background?: string;
+    intervals: readonly Readonly<{ fromPt: number; toPt: number }>[];
+  }>[];
+  /** The route the text was measured through; paint applies its shorthand
+   * and its language ({@link CanvasFontRoute.lang}, §17.3.2.20 w:lang). */
   readonly fontRoute: CanvasFontRoute;
   readonly fontSizePt: number;
   readonly fontWeight: number;
@@ -384,6 +578,10 @@ export interface TextPlacement {
   readonly verticalAlign?: 'super' | 'sub';
   readonly tateChuYoko?: boolean;
   readonly tateChuYokoCompress?: boolean;
+  /** A piece of a ruby base (§17.3.3.25): every piece of the cell carries
+   * it, whether or not a guide could be shaped; the first piece also carries
+   * the guide in `ruby`. */
+  readonly rubyBasePiece?: true;
   readonly ruby?: Readonly<{
     text: string;
     advancePt: number;
@@ -412,6 +610,7 @@ export interface TextPlacement {
   readonly runBorderFragments?: readonly BorderSegment[];
   readonly revision?: Readonly<{ kind: string; author?: string }>;
   readonly typography?: RetainedRunTypographyFacts;
+  readonly textEffects?: RetainedTextEffects;
   readonly unsupportedGeometry?: readonly (
     | 'underline'
     | 'strikethrough'
@@ -426,6 +625,9 @@ export interface TextPlacement {
 export interface TabPlacement {
   readonly kind: 'tab';
   readonly range: TextRange;
+  /** Parsed run occurrence of the tab character, for readers that address
+   * content by source run (comment ranges). */
+  readonly sourceRunIndex?: number;
   readonly bounds?: LayoutRect;
   readonly advancePt: number;
   readonly leader: 'none' | 'dot' | 'hyphen' | 'underscore' | 'heavy' | 'middleDot';
@@ -436,6 +638,8 @@ export interface TabPlacement {
 }
 
 export interface AnchorHostPlacement {
+  /** A suppressed automatic note mark still anchors its note to this line. */
+  readonly noteReference?: TextPlacement['noteReference'];
   readonly kind: 'anchor-host';
   readonly range: TextRange;
   readonly bounds: LayoutRect;
@@ -466,6 +670,30 @@ export type ImagePaintResourceDescriptor = Readonly<{
   alpha?: number;
   colorReplaceFrom?: string;
   duotone?: DeepReadonly<Duotone>;
+  /** Part 4 §19.1.2.21: clr1 replaces black, clr2 replaces coloured pixels. */
+  vmlStrokePattern?: DeepReadonly<Duotone>;
+  vmlFill?: DeepReadonly<Extract<import('../types.js').ShapeFill, { fillType: 'image' }>['vml']>;
+  /** ECMA-376 §20.1.8.58 DrawingML tile of a shape picture fill, resolved
+   * with the decoded image into a repeating brush registered against the
+   * painted bounds (independent of `intrinsicSize`). */
+  tile?: DeepReadonly<import('@silurus/ooxml-core').TileInfo>;
+  blipEffects?: DeepReadonly<import('@silurus/ooxml-core').BlipEffect[]>;
+  /** The geometry of `pic:spPr` that cuts the picture; absent for its box. */
+  geometry?: import('@silurus/ooxml-core').DrawingMLShapeGeometry;
+  /** `pic:spPr/a:ln`, painted outside the picture. */
+  outline?: DeepReadonly<Stroke>;
+  /** Host shape orientation for CT_Blip effects on a shape blip fill
+   * (§20.1.8.45/.49 rotWithShape): the fill paints inside the rotated shape,
+   * so the image itself carries no rotation but its page-fixed effects must
+   * still be evaluated against the host's rotation and flips. */
+  effectHost?: Readonly<{
+    rotation?: number; flipH?: boolean; flipV?: boolean;
+    /** Stretched fill insets (§20.1.8.56): with srcRect they define the full
+     * source frame the chain's EMU measurements are evaluated on. */
+    fillRect?: Readonly<{ l?: number; t?: number; r?: number; b?: number }>;
+    /** A tiled fill samples its source at the fill DPI (§20.1.8.58). */
+    tileDpi?: number;
+  }>;
 }>;
 
 export type ChartPaintResourceDescriptor = Readonly<{
@@ -501,10 +729,24 @@ export interface ResourcePlacement {
   readonly sourceRunIndex?: number;
   readonly resourceKey: string;
   readonly resourceKind: InlineResourceKind;
+  /** A hidden numbering picture label: geometry only, never painted. */
+  readonly hidden?: true;
   /** Keep a non-text graphic upright after the enclosing section-logical frame
    * is rotated into a vertical physical page. Absent means flow-relative. */
-  readonly orientation?: 'upright-physical';
+  readonly orientation?: UprightResourceOrientation;
   readonly bounds: LayoutRect;
+  /** WORD_INLINE_ROTATED_PICTURE_LINE_CLIP: top and bottom of the owning line
+   * box relative to `bounds.yPt`; paint clips the resource to that horizontal
+   * band (not horizontally). Relative, so translating `bounds` moves it. */
+  readonly lineClip?: Readonly<{ topPt: number; bottomPt: number }>;
+  /** Clockwise turn (degrees) the resource paints with about the centre of
+   * `bounds` (its a:xfrm rot). `bounds` stays the authored paint box; hit
+   * testing and element bounds use its turned, line-clipped outline
+   * (`resourcePlacementOutline` in resource-outline.ts). */
+  readonly rotationDeg?: number;
+  /** WORD_CELL_CONTENT_CLIP: a VML picture, painted outside its table cell's
+   * content clip. */
+  readonly escapesCellClip?: true;
   readonly advancePt: number;
 }
 
@@ -522,7 +764,20 @@ export interface DrawingPlacement {
   readonly kind: 'drawing';
   readonly range: TextRange;
   readonly drawingId: LayoutNodeId;
+  /** Parsed run occurrence of an inline drawing (shape or unavailable
+   * picture placeholder) laid out on this line. The line owns that drawing:
+   * a paragraph fragment acquires it from the lines it keeps. Absent on the
+   * placements of drawings that are not line content. */
+  readonly sourceRunIndex?: number;
   readonly bounds: LayoutRect;
+  /** An unavailable picture's placeholder clipped to its line like the
+   * picture (ResourcePlacement.lineClip): top and bottom of the line box
+   * relative to `bounds.yPt`. */
+  readonly lineClip?: Readonly<{ topPt: number; bottomPt: number }>;
+  /** WORD_CELL_CONTENT_CLIP: the placeholder of a VML picture escapes the cell
+   * content clip like that picture; WORD_VML_HORIZONTAL_RULE_LINE: so does a
+   * horizontal rule, which overflows its cell. */
+  readonly escapesCellClip?: true;
   readonly advancePt: number;
 }
 
@@ -533,11 +788,39 @@ export type ParagraphPlacement =
   | ResourcePlacement
   | DrawingPlacement;
 
+/** One physical line for spacing, pagination, counters and source ownership.
+ * Overlays/hit testing use placements, never the bounding rectangle spanning
+ * the excluded area between disjoint gaps. */
 export interface LineLayout {
+  /** Disjoint float gaps retained only as horizontal shading allocations. */
+  readonly wrapFragments?: readonly LayoutRect[];
+  /** Occupied float gap, independent of alignment/text ink. Paint uses this
+   * retained allocation for paragraph shading without filling the obstacle. */
+  readonly wrapBounds?: LayoutRect;
   readonly range: TextRange;
   readonly bounds: LayoutRect;
   readonly baselinePt: number;
   readonly advancePt: number;
+  /** Trailing grid leading eligible for page-edge admission. Only whitelisted
+   * line content can use it, at unreserved body boundaries.
+   * Placement and paint always retain the full advance. */
+  readonly gridAfterLeadingPt?: number;
+  /** Trailing part of the advance that a page or column bottom may cut
+   * (LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT: a producer's proportional extra
+   * space below the natural line; WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: an
+   * automatic multiple's extra space below the single line). Placement and
+   * paint keep the full advance. */
+  readonly pageEdgeOverhangPt?: number;
+  /** WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: `pageEdgeOverhangPt` applies only at
+   * the body bottom, physical or raised by the footer, without a footnote
+   * area, existing or brought by the fragment. */
+  readonly pageEdgeOverhangNoteFreeBottomOnly?: true;
+  /** Width that justification (ECMA-376 §17.18.44 both/distribute, the
+   * kashida types, thaiDistribute) added to the line beyond its natural
+   * advances and seams; the natural automatic East Asian gaps stay natural.
+   * Absent when nothing was added (a compressed line records nothing). Read
+   * only to recover a line's natural length, never by placement or paint. */
+  readonly justificationExpansionPt?: number;
   readonly placements: readonly ParagraphPlacement[];
   /** §17.18.84 bar-tab vertical rules acquired independently of tab advances. */
   readonly barTabRules?: readonly BorderSegment[];
@@ -560,6 +843,16 @@ export interface BorderSegment {
   readonly style: 'solid' | 'double' | 'compound' | 'dotted' | 'dashed' | 'wavy';
   /** Final ST_Border cadence in point-space; empty for continuous/double rails. */
   readonly dashPatternPt?: readonly number[];
+  /** Whole thickness of a paragraph border whose double or compound pattern
+   * is wider than `widthPt` (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION): flow
+   * reserves it for top, between and bottom edges, and a side band lies
+   * outside the box edge. Paint fills this band, centred on the segment,
+   * instead of a pattern of total span `widthPt`. */
+  readonly paragraphBandPt?: number;
+  /** A paragraph wave border (`wordParagraphWaveBorder`): `rows` hairline
+   * zigzags of `hairlinePt` filling a band of `bandPt` centred on the
+   * segment, in place of a stroke of `widthPt`. */
+  readonly wave?: Readonly<{ bandPt: number; rows: 1 | 2; hairlinePt: number }>;
 }
 
 export type FillPaint = Readonly<{ color: string }>;
@@ -572,6 +865,28 @@ export interface WrapExclusion {
   readonly polygon: readonly PointPt[];
   readonly anchorOccurrenceId?: string;
   readonly verticalOwnership?: 'page' | 'host';
+  /** WORD_MODE14_TIGHT_ANCHOR_LINE_REWRAP: the anchor line starting at this
+   * top does not wrap around its own object. Paragraph-local; the registry
+   * entry seen by other paragraphs carries the full exclusion. */
+  readonly anchorLineExemptTopPt?: number;
+  /** WORD_MODE14_TIGHT_ANCHOR_TOP_TOUCH: a line starting at or below this Y
+   * whose bottom lies exactly on this polygon's top wraps around it. Set only
+   * on carried later anchors. */
+  readonly topEdgeInclusiveFromYPt?: number;
+  /** The drawing is wrapTight in a compatibility-mode-14 document; read by
+   * WORD_MODE14_TIGHT_ANCHOR_TOP_TOUCH when pagination carries it. */
+  readonly wordMode14TightAnchor?: boolean;
+  /** `word-vertical-section-upright-block-table`: a line band that ends
+   * exactly at this exclusion's block start wraps around it too. */
+  readonly bandStartInclusive?: true;
+  /** `word-vertical-section-upright-block-table`: a free gap of a line band
+   * that this exclusion bounds on either side (the room below or above an
+   * upright table, up to the column's edge or another exclusion) holds text
+   * only when it is at least this wide. */
+  readonly leastBoundedGapPt?: number;
+  /** The frame of a drop cap (§17.3.1.11 w:dropCap): its edges bound strips
+   * like those of a drawing (`word-keep-lines-picture-strips`). */
+  readonly dropCap?: true;
 }
 
 /** @internal Occurrence-keyed DrawingML object bounds for §20.4.2.3.
@@ -595,7 +910,10 @@ export interface ParagraphFlowEvent {
 
 export interface ParagraphMarkLayout {
   readonly hidden: boolean;
+  readonly wrapBounds?: LayoutRect;
   readonly bounds: LayoutRect;
+  /** LineLayout.pageEdgeOverhangPt of the empty paragraph's mark line. */
+  readonly pageEdgeOverhangPt?: number;
 }
 
 export interface LineNumberPaintOperation {
@@ -608,8 +926,8 @@ export interface LineNumberPaintOperation {
 }
 
 /** Markup-view tracked-change margin bar (`word-track-change-bar`): a
- * vertical rule centered in the left page margin beside a line that contains
- * revision content. Attached only to markup-variant layouts; paint reads
+ * rule in the page margin beside a line that contains revision content, in
+ * physical page points. Attached only to markup-variant layouts; paint reads
  * bounds only. */
 export interface ChangeBarLayout {
   readonly bounds: LayoutRect;
@@ -626,10 +944,24 @@ export interface LineNumberLayout {
 export interface ParagraphSpacingLayout {
   readonly beforePt: number;
   readonly afterPt: number;
+  /** The parts of `beforePt` and `afterPt` that a cell paragraph's top and
+   * bottom border reserve (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION). They are
+   * inside the paragraph's own line geometry and take no part in the gap to
+   * its neighbours (paragraph-spacing.ts authoredParagraphSpacing). */
+  readonly borderBeforePt?: number;
+  readonly borderAfterPt?: number;
 }
 
 export interface ParagraphLayout extends LayoutNodeBase {
   readonly kind: 'paragraph';
+  /** Set on a paragraph painted through a vertical-lr (tbLrV) section frame.
+   * That frame is a reflection (physical x = logical y), so each line's
+   * content is reflected across its own block band (bounds.yPt …
+   * bounds.yPt + bounds.heightPt) before the frame applies: glyphs, inline
+   * objects, decorations, ruby and emphasis then keep the arrangement of a
+   * tbRl line strip while the strips advance left to right
+   * (`word-section-tblrv-line-strip`). */
+  readonly lineFrame?: 'block-reflected';
   /** Source `w14:paraId`; identity only, never interpreted by layout or paint. */
   readonly paragraphId?: string;
   readonly styleId?: string | null;
@@ -641,7 +973,17 @@ export interface ParagraphLayout extends LayoutNodeBase {
   readonly bookmarkStarts?: readonly string[];
   readonly spacing: ParagraphSpacingLayout;
   readonly contextualSpacing: boolean;
+  /** Present when the paragraph was acquired under a document whose spacing
+   * adds instead of folding to the maximum (WORD_FIXED_PARAGRAPH_SPACING_ADDITIVE_GAP),
+   * so retained folds such as table cells need no compatibility profile. */
+  readonly additiveParagraphGap?: true;
   readonly lines: readonly LineLayout[];
+  /** Note-flow acquisition retains source boundaries so another column can
+   * shape the unconsumed suffix at its own width through the same paragraph engine. */
+  readonly noteLineEndBoundaries?: readonly LineBoundary[];
+  readonly noteSourceStart?: ParagraphFragmentCursor;
+  /** A footnote paragraph that switches §17.3.1.44 widow control off. */
+  readonly noteWidowControlOff?: true;
   readonly borders: readonly BorderSegment[];
   readonly shading?: FillPaint;
   readonly resources: readonly InlineResourceLayout[];
@@ -654,6 +996,11 @@ export interface ParagraphLayout extends LayoutNodeBase {
   /** @internal */
   readonly anchorCollisions?: readonly DrawingMLCollisionEntryPt[];
   readonly anchorFrames?: readonly AnchorFrameResult[];
+  /** @internal A header/footer story frame placed by a page or margin
+   * vertical anchor (§17.3.1.11). It is stated in story coordinates through
+   * the inverse of the story's band, but it is not story flow: it neither
+   * extends nor positions the story's flow extent. */
+  readonly pagePlacedStoryFrame?: true;
   readonly paragraphMark?: ParagraphMarkLayout;
   readonly lineNumbers?: readonly LineNumberLayout[];
   readonly continuation?: Readonly<{
@@ -680,15 +1027,47 @@ export interface TableCellBlockLayout {
   /** Final block origin from the cell border-box top. */
   readonly offsetPt: number;
   readonly advancePt: number;
+  /** WORD_NESTED_TABLE_CELL_CLIP: the clip of a nested table that its cell
+   * cuts, relative to the cell's flowBounds origin; absent where it does not. */
+  readonly cellClipBounds?: LayoutRect;
+}
+
+/** ECMA-376 §17.4.72 rotated cell text, expressed with the DrawingML text-box
+ * vertical modes that share its paint semantics: `vert` (§17.18.93 tbRl),
+ * `vert270` (btLr) and `eaVert` (tbRlV, East Asian glyphs upright). */
+export type TableCellVerticalMode = 'vert' | 'vert270' | 'eaVert';
+
+export interface TableCellVerticalTextLayout {
+  readonly mode: TableCellVerticalMode;
+  /** Maps the cell's local horizontal content frame (origin at the start of
+   * the first line, x along the line, y across lines) to table points. */
+  readonly transform: Matrix2DData;
 }
 
 export interface TableCellLayout extends LayoutNodeBase {
   readonly kind: 'table-cell';
   readonly contentBounds: LayoutRect;
   readonly verticalMerge: 'none' | 'restart' | 'continue';
+  /** A paint role of a `continue` cell that owns its painted region: a
+   * page-local merge continuation (table-pagination.ts) or a projected empty
+   * owner (table.ts gridMergeRole). The source w:vMerge value is unchanged
+   * and the cell's content stays suppressed. */
+  readonly visualMergeOwnership?: 'continuation';
   readonly vAlign: 'top' | 'center' | 'bottom';
   readonly background?: FillPaint;
   readonly blocks: readonly TableCellBlockLayout[];
+  /** WORD_CELL_CONTENT_CLIP: the box that clips the cell's own paragraphs
+   * (nested tables, anchored drawings and VML pictures are outside it).
+   * Absent for rotated cells, which clip all their blocks to the cell, and for
+   * suppressed merge continuations. */
+  readonly contentClipBounds?: LayoutRect;
+  /** How far `contentBounds.yPt`, where the cell's blocks start, lies below
+   * the cell content top (below the top rule and margin): a centered or
+   * bottom vAlign (§17.4.84) or ink above the first block moved the blocks
+   * down. Absent when 0 and for rotated cells. */
+  readonly blockShiftPt?: number;
+  /** Present for rotated cell text: blocks are in the local frame. */
+  readonly verticalText?: TableCellVerticalTextLayout;
 }
 
 export interface TableRowLayout extends LayoutNodeBase {
@@ -699,6 +1078,15 @@ export interface TableRowLayout extends LayoutNodeBase {
   readonly heightPt: number;
   readonly contentHeightPt: number;
   readonly repeatedHeader?: boolean;
+  /** What the row needs below its advance where a fragment of the table ends
+   * after it (its bottom rule, the outer cell spacing), for the balance of
+   * columns; absent when none. */
+  readonly closingRulePt?: number;
+  /** What the row needs above its advance where a fragment of a table with
+   * cell spacing starts with it; absent without cell spacing. */
+  readonly openingSpacingPt?: number;
+  /** {@link TableRowLayoutInput.keepNext}, for the balance of columns. */
+  readonly keepNext?: true;
 }
 
 export interface TableLayout extends LayoutNodeBase {
@@ -707,11 +1095,28 @@ export interface TableLayout extends LayoutNodeBase {
   readonly rows: readonly TableRowLayout[];
   readonly borders: readonly ResolvedBorderSegment[];
   readonly compoundBorderFrames?: readonly CompoundBorderFrameLayout[];
+  /** Clip for the table's own border pass when it differs from `clipBounds`:
+   * a page-end-clipped fragment keeps its edge-centred side strokes whole
+   * while content stays under `clipBounds`. */
+  readonly borderClipBounds?: LayoutRect;
   readonly floatingTables?: readonly FloatingTablePlacementLayout[];
   readonly resolvedFloatingTables?: readonly ResolvedFloatingTablePlacementLayout[];
   /** Point space already owned by `resolvedFloatingTables`; occurrence projection
    * must not translate those final frames a second time. */
   readonly resolvedFloatingTableCoordinateSpace?: FloatRegistryCoordinateSpace;
+  /** @internal Cell-owner host (table-owner-runs.ts): a frame-placed
+   * owner of source rows of a body, header or footer root table, never a
+   * §17.4.57 positioned table. */
+  readonly cellOwnerHost?: true;
+  /** @internal Axes of a header/footer story-root cell-owner host already in
+   * page coordinates (a page/margin frame result). Like a page-owned anchor
+   * layer, story band and occurrence translation leave those axes in place. */
+  readonly ownerHostPageAxes?: Readonly<{ horizontal: boolean; vertical: boolean }>;
+  /** @internal A positioned table (§17.4.57) of a header or footer root, in
+   * its story's coordinates (WORD_HEADER_FOOTER_POSITIONED_TABLE). It is not
+   * story flow. `exclusionBounds` is its box with the distances from text;
+   * body text of the page keeps clear of it. */
+  readonly storyPositioned?: Readonly<{ exclusionBounds: LayoutRect; overlap: 'never' | 'overlap' }>;
 }
 
 /**
@@ -746,6 +1151,9 @@ export interface FloatingTableReferenceFramesPt {
 }
 
 interface FloatRegistryEntryCorePt {
+  /** Cell-start grid frame: its wrap moves flow, not an empty carrier's
+   * paragraph-relative drawing insertion reference. */
+  readonly paragraphAnchorReference?: 'unwrapped-empty-carrier';
   readonly occurrenceId: string;
   readonly paragraphId: number;
   readonly bounds: LayoutRect;
@@ -766,6 +1174,10 @@ interface FloatRegistryEntryCorePt {
     leftPt: number;
   }>;
   readonly wrapPolygon?: readonly PointPt[];
+  /** See WrapExclusion.topEdgeInclusiveFromYPt. */
+  readonly topEdgeInclusiveFromYPt?: number;
+  /** See WrapExclusion.anchorLineExemptTopPt. */
+  readonly anchorLineExemptTopPt?: number;
 }
 
 /** Point-space snapshot used while final table-fragment float placement is
@@ -781,6 +1193,16 @@ export type FloatRegistryEntryPt =
     }>
   | Readonly<FloatRegistryEntryCorePt & {
       readonly kind: 'frame';
+      /** §17.18.104 framePr wrap projected by `frameWrapExclusionMode`.
+       * Body paragraph frames and cell-owner row hosts always state it;
+       * absent projects square. */
+      readonly exclusionMode?: 'square' | 'topAndBottom';
+      /** Body source index of a paragraph frame with a w:wrap other than
+       * none, which a tblOverlap="never" table after it in the body avoids
+       * (`word-never-table-page-displacement`). */
+      readonly avoidedByTablesAfter?: number;
+      /** WrapExclusion.dropCap. */
+      readonly dropCap?: true;
     }>;
 
 export type FloatRegistryCoordinateSpace = Exclude<
@@ -854,6 +1276,7 @@ export interface ResolvedFloatingTablePlacementLayout {
 
 export interface TextBoxLayout extends LayoutNodeBase {
   readonly kind: 'textbox';
+  readonly clipRects?: readonly LayoutRect[];
   readonly story: StoryLayout;
   /** DrawingML fontRef color inherited by runs without an explicit w:color. */
   readonly defaultTextColor?: string;
@@ -890,12 +1313,62 @@ export interface StoryLayout {
   readonly blocks: readonly PaintNode[];
   readonly advancePt: number;
   readonly diagnostics: readonly LayoutDiagnostic[];
+  /** @internal The story holds content only a page position places — a
+   * page- or margin-anchored header/footer root cell-owner host
+   * (table-owner-runs.ts), a page- or margin-anchored header/footer frame
+   * paragraph laid out with its wrap,
+   * §17.4.57 positioned tables of its tables, or a
+   * text box whose story holds such content — so its geometry depends on the
+   * placement its composer gives it
+   * (`StoryLayoutAcquisitionInput.bandTranslationPt` / `pageFrames`). */
+  readonly bandDependent?: true;
+  /** @internal The story holds a header/footer frame paragraph placed by a
+   * page or margin anchor (`pagePlacedStoryFrame`), or a positioned root table
+   * whose place depends on the page (WORD_HEADER_FOOTER_POSITIONED_TABLE); a
+   * footer then takes its band from its layout without them (body-paginator.ts
+   * layoutBandStory, WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
+  readonly pagePlacedFrames?: true;
+  /** @internal The text of this header or footer wraps around a drawing placed
+   * on the page (WORD_HEADER_ANCHOR_WRAP). */
+  readonly pagePlacedDrawings?: true;
+}
+
+/** Page-owned occurrence of one reserved separator story: the separator or
+ * continuation separator leading a page's note band
+ * (ECMA-376 §17.11.23 / §17.11.1), or the continuation notice ending a page on
+ * which a note continues (§17.18.33). The canonical reserved source is shared
+ * by every occurrence; geometry belongs to this destination page. */
+export interface NoteSeparatorLayout {
+  readonly role: 'separator' | 'continuationSeparator' | 'continuationNotice';
+  readonly source: SourceRef;
+  readonly flowBounds: LayoutRect;
+  readonly advancePt: number;
+  /** The story's acquired paragraph; it paints its own decorations only. */
+  readonly paragraph?: ParagraphLayout;
+  /** The story's later paragraphs, after {@link paragraph}, in order. */
+  readonly followingParagraphs?: readonly ParagraphLayout[];
+  /** Ink of the U+0003/U+0004 control, emitted only here. */
+  readonly rule?: Readonly<{
+    mark: 'short' | 'full';
+    source: SourceRef;
+    segment: BorderSegment;
+  }>;
 }
 
 export interface NoteLayout extends LayoutNodeBase {
+  /** One page-wide area: a common reserve and this column chunk's top offset. */
+  readonly pageArea?: Readonly<{ heightPt: number; offsetPt: number }>;
+  /** Acquisition origin for reusing equal-width shaped suffixes. */
+  readonly acquisitionSourceStart?: NoteSourceContinuation;
   readonly kind: 'note';
+  /** Scalar library rule of the modern/absent-native path. Empty when a
+   * reserved {@link leading} occurrence owns the separator. */
   readonly separator: readonly BorderSegment[];
+  readonly leading?: NoteSeparatorLayout;
   readonly story: StoryLayout;
+  /** The page's continuation notice (§17.18.33), owned by the last note of a
+   * band in which some note continues on a later page. */
+  readonly trailing?: NoteSeparatorLayout;
 }
 
 export type PaintNode = ParagraphLayout | TableLayout | DrawingLayout | TextBoxLayout | NoteLayout;
@@ -953,6 +1426,13 @@ export interface PagePaintDrawingEntry extends PagePaintEntryBase {
   readonly textBoxes: readonly TextBoxLayout[];
   /** Plain-data Canvas frames from the root to the anchor encounter. */
   readonly frames: readonly PagePaintFrame[];
+  /** Final host-paragraph clip, bypassed by page-positioned shapes in owned stories. */
+  readonly hostParagraphClip?: LayoutRect;
+  /** WORD_CELL_CONTENT_CLIP: the cell's whole exact-row clip, in the
+   * coordinates `frames` end in, for the story anchors of a layoutInCell
+   * floating drawing whose own frames carry only the block interval of that
+   * clip (page-layers.ts). Applied before the drawing's own transforms. */
+  readonly storyAnchorClip?: LayoutRect;
   /** Cumulative host placement used to undo page-owned anchor axes exactly once. */
   readonly layoutTranslationPt: PointPt;
 }
@@ -1004,10 +1484,15 @@ export interface PageSectionRegion {
   readonly columnIndexes: readonly number[];
   readonly flowDomainIds: readonly string[];
   readonly section: DeepReadonly<SectionLayoutContext>;
+  /** §17.13.6.2 bookmarks of the mark that ends the section before and is not
+   * laid out: they resolve to the start of this region. */
+  readonly openingBookmarks?: readonly string[];
 }
 
 export interface PageBookmarkStart {
   readonly name: string;
+  /** The paragraph that owns the bookmark, or the section region that opens
+   * at it (PageSectionRegion.openingBookmarks). */
   readonly nodeId: LayoutNodeId;
   readonly sectionOccurrenceId: string;
 }
@@ -1026,6 +1511,20 @@ export interface PageBorderLayout {
   readonly zOrder: 'front' | 'back';
   readonly logicalToPhysical: Matrix2DData;
   readonly segments: readonly BorderSegment[];
+}
+
+/** ECMA-376 §17.2.1 document background of one page, in physical page
+ * points. `color` is the page surface colour: whoever owns the page surface
+ * paints it once in place of the default white page fill (same geometry, so
+ * a white background is pixel-identical to no background). `commands` are the
+ * full-page background shape fills replayed above it, before every other page
+ * layer. */
+export interface PageBackgroundLayout {
+  readonly color: string | null;
+  readonly commands: readonly Extract<
+    DrawingPaintCommand,
+    { kind: 'drawingml-shape' | 'drawingml-image-fill' }
+  >[];
 }
 
 /** Physical page-space ink fixed during layout for ECMA-376 §17.6.4
@@ -1048,6 +1547,8 @@ export interface LayoutPage {
   readonly sectionRegions: readonly PageSectionRegion[];
   readonly columnSeparators: readonly ColumnSeparatorLayout[];
   readonly pageBorder: PageBorderLayout | null;
+  /** §17.2.1 document background; absent when none is displayed. */
+  readonly pageBackground?: PageBackgroundLayout;
   readonly layers: PageLayers;
   readonly readingOrder: readonly LayoutNodeId[];
   /** ECMA-376 §17.13.5 markup view only: one margin bar per line containing
@@ -1056,23 +1557,10 @@ export interface LayoutPage {
   readonly changeBars?: readonly ChangeBarLayout[];
 }
 
-export type LayoutDiagnosticCode =
-  | 'FLOW_OVERLAP'
-  | 'BOTTOM_MARGIN_INVASION'
-  | 'FLOW_DOMAIN_INVASION'
-  | 'INVALID_REFERENCE'
-  | 'INVALID_GEOMETRY'
-  | 'INVALID_VALUE'
-  | 'MISSING_RESOURCE'
-  | 'NON_CONVERGENCE'
-  | 'UNSUPPORTED_FEATURE';
-
-export interface LayoutDiagnostic {
-  readonly code: LayoutDiagnosticCode;
-  readonly severity: 'warning' | 'error';
-  readonly source?: SourceRef;
-  readonly message: string;
-}
+// Layout and resource acquisition share the public diagnostic value contract.
+// Keeping aliases here does not expose the retained layout implementation.
+export type LayoutDiagnosticCode = DocxDiagnosticCode;
+export type LayoutDiagnostic = DocxDiagnostic;
 
 export interface DocumentLayout {
   readonly pages: readonly LayoutPage[];
@@ -1082,6 +1570,9 @@ export interface DocumentLayout {
 export type CompatibilityEvidence =
   | Readonly<{ kind: 'microsoft-note'; reference: string }>
   | Readonly<{ kind: 'regression-test'; reference: string }>
+  /** Library policy with no Office measurement: the record's description must
+   * give the rationale; `reference` names the DOCX test that pins it. */
+  | Readonly<{ kind: 'library-policy'; reference: string }>
   | Readonly<{
       kind: 'office-observation';
       syntheticFixtureId: string;
@@ -1100,6 +1591,9 @@ export interface LayoutServices {
   readonly text: TextLayoutService;
   readonly images: ImageMetadataService;
   readonly math: MathMetadataService;
+  /** Immutable document-level capability for paragraph footnote continuation.
+   * Unsupported cuts fail explicitly; this does not select another renderer. */
+  readonly allowFootnoteContinuation?: boolean;
   /** Geometry-affecting vertical glyph acquisition capability. Kept separate
    * from horizontal text shaping so each service fingerprint stays truthful. */
   readonly verticalGlyphFingerprint?: string;
@@ -1118,7 +1612,25 @@ export interface NumberingMarkerShapeInput {
   readonly complexScript: boolean;
   readonly fontHint?: 'default' | 'eastAsia' | 'cs';
   readonly eastAsiaLanguage?: string;
+  /** The independent w:lang axes of numbering/paragraph-mark run properties. */
+  readonly language?: string;
+  readonly complexScriptLanguage?: string;
+  /** TextShapeRequest.canvasEastAsiaLanguage of those run properties. */
+  readonly canvasEastAsiaLanguage?: string | null;
+  /** TextShapeRequest.scriptClassLanguage of those run properties. */
+  readonly scriptClassLanguage?: string;
   readonly kerning?: boolean;
+  /** The w:position of a paragraph mark (WORD_MARK_POSITION_LINE_HEIGHT) or a
+   * numbering marker (WORD_NUMBERING_MARKER_POSITION). */
+  readonly positionPt?: number;
+  /** The level rPr is `w:vanish` (§17.9.6 + §17.3.2.41) on a tab-suffix label:
+   * the label keeps its measured width and placement, but paint and the text
+   * index skip it. Space/nothing suffixes never reach layout hidden — the
+   * parser emits them as an empty label. */
+  readonly hidden?: true;
+  /** The paragraph mark is a tracked insertion (§17.13.5.18) by this author ("" if
+   * none): the markup view shows the label as part of it. */
+  readonly insertedBy?: string;
 }
 
 export interface ParagraphLayoutInput {
@@ -1128,6 +1640,8 @@ export interface ParagraphLayoutInput {
 
 export interface AcquiredParagraphLayoutInput {
   readonly kind: 'paragraph';
+  /** See {@link ParagraphLayout.lineFrame}. */
+  readonly lineFrame?: 'block-reflected';
   readonly id: LayoutNodeId;
   readonly source: SourceRef;
   /** Source `w14:paraId`; retained for text-run projection. */
@@ -1141,6 +1655,7 @@ export interface AcquiredParagraphLayoutInput {
   readonly clipBounds?: LayoutRect;
   readonly spacing: ParagraphSpacingLayout;
   readonly contextualSpacing?: boolean;
+  readonly additiveParagraphGap?: true;
   readonly lines: readonly LineLayout[];
   readonly borders: readonly BorderSegment[];
   readonly shading?: FillPaint;
@@ -1164,7 +1679,11 @@ export interface AcquiredParagraphLayoutInput {
 }
 
 export interface TableBorderInput {
+  /** The whole painted band: strokes and the gaps between them. */
   readonly widthPt: number;
+  /** The authored w:sz width, where a compound band is wider. It weighs the
+   * border in a conflict (ECMA-376 §17.4.66). */
+  readonly strokePt?: number;
   readonly color: string;
   readonly authoredStyle: string;
 }
@@ -1188,8 +1707,9 @@ export interface TableCellBlockInput {
   readonly widowControl?: boolean;
   /** True when destination-page context can change the acquired child geometry. */
   readonly pageDependent?: boolean;
-  /** The required empty paragraph after a nested table owns no row-height ink. */
-  readonly structuralTrailing?: boolean;
+  /** The paragraph owns no cell flow: no row-height ink, no spacing and no
+   * paragraph neighbourhood (table-cell-blocks.ts cellParagraphOwnsNoFlow). */
+  readonly ownsNoCellFlow?: boolean;
 }
 
 export type TablePreferredWidthConstraint = Readonly<{
@@ -1202,6 +1722,10 @@ export interface TableColumnCellConstraint {
   readonly columnStart: number;
   readonly columnSpan: number;
   readonly preferredWidth: TablePreferredWidthConstraint | null;
+  /** §17.4.29 protects a dxa preference during AutoFit shrinking. */
+  readonly noWrap?: boolean;
+  /** Resolved §17.4.42 horizontal cell margins included in content widths. */
+  readonly horizontalMarginsPt?: number;
   readonly minContentWidthPt: number;
   readonly maxContentWidthPt: number;
 }
@@ -1223,9 +1747,39 @@ export interface TableColumnLayoutInput {
   /** Physical occurrence ceiling. `null` means the containing frame imposes
    * no width ceiling (for example, an authored fixed table nested in a cell). */
   readonly availableWidthPt: number | null;
+  /** The outer-cell margin portion of the physical AutoFit ceiling. */
+  readonly outerMarginAllowancePt?: number;
+  /** WORD_AUTOFIT_CONTENT_COLUMN_GROWTH: let unpreferred content columns grow
+   * past the saved grid toward their maximum content width; 'nonbinding'
+   * only when every maximum fits the ceiling together. */
+  readonly growUnpreferredColumns?: boolean | 'nonbinding';
+  /** WORD_AUTOFIT_CONTENT_RESOLUTION: resolve the columns from content and
+   * preferred widths, without the saved grid. */
+  readonly contentResolution?: boolean;
+  /** Half the table's outer rules, which the ceiling holds beside the grid
+   * (compatibility mode 15). */
+  readonly contentResolutionCeilingInsetPt?: number;
+  /** Whether the ceiling of an automatic table is a measured one; a table
+   * that would bind another ceiling is outside the rule. */
+  readonly contentResolutionCeilingEstablished?: boolean;
+  /** A top-level table (WORD_AUTOFIT_CONTENT_RESOLUTION): its spans may ask
+   * for their content on one line, and an absolute preferred table width is
+   * not held to the ceiling. */
+  readonly contentResolutionTopLevel?: boolean;
+  /** WORD_TABLE_CELL_SPACING_GEOMETRY: gaps are outside solver cell boxes. */
+  readonly separatedCellSpacingPt?: number;
+  /** Width of the uniform table border rule of the spaced geometry. */
+  readonly separatedBorderPt?: number;
+  /** The side-rule inset of the cell around a nested spaced table. */
+  readonly separatedHostInsetPt?: number;
+  /** The text band the intrinsic maxima were capped at; a 'nonbinding'
+   * fit must stay strictly inside it, so no maximum was capped. */
+  readonly contentBandPt?: number;
   readonly gridWidthsPt: readonly number[];
   readonly gridWidthKeys?: readonly (string | null)[];
   readonly tablePreferredWidthPt: number | null;
+  /** The preferred table width is a share of its container. */
+  readonly tablePreferredWidthRelative?: boolean;
   readonly rows: readonly TableColumnRowConstraint[];
 }
 
@@ -1261,17 +1815,34 @@ export interface TableRowFormatInput {
   readonly height: TableRowHeightInput | null;
   /** Effective CT_OnOff values after table-style and direct row resolution. */
   readonly cantSplit: boolean;
+  /** The row is cut at a page as LibreOffice cuts it (DOCX never sets it): a
+   * row overflowing a fragment only by its appended bottom rule is cut so the
+   * rule fits instead of moving whole. */
+  readonly cutsInPlace?: true;
   readonly repeatedHeader: boolean;
   readonly cellSpacingPt: number;
   readonly justification: string | null;
   readonly exception: TableRowExceptionInput | null;
-  readonly cells: readonly { readonly marginsPt: TableCellMarginsInput }[];
+  readonly cells: readonly {
+    readonly marginsPt: TableCellMarginsInput;
+    /** Null unless the effective margin comes from an authored/inherited
+     * legacy left element. Defaults and logical margins are unmeasured. */
+    readonly originLeftMarginPt?: number | null;
+    /** True only when parser provenance shows that no cell, exception, table
+     * or style layer authors a left/right margin. */
+    readonly horizontalMarginsOmitted?: boolean;
+    /** True only when parser provenance shows that every layer authors its
+     * horizontal margins, if at all, as dxa legacy left/right elements. */
+    readonly dxaHorizontalMarginsOnly?: boolean;
+  }[];
 }
 
 /** Immutable parser/model projection consumed by table acquisition. */
 export interface TableFormatInput {
   readonly effectiveStyleId: string | null;
   readonly ordinaryFlow: boolean;
+  /** The producer supplies the indent as the physical outer table edge. */
+  readonly outerEdgeIndent?: boolean;
   /** Parser-owned ECMA-376 §17.4.37 logical table membership. */
   readonly logicalSequenceId?: string | null;
   readonly logicalRowOffset?: number;
@@ -1281,8 +1852,15 @@ export interface TableFormatInput {
   readonly firstRowException: TableRowExceptionInput | null;
 }
 
-/** Parser-independent positioning facts retained from §17.4.57 `<w:tblpPr>`. */
+/** Parser-independent positioning facts from §17.4.57 `<w:tblpPr>` or an
+ * acquired homogeneous cell-owned grid frame. */
 export interface FloatingTablePositionInput {
+  /** A grid frame at its host cell's insertion cursor. The following paragraph
+   * may select its page, but its before-spacing is not this vertical anchor. */
+  readonly textAnchor?: 'cell-start';
+  /** Bounded acquired grid-frame policy: the host content band determines
+   * alignment independently of fixed grid ink. Not a general AUTO-width rule. */
+  readonly widthBasis?: 'host-cell-content';
   readonly leftFromTextPt: number;
   readonly rightFromTextPt: number;
   readonly topFromTextPt: number;
@@ -1294,13 +1872,28 @@ export interface FloatingTablePositionInput {
   readonly yPt: number;
   readonly xAlign?: string;
   readonly yAlign?: string;
+  /** WORD_POSITIONED_TABLE_MARGIN_HANG, added to the resolved left edge. */
+  readonly hangPt?: number;
 }
 
 export interface TableCellLayoutInput {
   readonly id: LayoutNodeId;
   readonly source: SourceRef;
+  /** For a continuation that opens its merge in a page fragment: the row
+   * exception borders of the row that opens the merge in the source, which
+   * govern its rules in place of its own row's. */
+  readonly mergeOpenerExceptionBorders?: TableEdgeInputs | null;
   readonly columnStart: number;
   readonly columnSpan: number;
+  /** @internal The content height of the cell box its layoutInCell anchors
+   * position against (table-acquisition.ts layoutInCellAnchorCellHeightPt),
+   * carried to page-dependent block reacquisition. Absent when 0; null when
+   * the cell has no cell box. */
+  readonly anchorCellContentHeightPt?: number | null;
+  /** @internal A cell of a fragment of a row split across pages
+   * (table-pagination.ts partialRow): its overlays keep the frames they had
+   * before `word-layout-in-cell-reference-box`. */
+  readonly splitRowFragment?: true;
   readonly verticalMerge: 'none' | 'restart' | 'continue';
   readonly margins: Readonly<{
     topPt: number;
@@ -1311,7 +1904,27 @@ export interface TableCellLayoutInput {
   readonly vAlign: 'top' | 'center' | 'bottom';
   readonly background?: FillPaint;
   readonly borders: TableEdgeInputs;
+  /** ECMA-376 §17.4.73 / §17.4.79 cell diagonals (outside edge conflict
+   * resolution). Absent when the cell authors neither. */
+  readonly diagonalBorders?: Readonly<{
+    tl2br: TableBorderInput | null;
+    tr2bl: TableBorderInput | null;
+  }>;
   readonly blocks: readonly TableCellBlockInput[];
+  /** LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP: set only on the cells of a
+   * recovered fragment. A layoutInCell containment interval whose own extent
+   * exceeds it shapes neither the fragment's admission nor this cell's flow
+   * (no downward text offset; the row still grows to the limit); its drawing keeps its position
+   * and is clipped with the fragment. */
+  readonly recoveryContainmentLimitPt?: number;
+  /** ECMA-376 §17.4.72 rotated cell text. Blocks were acquired with
+   * `lineLengthPt` as their line width; the cell requires
+   * `requiredLineLengthPt` of physical content height. */
+  readonly verticalText?: Readonly<{
+    mode: TableCellVerticalMode;
+    lineLengthPt: number;
+    requiredLineLengthPt: number;
+  }>;
 }
 
 export interface TableRowLayoutInput {
@@ -1319,20 +1932,47 @@ export interface TableRowLayoutInput {
   readonly source: SourceRef;
   readonly logicalRowIndex: number;
   readonly cantSplit: boolean;
+  /** See {@link TableRowFormatInput.cutsInPlace}. */
+  readonly cutsInPlace?: true;
+  /** §17.4.80 trHeight; of an atLeast row its least height with the cell
+   * margins (WORD_AT_LEAST_ROW_HEIGHT_CELL_MARGINS). */
   readonly heightPt: number | null;
   readonly heightRule: 'auto' | 'atLeast' | 'exact';
+  /** Not DocxCompatProfile.rowMinimumInsideCellMargins: the least height
+   * counts once for a row that is cut, not for each of its parts. */
+  readonly minimumOfWholeRow?: true;
   /** Effective §17.4.43/.44/.45 dxa spacing for this row. */
   readonly cellSpacingPt: number;
   /** §17.4.39 table-level border exception for this row, if authored. */
   readonly exceptionBorders: TableEdgeInputs | null;
+  /** WORD_TABLE_CELL_SPACING_GEOMETRY, selected before acquisition. Independent
+   * cell borders occupy this width inside each cell box. */
+  readonly spacingGeometry?: Readonly<{ borderPt: number }>;
+
   /** Effective §17.4.27/.26 row alignment. */
   readonly alignment: 'left' | 'center' | 'right';
-  /** Effective table indent after Word's first-row tblPrEx rule. In an adjacent
+  /** Signed leading-axis origin translation after first-row tblPrEx and the
+   * measured margin-hang rule. In an adjacent
    * §17.4.37 group this is re-oriented into the group frame by the union
    * builder, so no separate physical-indent field is retained here. */
   readonly indentPt: number;
   readonly cells: readonly TableCellLayoutInput[];
   readonly repeatedHeader: boolean;
+  /** The first paragraph of the first cell has keepNext (WORD_KEEP_NEXT_ROW). */
+  readonly keepNext?: true;
+  /** Cell-owner row carrier (table-owner-runs.ts): a plain snapshot
+   * of the leading logical-cell paragraph's parsed framePr and its source,
+   * present only on rows of a body, header or footer root table
+   * (tableRowsElectCarriers). A source fact only; owner runs and placement
+   * are resolved downstream. */
+  readonly ownerCarrier?: TableRowOwnerCarrier;
+}
+
+/** The framePr of a row's leading logical-cell paragraph and that paragraph's
+ * complete source. The paragraph itself remains ordinary cell content. */
+export interface TableRowOwnerCarrier {
+  readonly framePr: FramePr;
+  readonly source: SourceRef;
 }
 
 export interface TableLayoutInput {
@@ -1349,6 +1989,20 @@ export interface TableLayoutInput {
   readonly columnWidthKeys?: readonly (string | null)[];
   readonly borders: TableEdgeInputs;
   readonly rows: readonly TableRowLayoutInput[];
+  /** Cell-owner host segment (table-owner-runs.ts): the carrier shared by
+   * the owner run these rows form. Present only on a projected
+   * host segment, which its owning domain places out of ordinary flow. */
+  readonly ownerHost?: TableRowOwnerCarrier;
+  /** Cell-owner segment projection (table-owner-runs.ts ownerSegmentInput):
+   * the `logicalRowIndex` of a segment's first own row when that row, after
+   * the source table's first row, holds a vMerge continuation. In this input's
+   * grid such a continuation with no merged cell above it opens its merge
+   * region as an empty owner (table.ts gridMergeRole). The logical row index,
+   * not the row id, names it: every occurrence input pagination derives from
+   * the row (a cut fragment with its own fragment id, a page-dependent
+   * reacquisition, a bounded track window) keeps the source logical index,
+   * which is unique within one input. Absent on every other input. */
+  readonly segmentOpeningLogicalRowIndex?: number;
 }
 
 export type FlowBlockInput = ParagraphLayoutInput | TableLayoutInput;
@@ -1361,6 +2015,20 @@ export interface FlowContainer {
   /** Text boxes lay out complete overflow before applying bodyPr clipping or
    * spAutoFit to the outer frame. Other stories remain capacity-bounded. */
   readonly capacity?: 'bounded' | 'unbounded';
+  /** Authored DrawingML inline wrapping policy for text-box paragraphs. */
+  readonly noWrap?: boolean;
+  /** With `noWrap`: ParagraphPlacement.noWrapMaximumWidthPt of its paragraphs. */
+  readonly noWrapMaximumWidthPt?: number;
+  /** Upright inline math in a quarter-turn DrawingML WordArt frame. */
+  readonly quarterTurnMath?: boolean;
+  /** The story is laid out in a quarter-turned (vertical bodyPr) text box. */
+  readonly quarterTurned?: boolean;
+  /** A horizontal text box inside a quarter-turned frame (its host's story is
+   * rotated), so its lines are physically turned though it is not. */
+  readonly withinRotatedFrame?: boolean;
+  /** The bodyPr frame's line metrics (WORD_VERTICAL_LINE_CENTRED_BOX).
+   * Stacked WordArt uses a quarter turn for projection only. */
+  readonly verticalFrameLines?: 'rotated' | 'upright';
 }
 
 export interface FlowCursor extends PointPt {}
@@ -1401,4 +2069,46 @@ export interface BlockLayoutAlgorithms {
     placement: FlowBlockPlacement,
     services: LayoutServices,
   ): BlockLayoutResult<TableLayout>;
+}
+
+/** Effective private VML parser facts, projected before layout acquisition. */
+/** Parser-private DrawingML text-body facts of a shape, carried to layout
+ * beside the public ShapeRun (not part of the public model). */
+export interface ShapeTextBodyAcquisitionFacts {
+  /** ECMA-376 §21.1.2.1.1 bodyPr@horzOverflow (§20.1.10.69 "overflow" |
+   *  "clip"); absent ⇒ "overflow". */
+  readonly textHorzOverflow?: string | null;
+  /** ECMA-376 §21.1.2.1.1 bodyPr@vertOverflow (§20.1.10.84 "overflow" |
+   *  "ellipsis" | "clip"); absent ⇒ "overflow". */
+  readonly textVertOverflow?: string | null;
+}
+
+export interface VmlShapeAcquisitionFacts {
+  /** Cumulative group vector effect in points relative to the leaf origin. */
+  readonly vmlGroupTransform?: readonly [number, number, number, number, number, number];
+  readonly vmlSkew?: Readonly<{
+    offset: NonNullable<import('../types.js').ShapeRun['vmlShadow']>['offset'];
+    origin: readonly [number, number];
+    matrix: readonly [number, number, number, number, number, number];
+    absolutePerspective: boolean;
+  }>;
+  readonly vmlEdgeStrokes?: readonly Readonly<{
+    edge: 'left' | 'top' | 'right' | 'bottom' | 'column';
+    color: string;
+    widthPt: number;
+    dash?: string | null;
+    cap?: 'butt' | 'square' | 'round' | null;
+    join: 'miter' | 'bevel' | 'round';
+    miterLimit: number;
+    compound?: string | null;
+    image?: Extract<import('../types.js').ShapeFill, { fillType: 'image' }> | null;
+    pattern?: import('@silurus/ooxml-core').Duotone | null;
+  }>[];
+  readonly vmlStrokeFill?: Extract<import('../types.js').ShapeFill, { fillType: 'image' }>;
+  readonly vmlStrokePattern?: import('@silurus/ooxml-core').Duotone;
+  readonly vmlInsetPen?: boolean;
+  readonly vmlConcentricGradient?: boolean;
+  readonly vmlTextRects?: Array<[number, number, number, number]>;
+  /** The text body is a legacy `<v:textbox>` (Part 4 §19.1.2.22), not `<wps:txbx>`. */
+  readonly vmlTextBox?: boolean;
 }

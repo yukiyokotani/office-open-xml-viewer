@@ -1,3 +1,4 @@
+import { normalizeXlsxWorksheetPolicy } from './internal/worksheet-policy.js';
 import { serializeWorkerError } from '@silurus/ooxml-core/worker';
 import { parseDelimitedWorksheet } from './delimited-text.js';
 import type {
@@ -8,7 +9,10 @@ import type {
 self.onmessage = (event: MessageEvent<DelimitedTextParseRequest>): void => {
   const request = event.data;
   try {
-    const { workbook, worksheet } = parseDelimitedWorksheet(request.data, request.options);
+    const policy = normalizeXlsxWorksheetPolicy({
+      xlsxWorksheetLimits: request.worksheetPolicy?.worksheet,
+    });
+    const { workbook, worksheet } = parseDelimitedWorksheet(request.data, request.options, policy, request.internalLimitScale);
     const worksheetJson = new TextEncoder().encode(JSON.stringify(worksheet)).buffer as ArrayBuffer;
     const response: DelimitedTextParseResponse = {
       type: 'delimitedTextParsed',

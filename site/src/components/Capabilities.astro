@@ -3,10 +3,11 @@ const cols = [
   {
     name: 'DOCX', ext: '.docx', color: 'var(--docx)',
     items: [
-      'Paginated layout with headers, footers & sections',
+      'Paginated layout with headers, footers, sections, page backgrounds & continued notes',
       'Complex tables with borders, fills & merged cells',
       'Adaptive large-image display, optional TIFF decoding and DrawingML shapes with image fills',
       'CJK typography: ruby, vertical writing & line grids',
+      'Text outline, shadow, emboss and imprint effects; heading outline with page numbers',
       'Math equations, classic charts and optional ChartEx / 3-D / Region Map rendering',
       'Tracked-change markup, text / element context, progressive virtualized scroll, zoom, find & links',
     ],
@@ -15,9 +16,9 @@ const cols = [
     name: 'XLSX', ext: '.xlsx', color: 'var(--xlsx)',
     items: [
       'Multi-sheet workbooks with frozen panes & outlines',
-      'Cached formulas, dates and Excel number formats',
+      'Cached formulas, dates and Excel number formats in a chosen regional format',
       'Classic charts, optional ChartEx / 3-D / Region Maps, sparklines and conditional formatting',
-      'Adaptive large-image display, optional TIFF decoding, drawing shapes and styled slicers',
+      'Adaptive large-image display, optional TIFF decoding, drawing shapes with vertical text and styled slicers',
       'Pivot metadata, comments and CJK cell text',
       'Multiple-area selection, range / element context, TSV copy, find, internal links, zoom & drag-resize',
     ],
@@ -46,8 +47,11 @@ const cols = [
     </div>
   ))}
 </div>
+<p class="caps-legacy">Optional, experimental: read .odp, .odt and .ods with the <a href="/opendocument">OpenDocument add-on</a>, and a supported subset of .doc, .xls and .ppt with the <a href="/legacy-office">legacy Office add-on</a>. Some unsupported legacy structures reject the file.</p>
 
 <style>
+  .caps-legacy { margin: 20px 0 0; color: var(--text-dim); font-size: 13px; }
+  .caps-legacy a { text-decoration: underline; text-underline-offset: 3px; }
   .caps-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 0; margin-top: 48px; border-top: 1px solid var(--border-bright); }
   .caps-col {
     grid-column: span 4;

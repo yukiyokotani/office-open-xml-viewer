@@ -1,38 +1,49 @@
+import { inheritCellFontLanguage } from './internal/cell-font-language.js';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import {
   XlsxWorkbook,
+  acquireXlsxWorksheetPreview,
+  retainXlsxWorksheetReference,
   loadXlsxSheetSource,
   prepareXlsxViewerRowHeights,
   releaseXlsxViewerProjection,
   retainXlsxViewerFonts,
 } from './workbook.js';
 import type { LoadOptions } from './workbook.js';
-import type { Cell, Hyperlink, Row, ViewportRange, Worksheet, XlsxChromeColors, XlsxComment } from './types.js';
+import type { ViewportRange, Worksheet, XlsxChromeColors, XlsxComment } from './types.js';
 import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
-import { nextVisibleIndex, resolveVisibleIndex, countVisible, zoomStepScale, anchoredZoomOffset, openExternalHyperlink, nextZoomStep, prevZoomStep, fitScale } from '@silurus/ooxml-core';
+import { nextVisibleIndex, resolveVisibleIndex, countVisible, anchoredZoomOffset, openExternalHyperlink, nextZoomStep, prevZoomStep, fitScale } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
   resolveCanvasViewerMode,
   type CanvasViewerRenderMode,
 } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
-import type { ReadOnlyCommentThread } from '@silurus/ooxml-core/internal/read-only-comment-contract';
 import {
   HEADER_W,
   HEADER_H,
-  pxToColWidth,
-  pxToRowHeight,
   invalidateAutoRowHeights,
-  derivedAutoRowHeights,
+  invalidateSheetRenderCache,
   getGridGeometryForWorksheet,
   rtlMirrorX,
 } from './renderer.js';
-import { findListValidationAt } from './data-validation.js';
-import { formatA1, parseA1 } from './a1.js';
-import { resolveXlsxInternalHyperlink } from './internal-hyperlink.js';
+import { parseA1 } from './a1.js';
+import { inheritWorksheetPreviewBounds } from './internal/worksheet-content-bounds.js';
+import { inheritWorksheetPolicy } from './worksheet-policy-context.js';
+import {
+  anchorBaselinePreviewBlocker,
+  viewportPreviewBlocker,
+  type ViewportPreviewBlocker,
+} from './internal/worksheet-preview-eligibility.js';
+import {
+  bindInitialAnchorSizes,
+  captureInitialAnchorSizes,
+  initialAnchorRowCoverage,
+  releaseInitialAnchorSizeReference,
+  type InitialAnchorSizeReference,
+} from './internal/initial-anchor-sizes.js';
 import type {
   CellAddress,
-  XlsxSelectionArea,
   XlsxSelectionContext,
-  XlsxSelectionContextCell,
   XlsxSelectionContextOptions,
   XlsxElementContext,
   XlsxSelectionInput,
@@ -41,50 +52,38 @@ import type {
 import {
   hitTestXlsxElementContext,
   limitXlsxElementContext,
-  projectXlsxElementContext,
   type XlsxElementHitViewport,
 } from './element-context.js';
 import {
-  MAX_SELECTION_CONTEXT_CELLS,
-  MAX_SELECTION_CONTEXT_TEXT_CHARACTERS,
-  areaContainsCell,
   normalizeSelectionState,
-  selectionCoordinateCountUpperBound,
   selectionStateFromReference,
   selectionStatesEqual,
 } from './selection.js';
 export type { CellAddress } from './selection.js';
-import { XlsxFindController, type FindCell, type XlsxMatchLocation } from './find.js';
-import { computeCommentPopupPosition } from './comment-popup.js';
+import type { XlsxMatchLocation } from './find.js';
 import type { XlsxCommentsOptions } from './comment-card.js';
+import { withViewerRenderContext } from './worker-protocol.js';
+import { SheetViewEdits } from './internal/viewer/sheet-view-edits.js';
+import { OutlineGutter } from './internal/viewer/outline-gutter.js';
+import { SheetTabBar } from './internal/viewer/sheet-tab-bar.js';
+import { ZoomControl } from './internal/viewer/zoom-control.js';
+import { ValidationPanel } from './internal/viewer/validation-panel.js';
+import { HyperlinkDispatcher } from './internal/viewer/hyperlink-dispatcher.js';
+import { FindAdapter } from './internal/viewer/find-adapter.js';
+import { CopyController, legacyDocumentCopy } from './internal/viewer/copy-controller.js';
+import { SelectionInput, type ViewportGeometry } from './internal/viewer/selection-input.js';
+import { SelectionOverlay } from './internal/viewer/selection-overlay.js';
+import { SelectionNotifier } from './internal/viewer/selection-notifier.js';
+import { SelectionContextReader } from './internal/viewer/selection-context.js';
+import { ChromeTheme } from './internal/viewer/chrome-theme.js';
 import {
-  computeValidationPanelPosition,
-  type ResolvedList,
-} from './validation-list.js';
-import { withViewerRenderContext, type WireSizeOverrides } from './worker-protocol.js';
-import {
-  buildOutlineLayout,
-  toggleGroupHidden,
-  levelButtonHidden,
-  rowBands,
-  colBands,
-  summaryAfterFor,
-  gutterExtentPx,
-  outlineBracketSegments,
-  outlineLevelButtonCenterPx,
-  outlinePaneClipRect,
-  OUTLINE_BUTTON_PX,
-  OUTLINE_LANE_PX,
-  type BandOutline,
-  type OutlineGroup,
-  type OutlineLayout,
-  type OutlineAxis,
-} from './outline.js';
-import {
-  GridGeometry,
-  MAX_WORKSHEET_COL,
-  MAX_WORKSHEET_ROW,
-} from './internal/grid-geometry.js';
+  COMMENT_POPUP_MAX_H,
+  COMMENT_POPUP_MAX_W,
+  CommentPopup,
+  createCommentMap,
+} from './internal/viewer/comment-popup.js';
+import type { OutlineAxis } from './outline.js';
+import { GridGeometry } from './internal/grid-geometry.js';
 import {
   SheetAcquisition,
   SheetRenderDispatcher,
@@ -95,8 +94,12 @@ import {
 } from './internal/sheet-viewer-runtime.js';
 import { CanvasSurface, SheetOverlayHost } from './internal/sheet-surface.js';
 import { withXlsxRenderCommitGuard } from './render-orchestrator.js';
-import { selectionAutoScrollVelocity } from './selection-auto-scroll.js';
-import { worksheetContentBounds } from './internal/worksheet-content-bounds.js';
+import { PartFailureDelivery, prepareErrorPlaceholder } from '@silurus/ooxml-core/internal/part-failures';
+import { xlsxPartFailureLog, type XlsxPartFailure, type XlsxSheetPartFailure } from './part-failures.js';
+import {
+  DEFAULT_WORKSHEET_CONTENT_MINIMUMS,
+  worksheetContentBounds,
+} from './internal/worksheet-content-bounds.js';
 import type { XlsxSheetLoadOptions } from './delimited-text.js';
 
 export type { XlsxSheetLoadOptions } from './delimited-text.js';
@@ -104,56 +107,20 @@ export type { XlsxSheetLoadOptions } from './delimited-text.js';
 const borrowedWorkbookOption = Symbol('XlsxViewer.borrowedWorkbook');
 /** @internal Shared source-loading hook for the two XLSX viewer facades. */
 const loadXlsxViewerSource = Symbol('XlsxViewer.loadSource');
-type XlsxCommentUiRuntime = typeof import('./comment-ui-runtime.js');
-let xlsxCommentUiRuntimePromise: Promise<XlsxCommentUiRuntime> | undefined;
-
-function loadXlsxCommentUiRuntime(): Promise<XlsxCommentUiRuntime> {
-  return xlsxCommentUiRuntimePromise ??= import('./comment-ui-runtime.js');
-}
-
 // Re-exported for the existing xlsx zoom tests (resize-zoom.test.ts imports it
 // from this module) and any consumer that referenced it here before it moved to
 // @silurus/ooxml-core. The single source of truth is core (design §5.2).
 export { zoomStepScale } from '@silurus/ooxml-core';
-
-/** Delay (ms) before a hovered comment popup appears. A short hover dwell
- *  prevents the popup from flickering while the cursor sweeps across many
- *  commented cells; ~150ms is the common tooltip-show threshold (responsive yet
- *  long enough to suppress transient passes). Excel itself uses a comparable
- *  short hover delay before showing a note. */
-const COMMENT_POPUP_DELAY_MS = 150;
-/** Max width of the comment popup body (CSS px). */
-const COMMENT_POPUP_MAX_W = 280;
-/** Max height before the body scrolls/clips (CSS px). */
-const COMMENT_POPUP_MAX_H = 200;
 
 /** Max width of the list-validation dropdown panel (CSS px). */
 const VALIDATION_PANEL_MAX_W = 240;
 /** Max height before the value list scrolls (CSS px). */
 const VALIDATION_PANEL_MAX_H = 200;
 
-const TAB_BAR_H = 30;
-// Magnetic dead zone around the slider's 100% center notch. This is measured in
-// slider-position units rather than scale points because the two halves map
-// different scale spans (zoomMin→1 and 1→zoomMax); a position radius therefore
-// gives the thumb the same physical attraction distance from either direction.
-const ZOOM_SLIDER_100_SNAP_RADIUS = 2;
-// Footer chrome stays in screen pixels: sheet zoom scales grid cells and their
-// row/column headers, but must not resize the tab-navigation controls.
-const TAB_NAV_W = HEADER_W;
-// Gap between adjacent sheet tabs. The first tab also gets this much leading
-// space so it is offset from the row-header boundary by the same margin that
-// separates tabs from each other.
-const TAB_GAP = 1;
 let nextViewerProjectionId = 1;
 
 /** How {@link XlsxViewer} presents hidden sheets (`<sheet state>`, §18.2.19). */
 export type HiddenSheetMode = 'show' | 'skip' | 'dim';
-
-/** `'dim'`-mode tab opacity: hidden/veryHidden tabs are greyed but selectable.
- *  A UI-presentation default (ECMA-376 defines no hidden-tab rendering); mirrors
- *  the named pptx `DEFAULT_HIDDEN_DIM` constant. */
-const HIDDEN_TAB_DIM_OPACITY = 0.45;
 
 /** Marker attribute on the single injected viewer stylesheet, so the module-
  *  level injector is idempotent and destroy() can leave it in place. */
@@ -198,22 +165,6 @@ function ensureViewerStyleInjected(ownerDocument: Document): void {
   ownerDocument.head.appendChild(style);
 }
 
-const XLSX_CHROME_COLOR_PROPERTIES = {
-  background: '--ooxml-xlsx-chrome-background',
-  surface: '--ooxml-xlsx-chrome-surface',
-  mutedSurface: '--ooxml-xlsx-chrome-surface-muted',
-  text: '--ooxml-xlsx-chrome-text',
-  mutedText: '--ooxml-xlsx-chrome-text-muted',
-  border: '--ooxml-xlsx-chrome-border',
-  selectedSurface: '--ooxml-xlsx-chrome-selection-background',
-  accent: '--ooxml-xlsx-chrome-accent',
-} as const satisfies Record<keyof XlsxChromeColors, string>;
-
-function sameChromeColors(left: XlsxChromeColors, right: XlsxChromeColors): boolean {
-  return Object.keys(XLSX_CHROME_COLOR_PROPERTIES).every((key) =>
-    left[key as keyof XlsxChromeColors] === right[key as keyof XlsxChromeColors]);
-}
-
 export interface XlsxSheetViewerOptions extends LoadOptions {
   /** Adaptive decoded-raster memory policy for visible worksheet paints. */
   imageResources?: import('@silurus/ooxml-core').ImageResourceOptions;
@@ -231,6 +182,21 @@ export interface XlsxSheetViewerOptions extends LoadOptions {
    * disabled.
    */
   showScrollbars?: boolean;
+  /**
+   * Minimum number of worksheet rows included in the grid and fit calculations.
+   * Content, drawings, and frozen panes can extend it further. Default: 50.
+   */
+  minRows?: number;
+  /**
+   * Minimum number of worksheet columns included in the grid and fit
+   * calculations. Content, drawings, and frozen panes can extend it further.
+   * Default: 26.
+   */
+  minCols?: number;
+  /** Additional blank rows after the resolved grid extent. Default: 30. */
+  marginRows?: number;
+  /** Additional blank columns after the resolved grid extent. Default: 10. */
+  marginCols?: number;
   /** Lower/upper bounds for the zoom slider as scale factors. Default 0.1–4
    *  (10%–400%, matching Excel's zoom range). Also the clamp range for the IX9
    *  {@link ZoomableViewer} zoom contract ({@link XlsxViewer.setScale} etc.). */
@@ -270,6 +236,22 @@ export interface XlsxSheetViewerOptions extends LoadOptions {
    * trap, not a reliably classified OOM.
    */
   onError?: (err: Error) => void;
+  /**
+   * Replacement text for the `Sheet "…" could not be displayed` placeholder of
+   * a sheet whose part failed to parse (#1974). Static text, or a function of
+   * the failure evaluated on the main thread (also in worker mode; it may run
+   * on every repaint of that sheet). `detail: null` hides the detail line.
+   * Ignored for healthy sheets and the neutral dialogsheet notice.
+   */
+  errorPlaceholder?: import('@silurus/ooxml-core').ErrorPlaceholderOption<XlsxSheetPartFailure>;
+  /**
+   * Called once per loaded workbook for each failed package part (#1974): a
+   * broken shared part before `load()` resolves, and a broken sheet when its
+   * model is first loaded (sheets are parsed lazily, on display). Never routed
+   * to `onError`; `load()` still resolves. The same records are available from
+   * `partFailures`.
+   */
+  onPartFailure?: (failure: Readonly<XlsxPartFailure>) => void;
   /** Called with the canonical selection state whenever it actually changes. */
   onSelectionStateChange?: (selection: XlsxSelectionState | null) => void;
   /**
@@ -346,7 +328,11 @@ export interface XlsxSheetViewerOptions extends LoadOptions {
    * {@link XlsxViewer.setHiddenSheetMode} setter. Mirrors pptx `hiddenSlideMode`.
    */
   hiddenSheetMode?: HiddenSheetMode;
-  /** Called after viewport movement with logical CSS-pixel offsets. */
+  /** Called after viewport movement with logical CSS-pixel offsets. In worker
+   * mode it is also called once when a frame that lagged behind scrolling
+   * lands and moves the cell geometry reported by getCellViewportRect() /
+   * getCellAt(), even if the offset itself is unchanged, so overlays refreshed
+   * from this callback stay aligned with the painted sheet. */
   onViewportChange?: (offset: XlsxViewportOffset) => void;
 }
 
@@ -357,9 +343,80 @@ export interface XlsxViewerOptions extends XlsxSheetViewerOptions {
   showZoomSlider?: boolean;
 }
 
+/** Every {@link LoadOptions} field a self-loading Viewer must forward to
+ *  {@link XlsxWorkbook}. Mapping over `keyof LoadOptions` makes a newly added
+ *  load option a type error here until it is forwarded, so the viewer path
+ *  cannot silently drop it while the workbook API honours it (#1917). */
+type ForwardedViewerLoadOptions = {
+  [K in Exclude<keyof Required<LoadOptions>, 'legacyXls' | 'ods'>]: LoadOptions[K] | undefined;
+};
+
+/** Project viewer options onto the workbook load contract. Validation and
+ *  normalization (e.g. `xlsxWorksheetLimits`) stay owned by the workbook load,
+ *  so both entry points accept and reject exactly the same values. */
+function viewerLoadOptions(opts: LoadOptions, mode: 'main' | 'worker'): LoadOptions {
+  const forwarded: ForwardedViewerLoadOptions = {
+    password: opts.password,
+    fonts: opts.fonts,
+    ...removedUseGoogleFonts(opts),
+    cjkFallback: opts.cjkFallback,
+    regionalFormat: opts.regionalFormat,
+    maxZipEntryBytes: opts.maxZipEntryBytes,
+    resourceLimits: opts.resourceLimits,
+    xlsxWorksheetLimits: opts.xlsxWorksheetLimits,
+    debug: opts.debug,
+    onResourceMetrics: opts.onResourceMetrics,
+    workerTimeoutMs: opts.workerTimeoutMs,
+    wasmUrl: opts.wasmUrl,
+    math: opts.math,
+    threeD: opts.threeD,
+    regionMap: opts.regionMap,
+    chartEx: opts.chartEx,
+    tiff: opts.tiff,
+    mode,
+  };
+  return {
+    ...forwarded,
+    ...(opts.legacyXls === undefined ? undefined : { legacyXls: opts.legacyXls }),
+    ...(opts.ods === undefined ? undefined : { ods: opts.ods }),
+  };
+}
+
 type InternalXlsxViewerOptions = (XlsxViewerOptions | XlsxSheetViewerOptions) & {
   [borrowedWorkbookOption]?: XlsxWorkbook;
 };
+
+interface GridExtentOptions {
+  readonly minRows: number;
+  readonly minCols: number;
+  readonly marginRows: number;
+  readonly marginCols: number;
+}
+
+function gridExtentOption(value: number | undefined, fallback: number, name: string): number {
+  const resolved = value ?? fallback;
+  if (!Number.isSafeInteger(resolved) || resolved < 0) {
+    throw new TypeError(`${name} must be a non-negative safe integer`);
+  }
+  return resolved;
+}
+
+function resolveGridExtentOptions(options: XlsxSheetViewerOptions): GridExtentOptions {
+  return {
+    minRows: gridExtentOption(
+      options.minRows,
+      DEFAULT_WORKSHEET_CONTENT_MINIMUMS.minRows,
+      'minRows',
+    ),
+    minCols: gridExtentOption(
+      options.minCols,
+      DEFAULT_WORKSHEET_CONTENT_MINIMUMS.minCols,
+      'minCols',
+    ),
+    marginRows: gridExtentOption(options.marginRows, 30, 'marginRows'),
+    marginCols: gridExtentOption(options.marginCols, 10, 'marginCols'),
+  };
+}
 
 export interface XlsxViewportOffset {
   /** Horizontal CSS-pixel offset from the logical start edge (column A side). */
@@ -389,238 +446,10 @@ export type XlsxCopyResult =
   | Readonly<{ status: 'clipboard-unavailable' }>
   | Readonly<{ status: 'clipboard-denied' }>;
 
-type SelectionInterval = Readonly<{ first: number; last: number }>;
+export { resizeHitIndex } from './internal/viewer/selection-input.js';
 
-function mergeSelectionIntervals(intervals: readonly SelectionInterval[]): SelectionInterval[] {
-  const sorted = [...intervals].sort((a, b) => a.first - b.first || a.last - b.last);
-  const merged: SelectionInterval[] = [];
-  for (const interval of sorted) {
-    const previous = merged.at(-1);
-    if (!previous || interval.first > previous.last + 1) {
-      merged.push({ ...interval });
-    } else if (interval.last > previous.last) {
-      merged[merged.length - 1] = { first: previous.first, last: interval.last };
-    }
-  }
-  return merged;
-}
-
-function intervalContains(intervals: readonly SelectionInterval[], value: number): boolean {
-  let low = 0;
-  let high = intervals.length - 1;
-  while (low <= high) {
-    const middle = (low + high) >>> 1;
-    const interval = intervals[middle];
-    if (value < interval.first) high = middle - 1;
-    else if (value > interval.last) low = middle + 1;
-    else return true;
-  }
-  return false;
-}
-
-function lowerBoundBy<T>(items: readonly T[], value: number, key: (item: T) => number): number {
-  let low = 0;
-  let high = items.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (key(items[middle]) < value) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-function orderedBy<T>(items: readonly T[], key: (item: T) => number): readonly T[] {
-  for (let index = 1; index < items.length; index++) {
-    if (key(items[index - 1]) > key(items[index])) {
-      return [...items].sort((left, right) => key(left) - key(right));
-    }
-  }
-  return items;
-}
-
-/** Default cell-selection accent (Google blue), used when no `selectionColor`
- *  option is supplied. */
-const DEFAULT_SELECTION_COLOR = '#1a73e8';
-
-/** Half-width (CSS px) of the grab zone around a header border for
- *  drag-to-resize (issue #567), and the minimum size a column/row can be
- *  dragged to (logical px) so a collapsed band keeps a grabbable border. */
-const RESIZE_GRAB_PX = 4;
-const RESIZE_MIN_PX = 5;
-// Keep clipboard materialization within the same hard cell-count envelope as a
-// worksheet. A sparse range can span billions of coordinates even when only a
-// handful of cells are populated, so its rectangular TSV must never be built.
-const MAX_CLIPBOARD_CELLS = 250_000;
-// Bound the retained TSV and its final joined copy. This is a resource-safety
-// contract, not a worksheet semantic limit; callers can handle `too-large`
-// without the viewer attempting an unbounded JavaScript string allocation.
-const MAX_CLIPBOARD_UTF16_CODE_UNITS = 8 * 1_024 * 1_024;
-const DEFAULT_SELECTION_CONTEXT_TEXT_CHARACTERS = 1 * 1_024 * 1_024;
-const DEFAULT_SELECTION_CONTEXT_NOTIFICATION_TEXT_CHARACTERS = 65_536;
-const MAX_SELECTION_CONTEXT_FIELD_CHARACTERS = 65_536;
-const MAX_REENTRANT_SELECTION_NOTIFICATIONS = 100;
-
-function safeUtf16Prefix(value: string, maxCodeUnits: number): string {
-  let end = Math.min(value.length, Math.max(0, maxCodeUnits));
-  if (end > 0 && end < value.length) {
-    const previous = value.charCodeAt(end - 1);
-    const next = value.charCodeAt(end);
-    if (previous >= 0xD800 && previous <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) end--;
-  }
-  return value.slice(0, end);
-}
-
-function encodeTsvFieldWithin(value: string, remaining: number): string | null {
-  let quoteCount = 0;
-  let needsQuotes = false;
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index);
-    if (code === 34) { quoteCount++; needsQuotes = true; }
-    else if (code === 9 || code === 10 || code === 13) needsQuotes = true;
-  }
-  const length = value.length + (needsQuotes ? quoteCount + 2 : 0);
-  if (length > remaining) return null;
-  return needsQuotes ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
-/**
- * Pure hit predicate for drag-to-resize (issue #567): given a pointer
- * coordinate `pt` (in the header-strip's CSS-px axis — already RTL-un-mirrored
- * by the caller) and the candidate band trailing edges `edges`, return the band
- * index whose edge is within `grabPx` of `pt`, or `null` if none qualifies.
- *
- * `edges` is the candidate list the caller builds — for the band the pointer is
- * over (`hit`) Excel lets you resize the band whose *trailing* border you grab,
- * so the caller passes both `hit - 1` and `hit` (the neighbour-to-the-far-side
- * and the band itself); the first edge within the grab zone wins, in the order
- * given. An edge that sits at or under the header strip (`edge <= headerExtent`,
- * i.e. scrolled behind the frozen corner) is rejected — you can't grab a border
- * hidden under the header. Kept pure (no DOM, no `this`) so the off-by-one
- * geometry — exact-on-edge, within-grab, just-outside, `[hit-1, hit]` neighbour
- * selection, header rejection — is unit-testable. {@link XlsxViewer.getResizeTarget}
- * does the DOM/geometry and calls this.
- */
-export function resizeHitIndex(
-  pt: number,
-  edges: { index: number; edge: number }[],
-  grabPx: number,
-  headerExtent: number,
-): number | null {
-  for (const { index, edge } of edges) {
-    if (edge <= headerExtent) continue; // scrolled behind the header strip
-    if (Math.abs(pt - edge) <= grabPx) return index;
-  }
-  return null;
-}
-
-/**
- * Derive the selection rectangle's `border` and `background` CSS from a single
- * accent color: the border is the color verbatim and the fill is the same color
- * at 8% opacity via `color-mix`, so any CSS color string (`#rgb`, `rgb(...)`,
- * named) yields a matching translucent fill without the caller computing an
- * rgba. For the default `#1a73e8` this reproduces the historical
- * `rgba(26,115,232,0.08)` fill.
- */
-export function selectionOverlayStyle(color: string): { border: string; background: string } {
-  return {
-    border: `2px solid ${color}`,
-    background: `color-mix(in srgb, ${color} 8%, transparent)`,
-  };
-}
-
-interface SelectionOverlayRect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly top: boolean;
-  readonly right: boolean;
-  readonly bottom: boolean;
-  readonly left: boolean;
-}
-
-interface SelectionBoundarySegment {
-  readonly axis: 'h' | 'v';
-  readonly fixed: number;
-  readonly start: number;
-  readonly end: number;
-}
-
-/**
- * Build the single-Area outline from its visible frozen-pane fragments.
- * Splitting collinear edges at every endpoint emits coincident fragment edges
- * only once. Work is bounded by the visible fragment count, not sheet size.
- */
-function selectionBoundaryPath(rects: readonly SelectionOverlayRect[]): string {
-  const raw: SelectionBoundarySegment[] = [];
-  for (const rect of rects) {
-    const x2 = rect.x + rect.width;
-    const y2 = rect.y + rect.height;
-    if (rect.top) raw.push({ axis: 'h', fixed: rect.y, start: rect.x, end: x2 });
-    if (rect.right) raw.push({ axis: 'v', fixed: x2, start: rect.y, end: y2 });
-    if (rect.bottom) raw.push({ axis: 'h', fixed: y2, start: rect.x, end: x2 });
-    if (rect.left) raw.push({ axis: 'v', fixed: rect.x, start: rect.y, end: y2 });
-  }
-
-  const groups = new Map<string, SelectionBoundarySegment[]>();
-  for (const segment of raw) {
-    const key = `${segment.axis}:${segment.fixed}`;
-    const group = groups.get(key);
-    if (group) group.push(segment);
-    else groups.set(key, [segment]);
-  }
-
-  const commands: string[] = [];
-  for (const segments of groups.values()) {
-    const points = [...new Set(segments.flatMap(({ start, end }) => [start, end]))]
-      .sort((a, b) => a - b);
-    let runStart: number | null = null;
-    let runEnd = 0;
-    const flush = () => {
-      if (runStart === null || runEnd <= runStart) return;
-      const { axis, fixed } = segments[0];
-      commands.push(axis === 'h'
-        ? `M${runStart} ${fixed}H${runEnd}`
-        : `M${fixed} ${runStart}V${runEnd}`);
-      runStart = null;
-    };
-    for (let index = 0; index + 1 < points.length; index++) {
-      const start = points[index];
-      const end = points[index + 1];
-      const covered = segments.some((segment) => segment.start < end && segment.end > start);
-      if (covered && runStart !== null && start === runEnd) {
-        runEnd = end;
-      } else {
-        flush();
-        if (covered) {
-          runStart = start;
-          runEnd = end;
-        }
-      }
-    }
-    flush();
-  }
-  return commands.join('');
-}
-
-let selectionMaskSequence = 0;
-
-const DEFAULT_FIND_HIGHLIGHT = 'color-mix(in srgb, #ffb300 8%, transparent)';
-const DEFAULT_FIND_ACTIVE_HIGHLIGHT = 'color-mix(in srgb, #fb8c00 8%, transparent)';
-
-/** Resolve an XLSX find box without altering a caller-provided CSS background.
- *  `termColor` is the colour a match's term asked for; it replaces the match
- *  colour, but never the active one. */
-export function findHighlightOverlayStyle(
-  active: boolean,
-  colors: FindHighlightColors = {},
-  termColor?: string,
-): { border: string; background: string } {
-  const accent = active ? '#fb8c00' : '#ffb300';
-  const custom = active ? colors.active : termColor ?? colors.match;
-  const background = custom ?? (active ? DEFAULT_FIND_ACTIVE_HIGHLIGHT : DEFAULT_FIND_HIGHLIGHT);
-  return { border: `2px solid ${custom ?? accent}`, background };
-}
+export { selectionOverlayStyle } from './internal/viewer/selection-overlay.js';
+export { findHighlightOverlayStyle } from './internal/viewer/find-adapter.js';
 
 type XlsxViewerMount =
   | { readonly kind: 'composite' }
@@ -638,6 +467,7 @@ class XlsxViewerEngine implements ZoomableViewer {
   private readonly hostDocument: Document;
   private readonly hostWindow: Window & typeof globalThis;
   private readonly acquisition = new SheetAcquisition();
+  private readonly partFailureDelivery: PartFailureDelivery<XlsxPartFailure>;
   private readonly viewport: ViewportState;
   private readonly renderDispatcher: SheetRenderDispatcher;
   /** The single subtree root the constructor appended to the caller's
@@ -649,67 +479,20 @@ class XlsxViewerEngine implements ZoomableViewer {
    *  When the active sheet has no outlining the gutters collapse to 0 px and this
    *  is a transparent pass-through, so an outline-free sheet lays out identically. */
   private gridRegion!: HTMLDivElement;
-  /** Left gutter canvas: row group brackets + toggles (XL4). */
-  private rowGutter!: HTMLCanvasElement;
-  /** Top gutter canvas: column group brackets + toggles (XL4). */
-  private colGutter!: HTMLCanvasElement;
-  /** Top-left corner canvas: numbered level buttons (XL4). */
-  private cornerGutter!: HTMLCanvasElement;
-  /** Cached extents (unscaled CSS px) of the current sheet's gutters; both 0 for
-   *  an outline-free sheet. `w` insets {@link canvasArea} from the left, `h` from
-   *  the top. */
-  private gutter = { w: 0, h: 0 };
-  /** Per-axis outline layout (group brackets + toggles) for the current sheet,
-   *  recomputed on sheet switch and after each collapse/expand. `null` axis ⇒ no
-   *  outlining on that axis. */
-  private rowOutline: OutlineLayout | null = null;
-  private colOutline: OutlineLayout | null = null;
-  private rowOutlineBands: BandOutline[] = [];
-  private colOutlineBands: BandOutline[] = [];
-  /** Original row heights / column widths stashed the first time a band is
-   *  collapsed, so expanding restores a custom size rather than the default.
-   *  Keyed by band index; per current worksheet (cleared on sheet switch). */
-  private stashedRowHeights = new Map<number, number | undefined>();
-  private stashedColWidths = new Map<number, number | undefined>();
-  /**
-   * Per-sheet cumulative record of every view-only size mutation (outline
-   * collapse/expand, drag-to-resize #567), keyed by sheet index. Value = the
-   * band's current model size, or `null` when the model has no entry (default
-   * size). Serialized as {@link WireSizeOverrides} with every render so both
-   * modes draw from a render-local projection matching this viewer, while the
-   * workbook cache remains immutable for sibling viewers. Entries are updated
-   * in place and never removed; the whole store resets with a new workbook.
-   */
-  private sizeOverrideStore = new Map<
-    number,
-    {
-      rows: Map<number, number | null>;
-      automaticRows: Map<number, number>;
-      cols: Map<number, number | null>;
-      revision: number;
-      wire?: WireSizeOverrides;
-    }
-  >();
+  /** Row/column grouping gutters (XL4) beside the grid. */
+  private readonly outlineGutter: OutlineGutter;
+  /** View-only outline/resize edits, replayed onto every sheet projection. */
+  private readonly viewEdits = new SheetViewEdits();
   private readonly projectionId = nextViewerProjectionId++;
   private canvasArea: HTMLDivElement;
   private scrollHost: HTMLDivElement;
   private spacer: HTMLDivElement;
   private readonly surface: CanvasSurface;
   private readonly overlayHost: SheetOverlayHost;
-  /** Composite-viewer chrome. These fields are initialized only for the
-   *  container-mounted workbook viewer; sheet mounts create no footer DOM. */
-  private tabBar!: HTMLDivElement;
-  private tabStrip!: HTMLDivElement;
-  /** Direction-aware flex row inside the LTR scroll host. Keeping direction on
-   *  this inner row avoids browser-specific negative scrollLeft semantics. */
-  private tabList!: HTMLDivElement;
-  private navPrev!: HTMLButtonElement;
-  private navNext!: HTMLButtonElement;
-  private tabs: HTMLButtonElement[] = [];
-  /** Per-tab colors parallel to `tabs`, from `<sheetPr><tabColor>`. */
-  private tabColors: (string | null)[] = [];
-  private zoomSlider: HTMLInputElement | null = null;
-  private zoomLabel: HTMLSpanElement | null = null;
+  /** Composite-viewer footer chrome; `null` for sheet mounts, which create no
+   *  footer DOM. */
+  private readonly sheetTabs: SheetTabBar | null = null;
+  private readonly zoomControl: ZoomControl | null = null;
   private currentSheet = 0;
   /** Atomically commits an asynchronously acquired worksheet with its index.
    * Incremented by every navigation and teardown so late acquisitions are no-ops. */
@@ -717,7 +500,19 @@ class XlsxViewerEngine implements ZoomableViewer {
   private fontBindingGeneration = 0;
   private fontBinding: Readonly<{ workbook: XlsxWorkbook; release: () => void }> | null = null;
   private _hiddenSheetMode: HiddenSheetMode;
+  /** During navigation the outgoing graph stays live for interaction while
+   * its lease is released. It can briefly coexist with the incoming graph,
+   * so viewer memory can peak at two worksheet models until the swap. */
   private currentWorksheet: Worksheet | null = null;
+  private previewCompletion: Promise<Worksheet> | null = null;
+  private firstPreviewRender = false;
+  /** Counts frames that actually reached the canvas. Completing a pull can
+   * supersede the first render before it commits, even when the preview flag
+   * has already been cleared by the completion callback. */
+  private committedFrameCount = 0;
+  private previewPreparedViewport: { width: number; height: number; scale: number } | null = null;
+  private previewFallbackReason: ViewportPreviewBlocker | null = null;
+  private releaseCurrentWorksheet: (() => void) | null = null;
   /** Authored comments for the selected sheet. Presentation filtering must not
    * erase the application-owned data and selection-context contracts. */
   private currentSourceComments: readonly XlsxComment[] = [];
@@ -729,6 +524,27 @@ class XlsxViewerEngine implements ZoomableViewer {
   /** Viewer-owned projections of workbook-cached worksheets. Only view-mutable
    * size/outline state is copied; immutable cell/content graphs stay shared. */
   private sheetViews = new Map<number, Worksheet>();
+  /**
+   * #1713 prepared-initial sizes of tagged `twoCellAnchor editAs="oneCell"`
+   * pictures/groups by sheet index, valid only for {@link initialAnchorWorkbook}.
+   * "Initial" is library policy: the rect resolved at 96 dpi and the viewer's
+   * scale on its first prepared projection of the sheet (host fonts/MDW
+   * bound, automatic row heights measured, no view edit replayed). Grids round
+   * each band's scaled pixels, so that first prepared scale influences the
+   * reference; capture divides by it and stores EMU, and later zoom only
+   * rescales the stored EMU, never recapturing. Band edits then
+   * move the anchor without resizing it (ECMA-376 Part 1 §20.5.2.33/§20.5.3.2).
+   * Entries are compact primitive references, never a Worksheet, geometry,
+   * cells or anchor objects, so an inactive sheet cannot pin its evicted
+   * model. Captured once per workbook/sheet, never replaced nor recaptured
+   * from an edited projection; `null` records "nothing eligible". Absolute
+   * position freezing for editAs is outside #1713 and not implemented.
+   */
+  private initialAnchorWorkbook: XlsxWorkbook | null = null;
+  private readonly initialAnchorReferences = new Map<number, InitialAnchorSizeReference | null>();
+  /** Whether the displayed projection's automatic row heights were measured
+   * on this thread, so the worker must not derive them again. */
+  private currentAutoRowHeightsPrepared = false;
   private opts: XlsxViewerOptions;
   private readonly _mountKind: XlsxViewerMount['kind'];
   /** Whether this mount delegates viewport movement to a native scroll host. */
@@ -746,40 +562,26 @@ class XlsxViewerEngine implements ZoomableViewer {
    *  viewers' `_destroyed` flag. */
   private _destroyed = false;
   private resizeObserver: ResizeObserver | null = null;
-  private chromeColors: XlsxChromeColors = {};
-  private chromeStyleObserver: MutationObserver | null = null;
-  private chromeSchemeMedia: MediaQueryList | null = null;
-  private chromeSchemeListener: (() => void) | null = null;
-  /** Last offset delivered to onViewportChange. Keeping this in the shared
-   *  engine prevents a programmatic scroll followed by the browser's native
-   *  scroll event from producing duplicate notifications. */
-  private _lastViewportNotification: XlsxViewportOffset | null = null;
-  private get anchorCell(): CellAddress | null {
-    return this.selectionController.anchor;
+  /** Inherited chrome CSS variables for Canvas-painted headers and gutters. */
+  private chromeTheme!: ChromeTheme;
+  private get chromeColors(): XlsxChromeColors {
+    return this.chromeTheme.colors;
   }
-
+  /** Last offset delivered to onViewportChange, plus the displayed-frame
+   *  offset cell geometry resolved against at that moment. Keeping this in the
+   *  shared engine prevents a programmatic scroll followed by the browser's
+   *  native scroll event from producing duplicate notifications. The displayed
+   *  half lets a lagging worker frame that moves getCellViewportRect() geometry
+   *  notify once when it lands (main mode: always equal to the logical half). */
+  private _lastViewportNotification: {
+    offset: XlsxViewportOffset; displayed: XlsxViewportOffset;
+  } | null = null;
   private get activeCell(): CellAddress | null {
     return this.selectionController.active;
   }
 
   private get selectionMode(): SheetSelectionMode {
     return this.selectionController.mode;
-  }
-
-  private get isSelecting(): boolean {
-    return this.selectionController.dragging;
-  }
-
-  private get selectionPointerId(): number | null {
-    return this.selectionController.draggingPointerId;
-  }
-
-  /** Claim drag-selection ownership and discard deferred gestures from any
-   * other pointer that began before this drag. */
-  private beginSelectionDrag(pointerId: number): void {
-    if (this.pendingTap?.pointerId !== pointerId) this.pendingTap = null;
-    if (this.pendingClick?.pointerId !== pointerId) this.pendingClick = null;
-    this.selectionController.beginDrag(pointerId);
   }
 
   /** Gesture-only pointer anchor for the NEXT `setScale`, in canvasArea-viewport
@@ -792,97 +594,44 @@ class XlsxViewerEngine implements ZoomableViewer {
    *  (top-left) preservation so their behaviour is unchanged. */
   private _pendingZoomAnchor: { x: number; y: number } | null = null;
 
+  /** Geometry follows the bitmap actually on screen while a newer scroll is
+   * queued. Keep only one viewport, with no copies of the worksheet cell graph.
+   * Other geometry changes continue to invalidate in-flight worker frames. */
+  private displayedViewport: {
+    worksheet: Worksheet; x: number; y: number; scale: number; width: number; height: number;
+  } | null = null;
+
   // Selection state
   private readonly selectionController = new SelectionController();
-  private lastNotifiedSelectionState: XlsxSelectionState | null = null;
-  private emittingSelectionChange = false;
-  private pendingSelectionChange = false;
-  private selectionNotificationScheduled = false;
-  private selectionNotificationCount = 0;
-  private selectionContextNotificationFrame: number | null = null;
-  private selectionContextNotificationMicrotask = false;
-  // SpreadsheetML permits explicit row/cell references to appear out of
-  // coordinate order. Cache a canonical view once per immutable parsed model
-  // so range extraction can use binary search without silently skipping such
-  // cells on every subsequent context read.
-  private readonly selectionContextRows = new WeakMap<Worksheet, readonly Row[]>();
-  private readonly selectionContextCells = new WeakMap<Row, readonly Cell[]>();
+  /** onSelectionStateChange / onSelectionContextChange delivery. */
+  private readonly notifier: SelectionNotifier;
+  /** Bounded range-context extraction for getSelectionContext(). */
+  private readonly contextReader = new SelectionContextReader();
+  private readonly gridExtent: GridExtentOptions;
   private elementContext: XlsxElementContext | null = null;
-  private selectionOverlay: HTMLDivElement;
-  /** IX2 — find-highlight overlay (matched-cell boxes). */
-  private findOverlay!: HTMLDivElement;
-  /** IX2 — find state (matches + active cursor). */
-  private _find!: XlsxFindController;
-  private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
-  // Deferred selection press: committed on pointerup only if the pointer
-  // neither moved beyond the tap threshold nor caused a scroll. Used for
-  // touch/pen (swipe-to-scroll must not change the cell) and for mouse
-  // presses inside the overlay-scrollbar band (a thumb drag must not select
-  // the cell underneath).
-  private pendingTap:
-    | { x: number; y: number; shiftKey: boolean; additiveKey: boolean; pointerId: number }
-    | null = null;
-  // IX1 — mouse press bookkeeping for hyperlink activation: the down position and
-  // the cell under it. On pointerup, if the pointer did not move beyond the tap
-  // slop (a genuine click, not a drag-select), a hyperlink on that cell is
-  // dispatched. Touch/pen activate through the pendingTap path instead.
-  private pendingClick: { x: number; y: number; pointerId: number; cell: CellAddress } | null = null;
-  private pendingElementClick:
-    | { x: number; y: number; pointerId: number; context: XlsxElementContext }
-    | null = null;
-  // In-flight column/row resize drag (issue #567). `originScaled` is the fixed
-  // LTR edge the resized band grows from (left edge for a column, top for a row)
-  // in canvasArea CSS px; `mdw` is captured once so the live px→model-unit
-  // conversion is stable across the drag. A resize is a *view-only* adjustment:
-  // it mutates the in-memory worksheet's colWidths/rowHeights, never the file.
-  private resizeDrag:
-    | { kind: 'col' | 'row'; index: number; originScaled: number; mdw: number; pointerId: number }
-    | null = null;
-  /** Last captured drag-selection pointer, retained while edge scrolling runs. */
-  private selectionAutoScrollPointer:
-    | { clientX: number; clientY: number; pointerId: number }
-    | null = null;
-  private selectionAutoScrollFrame: number | null = null;
-  private selectionAutoScrollLastTime: number | null = null;
+  /** Selection / object-context overlay painter. */
+  private readonly selectionPaint: SelectionOverlay;
+  /** IX2 — whole-workbook find and its highlight overlay. */
+  private readonly finder: FindAdapter;
+  /** Bounded TSV copy of the selected area. */
+  private readonly copier = new CopyController({
+    worksheet: () => this.currentWorksheet,
+    selection: () => this.selectionState,
+    workbook: () => this.wb,
+    clipboard: () => this.hostWindow.navigator.clipboard,
+    legacyCopy: (text) => legacyDocumentCopy(this.hostWindow.document, text),
+  });
+  /** Viewport pointer/wheel/focus/keyboard input: selection, auto-scroll,
+   *  drag-to-resize and the activation gestures. */
+  private selectionInput!: SelectionInput;
 
-  // ─── Comment hover popup (Excel-style note) ───────────────────────────────
-  /** DOM overlay element that shows the hovered cell's comment. */
-  private commentPopup: HTMLDivElement;
-  /** `"row:col"` → comment for the current sheet, rebuilt on every showSheet. */
-  private commentMap = new Map<string, XlsxComment>();
-  /** IX1 — `"row:col"` → hyperlink for the current sheet, rebuilt on every
-   *  showSheet. Keys mirror the renderer's `hyperlinkMap` (1-based row/col, the
-   *  first cell of a hyperlink `ref` range per the parser), so a `getCellAt`
-   *  {row,col} looks up directly. */
-  private hyperlinkMap = new Map<string, Hyperlink>();
-  /** `"row:col"` of the cell whose popup is currently shown (or pending), so a
-   *  pointermove within the same cell doesn't restart the show timer. */
-  private commentPopupKey: string | null = null;
-  /** Pending show timer (see {@link COMMENT_POPUP_DELAY_MS}). */
-  private commentPopupTimer: ReturnType<typeof setTimeout> | null = null;
-  private commentPopupCell: CellAddress | null = null;
-  private commentPopupPositionScheduled = false;
-  private commentPopupResizeObserver: ResizeObserver | null = null;
-  private commentUi: XlsxCommentUiRuntime | null = null;
-  private commentPopupRenderGeneration = 0;
+  /** Excel-style hover note for the displayed sheet's comments. */
+  private readonly comments: CommentPopup;
+  /** IX1 — cell hyperlink index, enable gate and click dispatch. */
+  private readonly hyperlinks: HyperlinkDispatcher;
 
-  // ─── List data-validation dropdown panel (display-only) ───────────────────
-  /** DOM overlay listing a list-validated cell's allowed values. Lives in
-   *  canvasArea above the scrollHost; unlike the comment popup this is a click
-   *  target (`pointer-events:auto`). Read-only: hovering an item highlights it
-   *  but selecting does NOT change the cell. */
-  private validationPanel: HTMLDivElement;
-  /** `"row:col"` of the cell whose panel is pending or open, or null. Claiming
-   *  the key before async range resolution lets a re-click cancel the request. */
-  private validationPanelKey: string | null = null;
-  private validationRequestGeneration = 0;
-  /** Screen rect (canvasArea CSS px) of the dropdown arrow button last drawn by
-   *  {@link maybeDrawValidationDropdown}, so pointerdown can hit-test it. Null
-   *  when no arrow is currently visible. */
-  private validationArrowRect: { x: number; y: number; w: number; h: number } | null = null;
-  /** Document-level pointerdown listener that closes the panel on an outside
-   *  click; installed only while the panel is open. */
-  private validationOutsideHandler: ((e: PointerEvent) => void) | null = null;
+  /** List data-validation dropdown arrow and display-only value panel. */
+  private readonly validation: ValidationPanel;
 
   constructor(
     container: HTMLElement,
@@ -896,6 +645,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     if (!hostWindow) throw new Error('XlsxViewer requires a document with an active Window');
     this.hostWindow = hostWindow;
     this.opts = opts;
+    this.gridExtent = resolveGridExtentOptions(opts);
     this._mountKind = mount.kind;
     this._nativeScrollbars = opts.showScrollbars ?? true;
     const borrowedWorkbook = (opts as InternalXlsxViewerOptions)[borrowedWorkbookOption];
@@ -904,6 +654,12 @@ class XlsxViewerEngine implements ZoomableViewer {
       ? mount.mode
       : resolveCanvasViewerMode('XlsxViewer', opts.mode, borrowedWorkbook);
     this._hiddenSheetMode = opts.hiddenSheetMode ?? 'show';
+    prepareErrorPlaceholder(opts.errorPlaceholder);
+    this.partFailureDelivery = new PartFailureDelivery(
+      mount.kind === 'sheet' ? 'XlsxSheetViewer' : 'XlsxViewer',
+      opts.onPartFailure,
+      (failure) => failure.kind === 'workbook' ? 'workbook' : failure.sheetIndex,
+    );
     this.viewport = new ViewportState(opts.cellScale ?? 1);
 
     this.wrapper = this.hostDocument.createElement('div');
@@ -918,23 +674,6 @@ class XlsxViewerEngine implements ZoomableViewer {
     // the whole region exactly as before (byte-identical layout).
     this.gridRegion = this.hostDocument.createElement('div');
     this.gridRegion.style.cssText = `position:relative;flex:1;min-height:0;overflow:hidden;`;
-
-    // Outline gutter canvases. Absolutely positioned inside gridRegion; sized /
-    // shown per sheet in `layoutGutters`. `pointer-events:auto` on the gutters so
-    // +/- toggles and level buttons are clickable; they are painted on the main
-    // thread even in worker mode (cheap chrome, independent of the grid bitmap).
-    const gutterStyle =
-      `position:absolute;top:0;left:0;z-index:3;display:none;` +
-      `background:var(--ooxml-xlsx-chrome-background,#f5f5f5);`;
-    this.cornerGutter = this.hostDocument.createElement('canvas');
-    this.cornerGutter.style.cssText = gutterStyle;
-    this.cornerGutter.setAttribute('data-xlsx-outline', 'corner');
-    this.colGutter = this.hostDocument.createElement('canvas');
-    this.colGutter.style.cssText = gutterStyle;
-    this.colGutter.setAttribute('data-xlsx-outline', 'col');
-    this.rowGutter = this.hostDocument.createElement('canvas');
-    this.rowGutter.style.cssText = gutterStyle;
-    this.rowGutter.setAttribute('data-xlsx-outline', 'row');
 
     this.canvasArea = this.hostDocument.createElement('div');
     this.canvasArea.style.cssText = `position:absolute;inset:0;overflow:hidden;`;
@@ -970,69 +709,102 @@ class XlsxViewerEngine implements ZoomableViewer {
       validationMaxWidth: VALIDATION_PANEL_MAX_W,
       validationMaxHeight: VALIDATION_PANEL_MAX_H,
     });
-    this.selectionOverlay = this.overlayHost.selection;
-    this.findOverlay = this.overlayHost.find;
-    this.commentPopup = this.overlayHost.comment;
-    const ResizeObserverClass = this.hostDocument.defaultView?.ResizeObserver ??
-      globalThis.ResizeObserver;
-    if (ResizeObserverClass) {
-      this.commentPopupResizeObserver = new ResizeObserverClass(() => {
-        this.scheduleCommentPopupPosition();
-      });
-      this.commentPopupResizeObserver.observe(this.commentPopup);
-    }
-    this.validationPanel = this.overlayHost.validation;
+    this.notifier = new SelectionNotifier({
+      hostWindow: this.hostWindow,
+      isDestroyed: () => this._destroyed,
+      selectionState: () => this.selectionState,
+      onSelectionStateChange: () => this.opts.onSelectionStateChange,
+      onSelectionContextChange: () => this.opts.onSelectionContextChange,
+      readContext: (maxTextCharacters) => this.getSelectionContext({ maxTextCharacters }),
+      emitSelectionChange: () => this.emitSelectionChange(),
+      scheduleSelectionContextNotification: () => this.scheduleSelectionContextNotification(),
+    });
+    this.selectionPaint = new SelectionOverlay({
+      ownerDocument: this.hostDocument,
+      canvasArea: this.canvasArea,
+      overlayHost: this.overlayHost,
+      worksheet: () => this.currentWorksheet,
+      currentSheet: () => this.currentSheet,
+      selectionState: () => this.selectionState,
+      elementContext: () => this.elementContext,
+      elementContextViewport: () => this.elementContextViewport(),
+      selectionColor: () => this.opts.selectionColor,
+      scale: () => this.viewport.scale,
+      isRtl: () => this.isRtl,
+      cellRect: (row, col) => this._cellRect(row, col),
+      screenX: (x, w) => this.screenX(x, w),
+      drawValidationDropdown: () => this.validation.drawDropdown(),
+    });
+    this.comments = new CommentPopup({
+      ownerDocument: this.hostDocument,
+      canvasArea: this.canvasArea,
+      overlayHost: this.overlayHost,
+      currentSheet: () => this.currentSheet,
+      isRtl: () => this.isRtl,
+      isDestroyed: () => this._destroyed,
+      cellRect: (row, col) => this._cellRect(row, col),
+      screenX: (x, w) => this.screenX(x, w),
+      reportError: (error) => this._reportRenderError(error),
+    });
+    this.hyperlinks = new HyperlinkDispatcher({
+      hostWindow: this.hostWindow,
+      enabled: () => this.opts.enableHyperlinks !== false,
+      onHyperlinkClick: () => this.opts.onHyperlinkClick,
+      currentSheet: () => this.currentSheet,
+      sheetNames: () => this.sheetNames,
+      definedNames: () => this.currentWorksheet?.definedNames ?? [],
+      goToSheet: (index) => this.goToSheet(index),
+      scrollToCell: (ref) => this.scrollToCell(ref),
+      reportError: (error) => this._reportRenderError(error),
+    });
+    this.validation = new ValidationPanel({
+      ownerDocument: this.hostDocument,
+      canvasArea: this.canvasArea,
+      surface: this.surface,
+      overlayHost: this.overlayHost,
+      worksheet: () => this.currentWorksheet,
+      workbook: () => this.wb,
+      currentSheet: () => this.currentSheet,
+      activeCell: () => this.activeCell,
+      selectionMode: () => this.selectionMode,
+      scale: () => this.viewport.scale,
+      isRtl: () => this.isRtl,
+      isDestroyed: () => this._destroyed,
+      cellRect: (row, col) => this._cellRect(row, col),
+      screenX: (x, w) => this.screenX(x, w),
+    });
+    this.outlineGutter = new OutlineGutter({
+      gridRegion: this.gridRegion,
+      canvasArea: this.canvasArea,
+      surface: this.surface,
+      worksheet: () => this.currentWorksheet,
+      scale: () => this.viewport.scale,
+      chromeColors: () => this.chromeColors,
+      cellRect: (row, col) => this._cellRect(row, col),
+      screenX: (x, w) => this.screenX(x, w),
+      setBandHidden: (axis, index, hidden) => this.setBandHidden(axis, index, hidden),
+      setBandCollapsed: (axis, index, collapsed) => this.setBandCollapsed(axis, index, collapsed),
+      afterOutlineMutation: (ws, anchor) => this.afterOutlineMutation(ws, anchor),
+    });
     // Inject the shared viewer stylesheet once per module (idempotent). Both
     // mounts use it; the composite footer also hides its tab-strip scrollbar.
     ensureViewerStyleInjected(this.hostDocument);
 
     if (mount.kind === 'composite') {
-      this.tabBar = this.hostDocument.createElement('div');
-      this.tabBar.style.cssText =
-        `display:flex;align-items:flex-end;height:${TAB_BAR_H}px;flex-shrink:0;` +
-        `background:var(--ooxml-xlsx-chrome-background,#f0f0f0);` +
-        `border-top:1px solid var(--ooxml-xlsx-chrome-border,#c8ccd0);`;
-
-      // Excel-style scroll buttons. They scroll the tab strip; they do NOT change
-      // the active sheet. Disabled (greyed) at the ends / when there is no overflow.
-      this.navPrev = this.makeNavButton('◀', 'Scroll tabs left', () => this.scrollTabs(-1));
-      this.navNext = this.makeNavButton('▶', 'Scroll tabs right', () => this.scrollTabs(1));
-      this.navPrev.dataset.xlsxTabNav = 'prev';
-      this.navNext.dataset.xlsxTabNav = 'next';
-
-      // Keep the two-button footer control at the row-header width from the 100%
-      // view. It is viewer chrome, so workbook zoom must not resize or shift it.
-      const navGroup = this.hostDocument.createElement('div');
-      navGroup.style.cssText =
-        `display:flex;flex-shrink:0;width:${TAB_NAV_W}px;height:100%;`;
-      navGroup.appendChild(this.navPrev);
-      navGroup.appendChild(this.navNext);
-
-      // The scrollable strip that actually holds the sheet tabs. position:relative
-      // so each tab's offsetLeft is measured against the strip's scroll content.
-      this.tabStrip = this.hostDocument.createElement('div');
-      // Keep the scroll host itself LTR so scrollLeft is consistently 0..max in
-      // every browser. The inner tabList owns visual LTR/RTL ordering.
-      this.tabStrip.style.cssText =
-        `position:relative;display:block;flex:1;min-width:0;height:100%;` +
-        `margin-left:${TAB_GAP}px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;`;
-      this.tabStrip.classList.add('xlsx-tab-strip');
-      this.tabStrip.addEventListener('scroll', () => this.updateNavButtons());
-
-      // width:max-content preserves overflow scrolling; min-width:100% makes a
-      // short RTL tab row fill the strip so row-reverse can right-align it.
-      this.tabList = this.hostDocument.createElement('div');
-      this.tabList.style.cssText =
-        `display:flex;align-items:flex-end;height:100%;` +
-        `gap:${TAB_GAP}px;box-sizing:border-box;`;
-      this.tabList.style.width = 'max-content';
-      this.tabList.style.minWidth = '100%';
-      this.tabStrip.appendChild(this.tabList);
-
-      this.tabBar.appendChild(navGroup);
-      this.tabBar.appendChild(this.tabStrip);
+      this.sheetTabs = new SheetTabBar(this.hostDocument, {
+        hiddenSheetMode: () => this._hiddenSheetMode,
+        isHidden: (index) => Boolean(this.wb?.isHidden(index)),
+        selectSheet: (index) => {
+          void this.goToSheet(index).catch((error) => this._reportRenderError(error));
+        },
+      });
       if (this.opts.showZoomSlider !== false) {
-        this.tabBar.appendChild(this.buildZoomControl());
+        this.zoomControl = new ZoomControl(this.hostDocument, {
+          setScale: (scale) => this.setScale(scale),
+          zoomIn: () => this.zoomIn(),
+          zoomOut: () => this.zoomOut(),
+        }, this.viewport.scale, this.opts.zoomMin ?? 0.1, this.opts.zoomMax ?? 4);
+        this.sheetTabs.append(this.zoomControl.element);
       }
     }
 
@@ -1045,22 +817,30 @@ class XlsxViewerEngine implements ZoomableViewer {
     // `display:none` nodes) must see no difference.
     this.gridRegion.appendChild(this.canvasArea);
     this.wrapper.appendChild(this.gridRegion);
-    if (mount.kind === 'composite') this.wrapper.appendChild(this.tabBar);
+    if (this.sheetTabs) this.wrapper.appendChild(this.sheetTabs.tabBar);
     container.appendChild(this.wrapper);
-    this.installChromeThemeRefresh();
+    this.chromeTheme = new ChromeTheme({
+      hostWindow: this.hostWindow,
+      container: this.container,
+      wrapper: this.wrapper,
+      isDestroyed: () => this._destroyed,
+      onChange: () => {
+        this.renderGutters();
+        this.scheduleRender();
+      },
+    });
+    this.chromeTheme.install();
 
     // Gutter click handling (XL4): +/- toggles and the numbered level banks
     // (each in its own gutter's header strip; the corner is inert background).
     // Registered once; no-op when a sheet has no gutter (extents 0 ⇒ hidden).
-    this.rowGutter.addEventListener('pointerdown', (e) => this.onGutterPointerDown(e, 'row'));
-    this.colGutter.addEventListener('pointerdown', (e) => this.onGutterPointerDown(e, 'col'));
+    this.outlineGutter.installListeners();
 
     if (this._nativeScrollbars) this.surface.on('scroll', () => {
       // Any scroll cancels a deferred tap: the press that started it was a
       // scrollbar-thumb drag (overlay scrollbars) or a touch swipe, not a
       // cell click.
-      this.pendingTap = null;
-      this.pendingElementClick = null;
+      this.selectionInput.cancelDeferredPress();
       // A comment popup is anchored to a cell's on-screen rect, which moves
       // under the cursor while scrolling — hide it (Excel does the same).
       this.hideCommentPopup();
@@ -1079,10 +859,9 @@ class XlsxViewerEngine implements ZoomableViewer {
       }
       this.emitViewportChange();
       // Coalesce into the next frame: a scroll gesture fires many events per
-      // frame, and the previous synchronous redraw ran the full render on each
-      // one. The overlay update is cheap DOM geometry (no canvas paint) and must
-      // track the scroll immediately, so it stays synchronous.
-      this.scheduleRender();
+      // frame. Keep a slow worker frame presentable while newer scrolls queue;
+      // overlays use that frame's captured position until the next commit.
+      this.scheduleRender(true);
       this.updateSelectionOverlay();
       this.updateFindOverlay();
     });
@@ -1107,90 +886,93 @@ class XlsxViewerEngine implements ZoomableViewer {
       this.scheduleRender();
       this.updateSelectionOverlay();
       this.updateFindOverlay();
-      this.updateNavButtons();
+      this.sheetTabs?.updateNavButtons();
     });
     resizeObserver.observe(this.gridRegion);
     this.resizeObserver = resizeObserver;
 
-    this.setupSelectionEvents();
+    this.selectionInput = new SelectionInput({
+      surface: this.surface,
+      scrollHost: this.scrollHost,
+      canvasArea: this.canvasArea,
+      hostWindow: this.hostWindow,
+      nativeScrollbars: this._nativeScrollbars,
+      selection: this.selectionController,
+      comments: this.comments,
+      hyperlinks: this.hyperlinks,
+      validation: this.validation,
+      options: () => this.opts,
+      worksheet: () => this.currentWorksheet,
+      hasWorkbook: () => this.wb !== null,
+      scale: () => this.viewport.scale,
+      isRtl: () => this.isRtl,
+      isDestroyed: () => this._destroyed,
+      cellAt: (clientX, clientY, geometry) => this.cellAtGeometry(clientX, clientY, geometry),
+      cellRect: (row, col) => this._cellRect(row, col),
+      screenX: (x, w) => this.screenX(x, w),
+      displayedViewportOffset: () => this.displayedViewportOffset(),
+      scrollLeft: () => this.effectiveScrollLeft,
+      scrollTop: () => this.viewportTop,
+      setScrollLeft: (value) => this.setViewportLeft(value),
+      setScrollTop: (value) => { this.viewportTop = value; },
+      scrollCellIntoView: (row, col) => this._scrollCellIntoView(row, col),
+      zoomAt: (anchor, scale) => {
+        this._pendingZoomAnchor = anchor;
+        this.setScale(scale);
+      },
+      elementContextAt: (clientX, clientY) => this.elementContextAt(clientX, clientY),
+      setElementContext: (context) => this.setElementContext(context),
+      selectionState: () => this.selectionState,
+      setSelection: (ref) => this.setSelection(ref),
+      getSelectionContext: () => this.getSelectionContext(),
+      copySelection: () => this.copySelection(),
+      updateSelectionOverlay: () => this.updateSelectionOverlay(),
+      updateFindOverlay: () => this.updateFindOverlay(),
+      scheduleRender: (viewportOnly) => this.scheduleRender(viewportOnly),
+      renderCurrentSheet: () => this.renderCurrentSheet(),
+      emitSelectionChange: () => this.emitSelectionChange(),
+      emitViewportChange: () => this.emitViewportChange(),
+      hideCommentPopup: () => this.hideCommentPopup(),
+      hideValidationPanel: () => this.hideValidationPanel(),
+      recordSizeOverride: (axis, index, columnCssPx) =>
+        this.recordSizeOverride(axis, index, columnCssPx),
+      assertResizeBudget: (axis, indices, limit) =>
+        this.viewEdits.assertResizeBudget(this.currentSheet, axis, indices, limit),
+      beginRowResizePreview: targets => {
+        const ws = this.currentWorksheet;
+        if (!ws) throw new Error('Cannot resize an unavailable worksheet.');
+        return this.viewEdits.beginRowResizePreview(ws, this.currentSheet, targets);
+      },
+      updateSpacerSize: (ws) => this.updateSpacerSize(ws),
+      refitAutoRowsAfterColumnResize: () => this.refitAutoRowsAfterColumnResize(),
+      reportError: (error) => this._reportRenderError(error),
+    });
+    this.selectionInput.install();
 
-    this._find = new XlsxFindController(
-      () => this.sheetCount,
-      (sheet) => this.wb?.sheetNames[sheet] ?? '',
-      (sheet) => this._collectSheetCells(sheet),
-    );
+    this.finder = new FindAdapter({
+      ownerDocument: this.hostDocument,
+      overlayHost: this.overlayHost,
+      workbook: () => this.wb,
+      sheetCount: () => this.sheetCount,
+      worksheet: () => this.currentWorksheet,
+      currentSheet: () => this.currentSheet,
+      scale: () => this.viewport.scale,
+      highlightColors: () => this.opts.findHighlightColors,
+      cellRect: (row, col) => this._cellRect(row, col),
+      screenX: (x, w) => this.screenX(x, w),
+      goToSheet: (index, signal) => this.navigateToSheet(index, signal),
+      scrollCellIntoView: (row, col) => this._scrollCellIntoView(row, col),
+    });
 
     if (borrowedWorkbook) {
       this.acquisition.install(borrowedWorkbook, false);
+      // A borrowed engine is committed now, even before a sheet is shown.
+      this.partFailureDelivery.attach(xlsxPartFailureLog(borrowedWorkbook));
       if (this._mountKind === 'composite') {
         this.activateWorkbook(borrowedWorkbook).catch((error) => this._reportRenderError(error));
       }
     }
 
-  }
-
-  /**
-   * Re-read the CSS custom properties that affect Canvas-painted Viewer chrome.
-   * DOM chrome follows inherited CSS variables without help; row/column headers
-   * and outline gutters need an explicit repaint because their colors are baked
-   * into pixels.
-   */
-  private refreshChromeTheme(): void {
-    if (this._destroyed) return;
-    const getComputedStyle = this.hostWindow.getComputedStyle?.bind(this.hostWindow);
-    if (!getComputedStyle) return;
-    const computed = getComputedStyle(this.wrapper);
-    const next: Record<string, string> = {};
-    for (const [key, property] of Object.entries(XLSX_CHROME_COLOR_PROPERTIES)) {
-      const value = computed.getPropertyValue(property).trim();
-      if (value) next[key] = value;
-    }
-    const nextColors = next as XlsxChromeColors;
-    if (sameChromeColors(this.chromeColors, nextColors)) return;
-    this.chromeColors = nextColors;
-    this.renderGutters();
-    this.scheduleRender();
-  }
-
-  /** Observe the ordinary ways an application changes theme state. */
-  private installChromeThemeRefresh(): void {
-    this.refreshChromeTheme();
-
-    const MutationObserverClass = this.hostWindow.MutationObserver ?? globalThis.MutationObserver;
-    if (MutationObserverClass) {
-      this.chromeStyleObserver = new MutationObserverClass(() => this.refreshChromeTheme());
-      for (let target: HTMLElement | null = this.container; target; target = target.parentElement) {
-        this.chromeStyleObserver.observe(target, {
-          attributes: true,
-          attributeFilter: ['class', 'style', 'data-theme'],
-        });
-      }
-    }
-
-    const media = this.hostWindow.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
-    if (media) {
-      const listener = () => this.refreshChromeTheme();
-      media.addEventListener?.('change', listener);
-      this.chromeSchemeMedia = media;
-      this.chromeSchemeListener = listener;
-    }
-  }
-
-  /** Every non-empty cell of a sheet with its rendered display text (IX2 find
-   *  source). Reads the parsed worksheet model directly — no render — so search
-   *  covers the whole sheet, not just the on-screen viewport. */
-  private async _collectSheetCells(sheet: number): Promise<FindCell[]> {
-    const wb = this.wb;
-    if (!wb) return [];
-    const ws = await wb.getWorksheet(sheet);
-    const cells: FindCell[] = [];
-    for (const row of ws.rows) {
-      for (const cell of row.cells) {
-        const text = wb.cellText(ws, cell);
-        if (text !== '') cells.push({ row: cell.row, col: cell.col, text });
-      }
-    }
-    return cells;
   }
 
   /**
@@ -1203,6 +985,21 @@ class XlsxViewerEngine implements ZoomableViewer {
   async [loadXlsxViewerSource](
     source: string | ArrayBuffer,
     sourceOptions: XlsxSheetLoadOptions = {},
+  ): Promise<void> {
+    // #1974: a reload stops delivering the committed engine's part failures at
+    // once; the engine committed when it settles is delivered again.
+    const failureLoad = this.partFailureDelivery.beginLoad();
+    try {
+      await this.loadViewerSource(source, sourceOptions);
+    } finally {
+      const committed = this._destroyed ? null : this.wb;
+      this.partFailureDelivery.endLoad(failureLoad, committed ? xlsxPartFailureLog(committed) : null);
+    }
+  }
+
+  private async loadViewerSource(
+    source: string | ArrayBuffer,
+    sourceOptions: XlsxSheetLoadOptions,
   ): Promise<void> {
     this.assertOpen();
     if (this._borrowed) {
@@ -1218,29 +1015,18 @@ class XlsxViewerEngine implements ZoomableViewer {
     // than dropping to an empty viewer. The 2× memory window is bounded to the
     // load itself (the old workbook is freed the moment the new model arrives).
     try {
-      const wb = await this.acquisition.replace(() => XlsxWorkbook[loadXlsxSheetSource](source, {
-          password: this.opts.password,
-          useGoogleFonts: this.opts.useGoogleFonts,
-          cjkFallback: this.opts.cjkFallback,
-          maxZipEntryBytes: this.opts.maxZipEntryBytes,
-          resourceLimits: this.opts.resourceLimits,
-          debug: this.opts.debug,
-          onResourceMetrics: this.opts.onResourceMetrics,
-          workerTimeoutMs: this.opts.workerTimeoutMs,
-          wasmUrl: this.opts.wasmUrl,
-          math: this.opts.math,
-          threeD: this.opts.threeD,
-          regionMap: this.opts.regionMap,
-          chartEx: this.opts.chartEx,
-          tiff: this.opts.tiff,
-          mode: this._mode,
-        }, sourceOptions), () => {
+      const wb = await this.acquisition.replace(() => XlsxWorkbook[loadXlsxSheetSource](
+          source,
+          viewerLoadOptions(this.opts, this._mode),
+          sourceOptions,
+        ), () => {
           // Claim every async-operation generation before closing the old
           // workbook. Rejections caused by its worker termination are stale
           // completion, not errors belonging to the new workbook.
           this.sheetRequestGeneration++;
+          this.partFailureDelivery.attach(null);
           this.renderDispatcher.begin();
-          this._find.invalidate();
+          this.finder.invalidate();
           this.hideValidationPanel();
           this.releaseHostFonts();
         });
@@ -1294,11 +1080,19 @@ class XlsxViewerEngine implements ZoomableViewer {
   private prepareWorkbook(workbook: XlsxWorkbook): boolean {
     if (this._destroyed || this.wb !== workbook) return false;
     if (this.preparedWorkbook === workbook) return true;
-    this._find.invalidate();
-    this.sizeOverrideStore.clear();
+    // A borrowed sheet viewer can search before its first goToSheet(); those
+    // results (and their pending activation) belong to this same workbook.
+    this.finder.invalidateUnlessFor(workbook);
+    this.selectionInput.clearSheetGestures();
+    this.viewEdits.clear();
+    this.releaseInitialAnchorReferences();
     this.sheetViews.clear();
     this.buildTabs();
     this.preparedWorkbook = workbook;
+    // Engine commit: replay this workbook's part failures (#1974); later
+    // sheet failures arrive as their terminal models are admitted.
+    this.partFailureDelivery.attach(xlsxPartFailureLog(workbook));
+    if (this._destroyed || this.wb !== workbook) return false;
     this.opts.onReady?.(workbook.sheetNames);
     return true;
   }
@@ -1321,38 +1115,299 @@ class XlsxViewerEngine implements ZoomableViewer {
     else this.acquisition.destroy();
   }
 
-  private async showSheet(index: number): Promise<void> {
+  private async showSheet(index: number, signal?: AbortSignal): Promise<void> {
+    this.finder.retireActivation(signal);
+    // End a live compact preview before reading/replaying the per-sheet ledger,
+    // including same-sheet reloads. It must not become the new projection's
+    // committed state merely because an asynchronous navigation interrupted it.
+    this.selectionInput.clearSheetGestures();
     const generation = ++this.sheetRequestGeneration;
+    this.previewFallbackReason = null;
     const workbook = this.workbook;
     let worksheet: Worksheet;
     let sourceWorksheet: Worksheet;
+    let releaseNewWorksheet: (() => void) | undefined;
+    let previewCompletion: Promise<Worksheet> | null = null;
+    let previewPreparedViewport: { width: number; height: number; scale: number } | null = null;
+    // #1713: reference captured by THIS request; installed only after the
+    // generation check below, released if the request fails or is stale.
+    let pendingReference: InitialAnchorSizeReference | null | undefined;
+    let heightsPrepared = false;
     try {
       if (!await this.ensureHostFonts(workbook)) return;
-      sourceWorksheet = await workbook.getWorksheet(index);
-      worksheet = this.sheetViews.get(index) ?? this.createVisibleSheetView(sourceWorksheet);
-      const prepareRowHeights = workbook[prepareXlsxViewerRowHeights];
-      if (typeof prepareRowHeights === 'function') {
-        const measureCanvas = this.hostDocument.createElement('canvas');
-        const measureCtx = measureCanvas.getContext('2d');
-        if (measureCtx) prepareRowHeights.call(workbook, worksheet, measureCtx);
-      }
-      this.syncAutomaticRowOverrides(index, worksheet);
-      this.sheetViews.set(index, worksheet);
-    } catch (error) {
       if (!this.isCurrentSheetRequest(generation, workbook)) return;
+      if (index !== this.currentSheet && this.currentWorksheet) {
+        // Permit cache eviction, but keep the displayed worksheet and every
+        // interaction map intact until a replacement is ready to commit.
+        this.releaseCurrentWorksheet?.();
+        this.releaseCurrentWorksheet = null;
+      }
+      const lease = await acquireXlsxWorksheetPreview(workbook, index);
+      sourceWorksheet = lease.worksheet;
+      releaseNewWorksheet = lease.release;
+      // A superseded request returns right after each await below, before it
+      // reads or mutates a shared projection (sheetViews may already hold a
+      // newer workbook's displayed view), releasing its lease exactly once.
+      const abandoned = (): boolean => {
+        if (this.isCurrentSheetRequest(generation, workbook)) return false;
+        releaseNewWorksheet?.();
+        releaseNewWorksheet = undefined;
+        return true;
+      };
+      if (abandoned()) return;
+      let eligiblePreview = lease.partial;
+      const cachedView = this.sheetViews.get(index);
+      // #1713: the first prepared projection of a sheet with tagged
+      // twoCellAnchor editAs="oneCell" anchors defines their initial size.
+      // A known reference (this viewer + workbook) is bound to every fresh
+      // projection before manual state is replayed or a frame is painted;
+      // otherwise this request captures it once from an unedited projection.
+      // Ordinary sheets only pay one pass over their anchor arrays.
+      const knownReference = this.initialAnchorReferenceFor(workbook, index);
+      const anchorCoverage = knownReference === undefined
+        ? initialAnchorRowCoverage(sourceWorksheet) : undefined;
+      const capturing = anchorCoverage !== undefined;
+      if (capturing && ((cachedView !== undefined && !cachedView.parseError) || this.viewEdits.hasViewEdits(index))) {
+        // An edited projection's current geometry is not the prepared initial
+        // geometry and authored sizes cannot reconstruct it: refuse instead.
+        throw new Error(
+          'XLSX viewer cannot establish the initial size of editAs="oneCell" anchors ' +
+            `on sheet ${index} after view edits.`,
+        );
+      }
+      const prepareView = (model: Worksheet): Worksheet => {
+        // A parser placeholder replaces the content graph, and a later valid
+        // reacquisition replaces that placeholder. Neither reuses the other.
+        const reusableView = model.parseError || cachedView?.parseError ? undefined : cachedView;
+        const view = reusableView ?? this.createVisibleSheetView(model);
+        if (reusableView || lease.partial) view.rows = model.rows;
+        if (!reusableView) {
+          // A degraded parser placeholder is a different graph: never bind.
+          if (knownReference && !model.parseError) bindInitialAnchorSizes(view, knownReference);
+          // While capturing, hasViewEdits() is false, so this replay is empty
+          // and the capture below still observes the unedited projection.
+          this.viewEdits.restoreSheetViewState(index, view);
+        }
+        return view;
+      };
+      const prepareHeights = (view: Worksheet, refresh: boolean): void => {
+        if (refresh) invalidateAutoRowHeights(view);
+        const prepareRowHeights = workbook[prepareXlsxViewerRowHeights];
+        if (typeof prepareRowHeights === 'function') {
+          const measureCanvas = this.hostDocument.createElement('canvas');
+          const measureCtx = measureCanvas.getContext('2d');
+          if (measureCtx) {
+            prepareRowHeights.call(workbook, view, measureCtx);
+            heightsPrepared = true;
+          }
+        }
+        // A superseded request must not write the current workbook's store.
+        if (this.isCurrentSheetRequest(generation, workbook)) {
+          this.viewEdits.syncAutomaticRowOverrides(index, view);
+        }
+      };
+      // Capture from the fully prepared (host fonts/MDW, automatic heights)
+      // unedited projection at the scale its first frame is painted with; a
+      // superseded request or a degraded parser placeholder captures nothing.
+      const captureInitial = (view: Worksheet): InitialAnchorSizeReference | null | undefined => {
+        if (!capturing || view.parseError || !this.isCurrentSheetRequest(generation, workbook)) {
+          return undefined;
+        }
+        const reference = captureInitialAnchorSizes(
+          view, getGridGeometryForWorksheet(view), this.viewport.scale) ?? null;
+        if (reference) bindInitialAnchorSizes(view, reference);
+        return reference;
+      };
+      worksheet = prepareView(sourceWorksheet);
+      if (lease.partial) {
+        const preparedViewport = {
+          width: this.canvasArea.clientWidth,
+          height: this.canvasArea.clientHeight,
+          scale: this.viewport.scale,
+        };
+        previewPreparedViewport = preparedViewport;
+        const visibleRange = () => getGridGeometryForWorksheet(worksheet).visibleRange({
+          width: preparedViewport.width,
+          height: preparedViewport.height,
+          scale: preparedViewport.scale,
+          scrollX: 0, scrollY: 0,
+          headerWidth: HEADER_W, headerHeight: HEADER_H, buffer: 2,
+        });
+        let visible = visibleRange();
+        let coveringRow = 0;
+        // #1713: while capturing, rows through every eligible anchor's marker
+        // rows must be prepared as well (bounded; usually inside the viewport).
+        const anchorRow = anchorCoverage ?? 0;
+        for (;;) {
+          const needed = Math.max(
+            visible.range.row + visible.range.rows - 1, worksheet.freezeRows ?? 0, anchorRow);
+          if (needed > coveringRow) {
+            await (lease.waitForRows?.(needed) ?? Promise.resolve());
+            if (abandoned()) return;
+            coveringRow = needed;
+          }
+          // Rows that arrived while waiting can change display-derived height
+          // and therefore bring additional rows into the first viewport.
+          prepareHeights(worksheet, true);
+          visible = visibleRange();
+          if (Math.max(
+            visible.range.row + visible.range.rows - 1, worksheet.freezeRows ?? 0, anchorRow,
+          ) <= coveringRow) break;
+        }
+        // Paint includes the frozen corner, frozen row/column strips, and the
+        // scrollable quadrant. Use their union for both row coverage and every
+        // dependency check; the renderer can also spill text horizontally from
+        // cells outside the visible column band in these rows.
+        const painted = {
+          row: (worksheet.freezeRows ?? 0) > 0 ? 1 : visible.range.row,
+          col: (worksheet.freezeCols ?? 0) > 0 ? 1 : visible.range.col,
+          rows: visible.range.row + visible.range.rows - ((worksheet.freezeRows ?? 0) > 0 ? 1 : visible.range.row),
+          cols: visible.range.col + visible.range.cols - ((worksheet.freezeCols ?? 0) > 0 ? 1 : visible.range.col),
+        };
+        // The anchor baseline also needs final automatic heights for rows
+        // outside the painted viewport. anchorBaselinePreviewBlocker reports
+        // `drawing-dependency` when a statistical/formula conditional format
+        // reaches rows not loaded yet (they can change those heights), so the
+        // full model is awaited before capture (library policy).
+        this.previewFallbackReason = viewportPreviewBlocker(worksheet, painted, coveringRow) ??
+          (capturing ? anchorBaselinePreviewBlocker(worksheet, anchorRow, coveringRow) : null);
+        if (this.previewFallbackReason) {
+          sourceWorksheet = await lease.completion;
+          if (abandoned()) return;
+          eligiblePreview = false;
+          previewPreparedViewport = null;
+          worksheet = prepareView(sourceWorksheet);
+          prepareHeights(worksheet, true);
+        }
+        // Also after the completion await: captureInitial re-checks generation.
+        pendingReference = captureInitial(worksheet);
+      } else {
+        prepareHeights(worksheet, false);
+        pendingReference = captureInitial(worksheet);
+      }
+      previewCompletion = eligiblePreview ? lease.completion : null;
+    } catch (error) {
+      releaseNewWorksheet?.();
+      if (pendingReference) releaseInitialAnchorSizeReference(pendingReference);
+      if (!this.isCurrentSheetRequest(generation, workbook)) return;
+      await this.restoreDisplayedWorksheetLease(workbook, generation);
       throw error;
     }
-    if (!this.isCurrentSheetRequest(generation, workbook)) return;
+    if (!this.isCurrentSheetRequest(generation, workbook)) {
+      releaseNewWorksheet?.();
+      if (pendingReference) releaseInitialAnchorSizeReference(pendingReference);
+      return;
+    }
+    // Another row preview may have begun while acquisition awaited. Reconcile
+    // after cancelling it, before the prepared snapshot becomes reachable.
+    this.selectionInput.clearSheetGestures();
+    this.viewEdits.restoreRowResizeRanges(index, worksheet);
+    // #1713: install synchronously after the generation check, before the
+    // projection is stored, painted or reachable by manual edit input.
+    if (pendingReference !== undefined) {
+      this.installInitialAnchorReference(workbook, index, pendingReference);
+    }
+    this.currentAutoRowHeightsPrepared = heightsPrepared;
 
+    this.releaseCurrentWorksheet?.();
+    this.releaseCurrentWorksheet = releaseNewWorksheet ?? null;
+    // Viewer projections share the full cell graph. Keeping inactive entries
+    // would defeat workbook eviction even after its cache drops the model.
+    this.sheetViews.clear();
+    this.sheetViews.set(index, worksheet);
     this.currentSheet = index;
+    this.displayedViewport = null;
     this.currentWorksheet = worksheet;
+    this.previewCompletion = previewCompletion;
+    this.firstPreviewRender = previewCompletion !== null;
+    this.previewPreparedViewport = previewPreparedViewport;
+    if (previewCompletion) {
+      void previewCompletion.then((completed) => {
+        if (!this.isCurrentSheetRequest(generation, workbook) || this.currentWorksheet !== worksheet) return;
+        this.previewCompletion = null;
+        this.firstPreviewRender = false;
+        this.previewPreparedViewport = null;
+        // Chart and sparkline references can resolve more completely once all
+        // rows exist. Rebind the viewer to the committed model, preserving only
+        // viewer-owned size and outline edits made during the pull.
+        // A degraded parser placeholder is decided before any binding: it is
+        // a different graph, so the known reference is never forced onto it.
+        const degraded = Boolean(completed.parseError);
+        this.selectionInput.clearSheetGestures();
+        const finalized = this.createVisibleSheetView(completed);
+        // #1713: a non-degraded terminal projection reuses this request's
+        // reference, bound before manual state is replayed; never recaptured.
+        const initialReference = degraded ? undefined : this.initialAnchorReferenceFor(workbook, index);
+        if (initialReference) bindInitialAnchorSizes(finalized, initialReference);
+        this.viewEdits.restoreSheetViewState(index, finalized);
+        this.displayedViewport = null;
+        this.currentWorksheet = finalized;
+        this.sheetViews.set(index, finalized);
+        if (degraded) {
+          // A later row may make the cursor produce the normal degraded-sheet
+          // placeholder. Replace the provisional graph before the next frame.
+          this.currentSourceComments = [];
+          this.sourceCommentMap.clear();
+          this.selectionController.reset();
+          this.emitSelectionChange();
+          this.updateSelectionOverlay();
+          this.buildCommentMap(finalized);
+          this.buildHyperlinkMap(finalized);
+          this.buildOutline(finalized);
+          this.layoutGutters();
+          this.updateSpacerSize(finalized);
+          this.scheduleRender();
+          return;
+        }
+        invalidateSheetRenderCache(worksheet);
+        invalidateAutoRowHeights(worksheet);
+        const measureCtx = this.hostDocument.createElement('canvas').getContext('2d');
+        if (measureCtx) {
+          workbook[prepareXlsxViewerRowHeights](finalized, measureCtx);
+          this.currentAutoRowHeightsPrepared = true;
+        }
+        this.viewEdits.syncAutomaticRowOverrides(index, finalized);
+        this.currentSourceComments = completed.comments ?? [];
+        this.sourceCommentMap = createCommentMap(this.currentSourceComments);
+        this.buildCommentMap(finalized);
+        this.buildHyperlinkMap(finalized);
+        this.buildOutline(finalized);
+        this.layoutGutters();
+        this.updateSpacerSize(finalized);
+        this.scheduleRender();
+        this.scheduleSelectionContextNotification();
+      }).catch((error: unknown) => {
+        if (!this.isCurrentSheetRequest(generation, workbook) || this.currentWorksheet !== worksheet) return;
+        this.previewCompletion = null;
+        this.firstPreviewRender = false;
+        this.previewPreparedViewport = null;
+        this.selectionInput.clearSheetGestures();
+        this.displayedViewport = null;
+        this.currentWorksheet = null;
+        this.releaseCurrentWorksheet?.();
+        this.releaseCurrentWorksheet = null;
+        this.renderDispatcher.begin();
+        if (this._mode === 'worker') {
+          // A bitmaprenderer canvas has no 2D context, and resizing it can
+          // retain the last transferred frame. Replace it with an empty bitmap.
+          const surface = new OffscreenCanvas(1, 1);
+          surface.getContext('2d');
+          const blank = surface.transferToImageBitmap();
+          this.canvas.getContext('bitmaprenderer')?.transferFromImageBitmap(blank);
+          blank.close();
+        } else {
+          this.canvas.getContext('2d')?.clearRect?.(0, 0, this.canvas.width, this.canvas.height);
+        }
+        this._reportRenderError(error);
+      });
+    }
     this.currentSourceComments = sourceWorksheet.comments ?? [];
     if (this.opts.comments !== false && this.currentSourceComments.length > 0) {
-      void this.loadCommentUi().catch((error) => this._reportRenderError(error));
+      void this.comments.loadUi().catch((error) => this._reportRenderError(error));
     }
-    this.sourceCommentMap = this.createCommentMap(this.currentSourceComments);
+    this.sourceCommentMap = createCommentMap(this.currentSourceComments);
     this.setElementContext(null);
-    this.pendingElementClick = null;
+    this.selectionInput.clearSheetGestures();
     this.updateFooterDirection();
     this.viewportTop = 0;
     this.selectionController.reset();
@@ -1375,7 +1430,14 @@ class XlsxViewerEngine implements ZoomableViewer {
     // for LTR sheets the start is scrollLeft=0. updateSpacerSize must run first
     // so scrollWidth reflects the new sheet before we read the max offset.
     this.resetHorizontalScroll();
+    const frameBefore = this.committedFrameCount;
     await this.renderCurrentSheet();
+    const paintedEarly = this.committedFrameCount > frameBefore;
+    if (previewCompletion && !paintedEarly && this.isCurrentSheetRequest(generation, workbook)) {
+      await previewCompletion;
+      if (!this.isCurrentSheetRequest(generation, workbook)) return;
+      await this.renderCurrentSheet();
+    }
     if (!this.isCurrentSheetRequest(generation, workbook)) return;
     // Redraw find highlights for the newly shown sheet (the find state survives
     // a sheet switch; only the visible sheet's boxes are drawn).
@@ -1388,403 +1450,66 @@ class XlsxViewerEngine implements ZoomableViewer {
     return !this._destroyed && generation === this.sheetRequestGeneration && this.wb === workbook;
   }
 
+  /** #1713 entry of `index` for the workbook it was captured from: a
+   * reference, `null` (captured; nothing eligible) or `undefined` (none). */
+  private initialAnchorReferenceFor(
+    workbook: XlsxWorkbook,
+    index: number,
+  ): InitialAnchorSizeReference | null | undefined {
+    return this.initialAnchorWorkbook === workbook ? this.initialAnchorReferences.get(index) : undefined;
+  }
+
+  private installInitialAnchorReference(
+    workbook: XlsxWorkbook,
+    index: number,
+    reference: InitialAnchorSizeReference | null,
+  ): void {
+    // References belong to one workbook; adopting another releases the old set.
+    if (this.initialAnchorWorkbook !== workbook) {
+      this.releaseInitialAnchorReferences();
+      this.initialAnchorWorkbook = workbook;
+    }
+    // At most one capture per sheet: a request captures only when no entry
+    // exists and installs only while it is the current generation.
+    if (!this.initialAnchorReferences.has(index)) this.initialAnchorReferences.set(index, reference);
+  }
+
+  /** Release every reference (bound lookups stop applying), then forget them. */
+  private releaseInitialAnchorReferences(): void {
+    for (const reference of this.initialAnchorReferences.values()) {
+      if (reference) releaseInitialAnchorSizeReference(reference);
+    }
+    this.initialAnchorReferences.clear();
+    this.initialAnchorWorkbook = null;
+  }
+
+  private async restoreDisplayedWorksheetLease(workbook: XlsxWorkbook, generation: number): Promise<void> {
+    if (!this.currentWorksheet || this.releaseCurrentWorksheet) return;
+    const release = await retainXlsxWorksheetReference(workbook, this.currentSheet);
+    if (this.isCurrentSheetRequest(generation, workbook) && this.currentWorksheet && !this.releaseCurrentWorksheet) {
+      this.releaseCurrentWorksheet = release;
+    } else {
+      release();
+    }
+  }
+
   // ─── Outline gutter (XL4: row/column grouping) ────────────────────────────
 
-  /** Recompute the per-axis outline layout for `ws` and cache the band lists.
-   *  Both axes are `null` (gutters collapse to 0) when the sheet has no
-   *  outlining, so an outline-free sheet is untouched. */
+  /** Recompute the per-axis outline layout for `ws` and bind the sheet's
+   *  view-edit stashes. An outline-free sheet collapses both gutters to 0. */
   private buildOutline(ws: Worksheet): void {
-    this.stashedRowHeights.clear();
-    this.stashedColWidths.clear();
-    this.rowOutlineBands = rowBands(ws);
-    this.colOutlineBands = colBands(ws);
-    const rowLayout = buildOutlineLayout(this.rowOutlineBands, summaryAfterFor(ws, 'row'));
-    const colLayout = buildOutlineLayout(this.colOutlineBands, summaryAfterFor(ws, 'col'));
-    this.rowOutline = rowLayout.maxLevel > 0 ? rowLayout : null;
-    this.colOutline = colLayout.maxLevel > 0 ? colLayout : null;
+    this.viewEdits.bindSheet(this.currentSheet);
+    this.outlineGutter.rebuild(ws);
   }
 
-  /** Size and place the three gutter canvases (corner / col / row) from the
-   *  current outline, and inset {@link canvasArea} by the gutter extents. When
-   *  neither axis is grouped both extents are 0 and canvasArea covers the whole
-   *  region — pixel-identical to a viewer built before XL4. */
+  /** Place the gutters and inset canvasArea by their extents. */
   private layoutGutters(): void {
-    const cs = this.viewport.scale;
-    const gw = this.rowOutline ? Math.round(gutterExtentPx(this.rowOutline.maxLevel) * cs) : 0;
-    const gh = this.colOutline ? Math.round(gutterExtentPx(this.colOutline.maxLevel) * cs) : 0;
-    this.gutter = { w: gw, h: gh };
-
-    // Attach the gutter canvases only while an outline exists; detach them
-    // entirely for outline-free sheets. A hidden-but-attached canvas is NOT
-    // neutral — DOM consumers that count/index `<canvas>` elements (e.g. the
-    // layouts smoke's `page.locator('canvas').count()`) see it — so element
-    // parity with the pre-outline viewer requires absence, not `display:none`.
-    // The elements (and their pointer listeners) are constructed once and
-    // survive detach/reattach across sheet switches.
-    if (gw > 0 || gh > 0) {
-      if (!this.colGutter.parentElement) {
-        this.gridRegion.appendChild(this.colGutter);
-        this.gridRegion.appendChild(this.rowGutter);
-        this.gridRegion.appendChild(this.cornerGutter);
-      }
-    } else {
-      this.colGutter.remove();
-      this.rowGutter.remove();
-      this.cornerGutter.remove();
-    }
-
-    // Inset canvasArea so the grid (and every geometry read that keys off its
-    // client rect) starts after the gutters.
-    this.canvasArea.style.left = `${gw}px`;
-    this.canvasArea.style.top = `${gh}px`;
-
-    const show = (el: HTMLCanvasElement, x: number, y: number, w: number, h: number) => {
-      if (w <= 0 || h <= 0) { el.style.display = 'none'; return; }
-      el.style.display = 'block';
-      el.style.left = `${x}px`;
-      el.style.top = `${y}px`;
-      el.style.width = `${w}px`;
-      el.style.height = `${h}px`;
-    };
-    const regionW = this.gridRegion.clientWidth;
-    const regionH = this.gridRegion.clientHeight;
-    // Corner holds the numbered level buttons; only meaningful where both a
-    // horizontal and vertical gutter exist, but we always paint it to cover the
-    // intersection so the two strips meet cleanly.
-    show(this.cornerGutter, 0, 0, gw, gh);
-    show(this.colGutter, gw, 0, Math.max(0, regionW - gw), gh);
-    show(this.rowGutter, 0, gh, gw, Math.max(0, regionH - gh));
+    this.outlineGutter.layout();
   }
 
-  /** Paint all visible gutter strips for the current scroll offset. Called at the
-   *  end of every grid render so the brackets track scroll / zoom exactly. */
+  /** Repaint the gutters for the current scroll offset (after every frame). */
   private renderGutters(): void {
-    const ws = this.currentWorksheet;
-    if (!ws) return;
-    if (this.gutter.h > 0 && this.colOutline) this.paintAxisGutter('col');
-    if (this.gutter.w > 0 && this.rowOutline) this.paintAxisGutter('row');
-    if (this.gutter.w > 0 || this.gutter.h > 0) this.paintCornerGutter();
-  }
-
-  /** Draw one axis's group brackets and +/- toggles into its gutter canvas,
-   *  aligned to the on-screen band positions via {@link getCellRect}. */
-  private paintAxisGutter(axis: OutlineAxis): void {
-    const ws = this.currentWorksheet;
-    if (!ws) return;
-    const cs = this.viewport.scale;
-    const isRow = axis === 'row';
-    const canvas = isRow ? this.rowGutter : this.colGutter;
-    const layout = isRow ? this.rowOutline : this.colOutline;
-    if (!layout) return;
-    const cssW = parseFloat(canvas.style.width) || 0;
-    const cssH = parseFloat(canvas.style.height) || 0;
-    if (cssW <= 0 || cssH <= 0) return;
-    // Backing-store size at DPR; CSS size stays as laid out.
-    const dpr = this.surface.sizeCanvas(canvas, cssW, cssH);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssW, cssH);
-    ctx.fillStyle = this.chromeColors.background ?? '#f5f5f5';
-    ctx.fillRect(0, 0, cssW, cssH);
-
-    const lanePx = OUTLINE_LANE_PX * cs;
-    // The gutter canvas's cross-axis origin (0) sits at the grid's cell-area
-    // origin: for the row gutter, y=0 aligns with the top of the row header +
-    // gutter; getCellRect returns coordinates in canvasArea space, which is
-    // offset from the gutter canvas by exactly `gutter.h` (col gutter is above).
-    // The gutter canvas top is at gridRegion y = gutter.h, and canvasArea top is
-    // also at gutter.h — so a band's canvasArea-space y maps 1:1 to gutter-canvas
-    // y. Likewise x for the col gutter (offset by gutter.w).
-    ctx.strokeStyle = this.chromeColors.border ?? '#808080';
-    ctx.lineWidth = 1;
-    ctx.fillStyle = this.chromeColors.text ?? '#404040';
-
-    // Outline gutter geometry participates in the same header/frozen-pane split
-    // as the worksheet canvas. Clip every logical run to its own pane so a
-    // scrolled detail rail cannot leak upward into the column-letter header or
-    // through the frozen-row boundary (and mirror the equivalent rule for RTL
-    // frozen columns).
-    const geometry = getGridGeometryForWorksheet(ws);
-    const effective = geometry.effectiveFrozenBands({
-      scale: cs,
-      width: this.canvasArea.clientWidth,
-      height: this.canvasArea.clientHeight,
-      headerWidth: HEADER_W,
-      headerHeight: HEADER_H,
-      rows: ws.freezeRows ?? 0,
-      cols: ws.freezeCols ?? 0,
-    });
-    const axes = geometry.axesAtScale(cs);
-    const frozenBandCount = isRow ? effective.rows : effective.cols;
-    const frozenExtent = isRow
-      ? axes.row.offsetOf(effective.rows + 1)
-      : axes.col.offsetOf(effective.cols + 1);
-    const headerExtent = (isRow ? HEADER_H : HEADER_W) * cs;
-    const paneClip = (start: number, end: number) => outlinePaneClipRect(
-      axis,
-      start,
-      end,
-      frozenBandCount,
-      headerExtent,
-      frozenExtent,
-      cssW,
-      cssH,
-      !isRow && ws.rightToLeft === true,
-    );
-    const clipContext = (start: number, end: number): boolean => {
-      const clip = paneClip(start, end);
-      if (clip.w <= 0 || clip.h <= 0) return false;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(clip.x, clip.y, clip.w, clip.h);
-      ctx.clip();
-      return true;
-    };
-
-    for (const g of layout.groups) {
-      // Lane index for this level: lane 0 is the outermost (level 1). Buttons and
-      // the outermost bracket sit nearest the grid edge? Excel draws level 1 in
-      // the lane FARTHEST from the grid, deeper levels closer. We place level L in
-      // lane (L-1) counted from the sheet-far edge.
-      const laneFromFar = g.level - 1;
-      const laneCenterCross = (laneFromFar + 0.5) * lanePx;
-
-      // Detail run extent along the band axis, from on-screen cell rects.
-      const startRect = isRow ? this._cellRect(g.start, 1) : this._cellRect(1, g.start);
-      const endRect = isRow ? this._cellRect(g.end, 1) : this._cellRect(1, g.end);
-      if (!startRect || !endRect) continue;
-      const a = isRow ? startRect.y : this.screenX(startRect.x, startRect.w);
-      const b = isRow ? endRect.y + endRect.h : this.screenX(endRect.x, endRect.w) + endRect.w;
-      const runStart = Math.min(a, b);
-      const runEnd = Math.max(a, b);
-
-      // A collapsed group's detail run is hidden (zero visible extent) — Excel
-      // draws only the +/- toggle, no bracket. Skip the bracket when the run has
-      // negligible length.
-      if (!g.collapsed && runEnd - runStart > 1) {
-        if (clipContext(g.start, g.end)) {
-          ctx.beginPath();
-          for (const segment of outlineBracketSegments(axis, laneCenterCross, a, b, lanePx)) {
-            ctx.moveTo(segment.x1, segment.y1);
-            ctx.lineTo(segment.x2, segment.y2);
-          }
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
-
-      // +/- toggle box on the summary band.
-      if (g.summary != null) {
-        const sRect = isRow ? this._cellRect(g.summary, 1) : this._cellRect(1, g.summary);
-        if (sRect) {
-          const along = isRow
-            ? sRect.y + sRect.h / 2
-            : this.screenX(sRect.x, sRect.w) + sRect.w / 2;
-          if (clipContext(g.summary, g.summary)) {
-            this.drawToggleBox(ctx, isRow ? laneCenterCross : along, isRow ? along : laneCenterCross, g.collapsed, cs);
-            ctx.restore();
-          }
-        }
-      }
-    }
-
-    // Numbered level buttons (1..maxLevel+1), one per lane, in this gutter's
-    // header strip: the row bank sits beside the column-letter header (the
-    // gutter's top HEADER_H band — no bracket ever draws there because band
-    // y-coordinates start at the header edge), the column bank above the
-    // row-number header (leftmost HEADER_W band). Placing each bank in its own
-    // gutter (Excel's layout) keeps the two banks from ever sharing a cell —
-    // the old corner placement collided at the shared bottom-right lane and
-    // made the row expand-all button unreachable.
-    const bankCross = isRow ? (HEADER_H * cs) / 2 : (HEADER_W * cs) / 2;
-    for (let l = 1; l <= layout.maxLevel + 1; l++) {
-      const buttonCenter = outlineLevelButtonCenterPx(l) * cs;
-      if (buttonCenter + (OUTLINE_BUTTON_PX * cs) / 2 > (isRow ? cssW : cssH) + 0.5) break;
-      this.drawLevelButton(
-        ctx,
-        isRow ? buttonCenter : bankCross,
-        isRow ? bankCross : buttonCenter,
-        String(l),
-        cs,
-      );
-    }
-
-    // Paint the pane separator last so it visibly cuts the outline rail at the
-    // same coordinate as the main grid's separator. This also extends the line
-    // through the outline gutter, making the frozen-row boundary continuous
-    // from the gutter through the row-number header and cells.
-    if (frozenBandCount > 0) {
-      const divider = isRow
-        ? headerExtent + frozenExtent
-        : ws.rightToLeft === true
-          ? cssW - headerExtent - frozenExtent
-          : headerExtent + frozenExtent;
-      ctx.save();
-      ctx.strokeStyle = this.chromeColors.border ?? '#7a7a7a';
-      ctx.lineWidth = 0.5;
-      ctx.beginPath();
-      if (isRow) {
-        ctx.moveTo(0, divider);
-        ctx.lineTo(cssW, divider);
-      } else {
-        ctx.moveTo(divider, 0);
-        ctx.lineTo(divider, cssH);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  /** Draw a small square +/- toggle centered at (cx, cy) in gutter-canvas CSS px. */
-  private drawToggleBox(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    collapsed: boolean,
-    cs: number,
-  ): void {
-    const s = Math.round(9 * cs);
-    const x = Math.round(cx - s / 2);
-    const y = Math.round(cy - s / 2);
-    ctx.save();
-    ctx.fillStyle = this.chromeColors.surface ?? '#ffffff';
-    ctx.strokeStyle = this.chromeColors.border ?? '#808080';
-    ctx.lineWidth = 1;
-    ctx.fillRect(x + 0.5, y + 0.5, s, s);
-    ctx.strokeRect(x + 0.5, y + 0.5, s, s);
-    ctx.strokeStyle = this.chromeColors.text ?? '#404040';
-    ctx.beginPath();
-    // horizontal stroke (present for both + and -)
-    ctx.moveTo(x + 2.5, y + s / 2 + 0.5);
-    ctx.lineTo(x + s - 1.5, y + s / 2 + 0.5);
-    if (collapsed) {
-      // vertical stroke makes it a "+"
-      ctx.moveTo(x + s / 2 + 0.5, y + 2.5);
-      ctx.lineTo(x + s / 2 + 0.5, y + s - 1.5);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  /** Draw one numbered level button centered at (cx, cy) in gutter-canvas CSS
-   *  px. Shared by the row bank (in the row gutter's top strip) and the column
-   *  bank (in the column gutter's left strip). */
-  private drawLevelButton(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    label: string,
-    cs: number,
-  ): void {
-    const s = Math.round(OUTLINE_BUTTON_PX * cs);
-    const x = Math.round(cx - s / 2);
-    const y = Math.round(cy - s / 2);
-    ctx.save();
-    ctx.font = `${Math.round(9 * cs)}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = this.chromeColors.surface ?? '#ffffff';
-    ctx.strokeStyle = this.chromeColors.border ?? '#808080';
-    ctx.lineWidth = 1;
-    ctx.fillRect(x + 0.5, y + 0.5, s, s);
-    ctx.strokeRect(x + 0.5, y + 0.5, s, s);
-    ctx.fillStyle = this.chromeColors.text ?? '#404040';
-    ctx.fillText(label, cx, cy + 0.5);
-    ctx.restore();
-  }
-
-  /** Paint the corner (intersection of the two gutters) as plain background.
-   *  The numbered level banks live in each axis gutter's own header strip
-   *  (see paintAxisGutter), so the corner carries no interactive content. */
-  private paintCornerGutter(): void {
-    const canvas = this.cornerGutter;
-    const cssW = parseFloat(canvas.style.width) || 0;
-    const cssH = parseFloat(canvas.style.height) || 0;
-    if (cssW <= 0 || cssH <= 0) { return; }
-    const dpr = this.surface.sizeCanvas(canvas, cssW, cssH);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssW, cssH);
-    ctx.fillStyle = this.chromeColors.background ?? '#f5f5f5';
-    ctx.fillRect(0, 0, cssW, cssH);
-  }
-
-  /** Handle a click in a row/col gutter: hit-test the +/- toggles and toggle the
-   *  matching group's collapse state. */
-  private onGutterPointerDown(e: PointerEvent, axis: OutlineAxis): void {
-    const ws = this.currentWorksheet;
-    if (!ws) return;
-    const isRow = axis === 'row';
-    const layout = isRow ? this.rowOutline : this.colOutline;
-    if (!layout) return;
-    const canvas = isRow ? this.rowGutter : this.colGutter;
-    const rect = canvas.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
-    const cs = this.viewport.scale;
-    const lanePx = OUTLINE_LANE_PX * cs;
-    const hitR = 7 * cs; // generous grab radius around a +/- button center
-
-    // Numbered level bank first: it lives in this gutter's header strip (row
-    // bank beside the column-letter header, column bank above the row-number
-    // header — mirrors paintAxisGutter), where no +/- toggle can be.
-    const bankCross = isRow ? (HEADER_H * cs) / 2 : (HEADER_W * cs) / 2;
-    const inBankStrip = (isRow ? py : px) <= (isRow ? HEADER_H : HEADER_W) * cs;
-    if (inBankStrip) {
-      for (let l = 1; l <= layout.maxLevel + 1; l++) {
-        const buttonCenter = outlineLevelButtonCenterPx(l) * cs;
-        const cx = isRow ? buttonCenter : bankCross;
-        const cy = isRow ? bankCross : buttonCenter;
-        const buttonHitR = (OUTLINE_BUTTON_PX * cs) / 2;
-        if (Math.abs(px - cx) <= buttonHitR && Math.abs(py - cy) <= buttonHitR) {
-          e.preventDefault();
-          this.applyLevelButton(l, axis);
-          return;
-        }
-      }
-      return; // header strip carries no toggles — don't fall through
-    }
-
-    for (const g of layout.groups) {
-      if (g.summary == null) continue;
-      const laneCenterCross = (g.level - 1 + 0.5) * lanePx;
-      const sRect = isRow ? this._cellRect(g.summary, 1) : this._cellRect(1, g.summary);
-      if (!sRect) continue;
-      const along = isRow
-        ? sRect.y + sRect.h / 2
-        : this.screenX(sRect.x, sRect.w) + sRect.w / 2;
-      const cx = isRow ? laneCenterCross : along;
-      const cy = isRow ? along : laneCenterCross;
-      if (Math.abs(px - cx) <= hitR && Math.abs(py - cy) <= hitR) {
-        e.preventDefault();
-        this.applyGroupToggle(g, axis);
-        return;
-      }
-    }
-  }
-
-  /** Flip a single group's collapse state in the in-memory model, then rebuild
-   *  the outline + repaint. View-only: the file is never written. */
-  private applyGroupToggle(group: OutlineGroup, axis: OutlineAxis): void {
-    const ws = this.currentWorksheet;
-    if (!ws) return;
-    const bands = axis === 'row' ? this.rowOutlineBands : this.colOutlineBands;
-    const { hide, show, nowCollapsed } = toggleGroupHidden(group, bands);
-    for (const i of hide) this.setBandHidden(axis, i, true);
-    for (const i of show) this.setBandHidden(axis, i, false);
-    // Reflect the new collapsed state on the summary band so the next toggle
-    // reads the correct direction and the +/- glyph flips.
-    if (group.summary != null) this.setBandCollapsed(axis, group.summary, nowCollapsed);
-    // Collapsing removes the detail bands before the summary. Anchor that
-    // surviving summary band at the viewport start after geometry has been
-    // rebuilt; otherwise the browser clamps the shortened scroll extent and
-    // leaves an unrelated partial row at the top.
-    this.afterOutlineMutation(
-      ws,
-      nowCollapsed && group.summary != null ? { axis, summary: group.summary } : undefined,
-    );
+    this.outlineGutter.render();
   }
 
   /** Align an outline summary band to the scrollable viewport's start without
@@ -1811,143 +1536,23 @@ class XlsxViewerEngine implements ZoomableViewer {
     else this.setViewportLeft(offset.x);
   }
 
-  /** Collapse/expand the whole sheet to `level` on one axis. */
-  private applyLevelButton(level: number, axis: OutlineAxis): void {
-    const ws = this.currentWorksheet;
-    if (!ws) return;
-    const bands = axis === 'row' ? this.rowOutlineBands : this.colOutlineBands;
-    const { hide, show } = levelButtonHidden(bands, level);
-    for (const i of hide) this.setBandHidden(axis, i, true);
-    for (const i of show) this.setBandHidden(axis, i, false);
-    // Update each group's summary-band collapsed flag from the new state: a group
-    // at lane L is collapsed exactly when its detail (level >= L) is now hidden,
-    // i.e. `L >= level`. Driving this off the layout's groups (rather than the
-    // band list) also reaches level-0 summary bands, which are not in `bands`.
-    const layout = axis === 'row' ? this.rowOutline : this.colOutline;
-    if (layout) {
-      for (const g of layout.groups) {
-        if (g.summary != null) this.setBandCollapsed(axis, g.summary, g.level >= level);
-      }
-    }
-    this.afterOutlineMutation(ws);
-  }
-
-  /** Set a row/column hidden by mapping to the size-0 encoding the axis/renderer
-   *  already understand, stashing the original size so expand can restore it. */
   private setBandHidden(axis: OutlineAxis, index: number, hidden: boolean): void {
     const ws = this.currentWorksheet;
-    if (!ws) return;
-    if (axis === 'row') {
-      if (hidden) {
-        if (!this.stashedRowHeights.has(index)) {
-          this.stashedRowHeights.set(index, ws.rowHeights[index]);
-        }
-        ws.rowHeights[index] = 0;
-      } else {
-        if (this.stashedRowHeights.has(index)) {
-          const orig = this.stashedRowHeights.get(index);
-          if (orig === undefined) delete ws.rowHeights[index];
-          else ws.rowHeights[index] = orig;
-          this.stashedRowHeights.delete(index);
-        } else if (ws.rowHeights[index] === 0) {
-          // Was hidden in the source file (height 0) with no stash — reveal at
-          // the default height.
-          delete ws.rowHeights[index];
-        }
-      }
-    } else {
-      if (hidden) {
-        if (!this.stashedColWidths.has(index)) {
-          this.stashedColWidths.set(index, ws.colWidths[index]);
-        }
-        ws.colWidths[index] = 0;
-      } else {
-        if (this.stashedColWidths.has(index)) {
-          const orig = this.stashedColWidths.get(index);
-          if (orig === undefined) delete ws.colWidths[index];
-          else ws.colWidths[index] = orig;
-          this.stashedColWidths.delete(index);
-        } else if (ws.colWidths[index] === 0) {
-          delete ws.colWidths[index];
-        }
-      }
-    }
-    // Mirror the post-mutation model value into the render override channel so
-    // both modes can draw this viewer's projection without mutating the shared
-    // workbook cache.
-    this.recordSizeOverride(axis, index);
+    if (ws) this.viewEdits.setBandHidden(ws, this.currentSheet, axis, index, hidden);
   }
 
-  /** Record band `index`'s CURRENT model size (or `null` = no entry) in the
-   *  per-sheet override store. Called after every view-only size mutation so
-   *  both render modes receive this viewer's independent projection. */
-  private recordSizeOverride(axis: OutlineAxis, index: number): void {
+  private recordSizeOverride(axis: OutlineAxis, index: number, columnCssPx?: number): void {
     const ws = this.currentWorksheet;
-    if (!ws) return;
-    let entry = this.sizeOverrideStore.get(this.currentSheet);
-    if (!entry) {
-      entry = { rows: new Map(), automaticRows: new Map(), cols: new Map(), revision: 0 };
-      this.sizeOverrideStore.set(this.currentSheet, entry);
-    }
-    const target = axis === 'row' ? entry.rows : entry.cols;
-    if (axis === 'row') entry.automaticRows.delete(index);
-    const value = axis === 'row' ? ws.rowHeights[index] ?? null : ws.colWidths[index] ?? null;
-    if (target.get(index) === value && target.has(index)) return;
-    target.set(index, value);
-    entry.revision++;
-    entry.wire = undefined;
+    if (ws) this.viewEdits.recordSizeOverride(ws, this.currentSheet, axis, index, columnCssPx);
   }
 
-  /** The current sheet's override store serialized for the wire, or undefined
-   *  when nothing has been mutated (keeps the request payload unchanged). */
-  private wireSizeOverrides(): Readonly<{
-    overrides: WireSizeOverrides;
-    revision: number;
-  }> | undefined {
-    const entry = this.sizeOverrideStore.get(this.currentSheet);
-    if (!entry || (entry.rows.size === 0 && entry.automaticRows.size === 0 && entry.cols.size === 0)) {
-      return undefined;
-    }
-    if (!entry.wire) {
-      const wire: WireSizeOverrides = {};
-      if (entry.rows.size > 0 || entry.automaticRows.size > 0) {
-        wire.rows = Object.fromEntries([...entry.automaticRows, ...entry.rows]);
-      }
-      if (entry.cols.size > 0) wire.cols = Object.fromEntries(entry.cols);
-      entry.wire = wire;
-    }
-    return { overrides: entry.wire, revision: entry.revision };
+  private wireSizeOverrides(): ReturnType<SheetViewEdits['wireSizeOverrides']> {
+    return this.viewEdits.wireSizeOverrides(this.currentSheet);
   }
 
-  /** Mirror only display-derived heights into the worker projection channel.
-   * Manual/authored sizes remain in `rows`, so a later column refit can replace
-   * automatic values without reclassifying a user's row resize. */
-  private syncAutomaticRowOverrides(sheetIndex: number, worksheet: Worksheet): void {
-    const next = new Map(derivedAutoRowHeights(worksheet));
-    let entry = this.sizeOverrideStore.get(sheetIndex);
-    if (!entry && next.size === 0) return;
-    if (!entry) {
-      entry = { rows: new Map(), automaticRows: new Map(), cols: new Map(), revision: 0 };
-      this.sizeOverrideStore.set(sheetIndex, entry);
-    }
-    entry.automaticRows = next;
-    entry.revision++;
-    entry.wire = undefined;
-  }
-
-  /** Update the `collapsed` flag on a band's model entry so the outline rebuild
-   *  reflects the new state. */
   private setBandCollapsed(axis: OutlineAxis, index: number, collapsed: boolean): void {
     const ws = this.currentWorksheet;
-    if (!ws) return;
-    if (axis === 'row') {
-      const row = ws.rows.find((r) => r.index === index);
-      if (row) row.collapsed = collapsed;
-    } else {
-      ws.colCollapsed = ws.colCollapsed ?? {};
-      if (collapsed) ws.colCollapsed[index] = true;
-      else delete ws.colCollapsed[index];
-    }
+    if (ws) this.viewEdits.setBandCollapsed(ws, this.currentSheet, axis, index, collapsed);
   }
 
   /** Shared tail of a gutter interaction: invalidate the axis cache, rebuild the
@@ -1957,7 +1562,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     anchor?: { axis: OutlineAxis; summary: number },
   ): void {
     GridGeometry.invalidate(ws);
-    this.buildOutlineLayoutOnly(ws);
+    this.outlineGutter.rebuild(ws);
     this.updateSpacerSize(ws);
     if (anchor) this.scrollOutlineSummaryToStart(anchor.axis, anchor.summary);
     this.updateSelectionOverlay();
@@ -1966,32 +1571,14 @@ class XlsxViewerEngine implements ZoomableViewer {
     if (anchor) this.emitViewportChange();
   }
 
-  /** Rebuild only the layout + band lists (not the stashes) after a collapse
-   *  state change, so the +/- glyphs and bracket set stay in sync. */
-  private buildOutlineLayoutOnly(ws: Worksheet): void {
-    this.rowOutlineBands = rowBands(ws);
-    this.colOutlineBands = colBands(ws);
-    const rowLayout = buildOutlineLayout(this.rowOutlineBands, summaryAfterFor(ws, 'row'));
-    const colLayout = buildOutlineLayout(this.colOutlineBands, summaryAfterFor(ws, 'col'));
-    this.rowOutline = rowLayout.maxLevel > 0 ? rowLayout : null;
-    this.colOutline = colLayout.maxLevel > 0 ? colLayout : null;
-  }
-
   /** True when the current sheet's grid is laid out right-to-left. */
   private get isRtl(): boolean {
     return this.currentWorksheet?.rightToLeft === true;
   }
 
-  /** Mirror the workbook footer around the sheet-tab strip for an RTL sheet.
-   *  The DOM order remains navigation → tabs → zoom, which is also the
-   *  logical reading order; `row-reverse` places that sequence right-to-left.
-   *  Move the strip's leading gap with it so the spacing stays symmetric. */
+  /** Mirror the workbook footer for an RTL sheet (composite mounts only). */
   private updateFooterDirection(): void {
-    if (this._mountKind !== 'composite') return;
-    this.tabBar.style.flexDirection = this.isRtl ? 'row-reverse' : 'row';
-    this.tabStrip.style.marginLeft = this.isRtl ? '0' : `${TAB_GAP}px`;
-    this.tabStrip.style.marginRight = this.isRtl ? `${TAB_GAP}px` : '0';
-    this.tabList.style.flexDirection = this.isRtl ? 'row-reverse' : 'row';
+    this.sheetTabs?.setDirection(this.isRtl);
   }
 
   /** Maximum horizontal logical viewport offset (≥ 0). */
@@ -2103,15 +1690,48 @@ class XlsxViewerEngine implements ZoomableViewer {
     return this.wb?.sheetCount ?? 0;
   }
 
+  /** Failed package parts of the loaded workbook known so far (#1974); `[]`
+   *  before load and after destroy. Sheets are listed once loaded. */
+  get partFailures(): readonly XlsxPartFailure[] {
+    return this._destroyed ? [] : this.wb?.partFailures ?? [];
+  }
+
   /**
    * Navigate to a sheet by index, clamped to range. Canonical navigation verb
    * matching {@link PptxViewer.goToSlide} / {@link DocxViewer.goToPage}.
    */
   async goToSheet(index: number): Promise<void> {
-    if (this.sheetCount === 0) return;
+    await this.navigateToSheet(index);
+  }
+
+  /** Search cancellation retires only its own navigation, never a newer request. */
+  private async navigateToSheet(index: number, signal?: AbortSignal): Promise<void> {
+    if (this.sheetCount === 0 || signal?.aborted) return;
     const workbook = this.workbook;
     if (!this.prepareWorkbook(workbook)) return;
-    await this.showSheet(Math.max(0, Math.min(index, this.sheetCount - 1)));
+    const sheetIndex = Math.max(0, Math.min(index, this.sheetCount - 1));
+    const operation = this.showSheet(sheetIndex, signal);
+    const generation = this.sheetRequestGeneration;
+    let retired: number | undefined;
+    const cancel = (): void => {
+      // A committed preview must keep receiving rows and failures. Search only
+      // navigates across sheets; once its sheet is installed, retire scrolling.
+      if (this.sheetRequestGeneration === generation && this.currentSheet !== sheetIndex) {
+        retired = ++this.sheetRequestGeneration;
+      }
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    // A synchronous callback (onReady from prepareWorkbook, or showSheet's
+    // first step) can abort before the listener exists.
+    if (signal?.aborted) cancel();
+    try {
+      await operation;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
+    // The retired request may already have released the displayed sheet's
+    // lease to permit eviction; that sheet stays displayed, so lease it again.
+    if (retired !== undefined) await this.restoreDisplayedWorksheetLease(workbook, retired);
   }
 
   async nextSheet(): Promise<void> {
@@ -2134,9 +1754,12 @@ class XlsxViewerEngine implements ZoomableViewer {
     const callback = this.opts.onViewportChange;
     if (!callback) return;
     const offset = this.getViewportOffset();
+    const shown = this.displayedViewportOffset();
+    const displayed = { x: shown.x, y: shown.y };
     const previous = this._lastViewportNotification;
-    if (previous && previous.x === offset.x && previous.y === offset.y) return;
-    this._lastViewportNotification = offset;
+    if (previous && previous.offset.x === offset.x && previous.offset.y === offset.y &&
+      previous.displayed.x === displayed.x && previous.displayed.y === displayed.y) return;
+    this._lastViewportNotification = { offset, displayed };
     callback(offset);
   }
 
@@ -2171,6 +1794,7 @@ class XlsxViewerEngine implements ZoomableViewer {
   ): Promise<void> {
     const cell = parseA1(ref);
     if (!cell || !this.currentWorksheet) return;
+    if (this.previewCompletion) await this.previewCompletion;
     this._scrollCellIntoView(cell.row, cell.col, options.align ?? 'nearest');
     await this.renderCurrentSheet();
     this.updateSelectionOverlay();
@@ -2194,8 +1818,31 @@ class XlsxViewerEngine implements ZoomableViewer {
     return 0;
   }
 
+  /** The scrollbar reports requested position; overlays, cell/object hit tests
+   * and outline controls follow the last presented bitmap. In worker mode a
+   * completed scroll frame is useful even if a newer viewport is pending. Use
+   * its captured offsets together, including frozen panes and RTL, until the
+   * next bitmap commits. Main mode and replaced/resized projections stay live. */
+  private displayedViewportOffset(): XlsxViewportOffset {
+    const shown = this.displayedViewport;
+    return shown && shown.worksheet === this.currentWorksheet &&
+      shown.scale === this.viewport.scale && shown.width === this.canvasArea.clientWidth &&
+      shown.height === this.canvasArea.clientHeight
+      ? shown : { x: this.effectiveScrollLeft, y: this.viewportTop };
+  }
+
   /** Returns the cell at canvas-client coordinates, or null if outside the cell grid. */
   getCellAt(clientX: number, clientY: number): CellAddress | null {
+    return this.cellAtGeometry(clientX, clientY, 'displayed');
+  }
+
+  /** Cell hit test against the displayed frame (clicks, the public API) or the
+   * requested logical viewport (drag-selection extension during autoscroll). */
+  private cellAtGeometry(
+    clientX: number,
+    clientY: number,
+    geometry: ViewportGeometry = 'displayed',
+  ): CellAddress | null {
     if (this._destroyed) return null;
     const ws = this.currentWorksheet;
     if (!ws) return null;
@@ -2216,9 +1863,12 @@ class XlsxViewerEngine implements ZoomableViewer {
     const innerX = lx - scaledHeaderW;
     const innerY = ly - scaledHeaderH;
 
+    const offset = geometry === 'logical'
+      ? { x: this.effectiveScrollLeft, y: this.viewportTop }
+      : this.displayedViewportOffset();
     return getGridGeometryForWorksheet(ws).cellAt(innerX, innerY, {
-      scrollX: this.effectiveScrollLeft,
-      scrollY: this.viewportTop,
+      scrollX: offset.x,
+      scrollY: offset.y,
       scale: cs,
     });
   }
@@ -2237,8 +1887,8 @@ class XlsxViewerEngine implements ZoomableViewer {
       width,
       height,
       scale,
-      scrollX: this.effectiveScrollLeft,
-      scrollY: this.viewportTop,
+      scrollX: this.displayedViewportOffset().x,
+      scrollY: this.displayedViewportOffset().y,
       headerWidth: HEADER_W,
       headerHeight: HEADER_H,
       buffer: 2,
@@ -2281,15 +1931,18 @@ class XlsxViewerEngine implements ZoomableViewer {
     const cs = this.viewport.scale;
     return getGridGeometryForWorksheet(ws).cellRect(row, col, {
       scale: cs,
-      scrollX: this.effectiveScrollLeft,
-      scrollY: this.viewportTop,
+      scrollX: this.displayedViewportOffset().x,
+      scrollY: this.displayedViewportOffset().y,
       headerWidth: HEADER_W,
       headerHeight: HEADER_H,
     });
   }
 
   /** Return one cell's viewport-relative CSS-pixel bounds. This is the forward
-   * geometry primitive for application-owned comment or annotation overlays. */
+   * geometry primitive for application-owned comment or annotation overlays.
+   * In worker mode these bounds follow the last presented frame while
+   * getViewportOffset() can already report a newer requested scroll position;
+   * onViewportChange fires again when a later frame moves them. */
   getCellViewportRect(cell: CellAddress | string): XlsxCellViewportRect | null {
     if (this._destroyed) return null;
     const address = typeof cell === 'string' ? parseA1(cell) : cell;
@@ -2398,171 +2051,23 @@ class XlsxViewerEngine implements ZoomableViewer {
    */
   getSelectionContext(options: XlsxSelectionContextOptions = {}): XlsxSelectionContext | null {
     this.assertOpen();
+    // This synchronous data API cannot await an unloaded selection. Geometry
+    // remains selectable; a fresh context notification follows completion.
+    if (this.previewCompletion) return null;
     if (this.elementContext) {
       return limitXlsxElementContext(this.elementContext, options.maxTextCharacters);
     }
     const worksheet = this.currentWorksheet;
     const selection = this.selectionState;
     if (!worksheet || !selection) return null;
-    const requestedMax = options.maxCells ?? 1_000;
-    if (!Number.isFinite(requestedMax) || requestedMax < 0) {
-      throw new RangeError('maxCells must be a finite non-negative number.');
-    }
-    const maxCells = Math.min(MAX_SELECTION_CONTEXT_CELLS, Math.floor(requestedMax));
-    const requestedTextMax = options.maxTextCharacters ?? DEFAULT_SELECTION_CONTEXT_TEXT_CHARACTERS;
-    if (!Number.isFinite(requestedTextMax) || requestedTextMax < 0) {
-      throw new RangeError('maxTextCharacters must be a finite non-negative number.');
-    }
-    const maxTextCharacters = Math.min(
-      MAX_SELECTION_CONTEXT_TEXT_CHARACTERS,
-      Math.floor(requestedTextMax),
-    );
-    let textCharacters = 0;
-    let textTruncated = false;
-    const boundedField = (input: string | readonly Readonly<{ text: string }>[]): string => {
-      const parts: readonly (string | Readonly<{ text: string }>)[] =
-        typeof input === 'string' ? [input] : input;
-      const chunks: string[] = [];
-      let fieldCharacters = 0;
-      for (let index = 0; index < parts.length; index++) {
-        const sourcePart = parts[index];
-        const part = typeof sourcePart === 'string' ? sourcePart : sourcePart.text;
-        const allowed = Math.max(0, Math.min(
-          MAX_SELECTION_CONTEXT_FIELD_CHARACTERS - fieldCharacters,
-          maxTextCharacters - textCharacters,
-        ));
-        const chunk = safeUtf16Prefix(part, allowed);
-        chunks.push(chunk);
-        fieldCharacters += chunk.length;
-        textCharacters += chunk.length;
-        if (chunk.length < part.length || index + 1 < parts.length && allowed === 0) {
-          textTruncated = true;
-          break;
-        }
-      }
-      return chunks.join('');
-    };
-    const sheetSelected = selection.areas.some((area) => area.kind === 'sheet');
-    const rowIntervals = mergeSelectionIntervals(selection.areas.flatMap((area) =>
-      area.kind === 'rows' ? [{ first: area.firstRow, last: area.lastRow }] : []));
-    const columnIntervals = mergeSelectionIntervals(selection.areas.flatMap((area) =>
-      area.kind === 'columns'
-        ? [{ first: area.firstColumn, last: area.lastColumn }]
-        : []));
-    const rectangles = selection.areas.flatMap((area) => area.kind === 'cells' ? [area] : []);
-    const events = rectangles.flatMap((area, index) => [
-      { row: area.top, index, active: true },
-      { row: area.bottom + 1, index, active: false },
-    ]).sort((a, b) => a.row - b.row || Number(a.active) - Number(b.active));
-    const activeRectangles = new Set<number>();
-    let eventIndex = 0;
-    let activeColumnIntervals: SelectionInterval[] = [];
-    const cells: XlsxSelectionContextCell[] = [];
-    let cellsTruncated = false;
-    const selectedRowIntervals = sheetSelected || columnIntervals.length > 0
-      ? [{ first: 1, last: MAX_WORKSHEET_ROW }]
-      : mergeSelectionIntervals([
-          ...rowIntervals,
-          ...rectangles.map((area) => ({ first: area.top, last: area.bottom })),
-        ]);
-    let rows = this.selectionContextRows.get(worksheet);
-    if (!rows) {
-      rows = orderedBy(worksheet.rows, (row) => row.index);
-      this.selectionContextRows.set(worksheet, rows);
-    }
-
-    cellScan: for (const selectedRows of selectedRowIntervals) {
-      let rowIndex = lowerBoundBy(rows, selectedRows.first, (row) => row.index);
-      while (rowIndex < rows.length) {
-        const row = rows[rowIndex++];
-        if (row.index > selectedRows.last) break;
-        let changed = false;
-        while (eventIndex < events.length && events[eventIndex].row <= row.index) {
-          const event = events[eventIndex++];
-          if (event.active) activeRectangles.add(event.index);
-          else activeRectangles.delete(event.index);
-          changed = true;
-        }
-        if (changed) {
-          activeColumnIntervals = mergeSelectionIntervals([...activeRectangles].map((index) => ({
-            first: rectangles[index].left,
-            last: rectangles[index].right,
-          })));
-        }
-        const wholeRow = sheetSelected || intervalContains(rowIntervals, row.index);
-        const selectedColumns = wholeRow
-          ? [{ first: 1, last: MAX_WORKSHEET_COL }]
-          : mergeSelectionIntervals([...columnIntervals, ...activeColumnIntervals]);
-        for (const selectedColumnsInterval of selectedColumns) {
-          let rowCells = this.selectionContextCells.get(row);
-          if (!rowCells) {
-            rowCells = orderedBy(row.cells, (cell) => cell.col);
-            this.selectionContextCells.set(row, rowCells);
-          }
-          let cellIndex = lowerBoundBy(rowCells, selectedColumnsInterval.first, (cell) => cell.col);
-          while (cellIndex < rowCells.length) {
-            const cell = rowCells[cellIndex++];
-            if (cell.col > selectedColumnsInterval.last) break;
-            const raw = cell.value;
-            const sourceComment = this.sourceCommentMap.get(`${cell.row}:${cell.col}`);
-            if (raw.type === 'empty' && cell.formula === undefined && !sourceComment) continue;
-            if (cells.length >= maxCells) { cellsTruncated = true; break cellScan; }
-            const displayText = boundedField(this.wb?.cellText(worksheet, cell) ?? '');
-            const value = raw.type === 'text'
-              ? boundedField(raw.runs ?? raw.text)
-              : raw.type === 'number'
-                ? raw.number
-                : raw.type === 'bool'
-                  ? raw.bool
-                  : raw.type === 'error'
-                    ? boundedField(raw.error)
-                  : null;
-            const comment = sourceComment ? {
-              root: {
-                id: sourceComment.id,
-                author: sourceComment.author,
-                date: sourceComment.date,
-                text: boundedField(sourceComment.rootText ?? sourceComment.text),
-                status: sourceComment.resolved ? 'resolved' as const : 'active' as const,
-              },
-              replies: (sourceComment.replies ?? []).map((reply) => ({
-                id: reply.id,
-                author: reply.author,
-                date: reply.date,
-                text: boundedField(reply.text),
-                status: reply.resolved ? 'resolved' as const : 'active' as const,
-              })),
-            } : undefined;
-            cells.push({
-              address: { row: cell.row, col: cell.col },
-              displayText,
-              valueType: raw.type,
-              value,
-              ...(cell.formula === undefined ? {} : { formula: boundedField(cell.formula) }),
-              ...(comment === undefined ? {} : { comment }),
-            });
-            if (textTruncated) break cellScan;
-          }
-        }
-      }
-    }
-    const truncationReasons: Array<'cells' | 'text'> = [];
-    if (cellsTruncated) truncationReasons.push('cells');
-    if (textTruncated) truncationReasons.push('text');
-    return {
-      format: 'xlsx',
-      kind: 'range',
-      sheetIndex: this.currentSheet,
-      sheetName: worksheet.name,
+    return this.contextReader.read(
+      worksheet,
+      this.currentSheet,
       selection,
-      coordinateCountUpperBound: selectionCoordinateCountUpperBound(selection),
-      cells,
-      truncated: truncationReasons.length > 0,
-      truncationReasons,
-      maxCells,
-      textCharacters,
-      maxTextCharacters,
-    };
+      this.sourceCommentMap,
+      this.wb,
+      options,
+    );
   }
 
   private commitSelection(next: XlsxSelectionState | null): void {
@@ -2585,220 +2090,11 @@ class XlsxViewerEngine implements ZoomableViewer {
   }
 
   private scheduleSelectionContextNotification(): void {
-    if (!this.opts.onSelectionContextChange || this._destroyed ||
-        this.selectionContextNotificationFrame !== null ||
-        this.selectionContextNotificationMicrotask) return;
-    const notify = () => {
-      this.selectionContextNotificationFrame = null;
-      this.selectionContextNotificationMicrotask = false;
-      if (this._destroyed) return;
-      const context = this.getSelectionContext({
-        maxTextCharacters: DEFAULT_SELECTION_CONTEXT_NOTIFICATION_TEXT_CHARACTERS,
-      });
-      this.opts.onSelectionContextChange?.(context ? structuredClone(context) : null);
-    };
-    if (typeof this.hostWindow.requestAnimationFrame === 'function') {
-      this.selectionContextNotificationFrame = this.hostWindow.requestAnimationFrame(notify);
-    } else {
-      this.selectionContextNotificationMicrotask = true;
-      queueMicrotask(notify);
-    }
+    this.notifier.scheduleContextNotification();
   }
 
   private emitSelectionChange(): void {
-    const state = this.selectionState;
-    if (!selectionStatesEqual(state, this.lastNotifiedSelectionState)) {
-      this.scheduleSelectionContextNotification();
-    }
-    if (this.emittingSelectionChange) {
-      this.pendingSelectionChange = true;
-      this.scheduleSelectionNotification();
-      return;
-    }
-    this.pendingSelectionChange = false;
-    if (selectionStatesEqual(state, this.lastNotifiedSelectionState)) {
-      this.finishSelectionNotificationChain();
-      return;
-    }
-
-    if (this.selectionNotificationCount >= MAX_REENTRANT_SELECTION_NOTIFICATIONS) {
-      // A callback feedback cycle must not monopolize the main thread. The
-      // canonical state remains authoritative; only notifications beyond the
-      // documented per-chain safety limit are suppressed.
-      this.lastNotifiedSelectionState = state ? structuredClone(state) : null;
-      this.finishSelectionNotificationChain();
-      return;
-    }
-    this.selectionNotificationCount++;
-    this.lastNotifiedSelectionState = state ? structuredClone(state) : null;
-    this.emittingSelectionChange = true;
-    try {
-      this.opts.onSelectionStateChange?.(state ? structuredClone(state) : null);
-    } finally {
-      this.emittingSelectionChange = false;
-      if (this.pendingSelectionChange ||
-          !selectionStatesEqual(this.selectionState, this.lastNotifiedSelectionState)) {
-        this.scheduleSelectionNotification();
-      } else {
-        this.finishSelectionNotificationChain();
-      }
-    }
-  }
-
-  private scheduleSelectionNotification(): void {
-    if (this.selectionNotificationScheduled || this._destroyed) return;
-    this.selectionNotificationScheduled = true;
-    queueMicrotask(() => {
-      this.selectionNotificationScheduled = false;
-      if (!this._destroyed) this.emitSelectionChange();
-    });
-  }
-
-  private finishSelectionNotificationChain(): void {
-    this.pendingSelectionChange = false;
-    this.selectionNotificationCount = 0;
-  }
-
-  /**
-   * Returns what the header area contains at the given client coordinates.
-   * Returns null when the point is in the cell grid (not a header).
-   */
-  private getHeaderHit(
-    clientX: number,
-    clientY: number,
-  ): { kind: 'corner' } | { kind: 'row'; row: number } | { kind: 'col'; col: number } | null {
-    const ws = this.currentWorksheet;
-    if (!ws) return null;
-    const cs = this.viewport.scale;
-    const rect = this.canvasArea.getBoundingClientRect();
-    // Same RTL un-mirror as getCellAt: map the screen x back to the logical-LTR
-    // layout (row header on the left) before the header math below.
-    const lx = this.screenX(clientX - rect.left, 0);
-    const ly = clientY - rect.top;
-
-    const headerW = Math.round(HEADER_W * cs);
-    const headerH = Math.round(HEADER_H * cs);
-    const inRowHeader = lx < headerW;
-    const inColHeader = ly < headerH;
-    if (!inRowHeader && !inColHeader) return null;
-    if (inRowHeader && inColHeader) return { kind: 'corner' };
-
-    const geometry = getGridGeometryForWorksheet(ws);
-
-    if (inRowHeader) {
-      // Determine which row was clicked
-      const innerY = ly - headerH;
-      if (innerY < 0) return { kind: 'corner' };
-      const r = geometry.rowAt(innerY, this.viewportTop, cs);
-      return r === null ? null : { kind: 'row', row: r };
-    }
-
-    // inColHeader
-    const innerX = lx - headerW;
-    if (innerX < 0) return { kind: 'corner' };
-    const c = geometry.colAt(innerX, this.effectiveScrollLeft, cs);
-    return c === null ? null : { kind: 'col', col: c };
-  }
-
-  /**
-   * If the pointer sits on a column/row-header border (within {@link
-   * RESIZE_GRAB_PX}), return the resize target: which index to resize and the
-   * fixed LTR edge it grows from (in canvasArea CSS px). Excel resizes the band
-   * whose *trailing* border you grab — the column to the left of a vertical
-   * border, the row above a horizontal one — so both that band and its
-   * neighbour-to-the-far-side are checked. Geometry comes straight from {@link
-   * getCellRect}, so the grab line always coincides with the drawn border at any
-   * scroll offset / zoom / RTL. Returns null off the header borders.
-   */
-  private getResizeTarget(
-    clientX: number,
-    clientY: number,
-  ): { kind: 'col' | 'row'; index: number; originScaled: number; mdw: number } | null {
-    const ws = this.currentWorksheet;
-    if (!ws) return null;
-    const cs = this.viewport.scale;
-    const rect = this.canvasArea.getBoundingClientRect();
-    // Un-mirror the screen x to the logical-LTR space getCellRect draws in (the
-    // same transform getHeaderHit uses), so the comparison holds for RTL sheets.
-    const ptX = this.screenX(clientX - rect.left, 0);
-    const ptY = clientY - rect.top;
-    const headerW = Math.round(HEADER_W * cs);
-    const headerH = Math.round(HEADER_H * cs);
-    const mdw = getGridGeometryForWorksheet(ws).maximumDigitWidth;
-
-    // Column borders live in the column-header strip, right of the corner.
-    if (ptY <= headerH && ptX > headerW) {
-      const hit = this.getHeaderHit(clientX, clientY);
-      if (hit?.kind !== 'col') return null;
-      const origins = new Map<number, number>(); // index -> fixed LTR origin edge
-      const edges: { index: number; edge: number }[] = [];
-      for (const c of [hit.col - 1, hit.col]) {
-        if (c < 1) continue;
-        const r = this._cellRect(1, c); // x is independent of the row
-        if (!r) continue;
-        origins.set(c, r.x);
-        edges.push({ index: c, edge: r.x + r.w }); // trailing (right) border
-      }
-      const index = resizeHitIndex(ptX, edges, RESIZE_GRAB_PX, headerW);
-      if (index === null) return null;
-      return { kind: 'col', index, originScaled: origins.get(index) as number, mdw };
-    }
-
-    // Row borders live in the row-header strip, below the corner.
-    if (ptX <= headerW && ptY > headerH) {
-      const hit = this.getHeaderHit(clientX, clientY);
-      if (hit?.kind !== 'row') return null;
-      const origins = new Map<number, number>(); // index -> fixed LTR origin edge
-      const edges: { index: number; edge: number }[] = [];
-      for (const rIdx of [hit.row - 1, hit.row]) {
-        if (rIdx < 1) continue;
-        const r = this._cellRect(rIdx, 1); // y is independent of the column
-        if (!r) continue;
-        origins.set(rIdx, r.y);
-        edges.push({ index: rIdx, edge: r.y + r.h }); // trailing (bottom) border
-      }
-      const index = resizeHitIndex(ptY, edges, RESIZE_GRAB_PX, headerH);
-      if (index === null) return null;
-      return { kind: 'row', index, originScaled: origins.get(index) as number, mdw };
-    }
-
-    return null;
-  }
-
-  /**
-   * Apply a live resize drag: size the band from its fixed origin edge to the
-   * current pointer, clamp to {@link RESIZE_MIN_PX}, and write the result back
-   * into the in-memory worksheet model in its native unit (Excel column widths /
-   * points). This is a *view-only* mutation — the file is never written. The
-   * memoized axis cache for this sheet is invalidated so every geometry read
-   * (spacer, hit-test, overlay, renderer) sees the new size on the next frame.
-   */
-  private applyResize(clientX: number, clientY: number): void {
-    const drag = this.resizeDrag;
-    const ws = this.currentWorksheet;
-    if (!drag || !ws) return;
-    const cs = this.viewport.scale;
-    const rect = this.canvasArea.getBoundingClientRect();
-
-    if (drag.kind === 'col') {
-      const ptX = this.screenX(clientX - rect.left, 0);
-      const sizePx = Math.max(RESIZE_MIN_PX, Math.round((ptX - drag.originScaled) / cs));
-      ws.colWidths[drag.index] = pxToColWidth(sizePx, drag.mdw);
-      this.recordSizeOverride('col', drag.index);
-    } else {
-      const ptY = clientY - rect.top;
-      const sizePx = Math.max(RESIZE_MIN_PX, Math.round((ptY - drag.originScaled) / cs));
-      ws.rowHeights[drag.index] = pxToRowHeight(sizePx);
-      this.recordSizeOverride('row', drag.index);
-    }
-
-    GridGeometry.invalidate(ws); // sizes changed → rebuild the cumulative-offset axes
-    this.updateSpacerSize(ws);
-    this.updateSelectionOverlay();
-    // Live resize drag fires per pointermove; coalesce the canvas repaint into
-    // one frame. The spacer (scrollbar extent) and overlay updates are cheap DOM
-    // writes that must track the drag immediately, so they stay synchronous.
-    this.scheduleRender();
+    this.notifier.emit();
   }
 
   /** Refit automatic rows once after a column-resize gesture. Doing this on
@@ -2808,7 +2104,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     const ws = this.currentWorksheet;
     const workbook = this.preparedWorkbook;
     if (!ws || !workbook) return;
-    const manualRows = this.sizeOverrideStore.get(this.currentSheet)?.rows.keys() ?? [];
+    const manualRows = this.viewEdits.manualRows(this.currentSheet);
     invalidateAutoRowHeights(ws, manualRows);
     const prepareRowHeights = workbook[prepareXlsxViewerRowHeights];
     if (typeof prepareRowHeights !== 'function') return;
@@ -2816,7 +2112,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     const measureCtx = measureCanvas.getContext('2d');
     if (!measureCtx) return;
     prepareRowHeights.call(workbook, ws, measureCtx);
-    this.syncAutomaticRowOverrides(this.currentSheet, ws);
+    this.viewEdits.syncAutomaticRowOverrides(this.currentSheet, ws);
     this.updateSpacerSize(ws);
     this.updateSelectionOverlay();
     this.scheduleRender();
@@ -2865,444 +2161,25 @@ class XlsxViewerEngine implements ZoomableViewer {
    */
   async copySelection(): Promise<XlsxCopyResult> {
     this.assertOpen();
-    const ws = this.currentWorksheet;
-    const state = this.selectionState;
-    if (!ws || !state) return { status: 'empty-selection' };
-    if (state.areas.length !== 1) return { status: 'unsupported-multiple-areas' };
-    const area = state.areas[0];
-
-    // Whole-row/column/sheet selections are unbounded Excel concepts. Copying
-    // narrows them to used cells without changing the logical selection.
-    let maxRow = 1, maxCol = 1;
-    for (const row of ws.rows) {
-      if (row.index > maxRow) maxRow = row.index;
-      for (const cell of row.cells) {
-        if (cell.col > maxCol) maxCol = cell.col;
-      }
+    if (this.previewCompletion) {
+      // Without the async Clipboard API the copy must run inside the key
+      // press's user activation, which a wait for the full sheet would
+      // outlast; the preview may also lack rows of the selection. Report it
+      // unavailable so the user can copy again once the sheet has loaded.
+      if (!this.hostWindow.navigator.clipboard) return { status: 'clipboard-unavailable' };
+      await this.previewCompletion;
     }
-
-    const { r1, r2, c1, c2 } = area.kind === 'sheet'
-      ? { r1: 1, r2: maxRow, c1: 1, c2: maxCol }
-      : area.kind === 'rows'
-        ? { r1: area.firstRow, r2: area.lastRow, c1: 1, c2: maxCol }
-        : area.kind === 'columns'
-          ? { r1: 1, r2: maxRow, c1: area.firstColumn, c2: area.lastColumn }
-          : { r1: area.top, r2: area.bottom, c1: area.left, c2: area.right };
-
-    const rowCount = r2 - r1 + 1;
-    const colCount = c2 - c1 + 1;
-    if (rowCount > Math.floor(MAX_CLIPBOARD_CELLS / colCount)) {
-      return { status: 'too-large', limit: 'cells' };
-    }
-    const cellCount = rowCount * colCount;
-
-    let utf16CodeUnits = Math.max(0, rowCount - 1) + rowCount * Math.max(0, colCount - 1);
-    if (utf16CodeUnits > MAX_CLIPBOARD_UTF16_CODE_UNITS) {
-      return { status: 'too-large', limit: 'text' };
-    }
-    const cellMap = new Map<number, Map<number, string>>();
-    for (const row of ws.rows) {
-      if (row.index < r1 || row.index > r2) continue;
-      for (const cell of row.cells) {
-        if (cell.col < c1 || cell.col > c2) continue;
-        const v = cell.value;
-        let text = this.wb?.cellText(ws, cell) ?? '';
-        if (!this.wb) {
-          if (v.type === 'text') text = v.runs ? v.runs.map((r) => r.text).join('') : v.text;
-          else if (v.type === 'number') text = String(v.number);
-          else if (v.type === 'bool') text = v.bool ? 'TRUE' : 'FALSE';
-          else if (v.type === 'error') text = v.error;
-        }
-        if (text) {
-          const encoded = encodeTsvFieldWithin(
-            text,
-            MAX_CLIPBOARD_UTF16_CODE_UNITS - utf16CodeUnits,
-          );
-          if (encoded === null) return { status: 'too-large', limit: 'text' };
-          utf16CodeUnits += encoded.length;
-          let values = cellMap.get(row.index);
-          if (!values) { values = new Map(); cellMap.set(row.index, values); }
-          values.set(cell.col, encoded);
-        }
-      }
-    }
-
-    const lines: string[] = [];
-    for (let r = r1; r <= r2; r++) {
-      const cols: string[] = [];
-      const values = cellMap.get(r);
-      for (let c = c1; c <= c2; c++) {
-        const value = values?.get(c) ?? '';
-        cols.push(value);
-      }
-      lines.push(cols.join('\t'));
-    }
-    const clipboard = this.hostWindow.navigator.clipboard;
-    if (!clipboard) return { status: 'clipboard-unavailable' };
-    try {
-      await clipboard.writeText(lines.join('\n'));
-      return { status: 'copied', cellCount, utf16CodeUnits };
-    } catch {
-      return { status: 'clipboard-denied' };
-    }
+    return this.copier.copy();
   }
 
+  /** Rebuild the selection / object-context overlay for the viewport. */
   private updateSelectionOverlay(): void {
-    this.overlayHost.clearSelection();
-    if (this.elementContext) {
-      this.drawElementContextOverlay();
-      return;
-    }
-    const state = this.selectionState;
-    if (!state) return;
-    const cs = this.viewport.scale;
-    const ws = this.currentWorksheet;
-    if (!ws) return;
-    const sp = (px: number) => Math.round(px * cs);
-    const headerW = sp(HEADER_W);
-    const headerH = sp(HEADER_H);
-    const width = this.canvasArea.clientWidth;
-    const height = this.canvasArea.clientHeight;
-    const geometry = getGridGeometryForWorksheet(ws);
-    // Match renderViewport's physical freeze materialization. A legal freeze
-    // count may cover the full sheet; it must never create million-row overlay
-    // geometry when only a handful of bands can reach this viewport.
-    const effective = geometry.effectiveFrozenBands({
-      scale: cs, width, height, headerWidth: HEADER_W, headerHeight: HEADER_H,
-      rows: ws.freezeRows ?? 0, cols: ws.freezeCols ?? 0,
-    });
-    const axes = geometry.axesAtScale(cs);
-    const frozenW = axes.col.offsetOf(effective.cols + 1);
-    const frozenH = axes.row.offsetOf(effective.rows + 1);
-    const xPanes = effective.cols > 0
-      ? [
-          { first: 1, last: effective.cols, start: headerW, end: Math.min(width, headerW + frozenW) },
-          { first: effective.cols + 1, last: MAX_WORKSHEET_COL, start: Math.min(width, headerW + frozenW), end: width },
-        ]
-      : [{ first: 1, last: MAX_WORKSHEET_COL, start: headerW, end: width }];
-    const yPanes = effective.rows > 0
-      ? [
-          { first: 1, last: effective.rows, start: headerH, end: Math.min(height, headerH + frozenH) },
-          { first: effective.rows + 1, last: MAX_WORKSHEET_ROW, start: Math.min(height, headerH + frozenH), end: height },
-        ]
-      : [{ first: 1, last: MAX_WORKSHEET_ROW, start: headerH, end: height }];
-    const selectionColor = this.opts.selectionColor ?? DEFAULT_SELECTION_COLOR;
-    const { background } = selectionOverlayStyle(selectionColor);
-    const seenFragments = new Set<string>();
-    const fillSubpaths: string[] = [];
-    const overlayRects: SelectionOverlayRect[] = [];
-
-    for (const area of state.areas) {
-      const bounds = area.kind === 'cells'
-        ? { top: area.top, bottom: area.bottom, left: area.left, right: area.right,
-            topEdge: true, bottomEdge: true, leftEdge: true, rightEdge: true }
-        : area.kind === 'rows'
-          ? { top: area.firstRow, bottom: area.lastRow, left: 1, right: MAX_WORKSHEET_COL,
-              topEdge: true, bottomEdge: true, leftEdge: false, rightEdge: false }
-          : area.kind === 'columns'
-            ? { top: 1, bottom: MAX_WORKSHEET_ROW, left: area.firstColumn, right: area.lastColumn,
-                topEdge: false, bottomEdge: false, leftEdge: true, rightEdge: true }
-            : { top: 1, bottom: MAX_WORKSHEET_ROW, left: 1, right: MAX_WORKSHEET_COL,
-                topEdge: false, bottomEdge: false, leftEdge: false, rightEdge: false };
-
-      for (const yp of yPanes) for (const xp of xPanes) {
-        if (xp.end <= xp.start || yp.end <= yp.start) continue;
-        const top = Math.max(bounds.top, yp.first);
-        const bottom = Math.min(bounds.bottom, yp.last);
-        const left = Math.max(bounds.left, xp.first);
-        const right = Math.min(bounds.right, xp.last);
-        if (top > bottom || left > right) continue;
-        const tl = this._cellRect(top, left);
-        const br = this._cellRect(bottom, right);
-        if (!tl || !br) continue;
-        const rawLeft = tl.x;
-        const rawTop = tl.y;
-        const rawRight = br.x + br.w;
-        const rawBottom = br.y + br.h;
-        const x = Math.max(rawLeft, xp.start);
-        const y = Math.max(rawTop, yp.start);
-        const x2 = Math.min(rawRight, xp.end);
-        const y2 = Math.min(rawBottom, yp.end);
-        const fragmentW = x2 - x;
-        const fragmentH = y2 - y;
-        if (fragmentW <= 0 || fragmentH <= 0) continue;
-
-        // Only paint a border where the logical selection itself ends. Pane and
-        // viewport clips are not selection edges and must not create fake lines.
-        const topBorder = bounds.topEdge && top === bounds.top && rawTop >= yp.start;
-        const bottomBorder = bounds.bottomEdge && bottom === bounds.bottom && rawBottom <= yp.end;
-        const leftBorder = bounds.leftEdge && left === bounds.left && rawLeft >= xp.start;
-        const rightBorder = bounds.rightEdge && right === bounds.right && rawRight <= xp.end;
-        const screenLeft = this.screenX(x, fragmentW);
-        const physicalLeftBorder = this.isRtl ? rightBorder : leftBorder;
-        const physicalRightBorder = this.isRtl ? leftBorder : rightBorder;
-        const fragmentKey = [
-          screenLeft, y, fragmentW, fragmentH,
-          topBorder, physicalRightBorder, bottomBorder, physicalLeftBorder,
-        ].join('|');
-        if (seenFragments.has(fragmentKey)) continue;
-        seenFragments.add(fragmentKey);
-        // Paint every fragment as a subpath in one SVG fill operation. With a
-        // single non-zero fill, overlapping selection areas form a visual union
-        // instead of stacking translucent backgrounds and becoming darker.
-        fillSubpaths.push(
-          `M${screenLeft} ${y}h${fragmentW}v${fragmentH}h${-fragmentW}Z`,
-        );
-        overlayRects.push({
-          x: screenLeft,
-          y,
-          width: fragmentW,
-          height: fragmentH,
-          top: topBorder,
-          right: physicalRightBorder,
-          bottom: bottomBorder,
-          left: physicalLeftBorder,
-        });
-      }
-    }
-
-    if (fillSubpaths.length > 0) {
-      const svgNamespace = 'http://www.w3.org/2000/svg';
-      const svg = this.hostDocument.createElementNS(svgNamespace, 'svg');
-      svg.setAttribute('data-xlsx-selection-fill', '');
-      svg.style.cssText =
-        'position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;';
-      const isMultipleAreaSelection = state.areas.length > 1;
-      const activeRect = this._cellRect(state.activeCell.row, state.activeCell.col);
-      const maskId = `xlsx-selection-mask-${++selectionMaskSequence}`;
-      const defs = this.hostDocument.createElementNS(svgNamespace, 'defs');
-      const mask = this.hostDocument.createElementNS(svgNamespace, 'mask');
-      mask.setAttribute('id', maskId);
-      mask.setAttribute('maskUnits', 'userSpaceOnUse');
-      mask.setAttribute('x', '0');
-      mask.setAttribute('y', '0');
-      mask.setAttribute('width', String(width));
-      mask.setAttribute('height', String(height));
-      const selectedPath = this.hostDocument.createElementNS(svgNamespace, 'path');
-      selectedPath.setAttribute('d', fillSubpaths.join(''));
-      selectedPath.setAttribute('fill', '#fff');
-      mask.appendChild(selectedPath);
-
-      // Excel leaves ActiveCell unshaded so it remains distinct from the
-      // selected cells. ActiveCell stays at the drag origin; only the Area's
-      // opposite corner changes during extension.
-      if (activeRect) {
-        for (const yp of yPanes) for (const xp of xPanes) {
-          const clippedX = Math.max(activeRect.x, xp.start);
-          const clippedY = Math.max(activeRect.y, yp.start);
-          const clippedX2 = Math.min(activeRect.x + activeRect.w, xp.end);
-          const clippedY2 = Math.min(activeRect.y + activeRect.h, yp.end);
-          if (clippedX2 <= clippedX || clippedY2 <= clippedY) continue;
-          const cutout = this.hostDocument.createElementNS(svgNamespace, 'rect');
-          cutout.setAttribute('data-xlsx-active-cell-cutout', '');
-          cutout.setAttribute('x', String(this.screenX(clippedX, clippedX2 - clippedX)));
-          cutout.setAttribute('y', String(clippedY));
-          cutout.setAttribute('width', String(clippedX2 - clippedX));
-          cutout.setAttribute('height', String(clippedY2 - clippedY));
-          cutout.setAttribute('fill', '#000');
-          mask.appendChild(cutout);
-        }
-      }
-      defs.appendChild(mask);
-      svg.appendChild(defs);
-
-      const fill = this.hostDocument.createElementNS(svgNamespace, 'rect');
-      fill.setAttribute('x', '0');
-      fill.setAttribute('y', '0');
-      fill.setAttribute('width', String(width));
-      fill.setAttribute('height', String(height));
-      fill.setAttribute('fill', background);
-      fill.setAttribute('mask', `url(#${maskId})`);
-      svg.appendChild(fill);
-
-      const boundaryPath = isMultipleAreaSelection ? '' : selectionBoundaryPath(overlayRects);
-      if (boundaryPath) {
-        const boundary = this.hostDocument.createElementNS(svgNamespace, 'path');
-        boundary.setAttribute('data-xlsx-selection-border', '');
-        boundary.setAttribute('d', boundaryPath);
-        boundary.setAttribute('fill', 'none');
-        boundary.setAttribute('stroke', selectionColor);
-        boundary.setAttribute('stroke-width', '2');
-        boundary.setAttribute('stroke-linecap', 'square');
-        boundary.setAttribute('stroke-linejoin', 'miter');
-        svg.appendChild(boundary);
-      }
-      if (activeRect && isMultipleAreaSelection) {
-        for (const yp of yPanes) for (const xp of xPanes) {
-          const clippedX = Math.max(activeRect.x, xp.start);
-          const clippedY = Math.max(activeRect.y, yp.start);
-          const clippedX2 = Math.min(activeRect.x + activeRect.w, xp.end);
-          const clippedY2 = Math.min(activeRect.y + activeRect.h, yp.end);
-          if (clippedX2 <= clippedX || clippedY2 <= clippedY) continue;
-          const focus = this.hostDocument.createElementNS(svgNamespace, 'rect');
-          focus.setAttribute('data-xlsx-active-cell-border', '');
-          focus.setAttribute('x', String(this.screenX(clippedX, clippedX2 - clippedX)));
-          focus.setAttribute('y', String(clippedY));
-          focus.setAttribute('width', String(clippedX2 - clippedX));
-          focus.setAttribute('height', String(clippedY2 - clippedY));
-          focus.setAttribute('fill', 'none');
-          focus.setAttribute('stroke', selectionColor);
-          focus.setAttribute('stroke-width', '1');
-          svg.appendChild(focus);
-        }
-      }
-      this.overlayHost.appendSelection(svg as unknown as HTMLElement);
-    }
-
-    // List data-validation dropdown arrow (ECMA-376 §18.3.1.33). Excel shows an
-    // in-cell dropdown button only while the cell is *selected* and only for
-    // `list`-type rules — so it is drawn here (selection overlay) rather than in
-    // the canvas renderer. The button itself is non-interactive
-    // (pointer-events:none); clicks are hit-tested against its rect in the
-    // pointerdown handler, which opens a panel listing the allowed values
-    // (display only — picking a value never changes the cell).
-    this.maybeDrawValidationDropdown();
+    this.selectionPaint.update();
   }
 
-  private drawElementContextOverlay(): void {
-    const context = this.elementContext;
-    const worksheet = this.currentWorksheet;
-    const viewport = this.elementContextViewport();
-    if (!context || !worksheet || !viewport || context.sheetIndex !== this.currentSheet) return;
-    const projection = projectXlsxElementContext(worksheet, context, viewport);
-    if (!projection) return;
-    const clip = this.hostDocument.createElement('div');
-    clip.setAttribute('data-xlsx-element-context-clip', '');
-    clip.style.cssText =
-      `position:absolute;left:${projection.clip.x}px;top:${projection.clip.y}px;` +
-      `width:${projection.clip.width}px;height:${projection.clip.height}px;` +
-      'overflow:hidden;pointer-events:none;';
-    const frame = this.hostDocument.createElement('div');
-    frame.setAttribute('data-xlsx-element-context-outline', context.elementType);
-    const color = this.opts.selectionColor ?? DEFAULT_SELECTION_COLOR;
-    frame.style.cssText =
-      `position:absolute;left:${projection.rect.x - projection.clip.x}px;` +
-      `top:${projection.rect.y - projection.clip.y}px;` +
-      `width:${projection.rect.width}px;height:${projection.rect.height}px;` +
-      `box-sizing:border-box;border:2px solid ${color};` +
-      `background:color-mix(in srgb, ${color} 6%, transparent);` +
-      `transform:rotate(${projection.rotation}deg);transform-origin:center;pointer-events:none;`;
-    clip.appendChild(frame);
-    this.overlayHost.appendSelection(clip);
-  }
-
-  /** Draw the Excel list-validation dropdown button just outside the
-   *  bottom-right corner of the *active* cell when that cell is covered by a
-   *  `list` data-validation rule. Anchored to the single active cell (not the
-   *  whole range) to mirror Excel, which attaches the button to the active
-   *  cell of the selection. */
-  private maybeDrawValidationDropdown(): void {
-    // The overlay is rebuilt on every selection / scroll change, so the
-    // arrow's hit-test rect is recomputed here each time (cleared when no arrow
-    // is currently shown).
-    this.validationArrowRect = null;
-    if (this.selectionMode !== 'cells') return;
-    const ws = this.currentWorksheet;
-    const active = this.activeCell;
-    if (!ws || !active) return;
-    const dv = findListValidationAt(ws.dataValidations, active.row, active.col);
-    if (!dv) return;
-
-    const rect = this._cellRect(active.row, active.col);
-    if (!rect) return;
-
-    // Excel's dropdown button is a fixed square sized to the cell height,
-    // clamped to a sensible range so it stays usable at small zoom and doesn't
-    // dominate tall rows. The arrow glyph is centered inside.
-    const cs = this.viewport.scale;
-    const headerW = Math.round(HEADER_W * cs);
-    const headerH = Math.round(HEADER_H * cs);
-    const side = Math.max(14, Math.min(rect.h, 22 * cs));
-    // Button sits flush to the right of the cell, top-aligned with it.
-    const btnLogicalX = rect.x + rect.w;
-    const btnY = rect.y;
-    // Cull when the active cell (hence its button) is scrolled behind the
-    // fixed headers.
-    if (btnLogicalX + side <= headerW || btnY + side <= headerH) return;
-
-    const screenLeft = this.screenX(btnLogicalX, side);
-
-    const btn = this.hostDocument.createElement('div');
-    btn.setAttribute('data-xlsx-validation-dropdown', '');
-    btn.style.cssText =
-      `position:absolute;` +
-      `left:${screenLeft}px;top:${btnY}px;width:${side}px;height:${side}px;` +
-      `box-sizing:border-box;display:flex;align-items:center;justify-content:center;` +
-      // Match Excel's grey button chrome; non-interactive (display only).
-      `background:#f0f0f0;border:1px solid #7f7f7f;pointer-events:none;`;
-    const arrow = Math.max(4, Math.round(side * 0.42));
-    btn.innerHTML =
-      `<svg width="${arrow}" height="${arrow}" viewBox="0 0 10 6" aria-hidden="true">` +
-      `<path d="M0 0 L10 0 L5 6 Z" fill="#333"/></svg>`;
-    this.overlayHost.appendSelection(btn);
-
-    // Record the arrow's on-screen rect (canvasArea space) for pointer
-    // hit-testing. The button element has pointer-events:none, so clicks fall
-    // through to the scrollHost where the pointerdown handler tests this rect.
-    this.validationArrowRect = { x: screenLeft, y: btnY, w: side, h: side };
-
-    // Keep an already-open panel glued to the arrow as the grid scrolls. If the
-    // active cell's validation differs from the open panel (selection moved),
-    // close it instead.
-    if (this.validationPanel.style.display !== 'none') {
-      if (this.validationPanelKey === `${active.row}:${active.col}`) {
-        this.positionValidationPanel();
-      } else {
-        this.hideValidationPanel();
-      }
-    }
-  }
-
-  // ─── IX2 find-highlight overlay ──────────────────────────────────────────
-
-  /**
-   * Redraw the find-highlight overlay: one translucent box per matched cell on
-   * the current sheet, the active match in a stronger colour. Uses the SAME
-   * `getCellRect` + `screenX` + header/frozen clamp the selection overlay uses,
-   * so a box lands exactly on the drawn cell at any scroll offset / zoom / RTL.
-   * Rebuilt on every render and scroll (cheap DOM geometry, no canvas paint).
-   */
+  /** Redraw the find-highlight boxes for the displayed sheet. */
   private updateFindOverlay(): void {
-    this.overlayHost.clearFind();
-    const ws = this.currentWorksheet;
-    if (!ws) return;
-    const cs = this.viewport.scale;
-    const sp = (px: number) => Math.round(px * cs);
-    const headerW = sp(HEADER_W);
-    const headerH = sp(HEADER_H);
-    const freezeRows = ws.freezeRows ?? 0;
-    const freezeCols = ws.freezeCols ?? 0;
-    const frozen = getGridGeometryForWorksheet(ws).roundedFrozenExtent(cs);
-    const frozenBoundX = headerW + frozen.width;
-    const frozenBoundY = headerH + frozen.height;
-
-    // A match accent: same single-color → border + translucent fill derivation
-    // the selection overlay uses. The active match uses a warm accent so it is
-    // distinguishable from other hits and from the (blue) selection box.
-    const colors = this.opts.findHighlightColors;
-    const active = findHighlightOverlayStyle(true, colors);
-
-    for (const hl of this._find.sheetHighlights(this.currentSheet)) {
-      const rect = this._cellRect(hl.row, hl.col);
-      if (!rect) continue;
-      let { x, y, w, h } = rect;
-      // Clamp against headers + the frozen-pane boundary (scrollable cells that
-      // scrolled behind the frozen area are clipped there), mirroring the
-      // selection overlay so a highlight never spills over fixed regions.
-      if (x < headerW) { w -= headerW - x; x = headerW; }
-      if (y < headerH) { h -= headerH - y; y = headerH; }
-      if (hl.col > freezeCols && x < frozenBoundX) { w -= frozenBoundX - x; x = frozenBoundX; }
-      if (hl.row > freezeRows && y < frozenBoundY) { h -= frozenBoundY - y; y = frozenBoundY; }
-      if (w <= 0 || h <= 0) continue;
-      const screenLeft = this.screenX(x, w);
-      const { border, background } = hl.active ? active : findHighlightOverlayStyle(false, colors, hl.color);
-      const box = this.hostDocument.createElement('div');
-      box.style.cssText =
-        `position:absolute;` +
-        `left:${screenLeft}px;top:${y}px;width:${w}px;height:${h}px;` +
-        `box-sizing:border-box;border:${border};background:${background};pointer-events:none;`;
-      this.overlayHost.appendFind(box);
-    }
+    this.finder.updateOverlay();
   }
 
   /**
@@ -3319,52 +2196,32 @@ class XlsxViewerEngine implements ZoomableViewer {
     query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<XlsxMatchLocation>[]> {
-    if (!this.wb) return [];
-    const matches = await this._find.find(query, opts);
-    this.updateFindOverlay();
-    return matches;
+    return this.finder.find(query, opts);
   }
 
   /**
    * IX2 — move to the next match (wrap-around), switching sheets and scrolling
    * the matched cell into view as needed, and highlight it as the active match.
-   * Returns the now-active match, or `null` when there are none. Call
-   * {@link findText} first.
+   * Returns the now-active match, or `null` when there are none or when this
+   * activation was cancelled before it scrolled (by {@link clearFind}, a new
+   * {@link findText}, another findNext/findPrev, a sheet navigation, or
+   * destroy). A cancel that lands after the target sheet has been displayed
+   * still resolves `null`, but leaves that sheet shown. Call {@link findText}
+   * first.
    */
   async findNext(): Promise<FindMatch<XlsxMatchLocation> | null> {
-    return this._activateMatch(this._find.next());
+    return this.finder.next();
   }
 
-  /** IX2 — move to the previous match (wrap-around). */
+  /** IX2 — move to the previous match (wrap-around). Resolves like
+   *  {@link findNext}, including `null` for a cancelled activation. */
   async findPrev(): Promise<FindMatch<XlsxMatchLocation> | null> {
-    return this._activateMatch(this._find.prev());
+    return this.finder.prev();
   }
 
   /** IX2 — clear all highlights and reset the find state. */
   clearFind(): void {
-    this._find.invalidate();
-    this.updateFindOverlay();
-  }
-
-  private async _activateMatch(
-    match: FindMatch<XlsxMatchLocation> | null,
-  ): Promise<FindMatch<XlsxMatchLocation> | null> {
-    if (!match) {
-      this.updateFindOverlay();
-      return null;
-    }
-    const { sheet, row, col } = match.location;
-    if (sheet !== this.currentSheet) {
-      // showSheet resets scroll/selection and re-renders; the find state (and so
-      // the highlights) survive because they live on the controller, not the
-      // sheet. updateFindOverlay runs after the sheet switch below.
-      await this.goToSheet(sheet);
-    }
-    this._scrollCellIntoView(row, col);
-    // Scrolling schedules a coalesced render; draw the highlights now so the
-    // active box is visible immediately without waiting a frame.
-    this.updateFindOverlay();
-    return match;
+    this.finder.clear();
   }
 
   /**
@@ -3401,178 +2258,26 @@ class XlsxViewerEngine implements ZoomableViewer {
     this.setViewportLeft(offset.x);
   }
 
-  // ─── List data-validation dropdown panel (display-only) ───────────────────
-
-  /** Toggle the dropdown panel for the active cell's list validation. Called
-   *  from pointerdown when the arrow rect is hit. Re-clicking the same arrow
-   *  closes it. */
-  private toggleValidationPanel(): void {
-    const ws = this.currentWorksheet;
-    const active = this.activeCell;
-    if (!ws || !active) return;
-    const key = `${active.row}:${active.col}`;
-    if (this.validationPanelKey === key) {
-      this.hideValidationPanel();
-      return;
-    }
-    const dv = findListValidationAt(ws.dataValidations, active.row, active.col);
-    if (!dv) return;
-    this.hideValidationPanel();
-    this.validationPanelKey = key;
-    void this.openValidationPanel(active, dv.formula1);
-  }
-
-  /** Resolve the allowed values for `formula1` (relative to the current sheet)
-   *  and render them in the panel anchored below the active cell. Async because
-   *  cross-sheet range references may need a lazily-parsed worksheet. */
-  private async openValidationPanel(cell: CellAddress, formula1: string | undefined): Promise<void> {
-    const generation = ++this.validationRequestGeneration;
-    const workbook = this.wb;
-    const sheet = this.currentSheet;
-    if (!workbook || this._destroyed) return;
-    let resolved: ResolvedList;
-    try {
-      resolved = await workbook.resolveValidationList(sheet, formula1);
-    } catch {
-      if (!this.isCurrentValidationRequest(generation, workbook, sheet, cell)) return;
-      // A resolution failure (e.g. a missing sheet) must not break the viewer;
-      // fall back to disclosing the raw formula.
-      resolved = { kind: 'formula', formula: formula1 ?? '' };
-    }
-    if (!this.isCurrentValidationRequest(generation, workbook, sheet, cell)) return;
-
-    this.renderValidationPanel(resolved);
-    this.positionValidationPanel();
-    this.installValidationOutsideHandler();
-  }
-
-  private isCurrentValidationRequest(
-    generation: number,
-    workbook: XlsxWorkbook,
-    sheet: number,
-    cell: CellAddress,
-  ): boolean {
-    const active = this.activeCell;
-    return !this._destroyed
-      && generation === this.validationRequestGeneration
-      && this.wb === workbook
-      && this.currentSheet === sheet
-      && this.validationPanelKey === `${cell.row}:${cell.col}`
-      && active?.row === cell.row
-      && active?.col === cell.col;
-  }
-
-  /** Build the panel's children. Uses textContent throughout (no HTML injection
-   *  from cell values). Items highlight on hover but are NOT selectable —
-   *  this is a read-only viewer, so clicking a value must not change the cell. */
-  private renderValidationPanel(resolved: ResolvedList): void {
-    const panel = this.validationPanel;
-    panel.textContent = '';
-    if (resolved.kind === 'formula' || resolved.values.length === 0) {
-      // Unresolved operand (named range / complex formula) or an empty range:
-      // disclose the formula / a placeholder rather than showing a blank box.
-      const note = this.hostDocument.createElement('div');
-      note.style.cssText = 'padding:4px 8px;color:#666;font-style:italic;white-space:pre-wrap;word-break:break-word;';
-      note.textContent =
-        resolved.kind === 'formula'
-          ? (resolved.formula ? `= ${resolved.formula}` : '(no list)')
-          : '(empty list)';
-      panel.appendChild(note);
-      return;
-    }
-    for (const value of resolved.values) {
-      const item = this.hostDocument.createElement('div');
-      item.setAttribute('data-xlsx-validation-item', '');
-      item.style.cssText = 'padding:3px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default;';
-      item.textContent = value;
-      // Hover highlight only — no click/select (read-only viewer).
-      item.addEventListener('pointerenter', () => {
-        item.style.background = '#cfe3ff';
-      });
-      item.addEventListener('pointerleave', () => {
-        item.style.background = '';
-      });
-      panel.appendChild(item);
-    }
-  }
-
-  /** Position the (already-populated, visible-or-becoming-visible) panel below
-   *  the dropdown arrow / active cell using the pure geometry calculator. */
-  private positionValidationPanel(): void {
-    const active = this.activeCell;
-    if (!active) return;
-    const rect = this._cellRect(active.row, active.col);
-    if (!rect) return;
-    const screenLeft = this.screenX(rect.x, rect.w);
-    // Make it measurable off-screen first so offsetWidth/Height reflect content.
-    this.validationPanel.style.left = '-9999px';
-    this.validationPanel.style.top = '-9999px';
-    this.validationPanel.style.display = 'block';
-    const pos = computeValidationPanelPosition({
-      cell: { x: screenLeft, y: rect.y, w: rect.w, h: rect.h },
-      panel: { w: this.validationPanel.offsetWidth, h: this.validationPanel.offsetHeight },
-      viewport: { w: this.canvasArea.clientWidth, h: this.canvasArea.clientHeight },
-      rtl: this.isRtl,
-    });
-    this.overlayHost.showValidation(pos.left, pos.top);
-  }
-
-  /** Install a document-level pointerdown listener that closes the panel on a
-   *  click outside it (and outside the arrow, which toggles via its own path).
-   *  Removed by {@link hideValidationPanel}. */
-  private installValidationOutsideHandler(): void {
-    if (this.validationOutsideHandler) return;
-    this.validationOutsideHandler = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (target && this.validationPanel.contains(target)) return; // inside panel
-      // A click on the arrow is handled by the scrollHost pointerdown (toggle);
-      // don't double-handle it here. Detect by hit-testing the arrow rect.
-      const { x: ax, y: ay } = this.surface.localPoint(e.clientX, e.clientY);
-      const ar = this.validationArrowRect;
-      if (ar && ax >= ar.x && ax <= ar.x + ar.w && ay >= ar.y && ay <= ar.y + ar.h) {
-        return;
-      }
-      this.hideValidationPanel();
-    };
-    // Capture phase so we see the click before it mutates selection.
-    this.hostDocument.addEventListener('pointerdown', this.validationOutsideHandler, true);
-  }
-
-  /** Hide the panel and detach its outside-click listener. Called on re-click,
-   *  outside click, Esc, scroll, selection change, sheet switch and destroy. */
+  /** Close the list-validation panel and cancel a pending resolution. */
   private hideValidationPanel(): void {
-    this.validationRequestGeneration++;
-    this.overlayHost.hideValidation();
-    this.validationPanelKey = null;
-    if (this.validationOutsideHandler) {
-      this.hostDocument.removeEventListener('pointerdown', this.validationOutsideHandler, true);
-      this.validationOutsideHandler = null;
-    }
+    this.validation.hide();
   }
 
   // ─── Comment hover popup ──────────────────────────────────────────────────
 
-  /** Build the `"row:col"` → comment index for the given sheet. Parses each
-   *  `XlsxComment.cellRef` with the shared {@link parseA1}; later refs win on a
-   *  collision (Excel allows at most one note per cell, so this is moot in
-   *  practice). */
+  /** Index the displayed sheet's comments for the hover popup. */
   private buildCommentMap(ws: Worksheet): void {
-    this.commentMap = this.createCommentMap(ws.comments ?? []);
-  }
-
-  private createCommentMap(comments: readonly XlsxComment[]): Map<string, XlsxComment> {
-    const map = new Map<string, XlsxComment>();
-    for (const c of comments) {
-      const p = parseA1(c.cellRef);
-      if (p) map.set(`${p.row}:${p.col}`, c);
-    }
-    return map;
+    this.comments.setComments(ws.comments ?? []);
   }
 
   private createVisibleSheetView(source: Worksheet): Worksheet {
     const worksheet = createSheetViewModel(source);
     if (this.opts.comments === false) {
-      return { ...worksheet, commentRefs: [], comments: [] };
+      const hidden = { ...worksheet, commentRefs: [], comments: [] };
+      inheritCellFontLanguage(worksheet, hidden);
+      inheritWorksheetPreviewBounds(worksheet, hidden);
+      inheritWorksheetPolicy(worksheet, hidden);
+      return hidden;
     }
     // Keep the pre-customization behavior: XLSX historically exposed resolved
     // threaded comments. Consumers may explicitly hide them.
@@ -3586,1120 +2291,34 @@ class XlsxViewerEngine implements ZoomableViewer {
         .map((comment) => comment.cellRef),
     );
     if (resolved.size === 0) return worksheet;
-    return {
+    const unresolved = {
       ...worksheet,
       commentRefs: worksheet.commentRefs?.filter((ref) => !resolved.has(ref)),
       comments: worksheet.comments?.filter((comment) => !resolved.has(comment.cellRef)),
     };
+    inheritCellFontLanguage(worksheet, unresolved);
+    inheritWorksheetPreviewBounds(worksheet, unresolved);
+    inheritWorksheetPolicy(worksheet, unresolved);
+    return unresolved;
   }
 
-  /** IX1 — index the current sheet's hyperlinks by `"row:col"` (1-based, first
-   *  cell of the `ref` range) so a clicked/hovered cell resolves in O(1). Keys
-   *  match the renderer's `hyperlinkMap` exactly (`${hl.row}:${hl.col}`). */
+  /** IX1 — index the displayed sheet's hyperlinks for hover and click. */
   private buildHyperlinkMap(ws: Worksheet): void {
-    this.hyperlinkMap = new Map();
-    for (const hl of ws.hyperlinks ?? []) {
-      this.hyperlinkMap.set(`${hl.row}:${hl.col}`, hl);
-    }
+    this.hyperlinks.build(ws);
   }
 
-  /** IX1 — the hyperlink at a cell, or null. `getCellAt` returns 1-based
-   *  {row,col}, matching the parser/renderer keying.
-   *
-   *  Returns null unconditionally when `enableHyperlinks` is `false`: this is the
-   *  single gate that disables hyperlink interactivity. Both consumers — the
-   *  pointermove pointer-cursor affordance and the click dispatch
-   *  ({@link dispatchHyperlink}) — funnel through this hit-test, so a null result
-   *  means no cursor change, no default navigation, and no `onHyperlinkClick`. */
-  private hyperlinkAtCell(cell: CellAddress): Hyperlink | null {
-    if (this.opts.enableHyperlinks === false) return null;
-    return this.hyperlinkMap.get(`${cell.row}:${cell.col}`) ?? null;
-  }
-
-  /**
-   * IX1 — dispatch a click on a hyperlinked cell. Builds a
-   * {@link HyperlinkTarget} from the parsed hyperlink (external `url` wins over
-   * internal `location`, matching Excel: a `<hyperlink>` carrying both navigates
-   * to the external target) and routes it to the caller's `onHyperlinkClick`
-   * (which fully owns behaviour) or the built-in default. Returns true when a
-   * hyperlink was found and dispatched.
-   */
-  private dispatchHyperlink(cell: CellAddress): boolean {
-    const hl = this.hyperlinkAtCell(cell);
-    if (!hl) return false;
-    let target: HyperlinkTarget;
-    if (hl.url) {
-      target = { kind: 'external', url: hl.url };
-    } else if (hl.location) {
-      target = { kind: 'internal', ref: hl.location };
-    } else {
-      return false; // parser only emits a hyperlink with url or location
-    }
-    const custom = this.opts.onHyperlinkClick;
-    if (custom) {
-      custom(target);
-      return true;
-    }
-    // Built-in default. External: open in a new tab, sanitised against the safe
-    // scheme allowlist (a blocked scheme like `javascript:` is a no-op, not a
-    // navigation). Internal: best-effort sheet navigation, below.
-    if (target.kind === 'external') {
-      openExternalHyperlink(target.url, undefined, this.hostWindow);
-    } else {
-      void this.navigateInternalHyperlink(target.ref).catch(
-        (error) => this._reportRenderError(error),
-      );
-    }
-    return true;
-  }
-
-  /**
-   * IX1 default handler for an internal `location` target (§18.3.1.47): resolve
-   * a direct cell/range or an in-scope defined name (§18.2.5), switch sheets when
-   * needed, then scroll the first referenced cell into view.
-   */
-  private async navigateInternalHyperlink(location: string): Promise<void> {
-    const target = resolveXlsxInternalHyperlink(
-      location,
-      this.currentSheet,
-      this.sheetNames,
-      this.currentWorksheet?.definedNames ?? [],
-    );
-    if (!target) return;
-    if (target.sheetIndex !== this.currentSheet) {
-      await this.goToSheet(target.sheetIndex);
-    }
-    await this.scrollToCell(target.cellRef);
-  }
-
-  /** Show the popup for the comment on `cell` after the hover dwell, anchored to
-   *  the cell's current on-screen rect. No-op when the cell carries no comment.
-   *  Re-hovering the same cell does not restart the timer. */
-  private scheduleCommentPopup(cell: CellAddress): void {
-    const key = `${cell.row}:${cell.col}`;
-    const comment = this.commentMap.get(key);
-    if (!comment) {
-      this.hideCommentPopup();
-      return;
-    }
-    if (this.commentPopupKey === key) return; // already shown / pending here
-    this.hideCommentPopup();
-    this.commentPopupKey = key;
-    this.commentPopupTimer = setTimeout(() => {
-      this.commentPopupTimer = null;
-      void this.renderCommentPopup(cell, comment).catch((error) => this._reportRenderError(error));
-    }, COMMENT_POPUP_DELAY_MS);
-  }
-
-  private async loadCommentUi(): Promise<XlsxCommentUiRuntime> {
-    const commentUi = this.commentUi ?? await loadXlsxCommentUiRuntime();
-    if (!this._destroyed) this.commentUi = commentUi;
-    return commentUi;
-  }
-
-  /** Immediately render the popup for `comment` anchored to `cell` (used by the
-   *  hover-dwell timer and by touch selection, which has no hover). */
-  private async renderCommentPopup(cell: CellAddress, comment: XlsxComment): Promise<void> {
-    if (!this._cellRect(cell.row, cell.col)) return;
-    const generation = ++this.commentPopupRenderGeneration;
-    const commentUi = await this.loadCommentUi();
-    if (this._destroyed || generation !== this.commentPopupRenderGeneration) return;
-    if (!this._cellRect(cell.row, cell.col)) return;
-    this.commentPopupCell = cell;
-
-    // Use the same card structure and default theme as the DOCX/PPTX margins;
-    // XLSX owns only the cell-anchored popup geometry.
-    const occurrenceKey = `sheet:${this.currentSheet}:cell:${comment.cellRef}:comment:${comment.id ?? 'root'}`;
-    const thread: ReadOnlyCommentThread = {
-      occurrenceKey,
-      root: {
-        messageKey: `${occurrenceKey}:root`,
-        sourceId: comment.id,
-        author: comment.author,
-        date: comment.date,
-        text: comment.rootText ?? comment.text,
-        status: comment.resolved ? 'resolved' : 'active',
-      },
-      replies: (comment.replies ?? []).map((reply, index) => ({
-        messageKey: `${occurrenceKey}:reply:${reply.id ?? index}`,
-        sourceId: reply.id,
-        author: reply.author,
-        date: reply.date,
-        text: reply.text,
-        status: reply.resolved ? 'resolved' : 'active',
-      })),
-    };
-    commentUi.paintReadOnlyCommentCard(this.commentPopup, thread, {
-      interactive: false,
-      standalone: true,
-    });
-    const rootText = (comment.rootText ?? comment.text).trim();
-    const byAuthor = comment.author?.trim() ? ` by ${comment.author.trim()}` : '';
-    const replyCount = comment.replies?.length ?? 0;
-    const replies = replyCount === 0
-      ? ''
-      : `; ${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}`;
-    this.overlayHost.announceComment(
-      `Comment on ${comment.cellRef}${byAuthor}${rootText ? `: ${rootText}` : ''}${replies}`,
-    );
-    this.commentPopup.dataset.ooxmlCommentUi = 'popup';
-    this.commentPopup.style.maxWidth = `${COMMENT_POPUP_MAX_W}px`;
-    this.commentPopup.style.maxHeight = `${COMMENT_POPUP_MAX_H}px`;
-
-    // Anchor to the cell's *screen* rect (RTL already mirrored by screenX), then
-    // run the pure position calc against the popup's measured size. Make it
-    // visible (off-screen) first so offsetWidth/Height reflect the wrapped text.
-    this.commentPopup.style.left = '-9999px';
-    this.commentPopup.style.top = '-9999px';
-    this.commentPopup.style.display = '';
-    this.positionCommentPopup();
-  }
-
-  private scheduleCommentPopupPosition(): void {
-    if (this.commentPopupPositionScheduled || !this.commentPopupCell) return;
-    this.commentPopupPositionScheduled = true;
-    const position = (): void => {
-      this.commentPopupPositionScheduled = false;
-      this.positionCommentPopup();
-    };
-    const ownerWindow = this.hostDocument.defaultView;
-    if (ownerWindow?.requestAnimationFrame) ownerWindow.requestAnimationFrame(position);
-    else queueMicrotask(position);
-  }
-
-  private positionCommentPopup(): void {
-    const cell = this.commentPopupCell;
-    if (!cell || this.commentPopup.style.display === 'none') return;
-    const rect = this._cellRect(cell.row, cell.col);
-    if (!rect) return;
-    const screenLeft = this.screenX(rect.x, rect.w);
-    const pos = computeCommentPopupPosition({
-      cell: { x: screenLeft, y: rect.y, w: rect.w, h: rect.h },
-      popup: { w: this.commentPopup.offsetWidth, h: this.commentPopup.offsetHeight },
-      viewport: { w: this.canvasArea.clientWidth, h: this.canvasArea.clientHeight },
-      rtl: this.isRtl,
-    });
-    this.overlayHost.showComment(pos.left, pos.top);
-  }
-
-  /** Hide the popup and cancel any pending show. Called on cell-out, scroll,
-   *  sheet switch and destroy. */
+  /** Hide the comment popup and cancel any pending show. */
   private hideCommentPopup(): void {
-    this.commentPopupRenderGeneration++;
-    if (this.commentPopupTimer !== null) {
-      clearTimeout(this.commentPopupTimer);
-      this.commentPopupTimer = null;
-    }
-    this.commentPopupKey = null;
-    this.commentPopupCell = null;
-    this.overlayHost.hideComment();
-    this.commentPopup.replaceChildren();
-  }
-
-  private applyPointerSelection(
-    clientX: number,
-    clientY: number,
-    shiftKey: boolean,
-    additiveKey: boolean,
-    pointerId: number,
-    allowDrag: boolean,
-  ): void {
-    const headerHit = this.getHeaderHit(clientX, clientY);
-
-    if (headerHit) {
-      if (headerHit.kind === 'corner') {
-        // Select all — no drag extension needed
-        this.selectionController.select({ row: 1, col: 1 }, 'all');
-        this.selectionController.endDrag();
-      } else if (headerHit.kind === 'row') {
-        if (shiftKey && this.anchorCell && this.selectionMode === 'rows') {
-          this.selectionController.extend({ row: headerHit.row, col: 1 });
-        } else {
-          const selected = additiveKey
-            ? this.selectionController.add({ row: headerHit.row, col: 1 }, 'rows')
-            : (this.selectionController.select({ row: headerHit.row, col: 1 }, 'rows'), true);
-          if (allowDrag && selected) {
-            this.beginSelectionDrag(pointerId);
-            this.scrollHost.setPointerCapture(pointerId);
-          }
-        }
-      } else {
-        if (shiftKey && this.anchorCell && this.selectionMode === 'cols') {
-          this.selectionController.extend({ row: 1, col: headerHit.col });
-        } else {
-          const selected = additiveKey
-            ? this.selectionController.add({ row: 1, col: headerHit.col }, 'cols')
-            : (this.selectionController.select({ row: 1, col: headerHit.col }, 'cols'), true);
-          if (allowDrag && selected) {
-            this.beginSelectionDrag(pointerId);
-            this.scrollHost.setPointerCapture(pointerId);
-          }
-        }
-      }
-      this.updateSelectionOverlay();
-      void this.renderCurrentSheet().catch((error) => this._reportRenderError(error));
-      this.emitSelectionChange();
-      return;
-    }
-
-    const cell = this.getCellAt(clientX, clientY);
-    if (!cell) return;
-
-    let selected = true;
-    if (shiftKey && this.anchorCell && this.selectionMode === 'cells') {
-      this.selectionController.extend(cell);
-    } else {
-      selected = additiveKey
-        ? this.selectionController.add(cell, 'cells')
-        : (this.selectionController.select(cell, 'cells'), true);
-    }
-    if (allowDrag && selected) {
-      this.beginSelectionDrag(pointerId);
-      this.scrollHost.setPointerCapture(pointerId);
-    }
-    this.updateSelectionOverlay();
-    if (this.wb) {
-      this.renderCurrentSheet().catch((error) => this._reportRenderError(error));
-    }
-    this.emitSelectionChange();
-  }
-
-  /** Browser-visible input box, excluding classic native scrollbar gutters. */
-  private viewportInputBounds(): { left: number; top: number; width: number; height: number } {
-    const rect = this.canvasArea.getBoundingClientRect();
-    const left = rect.left + this.scrollHost.clientLeft;
-    const top = rect.top + this.scrollHost.clientTop;
-    const availableWidth = Math.max(0, rect.width - this.scrollHost.clientLeft);
-    const availableHeight = Math.max(0, rect.height - this.scrollHost.clientTop);
-    return {
-      left,
-      top,
-      width: Math.min(availableWidth, this.scrollHost.clientWidth || availableWidth),
-      height: Math.min(availableHeight, this.scrollHost.clientHeight || availableHeight),
-    };
-  }
-
-  /** Extend the active drag selection to the pointer's cell. Captured pointers
-   * outside the canvas and auto-scroll ticks clamp to the visible data edge so
-   * selection never jumps ahead of the viewport. */
-  private extendDragSelection(
-    clientX: number,
-    clientY: number,
-    clampToViewport: boolean,
-  ): boolean {
-    let pointerX = clientX;
-    let pointerY = clientY;
-    const bounds = this.viewportInputBounds();
-    const outsideViewport = clientX < bounds.left || clientX >= bounds.left + bounds.width ||
-      clientY < bounds.top || clientY >= bounds.top + bounds.height;
-    if (clampToViewport || outsideViewport) {
-      const cs = this.viewport.scale;
-      const headerW = Math.round(HEADER_W * cs);
-      const headerH = Math.round(HEADER_H * cs);
-      const dataLeft = bounds.left + (this.isRtl ? 0 : headerW);
-      const dataRight = bounds.left + bounds.width - (this.isRtl ? headerW : 0);
-      pointerX = Math.min(dataRight - 1, Math.max(dataLeft + 1, pointerX));
-      pointerY = Math.min(
-        bounds.top + bounds.height - 1,
-        Math.max(bounds.top + headerH + 1, pointerY),
-      );
-    }
-
-    if (this.selectionMode === 'rows') {
-      const hit = clampToViewport ? null : this.getHeaderHit(pointerX, pointerY);
-      const row = hit?.kind === 'row'
-        ? hit.row
-        : this.getCellAt(pointerX, pointerY)?.row;
-      if (!row || row === this.activeCell?.row) return false;
-      this.selectionController.extend({ row, col: 1 });
-      return true;
-    }
-
-    if (this.selectionMode === 'cols') {
-      const hit = clampToViewport ? null : this.getHeaderHit(pointerX, pointerY);
-      const col = hit?.kind === 'col'
-        ? hit.col
-        : this.getCellAt(pointerX, pointerY)?.col;
-      if (!col || col === this.activeCell?.col) return false;
-      this.selectionController.extend({ row: 1, col });
-      return true;
-    }
-
-    const cell = this.getCellAt(pointerX, pointerY);
-    if (!cell || (cell.row === this.activeCell?.row && cell.col === this.activeCell?.col)) {
-      return false;
-    }
-    this.selectionController.extend(cell);
-    return true;
-  }
-
-  private selectionAutoScrollSpeed(): { x: number; y: number } {
-    const pointer = this.selectionAutoScrollPointer;
-    if (!pointer) return { x: 0, y: 0 };
-    const bounds = this.viewportInputBounds();
-    return selectionAutoScrollVelocity(
-      { x: pointer.clientX - bounds.left, y: pointer.clientY - bounds.top },
-      { width: bounds.width, height: bounds.height },
-      this.isRtl,
-      this.selectionMode,
-    );
-  }
-
-  private trackSelectionAutoScroll(e: PointerEvent): void {
-    if (e.pointerId !== this.selectionPointerId) return;
-    this.selectionAutoScrollPointer = {
-      clientX: e.clientX,
-      clientY: e.clientY,
-      pointerId: e.pointerId,
-    };
-    const speed = this.selectionAutoScrollSpeed();
-    if (speed.x === 0 && speed.y === 0) {
-      this.stopSelectionAutoScroll();
-      return;
-    }
-    if (this.selectionAutoScrollFrame !== null) return;
-    this.selectionAutoScrollLastTime = null;
-    this.selectionAutoScrollFrame = this.hostWindow.requestAnimationFrame(
-      (time) => this.runSelectionAutoScroll(time),
-    );
-  }
-
-  private runSelectionAutoScroll(time: number): void {
-    this.selectionAutoScrollFrame = null;
-    const pointer = this.selectionAutoScrollPointer;
-    if (
-      !pointer ||
-      pointer.pointerId !== this.selectionPointerId ||
-      !this.isSelecting ||
-      this._destroyed
-    ) {
-      this.stopSelectionAutoScroll();
-      return;
-    }
-
-    const speed = this.selectionAutoScrollSpeed();
-    if (speed.x === 0 && speed.y === 0) {
-      this.stopSelectionAutoScroll();
-      return;
-    }
-
-    const previousTime = this.selectionAutoScrollLastTime;
-    const elapsedSeconds = previousTime === null
-      ? 1 / 60
-      : Math.min(0.05, Math.max(0, time - previousTime) / 1000);
-    this.selectionAutoScrollLastTime = time;
-
-    const beforeX = this.effectiveScrollLeft;
-    const beforeY = this.viewportTop;
-    this.setViewportLeft(beforeX + speed.x * elapsedSeconds);
-    this.viewportTop = beforeY + speed.y * elapsedSeconds;
-    const moved = this.effectiveScrollLeft !== beforeX || this.viewportTop !== beforeY;
-    const extended = moved && this.extendDragSelection(pointer.clientX, pointer.clientY, true);
-
-    if (moved) {
-      this.updateSelectionOverlay();
-      this.updateFindOverlay();
-      this.scheduleRender();
-      this.emitViewportChange();
-      if (extended) this.emitSelectionChange();
-    }
-
-    if (!moved) {
-      this.stopSelectionAutoScroll();
-      return;
-    }
-    this.selectionAutoScrollFrame = this.hostWindow.requestAnimationFrame(
-      (nextTime) => this.runSelectionAutoScroll(nextTime),
-    );
-  }
-
-  private stopSelectionAutoScroll(): void {
-    if (this.selectionAutoScrollFrame !== null) {
-      this.hostWindow.cancelAnimationFrame(this.selectionAutoScrollFrame);
-      this.selectionAutoScrollFrame = null;
-    }
-    this.selectionAutoScrollPointer = null;
-    this.selectionAutoScrollLastTime = null;
-  }
-
-  private contextMenuTargetIsSelected(clientX: number, clientY: number): boolean {
-    const selection = this.selectionState;
-    if (!selection) return false;
-    const header = this.getHeaderHit(clientX, clientY);
-    if (header?.kind === 'corner') {
-      return selection.areas.some((area) => area.kind === 'sheet');
-    }
-    if (header?.kind === 'row') {
-      return selection.areas.some((area) => area.kind === 'sheet' ||
-        (area.kind === 'rows' && header.row >= area.firstRow && header.row <= area.lastRow));
-    }
-    if (header?.kind === 'col') {
-      return selection.areas.some((area) => area.kind === 'sheet' ||
-        (area.kind === 'columns' &&
-          header.col >= area.firstColumn && header.col <= area.lastColumn));
-    }
-    const cell = this.getCellAt(clientX, clientY);
-    return cell !== null && selection.areas.some((area) => areaContainsCell(area, cell));
-  }
-
-  private resolveContextMenuContext(event: MouseEvent): Promise<XlsxSelectionContext | null> {
-    if (this._destroyed) return Promise.resolve(null);
-    const element = this.elementContextAt(event.clientX, event.clientY);
-    if (element) {
-      this.setElementContext(element);
-    } else {
-      this.setElementContext(null);
-      if (!this.contextMenuTargetIsSelected(event.clientX, event.clientY)) {
-        this.applyPointerSelection(event.clientX, event.clientY, false, false, -1, false);
-      }
-    }
-    const context = this.getSelectionContext();
-    return Promise.resolve(context ? structuredClone(context) : null);
-  }
-
-  private setupSelectionEvents(): void {
-    // Distance (CSS px) beyond which a touch/pen pointerdown→pointerup is treated as a swipe (scroll), not a tap.
-    const TAP_SLOP = 8;
-
-    if (this.opts.onContextMenu) {
-      this.surface.on('contextmenu', (event: MouseEvent) => {
-        let context: Promise<XlsxSelectionContext | null> | undefined;
-        this.opts.onContextMenu?.({
-          originalEvent: event,
-          getContext: () => context ??= this.resolveContextMenuContext(event),
-        });
-      });
-    }
-
-    this.surface.on('pointerdown', (e: PointerEvent) => {
-      this.scrollHost.focus?.({ preventScroll: true });
-      if (e.button !== 0) return;
-      if (this.isSelecting && e.pointerId !== this.selectionPointerId) return;
-
-      // Drag-to-resize a column/row from its header border (issue #567). Checked
-      // before selection so grabbing the border never moves the cell selection.
-      // Gated by the `resizable` option (default true); when off, a header-border
-      // press falls through to normal selection behavior.
-      const resize = (this.opts.resizable ?? true)
-        ? this.getResizeTarget(e.clientX, e.clientY)
-        : null;
-      if (resize) {
-        e.preventDefault();
-        this.resizeDrag = { ...resize, pointerId: e.pointerId };
-        this.scrollHost.setPointerCapture(e.pointerId);
-        this.hideCommentPopup();
-        return;
-      }
-
-      // List-validation dropdown arrow: if the press lands on the (display-only)
-      // arrow button drawn on the active cell, toggle the value panel instead of
-      // re-selecting the cell. The arrow's rect is in canvasArea space, so map
-      // the client point through canvasArea's box.
-      const ar = this.validationArrowRect;
-      if (ar) {
-        const { x: ax, y: ay } = this.surface.localPoint(e.clientX, e.clientY);
-        if (ax >= ar.x && ax <= ar.x + ar.w && ay >= ar.y && ay <= ar.y + ar.h) {
-          e.preventDefault();
-          this.toggleValidationPanel();
-          return;
-        }
-      }
-
-      // A pointerdown on the native scrollbar must not move the cell
-      // selection — dragging the thumb would otherwise select whatever cell
-      // sits underneath it. Two scrollbar styles need different handling:
-      // classic scrollbars reserve layout space, so the press lands in the
-      // band between the content box (clientWidth/Height) and the border-box
-      // edge and can be rejected exactly; OS overlay scrollbars (macOS
-      // "show when scrolling") float over the content without affecting
-      // client sizes, so a press near a scrollable edge is geometrically
-      // indistinguishable from a cell click. For that case we defer the
-      // selection to pointerup via the pendingTap path and cancel it when a
-      // scroll event arrives first (the press was a thumb drag). A plain
-      // click in the band still selects the cell on release.
-      const hostRect = this.scrollHost.getBoundingClientRect();
-      const localX = e.clientX - hostRect.left - this.scrollHost.clientLeft;
-      const localY = e.clientY - hostRect.top - this.scrollHost.clientTop;
-      if (localX >= this.scrollHost.clientWidth || localY >= this.scrollHost.clientHeight) {
-        return; // classic scrollbar gutter
-      }
-      // Overlay scrollbar hit band (~15 CSS px on macOS / Windows 11).
-      const OVERLAY_SCROLLBAR_BAND = 16;
-      const inOverlayBand = this._nativeScrollbars && (
-        (this.scrollHost.scrollWidth > this.scrollHost.clientWidth &&
-          this.scrollHost.clientHeight - localY <= OVERLAY_SCROLLBAR_BAND) ||
-        (this.scrollHost.scrollHeight > this.scrollHost.clientHeight &&
-          this.scrollHost.clientWidth - localX <= OVERLAY_SCROLLBAR_BAND));
-
-      const elementContext = this.elementContextAt(e.clientX, e.clientY);
-      if (elementContext) {
-        this.pendingTap = null;
-        this.pendingClick = null;
-        this.pendingElementClick = {
-          x: e.clientX,
-          y: e.clientY,
-          pointerId: e.pointerId,
-          context: elementContext,
-        };
-        return;
-      }
-      // A cell/header/empty-space press leaves object focus and returns the
-      // authoritative context to the existing cell-selection state.
-      this.setElementContext(null);
-
-      // Touch / pen: defer selection until pointerup so swipe-to-scroll doesn't change the cell.
-      // Mouse: select immediately to preserve drag-to-extend behavior.
-      if (e.pointerType !== 'mouse' || inOverlayBand) {
-        this.pendingTap = {
-          x: e.clientX,
-          y: e.clientY,
-          shiftKey: e.shiftKey,
-          additiveKey: e.ctrlKey || e.metaKey,
-          pointerId: e.pointerId,
-        };
-        return;
-      }
-
-      // IX1 — remember the cell under a mouse press so a click (no drag) can
-      // activate its hyperlink on release. Recorded before selection so a
-      // shift-click extend still tracks the destination cell.
-      const downCell = this.getCellAt(e.clientX, e.clientY);
-      this.pendingClick = downCell
-        ? { x: e.clientX, y: e.clientY, pointerId: e.pointerId, cell: downCell }
-        : null;
-
-      this.applyPointerSelection(
-        e.clientX,
-        e.clientY,
-        e.shiftKey,
-        e.ctrlKey || e.metaKey,
-        e.pointerId,
-        true,
-      );
-    });
-
-    this.surface.on('pointermove', (e: PointerEvent) => {
-      // Live column/row resize takes priority over every other pointer behavior.
-      if (this.resizeDrag && this.resizeDrag.pointerId === e.pointerId) {
-        e.preventDefault();
-        this.applyResize(e.clientX, e.clientY);
-        return;
-      }
-
-      // Resize-handle affordance: show the col/row-resize cursor when hovering a
-      // header border (mouse only — touch/pen have no hover). Skipped mid-select
-      // and when the `resizable` option (default true) is off, so no resize
-      // cursor is shown when drag-resize is disabled.
-      if (e.pointerType === 'mouse' && !this.isSelecting && (this.opts.resizable ?? true)) {
-        const rt = this.getResizeTarget(e.clientX, e.clientY);
-        this.scrollHost.style.cursor = rt ? (rt.kind === 'col' ? 'col-resize' : 'row-resize') : '';
-        if (rt) {
-          this.hideCommentPopup();
-          return;
-        }
-      }
-
-      // Cancel a pending tap once the pointer moves beyond the slop — the user is scrolling.
-      if (this.pendingTap && this.pendingTap.pointerId === e.pointerId) {
-        const dx = e.clientX - this.pendingTap.x;
-        const dy = e.clientY - this.pendingTap.y;
-        if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) {
-          this.pendingTap = null;
-        }
-      }
-
-      // IX1 — a mouse press that turns into a drag (beyond the slop) is a
-      // selection, not a hyperlink click: drop the pending activation.
-      if (this.pendingClick && this.pendingClick.pointerId === e.pointerId) {
-        const dx = e.clientX - this.pendingClick.x;
-        const dy = e.clientY - this.pendingClick.y;
-        if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) {
-          this.pendingClick = null;
-        }
-      }
-      if (this.pendingElementClick?.pointerId === e.pointerId) {
-        const dx = e.clientX - this.pendingElementClick.x;
-        const dy = e.clientY - this.pendingElementClick.y;
-        if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) this.pendingElementClick = null;
-      }
-
-      // Comment hover popup (mouse only — touch/pen have no hover, so they get
-      // the popup on selection instead, below). Suppressed while drag-selecting
-      // so the popup doesn't fight the selection rect. A header hover hides it.
-      if (e.pointerType === 'mouse' && !this.isSelecting) {
-        const hovered = this.getCellAt(e.clientX, e.clientY);
-        if (hovered) this.scheduleCommentPopup(hovered);
-        else this.hideCommentPopup();
-        // IX1 — pointer cursor over a hyperlinked cell. Reached only when the
-        // pointer is NOT over a resize border (that path returns above), so the
-        // resize cursor is never clobbered. Otherwise clear back to default.
-        this.scrollHost.style.cursor =
-          hovered && this.hyperlinkAtCell(hovered) ? 'pointer' : '';
-      }
-
-      if (!this.isSelecting || e.pointerId !== this.selectionPointerId) return;
-
-      this.trackSelectionAutoScroll(e);
-      if (!this.extendDragSelection(e.clientX, e.clientY, false)) return;
-
-      this.updateSelectionOverlay();
-      // Drag-select fires per pointermove; coalesce the canvas repaint (the
-      // header-highlight bands the renderer draws) into one frame. The overlay
-      // rect and the selection-change callback stay synchronous.
-      this.scheduleRender();
-      this.emitSelectionChange();
-    });
-
-    this.surface.on('pointerup', (e: PointerEvent) => {
-      if (this.resizeDrag && this.resizeDrag.pointerId === e.pointerId) {
-        if (this.resizeDrag.kind === 'col') this.refitAutoRowsAfterColumnResize();
-        this.scrollHost.releasePointerCapture(e.pointerId);
-        this.resizeDrag = null;
-        return;
-      }
-      if (this.pendingElementClick?.pointerId === e.pointerId) {
-        const pending = this.pendingElementClick;
-        this.pendingElementClick = null;
-        const dx = e.clientX - pending.x;
-        const dy = e.clientY - pending.y;
-        const current = dx * dx + dy * dy <= TAP_SLOP * TAP_SLOP
-          ? this.elementContextAt(e.clientX, e.clientY)
-          : null;
-        if (
-          current &&
-          current.sheetIndex === pending.context.sheetIndex &&
-          current.elementType === pending.context.elementType &&
-          current.elementIndex === pending.context.elementIndex &&
-          current.shapeIndex === pending.context.shapeIndex
-        ) this.setElementContext(current);
-        return;
-      }
-      if (this.pendingTap && this.pendingTap.pointerId === e.pointerId) {
-        const dx = e.clientX - this.pendingTap.x;
-        const dy = e.clientY - this.pendingTap.y;
-        if (dx * dx + dy * dy <= TAP_SLOP * TAP_SLOP) {
-          this.applyPointerSelection(
-            e.clientX,
-            e.clientY,
-            this.pendingTap.shiftKey,
-            this.pendingTap.additiveKey,
-            e.pointerId,
-            false,
-          );
-          // Touch / pen have no hover, so surface the comment popup on a tap
-          // (the active cell after the selection commit). Mouse uses hover.
-          if (e.pointerType !== 'mouse' && this.activeCell) {
-            const key = `${this.activeCell.row}:${this.activeCell.col}`;
-            const comment = this.commentMap.get(key);
-            if (comment) {
-              this.hideCommentPopup();
-              void this.renderCommentPopup(this.activeCell, comment)
-                .catch((error) => this._reportRenderError(error));
-            } else {
-              this.hideCommentPopup();
-            }
-          }
-          // IX1 — a touch/pen tap on a hyperlinked cell activates it.
-          if (this.activeCell) this.dispatchHyperlink(this.activeCell);
-        }
-        this.pendingTap = null;
-      }
-      const endsSelectionDrag = e.pointerId === this.selectionPointerId;
-      if (endsSelectionDrag) this.stopSelectionAutoScroll();
-      // IX1 — a mouse click (press+release without a drag) on a hyperlinked cell
-      // activates it. The release must still land on the same cell the press did.
-      if (this.pendingClick && this.pendingClick.pointerId === e.pointerId) {
-        const dx = e.clientX - this.pendingClick.x;
-        const dy = e.clientY - this.pendingClick.y;
-        const upCell = this.getCellAt(e.clientX, e.clientY);
-        if (
-          dx * dx + dy * dy <= TAP_SLOP * TAP_SLOP &&
-          upCell &&
-          upCell.row === this.pendingClick.cell.row &&
-          upCell.col === this.pendingClick.cell.col
-        ) {
-          this.dispatchHyperlink(this.pendingClick.cell);
-        }
-        this.pendingClick = null;
-      }
-      if (endsSelectionDrag) this.selectionController.endDrag(e.pointerId);
-    });
-
-    this.surface.on('pointercancel', (e: PointerEvent) => {
-      if (this.resizeDrag && this.resizeDrag.pointerId === e.pointerId) {
-        if (this.resizeDrag.kind === 'col') this.refitAutoRowsAfterColumnResize();
-        this.resizeDrag = null;
-      }
-      if (this.pendingTap && this.pendingTap.pointerId === e.pointerId) {
-        this.pendingTap = null;
-      }
-      if (this.pendingClick && this.pendingClick.pointerId === e.pointerId) {
-        this.pendingClick = null;
-      }
-      if (this.pendingElementClick?.pointerId === e.pointerId) {
-        this.pendingElementClick = null;
-      }
-      if (e.pointerId === this.selectionPointerId) {
-        this.stopSelectionAutoScroll();
-        this.selectionController.endDrag(e.pointerId);
-      }
-    });
-
-    // Ctrl/⌘ + mouse wheel (and trackpad pinch, which the browser reports as a
-    // ctrl-wheel) zooms the grid, matching Excel. preventDefault stops the
-    // browser's own page zoom. A plain wheel still scrolls the grid natively.
-    // The step is exponential in mode-normalized wheel distance (see
-    // zoomStepScale), so a trackpad pinch — a high-frequency stream of
-    // small-deltaY events — does not zoom away; the total zoom tracks the gesture
-    // distance, not the event count, while a mouse wheel remains a gentle 10%.
-    this.surface.on(
-      'wheel',
-      (e: WheelEvent) => {
-        if (!(e.ctrlKey || e.metaKey)) {
-          if (!this._nativeScrollbars) {
-            e.preventDefault();
-            const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE
-              ? 16
-              : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
-                ? Math.max(1, this.scrollHost.clientHeight)
-                : 1;
-            const horizontal = (e.shiftKey ? e.deltaY : e.deltaX) * unit;
-            const vertical = (e.shiftKey ? 0 : e.deltaY) * unit;
-            this.setViewportLeft(this.effectiveScrollLeft + horizontal);
-            this.viewportTop += vertical;
-            this.scheduleRender();
-            this.updateSelectionOverlay();
-            this.updateFindOverlay();
-            this.emitViewportChange();
-          }
-          return;
-        }
-        e.preventDefault();
-        if (e.deltaY === 0) return;
-        // Pointer-anchored zoom: pivot on the cursor, not the top-left corner.
-        // Record the pointer relative to the grid's top-left (canvasArea rect,
-        // which the scrollHost overlays with inset:0) so `setScale` keeps the
-        // cell under the cursor fixed. `scrollHost` and `canvasArea` share a rect.
-        // A malformed event (no clientX/Y) yields a non-finite anchor; drop it so
-        // `setScale` falls back to the historical START-anchored preservation.
-        const { x: ax, y: ay } = this.surface.localPoint(e.clientX, e.clientY);
-        this._pendingZoomAnchor =
-          Number.isFinite(ax) && Number.isFinite(ay) ? { x: ax, y: ay } : null;
-        this.setScale(zoomStepScale(this.viewport.scale, e.deltaY, e.deltaMode));
-      },
-      { passive: false },
-    );
-
-    this.surface.on('pointerleave', (event: PointerEvent) => {
-      const next = event.relatedTarget as Node | null;
-      if (next && this.commentPopup.contains(next)) return;
-      this.hideCommentPopup();
-    });
-
-    // A canvas-backed sheet has no native focused cell. Establish the ordinary
-    // A1 selection when its viewport receives keyboard focus, then reuse the
-    // public selection contract for Arrow-key movement below.
-    this.surface.on('focus', () => {
-      if (this.currentWorksheet && !this.activeCell) this.setSelection('A1');
-    });
-
-    this.keydownHandler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
-        if (e.defaultPrevented || e.isComposing) return;
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName;
-        if (target?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-        e.preventDefault();
-        void this.copySelection();
-      } else if (
-        !e.defaultPrevented && !e.isComposing &&
-        !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
-        (e.key === 'ArrowUp' || e.key === 'ArrowDown' ||
-          e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-      ) {
-        const current = this.activeCell;
-        const rowDelta = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-        const colDelta = e.key === 'ArrowLeft'
-          ? (this.isRtl ? 1 : -1)
-          : e.key === 'ArrowRight'
-            ? (this.isRtl ? -1 : 1)
-            : 0;
-        const next = current ? {
-          row: Math.max(1, Math.min(MAX_WORKSHEET_ROW, current.row + rowDelta)),
-          col: Math.max(1, Math.min(MAX_WORKSHEET_COL, current.col + colDelta)),
-        } : { row: 1, col: 1 };
-        e.preventDefault();
-        this.hideCommentPopup();
-        const ref = formatA1(next.row, next.col);
-        this.setSelection(ref);
-        // Selection already schedules the paint. Reuse the ordinary viewport
-        // geometry without starting a second immediate render for every key.
-        this._scrollCellIntoView(next.row, next.col);
-        this.updateSelectionOverlay();
-        this.updateFindOverlay();
-        this.emitViewportChange();
-      } else if (e.key === 'Escape' && this.validationPanel.style.display !== 'none') {
-        this.hideValidationPanel();
-      } else if (e.key === 'Escape' && this.commentPopup.style.display !== 'none') {
-        this.hideCommentPopup();
-      } else if (
-        e.key === 'Enter' && this.activeCell &&
-        !e.defaultPrevented && !e.isComposing &&
-        !e.ctrlKey && !e.metaKey && !e.altKey
-      ) {
-        const comment = this.commentMap.get(`${this.activeCell.row}:${this.activeCell.col}`);
-        if (comment) {
-          e.preventDefault();
-          this.hideCommentPopup();
-          void this.renderCommentPopup(this.activeCell, comment)
-            .catch((error) => this._reportRenderError(error));
-        }
-      }
-    };
-    this.surface.on('keydown', this.keydownHandler);
+    this.comments.hide();
   }
 
   private buildTabs(): void {
-    if (this._mountKind === 'sheet') return;
-    this.tabList.innerHTML = '';
-    this.tabs = [];
-    this.tabColors = this.workbook.tabColors;
-    this.workbook.sheetNames.forEach((name, i) => {
-      const btn = this.hostDocument.createElement('button');
-      btn.textContent = name;
-      btn.title = name;
-      btn.style.cssText = this.tabCss(i, false);
-      btn.addEventListener('click', () => {
-        void this.goToSheet(i).catch((error) => this._reportRenderError(error));
-      });
-      this.tabList.appendChild(btn);
-      this.tabs.push(btn);
-    });
-    this.updateNavButtons();
-  }
-
-  private makeNavButton(glyph: string, label: string, onClick: () => void): HTMLButtonElement {
-    const btn = this.hostDocument.createElement('button');
-    btn.textContent = glyph;
-    btn.setAttribute('aria-label', label);
-    btn.title = label;
-    btn.classList.add('xlsx-tab-nav');
-    btn.style.cssText = this.navButtonStyle(false);
-    btn.addEventListener('click', onClick);
-    return btn;
-  }
-
-  private navButtonStyle(disabled: boolean): string {
-    // Plain triangle icons — no border / tab chrome. The background (incl. the
-    // hover tint) lives in the injected `.xlsx-tab-nav` stylesheet so the inline
-    // style does not shadow the `:hover` rule.
-    const base =
-      `flex:1;height:100%;padding:0;` +
-      `display:flex;align-items:center;justify-content:center;` +
-      `border:none;color:var(--ooxml-xlsx-chrome-text-muted,#666);font-size:9px;line-height:1;` +
-      `box-sizing:border-box;outline:none;`;
-    return disabled
-      ? base + `opacity:0.3;cursor:default;pointer-events:none;`
-      : base + `cursor:pointer;`;
-  }
-
-  private scrollTabs(dir: -1 | 1): void {
-    const strip = this.tabStrip;
-    const viewLeft = strip.scrollLeft;
-    const viewRight = viewLeft + strip.clientWidth;
-    let target: number | null = null;
-    if (dir === 1) {
-      // Nearest tab clipped on the physical right; align its right edge.
-      let nearestRight = Number.POSITIVE_INFINITY;
-      for (const tab of this.tabs) {
-        const right = tab.offsetLeft + tab.offsetWidth;
-        if (right > viewRight + 1) nearestRight = Math.min(nearestRight, right);
-      }
-      if (Number.isFinite(nearestRight)) target = nearestRight - strip.clientWidth;
-    } else {
-      // Nearest tab clipped on the physical left; align its left edge. Search
-      // by geometry, not DOM order, because RTL reverses the visual tab row.
-      let nearestLeft = Number.NEGATIVE_INFINITY;
-      for (const tab of this.tabs) {
-        const left = tab.offsetLeft;
-        if (left < viewLeft - 1) nearestLeft = Math.max(nearestLeft, left);
-      }
-      if (Number.isFinite(nearestLeft)) target = nearestLeft;
-    }
-    if (target !== null) {
-      // Instant (not smooth) so the disabled state is consistent the moment the
-      // click resolves — keeps the interaction deterministic to drive/test.
-      strip.scrollLeft = Math.max(0, Math.min(target, strip.scrollWidth - strip.clientWidth));
-    }
-    this.updateNavButtons();
-  }
-
-  private updateNavButtons(): void {
-    if (this._mountKind === 'sheet') return;
-    const strip = this.tabStrip;
-    const atStart = strip.scrollLeft <= 0;
-    const atEnd = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
-    // No overflow => scrollWidth ≈ clientWidth => both ends true => both disabled.
-    this.navPrev.style.cssText = this.navButtonStyle(atStart);
-    this.navNext.style.cssText = this.navButtonStyle(atEnd);
+    if (!this.sheetTabs) return;
+    this.sheetTabs.build(this.workbook.sheetNames, this.workbook.tabColors);
   }
 
   private updateTabActive(index: number): void {
-    this.tabs.forEach((btn, i) => {
-      btn.style.cssText = this.tabCss(i, i === index);
-    });
-    // Keep the active tab visible by scrolling the tab strip HORIZONTALLY only.
-    // `scrollIntoView` walks every scrollable ancestor, so it also scrolls the
-    // page vertically — on first load that jumped the whole page down to the
-    // tab bar (the active sheet is set during load). Adjust the strip's
-    // scrollLeft directly so the page never moves.
-    // `offsetParent === null` for a `display:none` tab (a hidden sheet reached
-    // by an explicit goToSheet in 'skip' mode). Its getBoundingClientRect is all
-    // zeros, which would spuriously scroll the strip — skip the scroll for it.
-    const tab = this.tabs[index];
-    if (tab && tab.offsetParent !== null) {
-      const strip = this.tabStrip;
-      const tabRect = tab.getBoundingClientRect();
-      const stripRect = strip.getBoundingClientRect();
-      if (tabRect.left < stripRect.left) {
-        strip.scrollLeft -= stripRect.left - tabRect.left;
-      } else if (tabRect.right > stripRect.right) {
-        strip.scrollLeft += tabRect.right - stripRect.right;
-      }
-    }
-    this.updateNavButtons();
-  }
-
-  private tabStyle(active: boolean, tabColor?: string | null): string {
-    // Active tab renders taller than inactive so the selected sheet draws the
-    // eye. Tabs align to flex-end, so shorter inactive tabs sit lower and the
-    // active tab sticks up. Font size also bumps a hair on active.
-    const activeH = TAB_BAR_H - 2;
-    const inactiveH = TAB_BAR_H - 5;
-    const base =
-      `display:inline-block;flex:none;padding:0 14px;position:relative;` +
-      `border:1px solid var(--ooxml-xlsx-chrome-border,#c8ccd0);border-bottom:none;` +
-      `border-radius:3px 3px 0 0;` +
-      `cursor:pointer;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;` +
-      `outline:none;box-sizing:border-box;`;
-    // `<sheetPr><tabColor>` renders as a color bar along the tab's bottom edge
-    // (Excel's "sheet tab color" treatment), drawn as an inset bottom shadow so
-    // it doesn't fight the tab's own border/background. The active tab keeps a
-    // thinner bar since its bottom merges into the white sheet body.
-    const bar = tabColor
-      ? `box-shadow:inset 0 -${active ? 2 : 3}px 0 0 ${tabColor};`
-      : '';
-    return active
-      ? base +
-        `height:${activeH}px;font-size:13px;` +
-        `background:var(--ooxml-xlsx-chrome-surface,#fff);` +
-        `color:var(--ooxml-xlsx-chrome-text,#000);` +
-        `border-bottom:1px solid var(--ooxml-xlsx-chrome-surface,#fff);` +
-        `font-weight:600;top:1px;` +
-        bar
-      : base +
-        `height:${inactiveH}px;font-size:11px;` +
-        `background:var(--ooxml-xlsx-chrome-surface-muted,#e0e0e0);` +
-        `color:var(--ooxml-xlsx-chrome-text-muted,#555);` +
-        bar;
-  }
-
-  /**
-   * Full inline style for the tab of sheet `i`, honoring the hidden-sheet mode:
-   * `'skip'` hides the tab of a hidden/veryHidden sheet (`display:none`); `'dim'`
-   * greys it but leaves it clickable; `'show'` styles every tab normally. Used
-   * by both buildTabs and updateTabActive so navigation never wipes the styling.
-   */
-  private tabCss(i: number, active: boolean): string {
-    let css = this.tabStyle(active, this.tabColors[i]);
-    if (this._hiddenSheetMode !== 'show' && this.wb?.isHidden(i)) {
-      css += this._hiddenSheetMode === 'skip' ? 'display:none;' : `opacity:${HIDDEN_TAB_DIM_OPACITY};`;
-    }
-    return css;
-  }
-
-  /** Excel-style zoom control pinned to the footer's logical end:
-   *  `−  [────slider────]  +  100%`. Live-updates the cell scale on input. */
-  private buildZoomControl(): HTMLDivElement {
-    const zoomMin = this.opts.zoomMin ?? 0.1;
-    const zoomMax = this.opts.zoomMax ?? 4;
-    const cur = this.viewport.scale;
-
-    const wrap = this.hostDocument.createElement('div');
-    wrap.style.cssText =
-      `display:flex;align-items:center;flex-shrink:0;gap:2px;` +
-      `padding:0 10px;height:100%;` +
-      `color:var(--ooxml-xlsx-chrome-text-muted,#555);font-size:12px;user-select:none;`;
-
-    // The steppers walk the shared IX9 zoom ladder (ZOOM_STEP_LADDER via
-    // zoomIn/zoomOut) so the built-in chrome and a host's own buttons wired to
-    // the ZoomableViewer contract land on identical scales (issue #842).
-    // Pre-IX9 these stepped ±0.1 linearly.
-    const mkBtn = (glyph: string, label: string, step: () => void): HTMLButtonElement => {
-      const b = this.hostDocument.createElement('button');
-      b.type = 'button';
-      b.textContent = glyph;
-      b.setAttribute('aria-label', label);
-      b.title = label;
-      b.style.cssText =
-        `width:18px;height:18px;padding:0;border:none;background:transparent;` +
-        `color:var(--ooxml-xlsx-chrome-text-muted,#555);` +
-        `font-size:14px;line-height:1;cursor:pointer;border-radius:3px;`;
-      b.addEventListener('click', step);
-      return b;
-    };
-
-    // The slider works in "position" units [0,100]; 50 is dead-center and maps
-    // to 100% so each half is its own linear segment (zoomMin→1 on the left,
-    // 1→zoomMax on the right), mirroring Excel's status-bar zoom where 100% sits
-    // in the middle even though the range (10%–400%) is asymmetric.
-    const slider = this.hostDocument.createElement('input');
-    slider.type = 'range';
-    slider.min = '0';
-    slider.max = '100';
-    slider.step = 'any';
-    slider.value = String(this.zoomScaleToPos(cur, zoomMin, zoomMax));
-    slider.setAttribute('aria-label', 'Zoom');
-    slider.title = 'Zoom';
-    slider.classList.add('xlsx-zoom-slider');
-    slider.style.cssText = `width:90px;cursor:pointer;`;
-    slider.addEventListener('input', () => {
-      const rawPos = Number(slider.value);
-      const pos = Math.abs(rawPos - 50) <= ZOOM_SLIDER_100_SNAP_RADIUS ? 50 : rawPos;
-      // Move the thumb as well as the scale. setScale may otherwise return early
-      // when the viewer is already at 100%, leaving the thumb beside the notch.
-      if (pos === 50) slider.value = '50';
-      this.setScale(this.zoomPosToScale(pos, zoomMin, zoomMax));
-    });
-
-    const label = this.hostDocument.createElement('span');
-    label.textContent = `${Math.round(cur * 100)}%`;
-    label.style.cssText = `min-width:42px;margin-left:6px;text-align:right;font-variant-numeric:tabular-nums;`;
-
-    wrap.appendChild(mkBtn('−', 'Zoom out', () => this.zoomOut()));
-    wrap.appendChild(slider);
-    wrap.appendChild(mkBtn('+', 'Zoom in', () => this.zoomIn()));
-    wrap.appendChild(label);
-
-    this.zoomSlider = slider;
-    this.zoomLabel = label;
-    return wrap;
-  }
-
-  /** Map a slider position [0,100] to a scale factor. 50 → 1.0 (100%), with a
-   *  separate linear segment on each side so the center is always 100%. */
-  private zoomPosToScale(pos: number, min: number, max: number): number {
-    return pos <= 50
-      ? min + (pos / 50) * (1 - min)
-      : 1 + ((pos - 50) / 50) * (max - 1);
-  }
-
-  /** Inverse of {@link zoomPosToScale}: scale factor → slider position [0,100]. */
-  private zoomScaleToPos(scale: number, min: number, max: number): number {
-    const clamped = Math.min(max, Math.max(min, scale));
-    return clamped <= 1
-      ? ((clamped - min) / (1 - min)) * 50
-      : 50 + ((clamped - 1) / (max - 1)) * 50;
+    this.sheetTabs?.setActive(index);
   }
 
   /**
@@ -4730,8 +2349,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     if (next === prevScale) return;
     this.viewport.setScale(next);
 
-    if (this.zoomSlider) this.zoomSlider.value = String(this.zoomScaleToPos(next, zoomMin, zoomMax));
-    if (this.zoomLabel) this.zoomLabel.textContent = `${pct}%`;
+    this.zoomControl?.sync(next, pct, zoomMin, zoomMax);
 
     if (this.currentWorksheet) {
       // Preserve the START-anchored effective scroll position across the zoom.
@@ -4783,7 +2401,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     void this.renderCurrentSheet().catch((error) => this._reportRenderError(error));
     this.updateSelectionOverlay();
     this.updateFindOverlay();
-    this.updateNavButtons();
+    this.sheetTabs?.updateNavButtons();
     // IX9 change notification (fired last, after the view is consistent). Only
     // reached when `next` differs from the prior scale (early-returned above).
     this.opts.onScaleChange?.(next);
@@ -4848,12 +2466,13 @@ class XlsxViewerEngine implements ZoomableViewer {
   }
 
   /** Natural (unscaled, cs=1) CSS-px extent of a worksheet's used data range:
-   *  the row/column header plus every used column width / row height. Mirrors
-   *  {@link updateSpacerSize} at cs=1 (same used-range detection) so the fit
-   *  targets exactly the region the spacer/scroll extent covers. */
+   *  the row/column header plus every used column width / row height. Uses the
+   *  same content bounds and configured minimums as {@link updateSpacerSize},
+   *  but deliberately excludes its trailing scroll headroom. */
   private _naturalContentExtent(ws: Worksheet): { width: number; height: number } {
-    const { maxRow, maxCol } = worksheetContentBounds(ws);
-    return getGridGeometryForWorksheet(ws).logicalContentExtent(
+    const geometry = getGridGeometryForWorksheet(ws);
+    const { maxRow, maxCol } = worksheetContentBounds(ws, this.gridExtent, geometry);
+    return geometry.logicalContentExtent(
       maxRow,
       maxCol,
       HEADER_W,
@@ -4863,16 +2482,14 @@ class XlsxViewerEngine implements ZoomableViewer {
 
   private updateSpacerSize(ws: Worksheet): void {
     const cs = this.viewport.scale;
-    const freezeRows = ws.freezeRows ?? 0;
-    const freezeCols = ws.freezeCols ?? 0;
-
     // Find actual scrollable data extent
-    let { maxRow, maxCol } = worksheetContentBounds(ws);
-    maxRow += 30;
-    maxCol += 10;
+    const geometry = getGridGeometryForWorksheet(ws);
+    let { maxRow, maxCol } = worksheetContentBounds(ws, this.gridExtent, geometry);
+    maxRow += this.gridExtent.marginRows;
+    maxCol += this.gridExtent.marginCols;
 
     // Spacer = rounded header + cumulative per-band-rounded geometry.
-    const extent = getGridGeometryForWorksheet(ws).roundedContentExtent(
+    const extent = geometry.roundedContentExtent(
       maxRow,
       maxCol,
       cs,
@@ -4898,21 +2515,25 @@ class XlsxViewerEngine implements ZoomableViewer {
    * scroll event forced its own synchronous full redraw. Already-scheduled frames
    * are not re-scheduled — the one pending render reads the live scroll/scale
    * state when it runs, so the most recent position always wins without threading
-   * a coordinate through. Falls back to a synchronous render when
+   * a coordinate through. Scroll-only work leaves the active frame presentable;
+   * selection, layout and resource changes invalidate it. Falls back to a synchronous render when
    * `requestAnimationFrame` is unavailable (e.g. a non-DOM host), preserving the
    * old semantics there.
    */
-  private scheduleRender(): void {
+  private scheduleRender(viewportOnly = false): void {
     this.renderDispatcher.schedule(() =>
-      this.renderCurrentSheet().catch((error) => this._reportRenderError(error)));
+      this.renderCurrentSheet().catch((error) => this._reportRenderError(error)),
+      viewportOnly && this._mode === 'worker');
   }
 
   private async renderCurrentSheet(): Promise<void> {
     const generation = this.renderDispatcher.begin();
+    const rowPreview = this.selectionInput.rowResizePreview;
     try {
       await this._renderCurrentSheet(generation);
     } catch (err) {
       if (!this.renderDispatcher.isCurrent(generation)) return;
+      if (rowPreview) this.selectionInput.abortRowResizePreview(rowPreview);
       throw err;
     }
   }
@@ -4929,6 +2550,16 @@ class XlsxViewerEngine implements ZoomableViewer {
 
   private async _renderCurrentSheet(seq: number): Promise<void> {
     if (!this.currentWorksheet) return;
+    if (this.previewCompletion) {
+      if (this.firstPreviewRender) {
+        const prepared = this.previewPreparedViewport;
+        if (!prepared || this.canvasArea.clientWidth !== prepared.width ||
+            this.canvasArea.clientHeight !== prepared.height ||
+            this.viewport.scale !== prepared.scale ||
+            this.viewportTop !== 0 || this.effectiveScrollLeft !== 0) return;
+      } else await this.previewCompletion;
+      if (!this.renderDispatcher.isCurrent(seq) || this._destroyed) return;
+    }
     const ws = this.currentWorksheet;
     const w = this.canvasArea.clientWidth;
     const h = this.canvasArea.clientHeight;
@@ -4946,12 +2577,14 @@ class XlsxViewerEngine implements ZoomableViewer {
     // Convert to logical pixels for cell-finding by dividing by cs. For RTL
     // sheets effectiveScrollLeft inverts the native scrollLeft so that 0 = col A
     // at the (mirrored) right edge — see the getter for the rationale.
+    const scrollX = this.effectiveScrollLeft;
+    const scrollY = this.viewportTop;
     const visible = getGridGeometryForWorksheet(ws).visibleRange({
       width: w,
       height: h,
       scale: cs,
-      scrollX: this.effectiveScrollLeft,
-      scrollY: this.viewportTop,
+      scrollX,
+      scrollY,
       headerWidth: HEADER_W,
       headerHeight: HEADER_H,
       buffer: 2,
@@ -4974,32 +2607,57 @@ class XlsxViewerEngine implements ZoomableViewer {
       selectedRowRange,
       selectedColRange,
       chromeColors: this.chromeColors,
+      ...(this.opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this.opts.errorPlaceholder }),
     };
 
     const sizeProjection = this.wireSizeOverrides();
+    // #1713: the worker needs the bound reference even before any size edit.
+    // It is fixed for this workbook/sheet, so the existing revision remains
+    // the cache key (a changed reference without a revision bump is an error).
+    // A degraded parser placeholder has its own graph. Keep the reference for
+    // later valid reacquisition, but never transport it onto that placeholder.
+    const initialAnchorSizes = ws.parseError
+      ? undefined
+      : this.initialAnchorReferenceFor(this.workbook, this.currentSheet) ?? undefined;
+    const projection = sizeProjection || initialAnchorSizes
+      ? {
+          id: this.projectionId,
+          revision: this.viewEdits.sizeRevision(this.currentSheet),
+          autoRowHeightsPrepared: this.currentAutoRowHeightsPrepared,
+          ...(initialAnchorSizes ? { initialAnchorSizes } : {}),
+        }
+      : undefined;
     const viewerRenderOpts = withViewerRenderContext(
       sizeProjection ? { ...renderOpts, sizeOverrides: sizeProjection.overrides } : renderOpts,
       getGridGeometryForWorksheet(ws).maximumDigitWidth,
-      {
-        worksheet: ws,
-        projection: sizeProjection
-          ? { id: this.projectionId, revision: sizeProjection.revision, autoRowHeightsPrepared: true }
-          : undefined,
-      },
+      { worksheet: ws, projection },
     );
 
     if (this._mode === 'worker') {
       // Render the viewport off the main thread and paint the returned bitmap.
-      // The selection overlay (geometry-based, from getCellRect) is unaffected.
       // Attach the cumulative view-only size overrides (outline collapse/
       // expand, drag resize) so the worker re-lays the mutated bands — its
       // local sheet cache never sees main-thread model writes on its own.
       const bmp = await this.workbook.renderViewportToBitmap(
         this.currentSheet,
         viewport,
-        viewerRenderOpts,
+        withXlsxRenderCommitGuard(viewerRenderOpts, () =>
+          !this._destroyed && this.renderDispatcher.isCurrent(seq),
+        ) as typeof viewerRenderOpts,
       );
       if (!this.renderDispatcher.commitBitmap(seq, bmp, w, h)) return;
+      this.displayedViewport = { worksheet: ws, x: scrollX, y: scrollY, scale: cs, width: w, height: h };
+      // Transfer and chrome updates run in one turn: never paint live-scroll
+      // selection/find/outline geometry over a bitmap from an earlier viewport.
+      this.updateSelectionOverlay();
+      this.updateFindOverlay();
+      // Cell geometry (getCellViewportRect/getCellAt) follows this frame, so an
+      // application overlay refreshed from onViewportChange must hear about it
+      // even when the requested offset already settled. At most one per landed
+      // frame; deduplicated when the frame shows the already-notified viewport.
+      // Before any notification, nothing reported needs correcting: the
+      // geometry fallback already resolved against this same logical offset.
+      if (this._lastViewportNotification) this.emitViewportChange();
     } else {
       await this.workbook.renderViewport(
         this.canvas,
@@ -5014,6 +2672,8 @@ class XlsxViewerEngine implements ZoomableViewer {
     // XL4: repaint the outline gutters over the fresh grid frame, aligned to the
     // same scroll offset. No-op when the sheet has no outlining.
     this.renderGutters();
+    this.firstPreviewRender = false;
+    this.committedFrameCount++;
   }
 
   private computeHeaderHighlight(): {
@@ -5043,11 +2703,11 @@ class XlsxViewerEngine implements ZoomableViewer {
    *
    * The caller's container is returned to the state it had before construction
    * (empty): the entire wrapper subtree the constructor appended is removed.
-   * All document-level listeners are detached — the keydown handler here, and
-   * the validation-panel outside-click handler via {@link hideValidationPanel}.
-   * Listeners on elements inside the wrapper (scrollHost, tabs, …) need no
-   * explicit removal: removing the subtree makes them unreachable and eligible
-   * for GC. Safe to call more than once.
+   * Every listener, observer and frame is released: each collaborator detaches
+   * the listeners it registered (viewport input, outline gutters, tab strip,
+   * zoom control, validation panel and its document-level outside-click
+   * handler, overlay host), and the chrome theme and comment popup disconnect
+   * their observers. Safe to call more than once.
    *
    * NOTE: the shared `<style>` in the owning document is intentionally NOT removed —
    * it is a class constant that any still-live viewer may depend on, and one
@@ -5059,48 +2719,44 @@ class XlsxViewerEngine implements ZoomableViewer {
     // viewer (checked at the top of _reportRenderError). The acquisition owner
     // invalidates any load still in flight below.
     this._destroyed = true;
-    if (this.selectionContextNotificationFrame !== null) {
-      this.hostWindow.cancelAnimationFrame(this.selectionContextNotificationFrame);
-      this.selectionContextNotificationFrame = null;
-    }
-    this.selectionContextNotificationMicrotask = false;
-    this.stopSelectionAutoScroll();
+    this.partFailureDelivery.close();
+    this.notifier.destroy();
+    this.selectionInput.destroy();
     this.sheetRequestGeneration++;
     this.resizeObserver?.disconnect();
-    this.chromeStyleObserver?.disconnect();
-    this.chromeStyleObserver = null;
-    if (this.chromeSchemeMedia && this.chromeSchemeListener) {
-      this.chromeSchemeMedia.removeEventListener?.('change', this.chromeSchemeListener);
-    }
-    this.chromeSchemeMedia = null;
-    this.chromeSchemeListener = null;
-    this.commentPopupResizeObserver?.disconnect();
-    this.commentPopupResizeObserver = null;
+    this.chromeTheme.destroy();
     this.renderDispatcher.destroy();
     this.surface.destroy();
-    this.hideCommentPopup();
-    this.hideValidationPanel();
+    this.overlayHost.destroy();
+    this.sheetTabs?.destroy();
+    this.zoomControl?.destroy();
+    this.comments.destroy();
+    this.validation.destroy();
     // IX2 — drop the find state (matches + cursor) so a stale
     // findNext()/findPrev() after teardown returns null instead of a match
     // pointing into a dead viewer (same fix as DocxViewer/PptxViewer.destroy).
-    this._find.invalidate();
+    this.finder.destroy();
     this.releaseHostFonts();
     const releaseProjection = this.wb?.[releaseXlsxViewerProjection];
     if (typeof releaseProjection === 'function') {
       releaseProjection.call(this.wb, this.projectionId);
     }
+    this.displayedViewport = null;
     this.currentWorksheet = null;
+    this.releaseCurrentWorksheet?.();
+    this.releaseCurrentWorksheet = null;
+    this.sheetViews.clear();
+    this.releaseInitialAnchorReferences();
+    this.viewEdits.destroy();
     this.currentSourceComments = [];
     this.sourceCommentMap.clear();
+    this.hyperlinks.destroy();
+    this.preparedWorkbook = null;
+    this.outlineGutter.destroy();
     this.elementContext = null;
-    this.pendingElementClick = null;
     this.selectionController.reset();
-    this.lastNotifiedSelectionState = null;
-    this.finishSelectionNotificationChain();
     this.acquisition.destroy();
-    // Remove the whole UI subtree so the container is empty again. This also
-    // detaches every listener bound to elements within it (scrollHost pointer/
-    // wheel handlers, tab clicks, zoom slider) without per-element cleanup.
+    // Remove the whole UI subtree so the container is empty again.
     this.wrapper.remove();
   }
 
@@ -5116,7 +2772,12 @@ class XlsxViewerEngine implements ZoomableViewer {
 }
 
 /** Workbook viewer mounted into a container with scrollable grid, sheet tabs,
- * outline gutters, and optional zoom chrome. */
+ * outline gutters, and optional zoom chrome.
+ *
+ * It is the XLSX counterpart of `DocxScrollViewer`/`PptxScrollViewer` in
+ * mount and lifecycle only. There is deliberately no `XlsxScrollViewer`
+ * alias: this is a workbook viewer with sheet tabs over one scrollable cell
+ * grid, not a scrolling list of whole sheets. */
 export class XlsxViewer extends XlsxViewerEngine {
   /**
    * Create a workbook Viewer that borrows an already-loaded workbook.
@@ -5238,6 +2899,9 @@ export class XlsxSheetViewer implements ZoomableViewer {
 
   get sheetIndex(): number { return this.destroyed ? this.snapshot.sheetIndex : this.engine.sheetIndex; }
   get sheetCount(): number { return this.destroyed ? this.snapshot.sheetCount : this.engine.sheetCount; }
+  /** Failed package parts of the loaded workbook known so far (#1974); `[]`
+   *  before load and after destroy. */
+  get partFailures(): readonly XlsxPartFailure[] { return this.destroyed ? [] : this.engine.partFailures; }
   get sheetNames(): string[] {
     return this.destroyed ? [...this.snapshot.sheetNames] : [...this.engine.sheetNames];
   }
@@ -5411,6 +3075,17 @@ export class XlsxSheetViewer implements ZoomableViewer {
     return this.lastMetrics;
   }
 
+  /**
+   * Permanently close this Viewer and restore the caller's canvas. Idempotent.
+   * Afterwards, Promise-returning mutations reject and synchronous mutations
+   * throw `Error("XlsxSheetViewer is destroyed")`; `getCellAt()` and
+   * `getCellViewportRect()` return `null`. The last sheet index, count and
+   * names, viewport offset, selection state, scale, hidden-sheet mode and
+   * visible count, and `canvasElement` stay readable. `getResourceMetrics()`
+   * returns the last cached metrics report, whether it came from an
+   * `onResourceMetrics` delivery or an earlier `getResourceMetrics()` call, and
+   * rejects only when nothing was cached.
+   */
   destroy(): void {
     if (this.destroyed) return;
     this.captureSnapshot();

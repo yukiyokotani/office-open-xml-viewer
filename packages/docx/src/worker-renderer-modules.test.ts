@@ -6,6 +6,7 @@ describe('DOCX worker optional renderer wire', () => {
   it('carries and reconstructs the shared ChartEx module without cloning functions', async () => {
     const request = {
       type: 'parse',
+  regionalFormat: 'en-US',
       id: 1,
       data: new ArrayBuffer(0),
       resourcePolicy: {} as never,

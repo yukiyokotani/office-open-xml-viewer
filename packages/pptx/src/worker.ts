@@ -1,5 +1,13 @@
+import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity,
+  type WorkerRecycleRequest,
+} from '@silurus/ooxml-core/internal/worker-recycling';
+import { importFontDemandCollector } from './font-demand-collector.js';
 import { decodeDataUrl, WasmParserHost } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   resourcePolicyForWasm,
   serializeWorkerError,
@@ -33,6 +41,8 @@ function reservePresentationParse(): void {
   presentationState = 'opening';
 }
 
+let slideLimitScale = 1;
+
 const slidePull = new SlidePullWorker(
   () => host.archive,
   (slideIndex, slide, usage) => {
@@ -56,7 +66,7 @@ const post = (
   transfer?: Transferable[],
 ) => (self.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
 
-self.onmessage = async (
+const handleMessage = async (
   event: MessageEvent<PptxWorkerRequest | PullSessionCommand<number>>,
 ) => {
   const request = event.data;
@@ -84,7 +94,7 @@ self.onmessage = async (
     }
     if (request.kind === 'openSlideSession') {
       await host.ensureReady();
-      await slidePull.open(request.slideIndex, request);
+      await slidePull.open(request.slideIndex, request, slideLimitScale);
       await slidePull.postOpenedSafely(
         request,
         () => post({
@@ -99,7 +109,10 @@ self.onmessage = async (
       return;
     }
 
-    if (request.kind === 'parse') await slidePull.reset();
+    if (request.kind === 'parse') {
+      await slidePull.reset();
+      slideLimitScale = request.resourcePolicy.internalLimitScale;
+    }
     await slidePull.run(async () => {
       await host.ensureReady();
       if (request.kind !== 'parse' && host.archive) {
@@ -109,13 +122,19 @@ self.onmessage = async (
 
       if (request.kind === 'parse') {
         preflightBuilder = null;
-        const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(request.resourcePolicy);
+        // Fetch the optional collector chunk while the archive opens, off
+        // the critical path (observed so an open failure leaves no rejection).
+        const collectorLoad = typeof request.collectFontDemand === 'string' && !request.progressiveLayout
+          ? importFontDemandCollector(request.collectFontDemand, request.regionalFormat) : undefined;
+        void collectorLoad?.catch(() => undefined);
+        const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(request.resourcePolicy);
         const bootstrap = host.run(() => {
           const archive = new PptxArchive(
             new Uint8Array(request.buffer),
             maxEntry,
             maxTotal,
             maxEntries,
+            internalLimitScale,
           );
           host.setArchive(archive);
           return JSON.parse(
@@ -128,20 +147,26 @@ self.onmessage = async (
         // keeping a second builder here would duplicate the bounded projection.
         preflightBuilder = request.progressiveLayout
           ? null
-          : new PresentationPreflightBuilder(bootstrap, { cjkFallback: request.cjkFallback });
+          : new PresentationPreflightBuilder(bootstrap, { internalLimitScale: slideLimitScale, cjkFallback: request.cjkFallback, collectFontDemand: await collectorLoad });
         post({ kind: 'presentationOpened', id, bootstrap });
         presentationState = 'ready';
         return;
       }
 
       const archive = host.archive;
-      if (!archive) throw new Error('No pptx loaded');
+      if (!archive) throw archiveUnavailableError('No pptx loaded');
 
       if (request.kind === 'finishPresentationPreflight') {
         if (!preflightBuilder) throw new Error('PPTX presentation preflight is not active');
         const preflight = preflightBuilder.finish();
+        const partFailures = preflightBuilder.partFailures;
         preflightBuilder = null;
-        post({ kind: 'presentationPreflightReady', id, preflight });
+        post({
+          kind: 'presentationPreflightReady',
+          id,
+          preflight,
+          ...(partFailures.length === 0 ? {} : { partFailures }),
+        });
         return;
       }
 
@@ -182,4 +207,29 @@ self.onmessage = async (
       // Ownership cleanup already converged; the response channel is gone.
     }
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next document of
+// the same kind (core recycling-pool.ts). The reset drops the document as a
+// new worker would have none, keeping only the instantiated module.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        await slidePull.reset();
+        preflightBuilder = null;
+        presentationState = 'empty';
+        slideLimitScale = 1;
+        host.disposeArchive();
+      },
+      post: (response) => (self.postMessage as (message: unknown) => void)(response),
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

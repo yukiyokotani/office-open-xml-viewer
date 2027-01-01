@@ -1,45 +1,54 @@
-# Documentation Map
+# Documentation
 
-Use the root [`README.md`](../README.md) and the generated/public API surfaces as
-the source of truth for supported features. The documents in this directory are
-grouped as follows so that completed execution plans are not mistaken for the
-current backlog.
+This directory holds three kinds of document and nothing else. Design decisions
+are not documented here: they are expressed in source code and in the comments
+beside it ([`workflow/documentation.md`](workflow/documentation.md)).
 
-Current architecture, contract, migration, and support documents are maintained
-in English. Parallel translated copies are not kept because they can drift from
-the implementation contract. Historical records retain their original language.
+Documents are maintained in English. Parallel translations are not kept
+because they drift from the implementation.
 
-## Current architecture and contracts
+## Guides for library users
 
-- [`docx-layout-engine-redesign.md`](docx-layout-engine-redesign.md) — current
-  DOCX layout architecture and invariants.
-- [`docx-page-layer-order.md`](docx-page-layer-order.md) — canonical DOCX page
-  layer ordering.
-- [`chart-compatibility-evidence.md`](chart-compatibility-evidence.md) — chart
-  compatibility evidence and limits.
-- [`chart-support-matrix.md`](chart-support-matrix.md) — authoritative
-  parser/model/renderer support matrix and chart implementation backlog.
-- [`selection-context.md`](selection-context.md) — selection-context contract.
-- [`ooxml-resource-governance-design.md`](ooxml-resource-governance-design.md)
-  and [`ooxml-resource-default-calibration.md`](ooxml-resource-default-calibration.md)
-  — resource-budget architecture and calibration.
+The root [`README.md`](../README.md), the package READMEs and the
+[site](https://ooxml.silurus.dev/) are the main user documentation. A guide
+stays here only while one of them, or a message printed by shipped code, links
+to it.
 
-## Migration guides
+- [`legacy-office-conversion.md`](legacy-office-conversion.md) — the
+  experimental `@silurus/ooxml-legacy-office` companion (DOC, XLS, PPT).
+- [`opendocument.md`](opendocument.md) — the experimental
+  `@silurus/ooxml-opendocument` companion.
+- [`migration-0.90.md`](migration-0.90.md) — font sources (`fonts`) replace
+  `useGoogleFonts`. The `useGoogleFonts` deprecation warning prints this path.
 
-Files named `migration-*.md` describe consumer-visible version migrations. The
-`api-architecture-0.76` document describes the 0.76 API architecture that those
-migrations build on.
+## Core beliefs
 
-## Historical plans and audits
+- [`design-docs/core-beliefs.md`](design-docs/core-beliefs.md) — the base
+  fidelity policy and the OOXML implementation rules that follow from it.
 
-The following documents preserve design rationale and execution history; their
-unchecked boxes are not an authoritative list of remaining work:
+## Workflow
 
-- [`improvement-plan-2026-07b.md`](improvement-plan-2026-07b.md)
-- [`improvement-plan-2026-07b-checklist.md`](improvement-plan-2026-07b-checklist.md)
-- [`docx-layout-context-fragments-design.md`](docx-layout-context-fragments-design.md)
-- [`docx-layout-context-fragments-implementation-plan.md`](docx-layout-context-fragments-implementation-plan.md)
-- [`docx-layout-shared-primitives-audit.md`](docx-layout-shared-primitives-audit.md)
+Procedures and the rules that govern them. The root
+[`AGENTS.md`](../AGENTS.md) is the short entry point that maps into these
+pages; the skills in `.agents/skills/` only point here.
 
-For current work, use open GitHub issues together with the implementation,
-tests, root README, and current architecture documents.
+- [`workflow/git-and-prs.md`](workflow/git-and-prs.md) — development flow,
+  worktrees, draft PRs and the merge gate, issues, commit and PR text.
+- [`workflow/testing.md`](workflow/testing.md) — verification commands and
+  which tests are worth keeping.
+- [`workflow/vrt.md`](workflow/vrt.md) — visual regression rules and runbook.
+- [`workflow/adversarial-review.md`](workflow/adversarial-review.md) — the
+  mandatory review before a change is complete.
+- [`workflow/docx-architecture-audit.md`](workflow/docx-architecture-audit.md)
+  — the review procedure for DOCX layout changes.
+- [`workflow/office-reference-export.md`](workflow/office-reference-export.md)
+  — Office controls, reference PDFs and driving Office.
+- [`workflow/corpus-specimen.md`](workflow/corpus-specimen.md) — authoring
+  the public specimen corpus in `tests/corpus/`.
+- [`workflow/documentation.md`](workflow/documentation.md) — where knowledge
+  is recorded, what this directory may contain, how documents are kept
+  current, and the writing style.
+- [`workflow/release.md`](workflow/release.md) — minor and patch releases.
+
+`images/` holds the screenshots and icon used by the READMEs and the site.
+[`../scripts/README.md`](../scripts/README.md) lists the repository scripts.

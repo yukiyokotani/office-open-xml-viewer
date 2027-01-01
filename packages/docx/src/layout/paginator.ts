@@ -5,9 +5,9 @@ import {
 } from './context.js';
 import {
   createSectionRegionCoordinateSpace,
+  sectionWritingMode,
   transformRect,
   uprightPhysicalExtent,
-  writingModeFromTextDirection,
 } from './coordinate-space.js';
 import type { PaintNode } from './types.js';
 
@@ -16,6 +16,7 @@ export type PageAdvanceReason =
   | 'explicit-break'
   | 'page-break-before'
   | 'section-break'
+  | 'section-parity'
   | 'parity';
 
 export type SectionStartType =
@@ -33,32 +34,8 @@ export type AuthoredBreak =
 
 export type PhysicalPageParity = 'odd' | 'even';
 
-export class UnsupportedPageFlowTransitionError extends Error {
-  readonly code = 'NEXT_COLUMN_DESTINATION_UNAVAILABLE' as const;
-
-  constructor(
-    readonly outgoingColumnIndex: number,
-    readonly outgoingColumnCount: number,
-    readonly incomingColumnCount: number,
-    readonly reason:
-      | 'page-extent'
-      | 'writing-mode'
-      | 'block-band'
-      | 'grid'
-      | 'physical-overlap'
-      | 'physical-column',
-  ) {
-    super(
-      'nextColumn requires a following column on the current page, '
-      + `but column ${outgoingColumnIndex + 1} is unavailable `
-      + `(outgoing columns: ${outgoingColumnCount}, incoming columns: ${incomingColumnCount}, `
-      + `reason: ${reason})`,
-    );
-    this.name = 'UnsupportedPageFlowTransitionError';
-  }
-}
-
 export interface SectionBoundaryOptions {
+  readonly parityBlank?: PhysicalPageParity | 'section' | undefined;
   readonly hasFootnoteReferenceOnCurrentPage?: boolean;
   readonly incomingPageContentStartBlockPt?: number;
   readonly incomingPageContentEndBlockPt?: number;
@@ -82,6 +59,8 @@ export interface PageFlowState {
   readonly columnSubset: readonly number[];
   /** Deepest block edge reached by any completed/current column in the region. */
   readonly deepestColumnBlockPt: number;
+  /** Outgoing leading-break line edges in this region, for continuous boundaries. */
+  readonly leadingBreakColumnEdgePt?: number | undefined;
   readonly section: PageFlowSectionContext;
 }
 
@@ -125,7 +104,7 @@ function columnPopulationOrder(
   return section.sectionBidi ? [...columnSubset].reverse() : [...columnSubset];
 }
 
-function followingColumnIndex(state: PageFlowState): number | undefined {
+export function followingColumnIndex(state: PageFlowState): number | undefined {
   const populationOrder = columnPopulationOrder(state.section, state.columnSubset);
   const currentOrdinal = populationOrder.indexOf(state.columnIndex);
   return populationOrder[currentOrdinal + 1];
@@ -303,25 +282,19 @@ function rectsOverlap(
 
 /** Resolve §17.18.77 against retained physical bands. Column indexes are not
  * transferable between section occurrences because §17.6.4 permits each
- * occurrence to author a different grid. */
+ * occurrence to author a different grid. Null when the incoming section has
+ * no column on this page that continues the outgoing successor band: another
+ * page extent, writing mode, body band or document grid, a column of another
+ * position or width (a changed column count, #2620), or one that overlaps a
+ * column the outgoing section owns. */
 function resolveNextColumnDestination(
   state: PageFlowState,
   section: PageFlowSectionContext,
   options: SectionBoundaryOptions,
-): NextColumnDestination {
-  const reject = (
-    reason: UnsupportedPageFlowTransitionError['reason'],
-  ): never => {
-    throw new UnsupportedPageFlowTransitionError(
-      state.columnIndex,
-      state.section.columns.length,
-      section.columns.length,
-      reason,
-    );
-  };
-  const outgoingWritingMode = writingModeFromTextDirection(state.section.textDirection);
-  const incomingWritingMode = writingModeFromTextDirection(section.textDirection);
-  if (outgoingWritingMode !== incomingWritingMode) reject('writing-mode');
+): NextColumnDestination | null {
+  const outgoingWritingMode = sectionWritingMode(state.section);
+  const incomingWritingMode = sectionWritingMode(section);
+  if (outgoingWritingMode !== incomingWritingMode) return null;
   const outgoingPage = uprightPhysicalExtent({
     widthPt: state.section.geometry.pageWidth,
     heightPt: state.section.geometry.pageHeight,
@@ -333,7 +306,7 @@ function resolveNextColumnDestination(
   if (
     outgoingPage.widthPt !== incomingPage.widthPt
     || outgoingPage.heightPt !== incomingPage.heightPt
-  ) reject('page-extent');
+  ) return null;
   const incomingContentStart = options.incomingPageContentStartBlockPt
     ?? sectionContentStartBlockPt(section);
   const incomingContentEnd = options.incomingPageContentEndBlockPt
@@ -341,8 +314,8 @@ function resolveNextColumnDestination(
   if (
     incomingContentStart !== state.pageContentStartBlockPt
     || incomingContentEnd !== state.pageContentEndBlockPt
-  ) reject('block-band');
-  if (!sameGrid(state.section.grid, section.grid)) reject('grid');
+  ) return null;
+  if (!sameGrid(state.section.grid, section.grid)) return null;
 
   const outgoingPopulation = columnPopulationOrder(state.section, state.columnSubset);
   const currentOrdinal = outgoingPopulation.indexOf(state.columnIndex);
@@ -369,13 +342,13 @@ function resolveNextColumnDestination(
       heightPt: state.regionEndBlockPt - state.regionStartBlockPt,
     }))
   ));
-  if (targetColumnIndex < 0) reject('physical-column');
+  if (targetColumnIndex < 0) return null;
   const incomingPopulation = columnPopulationOrder(
     section,
     section.columns.map((_, index) => index),
   );
   const targetColumnOrdinal = incomingPopulation.indexOf(targetColumnIndex);
-  if (targetColumnOrdinal < 0) reject('physical-column');
+  if (targetColumnOrdinal < 0) return null;
   const columnSubset = Object.freeze(
     incomingPopulation.slice(targetColumnOrdinal).sort((left, right) => left - right),
   );
@@ -399,9 +372,7 @@ function resolveNextColumnDestination(
   if (columnSubset.some((columnIndex) => {
     const incomingBand = physicalBand(section, columnIndex);
     return outgoingOwnedBands.some((outgoingBand) => rectsOverlap(outgoingBand, incomingBand));
-  })) {
-    reject('physical-overlap');
-  }
+  })) return null;
   return Object.freeze({
     targetColumnIndex,
     targetColumnOrdinal,
@@ -436,18 +407,18 @@ function matchesPhysicalPageParity(
   return parity === 'odd' ? isOddPhysicalPage : !isOddPhysicalPage;
 }
 
-function advanceToPageWithParity(
+function advanceWithOptionalBlank(
   state: PageFlowState,
   section: PageFlowSectionContext,
   reason: Extract<PageAdvanceReason, 'explicit-break' | 'section-break'>,
-  parity?: PhysicalPageParity,
+  blank: SectionBoundaryOptions['parityBlank'],
 ): PageFlowTransition {
   let pageIndex = state.pageIndex + 1;
   const events: PageFlowEvent[] = [];
-  if (parity !== undefined && !matchesPhysicalPageParity(pageIndex, parity)) {
+  if (blank === 'section' || (blank && !matchesPhysicalPageParity(pageIndex, blank))) {
     events.push({
       type: 'next-page',
-      reason: 'parity',
+      reason: blank === 'section' ? 'section-parity' : 'parity',
       pageIndex,
       sectionOccurrenceId: state.section.sectionOccurrenceId,
       parityBlank: true,
@@ -488,7 +459,7 @@ export function applyAuthoredBreak(
     return transition(state, []);
   }
   return authoredBreak === 'page'
-    ? advanceToPageWithParity(state, state.section, 'explicit-break', parity)
+    ? advanceWithOptionalBlank(state, state.section, 'explicit-break', parity)
     : advanceToPage(state, state.section, 'page-break-before');
 }
 
@@ -502,7 +473,7 @@ export function beginSection(
     // §17.6.4: a section following newspaper columns begins below the deepest
     // column, not merely below the last column visited by source order.
     const regionTop = state.section.columns.length > 1
-      ? Math.max(state.cursorBlockPt, state.deepestColumnBlockPt)
+      ? Math.max(state.cursorBlockPt, state.deepestColumnBlockPt, state.leadingBreakColumnEdgePt ?? 0)
       : state.cursorBlockPt;
     return transition(createPageFlowState(section, {
       pageIndex: state.pageIndex,
@@ -523,22 +494,28 @@ export function beginSection(
   }
 
   if (startType === 'nextColumn') {
-    if (followingColumnIndex(state) === undefined) {
-      // §17.18.77 defines nextColumn as the following column on the page. Once
-      // the active region has no such column (including a one-column section),
-      // the next flow destination is the incoming section's first column on the
-      // following page. This is the retained solver's total transition policy
-      // for a valid break whose same-page destination does not exist.
+    // §17.18.77 defines nextColumn as the following column on the page. Once
+    // the active region has no such column (including a one-column section),
+    // or the incoming section has none that continues it on this page (a
+    // changed column count or page geometry, #2620), the next flow
+    // destination is the incoming section's first column on the following
+    // page. This is the retained solver's total transition policy for a valid
+    // break whose same-page destination does not exist (library policy; the
+    // docx-126 specimen awaits its Office references).
+    const destination = followingColumnIndex(state) === undefined
+      ? null
+      : resolveNextColumnDestination(state, section, options);
+    if (destination === null) {
       const nextPage = advanceToPage(state, section, 'section-break');
       return transition(nextPage.state, [
         ...nextPage.events,
         { type: 'begin-section', section },
       ]);
     }
-    const destination = resolveNextColumnDestination(state, section, options);
     return transition(Object.freeze({
       ...state,
       columnIndex: destination.targetColumnIndex,
+      leadingBreakColumnEdgePt: undefined,
       columnSubset: destination.columnSubset,
       cursorBlockPt: state.regionStartBlockPt,
       deepestColumnBlockPt: Math.max(
@@ -569,12 +546,7 @@ export function beginSection(
     ]);
   }
 
-  const parity = startType === 'oddPage'
-    ? 'odd'
-    : startType === 'evenPage'
-      ? 'even'
-      : undefined;
-  const pageAdvance = advanceToPageWithParity(state, section, 'section-break', parity);
+  const pageAdvance = advanceWithOptionalBlank(state, section, 'section-break', options.parityBlank);
   return transition(pageAdvance.state, [
     ...pageAdvance.events,
     { type: 'begin-section', section },

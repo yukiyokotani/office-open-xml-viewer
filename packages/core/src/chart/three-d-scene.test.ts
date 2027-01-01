@@ -68,4 +68,24 @@ describe('sortProjectedSceneFaces', () => {
     expect(sortProjectedSceneFaces([left, right]).map(face => face.name))
       .toEqual(['far', 'near']);
   });
+
+  it('orders a crowded scene of overlapping and intersecting faces', () => {
+    let seed = 7;
+    const next = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    const faces = Array.from({ length: 24 }, (_, name) => {
+      const [x, y, w, h] = [next() * 60, next() * 60, 10 + next() * 40, 10 + next() * 40];
+      const depths = [next() * 100, next() * 100, next() * 100];
+      return {
+        name,
+        points: [{ x, y }, { x: x + w, y: y + 5 * next() }, { x: x + w * next(), y: y + h }],
+        cameraDepths: depths,
+        cameraWeights: [1, 0.5 + next(), 0.5 + next()],
+        cameraDepth: (depths[0] + depths[1] + depths[2]) / 3,
+      };
+    });
+    // Pinned from the implementation that collected every sample first.
+    expect(sortProjectedSceneFaces(faces).map(face => face.name)).toEqual([
+      19, 9, 12, 8, 5, 10, 17, 22, 1, 21, 16, 0, 3, 20, 7, 4, 15, 6, 14, 2, 13, 11, 18, 23,
+    ]);
+  });
 });

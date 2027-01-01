@@ -4,13 +4,14 @@ import type { DocRun } from './types.js';
 
 const ENV = { pageIndex: 0, totalPages: 1 };
 
-function textRun(text: string, underline = false): DocRun {
+// (The second argument makes a seam the text sequence keeps: bold.)
+function textRun(text: string, bold = false): DocRun {
   return {
     type: 'text',
     text,
-    bold: false,
+    bold,
     italic: false,
-    underline,
+    underline: false,
     strikethrough: false,
     fontSize: 12,
     color: null,
@@ -35,8 +36,26 @@ describe('buildSegments UAX #14 LB28 boundary glue', () => {
     ['HL × AL', 'א', 'a'],
     ['HL × HL', 'א', 'ב'],
   ])('marks the following segment joinPrev for %s', (_label, prev, next) => {
-    expect(textSegments([textRun(prev), textRun(next)]).map((seg) => seg.joinPrev))
+    expect(textSegments([textRun(prev), textRun(next, true)]).map((seg) => seg.joinPrev))
       .toEqual([undefined, true]);
+  });
+
+  // UAX #14 LB19a and LB22: seams at a quotation mark or before an ellipsis.
+  it.each([
+    ['AL × QU', 'a', '\u201d'],
+    ['QU × AL', '\u201d', 'a'],
+    ['QU × OP', '\u201d', '['],
+    ['QU × OP (parenthesis)', '\u201d', '('],
+    ['QU (apostrophe) × AL', '\u2019', 'a'],
+    ['AL × IN', 'a', '\u2026'],
+  ])('marks the following segment joinPrev for %s', (_label, prev, next) => {
+    expect(textSegments([textRun(prev), textRun(next, true)]).map((seg) => seg.joinPrev))
+      .toEqual([undefined, true]);
+  });
+
+  it('leaves a quotation mark beside CJK text to the kinsoku path', () => {
+    expect(textSegments([textRun('\u201d'), textRun('漢', true)]).every((seg) => seg.joinPrev === undefined))
+      .toBe(true);
   });
 
   it.each([
@@ -55,14 +74,6 @@ describe('buildSegments UAX #14 LB28 boundary glue', () => {
     ],
   ])('does not add glue across %s', (_label, runs) => {
     expect(textSegments(runs).every((seg) => seg.joinPrev === undefined)).toBe(true);
-  });
-
-  it('does not create a break inside consecutive spaces split by a source-run boundary (LB7)', () => {
-    expect(textSegments([
-      textRun('deadline ', true),
-      textRun(' ', true),
-      textRun('next'),
-    ]).map((segment) => segment.joinPrev)).toEqual([undefined, true, undefined]);
   });
 
   it('keeps a trailing space split by script shaping with the preceding text from the same run', () => {

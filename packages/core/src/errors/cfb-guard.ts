@@ -68,6 +68,7 @@ export function assertNotCfbContainer(bytes: Uint8Array | ArrayBuffer): void {
  *     and returns the plaintext ZIP bytes.
  *       - wrong password           → throws `OoxmlError('invalid-password')`
  *       - non-Agile scheme          → throws `OoxmlError('unsupported-encryption')`
+ *       - no WebCrypto (HTTP page)  → throws `OoxmlError('unsupported-encryption')`
  *       - unreadable / corrupt CFB → throws `OoxmlError('not-ooxml')`
  *   - **Encrypted CFB, no `password`** → throws `OoxmlError('encrypted')`.
  *   - **Legacy / unknown CFB** → same typed errors as `assertNotCfbContainer`.
@@ -101,6 +102,13 @@ export async function resolveOoxmlContainer(
           'This file uses an encryption scheme other than Agile ([MS-OFFCRYPTO]) that is not supported ' +
             '(Standard / Extensible / legacy binary encryption).',
         );
+      case 'no-webcrypto':
+        // The file is supported; the page is not a secure context.
+        throw new OoxmlError(
+          'unsupported-encryption',
+          'This password-protected file cannot be decrypted here because WebCrypto (crypto.subtle) is unavailable. ' +
+            'Browsers provide it only on HTTPS pages and on localhost.',
+        );
       case 'corrupt':
         throw new OoxmlError(
           'not-ooxml',
@@ -128,5 +136,10 @@ export function toArrayBuffer(u8: Uint8Array): ArrayBuffer {
   if (u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength && u8.buffer instanceof ArrayBuffer) {
     return u8.buffer;
   }
-  return u8.slice().buffer;
+  // Do not call the instance `slice()`: Node.js Buffer subclasses Uint8Array
+  // but overrides `slice()` to return another view over the original pooled
+  // backing store. Copy explicitly so the result contains exactly this view.
+  const copy = new Uint8Array(u8.byteLength);
+  copy.set(u8);
+  return copy.buffer;
 }

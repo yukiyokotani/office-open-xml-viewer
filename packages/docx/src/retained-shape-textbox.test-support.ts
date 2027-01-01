@@ -7,6 +7,7 @@ import type {
 import { acquireShapeTextBoxLayout } from './layout/paragraph.js';
 import { paintTextBoxLayout } from './paint/canvas-text.js';
 import { createLayoutServices } from './layout-runtime.js';
+import { verticalGlyphMeasurementServiceOf } from './layout/runtime-state.js';
 import { type DecodedImage } from './test-support/renderer-internals.test-support.js';
 import type { BodyAcquisitionState } from './layout/acquisition-context.js';
 import { textBoxAcquisitionInput } from './parser-model.js';
@@ -19,6 +20,8 @@ export type ShapeAcquisitionTestState =
   & {
     layoutSettings?: Pick<DocumentLayoutSettings, 'mathDefJc' | 'normalStyleFontSizePt'>;
     sectionLayout?: Pick<SectionLayoutContext, 'grid'>;
+    /** The anchor's parent container (ShapeTextBoxAcquisitionOptions). */
+    parentContainer?: Readonly<{ widthPt: number; heightPt: number }>;
   };
 
 function servicesFor(
@@ -120,8 +123,10 @@ export function acquireShapeTextBoxForTest(
         ?? services.text.fontMetrics
         ?? services.text.localMetrics,
       layoutServices: services,
+      verticalGlyphMeasurement: verticalGlyphMeasurementServiceOf(services),
     },
     input: textBoxAcquisitionInput(shape, source),
+    ...(state?.parentContainer ? { parentContainer: state.parentContainer } : {}),
   });
 }
 
@@ -136,11 +141,11 @@ export function acquireAndPaintShapeTextBox(
   fontFamilyClasses: Record<string, string> = {},
   images: Map<string, DecodedImage> = new Map(),
   state?: ShapeAcquisitionTestState,
-): void {
+): TextBoxLayout | undefined {
   const layout = acquireShapeTextBoxForTest(
     shape, x, y, w, h, ctx, scale, fontFamilyClasses, state,
   );
-  if (!layout) return;
+  if (!layout) return undefined;
   const viewportContext = scale === 1 ? ctx : new Proxy(ctx, {
     get(target, property) {
       if (property === 'fillText') return (text: string, px: number, py: number) =>
@@ -198,4 +203,5 @@ export function acquireAndPaintShapeTextBox(
       },
     },
   });
+  return layout;
 }

@@ -10,14 +10,14 @@ describe('XLSX multi-window sheet demo', () => {
   it('keeps the full workbook viewer first and presents multi-window composition as an extension', () => {
     expect(page.indexOf('kind="sheet"')).toBeLessThan(page.indexOf('kind="sheetWindows"'));
     expect(page).toContain('kind="sheetWindows"');
-    expect(page).toContain('One workbook. Many windows.');
+    expect(page).toContain('One workbook in several windows');
     expect(page).toContain('Parse the file once in the parent page');
   });
 
   it('parses once and opens borrowed sheet viewers in same-origin popup canvases', () => {
-    expect(demos).toContain("import { XlsxSheetViewer, XlsxViewer, XlsxWorkbook } from '@silurus/ooxml-xlsx';");
+    expect(demos).toContain("import { XlsxSheetViewer, XlsxViewer, XlsxWorkbook, googleFonts } from '@silurus/ooxml-xlsx';");
     expect(demos).toContain("case 'sheetWindows': return mountSheetWindows(el, url);");
-    expect(demos).toContain('XlsxWorkbook.load(url, { useGoogleFonts: true })');
+    expect(demos).toContain('XlsxWorkbook.load(url, { fonts: [googleFonts()] })');
     expect(demos).toContain("window.open(");
     expect(demos).toContain('const popupDocument = popup.document');
     expect(demos).toContain('const viewer = XlsxSheetViewer.fromWorkbook(canvas, workbook, {');

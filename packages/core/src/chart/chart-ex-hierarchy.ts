@@ -1,8 +1,9 @@
+import { localizedCategoryText } from './chart-number-format.js';
 import { MAX_CANVAS_CHART_POINTS } from './resource-limits.js';
 
 // The package parser already applies its XML-depth ceiling. Keep the same kind
 // of stack-safety boundary for caller-constructed public ChartModel objects.
-export const MAX_CANVAS_HIERARCHY_DEPTH = 512;
+const MAX_CANVAS_HIERARCHY_DEPTH = 512;
 
 /** A node in the ChartEx hierarchy tree. `layoutWeight` is the overflow-safe
  * aggregate used for treemap areas and sunburst angles; `value` is the finite,
@@ -35,7 +36,14 @@ export function hierarchyInputTooLarge(rows: readonly { path: readonly string[] 
 export function buildSunburstTree(
   rows: { path: string[]; size: number }[],
   preserveTerminalDuplicates = false,
+  /** `ChartModel.categoriesNumeric`: the provenance of the rows' labels when
+   * every row is a single label (a one-level source). Such a label paints
+   * its `.` as the host decimal separator (`localizedCategoryText`); nodes
+   * are still keyed by the label as stored, and a hierarchy is verbatim. */
+  labelsNumeric?: boolean,
+  regionalFormat?: string,
 ): SunburstNode {
+  const numericLabels = labelsNumeric === true && rows.every(row => row.path.length <= 1);
   const root: SunburstNode = {
     label: '', layoutWeight: 0, value: 0, depth: -1, children: [], branchIndex: -1,
     labelIndex: -1, a0: 0, a1: 0,
@@ -62,7 +70,7 @@ export function buildSunburstTree(
       let child = preserveNode ? undefined : index.get(label);
       if (!child) {
         child = {
-          label,
+          label: numericLabels ? localizedCategoryText(label, true, regionalFormat) : label,
           layoutWeight: 0,
           value: 0,
           depth,
@@ -94,7 +102,10 @@ export function buildSunburstTree(
   return root;
 }
 
-/** Assign each node's angular span from its children's relative weights. */
+/** Assign each node's angular span from its children's relative weights. The
+ * largest child comes first and equal ones keep the source order, at every
+ * level, as in Excel and PowerPoint; the extension does not specify an order.
+ * `children` itself keeps the source order, which labels and colours index. */
 export function layoutSunburstAngles(root: SunburstNode): void {
   const pending = [root];
   while (pending.length > 0) {
@@ -103,7 +114,8 @@ export function layoutSunburstAngles(root: SunburstNode): void {
     for (const child of node.children) total += child.layoutWeight;
     if (total <= 0) continue;
     let angle = node.a0;
-    for (const child of node.children) {
+    const ordered = [...node.children].sort((a, b) => b.layoutWeight - a.layoutWeight);
+    for (const child of ordered) {
       const sweep = ((node.a1 - node.a0) * child.layoutWeight) / total;
       child.a0 = angle;
       child.a1 = angle + sweep;

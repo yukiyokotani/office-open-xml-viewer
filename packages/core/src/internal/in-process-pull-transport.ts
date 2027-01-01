@@ -2,6 +2,7 @@ import type {
   WorkerBridgeTransport,
   WorkerRequestOptions,
 } from '../worker/index.js';
+import { createAbortError } from './abort.js';
 
 export type InProcessPullDispatch<Response> = (
   command: unknown,
@@ -26,9 +27,7 @@ export class InProcessPullTransport<Response> implements WorkerBridgeTransport<R
     if (this.terminated) throw new Error('pull transport terminated');
     if (options?.signal?.aborted) {
       options.onCancel?.(this.nextRequestId, 'abort');
-      const error = new Error('worker request aborted');
-      error.name = 'AbortError';
-      throw error;
+      throw createAbortError('worker request aborted');
     }
     const command = build(this.nextRequestId++);
     let response: Response | undefined;

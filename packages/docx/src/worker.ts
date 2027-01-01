@@ -1,9 +1,17 @@
+import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity,
+  type WorkerRecycleRequest,
+} from '@silurus/ooxml-core/internal/worker-recycling';
+import { normalizeDocxParserError } from './internal/parser-errors.js';
 import init, { DocxArchive, reinit } from './wasm/docx_parser.js';
 import {
   decodeDataUrl,
   WasmParserHost,
 } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   PULL_SESSION_PROTOCOL,
   resourcePolicyForWasm,
@@ -49,7 +57,7 @@ const post = (
   transfer?: Transferable[],
 ) => (self.postMessage as (message: unknown, transfer?: Transferable[]) => void)(message, transfer);
 
-self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<number>>) => {
+const handleMessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<number>>) => {
   const req = e.data;
 
   if (isDocumentPullCommand(req)) {
@@ -63,7 +71,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
         operationId: req.operationId,
         generation: req.generation,
         requestId: req.requestId,
-        error: serializeWorkerError(error),
+        error: serializeWorkerError(normalizeDocxParserError(error)),
       });
     }
     return;
@@ -85,14 +93,14 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
     }
     if (req.type === 'parse') {
       await documentPull.reset();
-      const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+      const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
       const bytes = new Uint8Array(req.data);
       // Construction and every later cursor call run under `host.run`, so a
       // trap poisons and recycles the instance. The parse response opens a
       // correlated pull session; complete body units, never a monolithic model
       // JSON value, cross to Window and require consumer ACK.
       host.run(() => {
-        const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries);
+        const archive = new DocxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
         host.setArchive(archive);
       });
       documentGeneration += 1;
@@ -101,7 +109,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
         operationId: documentGeneration,
         generation: documentGeneration,
       };
-      documentPull.open(identity);
+      documentPull.open(identity, req.resourcePolicy.internalLimitScale);
       post({ type: 'documentSessionOpened', id, ...identity });
       return;
     }
@@ -109,7 +117,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
     const archive = host.archive;
 
     if (req.type === 'extractImage') {
-      if (!archive) throw new Error('No docx loaded');
+      if (!archive) throw archiveUnavailableError('No docx loaded');
       // wasm-bindgen already hands back a fresh, standalone Uint8Array here (its
       // glue does `getArrayU8FromWasm0(ptr,len).slice()` then frees the Rust Vec),
       // so `.buffer` is a full-span, non-WASM-backed ArrayBuffer we own outright —
@@ -137,7 +145,29 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       return;
     }
   } catch (err) {
-    const res: WorkerResponse = { type: 'error', id, ...serializeWorkerError(err) };
+    const res: WorkerResponse = { type: 'error', id, ...serializeWorkerError(normalizeDocxParserError(err)) };
     post(res);
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next document of
+// the same kind (core recycling-pool.ts). The reset drops the document as a
+// new worker would have none, keeping only the instantiated module.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        await documentPull.reset();
+        host.disposeArchive();
+      },
+      post: (response) => (self.postMessage as (message: unknown) => void)(response),
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

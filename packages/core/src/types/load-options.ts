@@ -5,6 +5,10 @@ import type { ChartRegionMapRenderer } from '../chart/region-map-contract';
 import type { ChartExRenderer } from '../chart/chart-ex-contract';
 import type { TiffRenderer } from '../image/tiff-contract';
 import type { OoxmlResourceMetrics } from './resource-metrics.js';
+import type { FontSource } from '../fonts/source.js';
+
+/** `'auto'` or a BCP 47 language tag. */
+export type RegionalFormat = 'auto' | (string & {});
 
 /** A positive safe-integer byte count, or `null` to disable one public limit. */
 export type OoxmlResourceLimit = number | null;
@@ -24,6 +28,59 @@ export interface OoxmlResourceLimits {
    * hard ceiling remains active.
    */
   maxArchiveEntries?: OoxmlResourceLimit;
+  /**
+   * Multiplier for internal work, byte, and count ceilings. A safe integer
+   * from 1 to 1024, defaulting to 1 in the browser and Node.
+   *
+   * Raising it accepts additional CPU, memory, and out-of-memory risk. Use
+   * higher values in isolated backends with their own timeouts and process
+   * recycling. Recursion and nesting depth ceilings stay fixed.
+   */
+  internalLimitScale?: number;
+}
+
+/**
+ * Per-load XLSX worksheet admission limits, validated before load effects and
+ * snapshotted for that load. DOCX and PPTX ignore them. An omitted value, an
+ * empty object, or an omitted field uses the default (100,000 rows / 250,000
+ * cells / 32 MiB owned UTF-8 / 64 MiB JSON). Each supplied field must be a
+ * positive safe integer no greater than `Number.MAX_SAFE_INTEGER - 1`; `null`
+ * is invalid.
+ *
+ * These are logical budgets, not physical memory measurements. Raising them
+ * accepts additional out-of-memory risk; catching allocation failures is not
+ * guaranteed.
+ * Each dimension of the aggregate derived worksheet cache is the larger of its
+ * default (200,000 rows / 500,000 cells / 64 MiB owned / 128 MiB JSON) and the
+ * corresponding limit. Each renderer coordinate index independently allows
+ * `max(250000, maxCells)` entries, charged per unique key. ZIP, input, wire,
+ * representation and copy limits remain separate. The non-retaining Node
+ * `worksheetRows` path keeps streaming semantics: cumulative budgets apply
+ * only to models it materializes.
+ */
+export interface XlsxWorksheetLimits {
+  /** Maximum retained row records for one worksheet (not grid row coordinates). */
+  maxRows?: number;
+  /**
+   * Maximum retained cell records for one worksheet. This counts records, not
+   * grid coordinates or unique indexes. Delimited-text parsing counts every
+   * parsed field, including blanks. The separate input ceiling defaults to 64 MiB.
+   */
+  maxCells?: number;
+  /**
+   * Maximum UTF-8 bytes of all strings owned by `Cell.value` across one
+   * worksheet. This includes typed-value discriminators, rich-text and
+   * phonetic strings, plus formula text outside `Cell.value`. Shared strings
+   * are charged per cell after resolution.
+   */
+  maxOwnedUtf8Bytes?: number;
+  /**
+   * Maximum structural JSON UTF-8 bytes for one worksheet model, including
+   * covered ancillary data. Browser and Node measure `JSON.stringify` of the
+   * assembled model. The native Rust path measures complete `serde_json`
+   * output, which is a separate boundary.
+   */
+  maxJsonBytes?: number;
 }
 
 /** Format-neutral progress reported while a progressive layout pass runs. */
@@ -47,6 +104,30 @@ export interface ProgressiveLayoutPartial {
 }
 
 /**
+ * Cancellation for the headless engine factories `DocxDocument.load`,
+ * `PptxPresentation.load` and `XlsxWorkbook.load`. Not part of
+ * {@link LoadOptions}: Viewers own their loads and stop them with
+ * `load()` supersession and `destroy()`.
+ */
+export interface LoadSignalOptions {
+  /**
+   * Abort the load before it settles. `load()` then rejects at once with an
+   * `Error` named `AbortError`, and the fetch and worker the load had started
+   * are released. Work the browser cannot interrupt (a running layout slice, a
+   * pending font load) stops at its next checkpoint or when it settles — a
+   * font load at the latest after 15 seconds — and what it acquired
+   * is then released. As for any failed load, `onResourceMetrics` receives
+   * the load's `error` report before `load()` rejects, and nothing after
+   * (a load that already reported success reports nothing more).
+   * `onLayoutComplete` for layout that finished while `load()` was pending is
+   * delivered when `load()` resolves, and never for an aborted load. The signal is observed only until `load()`
+   * settles — with `progressiveLayout`, until it resolves on the first
+   * published prefix. After that it is ignored: call `destroy()` on the engine.
+   */
+  readonly signal?: AbortSignal;
+}
+
+/**
  * Common load-time options shared by the docx / pptx / xlsx
  * `Document.load` / `Presentation.load` / `Workbook.load` factories and their
  * viewer wrappers.
@@ -57,16 +138,28 @@ export interface ProgressiveLayoutPartial {
  */
 export interface LoadOptions {
   /**
-   * Opt in to loading webfont substitutes from Google Fonts
-   * (`fonts.googleapis.com`). Default `false` — the canvas falls back to
-   * locally available fonts.
+   * Ordered font sources consulted for authored and library fallback families
+   * the host lacks. Default: none, so no font is requested from any network
+   * host and the canvas falls back to locally available fonts.
    *
-   * When enabled, end-user IP / User-Agent is sent to Google, which may
-   * have privacy / GDPR implications for your application. To avoid the
-   * third-party request, host the substitutes yourself and reference them
-   * via `@font-face` in your application CSS.
+   * Build the entries with the factories exported next to this type
+   * (`googleFonts()`, `fontCssApi()`, `fontCss()`, `fontFiles()`,
+   * `fontResolver()`); a {@link FontSource} is opaque and only their results
+   * are accepted (anything else throws a `TypeError`). Results of the same
+   * copy of the library are guaranteed to be accepted; those of another copy
+   * loaded in the page are accepted on a best-effort basis only. The first
+   * source that declares a face for a family claims it; later sources are not
+   * consulted for that family, and a claimed family never retries another
+   * source if its faces fail to load (the family then keeps its host fallback
+   * with a `console.warn`; so does a family that reaches a run-time source
+   * limit). Faces register under their real CSS family in the painting
+   * realm, and only the `unicode-range` subsets that intersect the
+   * document's painted characters are fetched and loaded.
+   *
+   * A hosted source receives the end user's IP address and User-Agent, which
+   * may have privacy / GDPR implications for your application.
    */
-  useGoogleFonts?: boolean;
+  fonts?: readonly FontSource[];
   /**
    * Regional preference used when Han text reaches font fallback and the
    * document has not already identified a region. The requested font remains
@@ -82,6 +175,24 @@ export interface LoadOptions {
    */
   cjkFallback?: CjkFallback;
   /**
+   * Represents the OS regional settings a spreadsheet application reads and a
+   * browser library cannot access. Selects the painted separators for `.` and
+   * `,` in number format codes and for General numbers, built-in formats 14 and
+   * 22, the system date and time formats (`[$-F800]`, `[$-F400]`; en-US keeps
+   * their authored code), and month and day names in untagged date codes.
+   * Applies to cells and to charts in XLSX, PPTX and DOCX.
+   *
+   * `auto` (the default) snapshots the first valid tag from navigator.languages,
+   * then navigator.language, then Intl.DateTimeFormat().resolvedOptions().locale
+   * on the loading realm before async work. Browser language preferences
+   * approximate the reader's regional settings and preserve built-in format
+   * 14's browser-language default. HTML lang describes the page's content and
+   * is used by cjkFallback. An explicit tag is canonicalized. Invalid values
+   * throw TypeError at load. Fonts, CJK fallback, hyphenation and format-code
+   * selection are independent of this setting.
+   */
+  regionalFormat?: RegionalFormat;
+  /**
    * Password for an encrypted OOXML file ([MS-OFFCRYPTO] Agile Encryption).
    *
    * Password-protected Office documents are CFB (OLE2) containers, not ZIPs.
@@ -91,7 +202,8 @@ export interface LoadOptions {
    * Errors (thrown as {@link import('../errors/ooxml-error').OoxmlError}):
    *   - no `password` on an encrypted file → code `'encrypted'`
    *   - wrong `password`                   → code `'invalid-password'`
-   *   - a non-Agile scheme (Standard / Extensible / legacy) → code
+   *   - a non-Agile scheme (Standard / Extensible / legacy), or a page without
+   *     WebCrypto (browsers provide it only on HTTPS and localhost) → code
    *     `'unsupported-encryption'`
    *
    * Note: Agile Encryption uses a high password-hash spin count (commonly
@@ -139,8 +251,28 @@ export interface LoadOptions {
    * use the library defaults. A positive safe integer overrides a default;
    * `null` disables that configurable limit only. Limits are admission policy,
    * not guarantees of exact browser-process memory use.
+   *
+   * Limits apply per package session. When a self-loading Viewer reloads, the
+   * previous engine stays alive while the replacement engine is acquired, so
+   * the two sessions overlap and their combined peak is not bounded by these
+   * limits. The previous engine is released when the replacement is installed,
+   * which happens before the initial page, slide or sheet render; a failed
+   * acquisition keeps the previous engine, but a failed initial render does not.
+   *
+   * To choose values, open representative documents and exercise their
+   * content first (later interactions can inflate further archive entries, so
+   * the report emitted at load can be too early), then read
+   * `largestInflatedEntryBytes` (for `maxArchiveEntryBytes`) and
+   * `distinctInflatedBytes` (for `maxTotalInflatedBytes`) from the `usage` of
+   * the report that `await getResourceMetrics()` resolves to, add headroom, and
+   * confirm on the lowest-memory device supported.
    */
   resourceLimits?: OoxmlResourceLimits;
+  /**
+   * XLSX-only logical worksheet admission limits; ignored by DOCX and PPTX.
+   * Omitted fields use the library defaults. See {@link XlsxWorksheetLimits}.
+   */
+  xlsxWorksheetLimits?: XlsxWorksheetLimits;
   /**
    * Emit one content-free resource-usage card after load succeeds or fails.
    * Includes observed archive counters and configured limits, but never source
@@ -214,8 +346,9 @@ export interface LoadOptions {
   /**
    * Opt in to bounded TIFF 6.0 image decoding. Import `tiff` from the separate
    * `@silurus/ooxml/tiff` entry and inject it once. The built-in codec accepts
-   * stripped bilevel, 8-bit grayscale, RGB, RGBA and process-CMYK images, plus
-   * CCITT Group 4 bilevel images. Without this option, recognized TIFF images
+   * stripped bilevel, 8-bit grayscale, RGB, RGBA and process-CMYK images,
+   * uncompressed, PackBits- or LZW-compressed, plus CCITT Group 4 bilevel
+   * images. Without this option, recognized TIFF images
    * use a visible unavailable-image placeholder and the document keeps
    * rendering. Unsupported or malformed input makes standalone codec calls and
    * DOCX/PPTX rendering report `TiffDecodeError`; XLSX rendering, including

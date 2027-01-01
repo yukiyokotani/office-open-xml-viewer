@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { renderTextBody } from './renderer.js';
-import { drawEaVertRun, drawEaVertRunWithCapability } from './vertical-text.js';
+import { drawEaVertRun, drawEaVertRunWithCapability } from '@silurus/ooxml-core';
 import type { TextBody, Paragraph } from './types';
+import type { InternalTextRunInfo, TextRunCallback } from './render/context.js';
 import type { TextRunData } from '@silurus/ooxml-core';
 
 // ECMA-376 §20.1.10.83 ST_TextVerticalType `eaVert` ("East Asian Vertical"):
@@ -398,5 +399,207 @@ describe('drawEaVertRun — per-glyph orientation helper', () => {
     // Cell-centre step = advance = measure(国)=FONT_PX plus the per-glyph pitch.
     expect(k0[1].tx - k0[0].tx).toBeCloseTo(FONT_PX, 5);
     expect(k1[1].tx - k1[0].tx).toBeCloseTo(FONT_PX + 8, 5);
+  });
+});
+
+// ECMA-376 §20.1.10.83 `mongolianVert`: eaVert's glyph orientation with the
+// lines advancing left to right (tests/corpus pptx-021 slide 7, V3 against V6
+// in the PowerPoint PDFs). In the +90° frame each line box is eaVert's,
+// reflected across the inset rectangle.
+describe('pptx vertical text — insets stay on the sides of the shape', () => {
+  // §21.1.2.1.1 lIns/tIns/rIns/bIns: 1, 2, 4 and 8 px on a 100 × 200 px box.
+  const first = (vert: string) => {
+    const runs: { x: number; y: number }[] = [];
+    renderTextBody(mockCtx().ctx, { ...eaVertBody('AB'), vert, verticalAnchor: 't',
+      lIns: 12700, tIns: 2 * 12700, rIns: 4 * 12700, bIns: 8 * 12700 }, 0, 0, 100, 200, SCALE, null, 0, false, false,
+    '#000000', undefined, undefined, (r) => runs.push({ x: r.inShapeX, y: r.inShapeY }));
+    // From the text-layer frame back to the turned frame (its own origin).
+    return { along: runs[0].x + 200 / 2 - 100 / 2, across: runs[0].y - 200 / 2 + 100 / 2 };
+  };
+
+  it.each([
+    ['vert', 2, 4],
+    ['eaVert', 2, 4],
+    ['vert270', 8, 1],
+  ])('%s: the line starts at inset %i and the first line at inset %i', (vert, along, across) => {
+    const run = first(vert);
+    expect(run.along).toBeCloseTo(along, 6);
+    expect(run.across).toBeCloseTo(across, 6);
+  });
+});
+
+describe('pptx mongolianVert — eaVert lines reflected across the inset rectangle', () => {
+  const para = (text: string, size: number, spacing: Partial<Paragraph> = {}): Paragraph => ({
+    ...eaVertBody(text).paragraphs[0],
+    ...spacing,
+    runs: [{ ...run(text), fontSize: size }],
+  } as Paragraph);
+  const body = (vert: string, anchor: TextBody['verticalAnchor'], fitted: boolean): TextBody => ({
+    ...eaVertBody(''),
+    vert,
+    verticalAnchor: anchor,
+    // Unequal insets: the reflection keeps the inset rectangle in place.
+    lIns: 3 * 12700, tIns: 15 * 12700, rIns: 30 * 12700, bIns: 0,
+    // Stored normAutofit scaling, applied before the lines are placed.
+    ...(fitted ? { autoFit: 'norm', fontScale: 0.625, lnSpcReduction: 0.2 } : {}),
+    paragraphs: [
+      para('縦書きAB', 20, { spaceAfter: 900 }),
+      para('二行目CD', 32, { spaceBefore: 600 }),
+    ],
+  });
+  const paint = (vert: string, anchor: TextBody['verticalAnchor'], fitted: boolean) => {
+    const { ctx, calls } = mockCtx();
+    const runs: { text: string; y: number; h: number }[] = [];
+    renderTextBody(ctx, body(vert, anchor, fitted), 0, 0, 200, 400, SCALE, null, 0, false, false, '#000000', undefined,
+      undefined, (r) => runs.push({ text: r.text, y: r.inShapeY, h: r.h }));
+    return { calls, runs };
+  };
+
+  for (const fitted of [false, true]) {
+    for (const anchor of ['t', 'ctr', 'b'] as const) {
+      it(`anchor ${anchor}${fitted ? ', normAutofit' : ''}: eaVert's glyphs and orientation, each line box reflected`, () => {
+        const ea = paint('eaVert', anchor, fitted);
+        const mongolian = paint('mongolianVert', anchor, fitted);
+        expect(mongolian.calls.map((c) => [c.text, norm(c.rot)])).toEqual(ea.calls.map((c) => [c.text, norm(c.rot)]));
+        expect(mongolian.runs.map((r) => r.text)).toEqual(ea.runs.map((r) => r.text));
+        expect(new Set(ea.runs.map((r) => r.h)).size, 'the two lines differ in height').toBe(2);
+        // Text-layer frame: box 200 × 400 px. The lines advance between the
+        // right (30 px) and left (3 px) insets of the shape: a line box
+        // [y, y + h] reflects to [bh + rIns - lIns - y - h].
+        for (const [i, r] of mongolian.runs.entries()) {
+          expect(r.y + ea.runs[i].y + ea.runs[i].h).toBeCloseTo(400 + 30 - 3, 6);
+        }
+        // First line on the left: +y of the turned frame points to the page's left.
+        expect(mongolian.runs[0].y).toBeGreaterThan(mongolian.runs[mongolian.runs.length - 1].y);
+        expect(ea.runs[0].y).toBeLessThan(ea.runs[ea.runs.length - 1].y);
+        // The canvas paint moves with the reported line box: each sideways Latin
+        // run keeps eaVert's baseline offset inside its line box (the turned
+        // frame's origin is -bw/2, the text-layer frame adds bh/2 - bw/2).
+        for (const [glyph, text] of [['A', 'AB'], ['C', '二行目CD']]) {
+          const at = (paint: { calls: DrawCall[]; runs: { text: string; y: number }[] }) => {
+            const call = paint.calls.find((c) => c.text.startsWith(glyph));
+            const box = paint.runs.find((r) => r.text === text);
+            expect(call && box, text).toBeTruthy();
+            return call!.y - (box!.y - 200);
+          };
+          expect(at(mongolian), text).toBeCloseTo(at(ea), 6);
+        }
+      });
+    }
+  }
+
+  it('reflects across the authored inset edges when the insets cross', () => {
+    const crossed = (vert: string) => {
+      const runs: { y: number; h: number }[] = [];
+      // Turned frame 100 px across the lines, rIns and lIns 70 px each.
+      renderTextBody(mockCtx().ctx, { ...body(vert, 'b', false), lIns: 70 * 12700, rIns: 70 * 12700 }, 0, 0, 100, 400,
+        SCALE, null, 0, false, false, '#000000', undefined, undefined, (r) => runs.push({ y: r.inShapeY, h: r.h }));
+      return runs;
+    };
+    const ea = crossed('eaVert');
+    const mongolian = crossed('mongolianVert');
+    // Inset edges at 70 and 100 - 70 = 30 px; the text layer adds bh/2 - bw/2.
+    for (const [i, r] of mongolian.entries()) {
+      expect(r.y + ea[i].y + ea[i].h).toBeCloseTo(70 + 30 + 2 * (200 - 50), 6);
+    }
+  });
+});
+
+describe('pptx upright digits of vertical table text', () => {
+  const paint = (text: string, vert: string, cell = true, boxH = 400, letterSpacing?: number, onRun?: TextRunCallback) => {
+    const { ctx, calls } = mockCtx();
+    const body = { ...eaVertBody(text), vert, wrap: 'square' } as TextBody;
+    if (letterSpacing) (body.paragraphs[0].runs[0] as { letterSpacing?: number }).letterSpacing = letterSpacing;
+    renderTextBody(ctx, body, 0, 0, 200, boxH, SCALE, null, 0, false, false, '#000000', undefined, undefined,
+      onRun, false, undefined, false, false, cell ? {} : undefined);
+    return calls;
+  };
+  const digits = (calls: DrawCall[]) => calls.filter((c) => /[0-9]/.test(c.text));
+
+  it.each(['eaVert', 'mongolianVert'])('sets the digits of a %s cell upright, two at a time', (vert) => {
+    const calls = paint('第123章v1', vert);
+    expect(digits(calls).map((c) => c.text)).toEqual(['12', '3', '1']);
+    for (const call of digits(calls)) expect(norm(call.rot)).toBeCloseTo(UPRIGHT, 5);
+    // Letters stay sideways.
+    expect(norm(calls.find((c) => c.text === 'v')!.rot)).toBeCloseTo(SIDEWAYS, 5);
+    // 第 at 0-20 px; each group is as long as its font's line is high (16 + 4 px).
+    const at = (text: string) => calls.find((c) => c.text === text)!.tx;
+    expect(at('12') - at('第')).toBeCloseTo(20, 5);
+    expect(at('3') - at('12')).toBeCloseTo(20, 5);
+    expect(at('章') - at('3')).toBeCloseTo(20, 5);
+  });
+
+  it('reports the painted advance of upright digits to the overlays', () => {
+    const runs: InternalTextRunInfo[] = [];
+    paint('章12', 'eaVert', true, 400, undefined, (run) => { runs.push(run); });
+    expect(runs.map((run) => [run.text, run.__upright])).toEqual([['章', undefined], ['12', true]]);
+    expect(runs[1].w).toBeCloseTo(20, 5);
+  });
+
+  it('never breaks a line inside a pair', () => {
+    // 45 px hold two groups of 20 px.
+    const calls = digits(paint('123456', 'eaVert', true, 45));
+    expect(calls.map((c) => c.text)).toEqual(['12', '34', '56']);
+    expect(calls[2].tx).toBeCloseTo(calls[0].tx, 5);
+    expect(calls[1].tx - calls[0].tx).toBeCloseTo(20, 5);
+  });
+
+  /** The painted pieces of each line. */
+  const linesOf = (texts: string[], boxH: number, letterSpacing?: number) => {
+    const { ctx } = mockCtx();
+    const body = { ...eaVertBody(''), vert: 'eaVert', wrap: 'square' } as TextBody;
+    body.paragraphs[0].runs = texts.map((text) =>
+      ({ ...run(text), ...(letterSpacing ? { letterSpacing } : {}) })) as Paragraph['runs'];
+    const lines: string[][] = [];
+    let y: number | undefined;
+    renderTextBody(ctx, body, 0, 0, 200, boxH, SCALE, null, 0, false, false, '#000000', undefined, undefined,
+      (r) => {
+        if (r.inShapeY !== y) lines.push([]);
+        y = r.inShapeY;
+        lines.at(-1)!.push(r.text);
+      }, false, undefined, false, false, {});
+    return lines;
+  };
+  const joined = (lines: string[][]) => lines.map((line) => line.join(''));
+
+  it.each([
+    '第一章は12％。', '(注12)。次', '10:30、12:45。', '漢字漢字79。、、', '番号123456789012、次',
+  ])('moves a whole pair when a line may not start with what follows it: %s', (text) => {
+    for (const letterSpacing of [undefined, -0.5]) {
+      for (let boxH = 40; boxH <= 260; boxH += 5) {
+        const lines = joined(linesOf([text], boxH, letterSpacing));
+        expect(lines.join('')).toBe(text);
+        let at = 0;
+        for (const line of lines.slice(0, -1)) {
+          at += line.length;
+          const before = /[0-9]*$/.exec(text.slice(0, at))![0].length;
+          expect(before % 2 === 1 && /[0-9]/.test(text[at]), `${boxH}: ${lines.join('/')}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('measures a long number with negative spacing pair by pair', () => {
+    // Five groups of 20 px, 0.5 px closer together, fit 100 px.
+    expect(joined(linesOf(['1234567890'], 100, -0.5))).toEqual(['1234567890']);
+    expect(joined(linesOf(['12345678901234'], 100, -0.5))).toEqual(['1234567890', '1234']);
+  });
+
+  it('forms pairs within one run', () => {
+    expect(linesOf(['第1', '23章'], 400)).toEqual([['第', '1', '23', '章']]);
+    // Two groups per line: the border costs a position when lines are broken.
+    expect(linesOf(['1', '2', '3'], 45)).toEqual([['1', '2'], ['3']]);
+    // Without digits on both sides the runs still shape together.
+    expect(linesOf(['ab', 'cd12', '章'], 400)).toEqual([['abcd', '12', '章']]);
+  });
+
+  it('keeps a keycap whole', () => {
+    expect(linesOf(['1\ufe0f\u20e3'], 400)).toEqual([['1\ufe0f\u20e3']]);
+  });
+
+  it('leaves the digits of a shape and of vert and vert270 cells on their side', () => {
+    for (const calls of [paint('第12章', 'eaVert', false), paint('第12章', 'vert'), paint('第12章', 'vert270')]) {
+      expect(digits(calls).every((c) => Math.abs(norm(c.rot)) > 1)).toBe(true);
+    }
   });
 });

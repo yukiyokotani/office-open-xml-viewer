@@ -6,7 +6,7 @@ export interface TabItem {
   width: number;
 }
 
-/** An `a:tab` from `a:pPr > a:tabLst` (§21.1.2.1.x) in reading-frame px:
+/** An `a:tab` from `a:tabLst` (§21.1.2.2.13) in reading-frame px:
  *  `pos` is the distance from the LEADING text-inset edge (logical, not
  *  physical — the right inset under an RTL base), `algn` is `l|ctr|r|dec`. */
 export interface TabStopPx {
@@ -15,7 +15,7 @@ export interface TabStopPx {
 }
 
 /**
- * ECMA-376 §21.1.2.1.x — resolve each inline TAB segment's GAP width against
+ * ECMA-376 §21.1.2.2.13 — resolve each inline TAB segment's GAP width against
  * the paragraph's custom stop grid, in READING-frame px measured from the
  * leading text-inset edge (issue #916, generalising the #913 single-cell
  * semantics to N cells; mirrors docx `layoutBidiTabStops`).
@@ -34,8 +34,8 @@ export interface TabStopPx {
  * explicit stop, the DrawingML default tab grid applies (§21.1.2.1.1 /
  * §21.1.2.2.7 `defTabSz`, PowerPoint default 1 inch): `defTabSz > 0` synthesises
  * a LEFT stop at the next grid multiple strictly past the pen. With `defTabSz`
- * 0 (the pure default, e.g. the unit tests) the tab instead degrades to
- * `noStopGap` (a space width, the pre-#916 behaviour). Two clamps mirror docx:
+ * 0, the tab advances by the caller's `noStopGap`. PPTX passes zero for an
+ * authored zero interval. Two clamps mirror docx:
  * a cell whose far edge would cross `limit` (the trailing text-inset edge) is
  * pinned to it (#835 — Word never pushes a cell off the text area), and a tab
  * never moves the pen backwards.

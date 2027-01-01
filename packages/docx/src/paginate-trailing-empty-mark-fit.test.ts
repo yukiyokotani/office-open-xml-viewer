@@ -9,10 +9,13 @@ import type {
   SectionProps,
 } from './types';
 
-// Issue #981 (dense-page bottom fill).
+// Issue #981 (dense-page bottom fill). Windows Word controls later showed that
+// an off-grid empty mark is admitted only when its whole line fits; the
+// baseline admission described below is withdrawn, its gates kept.
 //
-// Word's page-break test is baseline-based: a line whose baseline sits within the
-// text area may let its below-baseline whitespace (descent + half of any leading)
+// The earlier off-grid empty-mark page-break test was baseline-based: a line
+// whose baseline sits within the text area may let its below-baseline whitespace
+// (descent + half of any leading)
 // extend into the bottom margin. An empty paragraph's mark line paints no ink, so an
 // empty paragraph that would otherwise be the last line on a page is KEPT on the page
 // when only that invisible whitespace overflows the bottom content edge — rather than
@@ -118,33 +121,68 @@ const bodyPages = (model: DocxDocumentModel) => layoutDocument(
 const PAGE_HEIGHT = 77;
 
 describe('canonical body layout — trailing empty-paragraph mark grazes the bottom margin (issue #981)', () => {
-  it('moves a complete document-grid mark cell to the next page when it crosses the body edge', () => {
-    // Four 18pt grid lines leave 17.65pt of the body band. The next 18pt mark
-    // is invisible but owns one complete §17.6.5 line-grid cell. A following
-    // visible line makes its page assignment observable at the next page top.
-    const pages = bodyPages(doc(
-      B(para('a'), para('b'), para('c'), para('d'), para(''), para('e')),
-      109.65,
-      { docGridType: 'lines', docGridLinePitch: 18 },
-    ));
-    expect(pages[0].length).toBe(4);
-    expect(pages[1].length).toBe(2);
-    expect(pages[1][0]?.source.path[0]).toBe(4);
+  // trr3 family C: compare the following paragraph, never caret Y to line top.
+  it.each([
+    { arrival: 'auto', mode: 14, keepNext: false, before: 0 },
+    { arrival: 'auto', mode: 15, keepNext: true, before: 0 },
+    { arrival: 'auto', mode: 14, keepNext: false, before: 0, lineBreak: true },
+    { arrival: 'hard', mode: 14, keepNext: false, before: 0 },
+    { arrival: 'pbb', mode: 14, keepNext: false, before: 15 },
+    { arrival: 'pbb', mode: 15, keepNext: false, before: 0 },
+  ])('places After behind a textual heading: $arrival mode $mode', ({ arrival, mode, keepNext, before, lineBreak }) => {
+    const body: BodyElement[] = B(para('F', { lineSpacing: { rule: 'exact', value: 100 } }));
+    if (arrival === 'hard') body.push({ type: 'pageBreak', origin: 'authored' } as BodyElement);
+    const afterIndex = body.length + 1;
+    body.push(...B(para('', { ...(lineBreak ? { runs: [{ type: 'break', breakType: 'line' } as const] } : {}),
+      spaceBefore: 15, spaceAfter: 2,
+      lineSpacing: { rule: 'exact', value: 36 }, keepNext, pageBreakBefore: arrival === 'pbb' }), para('After')));
+    const model = { ...doc(body, 140), settings: { compatibilityMode: mode } };
+    const pages = bodyPages(model);
+    expect(pages[1]!.find(node => node.source.path[0] === afterIndex)!.flowBounds.yPt)
+      .toBe(10 + before + (lineBreak ? 72 : 36) + 2);
   });
 
-  it('KEEPS an inkless empty paragraph on the page when ink-bearing content follows and only its below-baseline whitespace overflows', () => {
-    // a,b,c,d fill page 1; the empty grazes the bottom (baseline within the band) and
-    // is KEPT (page 1 = a,b,c,d,empty = 5); the following visible "e" flows to page 2.
+  // Windows Word 16.0.20430 trr3 family D (272 controls): lines and
+  // linesAndChars, modes 14/15, with/without a preceding empty mark. Both
+  // empty marks and a single character stay at 15.5pt remaining, move at 15pt.
+  // The deterministic face below has a 14.3pt own box, centered in 16.4pt:
+  // its bottom is 15.35pt from the cell top. Baseline-only and full-cell
+  // admission each fail one side. A second font size prevents a fixed allowance.
+  it.each([
+    { remainingPt: 15, fontPt: 11, stays: false },
+    { remainingPt: 15.5, fontPt: 11, stays: true },
+    { remainingPt: 14.5, fontPt: 10, stays: false },
+    { remainingPt: 15, fontPt: 10, stays: true },
+    { remainingPt: 15.5, fontPt: 11, stays: false, minimumPt: 16.4 },
+    // The last paragraph of the document is not special.
+    { remainingPt: 15, fontPt: 11, stays: false, last: true },
+    { remainingPt: 15.5, fontPt: 11, stays: true, last: true },
+  ])('admits a grid mark by its own box: $fontPt pt font, $remainingPt pt left, minimum $minimumPt, last $last', ({ remainingPt, fontPt, stays, minimumPt, last }) => {
+    const model = doc(B(para('F', { lineSpacing: { rule: 'exact', value: 60 } }),
+      para('', { defaultFontSize: fontPt, ...(minimumPt === undefined ? {}
+        : { lineSpacing: { rule: 'atLeast' as const, value: minimumPt } }) }), ...(last ? [] : [para('After')])), 80 + remainingPt,
+      { docGridType: 'lines', docGridLinePitch: 16.4 });
+    const pages = layoutDocument(model, createLayoutServices(model, {
+      localMetrics: testFontSnapshot([{ family: 'Times New Roman', lineHeightRatio: 1.3 }]),
+    }), { currentDateMs: 0 }).pages;
+    const markPage = pages.findIndex(page => page.layers.body.some(node => node.source.path[0] === 1));
+    expect(markPage).toBe(stays ? 0 : 1);
+    // Admission leaves the complete cell advance intact for following flow.
+    const mark = pages[markPage]!.layers.body.find(node => node.source.path[0] === 1)!;
+    expect(mark.advancePt).toBeCloseTo(16.4);
+  });
+
+  it('MOVES an empty mark whose whole line does not fit although its baseline does (Windows Word)', () => {
+    // a,b,c,d fill page 1; the empty's baseline is inside the band but its line is
+    // not, so it starts page 2 before "e" (Windows Word: an off-grid empty mark is
+    // admitted only when its whole line fits; WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION).
     const pages = bodyPages(doc(B(para('a'), para('b'), para('c'), para('d'), para(''), para('e')), PAGE_HEIGHT));
     expect(pages.length).toBe(2);
-    expect(pages[0].length).toBe(5); // was 4 before the fix (empty pushed to page 2 top)
-    expect(pages[1].length).toBe(1);
+    expect(pages[0].length).toBe(4);
+    expect(pages[1].length).toBe(2);
   });
 
-  it('does NOT graze a document-terminal empty run (no following ink) — Word keeps the trailing blank page', () => {
-    // No visible content follows the empty, so pushing it changes nothing observable;
-    // the empty is paginated normally (pushed to page 2). This preserves Word's
-    // trailing blank page — the allowance must not silently drop terminal pages.
+  it('moves the last empty mark of the document when its line does not fit', () => {
     const pages = bodyPages(doc(B(para('a'), para('b'), para('c'), para('d'), para('')), PAGE_HEIGHT));
     expect(pages.length).toBe(2);
     expect(pages[0].length).toBe(4);
@@ -166,12 +204,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages[0].length).toBe(4);
   });
 
-  it('does NOT graze an empty when a hard page break separates it from the following ink', () => {
-    // A forced page break starts "e" on a fresh page regardless of whether the empty
-    // is kept, so there is no cascade to justify grazing — the empty is paginated
-    // normally (pushed), leaving page 1 = a,b,c,d. Without the forced-boundary guard
-    // the look-ahead would find "e" past the break and wrongly graze the empty
-    // (page 1 = a,b,c,d,empty). (Codex review of the #981 fix.)
+  it('moves an empty mark before a hard page break when its line does not fit', () => {
     const pageBreak = { type: 'pageBreak' } as unknown as BodyElement;
     const pages = bodyPages(
       doc([...B(para('a'), para('b'), para('c'), para('d'), para('')), pageBreak, ...B(para('e'))], PAGE_HEIGHT),
@@ -179,7 +212,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages[0].length).toBe(4);
   });
 
-  it('does not create an intermediate blank page solely for an inkless section mark', () => {
+  it.each([0, 20])('does not create an intermediate blank page solely for an inkless section mark (space before %d)', (spaceBefore) => {
     const sectionBreak = {
       type: 'sectionBreak',
       kind: 'nextPage',
@@ -195,7 +228,7 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
       },
     } as unknown as BodyElement;
     const pages = bodyPages(doc([
-      ...B(para('a'), para('b'), para('c'), para('d'), para('')),
+      ...B(para('a'), para('b'), para('c'), para('d'), para('', { spaceBefore })),
       sectionBreak,
       ...B(para('e')),
     ], PAGE_HEIGHT));
@@ -203,5 +236,73 @@ describe('canonical body layout — trailing empty-paragraph mark grazes the bot
     expect(pages.length).toBe(2);
     expect(pages[0].length).toBe(5);
     expect(pages[1].length).toBe(1);
+    // Issue #2566: the mark stays inside the body region; space before that
+    // the full page cannot hold does not carry it below the bottom margin.
+    const mark = pages[0][4]!;
+    expect(mark.flowBounds.yPt + mark.flowBounds.heightPt).toBeLessThanOrEqual(PAGE_HEIGHT - 10);
+  });
+
+  const sectionPages = (kind: string, mark: Partial<DocParagraph>, note: boolean, text = '') => {
+    const sectionBreak = {
+      type: 'sectionBreak',
+      kind,
+      geom: {
+        pageWidth: 200, pageHeight: PAGE_HEIGHT, marginTop: 10, marginRight: 10,
+        marginBottom: 10, marginLeft: 10, headerDistance: 4, footerDistance: 4,
+      },
+    } as unknown as BodyElement;
+    const first = para('a');
+    const reference = { ...first.runs[0]!, text: '1', noteRef: { kind: 'footnote', id: '1' } };
+    const model = doc([
+      ...B(note ? { ...first, runs: [...first.runs, reference] } as DocParagraph : first),
+      ...B(...(note ? ['b', 'c'] : ['b', 'c', 'd']).map((each) => para(each)), para(text, mark)),
+      sectionBreak,
+      ...B(para('e')),
+    ], PAGE_HEIGHT, { sectionStart: kind as SectionProps['sectionStart'] });
+    return bodyPages(note
+      ? { ...model, footnotes: [{ id: '1', text: 'n', content: B(para('n')) }] } as unknown as DocxDocumentModel
+      : model).map((page) => page.length);
+  };
+
+  it.each([
+    ['nextPage', { keepNext: true }, false],
+    ['nextPage', {}, true],
+    ['nextPage', { keepNext: true, spaceBefore: 20 }, true],
+    ['evenPage', {}, false],
+    ['oddPage', { keepNext: true }, true],
+  ] as const)('keeps a section mark on the full page before a %s section (%o, footnote %s)', (kind, mark, note) => {
+    const body = note ? 4 : 5;
+    expect(sectionPages(kind, mark, note).filter((count) => count > 0)).toEqual([body, 1]);
+    // A mark with text does need a page.
+    expect(sectionPages(kind, mark, note, 'x').filter((count) => count > 0).length).toBe(3);
+  });
+
+  // WORD_CONTINUOUS_SECTION_MARK_SPACING: a mark never starts a page (60pt of body).
+  it.each([
+    ['below a table', 20, 20], ['below a table', 14, 30], ['alone in its section', 20, 20],
+    ['alone in its section', 14, 30], ['alone in its section', 6, 20],
+  ] as const)('keeps the line of a mark %s on the page: %dpt left, a mark of %dpt', (place, room, markPt) => {
+    const exact = (value: number) => ({ lineSpacing: { rule: 'exact' as const, value } });
+    const end = (kind: string) => ({
+      type: 'sectionBreak', kind,
+      geom: { pageWidth: 200, pageHeight: 80, marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
+        headerDistance: 4, footerDistance: 4 },
+    }) as unknown as BodyElement;
+    const table = {
+      type: 'table', colWidths: [100], borders: {}, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0,
+      cellMarginRight: 0, jc: 'left', rows: [{ isHeader: false, rowHeight: 20, rowHeightRule: 'exact', cells: [{
+        content: B(para('cell', exact(10))), colSpan: 1, vMerge: null, borders: {}, background: null, vAlign: 'top',
+        widthPt: 100,
+      }] }],
+    } as unknown as BodyElement;
+    const above = place === 'below a table'
+      ? [...B(para('a', exact(40 - room))), table]
+      : [...B(para('a', exact(60 - room))), end('continuous')];
+    const model = doc([...above, ...B(para('', exact(markPt))), end('continuous'), ...B(para('after', exact(6)))],
+      80, { sectionStart: 'continuous' });
+    const pages = bodyPages({ ...model, settings: { compatibilityMode: 15 } } as unknown as DocxDocumentModel);
+    expect(pages.length).toBe(2);
+    // The next section starts at the top of the next page.
+    expect(pages[1]!.map((node) => Math.round(node.flowBounds.yPt))).toEqual([10]);
   });
 });

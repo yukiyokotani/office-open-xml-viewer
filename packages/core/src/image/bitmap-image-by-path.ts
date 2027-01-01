@@ -38,7 +38,9 @@
 
 import {
   decodeRasterOrMetafile,
+  assertSourceRasterBudget,
   decodeRasterOrMetafileWithInspection,
+  type IncompleteMetafilePolicy,
 } from './raster-or-metafile.js';
 import { inspectRasterBlob, type RasterBlobInspection } from './raster-blob-inspection.js';
 import { rasterExceedsBudget } from './raster-dimensions.js';
@@ -56,7 +58,8 @@ import {
 } from './adaptive-image-budget.js';
 import type { TiffRenderer } from './tiff-contract.js';
 import { wmfRasterTarget } from './wmf.js';
-import type { SvgBlobDecoder } from '../worker/svg-decode-bridge.js';
+import { recordRasterResolution } from './raster-resolution.js';
+import { assertSvgRasterCoverage, type SvgBlobDecoder } from './svg-raster.js';
 
 type FetchImage = (path: string, mime: string) => Promise<Blob>;
 export type DecodedBitmapCacheOwner = object;
@@ -368,6 +371,13 @@ export function releaseOwnedBitmap(bitmap: ImageBitmap | null | undefined): void
   }
 }
 
+/** Nest a dependent-image operation under its owner's current byte policy.
+ * Unlike a fresh default lease this does not lower or raise a configured
+ * render-pass budget while an effect prepares its own image-fill sources. */
+export function acquireCurrentBitmapCacheLease(owner: DecodedBitmapCacheOwner): () => void {
+  return acquireBitmapCacheLease(owner, { decodedByteBudget: bitmapCacheFor(owner).retainedLimit });
+}
+
 /**
  * Hold every decoded bitmap of one document owner alive for
  * the duration of a render pass: while the returned release function has not
@@ -495,17 +505,12 @@ export function deferBitmapCloseWhileLeased(
 
 /** Options for {@link getCachedBitmapByPath}. `widthPt`/`heightPt` size a
  * metafile raster; `targetWidthPx`/`targetHeightPx` select a display-resolution
- * variant for ordinary rasters. `suppressBoundaryFrame` is the docx-only WMF
- * window/device-boundary edge suppression (spec-clean default OFF;
- * pptx/xlsx leave it unset). */
+ * variant for ordinary rasters. */
 export interface CachedBitmapOptions {
   /** Intended draw width in points; sizes any metafile raster target. */
   widthPt?: number;
   /** Intended draw height in points; see `widthPt`. */
   heightPt?: number;
-  /** Enable the docx cosmetic window/device-frame suppression heuristic. Default
-   *  false = spec-clean. Only docx opts in. */
-  suppressBoundaryFrame?: boolean;
   /** Optional TIFF codec retained by the owning document. */
   tiff?: TiffRenderer;
   /** Desired width of the full raster source in device pixels. */
@@ -514,8 +519,86 @@ export interface CachedBitmapOptions {
   targetHeightPx?: number;
   /** Retained base-surface pixel ceiling for multi-surface effect pipelines. */
   maxRetainedPixels?: number;
-  /** Worker-only SVG decoder. Window renderers use HTMLImageElement instead. */
+  /** SVG rasterizer for pixel effects or worker rendering. */
   svgDecoder?: SvgBlobDecoder;
+  /** Policy for a metafile that cannot be fully played (default
+   *  `'draw-supported'`, the OOXML renderers' compatibility policy); see
+   *  `IncompleteMetafilePolicy` in raster-or-metafile.ts. The two policies
+   *  never share a cache entry. */
+  incompleteMetafile?: IncompleteMetafilePolicy;
+  /** The document's served faces metafile text paints with
+   *  ({@link bindMetafileFontFamilies}); part of the metafile cache key.
+   *  Defaults to those bound to the cache owner. */
+  metafileFonts?: MetafileFonts;
+}
+
+/** What metafile text reads of a document's font-source snapshot (core
+ * `LoadedFontSources`): served family → private registered family, and the
+ * loaded faces. */
+export interface MetafileFontSources {
+  readonly families: ReadonlyMap<string, string>;
+  readonly faces: readonly unknown[];
+}
+
+interface MetafileFonts {
+  readonly families: ReadonlyMap<string, string>;
+  /** Cache identity: the families and how many faces had loaded. A session
+   * only adds faces, so a later load (another subset or weight of a family
+   * already mapped) changes it and the picture is played again. */
+  readonly key: string;
+}
+
+/** Served faces per cache owner (one document's image loader in one realm);
+ * see {@link bindMetafileFontFamilies}. */
+const metafileFontsByOwner = new WeakMap<DecodedBitmapCacheOwner, MetafileFonts>();
+
+/** Bind the faces a document's font-source session loaded in this realm to
+ * its image cache owner, so the metafile pictures it decodes paint their
+ * text with the document's served faces, as its own text does. Rebind after
+ * each load (a picture rasterized before a face loaded is played again once
+ * it has); `undefined` unbinds. */
+export function bindMetafileFontFamilies(
+  owner: DecodedBitmapCacheOwner,
+  sources: MetafileFontSources | undefined,
+): void {
+  if (!sources?.families.size) { metafileFontsByOwner.delete(owner); return; }
+  const families = [...sources.families].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  metafileFontsByOwner.set(owner, {
+    families: sources.families,
+    key: `:f${sources.faces.length}${JSON.stringify(families)}`,
+  });
+}
+
+/** Loads the scalars a metafile's text paints from the document's
+ * font-source session and answers its snapshot (core
+ * `metafile-font-demand.ts` `metafileFontDemand`). */
+export type MetafileFontDemand = (bytes: Uint8Array) => Promise<MetafileFontSources>;
+
+/** Per cache owner: its bound demand and, per image path, the demand run
+ * of the owner's current cache generation (a dropped cache may answer a path
+ * with other bytes). */
+const metafileDemandByOwner = new WeakMap<DecodedBitmapCacheOwner, {
+  readonly demand: MetafileFontDemand;
+  readonly runs: Map<string, Promise<void>>;
+  generation: number;
+}>();
+
+/** Bind the font demand a document's metafile pictures run, once per
+ * picture, before they play: their text records paint with the served faces
+ * ({@link bindMetafileFontFamilies}), so the scalars they paint load first and
+ * the snapshot they answer is bound in their place. The document's own demand
+ * then never needs to cover metafile text. `undefined` unbinds. */
+export function bindMetafileFontDemand(owner: DecodedBitmapCacheOwner, demand: MetafileFontDemand | undefined): void {
+  if (!demand) metafileDemandByOwner.delete(owner);
+  else if (metafileDemandByOwner.get(owner)?.demand !== demand) {
+    metafileDemandByOwner.set(owner, { demand, runs: new Map(), generation: cacheGeneration(owner) });
+  }
+}
+
+function withOwnerFontFamilies(opts: CachedBitmapOptions, owner: DecodedBitmapCacheOwner): CachedBitmapOptions {
+  if (opts.metafileFonts) return opts;
+  const fonts = metafileFontsByOwner.get(owner);
+  return fonts ? { ...opts, metafileFonts: fonts } : opts;
 }
 
 function normalizedRasterTarget(value: number | undefined): number | undefined {
@@ -575,7 +658,7 @@ function enforceCachedRetainedBudget(
 }
 
 /** Stable base key shared by the base and derived decoded-surface caches. */
-export function cachedBitmapVariantKey(
+function cachedBitmapVariantKey(
   imagePath: string,
   opts: CachedBitmapOptions = {},
 ): string {
@@ -591,8 +674,9 @@ export function cachedBitmapVariantKey(
 interface MetafileVariant {
   readonly width: number;
   readonly height: number;
-  readonly suppressBoundaryFrame: boolean;
   readonly pixelLimit: number;
+  readonly rejectIncomplete: boolean;
+  readonly fonts: string;
 }
 
 function profileIsMetafile(profile: RasterSourceProfile): boolean {
@@ -604,14 +688,21 @@ function metafileVariant(opts: CachedBitmapOptions): MetafileVariant {
   return {
     width: target.w,
     height: target.h,
-    suppressBoundaryFrame: opts.suppressBoundaryFrame === true,
     pixelLimit: retainedPixelLimit(opts),
+    rejectIncomplete: opts.incompleteMetafile === 'reject',
+    fonts: opts.metafileFonts?.key ?? '',
   };
 }
 
 function metafileVariantPrefix(imagePath: string, variant: MetafileVariant): string {
   const pathKey = `${imagePath.length}:${imagePath}`;
-  return `metafile:${pathKey}:s${variant.suppressBoundaryFrame ? 1 : 0}:p${variant.pixelLimit}:`;
+  // A strict (reject) decode must never be satisfied by a partial picture a
+  // compatibility decode cached, nor the reverse.
+  const strict = variant.rejectIncomplete ? 'r1:' : '';
+  // Metafile text paints with the document's served faces: rasters played
+  // with other served families never answer for each other.
+  const fonts = variant.fonts ? `${variant.fonts}:` : '';
+  return `metafile:${pathKey}:p${variant.pixelLimit}:${strict}${fonts}`;
 }
 
 function metafileVariantKey(
@@ -732,7 +823,7 @@ export async function resolvedCachedBitmapVariantKey(
   resolvedBitmap?: ImageBitmap,
 ): Promise<string> {
   if (epoch) assertCurrentOwnerEpoch(fetchImage, epoch);
-  const normalized = normalizedBitmapOptions(opts);
+  const normalized = withOwnerFontFamilies(normalizedBitmapOptions(opts), fetchImage);
   const generation = epoch?.ownerGeneration ?? cacheGeneration(fetchImage);
   const profile = await rasterProfileFor(fetchImage, imagePath, mimeType, fetchImage);
   if (epoch) assertCurrentOwnerEpoch(fetchImage, epoch);
@@ -787,6 +878,7 @@ function getCachedOwnedBitmap(
   key: string,
   owner: DecodedBitmapCacheOwner,
   produce: () => Promise<ProducedBitmap>,
+  prepare?: () => Promise<void>,
 ): Promise<ImageBitmap | null> {
   const state = bitmapCacheFor(owner);
   const cache = state.entries;
@@ -800,7 +892,12 @@ function getCachedOwnedBitmap(
     });
   }
 
-  const produced = withDecodedImageSlot(owner, produce);
+  // A dependency load must finish before taking a decoder slot; cache
+  // publication still happens synchronously, so concurrent callers share the
+  // preparation as well as the transform. Cache hits do not re-decode fills.
+  const produced = prepare
+    ? Promise.resolve().then(prepare).then(() => withDecodedImageSlot(owner, produce))
+    : withDecodedImageSlot(owner, produce);
   // This branch exists only so eviction/teardown can eventually close a surface
   // owned by the entry. A failed producer owns nothing to close, so normalize
   // that outcome immediately instead of retaining a rejected cleanup promise.
@@ -859,7 +956,7 @@ const DERIVED_CACHE_PREFIX = 'derived:';
 /** General document-owned decoded-surface primitive. Loader choice is separate
  * from the owner token; callers sharing a namespace/key dedupe regardless of
  * whether bytes came from an image or media extraction API. */
-export function getCachedDecodedBitmap(
+function getCachedDecodedBitmap(
   namespace: string,
   cacheKey: string,
   owner: DecodedBitmapCacheOwner,
@@ -880,14 +977,62 @@ export function getCachedDerivedBitmap(
   owner: DecodedBitmapCacheOwner,
   create: () => Promise<{ bitmap: ImageBitmap | null; owned: boolean }>,
   epoch?: DecodedBitmapCacheEpoch,
+  prepare?: () => Promise<void>,
 ): Promise<ImageBitmap | null> {
   if (epoch) assertCurrentDerivedEpoch(owner, namespace, epoch);
-  return getCachedDecodedBitmap(
-    `${DERIVED_CACHE_PREFIX}${namespace}`,
-    cacheKey,
+  return getCachedOwnedBitmap(
+    `${DERIVED_CACHE_PREFIX}${namespace}:${cacheKey}`,
     owner,
-    create,
+    () => {
+      if (epoch) assertCurrentDerivedEpoch(owner, namespace, epoch);
+      return create();
+    },
+    prepare ? async () => {
+      if (epoch) assertCurrentDerivedEpoch(owner, namespace, epoch);
+      await prepare();
+      if (epoch) assertCurrentDerivedEpoch(owner, namespace, epoch);
+    } : undefined,
   );
+}
+
+/**
+ * Synchronous {@link getCachedDerivedBitmap} for a surface that can only be
+ * composed while painting (its size follows from the paint's geometry). It
+ * uses what the ceilings leave free after the document's pictures: it evicts
+ * only other surfaces of its namespace, and is returned uncached when it does
+ * not fit.
+ */
+export function getCachedPaintSurface<T extends { readonly width: number; readonly height: number }>(
+  namespace: string,
+  cacheKey: string,
+  owner: DecodedBitmapCacheOwner,
+  create: () => T,
+): T {
+  const state = bitmapCacheFor(owner);
+  const prefix = `${DERIVED_CACHE_PREFIX}${namespace}:`;
+  const key = prefix + cacheKey;
+  const existing = state.entries.get(key);
+  if (existing?.bitmap) {
+    state.entries.delete(key);
+    state.entries.set(key, existing);
+    return existing.bitmap as unknown as T;
+  }
+  const surface = create();
+  const bitmap = surface as unknown as ImageBitmap;
+  const weight = bitmapWeight(bitmap);
+  const full = () => state.retainedBytes + weight > state.retainedLimit || state.entries.size >= IMAGE_BITMAP_CACHE_MAX;
+  if (weight > state.retainedLimit) return surface;
+  for (const [candidate, entry] of state.entries) {
+    if (!full()) break;
+    if (!candidate.startsWith(prefix)) continue;
+    state.entries.delete(candidate);
+    state.retainedBytes -= entry.weight;
+  }
+  if (full()) return surface;
+  const promise = Promise.resolve(bitmap);
+  state.entries.set(key, { promise, ownedPromise: promise, bitmap, weight });
+  state.retainedBytes += weight;
+  return surface;
 }
 
 /** Drop one derived-surface namespace without disturbing base blips or sibling
@@ -931,7 +1076,8 @@ export function dropCachedDerivedBitmapNamespace(
  * The cache is bounded by count and decoded RGBA weight. Decodes are also
  * concurrency-limited, and one render-pass lease cannot accumulate more than
  * the shared active decoded-byte ceiling. Quota crossings reject with
- * `OoxmlDecodedImageLimitError`; they are never converted to a silent omission.
+ * `OoxmlDecodedImageLimitError`; `isTerminalImageAcquisitionError` says which of
+ * them a renderer passes on and which leave only the picture out.
  * `owner` defaults to the loader identity. Supplying it explicitly lets a
  * document unite resources obtained through different byte APIs (for example
  * PPTX picture parts and media-poster parts) under one cache, queue and budget.
@@ -943,37 +1089,63 @@ export function getCachedBitmapByPath(
   opts: CachedBitmapOptions = {},
   owner: DecodedBitmapCacheOwner = fetchImage,
 ): Promise<ImageBitmap | null> {
-  const normalized = normalizedBitmapOptions(opts);
+  const normalized = withOwnerFontFamilies(normalizedBitmapOptions(opts), owner);
   const {
     widthPt = 0,
     heightPt = 0,
-    suppressBoundaryFrame = false,
     tiff,
     targetWidthPx,
     targetHeightPx,
     maxRetainedPixels,
     svgDecoder,
+    incompleteMetafile,
   } = normalized;
   if (mimeType === 'image/svg+xml' && svgDecoder) {
     return getCachedDecodedBitmap(
       BASE_CACHE_NAMESPACE,
       cachedBitmapVariantKey(imagePath, normalized),
       owner,
-      async () => ({
-        bitmap: await svgDecoder(await fetchImage(imagePath, mimeType), {
+      async () => {
+        const bitmap = await svgDecoder(await fetchImage(imagePath, mimeType), {
           targetWidthPx,
           targetHeightPx,
-        }),
-        owned: true,
-      }),
-    );
+          maxPixels: maxRetainedPixels,
+        });
+        // The host decoder has the ordinary image ceiling; effect callers can
+        // require a smaller base because several pixel surfaces coexist. Check
+        // before transferring ownership to the cache or allocating effects.
+        // Targets are aspect-preserving coverage minimums for SVG (see
+        // svg-raster.ts), so the admitted grid is the coverage grid of the
+        // SVG's own aspect, not the target box: a square SVG for a 96x87 box is
+        // 96x96 in every realm, or 96x87 where the pixel limit holds no more.
+        // The hard quota runs first so malformed dimensions keep their terminal
+        // quota classification; the coverage check then rejects a surface beyond every requested axis. It trusts
+        // the returned aspect ratio (the authored SVG's intrinsic size is not
+        // visible here), so the hard quota remains the bound for that axis.
+        try {
+          enforceCachedRetainedBudget(bitmap, normalized);
+          if (bitmap) {
+            assertSvgRasterCoverage(bitmap.width, bitmap.height, {
+              targetWidthPx,
+              targetHeightPx,
+            });
+          }
+        } catch (error) {
+          closeBitmapOnce(bitmap);
+          throw error;
+        }
+        return { bitmap, owned: true };
+      },
+    ).then((bitmap) => enforceCachedRetainedBudget(bitmap, normalized));
   }
   const decode = (
     cacheKey: string,
-    initial?: RasterSourceProfile,
+    initial: RasterSourceProfile | undefined,
     resizeToTarget = true,
+    options = normalized,
   ) => {
     const initialBlob = initial?.initialBlob;
+    const resolution = initial?.inspection.resolution;
     if (initial) initial.initialBlob = undefined;
     return getCachedDecodedBitmap(
       BASE_CACHE_NAMESPACE,
@@ -984,28 +1156,69 @@ export function getCachedBitmapByPath(
         const decodeOpts = {
           widthPt,
           heightPt,
-          suppressBoundaryFrame,
           tiff,
           targetWidthPx: resizeToTarget ? targetWidthPx : undefined,
           targetHeightPx: resizeToTarget ? targetHeightPx : undefined,
           maxRetainedPixels,
+          incompleteMetafile,
+          ...(options.metafileFonts ? { metafileFontFamilies: options.metafileFonts.families } : {}),
         };
         const bitmap = initial
           ? await decodeRasterOrMetafileWithInspection(blob, decodeOpts, initial.inspection)
           : await decodeRasterOrMetafile(blob, decodeOpts);
+        recordRasterResolution(bitmap, resolution);
         return { bitmap, owned: true };
       },
-    ).then((bitmap) => enforceCachedRetainedBudget(bitmap, normalized));
+    ).then((bitmap) => enforceCachedRetainedBudget(bitmap, options));
   };
   const generation = cacheGeneration(owner);
   return rasterProfileFor(owner, imagePath, mimeType, fetchImage).then((profile) => {
     assertCurrentCacheGeneration(owner, generation);
     if (profileIsMetafile(profile)) {
-      return decode(
-        reusableMetafileVariantKey(owner, imagePath, normalized)
-          ?? metafileVariantKey(imagePath, normalized),
+      const play = (options: CachedBitmapOptions) => decode(
+        reusableMetafileVariantKey(owner, imagePath, options)
+          ?? metafileVariantKey(imagePath, options),
         profile,
+        true,
+        options,
       );
+      const bound = opts.metafileFonts ? undefined : metafileDemandByOwner.get(owner);
+      if (!bound) return play(normalized);
+      // Its text's scalars load before the picture plays, with the faces of
+      // the snapshot that answers them. A failed demand keeps the faces
+      // already loaded (font loading never fails a picture).
+      if (bound.generation !== generation) {
+        bound.runs.clear();
+        bound.generation = generation;
+      }
+      let run = bound.runs.get(imagePath);
+      if (!run) {
+        // Reading the bytes and walking their records take a decode slot;
+        // the font loading the walk starts does not hold one.
+        run = withDecodedImageSlot(owner, async () => {
+          const source = profile.initialBlob ?? await fetchImage(imagePath, mimeType);
+          return { loading: bound.demand(new Uint8Array(await source.arrayBuffer())) };
+        })
+          .then(({ loading }) => loading)
+          .then((loaded) => {
+            if (cacheGeneration(owner) === generation && metafileDemandByOwner.get(owner) === bound) {
+              bindMetafileFontFamilies(owner, loaded);
+            }
+          }, () => undefined);
+        bound.runs.set(imagePath, run);
+      }
+      return run.then(() => {
+        assertCurrentCacheGeneration(owner, generation);
+        return play(withOwnerFontFamilies(normalizedBitmapOptions(opts), owner));
+      });
+    }
+    try {
+      // The kept inspection answers every later render of the picture without
+      // reading its bytes, which can be tens of megabytes, once more.
+      assertSourceRasterBudget(profile.inspection.dimensions);
+    } catch (error) {
+      profile.initialBlob = undefined;
+      throw error;
     }
     if (!targetWidthPx && !targetHeightPx) {
       return decode(cachedBitmapVariantKey(imagePath), profile, false);

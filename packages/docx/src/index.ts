@@ -1,3 +1,4 @@
+export type { DocxDiagnostic, DocxDiagnosticCode } from './types.js';
 export {
   DocxDocument,
   type CollectPageRunsOptions,
@@ -5,7 +6,32 @@ export {
   type LoadOptions,
   type RenderPageToBitmapOptions,
 } from './document';
+// Cancellation for the engine `load()` factories (not the Viewers).
+export type { LoadSignalOptions } from '@silurus/ooxml-core';
 export { DocxViewer, type DocxViewerOptions } from './viewer';
+// Font sources for `LoadOptions.fonts` (structured-clone-safe descriptors).
+export {
+  fontCssApi,
+  fontCss,
+  fontFiles,
+  fontResolver,
+  googleFonts,
+  GOOGLE_FONTS_SUBSTITUTIONS as googleFontsSubstitutions,
+  OFFICE_FONT_SUBSTITUTIONS as officeFontSubstitutions,
+  type FontCssApiOptions,
+  type FontCssOptions,
+  type FontDemand,
+  type FontFaceDeclaration,
+  type FontFilesOptions,
+  type FontResolverContext,
+  type FontResolver,
+  type FontResolverOptions,
+  type FontSource,
+  type FontSourceCredentials,
+  type FontSubstitution,
+  type GoogleFontsOptions,
+} from '@silurus/ooxml-core/internal/font-sources';
+export type { FontSubstituteScript } from '@silurus/ooxml-core';
 export { DocxScrollViewer, type DocxScrollViewerOptions } from './scroll-viewer';
 export type { DocxCommentsOptions } from './comment-margin';
 export type {
@@ -80,6 +106,11 @@ export type {
   ChartexRegionMapColors,
   ChartexValueColorStop,
   Duotone,
+  BlendMode,
+  BlipEffect,
+  BlipEffectContainer,
+  BlipEffectFill,
+  BlipEffectImageFill,
   DrawingMLCustomDashSegment,
   FillRect,
   GradientFill,
@@ -149,7 +180,7 @@ export {
   type RevisionAnchorGeometryFallback,
   type RevisionAnchorRange,
 } from './revisions';
-export type { DocxStorySource } from './types';
+export type { DocxOutlineEntry, DocxStorySource } from './types';
 export type { DocxMatchLocation } from './find';
 export type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery, FindTerm } from '@silurus/ooxml-core';
 export { autoResize, type AutoResizeOptions } from '@silurus/ooxml-core';
@@ -157,6 +188,24 @@ export { autoResize, type AutoResizeOptions } from '@silurus/ooxml-core';
 // onHyperlinkClick`, `DocxTextRunInfo.hyperlink`, and the 5th arg of
 // `buildDocxTextLayer`, plus the default "open in a new tab, sanitised" helper.
 export { type HyperlinkTarget, openExternalHyperlink } from '@silurus/ooxml-core';
+// Application-supplied model sources (LoadOptions.legacyDoc / odt): the
+// format-generic contract for opening input that is not an OOXML package.
+export type {
+  ModelSource,
+  ModelSourceConfig,
+  ModelSourceConfigValue,
+  ModelSourceLoad,
+  ModelSourceModule,
+  ModelSourceModuleDescriptor,
+  ModelSourceOpenContext,
+  ModelSourceResourcePolicy,
+  ModelSourceTarget,
+  ModelSourceWorksheetLimits,
+  OpenedModelSource,
+} from '@silurus/ooxml-core';
+// #1974 — failed package parts and the placeholder text option.
+export type { ErrorPlaceholderOption, ErrorPlaceholderText } from '@silurus/ooxml-core';
+export type { DocxPartFailure } from './part-failures';
 // Typed load-time error surfaced by DocxDocument.load (e.g. a password-protected
 // or legacy-binary .doc file). Re-exported so `@silurus/ooxml/docx` consumers can
 // narrow on `err.code`.
@@ -175,7 +224,11 @@ export {
   type OoxmlFormat,
   type OoxmlResourceLimit,
   type OoxmlResourceLimitErrorDetails,
+  type OoxmlUnsupportedContentDetails,
+  type OoxmlFontSourceQuota,
+  type OoxmlFontSourceViolation,
   type OoxmlResourceLimits,
+  type XlsxWorksheetLimits,
   type CjkFallback,
   type OoxmlResourceMetric,
   type OoxmlResourceMetrics,
@@ -189,6 +242,10 @@ export { noteText } from './types';
 export type {
   DocxDocumentModel,
   DocSettings,
+  // Custom kinsoku sets (reachable via DocSettings.kinsokuCustomTables,
+  // ECMA-376 §17.15.1.58/.59).
+  DocKinsokuCustomTable,
+  DocKinsokuCustomTables,
   // Embedded-font reference (reachable via DocxDocumentModel.embeddedFonts,
   // ECMA-376 §17.8.3.3-.6). The viewer de-obfuscates + registers these.
   EmbeddedFontRef,
@@ -246,6 +303,7 @@ export type {
   ParagraphBorders,
   ParaBorderEdge,
   DocxRunBorder,
+  DocxRunEffects,
   // Table model (reachable via BodyElement table variant).
   DocTable,
   TblpPr,
@@ -263,3 +321,4 @@ export type {
   LineEnd,
 } from './types';
 export type { DocxTextRunInfo } from './renderer';
+export type { DocxClipRegion } from './types';

@@ -230,6 +230,44 @@ describe('findMatches — several terms', () => {
   });
 });
 
+describe('findMatches — overlap order', () => {
+  const found = (text: string, query: Parameters<typeof findMatches>[1]) =>
+    findMatches(buildTextIndex(runs(text)), query).map((m) => [m.slices[0].start, m.slices[0].end, m.term]);
+
+  it('prefers the longer match, then the earlier start, then the earlier term', () => {
+    expect(found('abcd', ['ab', 'bcd'])).toEqual([[1, 4, 1]]);
+    expect(found('abcd', ['bc', 'ab', 'cd'])).toEqual([[0, 2, 1], [2, 4, 2]]);
+    expect(found('ABC', ['abc', { text: 'ABC', caseSensitive: true }])).toEqual([[0, 3, 0]]);
+  });
+
+  it('finds the occurrence of a term that overlapped one lost to a longer match', () => {
+    // 'aba' stands at 1 and at 3; the longer 'xaba' takes the first.
+    expect(found('xababa', ['aba', 'xab'])).toEqual([[0, 3, 1], [3, 6, 0]]);
+  });
+
+  it('scans a term beside an absent one as it scans the term alone', () => {
+    for (const text of ['aaaa', 'aaaaa', 'aabaabaab']) {
+      for (const term of ['aa', 'aabaa']) {
+        expect(found(text, [term, 'zzz'])).toEqual(found(text, term));
+      }
+    }
+  });
+});
+
+describe('findMatches — options per term', () => {
+  it("uses each term's own options, and the query's where it has none", () => {
+    const index = buildTextIndex(runs('it IT item IT'));
+    const at = (query: Parameters<typeof findMatches>[1], opts?: Parameters<typeof findMatches>[2]) =>
+      findMatches(index, query, opts).map((m) => [m.slices[0].start, m.term]);
+    expect(at([{ text: 'IT', caseSensitive: true }])).toEqual([[3, 0], [11, 0]]);
+    expect(at([{ text: 'it', wholeWord: true }])).toEqual([[0, 0], [3, 0], [11, 0]]);
+    expect(at(['item', { text: 'IT', caseSensitive: false }], { caseSensitive: true, wholeWord: true }))
+      .toEqual([[0, 1], [3, 1], [6, 0], [11, 1]]);
+    // The same text with other options is another term, not a repeated one.
+    expect(at([{ text: 'IT', caseSensitive: true }, 'IT'])).toEqual([[0, 1], [3, 0], [6, 1], [11, 0]]);
+  });
+});
+
 describe('findMatches — term colours', () => {
   it("tags each match with its own term's colour, and leaves plain terms uncoloured", () => {
     const index = buildTextIndex(runs('fox and dog'));
@@ -283,6 +321,13 @@ describe('findMatches — wholeWord', () => {
     expect(findMatches(buildTextIndex(runs('\u{1D400}cat')), 'cat', { wholeWord: true })).toEqual([]);
   });
 
+  it('finds no boundary between CJK characters, and one beside CJK punctuation', () => {
+    const whole = (text: string, term: string) => starts(findMatches(buildTextIndex(runs(text)), term, { wholeWord: true }));
+    expect(whole('東京都と東京。', '東京')).toEqual([]);
+    expect(whole('「東京」、東京', '東京')).toEqual([1, 5]);
+    expect(whole('東京tower tower', 'tower')).toEqual([8]);
+  });
+
   it('checks the boundary on the original text across a run seam', () => {
     const index = buildTextIndex(runs('bob', 'cat cat'));
     expect(starts(findMatches(index, 'cat', { wholeWord: true }))).toEqual([4]);
@@ -291,13 +336,16 @@ describe('findMatches — wholeWord', () => {
 
 describe('normalizeFindQuery', () => {
   it('drops empty terms and duplicates but does not trim', () => {
-    expect(normalizeFindQuery(['a', '', 'a', ' b '])).toEqual([{ text: 'a' }, { text: ' b ' }]);
+    expect(normalizeFindQuery(['a', '', 'a', ' b '])).toEqual([
+      { text: 'a', term: 0, caseSensitive: false, wholeWord: false },
+      { text: ' b ', term: 3, caseSensitive: false, wholeWord: false },
+    ]);
     expect(normalizeFindQuery('')).toEqual([]);
     expect(normalizeFindQuery([{ text: '', color: 'red' }])).toEqual([]);
   });
 
   it('keeps the first colour given for a repeated term', () => {
     expect(normalizeFindQuery([{ text: 'a', color: 'red' }, { text: 'a', color: 'blue' }, 'a']))
-      .toEqual([{ text: 'a', color: 'red' }]);
+      .toEqual([{ text: 'a', term: 0, caseSensitive: false, wholeWord: false, color: 'red' }]);
   });
 });

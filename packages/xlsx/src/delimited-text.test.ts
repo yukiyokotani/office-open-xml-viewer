@@ -4,7 +4,7 @@ import {
   resolveDelimitedTextOptions,
 } from './delimited-text.js';
 import { MAX_WORKSHEET_COL } from './internal/grid-geometry.js';
-import { XLSX_MAX_MATERIALIZED_ROWS } from './worksheet-resource-limits.js';
+import { HARD_MAX_XLSX_WORKSHEET_ROWS as XLSX_MAX_MATERIALIZED_ROWS } from '@silurus/ooxml-core/worker';
 
 const encode = (value: string): ArrayBuffer => new TextEncoder().encode(value).buffer;
 
@@ -32,7 +32,7 @@ describe('delimited worksheet preview input', () => {
         height: null,
         cells: [
           { row: 2, col: 1, value: { type: 'text', text: '00123' } },
-          { row: 2, col: 2, value: { type: 'text', text: 'first line\nsecond, line' } },
+          { row: 2, col: 2, value: { type: 'text', text: 'first line\nsecond, line', explicitBreaks: true } },
         ],
       },
       {
@@ -44,14 +44,14 @@ describe('delimited worksheet preview input', () => {
         ],
       },
     ]);
-    expect(workbook.styles.fonts[0]).toMatchObject({ name: 'Calibri', size: 11 });
+    expect(workbook.styles.fonts[0]).toMatchObject({ name: null, size: 11 });
     expect(worksheet).toMatchObject({
       name: 'Sheet1',
       defaultColWidth: 8.43,
       defaultRowHeight: 15,
-      defaultFontFamily: 'Calibri',
       defaultFontSize: 11,
     });
+    expect(worksheet.defaultFontFamily).toBeUndefined();
   });
 
   it('uses TSV and generic delimited-text separators', () => {
@@ -95,10 +95,12 @@ describe('delimited worksheet preview input', () => {
     expect(worksheet.rows[1]?.cells[1]?.value).toEqual({
       type: 'text',
       text: 'first\nsecond',
+      explicitBreaks: true,
     });
     expect(worksheet.rows[2]?.cells[1]?.value).toEqual({
       type: 'text',
       text: 'third\nfourth',
+      explicitBreaks: true,
     });
   });
 

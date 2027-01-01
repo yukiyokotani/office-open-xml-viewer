@@ -47,7 +47,7 @@ const PAD_BYTE = 0x36;
 const SEGMENT_LENGTH = 4096;
 
 /** Reason a decrypt attempt failed, so the load layer can map to a typed error. */
-export type DecryptFailure = 'invalid-password' | 'unsupported-encryption' | 'corrupt';
+export type DecryptFailure = 'invalid-password' | 'unsupported-encryption' | 'no-webcrypto' | 'corrupt';
 
 export class AgileDecryptError extends Error {
   readonly reason: DecryptFailure;
@@ -62,7 +62,7 @@ function subtle(): SubtleCrypto {
   const c = globalThis.crypto;
   if (!c || !c.subtle) {
     throw new AgileDecryptError(
-      'unsupported-encryption',
+      'no-webcrypto',
       'WebCrypto (globalThis.crypto.subtle) is unavailable; cannot decrypt.',
     );
   }

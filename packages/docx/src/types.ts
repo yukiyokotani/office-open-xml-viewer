@@ -4,6 +4,7 @@ import type {
   MathNode,
   ChartModel,
   Duotone,
+  BlipEffect,
   FillRect,
   HyperlinkTarget,
   TileInfo,
@@ -13,6 +14,26 @@ import type {
   PullSessionIdentity,
   WorkerErrorPayload,
 } from '@silurus/ooxml-core/worker';
+
+/** A parser/layout limitation or resource acquisition failure. These immutable
+ * values use the same contract in main-thread and worker rendering. */
+export type DocxDiagnosticCode =
+  | 'FLOW_OVERLAP'
+  | 'BOTTOM_MARGIN_INVASION'
+  | 'FLOW_DOMAIN_INVASION'
+  | 'INVALID_REFERENCE'
+  | 'INVALID_GEOMETRY'
+  | 'INVALID_VALUE'
+  | 'MISSING_RESOURCE'
+  | 'NON_CONVERGENCE'
+  | 'UNSUPPORTED_FEATURE';
+
+export interface DocxDiagnostic {
+  readonly code: DocxDiagnosticCode;
+  readonly severity: 'warning' | 'error';
+  readonly source?: Readonly<DocxStorySource>;
+  readonly message: string;
+}
 
 export interface DocxDocumentModel {
   section: SectionProps;
@@ -29,8 +50,8 @@ export interface DocxDocumentModel {
    * `<w:family @w:val>`: "roman" | "swiss" | "modern" |
    * "script" | "decorative" | "auto". The renderer uses this as the primary
    * source for serif/sans-serif decisions (roman→serif, swiss→sans-serif,
-   * modern→monospace), falling back to name-pattern matching only when the
-   * entry is absent or classified as "auto".
+   * fixed pitch→monospace); an absent or "auto" entry takes the default
+   * generic (sans-serif). Face names are never classified.
    */
   fontFamilyClasses?: Record<string, string>;
   /**
@@ -40,8 +61,8 @@ export interface DocxDocumentModel {
    * that declare `<w:pitch>`. The renderer
    * pairs this with {@link fontFamilyClasses}: a `family="modern"` face is
    * treated as monospace ONLY when its pitch is "fixed"; "variable" /
-   * "default" / absent fall through to name-pattern / CJK-sans classification
-   * (§17.8.3.10 `family` classifies the design, not the pitch — issue #855).
+   * "default" / absent are not monospace (§17.8.3.10 `family` classifies the
+   * design, not the pitch — issue #855).
    */
   fontFamilyPitches?: Record<string, string>;
   /** ECMA-376 §17.8.3.3-.6 — embedded fonts from `word/fontTable.xml`, resolved
@@ -69,11 +90,14 @@ export interface DocxDocumentModel {
    *  (kinsoku) configuration. Absent when settings.xml has no relevant
    *  elements (the renderer then uses spec defaults: kinsoku ON). */
   settings?: DocSettings;
-  /** RB7 partial degradation: set when `word/document.xml` (the body part) could
-   *  not be read or parsed. The document still "opens" — `body` is empty and this
-   *  part-tagged error (e.g. `"word/document.xml: <detail>"`) is carried — so the
-   *  viewer shows a visible placeholder page instead of throwing. Absent
-   *  (`undefined`) for every healthy document. */
+  /** RB7 partial degradation: set when `word/document.xml` (the body part) is
+   *  present but could not be parsed. The document still "opens" — `body` is
+   *  empty and this part-tagged error (e.g. `"word/document.xml: <detail>"`) is
+   *  carried — so the viewer shows a visible placeholder page instead of
+   *  throwing. Absent (`undefined`) for every healthy document. Input that is not
+   *  a WordprocessingML package (not a ZIP, no `[Content_Types].xml`, or no main
+   *  document part) is rejected with `OoxmlError('not-ooxml')` instead.
+   *  Also listed by `DocxDocument.partFailures` (#1974). */
   parseError?: string;
 }
 
@@ -86,17 +110,63 @@ export interface EmbeddedFontRef {
   fontKey: string;
 }
 
+/** ECMA-376 §17.15.1.58/.59 `CT_Kinsoku`: one custom kinsoku set. */
+export interface DocKinsokuCustomTable {
+  /** `w:lang`: the language the set applies to. */
+  lang?: string;
+  /** `w:val`: the complete set of characters. */
+  val: string;
+}
+
+/** The §17.15.1.58/.59 custom kinsoku sets of `word/settings.xml`, each with
+ *  its own `w:lang`, in document order. */
+export interface DocKinsokuCustomTables {
+  /** `w:noLineBreaksBefore`: characters that cannot begin a line (行頭禁則). */
+  noLineBreaksBefore?: DocKinsokuCustomTable[];
+  /** `w:noLineBreaksAfter`: characters that cannot end a line (行末禁則). */
+  noLineBreaksAfter?: DocKinsokuCustomTable[];
+}
+
 export interface DocSettings {
+  /** Part4 §14.8.3.12: retain authored state; true currently keeps the
+   * established layout, outside the observed legacy false-flag frame. */
+  doNotSuppressIndentation?: boolean;
+  /** Independent legacy name (Part1 AnnexL.1.16.2), not a mode default. */
+  ww11IndentRules?: boolean;
+  /** Part4 §14.8.3.16: ignore the implicit numbering-indent tab stop. */
+  doNotUseIndentAsNumberingTabStop?: boolean;
+  /** Part4 §14.8.3.31: suppress the implicit hanging-indent tab stop. */
+  noTabHangInd?: boolean;
+  /** ECMA-376 Part 4 §14.8.3.20: allow reference-free text following a
+   * continuous section break on a page containing earlier footnotes. */
+  footnoteLayoutLikeWW8?: boolean;
+  /** @internal ECMA-376 Part 4 §14.8.3.38; the parser already applies this
+   *  setting to terminal page breaks, so it is not a renderer model option. */
+  splitPgBreakAndParaMark?: boolean;
+  /** ECMA-376 Part 4 §14.8.3.15 fixed HTML automatic paragraph margins. */
+  doNotUseHtmlParagraphAutoSpacing?: boolean;
   /** §17.15.1.58 `w:kinsoku` — East-Asian line-breaking toggle. `undefined`
    *  means the element is absent; the spec default is ON (treated as `true`). */
   kinsoku?: boolean;
-  /** §17.15.1.60 `w:noLineBreaksBefore@w:val` — custom set of characters that
-   *  cannot begin a line (行頭禁則). When present it REPLACES the application
-   *  default set. Word's per-`w:lang` sets are merged into one string. */
+  /** §17.15.1.59 `w:noLineBreaksBefore@w:val` — custom set of characters
+   *  that cannot begin a line (行頭禁則); multiple per-`w:lang` elements are
+   *  concatenated.
+   *  @deprecated Use {@link kinsokuCustomTables}, which keeps each set with
+   *  its `w:lang`. The layout reads this only when that field is absent, as
+   *  the set of the document's East Asian language. */
   noLineBreaksBefore?: string;
-  /** §17.15.1.59 `w:noLineBreaksAfter@w:val` — custom set of characters that
-   *  cannot end a line (行末禁則). Replaces the default when present. */
+  /** §17.15.1.58 `w:noLineBreaksAfter@w:val` — custom set of characters that
+   *  cannot end a line (行末禁則), concatenated as {@link noLineBreaksBefore}.
+   *  @deprecated Use {@link kinsokuCustomTables}; read as
+   *  {@link noLineBreaksBefore} is. */
   noLineBreaksAfter?: string;
+  /** §17.15.1.58/.59 custom kinsoku sets, one per `w:lang`. The set for the
+   *  document's East Asian language REPLACES that language's default set. */
+  kinsokuCustomTables?: DocKinsokuCustomTables;
+  /** §17.7.2 `w:docDefaults/w:rPrDefault/w:rPr/w:lang@w:eastAsia` (from
+   *  `word/styles.xml`, lowercased): the document's default East Asian
+   *  language, which selects the kinsoku tables. */
+  eastAsiaLanguage?: string;
   /** §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
    *  justification (ST_Jc math: left|right|center|centerGroup). `undefined`
    *  ⇒ the renderer uses the spec default `centerGroup`. */
@@ -111,7 +181,7 @@ export interface DocSettings {
   /** §17.15.3.31 `w:compat/w:lineWrapLikeWord6` — fit at uncompressed width
    * even when character-level whitespace is compressed for display. */
   lineWrapLikeWord6?: boolean;
-  /** See WORD_OPENTYPE_FEATURES_COMPAT_KERNING for this compatibility flag. */
+  /** See WORD_KERN_THRESHOLD_AUTHORITY for this compatibility flag. */
   enableOpenTypeFeatures?: boolean;
   /** ECMA-376 Part 4 §14.8.3.50 `w:compat/w:useFELayout` — Far East layout
    * compatibility. */
@@ -122,6 +192,14 @@ export interface DocSettings {
   /** §17.15.3.1 `w:compat/w:adjustLineHeightInTable` — apply the section
    *  document-grid line pitch to text in table cells. */
   adjustLineHeightInTable?: boolean;
+  /** §17.15.3.8 `w:compat/w:ulTrailSpace` — underline trailing spaces. */
+  ulTrailSpace?: boolean;
+  /** §17.15.3.5 `w:compat/w:doNotExpandShiftReturn` — leave a line that ends
+   * with a manual line break unjustified. */
+  doNotExpandShiftReturn?: boolean;
+  /** `w:compat/w:compatSetting[@w:name="compatibilityMode"]` (Word URI) — the
+   *  Word version whose layout rules the document uses (for example 14, 15). */
+  compatibilityMode?: number;
 }
 
 export interface DocRevision {
@@ -426,9 +504,10 @@ export type BodyElement =
    *  here; the FINAL section's settings live on {@link DocxDocumentModel.section}.
    *  `columns` is the ENDING section's `<w:cols>` (§17.6.4; absent ⇒ single
    *  full-width column — the spec default for `@w:num` 1). `kind` is the
-   *  ST_SectionMark (§17.18.79) controlling how the NEXT section starts:
+   *  ST_SectionMark (§17.18.77) for the section ending here:
    *  "continuous" (same page), "nextPage" (default; page break), "oddPage" /
-   *  "evenPage" (page break + parity padding). The paginator switches its active
+   *  "evenPage" (displayed parity). Facing pages may require an empty page
+   *  before any of these page breaks. The paginator switches its active
    *  newspaper-column geometry per section at each marker — fixing the regression
    *  where every section inherited the body-level section's columns.
    *
@@ -465,6 +544,9 @@ export type BodyElement =
 
 
 export interface DocParagraph {
+  /** ECMA-376 §17.3.1.20 `w:outlineLvl` (direct or style-inherited), 0-based;
+   *  absent for paragraphs outside the document outline. */
+  outlineLevel?: number;
   /**
    * Authored `w14:paraId` for the source paragraph, preserved verbatim and
    * absent when the source paragraph does not carry that identifier.
@@ -491,6 +573,9 @@ export interface DocParagraph {
   indentFirst: number;  // pt
   spaceBefore: number;  // pt
   spaceAfter: number;   // pt
+  /** §17.3.1.33 automatic margin flags resolved through paragraph styles. */
+  beforeAutospacing?: boolean;
+  afterAutospacing?: boolean;
   lineSpacing: LineSpacing | null;
   numbering: NumberingInfo | null;
   tabStops: TabStop[];
@@ -532,6 +617,30 @@ export interface DocParagraph {
   /** ECMA-376 §17.3.1.21 `<w:overflowPunct>` — permit one trailing
    *  punctuation character beyond paragraph indents/margins. Omission is true. */
   overflowPunct?: boolean;
+  /** ECMA-376 §17.3.1.43 `<w:topLinePunct>` after the style cascade;
+   *  present only when on. */
+  topLinePunct?: boolean;
+  /** ECMA-376 §17.3.1.45 `<w:wordWrap>` after the style cascade; present only
+   *  when disabled (`false`). Omission means the default, on. */
+  wordWrap?: boolean;
+  /** ECMA-376 §17.3.1.16 after the style cascade; retained only when false.
+   * Used to exclude off paragraphs from the observed ON hanging policy.
+   * General paragraph-off line breaking remains unsupported (#2079). */
+  kinsoku?: boolean;
+  /** This paragraph piece ends at a page or column break of its source
+   *  paragraph (§17.3.3.1), split off into a body-level break; present only
+   *  when true. */
+  endsAtHardBreak?: boolean;
+  /** This paragraph piece continues the source paragraph of the previous
+   *  paragraph piece: the parser split one authored paragraph at a page or
+   *  column break (§17.3.3.1) and this is not its first piece; present only
+   *  when true. */
+  continuesParagraph?: boolean;
+  /** ECMA-376 §17.3.1.2 `<w:autoSpaceDE>` after the style cascade; present
+   *  only when disabled (`false`). Omission means the spec default, on. */
+  autoSpaceDE?: boolean;
+  /** ECMA-376 §17.3.1.3 `<w:autoSpaceDN>`, with the same encoding. */
+  autoSpaceDN?: boolean;
   /** ECMA-376 §17.3.1.1 `<w:adjustRightInd>` — permit automatic right-indent
    *  adjustment when a document grid is active. Absent means true after the
    *  paragraph style hierarchy and specification default are resolved. */
@@ -620,12 +729,13 @@ export interface FramePr {
   yAlign?: 'inline' | 'top' | 'center' | 'bottom' | 'inside' | 'outside' | string;
 }
 
+/** Absent edges are omitted from the parser JSON. */
 export interface ParagraphBorders {
-  top: ParaBorderEdge | null;
-  bottom: ParaBorderEdge | null;
-  left: ParaBorderEdge | null;
-  right: ParaBorderEdge | null;
-  between: ParaBorderEdge | null;
+  top?: ParaBorderEdge | null;
+  bottom?: ParaBorderEdge | null;
+  left?: ParaBorderEdge | null;
+  right?: ParaBorderEdge | null;
+  between?: ParaBorderEdge | null;
 }
 
 export interface ParaBorderEdge {
@@ -671,6 +781,10 @@ export interface LineSpacing {
 
 export interface NumberingInfo {
   numId: number;
+  /** @internal ECMA-376 §17.9.15 abstractNumId the numId references: numIds sharing
+   *  one abstract definition form one list (shared counters). Absent when
+   *  the numId has no abstract reference. */
+  abstractNumId?: number;
   level: number;
   format: string;
   text: string;       // resolved bullet text, e.g. "1." or "•"
@@ -722,6 +836,25 @@ export interface NumberingInfo {
   picBulletWidthPt?: number;
   /** Picture-bullet marker height in pt (from the `<v:shape style="height">`). */
   picBulletHeightPt?: number;
+  /** Carrier transforms painted within the resolved marker box. They do not
+   *  determine its size or the font governing native AUTO sizing. */
+  picBulletTransform?: Pick<ImageRun, 'srcRect' | 'rotation' | 'flipH' | 'flipV'>;
+}
+
+/** ECMA-376 §17.18.3 ST_BrClear: where a text-wrapping break (§17.3.3.1)
+ *  restarts on a line a floating object interrupts. Absent is `none`, the
+ *  ordinary break. */
+export type BreakClear = 'left' | 'right' | 'all';
+
+/** Parser-private facts of a break run, carried on the wire beside the
+ *  public `DocRun` break (not part of the public model): layout input only. */
+export interface BreakRunLayoutFacts {
+  /** §17.3.3.1 `w:br@w:clear`. */
+  readonly clear?: BreakClear;
+  /** The break's own run font and raise (WORD_TRAILING_BREAK_LINE_HEIGHT). The DOCX
+   *  parser leaves it out where the text directly before the break has the
+   *  same, and other readers may leave it out. */
+  readonly fontFacts?: Partial<DocxTextRun>;
 }
 
 type DocRunContent =
@@ -749,6 +882,10 @@ export type DocRun = DocRunContent & { revision?: RunRevision };
  *  (§20.4.2.3) at its resolved page box while contributing wrap exclusions
  *  when required — all paint paths use `renderChart`. */
 export interface ChartRun {
+  /** Authored ECMA-376 §20.4.2.6 `wp:effectExtent` of an inline chart,
+   *  [left, top, right, bottom] in pt. Chart line-box reservation currently
+   *  keeps wp:extent; effect-extent reservation is not implemented. */
+  inlineEffectExtent?: [number, number, number, number];
   chart: ChartModel;
   widthPt: number;
   heightPt: number;
@@ -833,9 +970,17 @@ export interface AnchorHostMetrics {
 }
 
 export interface ShapeRun {
+  /** ECMA-376 §20.4.2.6 `wp:effectExtent` of an inline shape, [left, top,
+   *  right, bottom] in pt: extent the line reserves around the shape. */
+  inlineEffectExtent?: [number, number, number, number];
   /** ECMA-376 §20.4.2.8 — true when the shape is hosted by `<wp:inline>` and
    * therefore advances the paragraph pen like an inline drawing object. */
   inline?: boolean;
+  /** Paint offset (pt) of an inline shape from its pen position — a VML
+   * position:relative shape's left/top (ECMA-376 Part 4 §19.1.2.19). The line
+   * advance is unchanged. */
+  inlineOffsetXPt?: number;
+  inlineOffsetYPt?: number;
   widthPt: number;
   heightPt: number;
   /** X offset in pt */
@@ -879,18 +1024,44 @@ export interface ShapeRun {
   behindDoc?: boolean;
   /** ECMA-376 §20.4.2.3 `wp:anchor/@relativeHeight`: lower values render first. */
   zOrder: number;
+  /** ECMA-376 Part 4 §19.1.2.18; VML shadow facts resolved by layout. */
+  vmlShadow?: {
+    kind: 'single' | 'double' | 'emboss' | 'perspective';
+    color: string;
+    color2: string;
+    offset: { xPt: number; yPt: number; xFraction: number; yFraction: number };
+    offset2: { xPt: number; yPt: number; xFraction: number; yFraction: number };
+    opacity: number;
+    obscured: boolean;
+    origin: [number, number];
+    matrix: [number, number, number, number, number, number];
+    absolutePerspective: boolean;
+  };
   /** Normalized [0,1] custom-geometry sub-paths. Empty when `presetGeometry`
-   *  is set; the renderer chooses between buildCustomPath and buildShapePath. */
+   *  is set; the renderer then uses core's preset geometry resolver. */
   subpaths: PathCmd[][];
+  /** ECMA-376 §20.1.9.15 per-path `fill` mode and `stroke` flag, parallel to
+   *  `subpaths`; absent when every path uses the defaults. */
+  subpathPaint?: Array<{
+    fillRule?: 'nonzero' | 'evenodd';
+    fill?: 'none' | 'lighten' | 'lightenLess' | 'darken' | 'darkenLess';
+    stroke?: false;
+  }>;
   /** OOXML <a:prstGeom prst> name (e.g. "rect", "ellipse", "rtTriangle").
-   *  When set the renderer calls core's buildShapePath with `adjValues`. */
+   *  When set the renderer resolves it through core's ECMA-376 preset engine
+   *  with `adjValues`. */
   presetGeometry?: string | null;
   /** <a:gd name="adj{n}"> values from prstGeom/avLst in adj1..adj8 order.
    *  `null` preserves omitted named guides so the preset engine can use the
    *  geometry's default for that index. */
   adjValues?: Array<number | null>;
-  fill: ShapeFill | null;
+  /** Part 4 §§19.1.2.10/.11: image above the backing fill, below the outline. */
+  vmlPicture?: Pick<ImageRun, 'imagePath' | 'mimeType' | 'srcRect' | 'colorReplaceFrom' | 'duotone' | 'blipEffects'>;
+  /** Absent when the shape has no fill. */
+  fill?: ShapeFill | null;
   stroke: string | null;
+  /** Outline width in pt; also set for an outline that is not painted
+   *  (`stroke` null), which still moves the insets of a text box. */
   strokeWidth?: number;
   strokeFill?: ShapeStrokeFill | null;
   /** `<a:ln><a:prstDash val>` — ECMA-376 §20.1.8.48. Absent = solid. */
@@ -939,10 +1110,12 @@ export interface ShapeRun {
   textAnchor?: string | null;
   /** ECMA-376 §21.1.2.1.1 auto-fit mode from `<wps:bodyPr>`, normalized to the
    *  shared core `autoFit` vocabulary (core `src/types/common.ts`): "none"
-   *  (`<a:noAutofit/>`, fixed box — overflowing text is CLIPPED to the box),
+   *  (`<a:noAutofit/>`, fixed box; stacked WordArt retains Word's visible overflow),
    *  "sp" (`<a:spAutoFit/>`, box grows to text), or "norm" (`<a:normAutofit/>`,
    *  text shrinks). Absent ⇒ overflow visible. */
   textAutofit?: string | null;
+  /** ECMA-376 §21.1.2.1.1 bodyPr@wrap (square default, none permits overflow). */
+  textWrap?: string | null;
   textInsetL?: number;  // pt
   textInsetT?: number;  // pt
   textInsetR?: number;  // pt
@@ -952,9 +1125,12 @@ export interface ShapeRun {
    *  "vert" (all glyphs 90° CW, chars T→B, lines R→L), "vert270" (all glyphs 270°
    *  CW = 90° CCW, chars B→T, lines L→R), and "eaVert" (East-Asian upright: CJK
    *  stands upright, non-EA rotated 90°, chars T→B, lines R→L). "horz"/absent ⇒
-   *  horizontal (unchanged). Unrecognised values ("mongolianVert", "wordArtVert",
-   *  …) fall back to horizontal until implemented. */
+   *  horizontal (unchanged). WordArt modes use Word's mixed-orientation,
+   *  left-to-right column layout (both wordArtVert and wordArtVertRtl).
+   *  Other unrecognised values fall back to horizontal. */
   textVert?: string | null;
+  /** DrawingML bodyPr@upright: keep text independent of the shape rotation. */
+  textUpright?: boolean | null;
   /** ECMA-376 Part 4 §19.1.2.23 `<v:textpath>` — WordArt text laid on the
    *  shape path (a text watermark). When set the renderer draws this string,
    *  scaled to fill the box (`fitshape`), rotated by {@link ShapeRun.rotation},
@@ -1009,6 +1185,22 @@ export interface ShapeTextRun {
   fontFamilyEastAsia?: string | null;
   bold?: boolean;
   italic?: boolean;
+  /** ECMA-376 §17.3.2.30 `<w:rtl>` — right-to-left run characteristics. */
+  rtl?: boolean;
+  /** ECMA-376 §17.3.2.7 `<w:cs>` — use complex-script formatting. */
+  cs?: boolean;
+  /** ECMA-376 §17.3.2.26 `<w:rFonts w:cs>` — resolved complex-script family.
+   * For hand-built rtl/cs runs, omission falls back to this run's fontFamily. */
+  fontFamilyCs?: string | null;
+  /** ECMA-376 §17.3.2.39 `<w:szCs>` — complex-script size in points.
+   * For hand-built rtl/cs runs, omission falls back to this run's fontSizePt. */
+  fontSizeCsPt?: number;
+  /** ECMA-376 §17.3.2.2 `<w:bCs>` — complex-script bold.
+   * For hand-built rtl/cs runs, omission falls back to this run's bold; false stays off. */
+  boldCs?: boolean;
+  /** ECMA-376 §17.3.2.17 `<w:iCs>` — complex-script italic.
+   * For hand-built rtl/cs runs, omission falls back to this run's italic; false stays off. */
+  italicCs?: boolean;
   /** ECMA-376 §17.3.3.25 ruby annotation (furigana) for text-box runs. */
   ruby?: RubyAnnotation | null;
 }
@@ -1016,6 +1208,8 @@ export interface ShapeTextRun {
 export interface ShapeText {
   text: string;
   fontSizePt: number;
+  /** Paragraph base/mark size; fontSizePt remains the first-run compatibility field. */
+  defaultFontSize?: number;
   color?: string | null;
   /** Resolved paragraph-mark run color used by compatibility rule
    *  `word-numbering-marker-paragraph-mark-fallback` when the numbering level
@@ -1042,6 +1236,9 @@ export interface ShapeText {
   /** ECMA-376 §17.3.1.33 `<w:spacing w:after>` of this text-box paragraph, in
    *  pt — reserved BELOW the paragraph. Absent/0 ⇒ no offset. */
   spaceAfter?: number;
+  /** §17.3.1.33 automatic margins; the compatibility text-box adapter resolves them. */
+  beforeAutospacing?: boolean;
+  afterAutospacing?: boolean;
   /** ECMA-376 §17.3.1.33 line spacing value (style-chain resolved). Encoded per
    *  {@link lineSpacingRule}: "auto" ⇒ a MULTIPLIER on the natural line box
    *  (1.15 = 276/240), "exact"/"atLeast" ⇒ pt. Absent ⇒ single (natural). */
@@ -1110,6 +1307,13 @@ export type ShapeFill =
   | {
       /** ECMA-376 §20.1.8.14 picture fill on a DrawingML shape. */
       fillType: 'image';
+      /** Part 4 §19.1.2.5 VML brush placement, resolved with lazy image metadata. */
+      vml?: {
+        repeat: boolean;
+        size: [{ value: number; fraction: boolean }, { value: number; fraction: boolean }] | null;
+        origin: [number, number]; position: [number, number];
+        aspect: string; alignShape: boolean;
+      };
       imagePath: string;
       mimeType: string;
       /** Microsoft 2016 SVG original retained beside the raster fallback. */
@@ -1120,6 +1324,9 @@ export type ShapeFill =
       tile?: TileInfo;
       alpha?: number;
       duotone?: Duotone;
+      /** Ordered CT_Blip effects (§20.1.8.13) of a DrawingML blipFill; parsed
+       *  fills carry alphaModFix here rather than in {@link alpha}. */
+      blipEffects?: BlipEffect[];
     };
 
 export type ShapeStrokeFill =
@@ -1142,6 +1349,9 @@ export interface FieldRun {
   fieldType: string;
   instruction: string;
   fallbackText: string;
+  isLink?: boolean;
+  hyperlink?: string | null;
+  hyperlinkAnchor?: string | null;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -1154,6 +1364,8 @@ export interface FieldRun {
   allCaps?: boolean;
   smallCaps?: boolean;
   doubleStrikethrough?: boolean;
+  /** Run effects (§17.3.2.13/.18/.23/.31); absent when none is on. */
+  effects?: DocxRunEffects;
   highlight?: string | null;
   /** ECMA-376 §17.3.2.12 `<w:em w:val>` — emphasis (boten / 圏点) mark, mirrors
    *  {@link DocxTextRun.emphasisMark} (§17.18.24 ST_Em). Absent (or the
@@ -1168,9 +1380,8 @@ export interface DocxTextRun {
   underline: boolean;
   /** ECMA-376 §17.3.2.40 `<w:u w:val>` — the raw ST_Underline (§17.18.99) style
    *  value (`double` / `thick` / `dotted` / `wave` / `dashLong` / …). Absent for
-   *  the plain single rule (or no underline). The renderer normalizes this
-   *  WordprocessingML vocabulary to the shared DrawingML ST_TextUnderlineType
-   *  (§20.1.10.82) that `core.drawUnderline` dispatches on. */
+   *  the plain single rule (or no underline). Layout resolves this
+   *  WordprocessingML vocabulary into retained decoration geometry. */
   underlineStyle?: string;
   /** ECMA-376 §17.3.2.40 `<w:u w:color>` — underline-only colour (hex 6, or the
    *  literal `auto`). Absent ⇒ the underline follows the glyph colour. */
@@ -1211,6 +1422,8 @@ export interface DocxTextRun {
   allCaps?: boolean;
   smallCaps?: boolean;
   doubleStrikethrough?: boolean;
+  /** Run effects (§17.3.2.13/.18/.23/.31); absent when none is on. */
+  effects?: DocxRunEffects;
   highlight?: string | null;
   /** ECMA-376 §17.3.2.12 `<w:em w:val>` — emphasis (boten / 圏点) mark drawn on
    *  every non-space character of the run (§17.18.24 ST_Em). `'dot'` = filled
@@ -1262,7 +1475,8 @@ export interface DocxTextRun {
    *  (`w:val`, 1/20 pt) plus the optional `w:id` that links consecutive runs
    *  into one region. The arbitrary-precision XSD integer id is serialized as a
    *  string; numeric synthetic inputs remain supported for layout tests and
-   *  direct model construction. An id-less run is always standalone. */
+   *  direct model construction. An id-less run has id 0
+   *  (WORD_FIT_TEXT_OMITTED_ID_LINKING). */
   fitTextVal?: number;
   fitTextId?: string | number;
   /** ECMA-376 §17.3.2.43 `<w:w w:val>` — horizontal text scale as a FRACTION of
@@ -1275,9 +1489,11 @@ export interface DocxTextRun {
    *  Absent ⇒ no shift. */
   position?: number;
   /** ECMA-376 §17.3.2.19 `<w:kern w:val>` — font-kerning threshold in POINTS
-   *  (the smallest font size that is kerned). Presence enables kerning subject
-   *  to the threshold; absent ⇒ kerning off (the hierarchy default). `0` = kern
-   *  at all sizes. */
+   *  (the smallest font size that is kerned). A positive resolved threshold
+   *  enables kerning at or above that size; absence disables it. Zero disables
+   *  content-run kerning in every compatibility mode
+   *  (WORD_KERN_THRESHOLD_AUTHORITY); numbering glyphs and paragraph marks
+   *  retain the previous zero size comparison. */
   kerning?: number;
   /** ECMA-376 §17.3.2.10 `<w:eastAsianLayout w:vert>` — horizontal-in-vertical
    *  (縦中横 / tate-chū-yoko). `true` means that in a VERTICAL (tbRl) page this
@@ -1311,6 +1527,10 @@ export interface NoteRef {
   /** `@w:id` linking the marker to its note. Empty for the in-note
    *  `<w:footnoteRef/>` placeholder (the renderer uses the enclosing note). */
   id: string;
+  /** CT_FtnEdnRef/@customMarkFollows: suppress the automatic reference mark
+   * and leave this note out of sequential numbering. Following run text owns
+   * the authored mark; the reference still owns its note's placement. */
+  customMarkFollows?: boolean;
 }
 
 export interface RunRevision {
@@ -1340,7 +1560,20 @@ export interface RubyAnnotation {
  *  model only ever carries one of these four positive marks (or `undefined`). */
 export type EmphasisMark = 'dot' | 'comma' | 'circle' | 'underDot';
 
+/** ECMA-376 §17.3.2.23 `w:outline`, §17.3.2.31 `w:shadow`, §17.3.2.13
+ *  `w:emboss` and §17.3.2.18 `w:imprint` after the §17.7.3 toggle
+ *  combination. Only the effects that are on are present. */
+export interface DocxRunEffects {
+  outline?: boolean;
+  shadow?: boolean;
+  emboss?: boolean;
+  imprint?: boolean;
+}
+
 export interface ImageRun {
+  /** ECMA-376 §20.4.2.6 `wp:effectExtent` of an inline picture, [left, top,
+   *  right, bottom] in pt: extent the line reserves around the picture. */
+  inlineEffectExtent?: [number, number, number, number];
   /**
    * Embedded zip path of the raster blip (e.g. `word/media/image1.png`) — the
    * raster fallback (PNG/JPEG), or the SVG part itself when no raster blip is
@@ -1395,7 +1628,7 @@ export interface ImageRun {
    * When set, the renderer replaces all pixels of this hex color (e.g. "FFFFFF") with full
    * transparency. Implements a:clrChange (make-background-transparent).
    */
-  colorReplaceFrom?: string;
+  colorReplaceFrom?: string | null;
   /**
    * ECMA-376 §20.1.8.23 `<a:duotone>` recolour, resolved to its two endpoint
    * colours (through the document theme). Absent ⇒ no duotone. When present the
@@ -1403,10 +1636,11 @@ export interface ImageRun {
    * luminance ramp, and caches the recoloured bitmap under a colour-suffixed key.
    */
   duotone?: Duotone;
+  /** Ordered CT_Blip pixel effects, including §20.1.8.42 picture corrections. */
+  blipEffects?: BlipEffect[];
   /**
-   * ECMA-376 §20.1.8.6 `<a:alphaModFix@amt>` opacity as 0..1. Absent ⇒ fully
-   * opaque. When present the renderer multiplies the picture's `globalAlpha` by
-   * this fraction.
+   * Legacy model-source opacity. Parsed alphaModFix is baked once by
+   * blipEffects, so parsed pictures leave this absent.
    */
   alpha?: number;
   /**
@@ -1508,9 +1742,14 @@ export interface DocTable {
    *  LEADING edge (left in an LTR table, right in an RTL/`bidiVisual` table), in
    *  pt. SIGNED: a negative value pulls the table outward past the leading margin
    *  toward the page edge. `type="dxa"` only; `pct`/`auto` are dropped by the
-   *  parser per §17.4.50. Absent ⇒ no direct indent. The renderer applies it only
+   *  parser per §17.4.50. Resolved through the table style hierarchy (§17.7.6);
+   *  absent ⇒ no indent anywhere in that hierarchy. The renderer applies it only
    *  when the resolved `jc` is left/leading (§17.4.50). */
   tblInd?: number;
+  /** True when `tblInd` was inherited from the table style hierarchy rather
+   *  than authored on the table; layout ignores it for a row whose resulting
+   *  jc is not leading (§17.4.50). */
+  tblIndInherited?: boolean;
   /** ECMA-376 §17.4.52 `<w:tblLayout w:type>` — 'fixed' | 'autofit'. Absent
    *  (undefined) means the specification default, 'autofit'. The table grid is
    *  the initial shared grid for §17.18.87; preferred table/cell widths remain
@@ -1561,7 +1800,9 @@ export interface DocTableRow {
    *  after this row's last real cell. Omitted/zero means none. */
   gridAfter?: number;
   rowHeight: number | null;  // pt
-  /** ECMA-376 §17.4.80 hRule. "auto" (default) = informational; "atLeast" =
+  /** ECMA-376 §17.4.80 hRule, "auto" when omitted. Without the parser's
+   *  acquisition facts an "auto" row with a height is taken as an omitted
+   *  hRule, a lower bound (word-omitted-row-height-rule-at-least); "atLeast" =
    *  lower bound; "exact" = fixed clip. */
   rowHeightRule: 'auto' | 'atLeast' | 'exact' | string;
   isHeader: boolean;
@@ -1587,6 +1828,9 @@ export interface DocTableCell {
   widthPt: number | null;
   /** `<w:tcW>` type="pct": 50ths of a percent of the final table width. */
   widthPct?: number;
+  /** ECMA-376 §17.4.29 `<w:noWrap>`: in AutoFit, auto/pct cell content
+   *  contributes its unbroken width as the minimum content constraint. */
+  noWrap?: boolean;
   /** Per-cell margins (pt) from `<w:tcPr><w:tcMar>` (ECMA-376 §17.4.42). Each
    *  edge overrides the table-level `cellMargin*` default when set; null/absent
    *  = inherit the table default. */
@@ -1594,6 +1838,12 @@ export interface DocTableCell {
   marginBottom?: number | null;
   marginLeft?: number | null;
   marginRight?: number | null;
+  /** ECMA-376 §17.4.72 `<w:textDirection>` as a transitional §17.18.93 value
+   *  (`tbRl`, `btLr`, `lrTbV`, `tbRlV`, `tbLrV`); absent for the default `lrTb`. */
+  textDirection?: string;
+  /** ECMA-376 §17.4.21 `<w:hideMark>`: the end-of-cell mark does not count
+   *  toward the row height. Absent when false. */
+  hideMark?: boolean;
 }
 
 export interface CellBorders {
@@ -1609,13 +1859,28 @@ export interface CellBorders {
    *  border" (e.g. banded data rows in Medium List 2 / Medium Shading 2). */
   insideH: BorderSpec | null;
   insideV: BorderSpec | null;
+  /** ECMA-376 §17.4.73 tl2br / §17.4.79 tr2bl: diagonal borders drawn from
+   *  the cell's physical top-left to bottom-right corner and from its
+   *  top-right to bottom-left corner. Absent = no diagonal. */
+  tl2br?: BorderSpec;
+  tr2bl?: BorderSpec;
 }
 
 // ===== Worker message protocol =====
 
 export type WorkerRequest =
   | { type: 'init'; wasmUrl: string }
-  | { type: 'parse'; id: number; data: ArrayBuffer; resourcePolicy: NormalizedOoxmlResourcePolicy }
+  | {
+      type: 'parse';
+      regionalFormat: string;
+      id: number;
+      data: ArrayBuffer;
+      resourcePolicy: NormalizedOoxmlResourcePolicy;
+      /** Application-selected model source (LoadOptions.legacyDoc or odt). */
+      source?: import('@silurus/ooxml-core').ModelSourceModuleDescriptor;
+      sourceTransfer?: readonly Transferable[];
+      sourceOwnerUrl?: string;
+    }
   | { type: 'extractImage'; id: number; path: string }
   | { type: 'resourceUsage'; id: number }
   // Project the retained archive to GitHub-flavoured markdown (`DocxArchive.to_markdown`,
@@ -1624,9 +1889,15 @@ export type WorkerRequest =
   | { type: 'toMarkdown'; id: number };
 
 export type WorkerResponse =
-  | ({ type: 'documentSessionOpened'; id: number } & PullSessionIdentity<number>)
+  | ({
+      type: 'documentSessionOpened';
+      id: number;
+      /** The model source's own view preferences, validated in the worker. */
+      viewDefaults?: { showTrackedChanges?: boolean };
+    } & PullSessionIdentity<number>)
   | { type: 'imageExtracted'; id: number; bytes: ArrayBuffer }
-  | { type: 'resourceUsage'; id: number; usage: import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot }
+  // `usage` is absent when the loaded model source has no ZIP accounting.
+  | { type: 'resourceUsage'; id: number; usage?: import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot }
   | { type: 'markdownRendered'; id: number; markdown: string }
   | ({
       type: 'error';
@@ -1641,14 +1912,50 @@ export type WorkerResponse =
 
 // ===== Public API types =====
 
-/** Canonical structural identity shared by parsed anchors and rendered text runs. */
+/** Canonical structural identity shared by parsed anchors and rendered text runs.
+ * It names the document as written ({@link DocxDocument.document}) in both
+ * tracked-change views, also where the view without markup joins paragraphs
+ * or leaves some out. */
 export interface DocxStorySource {
   story: 'body' | 'header' | 'footer' | 'footnote' | 'endnote' | 'textbox';
   storyInstance: string;
   path: readonly number[];
 }
 
+/** One heading of the document outline returned by
+ * {@link DocxDocument.getOutline}: a body paragraph whose resolved ECMA-376
+ * §17.3.1.20 `w:outlineLvl` (direct or through its style chain, as the
+ * built-in Heading 1–9 styles set it) is 0–8 and whose text is not empty. */
+export interface DocxOutlineEntry {
+  /** Outline level, 1–9 (`w:outlineLvl` + 1, so Heading 1 is level 1). */
+  readonly level: number;
+  /** The heading's final-state plain text (deleted and moved-away runs are
+   *  left out), whitespace collapsed. List numbering is not included. */
+  readonly text: string;
+  /** Authored `w14:paraId`, the same id {@link DocxTextRunInfo.paragraphId}
+   *  reports, when the paragraph carries one. */
+  readonly paragraphId?: string;
+  /** Structural source of the paragraph, the same value
+   *  {@link DocxTextRunInfo.source} reports. Always the `body` story. */
+  readonly source: Readonly<DocxStorySource>;
+  /** 0-based page the heading begins on, in the active layout view. Absent
+   *  while that page is not yet laid out (progressive loading), and for a
+   *  heading the view lays out with no text of its own (for example one
+   *  whose paragraph mark is deleted, merged into the next paragraph). */
+  readonly pageIndex?: number;
+}
+
 /** Information about a rendered text segment for overlays and read-only integrations. */
+/** A clip region in canvas CSS px; see {@link DocxTextRunInfo.clips}. */
+export interface DocxClipRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly transform?: string;
+  readonly rects?: readonly Readonly<{ x: number; y: number; width: number; height: number }>[];
+}
+
 export interface DocxTextRunInfo {
   /** Canonical structural source of the owning paragraph. */
   source?: Readonly<DocxStorySource>;
@@ -1660,6 +1967,10 @@ export interface DocxTextRunInfo {
   sourceRunIndex?: number;
   /** Resolved direction of this rendered text segment. */
   direction?: 'ltr' | 'rtl';
+  /** Selected authored discretionary ink keeps its original empty logical
+   * text owner. Its painted '-' is retained by the Canvas layout, not copied
+   * into the selection or the find index. Literal hyphens omit this flag. */
+  optionalHyphenGlyph?: true;
   text: string;
   /** Left edge in canvas CSS px. */
   x: number;
@@ -1681,14 +1992,77 @@ export interface DocxTextRunInfo {
   fontSize: number;
   /** CSS `font` shorthand used for canvas drawing. */
   font: string;
-  /** Uniform per-code-point pitch in CSS px for horizontal text. */
+  /** Present when the host grid-fits this run's face at its size (Chromium on
+   * Windows rounds faces with embedded bitmaps to whole pixels): the run was
+   * laid out and drawn from the size-proportional advances of {@link font} at
+   * a reference em, so measuring or laying out {@link font} directly would
+   * disagree with the drawn glyphs. `font` is that reference-em shorthand and
+   * `scale` maps its measurements onto this run's CSS px; overlays measure and
+   * lay out the run's text with it. */
+  referenceFont?: Readonly<{ font: string; scale: number }>;
+  /** Canvas `lang` (BCP 47) the run was laid out and drawn in, when its
+   * §17.3.2.20 language was applied: language-specific glyph forms can change
+   * advances, so overlays measure the run's text in it too. */
+  lang?: string;
+  /** Native Canvas tracking pitch in CSS px for horizontal text. */
   letterSpacingPx?: number;
+  /** Where each glyph cluster of `text` lies, from the layout's retained
+   * geometry: UTF-16 offsets `[start, end)` in `text` and whether the cluster
+   * reads right to left. Each cluster has two intervals along the run, in
+   * CSS px from `x`: its advance box `x`/`width`, from its pen to the next
+   * pen (tracking included), for the caret, hit testing and selection; and
+   * its glyph box `glyphX`/`glyphWidth`, where its paint operation draws its
+   * glyph (its drawn advance, a floored condensed glyph and a centred
+   * vertical-text cell included), for find highlights, comment highlights
+   * and clip visibility. The glyph box is listed only where it differs from
+   * the advance box. The run's final cluster carries `trackingExcluded` when
+   * its box already leaves out the tracking after it (a fitted run). Across
+   * the run a glyph is painted in the run's font box
+   * ({@link highlightBounds}) unless the cluster carries
+   * `glyphY`/`glyphHeight`, its own interval across the run from the run's
+   * top, in CSS px: a vertical-text cell drawn centred on its column, or a
+   * tate-chu-yoko character. A tate-chu-yoko character stands upright across
+   * the run: both boxes span the run's cell along it, and `y`/`height` place
+   * its advance box across the run. Overlays use these instead of measuring
+   * text. */
+  clusterBoxes?: readonly Readonly<{
+    start: number; end: number; x: number; width: number; rtl: boolean; trackingExcluded?: true;
+    glyphX?: number; glyphWidth?: number;
+    y?: number; height?: number;
+    glyphY?: number; glyphHeight?: number;
+  }>[];
   /** CSS transform used by the overlay for vertical-page text. */
   transform?: string;
   /** Resolved external or internal hyperlink target. */
   hyperlink?: HyperlinkTarget;
   /** True for an ECMA-376 §17.3.2.10 tate-chu-yoko run. */
   eastAsianVert?: boolean;
+  /** Set on an entry that stands for inline content without text: a tab
+   *  (`'tab'`) or an inline picture, chart, equation or drawing
+   *  (`'object'`). `text` is empty, `x`/`y`/`w`/`h` are the box it occupies
+   *  on its line, and `sourceRunIndex` its source run, so a reader that marks
+   *  a range of source runs (a comment) covers it with the text around it.
+   *  `font` and `fontSize` carry no meaning. */
+  inlineContent?: 'tab' | 'object';
+  /** Every clip the run is painted under (a table cell, an exact-height
+   *  row, a text box), outermost first, turned clips included; the run is
+   *  visible only where all of them overlap. Each is placed like
+   *  {@link highlightBounds}: `x`/`y` is the canvas CSS px position of its
+   *  top-left corner, `width`/`height` lie along its own axes, and
+   *  `transform` (about that corner) orients it. A clip with `rects` is
+   *  their union instead of its whole box (a VML text box's text
+   *  rectangles); each is given as offsets along the clip's axes from its
+   *  corner. These are the logical clips; the Canvas widens a cell's clip
+   *  to whole device pixels. An overlay that nests one `overflow:hidden`
+   *  container per clip (cut to `rects` where present), as the viewer's
+   *  text, find and comment layers do, has the browser clip the run exactly
+   *  for any transform or responsive resize. Positions and lengths are
+   *  written in percentages of the page, so an overlay must be resized with
+   *  the page's aspect ratio, as the page itself is: scale the canvas and its
+   *  overlay layer uniformly (for example a CSS width with `height:auto`);
+   *  scaling one axis alone distorts a turned clip. Absent for an unclipped
+   *  run. */
+  clips?: readonly Readonly<DocxClipRegion>[];
 }
 
 export interface RenderPageOptions {
@@ -1717,9 +2091,16 @@ export interface RenderPageOptions {
    *  renders the document's FINAL state: deleted (`w:del`) and moved-away
    *  (`w:moveFrom`) content is hidden, insertions and moved-in (`w:moveTo`)
    *  content renders as plain text. `true` renders the MARKUP view:
-   *  insertions/moveTo are underlined and deletions/moveFrom struck through in
-   *  a stable per-author colour, with a vertical change bar in the margin next
-   *  to changed lines. Selects layout geometry (hiding deletions changes line
+   *  insertions are underlined and deletions struck through, their text and
+   *  line in a stable per-author colour; a move is drawn with double lines in
+   *  one fixed colour when named move ranges pair its source and destination,
+   *  and otherwise as a deletion and an insertion. A vertical change bar stands
+   *  in the margin next to changed lines. Selects layout geometry (hiding deletions changes line
    *  breaking), so each value is a separate cached layout variant. */
   showTrackedChanges?: boolean;
+  /** Replacement text for the "This document could not be displayed"
+   *  placeholder page shown when the document's main part failed to parse
+   *  (see {@link DocxDocument.partFailures}). Static text, or a function of the
+   *  failure evaluated on the main thread. Ignored for a healthy document. */
+  errorPlaceholder?: import('@silurus/ooxml-core').ErrorPlaceholderOption<import('./part-failures').DocxPartFailure>;
 }

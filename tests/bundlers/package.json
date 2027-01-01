@@ -1,0 +1,8 @@
+{
+  "name": "ooxml-bundler-consumers",
+  "private": true,
+  "description": "Bundlers for scripts/packed-bundler-consumers.mjs. Locked apart from the workspace, whose Vite and Storybook would otherwise resolve webpack as a peer.",
+  "dependencies": {
+    "webpack": "5.113.0"
+  }
+}

@@ -1,3 +1,5 @@
+import { safeUtf16Prefix } from './utf16-prefix.js';
+
 /**
  * Small browser-viewer mechanics shared by the format packages. This module is
  * intentionally an internal subpath: it owns DOM/canvas lifecycle facts, never
@@ -25,16 +27,6 @@ function boundedSelectionLimit(value: number | undefined, maximum: number, name:
     throw new RangeError(`${name} must be a finite non-negative number.`);
   }
   return Math.min(maximum, Math.floor(requested));
-}
-
-function safeUtf16Prefix(value: string, maxCodeUnits: number): string {
-  let end = Math.min(value.length, maxCodeUnits);
-  if (end > 0 && end < value.length) {
-    const previous = value.charCodeAt(end - 1);
-    const next = value.charCodeAt(end);
-    if (previous >= 0xD800 && previous <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) end--;
-  }
-  return value.slice(0, end);
 }
 
 function* descendantTextNodes(root: Node): Iterable<Text> {
@@ -100,7 +92,13 @@ export function readBoundedNativeTextSelection<TLocator>(
   root: HTMLElement,
   selection: Selection | null,
   locatorForRun: (run: HTMLElement) => TLocator | null,
-  options: Readonly<{ maxChars?: number; maxLocators?: number }> = {},
+  options: Readonly<{
+    maxChars?: number;
+    maxLocators?: number;
+    /** Identity of a locator: elements whose locators share a key (pieces of
+     * one run) count once against `maxLocators` and are reported once. */
+    locatorKey?: (locator: TLocator) => string;
+  }> = {},
 ): BoundedNativeTextSelection<TLocator> | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const selectionSurfaces = [
@@ -125,6 +123,7 @@ export function readBoundedNativeTextSelection<TLocator>(
     options.maxLocators, MAX_NATIVE_TEXT_SELECTION_LOCATORS, 'maxRunLocators',
   );
   const locators: TLocator[] = [];
+  const seenLocatorKeys = new Set<string>();
   let locatorOverflow = false;
   // Keep at most two look-ahead code units: one proves overflow and the second
   // lets safeUtf16Prefix observe a surrogate pair at the public boundary.
@@ -138,8 +137,14 @@ export function readBoundedNativeTextSelection<TLocator>(
     if (!selected) continue;
     const locator = locatorForRun(candidate);
     if (locator === null) continue;
-    if (locators.length >= maxLocators) locatorOverflow = true;
-    else locators.push(structuredClone(locator));
+    const key = options.locatorKey?.(locator);
+    if (key !== undefined && seenLocatorKeys.has(key)) {
+      // Another piece of a located run: its text only.
+    } else if (locators.length >= maxLocators) locatorOverflow = true;
+    else {
+      if (key !== undefined) seenLocatorKeys.add(key);
+      locators.push(structuredClone(locator));
+    }
     if (retainedTextLength < retainThrough) {
       retainedTextLength = appendSelectedRunText(
         textChunks, retainedTextLength, candidate, ranges, retainThrough,
@@ -258,6 +263,7 @@ export function createCanvasElementOutlineLayer(
   if (!enabled) return null;
   const ownerDocument = wrapper.ownerDocument ?? document;
   const layer = ownerDocument.createElement('div');
+  layer.setAttribute('data-overlay', 'element');
   layer.style.cssText = ELEMENT_OUTLINE_LAYER_STYLE;
   wrapper.appendChild(layer);
   return layer;
@@ -285,7 +291,8 @@ export function renderCanvasElementOutline(
   layer.appendChild(frame);
 }
 
-/** DOM containers only; each format remains responsible for overlay contents. */
+/** DOM containers only; each format remains responsible for overlay contents.
+ * data-overlay identifies each role independently of sibling order or loading UI. */
 export class CanvasOverlayHost {
   readonly textLayer: HTMLDivElement | null;
   readonly highlightLayer: HTMLDivElement;
@@ -299,13 +306,50 @@ export class CanvasOverlayHost {
     const ownerDocument = wrapper.ownerDocument ?? document;
     this.textLayer = enableTextSelection ? ownerDocument.createElement('div') : null;
     if (this.textLayer) {
+      this.textLayer.setAttribute('data-overlay', 'text');
       this.textLayer.style.cssText = TEXT_LAYER_STYLE;
       wrapper.appendChild(this.textLayer);
     }
     this.highlightLayer = ownerDocument.createElement('div');
+    this.highlightLayer.setAttribute('data-overlay', 'highlight');
     this.highlightLayer.style.cssText = HIGHLIGHT_LAYER_STYLE;
     wrapper.appendChild(this.highlightLayer);
     this.elementLayer = createCanvasElementOutlineLayer(wrapper, enableElementSelection);
+  }
+}
+
+/** Shared DOM lifecycle; formats supply their existing visual progress contents. */
+export class CanvasLoadingIndicator {
+  readonly layer: HTMLDivElement;
+  readonly status: HTMLDivElement;
+
+  constructor(wrapper: HTMLElement, private readonly message: string) {
+    const ownerDocument = wrapper.ownerDocument ?? document;
+    this.layer = ownerDocument.createElement('div');
+    this.layer.style.cssText =
+      'position:absolute;inset:0;display:none;align-items:center;justify-content:center;' +
+      'background:rgba(255,255,255,0.72);pointer-events:none;z-index:4;';
+    this.layer.setAttribute('aria-hidden', 'true');
+    wrapper.appendChild(this.layer);
+
+    // A live region must already be in the accessibility tree when its text
+    // changes. Keep it separate from the display:none visual surface, empty at
+    // rest, and clipped rather than hidden so later loading episodes announce.
+    this.status = ownerDocument.createElement('div');
+    this.status.setAttribute('role', 'status');
+    this.status.setAttribute('aria-live', 'polite');
+    this.status.setAttribute('aria-atomic', 'true');
+    this.status.style.cssText =
+      'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;' +
+      'clip:rect(0 0 0 0);white-space:nowrap;border:0;pointer-events:none;' +
+      'user-select:none;-webkit-user-select:none;';
+    wrapper.appendChild(this.status);
+  }
+
+  setLoading(loading: boolean): void {
+    this.layer.style.display = loading ? 'flex' : 'none';
+    const text = loading ? this.message : '';
+    if (this.status.textContent !== text) this.status.textContent = text;
   }
 }
 

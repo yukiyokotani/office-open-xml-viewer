@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { vi, afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
@@ -12,7 +12,7 @@ import { attachDocumentLayoutRuntime, documentLayoutRuntimeOf } from './layout/r
 import { layoutFingerprint } from './layout/invariants.js';
 import { normalizeLayoutOptions } from './layout/options.js';
 import { layoutDocumentProgressively } from './layout/progressive.js';
-import { setDocumentLayoutValidation } from './layout/validation-policy.js';
+import { setDocumentLayoutValidation } from './testing/validation-policy.js';
 import type { DeepReadonly, DocumentLayout } from './layout/types.js';
 import type { LayoutVariantStore } from './layout/variant-store.js';
 import { DocxDocument } from './document.js';
@@ -70,7 +70,8 @@ describe('progressive layout handover', () => {
   });
 
   it('serves provisional pages, then the authoritative layout', async () => {
-    const { source, services, retained } = retain('plain', 300);
+    // Five pages: the preview stops before the authoritative last page.
+    const { source, services, retained } = retain('plain', 80);
     const store = retained.layoutVariants;
     const layoutOptions = normalizeLayoutOptions(undefined, DEFAULT_CURRENT_DATE_MS);
 
@@ -98,8 +99,8 @@ describe('progressive layout handover', () => {
     expect(store.defaultLayout.pages.length).toBe(full.pages.length);
 
     const blocking = paginateBody(
-      layoutSourceStore(syntheticDocxModel('plain', { paragraphs: 300 })).bodyLayoutInput,
-      createLayoutServices(layoutSourceStore(syntheticDocxModel('plain', { paragraphs: 300 }))),
+      layoutSourceStore(syntheticDocxModel('plain', { paragraphs: 80 })).bodyLayoutInput,
+      createLayoutServices(layoutSourceStore(syntheticDocxModel('plain', { paragraphs: 80 }))),
       layoutOptions,
     );
     expect(layoutFingerprint(store.defaultLayout as DocumentLayout))
@@ -156,6 +157,7 @@ describe('progressive layout handover', () => {
         options: typeof layoutOptions,
         expected: DeepReadonly<DocumentLayout> | null,
         next: DeepReadonly<DocumentLayout>,
+        provisional: boolean,
       ): DeepReadonly<DocumentLayout> | null;
     };
     const publications = document as unknown as MainPublicationHarness;
@@ -164,6 +166,7 @@ describe('progressive layout handover', () => {
       layoutOptions,
       null,
       prefix,
+      true,
     );
     expect(retainedPrefix).not.toBeNull();
 
@@ -177,6 +180,7 @@ describe('progressive layout handover', () => {
       layoutOptions,
       retainedPrefix,
       full,
+      false,
     )).not.toBeNull();
     lifecycle.complete = true;
     expect(document.getBookmarkPage('later-bookmark')).toBeGreaterThan(0);
@@ -296,3 +300,5 @@ describe('progressive layout handover', () => {
     expect(services).toBeDefined();
   });
 });
+
+vi.mock('./layout/validation-policy.js', () => ({ documentLayoutValidationEnabled: vi.fn(() => true) }));

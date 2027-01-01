@@ -171,3 +171,58 @@ describe('canonical retained row height — paragraph indent affects wrap (§17.
     expect(h2).toBeGreaterThan(h1 * 1.8);
   });
 });
+
+describe('vertical merge interior border footprint (WORD_VERTICAL_MERGE_INTERIOR_BORDER_FOOTPRINT)', () => {
+  const single = { width: 0.5, color: null, style: 'single' };
+  const mergedCell = (vMerge: boolean, bottom: typeof single | null) => ({
+    ...cellWith(para('A', 0)),
+    vMerge,
+    borders: { top: null, bottom, left: null, right: null, insideH: null, insideV: null },
+  }) as unknown as DocTableCell;
+  // The rows hold their own height, as in the Word controls. Without one, only
+  // the merged text would set the last row, and it stands on the border too.
+  const plainRow = () => ({ ...rowWith(para('A', 0)), rowHeight: 20, rowHeightRule: 'atLeast' }) as DocTableRow;
+  const advances = (restartBottom: typeof single | null, continuationBottom: typeof single | null) =>
+    layoutBodyTableRowAdvances({
+      ...table(),
+      rows: [plainRow(),
+        { ...plainRow(), cells: [mergedCell(true, restartBottom)] },
+        { ...plainRow(), cells: [mergedCell(false, continuationBottom)] },
+        plainRow()],
+    } as DocTable, SECTION, makeMeasureContext());
+
+  it('charges the first merged cell\'s own bottom border to the next row although no rule is drawn', () => {
+    const none = advances(null, null);
+    const restart = advances(single, null);
+    expect(restart[1]).toBeCloseTo(none[1]!, 10);
+    expect(restart[2]).toBeCloseTo(none[2]! + 0.5, 10);
+    expect(restart[3]).toBeCloseTo(none[3]!, 10);
+  });
+
+  it('takes the border off the growth of the last row where the merged text sets it', () => {
+    // Word: 12 lines of 20pt beside six 20pt rows with 3pt borders end at 240pt.
+    const text = Array<string>(12).fill('WORD ALPHA').join(' ');
+    const merge = (bottom: typeof single | null) => layoutBodyTableRowAdvances({
+      ...table(),
+      rows: [
+        { ...plainRow(), cells: [{ ...mergedCell(true, bottom), content: cellWith(para(text, 0)).content }] },
+        { ...plainRow(), cells: [mergedCell(false, bottom)] },
+        { ...plainRow(), cells: [mergedCell(false, null)] },
+        plainRow(),
+      ],
+    } as DocTable, SECTION, makeMeasureContext());
+    const none = merge(null);
+    const ruled = merge({ width: 3, color: null, style: 'single' } as unknown as typeof single);
+    expect(none[2]).toBeGreaterThan(26);
+    expect(ruled.slice(0, 2)).toEqual([20, 23]);
+    expect(ruled[0]! + ruled[1]! + ruled[2]!).toBeCloseTo(none[0]! + none[1]! + none[2]!, 10);
+  });
+
+  it('charges nothing inside the merge for a border on the last constituent only', () => {
+    const none = advances(null, null);
+    const terminal = advances(null, single);
+    expect(terminal[2]).toBeCloseTo(none[2]!, 10);
+    // The terminal border is the rule between the merge and the next row.
+    expect(terminal[3]).toBeCloseTo(none[3]! + 0.5, 10);
+  });
+});

@@ -8,12 +8,14 @@
   <canvas id="main-canvas"></canvas>
   <canvas id="worker-canvas"></canvas>
   <script type="module">
-    import { XlsxWorkbook } from '/src/index.ts';
+    import { XlsxWorkbook, googleFonts } from '/src/index.ts';
     import { math } from '@ooxml-test-math-renderer';
     import { threeD } from '@ooxml-test-three-d-renderer';
     import { regionMap } from '@ooxml-test-region-map-renderer';
+    import { chartEx } from '@ooxml-test-chart-ex-renderer';
 
     const params = new URLSearchParams(location.search);
+    const regionalFormat = params.get('regionalFormat') ?? undefined;
     const name = params.get('xlsx') ?? 'demo/sample-1';
     const sheet = Math.max(0, parseInt(params.get('sheet') ?? '0', 10));
     const viewport = {
@@ -25,6 +27,9 @@
     const width = 1280;
     const height = 720;
     const dpr = 1;
+    // Freeze panes are a caller option (the viewer passes the sheet's pane).
+    const freezeRows = Math.max(0, parseInt(params.get('freezeRows') ?? '0', 10));
+    const freezeCols = Math.max(0, parseInt(params.get('freezeCols') ?? '0', 10));
     try {
       const resp = await fetch(`/${name}.xlsx`);
       if (!resp.ok) throw new Error(`fetch ${name}.xlsx -> ${resp.status}`);
@@ -38,13 +43,13 @@
         bmp.close();
       };
 
-      const renderers = { math, threeD, regionMap };
-      const main = await XlsxWorkbook.load(buf.slice(0), { useGoogleFonts: true, ...renderers });
-      paint('main-canvas', await main.renderViewportToBitmap(sheet, viewport, { width, height, dpr }));
+      const renderers = { math, threeD, regionMap, chartEx };
+      const main = await XlsxWorkbook.load(buf.slice(0), { fonts: [googleFonts()], regionalFormat, ...renderers });
+      paint('main-canvas', await main.renderViewportToBitmap(sheet, viewport, { width, height, dpr, freezeRows, freezeCols }));
       main.destroy();
 
-      const wk = await XlsxWorkbook.load(buf.slice(0), { mode: 'worker', useGoogleFonts: true, ...renderers });
-      paint('worker-canvas', await wk.renderViewportToBitmap(sheet, viewport, { width, height, dpr }));
+      const wk = await XlsxWorkbook.load(buf.slice(0), { mode: 'worker', fonts: [googleFonts()], regionalFormat, ...renderers });
+      paint('worker-canvas', await wk.renderViewportToBitmap(sheet, viewport, { width, height, dpr, freezeRows, freezeCols }));
 
       // Exercises the worker `parseSheet` round-trip that getWorksheet /
       // resolveValidationList depend on. Rendering uses the worker's internal

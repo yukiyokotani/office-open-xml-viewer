@@ -49,10 +49,12 @@ describe('categoryLabelAnchorFraction', () => {
       fraction: 0.25,
       textAlign: 'left',
     });
-    expect(categoryLabelAnchorFraction(2, 3, false, false, 'ctr')).toEqual({
-      fraction: 0.875,
-      textAlign: 'center',
-    });
+  });
+
+  it('centers the end labels of a mid-category axis on their points', () => {
+    expect(categoryLabelAnchorFraction(0, 3, false, false, 'ctr')).toEqual({ fraction: 0, textAlign: 'center' });
+    expect(categoryLabelAnchorFraction(2, 3, false, false, 'ctr')).toEqual({ fraction: 1, textAlign: 'center' });
+    expect(categoryLabelAnchorFraction(0, 3, false, true, 'ctr')).toEqual({ fraction: 1, textAlign: 'center' });
   });
 
   it('keeps authored left/right physical after axis reversal', () => {

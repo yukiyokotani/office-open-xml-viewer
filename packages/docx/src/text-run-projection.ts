@@ -1,4 +1,5 @@
-import { canvasFontString, PT_TO_PX } from '@silurus/ooxml-core';
+import { canvasFontString, PT_TO_PX, referenceTextFont } from '@silurus/ooxml-core';
+import type { TextAdvanceLookup } from '@silurus/ooxml-core';
 import type { DocxTextRunInfo } from './renderer.js';
 import {
   composeAffine,
@@ -13,6 +14,11 @@ import { cssTransformFor } from './paint/affine.js';
 
 export interface TextRunsForPageOptions {
   readonly scale: number;
+  /** Layout measurement's reference-advance decisions (core
+   * reference-advances.ts). A run whose shorthand layout planned at the
+   * reference em is projected with `referenceFont`; absent, runs keep the
+   * plain `font` contract. */
+  readonly textAdvances?: TextAdvanceLookup;
 }
 
 export interface SelectedTextRunsForPageOptions {
@@ -22,27 +28,88 @@ export interface SelectedTextRunsForPageOptions {
    *  variant as paint (see RenderPageOptions.showTrackedChanges). */
   readonly showTrackedChanges?: boolean;
   readonly width?: number;
+  readonly textAdvances?: TextAdvanceLookup;
 }
 
 function projectTextRun(
-  geometry: TextRunGeometry,
+  // A text run, or a tab or inline object of its line (text-index.ts).
+  geometry: TextRunGeometry | ReturnType<typeof textRunGeometryForPage>[number],
   pointToCss: Matrix2DData,
+  textAdvances: TextAdvanceLookup | undefined,
+  displayScale: Matrix2DData,
 ): DocxTextRunInfo {
+  const inlineScale = Math.hypot(pointToCss.a, pointToCss.b);
+  const blockScale = Math.hypot(pointToCss.c, pointToCss.d);
+  const transform = cssTransformFor(pointToCss);
+  // Every paint clip, placed like highlightBounds with its own orientation.
+  const clips = Object.freeze(geometry.clips.map((paintClip) => {
+    const clipToCss = composeAffine(displayScale, paintClip.pointToPage);
+    const clipCorner = mapAffinePoint(clipToCss, paintClip.bounds);
+    const clipTransform = cssTransformFor(clipToCss);
+    const clipInline = Math.hypot(clipToCss.a, clipToCss.b);
+    const clipBlock = Math.hypot(clipToCss.c, clipToCss.d);
+    return Object.freeze({
+      x: clipCorner.xPt,
+      y: clipCorner.yPt,
+      width: paintClip.bounds.widthPt * clipInline,
+      height: paintClip.bounds.heightPt * clipBlock,
+      ...(clipTransform ? { transform: clipTransform } : {}),
+      // A union clip's rectangles, as offsets along its axes from its corner.
+      ...(paintClip.rects ? {
+        rects: Object.freeze(paintClip.rects.map((rect) => Object.freeze({
+          x: (rect.xPt - paintClip.bounds.xPt) * clipInline,
+          y: (rect.yPt - paintClip.bounds.yPt) * clipBlock,
+          width: rect.widthPt * clipInline,
+          height: rect.heightPt * clipBlock,
+        }))),
+      } : {}),
+    });
+  }));
+  if (!('placement' in geometry)) {
+    // A tab or inline object as a run without text: the box it occupies on
+    // its line, for readers that mark a range of source runs.
+    const corner = mapAffinePoint(pointToCss, geometry.bounds);
+    const height = geometry.bounds.heightPt * blockScale;
+    return {
+      ...(geometry.source ? { source: { ...geometry.source, path: [...geometry.source.path] } } : {}),
+      ...(geometry.paragraphId !== undefined ? { paragraphId: geometry.paragraphId } : {}),
+      ...(geometry.sourceRunIndex !== undefined ? { sourceRunIndex: geometry.sourceRunIndex } : {}),
+      inlineContent: geometry.inlineContent,
+      text: '',
+      x: corner.xPt,
+      y: corner.yPt,
+      w: geometry.bounds.widthPt * inlineScale,
+      h: height,
+      fontSize: height,
+      font: `normal 400 ${height}px sans-serif`,
+      ...(transform ? { transform } : {}),
+      ...(clips.length > 0 ? { clips } : {}),
+    };
+  }
   const { placement } = geometry;
   const origin = mapAffinePoint(pointToCss, placement.bounds);
   const highlightOrigin = placement.highlightBounds
     ? mapAffinePoint(pointToCss, placement.highlightBounds)
     : undefined;
-  const inlineScale = Math.hypot(pointToCss.a, pointToCss.b);
-  const blockScale = Math.hypot(pointToCss.c, pointToCss.d);
-  const transform = cssTransformFor(pointToCss);
-  const letterSpacingPt = placement.paintOps[0]?.letterSpacingPt ?? 0;
-  return {
-    source: {
-      story: geometry.source.story,
-      storyInstance: geometry.source.storyInstance,
-      path: [...geometry.source.path],
-    },
+  const letterSpacingPt = placement.letterSpacingPt;
+  const font = canvasFontString(
+    placement.fontRoute,
+    placement.fontSizePt * blockScale,
+    placement.fontWeight,
+    placement.fontStyle,
+  );
+  // A run layout measured and paint drew at the reference em (core
+  // reference-advances.ts) is laid out by overlays at that em too: the host
+  // grid-fits this face, so the browser's own layout of `font` would not
+  // follow the drawn advances. Other runs keep the plain `font` contract.
+  const reference = textAdvances?.planned(canvasFontString(
+    placement.fontRoute,
+    placement.fontSizePt,
+    placement.fontWeight,
+    placement.fontStyle,
+  )) ? referenceTextFont(font) : null;
+  const run: DocxTextRunInfo = {
+    ...(geometry.source ? { source: { ...geometry.source, path: [...geometry.source.path] } } : {}),
     ...(geometry.paragraphId !== undefined
       ? { paragraphId: geometry.paragraphId }
       : {}),
@@ -50,7 +117,11 @@ function projectTextRun(
       ? { sourceRunIndex: placement.sourceRunIndex }
       : {}),
     direction: placement.direction,
-    text: placement.text,
+    // ECMA-376 §17.3.3.29: the conditional glyph is a layout opportunity,
+    // not an added source character. Preserve its owner/geometry for callers
+    // while copy/find receive logical text. Ordinary '-' remains unchanged.
+    ...(placement.optionalHyphenGlyph ? { optionalHyphenGlyph: true as const } : {}),
+    text: placement.optionalHyphenGlyph ? '' : placement.text,
     x: origin.xPt,
     y: origin.yPt,
     w: placement.bounds.widthPt * inlineScale,
@@ -67,19 +138,36 @@ function projectTextRun(
       }),
     } : {}),
     fontSize: placement.fontSizePt * blockScale,
-    font: canvasFontString(
-      placement.fontRoute,
-      placement.fontSizePt * blockScale,
-      placement.fontWeight,
-      placement.fontStyle,
-    ),
+    font,
+    ...(reference ? { referenceFont: reference } : {}),
     ...(letterSpacingPt !== 0
       ? { letterSpacingPx: letterSpacingPt * inlineScale }
       : {}),
+    ...(placement.optionalHyphenGlyph ? {} : {
+      clusterBoxes: geometry.clusterBoxes.map((box) => ({
+        start: box.start, end: box.end, x: box.xPt * inlineScale, width: box.widthPt * inlineScale, rtl: box.rtl,
+        ...(box.trackingExcluded ? { trackingExcluded: true as const } : {}),
+        // The glyph box, where it is not the advance box.
+        ...(Math.abs(box.glyphXPt - box.xPt) > 1e-9 || Math.abs(box.glyphWidthPt - box.widthPt) > 1e-9
+          ? { glyphX: box.glyphXPt * inlineScale, glyphWidth: box.glyphWidthPt * inlineScale } : {}),
+        ...(box.crossPt !== undefined && box.crossWidthPt !== undefined
+          ? { y: box.crossPt * blockScale, height: box.crossWidthPt * blockScale } : {}),
+        // The glyph's interval across the run, where it is neither the
+        // advance box's nor the run's font box.
+        ...(box.glyphCrossPt !== undefined && box.glyphCrossWidthPt !== undefined
+          && (box.crossPt === undefined || Math.abs(box.glyphCrossPt - box.crossPt) > 1e-9
+            || Math.abs(box.glyphCrossWidthPt - box.crossWidthPt!) > 1e-9)
+          ? { glyphY: box.glyphCrossPt * blockScale, glyphHeight: box.glyphCrossWidthPt * blockScale } : {}),
+      })),
+    }),
     ...(transform ? { transform } : {}),
     ...(placement.hyperlink ? { hyperlink: placement.hyperlink } : {}),
     ...(placement.tateChuYoko ? { eastAsianVert: true } : {}),
+    ...(clips.length > 0 ? { clips } : {}),
   };
+  // (The Canvas language the run was drawn in, only where one was applied.)
+  if (placement.fontRoute.lang !== undefined) run.lang = placement.fontRoute.lang;
+  return run;
 }
 
 export function textRunsForPage(
@@ -91,10 +179,12 @@ export function textRunsForPage(
     throw new RangeError(`Text projection scale must be positive: ${options.scale}`);
   }
   const displayScale = scaleAffine(options.scale);
-  return textRunGeometryForPage(layout, pageIndex).map((geometry) => (
+  return textRunGeometryForPage(layout, pageIndex, 'line-content').map((geometry) => (
     projectTextRun(
       geometry,
       composeAffine(displayScale, geometry.pointToPage),
+      options.textAdvances,
+      displayScale,
     )
   ));
 }
@@ -113,5 +203,8 @@ export function textRunsForSelectedPage(
   const scale = (
     options.width ?? selected.page.geometry.widthPt * PT_TO_PX
   ) / selected.page.geometry.widthPt;
-  return textRunsForPage(selected.layout, pageIndex, { scale });
+  return textRunsForPage(selected.layout, pageIndex, {
+    scale,
+    ...(options.textAdvances ? { textAdvances: options.textAdvances } : {}),
+  });
 }

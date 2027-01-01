@@ -58,7 +58,10 @@ function visibleFragments(
   authoredDash: readonly number[],
   authoredOffset = 0,
 ): ProjectedStrokePoint[][] | null {
-  const dash = authoredDash.filter(value => Number.isFinite(value) && value > EPSILON);
+  // A dash of no length is a dot of its caps, so it stays as a short piece.
+  const dash = authoredDash
+    .map((value, index) => value === 0 && index % 2 === 0 ? 0.01 : value)
+    .filter(value => Number.isFinite(value) && value > EPSILON);
   if (dash.length === 0) return points.length >= 2 ? [[...points]] : [];
   if (dash.length % 2 === 1) dash.push(...dash);
   const fragments: ProjectedStrokePoint[][] = [];

@@ -40,6 +40,7 @@ describe('PptxPresentation resource-policy wiring', () => {
       maxArchiveEntryBytes: null,
       maxTotalInflatedBytes: 512,
       maxArchiveEntries: 18,
+      internalLimitScale: 4,
     } as const;
 
     await (
@@ -47,7 +48,7 @@ describe('PptxPresentation resource-policy wiring', () => {
         _parse(
           data: ArrayBuffer,
           resourcePolicy: typeof policy,
-          useGoogleFonts: boolean,
+          fonts: unknown,
           timeout: number,
           onUsage: (usage: unknown) => void,
           renderers?: unknown,

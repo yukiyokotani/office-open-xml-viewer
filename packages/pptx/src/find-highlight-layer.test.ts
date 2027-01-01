@@ -67,6 +67,19 @@ const W = 7;
 const measureForFont = () => (s: string) => s.length * W;
 
 describe('buildPptxHighlightLayer', () => {
+  it('gives a match in a frame without height the height of its line, unclipped', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    // Two lines hanging from a rule: the second begins below the first.
+    const runs = [0, 12].map((inShapeY) => run({ inShapeY, shapeY: 200, shapeH: 0 }));
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, runs,
+      runs.map((_, runIndex) => ({ slices: [{ runIndex, start: 0, end: 1 }], active: false })) as PptxHighlightMatch[],
+      400, 400, () => (text) => text.length * 10);
+    const [frame] = layer.children;
+    expect(frame.style).toMatchObject({ top: '48.5%', height: '3%', overflow: 'visible' });
+    expect(frame.children.map((box) => [box.style.top, box.style.height])).toEqual([['50%', '100%'], ['150%', '100%']]);
+  });
+
   it('places a box inside the shape div at inShapeX + slice extent', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
     const layer = makeEl('div');
@@ -168,5 +181,59 @@ describe('buildPptxHighlightLayer', () => {
     buildPptxHighlightLayer(layer as unknown as HTMLDivElement, [], [], 100, 100, measureForFont);
     expect(layer.innerHTML).toBe('');
     expect(layer.children).toHaveLength(0);
+  });
+});
+
+
+describe('physical table-cell horizontal clipping in find highlights', () => {
+  // The renderer clips neither the text of a shape nor that of a vertical cell.
+  it('clips no box at the frame of a flat shape or of turned text', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const runs = [run({ shapeH: 2 }), run({ textBodyRotation: 90, tableCell: { row: 0, column: 0 } })];
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, runs,
+      runs.map((_, runIndex) => ({ slices: [{ runIndex, start: 0, end: 1 }], active: false })),
+      720, 540, () => (s) => s.length * 10);
+    expect(layer.children.map((frame) => frame.style.overflow)).toEqual(['visible', 'visible']);
+  });
+
+  it('gives upright digits their advance and shares the line between the two', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const digits = { ...run({ text: '12', inShapeX: 20, inShapeY: 10, w: 40, h: 30, shapeW: 100, shapeH: 100 }), __upright: true };
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, [digits],
+      [[0, 2], [0, 1], [1, 2]].map(([start, end]) => ({ slices: [{ runIndex: 0, start, end }], active: false })),
+      720, 540, () => (s) => s.length * 10);
+    // The first digit stands left on the slide, which is below in turned text.
+    expect(layer.children[0].children.map(({ style }) => [style.left, style.width, style.top, style.height])).toEqual([
+      ['20%', '40%', '10%', '30%'], ['20%', '40%', '25%', '15%'], ['20%', '40%', '10%', '15%'],
+    ]);
+  });
+
+  it('clips the cell x axis inside the frame transform and preserves vertical overflow', () => {
+    vi.stubGlobal('document', { createElement: makeEl });
+    const layer = makeEl('div');
+    const runs = [run({ text: 'AAAAAAAA', shapeW: 60, shapeH: 80,
+      cellHorzOverflow: 'clip', rotation: 30, shapeFlipH: true })];
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, runs,
+      [{ slices: [{ runIndex: 0, start: 0, end: 8 }], active: true }],
+      720, 540, measureForFont);
+    const frame = layer.children[0];
+    expect(frame.style.overflowX).toBe('clip');
+    expect(frame.style.overflowY).toBe('visible');
+    expect(frame.style.transform).toBe('rotate(30deg) scale(-1, 1)');
+    expect(frame.children[0].style.width).toBe(`${56 / 60 * 100}%`);
+  });
+
+  it('separates clip and overflow cells even when their frame geometry matches', () => {
+    vi.stubGlobal('document', { createElement: makeEl });
+    const layer = makeEl('div');
+    const runs = [run({ cellHorzOverflow: 'clip' }), run({ cellHorzOverflow: 'overflow' })];
+    buildPptxHighlightLayer(layer as unknown as HTMLDivElement, runs,
+      [{ slices: [{ runIndex: 0, start: 0, end: 1 }, { runIndex: 1, start: 0, end: 1 }], active: false }],
+      720, 540, measureForFont);
+    expect(layer.children).toHaveLength(2);
+    expect(layer.children[0].style.overflowX).toBe('clip');
+    expect(layer.children[1].style.overflow).toBe('visible');
   });
 });

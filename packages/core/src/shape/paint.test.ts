@@ -7,6 +7,7 @@ import {
   fillCanProduceVisiblePixels,
   resolveFill,
 } from './paint.js';
+import { resolveStrokeGeometry } from './stroke-geometry.js';
 import type { Stroke } from '../types/common.js';
 
 // hexToRgba is the colour pipeline's exit point: the pptx parser resolves a
@@ -36,6 +37,11 @@ describe('hexToRgba', () => {
   it('applies the alpha argument only to 6-char hex', () => {
     expect(hexToRgba('FFFF00', 0.5)).toBe('rgba(255,255,0,0.5)');
   });
+});
+
+it('takes a miter limit of 0 and a negative line width', () => {
+  expect(resolveStrokeGeometry({ color: '000000', width: 2, miterLimit: 0 }, 1).miterLimit).toBe(1);
+  expect(resolveStrokeGeometry({ color: '000000', width: -2 }, 1).lineWidth).toBe(0.5);
 });
 
 describe('fillCanProduceVisiblePixels', () => {
@@ -124,7 +130,7 @@ describe('DrawingML gradient geometry', () => {
     return { ctx, calls };
   }
 
-  it('scales the linear vector by the fill dimensions (§20.1.8.41)', () => {
+  it('applies the inverse transpose of the frame scale to a scaled linear angle (§20.1.8.41)', () => {
     const { ctx, calls } = gradientContext();
     resolveFill({
       fillType: 'gradient',
@@ -134,26 +140,69 @@ describe('DrawingML gradient geometry', () => {
       scaled: true,
     }, ctx, 0, 0, 200, 100);
 
-    expect(calls[0].kind).toBe('linear');
-    expect(calls[0].args).toHaveLength(4);
-    [0, 0, 200, 100].forEach((value, index) => {
-      expect(calls[0].args[index]).toBeCloseTo(value);
-    });
+    // direction (cos/200, sin/100) normalised = (1, 2)/sqrt(5); the length is
+    // the frame projected on it, so the 45 degree iso-colour line is the
+    // anti-diagonal of the frame.
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(Math.atan2(2, 1) * 180 / Math.PI);
+    expect(Math.hypot(x1 - x0, y1 - y0)).toBeCloseTo(200 * Math.cos(Math.atan2(2, 1)) + 100 * Math.sin(Math.atan2(2, 1)));
+    expect((x0 + x1) / 2).toBeCloseTo(100);
+    expect((y0 + y1) / 2).toBeCloseTo(50);
   });
 
-  it('uses the authored path focus and tile rectangles', () => {
+  it('matches a measured PowerPoint axial direction for a wide text frame', () => {
+    const { ctx, calls } = gradientContext();
+    resolveFill({
+      fillType: 'gradient',
+      stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+      angle: 45,
+      gradType: 'linear',
+      scaled: true,
+    }, ctx, 0, 0, 226.4, 48);
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(78.0, 0);
+  });
+
+  it('matches the measured PowerPoint direction for 30 degrees on a 377.6x96 frame', () => {
+    const { ctx, calls } = gradientContext();
+    resolveFill({
+      fillType: 'gradient',
+      stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+      angle: 30,
+      gradType: 'linear',
+      scaled: true,
+    }, ctx, 0, 0, 377.6, 96);
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(66.2, 0);
+  });
+
+  it('keeps the plain angle when scaled is not set', () => {
+    const { ctx, calls } = gradientContext();
+    resolveFill({
+      fillType: 'gradient',
+      stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+      angle: 45,
+      gradType: 'linear',
+    }, ctx, 0, 0, 200, 100);
+    const [x0, y0, x1, y1] = calls[0].args;
+    expect(Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI).toBeCloseTo(45);
+  });
+
+  it('uses the authored circle focus and tile rectangles', () => {
     const { ctx, calls } = gradientContext();
     resolveFill({
       fillType: 'gradient',
       stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
       angle: 0,
       gradType: 'radial',
-      path: 'rect',
+      path: 'circle',
       tileRect: { l: 0.5 },
       fillToRect: { l: 0.25, r: 0.25, t: 0.5, b: 0.5 },
     }, ctx, 0, 0, 200, 100);
 
-    expect(calls[0]).toEqual({ kind: 'radial', args: [150, 50, 0, 150, 50, 50] });
+    expect(calls[0].kind).toBe('radial');
+    expect(calls[0].args.slice(0, 5)).toEqual([150, 50, 0, 150, 50]);
+    expect(calls[0].args[5]).toBeCloseTo(Math.hypot(50, 50));
   });
 
   it('counter-rotates a non-shape-rotating gradient', () => {
@@ -169,6 +218,15 @@ describe('DrawingML gradient geometry', () => {
     [0, 50, 100, 50].forEach((value, index) => {
       expect(calls[0].args[index]).toBeCloseTo(value);
     });
+  });
+
+  it('counter-rotates a radial focus about the fill box centre', () => {
+    const { ctx, calls } = gradientContext();
+    resolveFill({ fillType: 'gradient', stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+      angle: 0, gradType: 'radial', path: 'circle', rotWithShape: false,
+      fillToRect: { l: 0.75, r: 0.25, t: 0.5, b: 0.5 },
+    }, ctx, 0, 0, 200, 100, 90);
+    [100, 0, 0, 100, 0].forEach((value, index) => expect(calls[0].args[index]).toBeCloseTo(value));
   });
 
   it('does not allocate a repeating pattern for an all-zero tileRect', () => {
@@ -241,6 +299,18 @@ describe('DrawingML gradient geometry', () => {
       expect(result).not.toBeNull();
       expect(allocations).toEqual([{ width: 100, height: 100 }, { width: 200, height: 100 }]);
       expect(matrix).toMatchObject({ a: 1, d: 1, e: 100, f: 0 });
+      const fixed = resolveFill({
+        fillType: 'gradient', gradType: 'radial', path: 'circle', angle: 0,
+        stops: [{ position: 0, color: '000000' }, { position: 1, color: 'FFFFFF' }],
+        tileRect: { l: 0.5 }, flip: 'x', rotWithShape: false,
+      }, ctx, 0, 0, 200, 100, 90);
+      expect(fixed).not.toBeNull();
+      expect(matrix?.a).toBeCloseTo(0);
+      expect(matrix?.b).toBeCloseTo(-1);
+      expect(matrix?.c).toBeCloseTo(1);
+      expect(matrix?.d).toBeCloseTo(0);
+      expect(matrix?.e).toBeCloseTo(50);
+      expect(matrix?.f).toBeCloseTo(50);
     } finally {
       Object.defineProperty(globalThis, 'OffscreenCanvas', {
         configurable: true,
@@ -345,10 +415,10 @@ describe('applyStroke dash patterns (§20.1.10.49 ST_PresetLineDashVal)', () => 
   });
 
   it('scales the dash pattern by the pixel line width', () => {
-    // sysDash relative pattern is [4, 2]; lw = width(2) * emuPerPx(3) = 6.
+    // sysDash relative pattern is [3, 1]; lw = width(2) * emuPerPx(3) = 6.
     const { ctx, lastDash } = makeStrokeMock();
     applyStroke(ctx, strokeWith('sysDash'), 3);
-    expect(lastDash()).toEqual([24, 12]);
+    expect(lastDash()).toEqual([18, 6]);
   });
 
   it('carries a round VML endcap so a zero-length dash renders as a dot', () => {
@@ -396,15 +466,27 @@ describe('applyStroke dash patterns (§20.1.10.49 ST_PresetLineDashVal)', () => 
     expect(lastDash()).toEqual([2.5, 1.5]);
   });
 
+  it('joins a line that states no join round', () => {
+    const { ctx, lastJoin } = makeStrokeMock();
+    applyStroke(ctx, { color: '#000000', width: 2 }, 1);
+    expect(lastJoin()).toBe('round');
+  });
+
+  it('takes the miter limit of 8 of the Office applications when the line states none', () => {
+    const { ctx, lastMiterLimit } = makeStrokeMock();
+    applyStroke(ctx, { color: '#000000', width: 2, lineJoin: 'miter' }, 1);
+    expect(lastMiterLimit()).toBe(8);
+  });
+
   it('applies the authored join and miter limit', () => {
     const { ctx, lastJoin, lastMiterLimit } = makeStrokeMock();
     applyStroke(ctx, {
       color: '#000000',
       width: 2,
       lineJoin: 'miter',
-      miterLimit: 8,
+      miterLimit: 4,
     }, 1);
     expect(lastJoin()).toBe('miter');
-    expect(lastMiterLimit()).toBe(8);
+    expect(lastMiterLimit()).toBe(4);
   });
 });

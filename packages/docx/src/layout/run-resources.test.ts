@@ -1,3 +1,4 @@
+import { buildDocxCompatProfile } from './compat-profile.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import { acquireParagraphLayout, layoutParagraph, sliceParagraphLayout } from './paragraph.js';
@@ -124,6 +125,7 @@ function acquireRuns(
   runs: readonly unknown[],
   pathIndex: number,
   id: string,
+  lineSpacing: ParagraphLayoutContext['lineSpacing'] = null,
 ) {
   const paragraph = {
     alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
@@ -136,7 +138,7 @@ function acquireRuns(
     source: runSource,
     flowDomainId: 'body',
     ordinaryFlow: true,
-    context: sameParagraphContext,
+    context: { ...sameParagraphContext, lineSpacing },
     placement: {
       startYPt: 10,
       paragraphXPt: 10,
@@ -206,6 +208,7 @@ function acquireSameParagraph(
     },
     measurer: { context: sameParagraphMeasureContext, fontFamilyClasses: {} },
     environment: {
+      compat: buildDocxCompatProfile({ compatibilityMode: 15 }),
       pageIndex: 0, totalPages: 1, documentHasEastAsianText: false,
       pageWritingMode: overrides?.pageWritingMode ?? (
         overrides?.verticalPageFrame ? 'vertical-rl' : 'horizontal-tb'
@@ -306,6 +309,17 @@ describe('paragraph run resource projection', () => {
     expect(JSON.stringify(node)).not.toContain('imagePath');
   });
 
+  it('leaves the leading of the math font above an equation and nothing below it', () => {
+    const math = { type: 'math', nodes: [], display: true, fontSize: 10, resourceKey: 'math:leading' };
+    const [line] = acquireRuns([math], 2, 'math-leading').lines;
+    // The picture is .8em + .2em; the line adds .15em on top.
+    expect(line.advancePt).toBeCloseTo(11.5);
+    expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(9.5);
+    // Double spacing adds one line of the font, not a second equation.
+    const [double] = acquireRuns([math], 2, 'math-double', { rule: 'auto', value: 2 }).lines;
+    expect(double.advancePt).toBeCloseTo(21.5);
+  });
+
   it('retains anchored placement and wrap geometry when the drawing resource is unavailable', () => {
     const occurrenceId = 'unavailable-anchor';
     const anchor = sameParagraphAnchor(occurrenceId, {
@@ -363,19 +377,26 @@ describe('paragraph run resource projection', () => {
     const vertical = acquireSameParagraph(anchor, { verticalPageFrame: true });
     const horizontal = acquireSameParagraph(anchor);
 
+    // `word-vertical-section-flow-anchor-frames`: the column positionH
+    // starts at the physical image of the paragraph's block-start edge
+    // (x = 300 - 10), so the 82 pt offset lands at physical x = 372, i.e.
+    // logical y = 300 - 372 - 30.
     expect(vertical.drawings[0]).toMatchObject({
       orientation: 'upright-physical',
-      flowBounds: { xPt: 10, yPt: 178, widthPt: 20, heightPt: 30 },
-      transform: { a: 0, b: -1, c: 1, d: 0, e: 20, f: 193 },
+      flowBounds: { xPt: 10, yPt: -102, widthPt: 20, heightPt: 30 },
+      transform: { a: 0, b: -1, c: 1, d: 0, e: 20, f: -87 },
     });
     expect(vertical.drawings[0]?.commands[0]).toMatchObject({
       kind: 'resource', resourceKind: 'image',
       rect: { xPt: -15, yPt: -10, widthPt: 30, heightPt: 20 },
     });
     expect(vertical.drawings[0]?.commands[0]).not.toHaveProperty('orientation');
+    // Both physical references follow the anchor paragraph in a vertical
+    // frame: paragraph positionV on the logical inline axis and the column
+    // positionH, which starts at the paragraph, on the logical block axis.
     expect(vertical.drawings[0]?.anchorLayer).toMatchObject({
       horizontalOwnership: 'host',
-      verticalOwnership: 'page',
+      verticalOwnership: 'host',
     });
     expect(horizontal.drawings[0]?.anchorLayer).toMatchObject({
       horizontalOwnership: 'page',
@@ -398,7 +419,7 @@ describe('paragraph run resource projection', () => {
     const wrapped = acquireSameParagraph(square);
     const unwrapped = acquireSameParagraph(none);
 
-    expect(wrapped.lines.length).toBeGreaterThan(unwrapped.lines.length);
+    expect(wrapped.lines[0]?.bounds.yPt).toBeGreaterThan(unwrapped.lines[0]!.bounds.yPt);
     expect(wrapped.advancePt).toBeGreaterThan(unwrapped.advancePt);
     expect(wrapped.drawings).toHaveLength(1);
     expect(wrapped.exclusions).toHaveLength(1);
@@ -429,7 +450,7 @@ describe('paragraph run resource projection', () => {
     expect(left.exclusions[0]).toMatchObject({ wrapSide: 'left' });
     expect(right.exclusions[0]).toMatchObject({ wrapSide: 'right' });
     expect(largest.exclusions[0]).toMatchObject({ wrapSide: 'largest' });
-    expect(left.lines[0]?.bounds.yPt).toBe(10);
+    expect(left.lines[0]?.bounds.yPt).toBe(41);
     expect(largest.lines.map((line) => line.bounds)).toEqual(left.lines.map((line) => line.bounds));
     expect(right.lines[0]?.bounds.yPt).toBeGreaterThanOrEqual(41);
   });
@@ -827,19 +848,6 @@ describe('paragraph run resource projection', () => {
         origin: { xPt: 22, yPt: expect.any(Number) },
       }),
     ]);
-
-    const hangingFloat = acquireVariant({
-      alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: -10,
-      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
-      runs: [text('hanging text')],
-    }, { ...context, firstIndentPt: -10 }, 'hanging-float', 120, [{
-      id: 'left-float', wrap: 'square', bounds: { xPt: 10, yPt: 10, widthPt: 30, heightPt: 20 },
-      polygon: [{ xPt: 10, yPt: 10 }, { xPt: 40, yPt: 10 }, { xPt: 40, yPt: 30 }, { xPt: 10, yPt: 30 }],
-    }]);
-    const hangingLine = hangingFloat.lines[0]!;
-    const hangingText = hangingLine.placements.find((placement) => placement.kind === 'text');
-    expect(hangingLine.bounds.xPt).toBe(30);
-    expect(hangingText?.origin.xPt).toBe(30);
 
     const math = acquireVariant({
       alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,

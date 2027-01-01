@@ -1,16 +1,14 @@
-import { resolveCjkFallback, type CjkFallback, type CjkLang } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type CjkLang, type MathRenderer, type ModelSource } from '@silurus/ooxml-core';
 import {
   dropDecodedBitmapCache,
   dropSvgImageCache,
   OoxmlResourceLimitError,
   type OoxmlResourceUsageSnapshot,
 } from '@silurus/ooxml-core';
-import type { Presentation, Slide } from '@silurus/ooxml-pptx';
+import type { Presentation, Slide, TableRowHeightRule } from '@silurus/ooxml-pptx';
 import {
   decodeOoxmlResourceUsage,
   parseResourceLimitError,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   type PullSessionCommand,
   type PullSessionResponse,
   type OoxmlResourceMetricsSession,
@@ -28,8 +26,13 @@ import {
 } from '@silurus/ooxml-pptx/internal/session';
 import { InProcessPullTransport } from '@silurus/ooxml-core/internal/in-process-pull-transport';
 import type { OoxmlNodeSessionOptions } from './session-options.ts';
+import { toUint8 } from './input-normalization.ts';
 import type { NodeCanvasFactory, NodeCanvasLike } from './render.ts';
 import { createLazyWasmModule, resolveWasm } from './wasm-loader.ts';
+import { applyTableRowHeightRule, markParsedPptxSlide } from './pptx-parsed-slides.ts';
+import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
+
+const ABORT_MESSAGE = 'PPTX presentation session was aborted';
 
 const getPptxWasmModule = createLazyWasmModule(() => resolveWasm(
     import.meta.url,
@@ -38,7 +41,32 @@ const getPptxWasmModule = createLazyWasmModule(() => resolveWasm(
   ));
 
 /** Options for the bounded Node presentation session. */
-export type OpenPptxPresentationOptions = OoxmlNodeSessionOptions & { cjkFallback?: CjkFallback };
+export type OpenPptxPresentationOptions = OoxmlNodeSessionOptions & {
+  cjkFallback?: CjkFallback;
+  /**
+   * Opt-in OMML equation engine for `renderSlide`, as in the browser: pass
+   * `math` of the separate `@silurus/ooxml/math` entry. It needs a global
+   * `Path2D` of the canvas package behind `factory`. Without the option,
+   * equations are left out; an equation that cannot be converted, for example
+   * without `Path2D`, shows its authored preview or a placeholder.
+   */
+  math?: MathRenderer;
+  /**
+   * Opt-in model source for presentation input that is not an OOXML package (a
+   * `ModelSource<'pptx'>`). When its `claim()` accepts the bytes, it opens them
+   * in this realm; otherwise the ordinary OOXML path runs unchanged.
+   */
+  legacyPpt?: ModelSource<'pptx'>;
+  /**
+   * Opt-in model source for OpenDocument presentation input (a `ModelSource<'pptx'>`, such as the
+   * one an OpenDocument companion package exports). It is asked after
+   * `legacyPpt`; when its `claim()` accepts the raw bytes it opens them through its
+   * own module, otherwise the ordinary OOXML path runs unchanged. A source for
+   * another format is a `TypeError`. Omitting this option imports and runs
+   * nothing extra.
+   */
+  odp?: ModelSource<'pptx'>;
+};
 
 export interface PptxSessionRenderOptions {
   readonly width?: number;
@@ -86,6 +114,11 @@ async function openPptxPresentationImpl(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenPptxPresentationOptions = {},
 ): Promise<PptxPresentationSessionImpl> {
+  const regionalFormat = resolveRegionalFormat(options.regionalFormat);
+  if (__OOXML_MODEL_SOURCES__ && (options.legacyPpt !== undefined || options.odp !== undefined)) {
+    const { openPptxSource } = await import('./pptx-model-source.ts');
+    return openPptxSource(buffer, options, getPptxWasmModule, regionalFormat);
+  }
   const cjkFallback = resolveCjkFallback(options.cjkFallback);
   const acquired = await acquirePptxNodeSession(toUint8(buffer), getPptxWasmModule(), options);
   return new PptxPresentationSessionImpl(
@@ -95,10 +128,15 @@ async function openPptxPresentationImpl(
     acquired.metrics,
     options.signal,
     cjkFallback,
+    regionalFormat,
+    true,
+    undefined,
+    acquired.internalLimitScale,
+    options.math,
   );
 }
 
-class PptxPresentationSessionImpl implements PptxPresentationSession {
+export class PptxPresentationSessionImpl implements PptxPresentationSession {
   readonly slideCount: number;
   readonly slideWidth: number;
   readonly slideHeight: number;
@@ -117,10 +155,7 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
     this.getPartInternal(path, mimeType, (archive) => archive.extract_image(path));
   private readonly fetchMedia = (path: string): Promise<Blob> =>
     this.getPartInternal(path, 'application/octet-stream', (archive) => archive.extract_media(path));
-  private readonly rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly rawParts: BoundedRawPartCache;
 
   constructor(
     private readonly closeArchive: () => void,
@@ -129,7 +164,18 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
     private readonly metrics: OoxmlResourceMetricsSession,
     private readonly signal?: AbortSignal,
     private readonly cjkFallback?: CjkLang,
+    private readonly regionalFormat = resolveRegionalFormat(),
+    /** Slides come from this package's own parser, so their text colour
+     * chains are fully resolved (issue #1989). A model source passes false
+     * and keeps the 0.89.7 theme or `defaultTextColor` fallback. */
+    private readonly parsedTextChain = true,
+    /** Row sizing of the source option that claimed the input, applied to
+     * every table of the slides (applyTableRowHeightRule). */
+    private readonly tableRowHeightRule: TableRowHeightRule | undefined = undefined,
+    internalLimitScale = 1,
+    private readonly math?: MathRenderer,
   ) {
+    this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this.slideCount = bootstrap.slideCount;
     this.slideWidth = bootstrap.slideWidth;
     this.slideHeight = bootstrap.slideHeight;
@@ -142,11 +188,12 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
       () => undefined,
     );
     this.slideClient = new PptxSlidePullClient({
+      internalLimitScale,
       slideCount: this.slideCount,
       transport: this.transport,
       open: async (slideIndex, identity) => {
         this.slidePull.reserveOpen(identity);
-        await this.slidePull.open(slideIndex, identity);
+        await this.slidePull.open(slideIndex, identity, internalLimitScale);
       },
       onUsage: (usage) => {
         this.usage = usage;
@@ -176,13 +223,13 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
   async getImage(path: string, mimeType: string): Promise<Blob> {
     this.assertOpen();
     return this.getPartInternal(path, mimeType, (archive) => archive.extract_image(path))
-      .catch((error: unknown) => this.failOperation(error));
+      .catch((error: unknown) => this.failPartRead(error));
   }
 
   async getMedia(path: string, mimeType = 'application/octet-stream'): Promise<Blob> {
     this.assertOpen();
     return this.getPartInternal(path, mimeType, (archive) => archive.extract_media(path))
-      .catch((error: unknown) => this.failOperation(error));
+      .catch((error: unknown) => this.failPartRead(error));
   }
 
   async renderSlide(
@@ -192,7 +239,7 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
   ): Promise<void> {
     this.assertOpen();
     return this.enqueueRender(async () => {
-      throwIfAborted(this.signal);
+      throwIfAborted(this.signal, ABORT_MESSAGE);
       const { renderSlideNode } = await import('./render.ts');
       const presentation: Presentation = {
         slideWidth: this.slideWidth,
@@ -207,10 +254,12 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
       await renderSlideNode(canvas, presentation, 0, {
         ...options,
         cjkFallback: this.cjkFallback,
+        math: this.math,
+        regionalFormat: this.regionalFormat,
         fetchImage: this.fetchImage,
         fetchMedia: this.fetchMedia,
       });
-      throwIfAborted(this.signal);
+      throwIfAborted(this.signal, ABORT_MESSAGE);
     }).catch((error: unknown) => this.failOperation(error));
   }
 
@@ -225,7 +274,7 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
     let operationError: unknown;
     try {
       for (let index = 0; index < this.slideCount; index += 1) {
-        throwIfAborted(this.signal);
+        throwIfAborted(this.signal, ABORT_MESSAGE);
         const slide = await this.slideClient.load(index);
         if (!slide) throw new Error(`PPTX slide ${index} was not decoded`);
         this.usage ??= await this.slidePull.run(() => readPptxSlideCursorUsage(
@@ -233,6 +282,8 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
         ));
         this.metrics.observeUsage(this.usage);
         this.consumedSlides = index + 1;
+        if (this.parsedTextChain) markParsedPptxSlide(slide);
+        if (this.tableRowHeightRule) applyTableRowHeightRule(slide, this.tableRowHeightRule);
         yield slide;
       }
     } catch (error) {
@@ -293,7 +344,7 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
     extract: (archive: PptxNodeArchive) => Uint8Array,
   ): Promise<Blob> {
     return this.rawParts.get(path, mimeType, () => {
-      throwIfAborted(this.signal);
+      throwIfAborted(this.signal, ABORT_MESSAGE);
       const bytes = extract(this.archive);
       this.refreshResourceUsage();
       return new Blob([bytes as BlobPart], { type: mimeType });
@@ -313,6 +364,15 @@ class PptxPresentationSessionImpl implements PptxPresentationSession {
   private assertOpen(): void {
     if (this.closed) throw new Error('PPTX presentation session is closed');
     if (this.resourceFailure) throw this.resourceFailure;
+  }
+
+  /** A missing part rejects that read alone; only a resource-limit overrun
+   * fails the session. */
+  private failPartRead(error: unknown): never {
+    const normalized = parseResourceLimitError(error) ?? error;
+    if (normalized instanceof OoxmlResourceLimitError) this.failOperation(normalized);
+    // The parser throws a missing entry as a plain string.
+    throw normalized instanceof Error ? normalized : new Error(String(normalized));
   }
 
   private failOperation(error: unknown): never {
@@ -341,13 +401,4 @@ export async function materializePptxPresentation(
   );
 }
 
-function toUint8(buffer: ArrayBuffer | Uint8Array): Uint8Array {
-  return buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer as ArrayBuffer);
-}
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (!signal?.aborted) return;
-  const error = new Error('PPTX presentation session was aborted');
-  error.name = 'AbortError';
-  throw error;
-}
+declare const __OOXML_MODEL_SOURCES__: boolean;

@@ -1,6 +1,12 @@
 export interface ColumnBalanceFragment {
   readonly extentPt: number;
   readonly breakAfter: 'allowed' | 'forbidden' | 'forced';
+  /** What a column that ends after the fragment takes besides its extent: the
+   * closing rule of a table cut there. At most the next fragment's extent. */
+  readonly closingPt?: number;
+  /** What a column that starts with the fragment takes besides its extent: the
+   * outer cell spacing of a table cut there. At most the previous fragment's extent. */
+  readonly openingPt?: number;
 }
 
 export interface ExactColumnBalanceInput {
@@ -28,6 +34,24 @@ export interface ExactColumnBalanceResult {
 export function solveExactColumnBalance(
   input: ExactColumnBalanceInput,
 ): ExactColumnBalanceResult {
+  // ECMA-376 §17.18.4: a column break that ends the balanced content still
+  // advances to the next column. Balance into one fewer column so the break
+  // lands on this page; when interior breaks leave no such partition, the
+  // break follows the last column to the next page (Windows Word 16.0.20430,
+  // #1896 control C5).
+  const last = input.fragments.at(-1);
+  if (last?.breakAfter === 'forced' && input.columnCount > 1) {
+    const reserved = solveColumnBalance({ ...input, columnCount: input.columnCount - 1 });
+    if (reserved) return reserved;
+  }
+  const result = solveColumnBalance(input);
+  if (!result) throw new Error('Authored column breaks exceed the available column frontier');
+  return result;
+}
+
+function solveColumnBalance(
+  input: ExactColumnBalanceInput,
+): ExactColumnBalanceResult | null {
   if (!Number.isInteger(input.columnCount) || input.columnCount <= 0) {
     throw new RangeError('Column count must be a positive integer');
   }
@@ -104,7 +128,8 @@ export function solveExactColumnBalance(
         const start = endpoints[startPosition]!;
         return Math.max(
           previous[startPosition]!,
-          prefixPt[end]! - prefixPt[start]!,
+          prefixPt[end]! - prefixPt[start]! + (input.fragments[start]!.openingPt ?? 0)
+            + (input.fragments[end - 1]!.closingPt ?? 0),
         );
       };
       let selectedPosition = crossing;
@@ -133,9 +158,7 @@ export function solveExactColumnBalance(
       selectedLayer = columns;
     }
   }
-  if (selectedLayer < 0 || !Number.isFinite(targetPt)) {
-    throw new Error('Authored column breaks exceed the available column frontier');
-  }
+  if (selectedLayer < 0 || !Number.isFinite(targetPt)) return null;
 
   const cuts: number[] = [];
   let endPosition = finalPosition;

@@ -1,0 +1,162 @@
+import type { DocxCompatProfile } from './compat-profile.js';
+import { rubyCellOf } from '../line-breaker/ruby-cell.js';
+import type { LayoutLine, LayoutTextSeg } from '../line-layout.js';
+import type { NumberingMarkerShapeInput } from './types.js';
+import type { ParagraphLayoutSource, ParagraphTextBearingRun } from './text.js';
+import type { ParagraphLayoutContext } from '../layout-context.js';
+import { wordSpecifiedTextLineMetrics } from './line-compatibility.js';
+import { sameRouteFaces } from '../line-breaker/font-routes.js';
+
+/** The authored-face class: a native route (the face CSS matching paints for
+ * the authored family), never a caller resource registered as a face. */
+function nativeSourceAdmitted(segment: LayoutTextSeg): boolean {
+  return segment.fontSource === 'native'
+    || (segment.fontSource === undefined && segment.fontRoute?.scope === 'native');
+}
+
+/** Check the complete paragraph once per allocation/retention pass. A later
+ * decorated or non-Latin run must not switch an earlier continuation line to
+ * a different baseline contract. Separate mixed-script/decorated paragraphs
+ * do not establish the homogeneous matrix's rule, even on their ASCII-only
+ * physical lines. Keeping admission paragraph-wide also avoids quadratic
+ * rescans of source runs for long wrapped paragraphs. */
+export function specifiedTextParagraphIsHomogeneous(paragraph: ParagraphLayoutSource, gridActive = false): boolean {
+  // One face for all text runs. Without a document grid the paragraph mark may
+  // name another face of the same size: Windows Word 16.0 #1884 controls
+  // (Times New Roman 12pt text, Arial 12pt mark) keep the same partition as
+  // the homogeneous controls. Grid paragraphs keep the homogeneous admission.
+  const textFamily = gridActive ? paragraph.defaultFontFamily
+    : paragraph.runs.find((run) => run.type === 'text')?.fontFamily ?? paragraph.defaultFontFamily;
+  return paragraph.runs.every(run => {
+    if (run.type === 'field' || run.type === 'math') return false;
+    if (run.type !== 'text') return true;
+    if (!/^[\x20-\x7e]*$/u.test(run.text) || run.bold || run.italic
+      || run.underline || run.strikethrough || run.hyperlink || run.vertAlign
+      || run.position || run.smallCaps || run.allCaps || run.ruby
+      || run.charSpacing || (run.charScale !== undefined && run.charScale !== 100)
+      || (run.fontFamily ?? paragraph.defaultFontFamily) !== textFamily
+      || run.fontSize !== paragraph.defaultFontSize) return false;
+    const fontAxes: ParagraphTextBearingRun = run;
+    // ASCII-only text never selects the East Asian slot (§17.3.2.26); grid
+    // paragraphs keep the homogeneous check of every axis.
+    for (const axis of gridActive
+      ? ['fontFamilyHighAnsi', 'fontFamilyEastAsia', 'fontFamilyCs'] as const
+      : ['fontFamilyHighAnsi', 'fontFamilyCs'] as const) {
+      if (fontAxes[axis] && fontAxes[axis] !== textFamily) return false;
+    }
+    return true;
+  });
+}
+
+/** Evidence gate for the ordinary Latin class in WORD_SPECIFIED_TEXT_LINE_BOX.
+ * Other scripts, mixed text faces/sizes, transformed runs, inline objects,
+ * ruby, decorated text, paragraph marks of another size and non-native
+ * resources retain their existing allocation. Numbered lines and marks of
+ * another face at the same size were measured on Windows (#1884). Only native
+ * routes are admitted, not application-provided SFNT resources registered as
+ * local faces; the line box is the painting face's measured normal line.
+ * This gate covers atLeast and grid auto=1 lines. Turned containers also
+ * retain its earlier homogeneous exact-line partition. */
+export function specifiedTextLineMetrics(
+  line: LayoutLine,
+  context: ParagraphLayoutContext,
+  mark: Pick<ParagraphLayoutSource, 'defaultFontSize' | 'defaultFontFamily' | 'paragraphMarkShapeInput'>,
+  compat: Pick<DocxCompatProfile, 'specifiedTextLineBoxMode' | 'specifiedTextLineBoxMode15'>,
+  vertical = false,
+  markShape?: NumberingMarkerShapeInput,
+  /** Normal box of a first line a taller numbering marker raised. */
+  markerRaisedNormalPt?: number,
+  nonHorizontalContainerFlow = false,
+): Readonly<{ advancePt: number; baselineOffsetPt: number }> | null {
+  const spacing = context.lineSpacing;
+  if (!compat.specifiedTextLineBoxMode || vertical || line.hasRuby === true
+    || spacing?.explicit !== true || spacing.value <= 0
+    || (spacing.rule !== 'atLeast'
+      && !(nonHorizontalContainerFlow && spacing.rule === 'exact' && spacing.value >= 12 && spacing.value <= 30)
+      && !(spacing.rule === 'auto' && spacing.value === 1))) return null;
+  // No-grid auto=1 diagnostics already agree with the established normal-box
+  // path. Only the measured whole-cell grid diagnostic needs this override.
+  if (spacing.rule === 'auto' && !context.lineGrid.active) return null;
+  // This round's hosts have wrap=none. A separate narrow-side-gap Office
+  // counterexample changes the physical partition and its exclusion-conditioned
+  // origin together, so it cannot establish an independent baseline rule.
+  // topY is supplied only by the active wrap oracle, including exploratory
+  // allocation passes before wrapAllocation is published. Keep that complete
+  // class on its existing convergence/placement contract.
+  if (line.topY !== undefined) return null;
+  // Grid-atLeast uses the same normal-box projection as explicit auto=1;
+  // added minimum leading precedes that box, rather than centering the glyph
+  // in the entire minimum. The measured 20pt-grid controls include 24pt/40pt
+  // minima, 10pt/30pt visible text and zero/one/two same-face floating hosts.
+  // A 24pt minimum stays 24pt when the normal box fits, but oversized normal
+  // boxes reserve 40pt/60pt; do not round the authored minimum to grid cells.
+  // Word printing coordinates alternate 40.08/40.08/39.84pt (or a rotation):
+  // a 13-line control totals exactly 480pt, and anchors remain on nominal
+  // point advances. This is device projection, not accumulated layout leading.
+  let first: LayoutTextSeg | undefined;
+  for (const segment of line.segments) {
+    if (!('text' in segment)) return null;
+    if (segment.metricOnly) continue;
+    if (!segment.text) continue;
+    if (!/^[\x20-\x7e]+$/u.test(segment.text) || segment.bold || segment.italic
+      || segment.underline || segment.strikethrough || segment.hyperlink
+      || rubyCellOf(segment) || segment.vertAlign || segment.position || segment.smallCaps
+      || segment.verticalRun || segment.textBoxLineFloor
+      || !nativeSourceAdmitted(segment)) return null;
+    first ??= segment;
+    if ((segment.authoredFontFamily ?? segment.fontFamily) !== (first.authoredFontFamily ?? first.fontFamily)
+      || segment.fontSize !== first.fontSize
+      // One face, whatever language each piece shapes in: the rule reads
+      // the face's line geometry.
+      || (segment.fontRoute?.fingerprint !== first.fontRoute?.fingerprint
+        && ((segment.fontRoute?.lang === undefined && first.fontRoute?.lang === undefined)
+        || !sameRouteFaces(segment.fontRoute, first.fontRoute)))) return null;
+  }
+  // Body acquisition retains the full mark axes on the source paragraph;
+  // shape-text callers may also supply an explicit acquisition input. The
+  // selected Latin mark face alone cannot prove homogeneous script axes.
+  const paragraphMark = mark.paragraphMarkShapeInput ?? markShape;
+  if (paragraphMark && (paragraphMark.weight !== 400 || paragraphMark.style !== 'normal'
+    || paragraphMark.complexScript)) return null;
+  const authoredFamily = first?.authoredFontFamily ?? first?.fontFamily;
+  if (!first || mark.defaultFontSize !== first.fontSize || first.fontSize <= 0
+    || !Number.isFinite(first.fontSize)) return null;
+  if (paragraphMark) {
+    if (paragraphMark.fontSizePt !== first.fontSize) return null;
+  }
+  // The #1884 controls that admitted numbered lines and marks of another face
+  // were mode 15 without a document grid; other paragraphs keep the
+  // homogeneous admission.
+  if (context.lineGrid.active || !compat.specifiedTextLineBoxMode15) {
+    if ('numbering' in mark && (mark as { numbering?: unknown }).numbering) return null;
+    if (mark.defaultFontFamily !== authoredFamily) return null;
+    if (paragraphMark) {
+      for (const family of Object.values(paragraphMark.fonts)) {
+        if (family && family !== authoredFamily) return null;
+      }
+    }
+  }
+  // Host-face/style changes were not part of the homogeneous controls.
+  for (const segment of line.segments) {
+    if ('text' in segment && segment.metricOnly
+      && ((segment.authoredFontFamily ?? segment.fontFamily) !== authoredFamily
+        || segment.bold || segment.italic || !nativeSourceAdmitted(segment))) return null;
+  }
+  if (spacing.rule === 'exact') {
+    return { advancePt: spacing.value, baselineOffsetPt: spacing.value * 4 / 5 };
+  }
+  // The painting face's measured normal box; the homogeneous native gate
+  // above excludes unrelated caller resources. A face without one keeps its
+  // existing allocation.
+  const profile = first.resolvedLineHeightRatio != null && first.resolvedDesignDescentRatio != null
+    ? { lineHeightRatio: first.resolvedLineHeightRatio, designDescentRatio: first.resolvedDesignDescentRatio }
+    : undefined;
+  if (!profile) return null;
+  return wordSpecifiedTextLineMetrics({
+    rule: spacing.rule,
+    value: spacing.value,
+    descentPt: profile.designDescentRatio * first.fontSize,
+    singlePt: Math.max(profile.lineHeightRatio * first.fontSize, markerRaisedNormalPt ?? 0),
+    pitchPt: context.lineGrid.active ? context.lineGrid.pitchPt : null,
+  });
+}

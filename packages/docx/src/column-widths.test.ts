@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { sourceFontLayoutOptions } from './testing/font-sources.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { resolveColumnWidths } from './test-support/renderer-internals.test-support.js';
 import { buildSegments, layoutLines } from './line-layout.js';
@@ -180,10 +181,9 @@ describe('resolveColumnWidths — a tblW=auto table sizes to tcW/content, ignori
       section: {}, body: [], headers: {}, footers: {}, majorFont: 'Calibri',
     } as unknown as DocxDocumentModel;
     const services = createLayoutServices(doc, {
-      useGoogleFonts: true,
-      googleFaces: [{
+      ...sourceFontLayoutOptions(doc, [{
         family: 'Carlito', weight: '400', style: 'normal', status: 'loaded',
-      } as FontFace],
+      }]),
       measureContext: ctx,
     });
     const run = {
@@ -306,11 +306,10 @@ describe('resolveColumnWidths — a tblW=auto table sizes to tcW/content, ignori
       section: {}, body: [], headers: {}, footers: {}, majorFont: 'Calibri',
     } as unknown as DocxDocumentModel;
     const services = createLayoutServices(doc, {
-      useGoogleFonts: true,
-      googleFaces: [
+      ...sourceFontLayoutOptions(doc, [
         { family: 'Carlito', weight: '400', style: 'normal', status: 'loaded' },
         { family: 'Caladea', weight: '400', style: 'normal', status: 'loaded' },
-      ] as FontFace[],
+      ]),
       measureContext: ctx,
     });
     const textRun = (text: string, family: string): DocParagraph['runs'][number] => ({
@@ -334,7 +333,9 @@ describe('resolveColumnWidths — a tblW=auto table sizes to tcW/content, ignori
       runs: [textRun('(', 'Carlito'), textRun('A', 'Caladea')],
     } as DocParagraph;
     const textCell = {
-      ...cell(1, null, 0), content: [{ type: 'paragraph', ...paragraph }],
+      // A positive preference below the content minimum exercises atom
+      // measurement; a zero tcW means auto and retains the saved grid.
+      ...cell(1, null, 1), content: [{ type: 'paragraph', ...paragraph }],
     } as unknown as DocTableCell;
     const t = autofit([row([textCell])], [200]);
     const state = normalizedColumnState({
@@ -384,7 +385,9 @@ describe('resolveColumnWidths — a tblW=auto table sizes to tcW/content, ignori
       }],
     } as DocParagraph;
     const textCell = {
-      ...cell(1, null, 0), content: [{ type: 'paragraph', ...paragraph }],
+      // A positive preference below the content minimum exercises atom
+      // measurement; a zero tcW means auto and retains the saved grid.
+      ...cell(1, null, 1), content: [{ type: 'paragraph', ...paragraph }],
     } as unknown as DocTableCell;
     const t = autofit([row([textCell])], [200]);
     const state = normalizedColumnState({
@@ -422,7 +425,9 @@ describe('resolveColumnWidths — a tblW=auto table sizes to tcW/content, ignori
       }],
     } as DocParagraph;
     const textCell = {
-      ...cell(1, null, 0), content: [{ type: 'paragraph', ...paragraph }],
+      // A positive preference below the content minimum exercises atom
+      // measurement; a zero tcW means auto and retains the saved grid.
+      ...cell(1, null, 1), content: [{ type: 'paragraph', ...paragraph }],
     } as unknown as DocTableCell;
     const t = autofit([row([textCell])], [200]);
     const state = normalizedColumnState({

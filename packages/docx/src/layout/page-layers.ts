@@ -1,5 +1,7 @@
+import { isStoryPagePositionedDrawing } from './story-page-anchors.js';
 import type {
   DrawingLayout,
+  LayoutRect,
   Matrix2DData,
   PageLayerId,
   PageLayerRoot,
@@ -15,6 +17,9 @@ import type {
   TableLayout,
   TextBoxLayout,
 } from './types.js';
+import { noteOwnedBlocks } from './reserved-note-separators.js';
+import { wordExactRowLayoutInCellDrawingClipBounds } from './table-compatibility.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 
 export const PAGE_LAYER_IDS = [
   'background',
@@ -39,6 +44,8 @@ interface DrawingCandidate {
   readonly owner?: ParagraphLayout;
   readonly textBoxes: readonly TextBoxLayout[];
   readonly frames: readonly PagePaintFrame[];
+  readonly hostParagraphClip?: LayoutRect;
+  readonly storyAnchorClip?: LayoutRect;
   readonly layoutTranslationPt: PointPt;
   readonly encounterOrder: number;
   readonly root: PageLayerRoot;
@@ -104,29 +111,37 @@ function visitAnchoredDrawings(
     const noteFrames = node.story.clipBounds
       ? Object.freeze([...frames, clipFrame(node.story.clipBounds)])
       : frames;
-    for (const block of node.story.blocks) {
-      visitAnchoredDrawings(
-        block,
-        root,
-        noteFrames,
-        layoutTranslationPt,
-        candidates,
-      );
-    }
+    // Separator/notice occurrences paint outside the story clip.
+    const visit = (block: PaintNode, blockFrames: typeof frames) => visitAnchoredDrawings(
+      block,
+      root,
+      blockFrames,
+      layoutTranslationPt,
+      candidates,
+    );
+    if (node.leading?.paragraph) visit(node.leading.paragraph, frames);
+    for (const block of node.leading?.followingParagraphs ?? []) visit(block, frames);
+    for (const block of node.story.blocks) visit(block, noteFrames);
+    if (node.trailing?.paragraph) visit(node.trailing.paragraph, frames);
+    for (const block of node.trailing?.followingParagraphs ?? []) visit(block, frames);
     return;
   }
   if (node.kind === 'paragraph') {
-    const paragraphFrames = node.clipBounds
-      ? Object.freeze([...frames, clipFrame(node.clipBounds)])
-      : frames;
     for (const drawing of node.drawings) {
       if (!drawing.anchorLayer) continue;
+      const pagePositioned = isStoryPagePositionedDrawing(drawing);
       candidates.push(Object.freeze({
         drawing,
         owner: node,
         textBoxes: textBoxesForDrawing(node, drawing),
-        frames: Object.freeze([...paragraphFrames]),
-        layoutTranslationPt: Object.freeze({ ...layoutTranslationPt }),
+        // A page-positioned story shape (WORD_STORY_VML_PAGE_POSITION; a
+        // note shape carried by a table cell paragraph) is resolved in the
+        // page frame: none of its table, cell or paragraph clips and
+        // transforms (a rotated cell included) apply to it.
+        frames: Object.freeze(pagePositioned ? [] : [...frames]),
+        ...(!pagePositioned && node.clipBounds ? { hostParagraphClip: node.clipBounds } : {}),
+        layoutTranslationPt: Object.freeze(pagePositioned
+          ? { xPt: 0, yPt: 0 } : { ...layoutTranslationPt }),
         encounterOrder: candidates.length,
         root,
       }));
@@ -196,26 +211,88 @@ function visitTableAnchoredDrawings(
     : frames;
   for (const row of table.rows) {
     for (const cell of row.cells) {
-      const ownsContinuationPaint = 'visualMergeOwnership' in cell
-        && cell.visualMergeOwnership === 'continuation';
+      const ownsContinuationPaint = cell.visualMergeOwnership === 'continuation';
       if (cell.verticalMerge === 'continue' && !ownsContinuationPaint) continue;
       const cellFrames = cell.clipBounds
         ? Object.freeze([...tableFrames, clipFrame(cell.clipBounds)])
         : tableFrames;
+      if (cell.verticalText) {
+        // ECMA-376 §17.4.72: anchored content inside a rotated cell follows
+        // the cell's local-to-table rotation.
+        const rotatedFrames = Object.freeze([
+          ...cellFrames,
+          Object.freeze({ kind: 'transform' as const, transform: cell.verticalText.transform }),
+        ]);
+        const firstCandidate = candidates.length;
+        for (const block of cell.blocks) {
+          visitPlacedTableChild(
+            block.layout,
+            { xPt: cell.contentBounds.xPt, yPt: block.offsetPt },
+            root,
+            rotatedFrames,
+            layoutTranslationPt,
+            candidates,
+          );
+        }
+        for (let index = firstCandidate; index < candidates.length; index += 1) {
+          const candidate = candidates[index]!;
+          if (!candidate.drawing.anchorLayer?.escapesRotatedCellClip) continue;
+          candidates[index] = Object.freeze({
+            ...candidate,
+            frames: Object.freeze([...tableFrames, ...candidate.frames.slice(cellFrames.length)]),
+          });
+        }
+        continue;
+      }
+      // Two retained anchor facts change a cell paragraph's drawing here.
+      // `word-layout-in-cell-reference-box` (cellTopVertical): an overlay
+      // aligned in the cell box is placed from the cell content top, the
+      // block origin of the cell coordinates its paragraph was acquired in,
+      // and not through its paragraph, which the cell's vAlign and the
+      // paragraph spacing move (table-pagination.ts rowPagePlacement gives
+      // its text box story the same origin).
+      // WORD_CELL_CONTENT_CLIP (exactRowBlockClip): the drawing takes only
+      // the block interval of the exact-row clip; the story anchors of its
+      // text boxes (painted outside the box, WORD_STORY_VML_PAGE_POSITION)
+      // keep the whole clip, in the paragraph coordinates the drawing's
+      // frames end in. Every anchored drawing of a body, header, footer or
+      // note table is painted from this plan; a table painted directly (in
+      // a text box story) holds neither, because its anchors are inline
+      // (word-story-anchor-inline) or page-positioned
+      // (WORD_STORY_VML_PAGE_POSITION).
+      const cellContentTopPt = cell.contentBounds.yPt - (cell.blockShiftPt ?? 0);
+      let blockClipFrames: readonly PagePaintFrame[] | undefined;
       for (const block of cell.blocks) {
-        visitPlacedTableChild(
-          block.layout,
-          {
-            xPt: cell.contentBounds.xPt
-              + (block.layout.kind === 'table' ? block.layout.flowBounds.xPt : 0),
-            yPt: cell.flowBounds.yPt + block.offsetPt
-              + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
-          },
-          root,
-          cellFrames,
-          layoutTranslationPt,
-          candidates,
-        );
+        const firstCandidate = candidates.length;
+        const placement = tableCellBlockPlacement(cell, block);
+        visitPlacedTableChild(block.layout, placement, root, cellFrames, layoutTranslationPt, candidates);
+        if (block.layout.kind !== 'paragraph') continue;
+        const dxPt = placement.xPt - block.layout.flowBounds.xPt;
+        const paragraphDyPt = placement.yPt - block.layout.flowBounds.yPt;
+        for (let index = firstCandidate; index < candidates.length; index += 1) {
+          const candidate = candidates[index]!;
+          const layer = candidate.drawing.anchorLayer;
+          const dyPt = layer?.cellTopVertical ? cellContentTopPt : paragraphDyPt;
+          const blockClip = cell.clipBounds && layer?.exactRowBlockClip ? cell.clipBounds : undefined;
+          // A page-positioned story shape carries no frames.
+          if (candidate.frames.length === 0 || (dyPt === paragraphDyPt && !blockClip)) continue;
+          if (blockClip) {
+            blockClipFrames ??= Object.freeze([
+              ...tableFrames, clipFrame(wordExactRowLayoutInCellDrawingClipBounds(blockClip)),
+            ]);
+          }
+          candidates[index] = Object.freeze({
+            ...candidate,
+            frames: Object.freeze([...(blockClip ? blockClipFrames! : cellFrames), transformFrame(dxPt, dyPt)]),
+            layoutTranslationPt: Object.freeze({
+              xPt: candidate.layoutTranslationPt.xPt,
+              yPt: candidate.layoutTranslationPt.yPt + dyPt - paragraphDyPt,
+            }),
+            ...(blockClip ? {
+              storyAnchorClip: Object.freeze({ ...blockClip, xPt: blockClip.xPt - dxPt, yPt: blockClip.yPt - dyPt }),
+            } : {}),
+          });
+        }
       }
     }
   }
@@ -243,6 +320,8 @@ function drawingPaintEntry(candidate: DrawingCandidate): PagePaintDrawingEntry {
     ...(candidate.owner ? { ownerNodeId: candidate.owner.id } : {}),
     textBoxes: candidate.textBoxes,
     frames: candidate.frames,
+    ...(candidate.hostParagraphClip ? { hostParagraphClip: candidate.hostParagraphClip } : {}),
+    ...(candidate.storyAnchorClip ? { storyAnchorClip: candidate.storyAnchorClip } : {}),
     layoutTranslationPt: candidate.layoutTranslationPt,
   });
 }
@@ -311,7 +390,7 @@ function retainedNodeRequiresElementBackedVerticalGlyphPaint(
     ));
   }
   if (node.kind === 'textbox' || node.kind === 'note') {
-    return node.story.blocks.some((block) => (
+    return (node.kind === 'note' ? noteOwnedBlocks(node) : node.story.blocks).some((block) => (
       retainedNodeRequiresElementBackedVerticalGlyphPaint(block, seen)
     ));
   }
@@ -331,6 +410,7 @@ function collectRetainedNodeResourceKeys(
   seen.add(node);
   if (node.kind === 'drawing') {
     for (const command of node.commands) {
+      if (command.kind === 'watermark-text' && command.imageResourceKey) keys.add(command.imageResourceKey);
       if (command.kind === 'resource' || command.kind === 'drawingml-image-fill') {
         keys.add(command.resourceKey);
       }
@@ -344,7 +424,8 @@ function collectRetainedNodeResourceKeys(
     return;
   }
   if (node.kind === 'textbox' || node.kind === 'note') {
-    for (const block of node.story.blocks) collectRetainedNodeResourceKeys(block, keys, seen);
+    const blocks = node.kind === 'note' ? noteOwnedBlocks(node) : node.story.blocks;
+    for (const block of blocks) collectRetainedNodeResourceKeys(block, keys, seen);
     return;
   }
   for (const row of node.rows) {

@@ -3,9 +3,7 @@
 // Browsers cannot decode WMF/EMF via `createImageBitmap`, so the renderer falls
 // back to this player for metafile blips. It is a *minimal* WMF interpreter:
 // just enough to rasterize the vector-graphics metafiles that Office embeds for
-// charts and diagrams (e.g. sample-10.docx `word/media/image1.emf`, which —
-// despite the `.emf` extension — is a standard non-placeable WMF whose labels
-// are POLYPOLYGON glyph outlines, not text-out records).
+// charts and diagrams.
 //
 // Format reference: ECMA-376 references WMF/EMF; the byte layout below follows
 // the [MS-WMF] Windows Metafile Format spec.
@@ -16,42 +14,66 @@
 //     param bytes. Loop until function==0x0000 (META_EOF) or bytes exhausted.
 //   - All values little-endian. COLORREF = u32 0x00BBGGRR (low byte = R).
 //
-// Implemented records: SETWINDOWORG, SETWINDOWEXT, SETPOLYFILLMODE,
+// Implemented records: window/viewport org/ext/offset/scale, SAVEDC/RESTOREDC,
+// INTERSECTCLIPRECT/EXCLUDECLIPRECT/OFFSETCLIPRGN, CREATEREGION/SELECTCLIPREGION,
+// SETROP2 (COPYPEN/NOP), SETPOLYFILLMODE,
 // SETTEXTCOLOR, SETTEXTALIGN, CREATEPENINDIRECT, CREATEBRUSHINDIRECT,
 // CREATEFONTINDIRECT, SELECTOBJECT, DELETEOBJECT, POLYLINE, POLYGON,
-// POLYPOLYGON, RECTANGLE, TEXTOUT, STRETCHDIBITS (embedded raster DIB via the
-// shared decoder in ./dib.ts), EOF.
-// Ignored (no-op, skipped by size): ESCAPE, SETROP2, SETBKMODE,
-// SETSTRETCHBLTMODE, SETMAPMODE, DIBBITBLT/DIBSTRETCHBLT (their exact param
-// layout is not decoded here — skipped rather than mis-parsed), and any
-// unrecognized record.
+// POLYPOLYGON, RECTANGLE, MOVETO, LINETO, TEXTOUT and EXTTEXTOUT (with
+// SETBKCOLOR/SETBKMODE/SETTEXTCHAREXTRA/SETTEXTJUSTIFICATION; see ./wmf-text.ts),
+// STRETCHDIBITS, DIBBITBLT and DIBSTRETCHBLT (embedded raster DIB via the
+// shared decoder in ./dib.ts), PATBLT, DIBCREATEPATTERNBRUSH, EOF.
+// Ignored (no-op, skipped by size): SETSTRETCHBLTMODE and any unrecognized
+// record.
 //
-// Shared across the docx, pptx and xlsx renderers (originally docx-only). The
-// device-boundary edge-suppression heuristic (see `deviceInteriorEdges`) is a
-// docx-specific cosmetic-frame workaround, so it is gated behind the
-// `suppressBoundaryFrame` option (default OFF = spec-clean, draws every edge).
-// docx will opt IN (`suppressBoundaryFrame: true`) when it re-points to core
-// (deferred), to preserve its current behavior.
+// Shared across the DOCX, PPTX and XLSX renderers.
 //
 // True EMF (a separate, larger 32-bit format — see {@link isEmf}) is rasterized
 // by the sibling player {@link ./emf.ts}#renderEmfToBitmap, routed from the
 // shared admission boundary in `raster-or-metafile.ts`.
 
-import { decodePackedDib, blitDibToCtx } from './dib.js';
+import { decodePackedDib, blitDibToCtx, dibToCanvas, type DecodedDib } from './dib.js';
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
+import { MAX_METAFILE_CLIP_COMMANDS, OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError } from './pixel-budget.js';
+import { drawWmfText, parseWmfFont, ETO_CLIPPED, ETO_OPAQUE, TA_UPDATECP, type SymbolCoverageCache, type WmfFont } from './wmf-text.js';
 
 // WMF record function codes (the subset we act on; others are skipped by size).
 const META = {
   EOF: 0x0000,
   SETBKMODE: 0x0102,
+  SETBKCOLOR: 0x0201,
+  SETTEXTCHAREXTRA: 0x0108,
+  SETTEXTJUSTIFICATION: 0x020a,
+  CREATEPALETTE: 0x00f7,
+  CREATEPATTERNBRUSH: 0x01f9,
+  DIBCREATEPATTERNBRUSH: 0x0142,
   SETTEXTALIGN: 0x012e,
   SETTEXTCOLOR: 0x0209,
   SETPOLYFILLMODE: 0x0106,
+  SETROP2: 0x0104,
+  SETMAPMODE: 0x0103,
   SETWINDOWORG: 0x020b,
   SETWINDOWEXT: 0x020c,
+  SETVIEWPORTORG: 0x020d,
+  SETVIEWPORTEXT: 0x020e,
+  OFFSETWINDOWORG: 0x020f,
+  OFFSETVIEWPORTORG: 0x0211,
+  SCALEWINDOWEXT: 0x0410,
+  SCALEVIEWPORTEXT: 0x0412,
+  INTERSECTCLIPRECT: 0x0416,
+  EXCLUDECLIPRECT: 0x0415,
+  OFFSETCLIPRGN: 0x0220,
+  CREATEREGION: 0x06ff,
+  SELECTCLIPREGION: 0x012c,
+  SAVEDC: 0x001e,
+  RESTOREDC: 0x0127,
   SELECTOBJECT: 0x012d,
   DELETEOBJECT: 0x01f0,
+  LINETO: 0x0213,
+  MOVETO: 0x0214,
   TEXTOUT: 0x0521,
+  EXTTEXTOUT: 0x0a32,
+  ESCAPE: 0x0626,
   POLYGON: 0x0324,
   POLYLINE: 0x0325,
   POLYPOLYGON: 0x0538,
@@ -59,6 +81,7 @@ const META = {
   CREATEPENINDIRECT: 0x02fa,
   CREATEFONTINDIRECT: 0x02fb,
   CREATEBRUSHINDIRECT: 0x02fc,
+  PATBLT: 0x061d,
   DIBBITBLT: 0x0940,
   DIBSTRETCHBLT: 0x0b41,
   STRETCHDIBITS: 0x0f43,
@@ -133,30 +156,91 @@ interface Pen {
   kind: 'pen';
   stroke: string | null; // null = PS_NULL (no stroke)
   width: number; // device-independent logical width; mapped to ≥1 device px
+  lineWidth: number;
+  lineEligible: boolean;
 }
 interface Brush {
   kind: 'brush';
-  fill: string | null; // null = BS_NULL / hollow (no fill)
+  /** null = BS_NULL / hollow (no fill); a function makes the pattern of a
+   *  pattern brush, null where its bitmap cannot be read. */
+  fill: string | null | ((s: PlayState) => CanvasPattern | null);
 }
-interface Font {
-  kind: 'font';
-  height: number; // |lfHeight|, logical units
-  weight: number; // lfWeight (400 normal, 700 bold)
-  italic: boolean;
-  face: string;
+type Font = WmfFont;
+/** An object a record creates but this player does not interpret (palette,
+ *  pattern brush). It occupies its object-table slot so later indices align. */
+interface OtherObject { kind: 'other' }
+type RectBounds = [number, number, number, number];
+interface Region { kind: 'region'; tree: ClipNode | null; valid: boolean }
+type WmfObject = Pen | Brush | Font | Region | OtherObject;
+// The DC region is independent of both the raster surface and caller clip.
+// An immutable, height-balanced spatial tree owns disjoint rectangle pieces.
+// Saved DCs share untouched subtrees; offsets are O(1), never history replays.
+interface ClipNode {
+  bounds: RectBounds;
+  height: number;
+  children?: readonly [ClipNode, ClipNode];
 }
-type WmfObject = Pen | Brush | Font;
+interface WmfClip {
+  tree: ClipNode | null;
+  dx: number;
+  dy: number;
+  /** Borrow selected scan bands without copying them for every SELECT/SAVEDC. */
+  mapping?: readonly [number, number, number, number];
+}
+const UNBOUNDED_CLIP: WmfClip = {
+  tree: { bounds: [-Infinity, -Infinity, Infinity, Infinity], height: 1 }, dx: 0, dy: 0,
+};
+
+function clipBranch(a: ClipNode, b: ClipNode): ClipNode {
+  return { bounds: [Math.min(a.bounds[0], b.bounds[0]), Math.min(a.bounds[1], b.bounds[1]),
+    Math.max(a.bounds[2], b.bounds[2]), Math.max(a.bounds[3], b.bounds[3])],
+    height: Math.max(a.height, b.height) + 1, children: [a, b] };
+}
+
+/** Persistent AVL concatenation: retain spatial neighbors and logarithmic
+ * tree depth after a rectangle is split or removed. No saved tree is mutated. */
+function joinClip(a: ClipNode | null, b: ClipNode | null): ClipNode | null {
+  if (!a) return b;
+  if (!b) return a;
+  if (a.height > b.height + 1 && a.children) {
+    const [l, r] = a.children;
+    const next = joinClip(r, b) as ClipNode;
+    if (next.height <= l.height + 1) return clipBranch(l, next);
+    const [nl, nr] = next.children as readonly [ClipNode, ClipNode];
+    if (nr.height >= nl.height) return clipBranch(clipBranch(l, nl), nr);
+    const [nll, nlr] = nl.children as readonly [ClipNode, ClipNode];
+    return clipBranch(clipBranch(l, nll), clipBranch(nlr, nr));
+  }
+  if (b.height > a.height + 1 && b.children) {
+    const [l, r] = b.children;
+    const next = joinClip(a, l) as ClipNode;
+    if (next.height <= r.height + 1) return clipBranch(next, r);
+    const [nl, nr] = next.children as readonly [ClipNode, ClipNode];
+    if (nl.height >= nr.height) return clipBranch(nl, clipBranch(nr, r));
+    const [nrl, nrr] = nr.children as readonly [ClipNode, ClipNode];
+    return clipBranch(clipBranch(nl, nrl), clipBranch(nrr, r));
+  }
+  return clipBranch(a, b);
+}
+
+function clipTree(rects: readonly RectBounds[], start = 0, end = rects.length): ClipNode | null {
+  if (start === end) return null;
+  if (end === start + 1) return { bounds: rects[start], height: 1 };
+  const mid = Math.floor((start + end) / 2);
+  return clipBranch(clipTree(rects, start, mid) as ClipNode, clipTree(rects, mid, end) as ClipNode);
+}
 
 /** Inserts an object at the FIRST free slot (lowest index whose slot is empty
  *  or was deleted), mirroring the WMF object-table allocation rule. */
-function insertObject(table: (WmfObject | null)[], obj: WmfObject): void {
-  for (let i = 0; i < table.length; i++) {
-    if (table[i] == null) {
-      table[i] = obj;
-      return;
-    }
+function insertObject(s: PlayState, obj: WmfObject): void {
+  let block = 0;
+  while (s.freeSlots[block] === 0) block++;
+  if (block === s.freeSlots.length) {
+    s.objects.push(obj);
+    return;
   }
-  table.push(obj);
+  s.freeSlots[block]--;
+  s.objects[s.objects.indexOf(null, block * 256)] = obj;
 }
 
 // ── little-endian cursor over the param region of one record ───────────────
@@ -214,142 +298,240 @@ interface PlayState {
   ctx: AnyCtx;
   W: number;
   H: number;
-  // window mapping
+  // Window and viewport mapping (MS-WMF 2.3.5.28–31). The caller supplies
+  // the initial target viewport when the metafile leaves it unspecified.
   orgX: number;
   orgY: number;
   extX: number;
   extY: number;
   haveExt: boolean;
+  vpX: number;
+  vpY: number;
+  vpW: number;
+  vpH: number;
+  clip: WmfClip;
+  clipDirty: boolean;
+  /** Clip work charged so far, for the whole playback (see chargeClipWork). */
+  clipWork: number;
+  mapMode: number;
   // GDI state
   objects: (WmfObject | null)[];
+  /** Empty slots of `objects` in each block of 256, so that a record looks
+   *  at no more than one block. A record names a slot with 16 bits. */
+  freeSlots: Uint16Array;
   curPen: Pen | null;
   curBrush: Brush | null;
   curFont: Font | null;
+  /** Symbol-code coverage of this playback (wmf-text.ts playbackSymbolCoverage). */
+  symbolCoverage: SymbolCoverageCache;
   textColor: string;
+  bkColor: string;
   textAlign: number;
+  charExtra: number;
+  breakCount: number;
+  breakQuotientPx: number;
+  breakErrorPx: number;
   fillRule: CanvasFillRule; // from SETPOLYFILLMODE
+  rop2: number;
+  bkMode: number;
+  unsupported: Set<string>;
+  extTextSafe: boolean;
+  extTextMappingSafe: boolean;
+  currentX: number;
+  currentY: number;
+  currentPositionKnown: boolean;
+  lineStateSafe: boolean;
   drew: boolean;
-  // When true, strokes whose edge lies on the window/device boundary are
-  // suppressed (docx cosmetic-frame heuristic; see deviceInteriorEdges). When
-  // false (spec-clean default), every edge is drawn.
-  suppressBoundaryFrame: boolean;
 }
 
 /** logical → device along X. */
 function mapX(s: PlayState, x: number): number {
-  return (x - s.orgX) * (s.W / s.extX);
+  return s.vpX + (x - s.orgX) * (s.vpW / s.extX);
 }
 /** logical → device along Y. */
 function mapY(s: PlayState, y: number): number {
-  return (y - s.orgY) * (s.H / s.extY);
+  return s.vpY + (y - s.orgY) * (s.vpH / s.extY);
+}
+
+/** MS-WMF 2.1.1.16 / 2.3.5.17: fixed-unit modes ignore window/viewport
+ * extent setters and scalers; origins remain independently adjustable.
+ * Library device policy: Canvas pixels are square, 96 pixels per inch (CSS
+ * reference pixels), not the original metafile author's printer/display DPI.
+ * MM_TEXT is exactly one device pixel. Physical modes have upward-positive Y.
+ * The initial mode is caller-defined; only an authored SETMAPMODE selects one
+ * of these fixed mappings. No machine/OS-dependent device capabilities enter.
+ */
+function setMapMode(s: PlayState, mode: number): void {
+  s.mapMode = mode;
+  if (mode <= 6) {
+    const unitsPerInch = [0, 1, 254, 2540, 100, 1000, 1440][mode];
+    s.extX = unitsPerInch; s.extY = unitsPerInch;
+    s.vpW = mode === 1 ? 1 : 96;
+    s.vpH = mode === 1 ? 1 : -96;
+    s.haveExt = true;
+    s.extTextMappingSafe = true;
+  }
+  adjustIsotropic(s);
+}
+
+/** MS-WMF 2.1.1.16 requires equal physical units in MM_ISOTROPIC and
+ * recommends adjusting the viewport when extents change. On the square-pixel
+ * Canvas device, reduce the larger scale to fit both requested extents, while
+ * preserving each authored axis direction. MM_ANISOTROPIC keeps both scales.
+ */
+function adjustIsotropic(s: PlayState): void {
+  if (s.mapMode !== 7) return;
+  const scale = Math.min(Math.abs(s.vpW / s.extX), Math.abs(s.vpH / s.extY));
+  s.vpW = Math.sign(s.vpW) * Math.abs(s.extX) * scale;
+  s.vpH = Math.sign(s.vpH) * Math.abs(s.extY) * scale;
 }
 
 /** Device line width: scale the logical pen width by |W/extX| and clamp to ≥1
  *  so hairlines stay visible after mapping. */
 function deviceLineWidth(s: PlayState, logicalWidth: number): number {
-  const scale = Math.abs(s.W / s.extX);
+  const scale = Math.abs(s.vpW / s.extX);
   const w = logicalWidth * scale;
   return w >= 1 ? w : 1;
 }
 
-// Tolerance (device px) for treating a mapped coordinate as lying ON a device
-// boundary line. The window→device mapping is a float multiply, so an edge that
-// is logically on the window frame can land at e.g. 0.0000001 or W-0.0000002.
-const BOUNDARY_EPS = 1e-3;
-
-/** Whether a device coordinate lies on either of the two boundary lines `lo`/`hi`
- *  (within BOUNDARY_EPS). Used to detect polygon edges that coincide with the
- *  metafile window/device boundary. */
-function onBoundaryLine(v: number, lo: number, hi: number): boolean {
-  return Math.abs(v - lo) <= BOUNDARY_EPS || Math.abs(v - hi) <= BOUNDARY_EPS;
-}
-
-/**
- * HEURISTIC (not a clean ECMA/GDI rule): a cosmetic (hairline) stroke whose edge
- * coincides with the metafile window/device boundary (x∈{0,W} or y∈{0,H}) is
- * suppressed, because Word does not render a visible frame there — the common
- * case being the full-window "frame rectangle" many authoring tools emit with a
- * 1-device-pixel cosmetic pen.
- *
- * This is NOT GDI's actual clip behavior: GDI's `Rectangle` is half-open and
- * excludes only the RIGHT and BOTTOM edges, not all four; here we drop edges on
- * ALL four boundary lines (x=0, x=W, y=0, y=H). That over-broad drop is the
- * pragmatic point — it removes the cosmetic frame — but it may also drop a
- * legitimate full-window border.
- * TODO: replace with a proper WMF window/viewport clip model ([MS-WMF]); tracked
- * as a follow-up.
- *
- * Returns the list of stroke segments to draw — every polygon edge EXCEPT those
- * whose two endpoints both lie on one boundary line (a vertical edge on x=0 or
- * x=W, or a horizontal edge on y=0 or y=H). A rectangle one pixel inside the
- * surface keeps all four edges; only edges literally on the boundary are dropped.
- */
-function deviceInteriorEdges(
-  s: PlayState,
-  pts: Array<[number, number]>,
-  closed: boolean,
-): Array<[[number, number], [number, number]]> {
-  const segs: Array<[[number, number], [number, number]]> = [];
-  const last = closed ? pts.length : pts.length - 1;
-  for (let i = 0; i < last; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % pts.length];
-    // A vertical edge sitting on x=0 or x=W, or a horizontal edge on y=0 or y=H,
-    // lies on the window/device boundary → suppressed (see the heuristic above).
-    const verticalOnBoundary =
-      Math.abs(a[0] - b[0]) <= BOUNDARY_EPS &&
-      onBoundaryLine(a[0], 0, s.W) &&
-      onBoundaryLine(b[0], 0, s.W);
-    const horizontalOnBoundary =
-      Math.abs(a[1] - b[1]) <= BOUNDARY_EPS &&
-      onBoundaryLine(a[1], 0, s.H) &&
-      onBoundaryLine(b[1], 0, s.H);
-    if (verticalOnBoundary || horizontalOnBoundary) continue;
-    segs.push([a, b]);
-  }
-  return segs;
-}
-
-/** Stroke a polygon/polyline's edges with the current pen. When
- *  `suppressBoundaryFrame` is set, applies the window/device-boundary
- *  suppression heuristic (see deviceInteriorEdges): edges coincident with the
- *  boundary are dropped, and consecutive KEPT edges are emitted as one
- *  continuous sub-path (a dropped edge breaks the chain). When it is NOT set
- *  (the spec-clean default), the full polygon/polyline strokes as a single path
- *  with no edge dropped. */
+/** Draw the whole authored boundary. MS-WMF 3.1.5 defines the clip separately
+ * from the window/viewport mapping; boundary coincidence never removes edges. */
 function strokeEdges(s: PlayState, pts: Array<[number, number]>, closed: boolean): void {
-  if (!s.curPen || s.curPen.stroke == null) return;
-  if (pts.length < 2) return;
+  if (s.rop2 !== 13 || !s.curPen || s.curPen.stroke == null || pts.length < 2) return;
   const { ctx } = s;
   ctx.strokeStyle = s.curPen.stroke;
   ctx.lineWidth = deviceLineWidth(s, s.curPen.width);
-
-  if (!s.suppressBoundaryFrame) {
-    // Spec-clean path: draw every edge as one continuous sub-path.
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    if (closed) ctx.closePath();
-    ctx.stroke();
-    s.drew = true;
-    return;
-  }
-
-  const segs = deviceInteriorEdges(s, pts, closed);
-  if (segs.length === 0) return;
   ctx.beginPath();
-  // Chain consecutive edges that share an endpoint into one sub-path; restart
-  // when the previous edge was dropped (endpoints no longer contiguous).
-  let prevEnd: [number, number] | null = null;
-  for (const [a, b] of segs) {
-    if (!prevEnd || prevEnd[0] !== a[0] || prevEnd[1] !== a[1]) {
-      ctx.moveTo(a[0], a[1]);
-    }
-    ctx.lineTo(b[0], b[1]);
-    prevEnd = b;
-  }
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  if (closed) ctx.closePath();
   ctx.stroke();
   s.drew = true;
+}
+
+/** Map a selected scan band only when it is consumed; subsequent mapping
+ * changes do not move a region already in device space (MS-WMF 2.3.4.9). */
+function clipRect(clip: WmfClip, rect: RectBounds): RectBounds {
+  if (!clip.mapping) return rect;
+  const [sx, sy, tx, ty] = clip.mapping;
+  const x0 = rect[0] * sx + tx; const x1 = rect[2] * sx + tx;
+  const y0 = rect[1] * sy + ty; const y1 = rect[3] * sy + ty;
+  return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+}
+
+/** Commands of one `cutClip` visit, which may split a leaf into four pieces
+ * and rejoin the branches above it: a million visits fit the limit. */
+const CUT_COMMANDS = 8;
+
+/** Charge `commands` of clip work before it is done. Crossing strips cut a
+ * region into the product of their counts, and every drawing record after a
+ * clip change traces all of it. The EMF player has the same limit. */
+function chargeClipWork(s: PlayState, commands: number): void {
+  s.clipWork += commands;
+  if (s.clipWork > MAX_METAFILE_CLIP_COMMANDS) {
+    throw new OoxmlDecodedImageLimitError(
+      'metafile-path-commands', MAX_METAFILE_CLIP_COMMANDS, s.clipWork,
+    );
+  }
+}
+
+/** MS-WMF 2.3.5.2–3: Boolean operations affect the actual device region,
+ * including off-surface pieces that OFFSETCLIPRGN can later bring into view.
+ * Prune disjoint/contained subtrees; copy only affected branches. Work follows
+ * visited live geometry, with at most four pieces per split leaf, rather than
+ * scanning/copying every saved region or replaying a growing operation log.
+ * The implicit region is the plane; the surface/caller clip is applied only at
+ * Canvas emission, never used as a subtraction universe. */
+function cutClip(s: PlayState, node: ClipNode | null, bounds: RectBounds, exclude: boolean): ClipNode | null {
+  if (!node) return null;
+  chargeClipWork(s, CUT_COMMANDS);
+  const [pl, pt, pr, pb] = node.bounds;
+  const il = Math.max(pl, bounds[0]); const it = Math.max(pt, bounds[1]);
+  const ir = Math.min(pr, bounds[2]); const ib = Math.min(pb, bounds[3]);
+  if (il >= ir || it >= ib) return exclude ? node : null;
+  if (il === pl && it === pt && ir === pr && ib === pb) return exclude ? null : node;
+  if (node.children) {
+    const [a, b] = node.children;
+    const l = cutClip(s, a, bounds, exclude); const r = cutClip(s, b, bounds, exclude);
+    return l === a && r === b ? node : joinClip(l, r);
+  }
+  if (!exclude) return { bounds: [il, it, ir, ib], height: 1 };
+  const pieces: RectBounds[] = [];
+  if (pt < it) pieces.push([pl, pt, pr, it]);
+  if (pl < il) pieces.push([pl, it, il, ib]);
+  if (ir < pr) pieces.push([ir, it, pr, ib]);
+  if (ib < pb) pieces.push([pl, ib, pr, pb]);
+  return clipTree(pieces);
+}
+
+function combineClip(s: PlayState, bounds: RectBounds, exclude: boolean): void {
+  const { dx, dy, mapping } = s.clip;
+  let local: RectBounds = [bounds[0] - dx, bounds[1] - dy, bounds[2] - dx, bounds[3] - dy];
+  // Keep a selected region in its captured coordinate space. Inverse-map the
+  // new operand, so a cut copies only affected branches even for a large region
+  // shared by many saved DCs. Signed scales preserve mirrored region membership.
+  if (mapping) {
+    const [sx, sy, tx, ty] = mapping;
+    const x0 = (local[0] - tx) / sx; const x1 = (local[2] - tx) / sx;
+    const y0 = (local[1] - ty) / sy; const y1 = (local[3] - ty) / sy;
+    local = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+  }
+  s.clip = { ...s.clip, tree: cutClip(s, s.clip.tree, local, exclude) };
+  s.clipDirty = true;
+}
+
+function applyClip(s: PlayState): void {
+  if (!s.clipDirty) return;
+  // Own one Canvas save frame, independent of WMF DC levels. Replacement
+  // preserves the caller's pre-existing clip. Emit the current region once,
+  // just before drawing; exclude/offset-only files do no Canvas clip work.
+  s.ctx.restore();
+  s.ctx.save();
+  s.ctx.beginPath();
+  const pending = s.clip.tree ? [s.clip.tree] : [];
+  while (pending.length) {
+    const node = pending.pop() as ClipNode;
+    // One command per node, and the four sides of a rectangle.
+    chargeClipWork(s, node.children ? 1 : 5);
+    const rect = clipRect(s.clip, node.bounds);
+    const l = Math.max(0, rect[0] + s.clip.dx); const t = Math.max(0, rect[1] + s.clip.dy);
+    const r = Math.min(s.W, rect[2] + s.clip.dx); const b = Math.min(s.H, rect[3] + s.clip.dy);
+    if (l >= r || t >= b) continue;
+    if (node.children) pending.push(...node.children);
+    else s.ctx.rect(l, t, r - l, b - t);
+  }
+  s.ctx.clip();
+  s.clipDirty = false;
+}
+
+function mappedRect(s: PlayState, l: number, t: number, r: number, b: number): RectBounds {
+  const x0 = mapX(s, l); const x1 = mapX(s, r);
+  const y0 = mapY(s, t); const y1 = mapY(s, b);
+  return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+}
+
+/** MS-WMF 2.2.1.5 and 2.2.2.21: a region is the union of every interval in
+ * every scan band, not its bounding rectangle. Validate counts before reads. */
+function createRegion(c: Cursor): Region {
+  const region: Region = { kind: 'region', tree: null, valid: false };
+  const rects: RectBounds[] = [];
+  if (c.remaining < 22) return region;
+  c.u16(); const type = c.i16(); c.u32(); c.i16();
+  const scans = c.i16(); c.i16(); c.skip(8);
+  if (type !== 6 || scans < 0) return region;
+  for (let i = 0; i < scans; i++) {
+    if (c.remaining < 8) return region;
+    const count = c.u16(); const top = c.u16(); const bottom = c.u16();
+    if (count % 2 !== 0 || c.remaining < count * 2 + 2) return region;
+    for (let j = 0; j < count; j += 2) {
+      const left = c.u16(); const right = c.u16();
+      if (left < right && top < bottom) rects.push([left, top, right, bottom]);
+    }
+    if (c.u16() !== count) return region;
+  }
+  region.valid = c.remaining === 0;
+  if (region.valid) region.tree = clipTree(rects);
+  return region;
 }
 
 // ── per-record handlers ─────────────────────────────────────────────────────
@@ -367,25 +549,75 @@ function readPoints(s: PlayState, c: Cursor, count: number): Array<[number, numb
 
 function strokePolyline(s: PlayState, pts: Array<[number, number]>): void {
   if (pts.length < 2 || !s.curPen || s.curPen.stroke == null) return;
-  // Open polyline: routed through the same edge stroker as polygons so the
-  // boundary-suppression heuristic applies when enabled (see deviceInteriorEdges).
   strokeEdges(s, pts, false);
 }
 
-/** Fill (current brush) + stroke (current pen) a single closed polygon. The
- *  stroke routes through {@link strokeEdges}, which applies the
- *  window/device-boundary suppression heuristic only when
- *  `suppressBoundaryFrame` is set. The FILL is unaffected — a brush-filled
- *  rectangle at the window bounds still fills the surface. */
-function fillStrokePolygon(s: PlayState, pts: Array<[number, number]>): void {
-  if (pts.length < 2) return;
+/** MS-WMF 2.3.3.10: stroke from the playback DC drawing position and then
+ * update it to the destination. The specified endpoint is excluded by GDI;
+ * Canvas has no equivalent endpoint-exclusion primitive, so the geometric
+ * segment is emitted without an arbitrary device-pixel correction. */
+function strokeLineTo(s: PlayState, x: number, y: number): void {
+  const fromX = s.currentX;
+  const fromY = s.currentY;
+  const known = s.currentPositionKnown;
+  s.currentX = x;
+  s.currentY = y;
+  s.currentPositionKnown = true;
+  if (
+    s.rop2 !== 13 ||
+    !known ||
+    !s.lineStateSafe ||
+    !s.haveExt ||
+    !s.extTextMappingSafe ||
+    ![s.extX, s.extY, s.W, s.H].every(Number.isFinite) ||
+    !(s.W > 0 && s.H > 0) ||
+    !s.curPen ||
+    !s.curPen.lineEligible ||
+    s.curPen.stroke == null
+  ) return;
+
   const { ctx } = s;
-  if (s.curBrush && s.curBrush.fill != null) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(mapX(s, fromX), mapY(s, fromY));
+  ctx.lineTo(mapX(s, x), mapY(s, y));
+  ctx.strokeStyle = s.curPen.stroke;
+  // A zero-width cosmetic pen is one device pixel. Positive logical widths use
+  // the window mapping directly; unlike the legacy polygon path, this does not
+  // empirically clamp positive subpixel widths to one pixel.
+  ctx.lineWidth = s.curPen.lineWidth === 0
+    ? 1
+    : Math.abs(s.curPen.lineWidth * (s.vpW / s.extX));
+  // This bounded path supports the normative PS_SOLID default combination:
+  // cosmetic pen, round end caps, and round joins (MS-WMF 2.1.1.23).
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.setLineDash([]);
+  ctx.stroke();
+  ctx.restore();
+  s.drew = true;
+}
+
+/** The paint of the selected brush, null for none. */
+function brushFill(s: PlayState): string | CanvasPattern | null {
+  const fill = s.curBrush ? s.curBrush.fill : null;
+  if (typeof fill !== 'function') return fill;
+  const pattern = fill(s);
+  if (!pattern) s.unsupported.add('WMF pattern brush (unreadable bitmap)');
+  return pattern;
+}
+
+/** Fill and stroke under the current playback DC clip. */
+function fillStrokePolygon(s: PlayState, pts: Array<[number, number]>): void {
+  if (s.rop2 !== 13 || pts.length < 2) return;
+  const { ctx } = s;
+  const fill = brushFill(s);
+  if (fill !== null) {
     ctx.beginPath();
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.closePath();
-    ctx.fillStyle = s.curBrush.fill;
+    ctx.fillStyle = fill;
     ctx.fill(s.fillRule);
     s.drew = true;
   }
@@ -395,8 +627,11 @@ function fillStrokePolygon(s: PlayState, pts: Array<[number, number]>): void {
 /** POLYPOLYGON: one path spanning every sub-polygon so the fill rule applies
  *  across them as a unit (correct glyph holes). */
 function fillStrokePolyPolygon(s: PlayState, c: Cursor): void {
+  if (s.rop2 !== 13) return;
   const numPolys = c.u16();
-  if (numPolys <= 0 || numPolys > 0x10000) return;
+  // MS-WMF 2.2.2.17: NumberOfPolygons is u16, already bounded by its
+  // representation. There is no additional library polygon-count ceiling.
+  if (numPolys === 0) return;
   const counts: number[] = [];
   for (let i = 0; i < numPolys; i++) {
     if (c.remaining < 2) return;
@@ -422,8 +657,9 @@ function fillStrokePolyPolygon(s: PlayState, c: Cursor): void {
     any = true;
   }
   if (!any) return;
-  if (s.curBrush && s.curBrush.fill != null) {
-    ctx.fillStyle = s.curBrush.fill;
+  const fill = brushFill(s);
+  if (fill !== null) {
+    ctx.fillStyle = fill;
     ctx.fill(s.fillRule);
     s.drew = true;
   }
@@ -436,6 +672,7 @@ function fillStrokePolyPolygon(s: PlayState, c: Cursor): void {
 }
 
 function createPen(c: Cursor): Pen {
+  const validLength = c.remaining === 10;
   const style = c.u16();
   const widthX = c.i16();
   c.i16(); // widthY (unused — WMF pens are isotropic in practice)
@@ -444,7 +681,11 @@ function createPen(c: Cursor): Pen {
   // PS_NULL (5) → no stroke. Dash/dot styles (1..4) are rendered solid (we do
   // not synthesize a dash pattern); see module note.
   const stroke = lowStyle === 5 ? null : colorRefToCss(color);
-  return { kind: 'pen', stroke, width: Math.abs(widthX) };
+  // Existing polygon/polyline playback retains its historical solid fallback.
+  // LINETO is stricter: only complete PS_SOLID or PS_NULL records with the
+  // default cosmetic/round-cap/round-join combination are eligible.
+  const lineEligible = validLength && widthX >= 0 && (style === 0 || style === 5);
+  return { kind: 'pen', stroke, width: Math.abs(widthX), lineWidth: widthX, lineEligible };
 }
 
 function createBrush(c: Cursor): Brush {
@@ -456,55 +697,177 @@ function createBrush(c: Cursor): Brush {
   return { kind: 'brush', fill };
 }
 
-function decodeSingleByteText(bytes: Uint8Array): string {
-  const end = bytes.indexOf(0);
-  const body = end >= 0 ? bytes.subarray(0, end) : bytes;
-  if (body.length === 0) return '';
+/** META_DIBCREATEPATTERNBRUSH (MS-WMF 2.3.4.8): u16 Style, u16 ColorUsage and
+ * a packed DIB, repeated from the top left of the picture. Word sets one pixel
+ * of it to one logical unit (docx-182, picture H). Smoothing stays on: a unit
+ * is seldom a whole number of canvas pixels, and repeated pixels of unequal
+ * size show as moire. Read at the first fill. */
+function createDibPatternBrush(dv: DataView, dibOffset: number, recEnd: number): Brush {
+  let pattern: CanvasPattern | null | undefined;
+  return {
+    kind: 'brush',
+    fill: (s) => {
+      if (pattern === undefined) {
+        const dib = readDib(s, dv, dibOffset, recEnd);
+        const tile = dib && dibToCanvas(dib);
+        pattern = tile ? s.ctx.createPattern(tile, 'repeat') : null;
+      }
+      const a = Math.abs(s.vpW / s.extX);
+      const d = Math.abs(s.vpH / s.extY);
+      pattern?.setTransform({ a, b: 0, c: 0, d, e: 0, f: 0 });
+      return pattern;
+    },
+  };
+}
+
+/** META_TEXTOUT / META_EXTTEXTOUT through the shared text model. */
+function drawText(s: PlayState, record: string, output: Parameters<typeof drawWmfText>[1]): void {
+  if (!s.extTextSafe) {
+    s.unsupported.add(`${record} (text state undefined after an unsupported record)`);
+    if (s.textAlign & TA_UPDATECP) s.currentPositionKnown = false;
+    return;
+  }
   try {
-    return new TextDecoder('shift_jis').decode(body);
+    const result = drawWmfText(s, output);
+    if ('problem' in result) {
+      s.unsupported.add(`${record} (${result.problem})`);
+      if (s.textAlign & TA_UPDATECP) s.currentPositionKnown = false;
+    } else {
+      if (result.drew) s.drew = true;
+      if (result.incomplete) s.unsupported.add(`${record} (${result.incomplete})`);
+    }
   } catch {
-    return String.fromCharCode(...body);
+    // A context without text support (some test or server-side contexts).
+    s.unsupported.add(`${record} (text output failed)`);
+    if (s.textAlign & TA_UPDATECP) s.currentPositionKnown = false;
   }
 }
 
-function createFont(c: Cursor): Font {
-  const height = Math.abs(c.i16());
-  c.i16(); // lfWidth
-  c.i16(); // lfEscapement (rotation is not replayed by the WMF player yet)
-  c.i16(); // lfOrientation
-  const weight = c.i16();
-  const italic = c.u8() !== 0;
-  c.u8(); // lfUnderline
-  c.u8(); // lfStrikeOut
-  c.u8(); // lfCharSet
-  c.u8(); // lfOutPrecision
-  c.u8(); // lfClipPrecision
-  c.u8(); // lfQuality
-  c.u8(); // lfPitchAndFamily
-  const face = decodeSingleByteText(c.bytes(Math.min(32, c.remaining)));
-  return { kind: 'font', height, weight, italic, face };
+/** MS-WMF 2.3.3.5 META_EXTTEXTOUT. */
+function drawExtTextOut(s: PlayState, c: Cursor): void {
+  const record = 'META_EXTTEXTOUT';
+  if (c.remaining < 8) { s.unsupported.add(`${record} (malformed)`); return; }
+  const y = c.i16();
+  const x = c.i16();
+  const length = c.i16();
+  const options = c.u16();
+  const hasRect = (options & (ETO_OPAQUE | ETO_CLIPPED)) !== 0;
+  if (length < 0 || c.remaining < (hasRect ? 8 : 0) + length) { s.unsupported.add(`${record} (malformed)`); return; }
+  let rect: [number, number, number, number] | null = null;
+  if (hasRect) rect = [c.i16(), c.i16(), c.i16(), c.i16()];
+  const bytes = c.bytes(length);
+  if (length & 1) c.skip(1);
+  // The optional Dx array has one 16-bit entry per String byte (two with
+  // ETO_PDY); absent when the record ends with the string.
+  const entries = length * ((options & 0x2000) ? 2 : 1);
+  let dx: Int16Array | null = null;
+  if (c.remaining > 0 && length > 0) {
+    if (c.remaining < entries * 2) { s.unsupported.add(`${record} (malformed Dx array)`); return; }
+    dx = new Int16Array(entries);
+    for (let i = 0; i < entries; i++) dx[i] = c.i16();
+  }
+  drawText(s, record, { x, y, bytes, options, rect, dx });
 }
 
-function drawTextOut(s: PlayState, text: string, x: number, y: number): void {
-  if (text.length === 0) return;
-  const font = s.curFont;
-  const logicalHeight = font?.height || 12;
-  const px = Math.abs(mapY(s, s.orgY + logicalHeight) - mapY(s, s.orgY));
-  if (!Number.isFinite(px) || px < 1) return;
-  const { ctx } = s;
+const STATE_NEUTRAL_RECORDS: ReadonlySet<number> = new Set([
+  0x0035, // META_REALIZEPALETTE
+  0x0037, // META_SETPALENTRIES
+  0x0105, // META_SETRELABS (reserved)
+  0x0107, // META_SETSTRETCHBLTMODE
+  0x012a, // META_INVERTREGION
+  0x012b, // META_PAINTREGION
+  0x0139, // META_RESIZEPALETTE
+  0x0228, // META_FILLREGION
+  0x0231, // META_SETMAPPERFLAGS (font-mapper aspect matching only)
+  0x0234, // META_SELECTPALETTE
+  0x0418, // META_ELLIPSE
+  0x0419, // META_FLOODFILL
+  0x041f, // META_SETPIXEL
+  0x0429, // META_FRAMEREGION
+  0x0436, // META_ANIMATEPALETTE
+  0x0548, // META_EXTFLOODFILL
+  0x061c, // META_ROUNDRECT
+  0x0817, // META_ARC
+  0x081a, // META_PIE
+  0x0830, // META_CHORD
+  0x0922, // META_BITBLT
+  0x0b23, // META_STRETCHBLT
+  0x0d33, // META_SETDIBTODEV
+]);
+
+/** Ternary raster operations (MS-WMF 2.1.1.31). */
+const Rop = { BLACKNESS: 0x000042, WHITENESS: 0xff0062, PATCOPY: 0xf00021, SRCCOPY: 0xcc0020, D: 0xaa0029 } as const;
+
+const UNREADABLE_BITMAP = 'WMF bitmap (unsupported format or size)';
+
+/** The packed DIB of a record, or null and a report. A bitmap past the size
+ * limits of the library costs only its record. */
+function readDib(s: PlayState, dv: DataView, offset: number, recEnd: number): DecodedDib | null {
+  let dib: DecodedDib | null = null;
   try {
-    ctx.fillStyle = s.textColor;
-    const weight = font && font.weight >= 700 ? 'bold ' : '';
-    const italic = font?.italic ? 'italic ' : '';
-    ctx.font = `${italic}${weight}${px}px ${font?.face || 'sans-serif'}`;
-    const horiz = s.textAlign & 0x6;
-    ctx.textAlign = horiz === 0x2 ? 'right' : horiz === 0x6 ? 'center' : 'left';
-    ctx.textBaseline = (s.textAlign & 0x18) === 0x18 ? 'alphabetic' : 'top';
-    ctx.fillText(text, mapX(s, x), mapY(s, y));
-    s.drew = true;
-  } catch {
-    // Some test or server-side contexts may not implement fillText.
+    dib = decodePackedDib(dv, offset, recEnd - offset);
+  } catch (error) {
+    if (!isOoxmlDecodedImageLimitError(error)) throw error;
   }
+  if (!dib) s.unsupported.add(UNREADABLE_BITMAP);
+  return dib;
+}
+
+/** Draws a bitmap, or its source rectangle [x, y, width, height], as the
+ * stretch modes of GDI do (MS-WMF 2.1.1.30): enlarging repeats its pixels,
+ * none of them blends neighbours. Word exports the bitmap the same way
+ * (docx-182, picture E). Below two canvas pixels for one of the bitmap,
+ * repeating would double some pixels and not others, so it is smoothed. The
+ * longer side of the source tells the factor: records hold whole units, so the
+ * heights of the bands a picture is cut into give a different one each. */
+function stretchDib(
+  s: PlayState, dib: DecodedDib, x0: number, y0: number, x1: number, y1: number,
+  source: readonly [number, number, number, number] = [0, 0, dib.width, dib.height],
+): void {
+  const smooth = s.ctx.imageSmoothingEnabled;
+  const scaleX = Math.abs((x1 - x0) / source[2]); const scaleY = Math.abs((y1 - y0) / source[3]);
+  s.ctx.imageSmoothingEnabled = (Math.abs(source[2]) >= Math.abs(source[3]) ? scaleX : scaleY) < 2
+    || Math.min(scaleX, scaleY) < 1;
+  if (blitDibToCtx(s.ctx, dib, x0, y0, x1, y1, source)) s.drew = true;
+  s.ctx.imageSmoothingEnabled = smooth;
+}
+
+/**
+ * META_PATBLT, META_DIBBITBLT and META_DIBSTRETCHBLT ([MS-WMF] 2.3.1.2, 2.3.1.3
+ * and 2.3.3). After the u32 raster operation come, as i16: SrcHeight and
+ * SrcWidth (stretch only), YSrc and XSrc (not PATBLT), Height, Width, YDest and
+ * XDest, then the packed DIB. A DIB record whose operation needs no source has
+ * no bitmap and a reserved word before Height instead; the record is then no
+ * longer than its fixed part. XSrc and YSrc count from the top left of the
+ * bitmap, whichever row it stores first (docx-182, picture G).
+ */
+function blt(s: PlayState, fn: number, c: Cursor, dv: DataView, paramStart: number, recEnd: number): void {
+  const stretch = fn === META.DIBSTRETCHBLT;
+  const sourceBytes = fn === META.PATBLT ? 0 : stretch ? 8 : 4;
+  const dibOffset = paramStart + 4 + sourceBytes + 8;
+  const bitmap = fn !== META.PATBLT && recEnd - dibOffset > 2;
+  if (c.remaining < 4 + sourceBytes + 8) { s.unsupported.add('WMF block transfer malformed'); return; }
+  const rop = c.u32() & 0xffffff;
+  const srcHeight = stretch ? c.i16() : 0; const srcWidth = stretch ? c.i16() : 0;
+  const srcY = sourceBytes ? c.i16() : 0; const srcX = sourceBytes ? c.i16() : 0;
+  if (fn !== META.PATBLT && !bitmap && c.remaining >= 10) c.skip(2);
+  if (rop === Rop.D) return;
+  const height = c.i16(); const width = c.i16(); const y = c.i16(); const x = c.i16();
+  const x0 = mapX(s, x); const x1 = mapX(s, x + width);
+  const y0 = mapY(s, y); const y1 = mapY(s, y + height);
+  if (bitmap && rop === Rop.SRCCOPY) {
+    const dib = readDib(s, dv, dibOffset, recEnd);
+    // META_DIBBITBLT copies as many pixels as its destination has units.
+    if (dib) stretchDib(s, dib, x0, y0, x1, y1, [srcX, srcY, stretch ? srcWidth : width, stretch ? srcHeight : height]);
+    return;
+  }
+  const fill = rop === Rop.PATCOPY ? brushFill(s)
+    : rop === Rop.BLACKNESS ? '#000000' : rop === Rop.WHITENESS ? '#ffffff' : undefined;
+  if (fill === undefined) { s.unsupported.add('WMF block transfer (unsupported raster operation)'); return; }
+  if (fill === null) return;
+  s.ctx.fillStyle = fill;
+  s.ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+  s.drew = true;
 }
 
 // ── core record-replay loop (pure; testable with a mock ctx) ────────────────
@@ -514,9 +877,6 @@ function drawTextOut(s: PlayState, text: string, x: number, y: number): void {
  * `W`×`H` device space. Returns `true` if anything was drawn, `false` for a
  * non-WMF buffer or a metafile that produced no geometry.
  *
- * `suppressBoundaryFrame` (default false) enables the docx cosmetic-frame
- * heuristic (see deviceInteriorEdges); leave it false for a spec-clean render.
- *
  * Pure with respect to the injected `ctx`, so it is unit-testable against a
  * recording mock — no OffscreenCanvas required.
  */
@@ -525,7 +885,8 @@ export function playWmf(
   ctx: AnyCtx,
   W: number,
   H: number,
-  suppressBoundaryFrame = false,
+  onUnsupported?: (records: readonly string[]) => void,
+  fontFamilies?: ReadonlyMap<string, string>,
 ): boolean {
   if (!isWmf(bytes)) return false;
 
@@ -548,17 +909,58 @@ export function playWmf(
     extX: W || 1,
     extY: H || 1,
     haveExt: false,
+    vpX: 0, vpY: 0, vpW: W, vpH: H,
+    clip: UNBOUNDED_CLIP,
+    clipDirty: false,
+    clipWork: 0,
+    // MS-WMF 3.1.5 leaves initial DC attributes device-dependent. Preserve
+    // this player's caller-sized anisotropic viewport until SETMAPMODE.
+    mapMode: 8,
     objects: [],
+    freeSlots: new Uint16Array(256),
     curPen: null,
     curBrush: null,
     curFont: null,
+    ...(fontFamilies ? { fontFamilies } : {}),
+    symbolCoverage: new Map(),
     textColor: '#000000',
+    // Win32 DC defaults: white background, OPAQUE mode (SetBkColor/SetBkMode).
+    bkColor: '#ffffff',
     textAlign: 0,
+    charExtra: 0,
+    breakCount: 0,
+    breakQuotientPx: 0,
+    breakErrorPx: 0,
     fillRule: 'nonzero',
+    rop2: 13,
+    bkMode: 2,
+    unsupported: new Set(),
+    extTextSafe: true,
+    extTextMappingSafe: false,
+    currentX: 0,
+    currentY: 0,
+    // MS-WMF 3.1.5 makes initial playback-DC state device-dependent. Do not
+    // invent an initial drawing position; wait for META_MOVETO.
+    currentPositionKnown: false,
+    lineStateSafe: true,
     drew: false,
-    suppressBoundaryFrame,
   };
 
+  ctx.save();
+  try {
+    replayWmfRecords(bytes, s, pos);
+  } finally {
+    ctx.restore();
+  }
+  if (s.unsupported.size > 0) onUnsupported?.([...s.unsupported]);
+  return s.drew;
+}
+
+/** Replay owns the WMF DC stack; the public wrapper owns Canvas state cleanup. */
+function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
+  // Object table, diagnostics and output are player-owned, not saved DC state.
+  type SavedDc = Omit<PlayState, 'objects' | 'freeSlots' | 'unsupported' | 'drew' | 'ctx' | 'clipDirty' | 'clipWork'>;
+  const stack: SavedDc[] = [];
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
   while (pos + 6 <= bytes.length) {
@@ -574,20 +976,151 @@ export function playWmf(
     const paramStart = pos + 6;
     const c = new Cursor(bytes, paramStart, recEnd);
 
+    // All drawing records share the same current device-region clip.
+    if (fn === META.LINETO || fn === META.POLYLINE || fn === META.POLYGON ||
+        fn === META.POLYPOLYGON || fn === META.RECTANGLE || fn === META.TEXTOUT ||
+        fn === META.EXTTEXTOUT || fn === META.STRETCHDIBITS || fn === META.PATBLT ||
+        fn === META.DIBBITBLT || fn === META.DIBSTRETCHBLT) applyClip(s);
+
     switch (fn) {
+      case META.SETMAPMODE: {
+        if (c.remaining !== 2) { s.unsupported.add('META_SETMAPMODE malformed'); break; }
+        const mode = c.u16();
+        if (mode < 1 || mode > 8) { s.unsupported.add('META_SETMAPMODE invalid mode'); break; }
+        setMapMode(s, mode);
+        break;
+      }
+      case META.SAVEDC: {
+        if (c.remaining !== 0) { s.unsupported.add('META_SAVEDC malformed'); break; }
+        const {
+          objects: _objects, freeSlots: _freeSlots, unsupported: _unsupported, drew: _drew, ctx: _ctx,
+          clipDirty: _clipDirty, clipWork: _clipWork, ...dc
+        } = s;
+        stack.push(dc);
+        break;
+      }
+      case META.RESTOREDC: {
+        if (c.remaining !== 2) { s.unsupported.add('META_RESTOREDC malformed'); break; }
+        const level = c.i16();
+        const index = level < 0 ? stack.length + level : level - 1;
+        if (level === 0 || index < 0 || index >= stack.length) {
+          s.unsupported.add('META_RESTOREDC invalid level'); break;
+        }
+        Object.assign(s, stack[index]);
+        stack.length = index;
+        s.clipDirty = true;
+        break;
+      }
+      case META.CREATEREGION: {
+        const region = createRegion(c);
+        insertObject(s, region);
+        if (!region.valid) s.unsupported.add('META_CREATEREGION malformed');
+        break;
+      }
+      case META.SELECTCLIPREGION: {
+        const index = c.remaining === 2 ? c.u16() : -1;
+        const region = s.objects[index];
+        // Recording SelectClipRgn(NULL) stores index 0, and playback selects no
+        // region for it: the clip is removed. (A region in slot 0 is selected.)
+        if (index === 0 && region?.kind !== 'region') {
+          s.clip = UNBOUNDED_CLIP;
+          s.clipDirty = true;
+          break;
+        }
+        if (region?.kind !== 'region' || !region.valid) {
+          s.unsupported.add('META_SELECTCLIPREGION invalid region'); break;
+        }
+        s.clip = { tree: region.tree,
+          mapping: [s.vpW / s.extX, s.vpH / s.extY, mapX(s, 0), mapY(s, 0)], dx: 0, dy: 0 };
+        s.clipDirty = true;
+        break;
+      }
+      case META.INTERSECTCLIPRECT:
+      case META.EXCLUDECLIPRECT: {
+        if (c.remaining !== 8) { s.unsupported.add('WMF clip rectangle malformed'); break; }
+        const b = c.i16(); const r = c.i16(); const t = c.i16(); const l = c.i16();
+        combineClip(s, mappedRect(s, l, t, r, b), fn === META.EXCLUDECLIPRECT);
+        break;
+      }
+      case META.OFFSETCLIPRGN: {
+        if (c.remaining !== 4) { s.unsupported.add('META_OFFSETCLIPRGN malformed'); break; }
+        const y = c.i16(); const x = c.i16();
+        if (s.clip !== UNBOUNDED_CLIP) {
+          s.clip = { ...s.clip, dx: s.clip.dx + x * s.vpW / s.extX, dy: s.clip.dy + y * s.vpH / s.extY };
+          s.clipDirty = true;
+        }
+        break;
+      }
+      case META.SETVIEWPORTORG:
+      case META.OFFSETVIEWPORTORG:
+      case META.OFFSETWINDOWORG:
+      case META.SETVIEWPORTEXT: {
+        if (c.remaining !== 4) { s.unsupported.add('WMF viewport mapping malformed'); break; }
+        const y = c.i16(); const x = c.i16();
+        if (fn === META.SETVIEWPORTORG) { s.vpX = x; s.vpY = y; }
+        else if (fn === META.OFFSETVIEWPORTORG) { s.vpX += x; s.vpY += y; }
+        else if (fn === META.OFFSETWINDOWORG) { s.orgX += x; s.orgY += y; }
+        else if (s.mapMode >= 7 && x !== 0 && y !== 0) {
+          s.vpW = x; s.vpH = y; adjustIsotropic(s);
+        }
+        break;
+      }
+      case META.SCALEWINDOWEXT:
+      case META.SCALEVIEWPORTEXT: {
+        if (c.remaining !== 8) { s.unsupported.add('WMF mapping scale malformed'); break; }
+        const yd = c.i16(); const yn = c.i16(); const xd = c.i16(); const xn = c.i16();
+        if (s.mapMode <= 6) break;
+        if (xd === 0 || yd === 0 || xn === 0 || yn === 0) { s.unsupported.add('WMF mapping scale invalid'); break; }
+        if (fn === META.SCALEWINDOWEXT) { s.extX *= xn / xd; s.extY *= yn / yd; }
+        else { s.vpW *= xn / xd; s.vpH *= yn / yd; }
+        adjustIsotropic(s);
+        break;
+      }
       case META.SETWINDOWORG: {
         // params: i16 yOrg, i16 xOrg (Y FIRST)
-        s.orgY = c.i16();
-        s.orgX = c.i16();
+        if (c.remaining !== 4) {
+          s.extTextSafe = false;
+          s.currentPositionKnown = false;
+          s.lineStateSafe = false;
+          break;
+        }
+        s.orgY = c.i16(); s.orgX = c.i16();
         break;
       }
       case META.SETWINDOWEXT: {
         // params: i16 yExt, i16 xExt (Y FIRST)
+        if (c.remaining !== 4) {
+          s.extTextSafe = false;
+          s.currentPositionKnown = false;
+          s.lineStateSafe = false;
+          break;
+        }
         const yExt = c.i16();
         const xExt = c.i16();
+        if (s.mapMode <= 6) break;
+        s.extTextMappingSafe = xExt > 0 && yExt > 0;
         s.extY = yExt || 1;
         s.extX = xExt || 1;
         s.haveExt = true;
+        adjustIsotropic(s);
+        break;
+      }
+      case META.SETROP2: {
+        // MS-WMF 2.3.5.22 / 2.1.1.2: R2_NOP is D (destination unchanged),
+        // including pens and filled interiors. It is an authored no-op, not a
+        // boundary classifier. MOVETO/LINETO still update the DC position.
+        if (c.remaining !== 2 && c.remaining !== 4) {
+          s.rop2 = 0;
+          s.unsupported.add('META_SETROP2 malformed');
+          break;
+        }
+        s.rop2 = c.u16();
+        if (c.remaining === 2) c.u16(); // Optional Reserved MUST be ignored.
+        // Canvas source-over supplies COPYPEN, while NOP needs no raster work.
+        // Other Boolean RGB mixes need a bitwise compositor (Canvas alpha XOR
+        // is not RGB XOR). Diagnose that existing limitation instead of silently
+        // painting them as COPYPEN; strict metafile callers can reject it.
+        if (s.rop2 !== 11 && s.rop2 !== 13) s.unsupported.add('META_SETROP2 (unsupported binary mix)');
         break;
       }
       case META.SETPOLYFILLMODE: {
@@ -596,34 +1129,108 @@ export function playWmf(
         break;
       }
       case META.SETTEXTCOLOR: {
+        if (c.remaining !== 4) { s.extTextSafe = false; break; }
         s.textColor = colorRefToCss(c.u32());
         break;
       }
       case META.SETTEXTALIGN: {
+        if (c.remaining !== 2 && c.remaining !== 4) {
+          s.extTextSafe = false;
+          s.lineStateSafe = false;
+          break;
+        }
         s.textAlign = c.u16();
+        if (c.remaining === 2) c.u16(); // Optional Reserved; MUST be ignored.
+        break;
+      }
+      case META.SETBKMODE: {
+        if (c.remaining !== 2 && c.remaining !== 4) { s.extTextSafe = false; break; }
+        s.bkMode = c.u16();
+        if (c.remaining === 2) c.u16(); // Optional Reserved; MUST be ignored.
+        break;
+      }
+      case META.SETBKCOLOR: {
+        if (c.remaining !== 4) { s.extTextSafe = false; break; }
+        s.bkColor = colorRefToCss(c.u32());
+        break;
+      }
+      case META.SETTEXTCHAREXTRA: {
+        // MS-WMF 2.3.5.25: u16 CharExtra, logical units added per character.
+        if (c.remaining !== 2) { s.extTextSafe = false; break; }
+        s.charExtra = c.u16();
+        break;
+      }
+      case META.SETTEXTJUSTIFICATION: {
+        // MS-WMF 2.3.5.27: u16 BreakCount, then u16 BreakExtra (logical units
+        // shared by the break characters of following text output).
+        if (c.remaining !== 4) { s.extTextSafe = false; break; }
+        // GDI transforms BreakExtra to device units, rounds it, and shares it
+        // over the break characters: each gets the quotient, and the error
+        // (remainder) is paid one unit at a time by successive break
+        // characters, across text outputs, until the next justification.
+        s.breakCount = c.u16();
+        const breakExtraPx = Math.round(c.u16() * Math.abs(s.vpW / s.extX));
+        s.breakQuotientPx = s.breakCount > 0 && Number.isFinite(breakExtraPx) ? Math.trunc(breakExtraPx / s.breakCount) : 0;
+        s.breakErrorPx = s.breakCount > 0 && Number.isFinite(breakExtraPx) ? breakExtraPx - s.breakQuotientPx * s.breakCount : 0;
+        break;
+      }
+      case META.CREATEPALETTE: {
+        // MS-WMF 3.1.4.1: every object record takes the lowest free slot.
+        insertObject(s, { kind: 'other' });
+        break;
+      }
+      case META.DIBCREATEPATTERNBRUSH: {
+        insertObject(s, createDibPatternBrush(dv, paramStart + 4, recEnd));
+        break;
+      }
+      case META.CREATEPATTERNBRUSH: {
+        // A device-dependent bitmap (MS-WMF 2.3.4.4), which is not decoded.
+        insertObject(s, { kind: 'brush', fill: () => null });
         break;
       }
       case META.CREATEPENINDIRECT: {
-        insertObject(s.objects, createPen(c));
+        if (c.remaining !== 10) s.lineStateSafe = false;
+        insertObject(s, createPen(c));
         break;
       }
       case META.CREATEBRUSHINDIRECT: {
-        insertObject(s.objects, createBrush(c));
+        if (c.remaining !== 8) s.lineStateSafe = false;
+        insertObject(s, createBrush(c));
         break;
       }
       case META.CREATEFONTINDIRECT: {
-        insertObject(s.objects, createFont(c));
+        // MS-WMF 2.2.1.2: FaceName is NUL-terminated within at most 32 bytes,
+        // so writers may store fewer than 50 parameter bytes. Every record
+        // takes an object slot; a malformed font is reported when used.
+        const created = parseWmfFont(c.bytes(c.remaining));
+        if (!created.valid) s.lineStateSafe = false;
+        insertObject(s, created);
         break;
       }
       case META.SELECTOBJECT: {
+        if (c.remaining !== 2) {
+          s.extTextSafe = false;
+          s.lineStateSafe = false;
+          break;
+        }
         const idx = c.u16();
         const obj = s.objects[idx];
         if (obj?.kind === 'pen') s.curPen = obj;
         else if (obj?.kind === 'brush') s.curBrush = obj;
         else if (obj?.kind === 'font') s.curFont = obj;
+        else if (obj?.kind === 'other') s.lineStateSafe = false;
+        else {
+          s.extTextSafe = false;
+          s.lineStateSafe = false;
+        }
         break;
       }
       case META.DELETEOBJECT: {
+        if (c.remaining !== 2) {
+          s.extTextSafe = false;
+          s.lineStateSafe = false;
+          break;
+        }
         const idx = c.u16();
         const obj = s.objects[idx];
         if (obj) {
@@ -631,6 +1238,7 @@ export function playWmf(
           if (obj === s.curBrush) s.curBrush = null;
           if (obj === s.curFont) s.curFont = null;
           s.objects[idx] = null;
+          s.freeSlots[idx >> 8]++;
         }
         break;
       }
@@ -662,15 +1270,61 @@ export function playWmf(
         ]);
         break;
       }
+      case META.MOVETO: {
+        // MS-WMF 2.3.5.4: params are i16 Y followed by i16 X.
+        if (c.remaining !== 4) {
+          s.extTextSafe = false;
+          s.currentPositionKnown = false;
+          break;
+        }
+        s.currentY = c.i16();
+        s.currentX = c.i16();
+        s.currentPositionKnown = true;
+        break;
+      }
+      case META.LINETO: {
+        // MS-WMF 2.3.3.10: params are i16 Y followed by i16 X.
+        if (c.remaining !== 4) {
+          s.extTextSafe = false;
+          s.currentPositionKnown = false;
+          break;
+        }
+        const y = c.i16();
+        const x = c.i16();
+        strokeLineTo(s, x, y);
+        break;
+      }
       case META.TEXTOUT: {
         // META_TEXTOUT params: u16 StringLength, String bytes padded to a WORD
         // boundary, then i16 yStart and i16 xStart.
+        if (c.remaining < 2) { s.unsupported.add('META_TEXTOUT (malformed)'); break; }
         const len = c.u16();
-        const text = decodeSingleByteText(c.bytes(len));
+        if (c.remaining < len + (len & 1) + 4) { s.unsupported.add('META_TEXTOUT (malformed)'); break; }
+        const bytes = c.bytes(len);
         if (len % 2 !== 0) c.skip(1);
         const y = c.i16();
         const x = c.i16();
-        drawTextOut(s, text, x, y);
+        // MS-WMF 2.3.3.20 StringLength is signed. A negative one is read
+        // unsigned, as it always was, but resolves no DEFAULT_CHARSET text.
+        drawText(s, 'META_TEXTOUT', { x, y, bytes, options: 0, rect: null, dx: null, ...(len > 0x7fff ? { negativeLength: true } : {}) });
+        break;
+      }
+      case META.EXTTEXTOUT: {
+        drawExtTextOut(s, c);
+        break;
+      }
+      case META.ESCAPE: {
+        const escape = c.remaining >= 4 ? c.u16() : -1;
+        const count = c.remaining >= 2 ? c.u16() : -1;
+        if (escape !== 15 || count < 0 || c.remaining !== count + (count & 1)) {
+          s.extTextSafe = false;
+          s.currentPositionKnown = false;
+          s.lineStateSafe = false;
+          break;
+        }
+        // Playback ignores a comment, a META_ESCAPE_ENHANCED_METAFILE (MS-WMF
+        // 2.3.6.25) included: that one is the EMF the WMF was converted from,
+        // cut in chunks, and the records of the WMF draw the same picture.
         break;
       }
       case META.STRETCHDIBITS: {
@@ -696,34 +1350,39 @@ export function playWmf(
         const dibOff = paramStart + 22;
         const dibLen = recEnd - dibOff;
         const dib = decodePackedDib(dv, dibOff, dibLen);
-        if (dib) {
+        if (!dib) s.unsupported.add(UNREADABLE_BITMAP);
+        else {
           const x0 = mapX(s, xDest);
           const y0 = mapY(s, yDest);
           const x1 = mapX(s, xDest + destWidth);
           const y1 = mapY(s, yDest + destHeight);
-          if (blitDibToCtx(s.ctx, dib, x0, y0, x1, y1)) s.drew = true;
+          stretchDib(s, dib, x0, y0, x1, y1);
         }
         break;
       }
+      case META.PATBLT:
       case META.DIBSTRETCHBLT:
-      case META.DIBBITBLT:
-      case META.SETBKMODE:
-        // META_DIBBITBLT / META_DIBSTRETCHBLT ([MS-WMF] 2.3.1.2 / 2.3.1.3) also
-        // carry a packed DIB, but with a different (raster-op-dependent) preamble
-        // whose exact layout we do not decode here. Skipping is safer than
-        // guessing an offset that could mis-parse; STRETCHDIBITS covers the
-        // common embedded-raster case.
+      case META.DIBBITBLT: {
+        blt(s, fn, c, dv, paramStart, recEnd);
         break;
+      }
       default:
-        // ESCAPE, SETROP2, SETBKMODE, SETTEXTALIGN, SETSTRETCHBLTMODE,
-        // SETMAPMODE, and anything unrecognized: skip by record size.
+        // MS-WMF 2.1.1.1 records that neither create objects nor change the DC
+        // text, line or mapping state (drawing-only operations, palette
+        // realization, font-mapper hints, the reserved SETRELABS) are skipped
+        // by size without affecting later records.
+        if (STATE_NEUTRAL_RECORDS.has(fn)) break;
+        // Unsupported graphics-state changes make later text output unsafe for
+        // this bounded player, although established geometry handlers remain
+        // unaffected and the record is still skipped by its declared size.
+        s.extTextSafe = false;
+        s.currentPositionKnown = false;
+        s.lineStateSafe = false;
         break;
     }
 
     pos = recEnd;
   }
-
-  return s.drew;
 }
 
 // ── raster sizing ───────────────────────────────────────────────────────────
@@ -755,14 +1414,13 @@ export function wmfRasterTarget(widthPt: number, heightPt: number): { w: number;
  * parseable WMF or nothing drew (so the caller can fall back to the existing
  * "missing image" behavior without crashing).
  *
- * `suppressBoundaryFrame` (default false) enables the docx cosmetic-frame
- * heuristic; pptx/xlsx leave it false for a spec-clean render.
  */
 export async function renderWmfToBitmap(
   bytes: Uint8Array,
   targetW: number,
   targetH: number,
-  suppressBoundaryFrame = false,
+  onUnsupported?: (records: readonly string[]) => void,
+  fontFamilies?: ReadonlyMap<string, string>,
 ): Promise<ImageBitmap | null> {
   if (!isWmf(bytes)) return null;
   if (targetW <= 0 || targetH <= 0) return null;
@@ -776,7 +1434,7 @@ export async function renderWmfToBitmap(
   if (!ctx) return null;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  const drew = playWmf(bytes, ctx, targetW, targetH, suppressBoundaryFrame);
+  const drew = playWmf(bytes, ctx, targetW, targetH, onUnsupported, fontFamilies);
   if (!drew) return null;
   return createImageBitmap(canvas);
 }

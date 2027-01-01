@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   attachBodyLayoutKernel,
   attachDocumentLayoutRuntime,
@@ -9,6 +9,7 @@ import {
   createParagraphAcquisitionCacheServicesView,
   documentLayoutRuntimeOf,
   fieldAcquisitionContextOf,
+  footnoteAcquisitionWorkBudgetOf,
   paragraphAcquisitionCacheOf,
   PARAGRAPH_ACQUISITION_MISS_BUDGET,
   paintResourceRegistryOf,
@@ -21,7 +22,7 @@ import type { LayoutServices } from './types.js';
 
 const fieldAcquisitionContractIsReduced: Exclude<
   keyof FieldAcquisitionContext,
-  'totalPages' | 'resolveDestinationPage'
+  'totalPages' | 'resolveDestinationPage' | 'footnoteNumbering' | 'references' | 'pageStoryReferences'
 > extends never ? true : false = true;
 
 function attachUnusedKernel(services: LayoutServices): void {
@@ -120,6 +121,24 @@ describe('document layout runtime state', () => {
     expect(Object.keys(firstScope)).toEqual(['text', 'images', 'math']);
   });
 
+  it('keys note numbering once per pair of maps, by exact value', () => {
+    const services = {
+      text: {}, images: {}, math: {},
+    } as unknown as LayoutServices;
+    attachUnusedKernel(services);
+    const cache = paragraphAcquisitionCacheOf(createParagraphAcquisitionCacheServicesView(services))!;
+    const numbers = new Map(Array.from({ length: 40 }, (_, index) => [`footnote:${index}`, index + 1] as const));
+    const formats = new Map([...numbers.keys()].map((key) => [key, 'custom:001'] as const));
+    const stringify = vi.spyOn(JSON, 'stringify');
+    const first = cache.noteNumberingKey(numbers, formats);
+    for (let index = 0; index < 40; index += 1) expect(cache.noteNumberingKey(numbers, formats)).toBe(first);
+    expect(stringify).toHaveBeenCalledTimes(1);
+    stringify.mockRestore();
+    // Equal values in other maps share the ordinal; a different value does not.
+    expect(cache.noteNumberingKey(new Map(numbers), new Map(formats))).toBe(first);
+    expect(cache.noteNumberingKey(new Map([...numbers, ['footnote:0', 9]]), formats)).not.toBe(first);
+  });
+
   it('shares one acquisition-miss budget across field convergence views', () => {
     const services = {
       text: {}, images: {}, math: {},
@@ -136,6 +155,25 @@ describe('document layout runtime state', () => {
 
     expect(() => fieldCache.noteMiss())
       .toThrow(/NON_CONVERGENCE.*operational miss budget 25000/i);
+  });
+
+  it('shares full-note work across field views and starts fresh for a new pagination execution', () => {
+    const services = { text: {}, images: {}, math: {},
+      allowFootnoteContinuation: true } as unknown as LayoutServices;
+    attachUnusedKernel(services);
+    // Exactly one million source units: container + property + UTF16 string.
+    const root = Object.freeze({ text: 'x'.repeat(999_998) });
+    const otherNote = Object.freeze({ text: 'y'.repeat(999_998) });
+    const scope = createParagraphAcquisitionCacheServicesView(services);
+    const field = createFieldAcquisitionServicesView(scope, { totalPages: 100 });
+    for (let index = 0; index < 32; index++) {
+      footnoteAcquisitionWorkBudgetOf(index % 2 ? field : scope)!.charge(index % 3 ? root : otherNote);
+    }
+    expect(() => footnoteAcquisitionWorkBudgetOf(field)!.charge(root))
+      .toThrow('Footnote acquisition cumulative work budget exceeded');
+    const retry = createParagraphAcquisitionCacheServicesView(services);
+    expect(() => footnoteAcquisitionWorkBudgetOf(retry)!.charge(root)).not.toThrow();
+    expect(footnoteAcquisitionWorkBudgetOf(services)).toBeUndefined();
   });
 
   it('keeps destination-page resolution private to its immutable pagination iteration view', () => {

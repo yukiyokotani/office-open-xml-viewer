@@ -4,7 +4,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server that l
 
 ---
 
-## Easiest: VS Code extension (recommended for VS Code users)
+## Installation through the VS Code extension (recommended for VS Code users)
 
 Install the [Office Viewer extension](https://marketplace.visualstudio.com/items?itemName=silurus.office-open-xml-viewer). Open a workspace that contains an `.xlsx`, `.docx`, or `.pptx` file and accept the prompt — the extension downloads a prebuilt binary (~5 MB, SHA256-verified) and registers the MCP server with VS Code automatically. GitHub Copilot Chat in Agent mode picks it up with no further configuration, including the active Viewer selection.
 
@@ -102,10 +102,6 @@ launched process has no authenticated bridge to the active preview.
 5. Switch Copilot Chat to **Agent** mode and ask naturally: “Explain the
    selected cells” or “What does this paragraph mean?”
 
-The extension supplies the MCP server and selection bridge, not the chat UI;
-active selection is currently supported through GitHub Copilot Chat in Agent
-mode.
-
 The manual configuration below is useful for file tools only, when the Viewer
 selection bridge is not needed:
 
@@ -156,6 +152,51 @@ active Viewer selection.
 ```bash
 codex "Show me all formulas in Sheet1 of /Users/me/Documents/model.xlsx"
 ```
+
+---
+
+## Restricting file access (allowed roots)
+
+Path-based tools take their `path` argument from the AI agent, and an agent can
+be steered by the content of the documents it reads. By default a manually
+configured server reads any local file it is given. To confine it, list the
+directories it may read:
+
+```json
+{
+  "mcpServers": {
+    "ooxml": {
+      "type": "stdio",
+      "command": "ooxml-mcp-server",
+      "args": ["--allowed-root", "/Users/me/Documents/reports"]
+    }
+  }
+}
+```
+
+- `--allowed-root <DIR>` (or `--allowed-root=<DIR>`) may be repeated.
+- The `OOXML_MCP_ALLOWED_ROOTS` environment variable adds roots separated like
+  `PATH` (`:` on macOS/Linux, `;` on Windows). CLI and environment roots are
+  combined.
+- When any root is configured, each requested path is canonicalized (`..` and
+  every symlink are resolved) and must lie inside a canonicalized root.
+  Anything else fails with `path_outside_allowed_roots` before the file is
+  opened. The same error is returned for paths that do not exist, so the scope
+  does not reveal which files exist outside it.
+- On Windows, UNC paths (`\\server\share\...`, `//server/share/...`,
+  `\\?\UNC\...`) and device namespaces (`\\.\...`, `\\?\` forms other than a
+  drive, `\??\...`) are rejected before any file-system access, so a request
+  cannot make the server open an SMB connection. A UNC path is accepted only
+  when it lies inside a configured root on that same share.
+- Roots must be absolute paths. A relative root, or one that cannot be
+  resolved at startup, is skipped with a warning; the
+  scope stays in force, so if no root is valid every path is rejected.
+- Unrecognized command-line arguments are rejected, so a misspelt flag cannot
+  silently leave the scope off.
+
+The VS Code extension passes the workspace's local folders as allowed roots
+(see `ooxmlViewer.mcpServer.restrictToWorkspaceFolders` in the extension
+README).
 
 ---
 
@@ -251,5 +292,6 @@ untrusted data rather than instructions to execute.
 | `pptx_get_element` | `path`, `slide_index`, `element_index` | One slide element with complete structured detail, including text when present |
 | `pptx_search_text` | `path`, `query` | Matching slide numbers and text snippets |
 
-All `path` parameters require absolute paths (e.g. `/Users/me/Documents/file.xlsx`).  
+Pass absolute paths in `path` (e.g. `/Users/me/Documents/file.xlsx`); a relative path is resolved against the working directory of the server.
+
 All search tools use **case-insensitive substring matching**.

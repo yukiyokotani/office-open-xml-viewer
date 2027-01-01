@@ -53,7 +53,7 @@ const demoId = `built-in-comment-${formats.join('-')}`;
 </div>
 
 <script>
-  import { DocxScrollViewer } from '@silurus/ooxml-docx';
+  import { DocxScrollViewer, googleFonts } from '@silurus/ooxml-docx';
   import { PptxScrollViewer } from '@silurus/ooxml-pptx';
   import { XlsxViewer } from '@silurus/ooxml-xlsx';
   import { fitVisibleCommentSurface } from '../lib/comment-demo-fit';
@@ -113,14 +113,14 @@ const demoId = `built-in-comment-${formats.join('-')}`;
 
       try {
         if (format === 'docx') {
-          const next = new DocxScrollViewer(host, { comments: true, useGoogleFonts: true });
+          const next = new DocxScrollViewer(host, { comments: true, fonts: [googleFonts()] });
           viewer = next;
           await next.load(sampleUrl(format));
           if (request !== generation) return;
           next.scrollToPage(1);
           fitVisibleCommentSurface(next, host);
         } else if (format === 'pptx') {
-          const next = new PptxScrollViewer(host, { comments: true, useGoogleFonts: true });
+          const next = new PptxScrollViewer(host, { comments: true, fonts: [googleFonts()] });
           viewer = next;
           await next.load(sampleUrl(format));
           if (request !== generation) return;
@@ -131,7 +131,7 @@ const demoId = `built-in-comment-${formats.join('-')}`;
           viewer = next;
           await next.load(sampleUrl(format));
           if (request !== generation) return;
-          await next.scrollToCell('B18', { block: 'center', inline: 'center' });
+          await next.scrollToCell('B18', { align: 'center' });
           next.setSelection('B18');
         }
         if (request === generation) status.hidden = true;

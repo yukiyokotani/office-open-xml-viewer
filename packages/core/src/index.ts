@@ -82,10 +82,12 @@ export type {
 } from './types/chart';
 export type {
   LoadOptions,
+  LoadSignalOptions,
   OoxmlResourceLimit,
   OoxmlResourceLimits,
   ProgressiveLayoutProgress,
   ProgressiveLayoutPartial,
+  XlsxWorksheetLimits,
 } from './types/load-options';
 export type {
   OoxmlResourceMetrics,
@@ -101,8 +103,8 @@ export type {
   ViewerCommentMessageContext,
   ViewerCommentThreadContext,
 } from './comment-ui';
-// Typed load-time error (PD4 seed): the `load()` factories throw this with a
-// stable `code` for container-level failures detected on the main thread.
+// Typed input errors: container admission and configured sources report stable
+// codes; workers reconstruct them for load and lazy-operation callers.
 export {
   OoxmlError,
   OoxmlResourceLimitError,
@@ -112,9 +114,14 @@ export {
   type OoxmlResourceMetric,
   type OoxmlResourceName,
   type OoxmlResourceLimitErrorDetails,
+  type OoxmlUnsupportedContentDetails,
+  type OoxmlFontSourceQuota,
+  type OoxmlFontSourceViolation,
   type OoxmlResourceUsageSnapshot,
   type OoxmlResourceViolation,
 } from './errors/ooxml-error';
+// Replacement text for the library's own part-failure placeholder (#1974).
+export type { ErrorPlaceholderOption, ErrorPlaceholderText } from './internal/part-failures';
 // CFB (OLE2) container sniffer: the `load()` factories call this on the raw
 // bytes before touching the parser worker, so a password-protected or legacy
 // .doc/.xls/.ppt file becomes a typed OoxmlError instead of an opaque zip error.
@@ -125,6 +132,26 @@ export { sniffCfb, type CfbKind } from './errors/cfb-sniff';
 // call: it returns plaintext ZIP bytes, decrypting an Agile-encrypted file when
 // a password is supplied ([MS-OFFCRYPTO], PD8).
 export { assertNotCfbContainer, resolveOoxmlContainer, toArrayBuffer } from './errors/cfb-guard';
+// Application-supplied model sources (each format's opt-in source option): a
+// format-generic contract for opening non-OOXML input into a renderer's own
+// model archive. Core and the format packages never name a concrete source.
+// A type-only root export keeps the optional source runtime out of every
+// ordinary OOXML entry. Selected sources load it through the internal subpath.
+export type {
+  AdmittedModelSourceLoad,
+  ModelSource,
+  ModelSourceConfig,
+  ModelSourceConfigValue,
+  ModelSourceLoad,
+  ModelSourceModule,
+  ModelSourceModuleDescriptor,
+  ModelSourceOpenContext,
+  ModelSourceResourcePolicy,
+  ModelSourceTarget,
+  ModelSourceWorksheetLimits,
+  OpenedModelSource,
+  OpenedModelSourceModule,
+} from './source/model-source';
 // Agile Encryption decryption ([MS-OFFCRYPTO]): `decryptOoxml` turns an
 // encrypted CFB + password into plaintext ZIP bytes. Lower-level primitives
 // (key derivation, EncryptionInfo parse) are exported for testing / advanced use.
@@ -138,12 +165,7 @@ export {
   type AgileEncryptionDescriptor,
 } from './crypto';
 export { readCfbStream } from './errors/cfb-read';
-export {
-  preloadGoogleFonts,
-  unloadGoogleFonts,
-  activeFontSet,
-  type FontPreloadEntry,
-} from './fonts/preload';
+export { activeFontSet, type FontPreloadDemand } from './fonts/font-registry';
 // Embedded-font registration: docx `.odttf` (§17.8.1 obfuscated) + pptx
 // `.fntdata` (raw sfnt) faces turned into FontFace objects in the active set.
 export {
@@ -153,20 +175,51 @@ export {
   embeddedFontBytesAreWithinLimit,
   type EmbeddedFontFace,
 } from './fonts/embedded';
-// Shared Office-font → Google-Fonts substitute registry (Calibri → Carlito,
-// Cambria → Caladea, popular web fonts, Arabic Noto fallbacks). Each package
-// spreads this into its own map; script-fallback Noto faces live in
-// SCRIPT_GOOGLE_FONTS below.
-export { GOOGLE_FONT_SUBSTITUTES, loadedGoogleRegularAliases } from './fonts/google-fonts';
 export {
-  fontFaceWeightCovers,
-  loadOfficeFontFallbacks,
-  unloadOfficeFontFallbacks,
-  type OfficeFontFallbackRequest,
-  type OfficeFontFallbackRoute,
-  type LoadedOfficeFontFallbacks,
-} from './fonts/office-fallback';
-export { canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
+  fontSubstituteScriptClusterClass,
+  fontSubstituteScriptCoversText,
+  fontSubstituteScriptScope,
+  type FontSubstituteScopeCluster,
+  substituteEntryCoversText,
+  type FontSubstituteScript,
+} from './fonts/substitute-script';
+export {
+  normalizeLocalFontMetricFamily,
+  probeFontFamilyPresence,
+  type FontFamilyPresence,
+} from './fonts/family-presence';
+// Release faces a loader retained (route sentinels, font sources) once their
+// document closes.
+export { releaseFaces as releaseFontFaces } from './fonts/font-registry';
+export { bindVertAliasSession, type VertAliasSession } from './fonts/vert-alias-binding';
+export { createVertAliasSession, vertAliasRouteApplies } from './fonts/vert-feature-aliases';
+export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
+export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
+export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningEach, fontFamilyOwningText, sentinelsWork, type OwningFamily, type SentinelControls } from './fonts/route-sentinels';
+export { canvasFontFaceBox, faceDrawsAny, fontBoxAmbiguous, fontBoxCoverage } from './fonts/face-box';
+export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
+// Size-proportional Canvas advances: a shorthand the host grid-fits at its own
+// size is measured and painted at a reference em under a linear scale.
+export {
+  TEXT_ADVANCE_REFERENCE_PX,
+  createReferenceAdvanceContext,
+  createTextAdvancePlanner,
+  fillTextAtReference,
+  referenceTextFont,
+  strokeTextAtReference,
+  scaleTextMetrics,
+  withReferenceAdvances,
+  type ReferenceAdvanceContext,
+  type ReferenceAdvanceTarget,
+  type ReferenceFontState,
+  type ReferenceTextFont,
+  type ReferenceTextPaintTarget,
+  type ReferenceTextStrokeTarget,
+  type TextAdvanceLookup,
+  type TextAdvanceMeasurer,
+  type TextAdvancePlanner,
+  type TextAdvancePlannerOptions,
+} from './text/reference-advances';
 export {
   parseOpenTypeLineMetrics,
   parseOpenTypeResourceMetrics,
@@ -177,34 +230,83 @@ export {
   type CanvasFontBoxProbeContext,
   type CanvasFontBoxProbeOptions,
 } from './fonts/canvas-font-box';
+export { resolveRegionalFormat } from './regional-format.js';
+export type { RegionalFormat } from './types/load-options.js';
 export { resolveCjkFallback, cjkLangFromLanguage, type CjkFallback } from './fonts/cjk-fallback.js';
 export {
-  classifyCjkFont,
   cjkFallbackForText,
-  classifyFontGeneric,
-  GOOGLE_CJK_FONT_ALIASES,
-  googleCjkFontAlias,
   isComplexScriptCodePoint,
   cjkFallbackChain,
   NON_CJK_SANS_FALLBACKS,
   NON_CJK_SERIF_FALLBACKS,
-  SCRIPT_GOOGLE_FONTS,
-  SCRIPT_PRELOAD_NAMES,
   scriptPreloadNamesForText,
   type CjkLang,
   type FontGenericClass,
   type FontVariant,
 } from './fonts/scripts';
 export {
+  cjkLangFromCharset,
+  cssGenericFamily,
+  genericClassFromFamilyClass,
+  genericClassFromFontData,
+  genericClassFromPanose,
+  genericClassFromPitchFamily,
+  genericClassFromSpreadsheetFamily,
+  isArabicCharset,
+  type FontClassData,
+} from './fonts/font-class';
+export {
   SYMBOL_MAP,
   WINGDINGS_MAP,
   symbolFontToUnicode,
   isSymbolFontFamily,
+  convertedSymbolLineBox,
   symbolTextToUnicodeSegments,
+  symbolFontKey,
+  type SymbolFontKey,
+  type SymbolTextOptions,
   type SymbolTextSegment,
 } from './fonts/symbol-font';
-export { renderChart } from './chart/renderer';
-export { formatLocalizedExcelShortDate } from './chart/chart-number-format';
+export {
+  createSymbolFaceOracle,
+  createSymbolMonochromeProbe,
+  type SymbolFaceOracle,
+  type SymbolFaceOracleOptions,
+  type SymbolProbeCanvasFactory,
+  type SymbolFallbackFont,
+  type SymbolProbeContext,
+} from './fonts/symbol-face';
+export { createSymbolFaceOracleCache, type SymbolFaceOracleCache } from './fonts/symbol-face-cache';
+// The classic chart renderer is a lazily loaded chunk; these keep its
+// synchronous signatures for paints that awaited ensureClassicChartRenderer()
+// (chart/classic-chart-runtime.ts).
+export {
+  renderChart,
+  collectChartFillRenderedSizes,
+  assertChartFillRenderedSizeCount,
+  ensureClassicChartRenderer,
+  preloadClassicChartRenderer,
+  chartImageFillKey,
+  chartImageFillPixelTransform,
+  chartImageFillHostKey,
+  chartFillRenderedSize,
+  chartFillRenderedSizeKey,
+  chartImageFillNeedsRenderedSize,
+  chartImageFillStoreLookup,
+  chartImageFillUsageSize,
+  collectChartImageFillUsages,
+  collectChartImageFillUsagesForCharts,
+  collectChartMarkerImageFills,
+  collectChartMarkerImageFillsForCharts,
+} from './chart/classic-chart-runtime';
+export {
+  formatLocalizedExcelBuiltinDate,
+  formatLocalizedExcelShortDate,
+  localizedExcelBuiltinDateTexts,
+  localizedExcelShortDateTexts,
+} from './chart/chart-number-format';
+export { hostNumberSymbols, groupDigits, formatSectionLocales, numberFormatSymbols, numberSymbolTexts, INVARIANT_NUMBER_SYMBOLS } from './number-symbols';
+export type { NumberSymbols } from './number-symbols';
 export { autoResize, type AutoResizeOptions } from './autoResize';
 export {
   buildCustomPath,
@@ -216,22 +318,43 @@ export {
   type CustGeomEndpoint,
   type CustGeomEndpoints,
 } from './shape/custgeom-endpoints';
-export { hexToRgba, relativeLuma, autoContrastColor, resolveFill, applyStroke } from './shape/paint';
-export { buildShapePath, drawStar, drawPolygon, ooxmlArcTo } from './shape/preset';
+export { hexToRgba, relativeLuma, autoContrastColor, resolveFill, usesPathShade, applyStroke, withPatternCoordinateSpace, withInheritedPatternScope } from './shape/paint';
+export { trackPaintPath, currentStrokeBounds } from './shape/paint-bounds';
+export { measurePaintBounds } from './shape/measure-paint-bounds';
+export type { FillOutline } from './shape/path-gradient';
+export { buildShapePath } from './shape/preset';
+export { EM_BOX_CENTER_FALLBACK_EM, emBoxCenterAboveBaseline } from './text/em-box-center';
+export { MATH_LEADING_EM, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from './text/synthetic-em-box';
 export {
   paintDrawingMLShape,
   clipDrawingMLShape,
   withDrawingMLShapeTransform,
+  type DrawingMLPathPaint,
   type DrawingMLShapeFill,
   type DrawingMLShapeGeometry,
   type DrawingMLShapePaintPlan,
 } from './shape/drawingml-shape';
 export {
   drawArrowHead,
+  resolveArrowPaint,
   lineEndPaintExtent,
   lineEndRetract,
   retractLineEndpoint,
+  traceTrimmedPath,
+  tracePresetLeader,
+  trimGeometryPathEnds,
 } from './shape/arrow';
+export {
+  CONNECTOR_PRESETS,
+  CALLOUT_PRESETS,
+  hasPresetLineEnds,
+  isRetractableLeaderPreset,
+  planPresetLeader,
+  tracePlannedPresetLeader,
+  drawPresetLineEndArrows,
+  type PresetLeaderPlan,
+  type LineEndAnchors,
+} from './shape/preset-line-ends';
 // Shared embedded-SVG decoder (Microsoft asvg:svgBlip extension) — used by all
 // three renderers to prefer the vector original over the raster fallback.
 // Path-keyed for the lazy byte-on-demand pipeline: fetches SVG bytes via a
@@ -242,7 +365,8 @@ export {
   type SvgImageSource,
   type SvgImageDecodeOptions,
 } from './image/svg-image-by-path';
-export type { SvgBlobDecoder, SvgDecodeTarget } from './worker/svg-decode-bridge';
+export { boundedSvgRasterSize, decodeSvgBlobOnMainThread, svgScalesWithTarget } from './image/svg-raster';
+export type { SvgBlobDecoder, SvgDecodeTarget } from './image/svg-raster';
 // Shared per-document decoded-raster owner: one weighted LRU, decode gate and
 // render-pass lease covers base blips, media posters, and derived effects across
 // all three renderers. `fetchImage` remains the compatibility owner by default,
@@ -256,12 +380,14 @@ export {
   captureDecodedBitmapCacheEpoch,
   dropCachedDerivedBitmapNamespace,
   getCachedBitmapByPath,
-  getCachedDecodedBitmap,
   getCachedDerivedBitmap,
+  getCachedPaintSurface,
   inspectCachedRasterSource,
   resolvedCachedBitmapVariantKey,
   peekCachedBitmapByPath,
   dropDecodedBitmapCache,
+  bindMetafileFontFamilies,
+  bindMetafileFontDemand,
   releaseOwnedBitmap,
   dropBitmapCacheByPath,
   acquireBitmapCacheLease,
@@ -270,6 +396,7 @@ export {
   type DecodedBitmapCacheEpoch,
   type DecodedBitmapCacheOwner,
   type CachedBitmapOptions,
+  type MetafileFontDemand,
 } from './image/bitmap-image-by-path';
 export {
   isBrowserResizableRasterMimeType,
@@ -277,20 +404,17 @@ export {
   type RasterBlobInspection,
   type RasterFormat,
 } from './image/raster-blob-inspection';
-export {
-  chartImageFillKey,
-  chartImageFillUsageSize,
-  collectChartImageFillUsages,
-  collectChartImageFillUsagesForCharts,
-  collectChartMarkerImageFills,
-  collectChartMarkerImageFillsForCharts,
-  type ChartImageFillUsage,
-  type ChartImageFillUsageSize,
-  type ChartImageLookup,
+export type { RasterResolution } from './image/raster-resolution';
+export type {
+  ChartFillRenderedSize,
+  ChartFillRenderedSizeRequest,
+  ChartImageFillHost,
+  ChartImageFillUsage,
+  ChartImageFillUsageSize,
+  ChartImageLookup,
 } from './chart/image-fill';
 // Shared WMF (Windows Metafile) player.
-// The docx-specific cosmetic window/device-frame suppression is gated behind
-// `suppressBoundaryFrame` (default off = spec-clean).
+// WMF clipping follows the playback device context.
 export {
   isWmf,
   isEmf,
@@ -302,7 +426,11 @@ export {
 // Cross-format raster/metafile admission and decode boundary.
 export {
   decodeRasterOrMetafile,
+  getIncompleteMetafileReport,
+  isOoxmlIncompleteMetafileError,
   type DecodeRasterOptions,
+  type IncompleteMetafilePolicy,
+  type IncompleteMetafileReport,
 } from './image/raster-or-metafile';
 export {
   TiffDecodeError,
@@ -324,6 +452,9 @@ export {
   HARD_MAX_DECODED_IMAGE_BYTES,
   MAX_CONCURRENT_IMAGE_DECODES,
   MAX_DECODED_IMAGE_BYTES,
+  MAX_IMAGE_EFFECT_BASE_PIXELS,
+  MAX_IMAGE_EFFECT_PASSES,
+  MAX_IMAGE_EFFECT_PIXEL_WORK,
   MAX_RASTER_DIMENSION,
   MAX_RASTER_SOURCE_DIMENSION,
   MAX_RASTER_PIXELS,
@@ -351,7 +482,6 @@ export {
 // Shared `<a:srcRect>` crop (§20.1.8.55) for all three renderers: the source-rect
 // math, the full-frame raster size for a cropped metafile, and the draw wrapper.
 export {
-  cropSourceRect,
   drawImageCropped,
   imageNaturalSize,
   metafileRasterSize,
@@ -365,19 +495,37 @@ export {
 // carry duotone too).
 export {
   applyDuotone,
+  applyImageDataTransform,
   duotoneImageData,
   hex6ToRgb,
   luminance601,
-  defaultOffscreenFactory,
   type Duotone,
   type RgbaBuffer,
   type OffscreenFactory,
   type OffscreenSurface,
 } from './image/duotone';
+export { hexRgb } from './shape/hex-rgb';
 // Second-layer path-keyed cache that decodes a blip (shared base cache) then
 // applies its `<a:duotone>` recolour once per (path + colours). Shared by the
 // docx and pptx renderers so a duotone picture decodes + recolours once and is
 // reused across page/slide revisits. xlsx keeps its own worksheet-scoped map.
+// CT_Blip pixel effects (grayscl, biLevel, clrChange) applied in document
+// order with the duotone, through the same decode cache.
+export {
+  applyBlipPixelEffects, blipEffectImageFills, blipEffectsMayExtendCoverage, blipEffectsCoverageReach,
+  assertBlipPixelEffectsBudget,
+  blipLuminance,
+  blipPixelEffectsKey,
+  type BlipEffect,
+  type BlipEffectContainer,
+  type BlipEffectFill,
+  type BlipEffectImageFill,
+  type BlipPixelEffects,
+} from './image/blip-effects';
+export type { BlendMode } from './image/blip-fill';
+export { imageEffectError, isTerminalImageAcquisitionError } from './image/image-effect-error';
+export { srcRectHasVisibleArea, stretchedSourceFrame } from './image/crop';
+export { imageEffectFrame, imageEffectOutsetPeriods } from './image/image-effect-frame';
 export {
   getCachedDuotoneBitmapByPath,
   duotoneCacheKey,
@@ -390,16 +538,18 @@ export { decodedBitmapTargetResizeOptions } from './image/raster-target';
 // renderers' picture-decode paths.
 export { preferVectorBlip } from './image/blip-gate';
 // ECMA-376 §20.1.9 spec-driven preset geometry engine (presets.json from
-// presetShapeDefinitions.xml). Coexists with the legacy hand-rolled
-// `buildShapePath` above, which the pptx renderer still uses as a silhouette /
-// fallback codepath. Consolidating the two is intentionally out of scope here.
+// presetShapeDefinitions.xml). `buildShapePath` above is only the fallback for
+// names the engine does not define (`rect`, schema-invalid values) and routes
+// every spec-defined name back to this engine.
 export {
   renderPresetShape,
   hasPreset,
   buildPresetGeometryPath,
   buildPresetGeometryFillPath,
   getPresetGeometryBounds,
+  getPresetTextRect,
   getConnectorAnchors,
+  pathFillModeOverlay,
 } from './shape/preset-geometry';
 export { type PresetPath } from './shape/preset-geometry/path-executor';
 // ECMA-376 §20.1.9.19 WordArt text-warp envelopes (presetTextWarpDefinitions.xml).
@@ -407,7 +557,6 @@ export { type PresetPath } from './shape/preset-geometry/path-executor';
 // the pptx renderer's per-glyph WordArt path.
 export {
   hasTextWarp,
-  isSingleEdgeWarp,
   buildWarpEnvelope,
   samplePolyline,
   warpGlyphTransform,
@@ -418,10 +567,14 @@ export {
   type Polyline,
 } from './shape/text-warp';
 export {
+  createRasterCoveragePaint,
+  rasterEffectCoverageBounds,
   applyOuterShadow,
-  applyInnerShadow,
+  applyGlow,
+  innerShadowPainter,
   applySoftEdge,
   applyReflection,
+  shadowBlurDeviation,
   createAuxCanvas,
   type PaintShape,
   type EffectBBox,
@@ -453,7 +606,6 @@ export {
   type ExtrusionInput,
   type BevelRegion,
   computeBevelNormals,
-  bevelHeightProfile,
   distanceToEdge,
   lightDirFromRig,
   materialClass,
@@ -481,10 +633,10 @@ export {
   mathToMathML,
   svgExtents,
   recolorSvg,
-  MATH_RASTER_PX_PER_EM,
   rasterizeMathSvg,
-  sizeMathSvgForRaster,
   tintMathRaster,
+  cachedTintedMathRaster,
+  drawMathRaster,
   type MathSvg,
   type MathRenderer,
   type RasterizedMathSvg,
@@ -496,7 +648,6 @@ export type {
   MathBorderBox,
   MathBox,
   MathDelimiter,
-  MathFormula,
   MathFraction,
   MathFunc,
   MathGroup,
@@ -543,7 +694,7 @@ export { doubleRailGeometry, fillDoubleBorder } from './draw/double-border';
 // of truth for underline geometry across the pptx / docx renderers; docx
 // normalizes its §17.18.99 ST_Underline vocabulary to this DrawingML vocabulary
 // before calling in.
-export { drawUnderline } from './text/underline';
+export { drawUnderline, DECORATION_LINE_WIDTH_EM, STRIKE_RISE_EM } from './text/underline';
 export {
   WorkerBridge,
   type WorkerLike,
@@ -579,10 +730,13 @@ export {
   type VisualSegment,
   type SegmentPart,
 } from './text/bidi';
-export type { KinsokuRules } from './text/kinsoku';
+export type { KinsokuRules, WordKinsokuLanguage, WordKinsokuTable, WordKinsokuCustomTable } from './text/kinsoku';
 export {
   resolveKinsokuRules,
   DEFAULT_KINSOKU_RULES,
+  WORD_KINSOKU_TABLES,
+  wordKinsokuLanguage,
+  resolveWordKinsokuRules,
   kinsokuAdjustedSplit,
   crossRunKinsokuRetract,
 } from './text/kinsoku';
@@ -590,6 +744,7 @@ export { isCjkBreakChar, isLatinWordCodePoint } from './text/cjk-ranges';
 export {
   lineBreakClass,
   isUax14NoBreakPair,
+  isUax14QuotationOrInseparableNoBreakPair,
   LINE_BREAK_UNICODE_VERSION,
   type LBClass,
 } from './text/line-break';
@@ -597,11 +752,9 @@ export {
 // / Khmer, issue #797): the ICU-backed word-break offset enumerator plus the
 // shared greedy whole-word fit kernel, consumed by all three renderers' wrap
 // loops. Graceful fallback to cluster/character wrap when Intl.Segmenter is
-// unavailable. `setSeaWordSegmenterForTest`/`resetSeaSegmenterForTest` are test
-// seams only.
+// unavailable.
 export {
   type SeaScript,
-  type SeaWordSegmenter,
   type SeaMixedKinsoku,
   isSeaScriptCodePoint,
   isSeaGraphemeExtend,
@@ -613,8 +766,6 @@ export {
   seaMixedBreakOffsets,
   fitSeaWordPrefix,
   graphemeClusterOffsets,
-  setSeaWordSegmenterForTest,
-  resetSeaSegmenterForTest,
 } from './text/sea-break';
 // UAX #50 Vertical_Orientation (vo): how a code point orients in vertical text
 // (tbRl / eaVert). Consumed by the vertical-text draw paths across packages.
@@ -634,13 +785,31 @@ export {
   withVertFeatureCanvasScope,
 } from './text/vertical-vert-feature';
 export type { VerticalGlyphCellMetrics } from './text/vertical-vert-feature';
+export { inkCenterAboveMiddlePx } from './text/vertical-glyph-metrics';
+export { drawEaVertRun, drawEaVertRunWithCapability, eaVertRunAdvance } from './text/ea-vert-run';
 // Shared Excel serial-date → UTC `Date` conversion (ECMA-376 §18.17.4.1),
 // with the 1900 Lotus leap-year-bug compat and 1900/1904 date-system select.
 // Used by the xlsx cell formatter and the core chart date formatter.
-export { excelSerialToUtcDate, utcDateToExcelSerial } from './excel-date';
+export { excelSerialToUtcDate, utcDateToExcelSerial, isExcelDisplayDateSerial } from './excel-date';
+export {
+  excelDateTimeSectionNameTexts,
+  excelSystemDateTimeTexts,
+  formatExcelDateTime,
+  generalSectionAffixes,
+  isDateFormatSection,
+  parseFormatSection,
+  selectFormatSection,
+  splitFormatSections,
+  textSectionIndex,
+  fractionWithin,
+} from './excel-number-format';
+export type { ParsedFormatSection, SelectedFormatSection } from './excel-number-format';
 export { highlightBox } from './text/highlight-box';
 export {
   distributeLineSlack,
+  enumerateGaps,
+  type GapScanState,
+  type LineGap,
   type DistributeSeg,
   type DistributeResult,
   type DistributeOptions,
@@ -710,27 +879,25 @@ export {
 // browser-selected face.
 export {
   normalizeFontMetricFamily,
-  openTypeDesignLineRatios,
   type ResolvedFontMetric,
 } from './fonts/resource-metrics';
 export {
-  findReferenceFontMetrics,
-  type FindReferenceFontMetricsOptions,
-  type ReferenceFontMetricProfile,
-  type ReferenceFontSource,
-  type ReferenceFontStyle,
-} from './fonts/reference-font-metrics';
-// Backward-compatible exact-local resource loader. Format packages should not
-// add family-specific requests; DOCX now derives its metrics from resolved
-// resources and no longer uses this API for a Meiryo-only path.
+  measureFontFaceNormalLines,
+  localFontMetricShare,
+  type FontFaceNormalLineRequest,
+  type LocalFontNormalLine,
+} from './fonts/local-line-metrics';
+export { loadNativeRouteSentinels } from './fonts/route-sentinels';
 export {
-  loadLocalFontMetrics,
-  unloadLocalFontMetrics,
-  normalizeLocalFontMetricFamily,
-  type LocalFontMetricRequest,
-  type ResolvedLocalFontMetric,
-  type LoadedLocalFontMetrics,
-} from './fonts/local-metrics';
+  createNamedFamilyOracle,
+  measureNativeRouteNormalLines,
+  nativeFamilyDrawsFarEast,
+  type NamedFamilyOracle,
+  verifyNativeRouteNormalLines,
+  type NativeRouteLineRequest,
+  type NativeRouteNormalLine,
+  type NativeRoutePrimaryAdmission,
+} from './fonts/native-route-line-metrics';
 // Deprecated compatibility export; production layout no longer calls it.
 export { fontAdvanceBiasEm } from './text/font-advance-metrics';
 // IX2 in-document text search (findText). Format-agnostic index + match →
@@ -756,3 +923,8 @@ export { sliceHorizontalExtent, overlayPercent } from './search/highlight-rect';
 export { nextActive, prevActive, clampActive } from './search/find-cursor';
 export type { FindMatch } from './search/find-match';
 export type { FindHighlightColors } from './search/find-highlight';
+
+export { resolveDrawingMLGeometry, requireResolvedDrawingMLGeometry, drawingMLGeometryBounds, type ResolvedDrawingMLGeometry } from './shape/drawingml-geometry';
+export { GeometryWorkBudgetError, type GeometryPath, type GeometryPathCommand } from './shape/path-data';
+
+export { hasImageEffectOutset } from './image/image-effect-frame.js';

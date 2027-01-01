@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChartModel } from '../types/chart.js';
 import {
   chartDataPointStyleRole,
+  chartSeriesVariesByPoint,
   effectiveChartStyleRole,
   withEffectiveChartStyleRoles,
 } from './effective-style.js';
@@ -166,26 +167,50 @@ describe('effective classic chart style cascade', () => {
     })).toEqual({ effectAuthored: true, effectUnsupported: true });
   });
 
-  it('adapts classic mark roles without replacing the source layers', () => {
+  it('drops linked data roles entirely from classic charts but keeps numeric paint and other roles', () => {
+    const shadow = { blurEmu: 1, distEmu: 1, dirDeg: 0, color: '000000' } as never;
     const chart = {
-      chartStyleRoles: { dataPoint: { fillColors: ['AAAAAA'] } },
+      chartType: 'clusteredBar',
+      series: [{ values: [1] }],
+      plotGroups: [{ kind: 'bar', seriesStart: 0, seriesCount: 1 }],
+      chartStyleRoles: {
+        dataPoint: { fillColors: ['AAAAAA'], lineColors: ['AAAAAA'], shadows: [shadow] },
+        dataPointLine: { lineColors: ['AAAAAA'], lineWidthEmu: 9525 },
+        legend: { fontColor: 'AAAAAA' },
+      },
       classicChartStyleRoles: {
         dataPoint: { fillColors: ['111111'], lineColors: ['222222'] },
         dataPointLine: { lineColors: ['333333'] },
       },
-    } as ChartModel;
+    } as unknown as ChartModel;
     const effective = withEffectiveChartStyleRoles(chart);
     expect(effective.chartStyleRoles?.dataPoint).toEqual({
-      fillColors: ['AAAAAA'], lineColors: ['222222'],
+      fillColors: ['111111'], lineColors: ['222222'],
     });
+    expect(effective.chartStyleRoles?.dataPointLine).toEqual({ lineColors: ['333333'] });
+    expect(effective.chartStyleRoles?.legend).toEqual({ fontColor: 'AAAAAA' });
     expect(effective.chartexDataPointStyle).toEqual(effective.chartStyleRoles?.dataPoint);
-    expect(effective.chartexDataPointLineStyle).toEqual(
-      effective.chartStyleRoles?.dataPointLine,
-    );
+    expect(effective.linkedChartStyleRoles?.dataPointLine).toBeUndefined();
+    expect(effective.linkedChartStyleRoles?.dataPoint).toBeUndefined();
     expect(effective.classicChartStyleRoles).toBe(chart.classicChartStyleRoles);
-    expect(effective.linkedChartStyleRoles).toBe(chart.chartStyleRoles);
     expect(withEffectiveChartStyleRoles(effective).chartStyleRoles)
       .toEqual(effective.chartStyleRoles);
+  });
+
+  it('never applies linked data-role paint to a classic chart without a numeric style', () => {
+    const effective = withEffectiveChartStyleRoles({
+      chartType: 'line',
+      series: [{ values: [1] }],
+      plotGroups: [{ kind: 'line', seriesStart: 0, seriesCount: 1 }],
+      chartStyleRoles: {
+        dataPointMarker: { fillColors: ['AAAAAA'] },
+        upBar: { fillColors: ['AAAAAA'] },
+        title: { fontColor: 'AAAAAA' },
+      },
+    } as unknown as ChartModel);
+    expect(effective.chartStyleRoles?.dataPointMarker).toBeUndefined();
+    expect(effective.chartStyleRoles?.upBar).toBeUndefined();
+    expect(effective.chartStyleRoles?.title).toEqual({ fontColor: 'AAAAAA' });
   });
 
   it('replaces raw classic linked aliases with linked-over-numeric adapters', () => {
@@ -211,10 +236,10 @@ describe('effective classic chart style cascade', () => {
 
   it('selects point-domain roles only for the owning varying plot group', () => {
     const chart = withEffectiveChartStyleRoles({
-      chartType: 'clusteredBar',
+      chartType: 'pie',
       series: [{ values: [1, 2] }, { values: [3, 4], chartexFormatIdx: 10 }],
       plotGroups: [
-        { kind: 'bar', seriesStart: 0, seriesCount: 1, categoryAxis: 'primary',
+        { kind: 'pie', seriesStart: 0, seriesCount: 1, categoryAxis: 'primary',
           valueAxis: 'primary', seriesAxis: 'none', varyColors: true },
         { kind: 'line', seriesStart: 1, seriesCount: 1, categoryAxis: 'primary',
           valueAxis: 'primary', seriesAxis: 'none' },
@@ -226,24 +251,43 @@ describe('effective classic chart style cascade', () => {
     expect(chartDataPointStyleRole(chart, 'dataPoint', 1)?.fillColors).toEqual(['SERIES']);
   });
 
+  // Word, PowerPoint and Excel control exports: bar + line, bar + scatter,
+  // bar + bar and line + line, each group with one series and c:varyColors.
+  it('varies the points of an axis group only when it holds the only series of the chart', () => {
+    const chart = (kinds: readonly string[]): ChartModel => ({
+      chartType: 'clusteredBar',
+      series: kinds.map(() => ({ values: [1, 2] })),
+      plotGroups: kinds.map((kind, seriesStart) => ({
+        kind, seriesStart, seriesCount: 1, varyColors: true,
+        categoryAxis: 'primary', valueAxis: 'primary', seriesAxis: 'none',
+      })),
+    } as ChartModel);
+    for (const kind of ['bar', 'line', 'scatter', 'radar', 'bubble']) {
+      expect(chartSeriesVariesByPoint(chart([kind]), 0)).toBe(true);
+      expect(chartSeriesVariesByPoint(chart([kind, 'line']), 0)).toBe(false);
+    }
+    expect(chartSeriesVariesByPoint(chart(['bar', 'pie']), 0)).toBe(false);
+    expect(chartSeriesVariesByPoint(chart(['bar', 'pie']), 1)).toBe(true);
+  });
+
   it('keeps point-domain roles and refusal sentinels local to each group', () => {
     const chart = withEffectiveChartStyleRoles({
-      chartType: 'line',
+      chartType: 'pie',
       series: [{ values: [1, 2, 3] }, { values: [4, 5] }],
       plotGroups: [
-        { kind: 'line', seriesStart: 0, seriesCount: 1, categoryAxis: 'primary',
+        { kind: 'pie', seriesStart: 0, seriesCount: 1, categoryAxis: 'primary',
           valueAxis: 'primary', seriesAxis: 'none', varyColors: true },
-        { kind: 'radar', seriesStart: 1, seriesCount: 1, categoryAxis: 'primary',
+        { kind: 'doughnut', seriesStart: 1, seriesCount: 1, categoryAxis: 'primary',
           valueAxis: 'primary', seriesAxis: 'none', varyColors: true },
       ],
       classicChartStyleRoles: { dataPoint: { fillColors: ['SERIES'] } },
       classicVaryingPointChartStyleRolesByGroup: [
-        { dataPoint: { fillColors: ['LINE-0', 'LINE-1', 'LINE-2'] } },
+        { dataPoint: { fillColors: ['PIE-0', 'PIE-1', 'PIE-2'] } },
         {},
       ],
     } as ChartModel);
     expect(chartDataPointStyleRole(chart, 'dataPoint', 0)?.fillColors).toEqual([
-      'LINE-0', 'LINE-1', 'LINE-2',
+      'PIE-0', 'PIE-1', 'PIE-2',
     ]);
     expect(chartDataPointStyleRole(chart, 'dataPoint', 1)).toBeUndefined();
   });

@@ -28,7 +28,10 @@ export interface FindMatch<Loc = unknown> {
   text: string;
   /** Where the match is, in the format's own coordinates. */
   location: Loc;
+  /** Index of the term that found this match in the query array given to
+   *  `findText` (0 for a string query). */
+  term: number;
   /** The colour of the `FindTerm` that found this match, when that term
-   *  set one. Lets a caller tell which kind of term a match came from. */
+   *  set one. */
   color?: string;
 }

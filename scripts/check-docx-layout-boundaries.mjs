@@ -2,27 +2,25 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // TypeScript 7 intentionally exposes no stable Compiler API yet. This
 // architecture guard is root-only tooling, so it uses the explicitly named
 // TypeScript 6 compatibility dependency while library builds stay on TS 7.
 const require = createRequire(new URL('../package.json', import.meta.url));
-const ts = require('typescript-compiler-api');
+export const ts = require('typescript-compiler-api');
 
-const BASELINE_PATH = 'scripts/docx-layout-boundary-baseline.json';
 const DOCX_SOURCE = 'packages/docx/src';
 const PAINT_SOURCE = `${DOCX_SOURCE}/paint`;
 const LAYOUT_SOURCE = `${DOCX_SOURCE}/layout`;
 const PARSER_MODEL = `${DOCX_SOURCE}/parser-model.ts`;
-const BODY_LAYOUT_ADAPTER = `${DOCX_SOURCE}/body-layout-input.ts`;
-const PARAGRAPH_ANCHOR_FRAME_ADAPTER = `${DOCX_SOURCE}/paragraph-anchor-frame-adapter.ts`;
 const WORKER_LAYOUT_RETENTION = `${DOCX_SOURCE}/render-worker-layout.ts`;
 const TEXT_RUN_PROJECTION_ADAPTER = `${DOCX_SOURCE}/text-run-projection.ts`;
 const LAYOUT_RUNTIME_ADAPTER = `${DOCX_SOURCE}/layout-runtime.ts`;
 const ACQUISITION_CONTEXT = `${LAYOUT_SOURCE}/acquisition-context.ts`;
 const PRODUCTION_BODY_LAYOUT = `${LAYOUT_SOURCE}/production-body-layout.ts`;
+const BODY_TABLE_MEASUREMENT = `${LAYOUT_SOURCE}/body-table-measurement.ts`;
 const ACQUISITION_STATE = `${LAYOUT_SOURCE}/acquisition-state.ts`;
 const ACQUISITION_INPUT_PROJECTIONS = `${LAYOUT_SOURCE}/acquisition-input-projections.ts`;
 const ANCHOR_CLASSIFICATION = `${LAYOUT_SOURCE}/anchor-classification.ts`;
@@ -30,11 +28,8 @@ const FLOAT_WRAP = `${LAYOUT_SOURCE}/float-wrap.ts`;
 const MEASUREMENT_ENVIRONMENT = `${LAYOUT_SOURCE}/measurement-environment.ts`;
 const MEASUREMENT_CAPABILITIES = `${LAYOUT_SOURCE}/measurement-capabilities.ts`;
 const SECTION_ORIENTATION = `${LAYOUT_SOURCE}/section-orientation.ts`;
-const LAYOUT_PARSER_MODEL_GATEWAY = `${LAYOUT_SOURCE}/resources.ts`;
 const LAYOUT_AFFINE = `${LAYOUT_SOURCE}/affine.ts`;
 const CONFORMANCE_FIXTURE = 'packages/docx/tests/visual/conformance-fixture.html';
-const LAYOUT_PARSER_MODEL_GATEWAY_IMPORT = '../parser-model.js';
-const LAYOUT_PARSER_MODEL_GATEWAY_SYMBOL = 'normalizeInternalDocumentModel';
 
 const CANONICAL_PAGINATION_PRODUCER = 'paginateBodySteps';
 const CANONICAL_PAGINATION_DRAIN = 'drainPagination';
@@ -64,7 +59,6 @@ const FINAL_RENDERER_DECLARATIONS = new Set([
   'normalizeRenderOptions',
 ]);
 
-const BODY_LAYOUT_ADAPTER_DECLARATIONS = new Set(['createBodyLayoutInput']);
 const WORKER_LAYOUT_RETENTION_DECLARATIONS = new Set([
   'RetainedRenderWorkerDocumentLayout',
   'retainRenderWorkerDocumentLayout',
@@ -76,200 +70,6 @@ const TEXT_RUN_PROJECTION_ADAPTER_DECLARATIONS = new Set([
   'textRunsForPage',
   'textRunsForSelectedPage',
 ]);
-const LAYOUT_AFFINE_EXPORTS = new Set([
-  'composeAffine',
-  'inverseMapAffinePoint',
-  'inverseMapAffineVector',
-  'mapAffinePoint',
-  'quarterTurnAffine',
-  'scaleAffine',
-  'translationAffine',
-]);
-const BODY_LAYOUT_ADAPTER_IMPORT_BINDINGS = new Map([
-  [PARSER_MODEL, new Map([['bodyLayoutAcquisitionInput', 'value']])],
-  [`${DOCX_SOURCE}/types.ts`, new Map([['DocxDocumentModel', 'type']])],
-  [`${LAYOUT_SOURCE}/body-layout-input.ts`, new Map([
-    ['projectBodyLayoutInput', 'value'],
-    ['BodyLayoutInput', 'type'],
-  ])],
-]);
-
-const SHARED_PAINT_IMPORTS = new Map([
-  ['@silurus/ooxml-core', new Map([
-    ['acquireBitmapCacheLease', 'value'],
-    ['applyDuotone', 'value'],
-    ['autoContrastColor', 'value'],
-    // A retained run-shading preset is rasterized as an 8x8 paint tile;
-    // this helper cannot measure text or change the layout result.
-    ['buildPatternBitmap', 'value'],
-    ['captureDecodedBitmapCacheEpoch', 'value'],
-    ['canvasFontString', 'value'],
-    ['clampCanvasSize', 'value'],
-    // Chart picture-marker discovery and lookup warm the document-owned image
-    // cache before measurement-free chart paint. They expose no layout API.
-    ['chartImageFillKey', 'value'],
-    ['chartImageFillUsageSize', 'value'],
-    ['collectChartImageFillUsages', 'value'],
-    ['collectChartImageFillUsagesForCharts', 'value'],
-    ['collectChartMarkerImageFills', 'value'],
-    ['collectChartMarkerImageFillsForCharts', 'value'],
-    // DrawingML silhouette clipping is shared paint behavior used by
-    // resource-backed shape fills; it does not expose layout acquisition.
-    ['clipDrawingMLShape', 'value'],
-    ['crispOffset', 'value'],
-    ['defaultDpr', 'value'],
-    ['deferBitmapCloseWhileLeased', 'value'],
-    ['docxBorderDashArray', 'value'],
-    ['drawImageCropped', 'value'],
-    ['doubleRailGeometry', 'value'],
-    ['fillDoubleBorder', 'value'],
-    // Shared decoded-surface ownership is a paint resource concern. DOCX may
-    // create/drop derived clrChange/duotone surfaces without importing layout.
-    ['dropCachedDerivedBitmapNamespace', 'value'],
-    ['decodedBitmapTargetResizeOptions', 'value'],
-    ['duotoneImageData', 'value'],
-    ['getCachedBitmapByPath', 'value'],
-    ['getCachedDerivedBitmap', 'value'],
-    ['getCachedSvgImageByPath', 'value'],
-    // Header inspection reuses the document-owned byte profile to decide
-    // whether browser target-resize is available. Both predicates remain
-    // paint-resource admission and cannot affect acquired layout geometry.
-    ['inspectCachedRasterSource', 'value'],
-    ['isBrowserResizableRasterMimeType', 'value'],
-    ['isDecodeTargetResizableRasterFormat', 'value'],
-    ['isOoxmlDecodedImageLimitError', 'value'],
-    ['isTiffDecodeError', 'value'],
-    // Missing optional image codecs are contained at paint-resource acquisition;
-    // the placeholder consumes only the already-retained authored bounds.
-    ['isOptionalImageCodecUnavailableError', 'value'],
-    ['paintOptionalImagePlaceholder', 'value'],
-    ['OptionalImageCodecUnavailableError', 'type'],
-    ['HyperlinkTarget', 'type'],
-    ['imageNaturalSize', 'value'],
-    ['isHTMLCanvas', 'value'],
-    ['mathToMathML', 'value'],
-    // Math engine output is decoded before layout; paint consumes only the
-    // resulting CanvasImageSource keyed by the immutable resource record.
-    ['rasterizeMathSvg', 'value'],
-    ['metafileRasterSize', 'value'],
-    // Paint-time image admission uses the completed layout box and effective
-    // DPR to choose a retained decode. These resource-policy primitives neither
-    // measure nor feed geometry back into DocumentLayout.
-    ['MAX_RASTER_PIXELS', 'value'],
-    // Decoded-image policy is shared across all format painters. DOCX supplies
-    // immutable paint demands and consumes the returned target plan; neither
-    // operation may feed measurement or pagination.
-    ['normalizeImageResourceOptions', 'value'],
-    ['planDecodedImageTargets', 'value'],
-    ['paintDrawingMLShape', 'value'],
-    ['withVertFeature', 'value'],
-    ['preferVectorBlip', 'value'],
-    ['releaseOwnedBitmap', 'value'],
-    ['resolvedCachedBitmapVariantKey', 'value'],
-    ['sourceRasterTargetSize', 'value'],
-    ['PT_TO_PX', 'value'],
-    // Shared fill resolution keeps gradient/no-fill semantics identical across
-    // DOCX, PPTX, and XLSX painters; paint may consume it but not layout APIs.
-    ['resolveFill', 'value'],
-    ['recolorSvg', 'value'],
-    ['renderChart', 'value'],
-    ['withDrawingMLShapeTransform', 'value'],
-    // Serial admission and bitmap pinning are document-owned paint-resource
-    // lifecycle concerns, not layout acquisition.
-    ['withBitmapCacheLease', 'value'],
-    // Optional renderers and image codecs are paint-only capabilities threaded
-    // into existing shared painters. Their erased contracts do not expose
-    // layout acquisition or permit a renderer back-edge.
-    ['ChartThreeDRenderer', 'type'],
-    ['ChartRegionMapRenderer', 'type'],
-    ['ChartExRenderer', 'type'],
-    ['ChartImageLookup', 'type'],
-    ['Duotone', 'type'],
-    ['ImageResourceOptions', 'type'],
-    ['MathRenderer', 'type'],
-    ['TiffRenderer', 'type'],
-  ])],
-]);
-
-const LEGACY_SYMBOLS = [
-  'fitMeasureReuseEnabled',
-  'fragmentPaintEnabled',
-  'lineReuseEnabled',
-  'isFragmentPaintableParagraph',
-  'layoutLinesInputs',
-  'stampParagraphLines',
-  'renderBodyParagraphLines',
-  'renderShapeText',
-  'tableRequiresLegacyPaint',
-  'isFragmentPaintableTable',
-  'tableReuseEnabled',
-  'renderTableFragment',
-  'computePages',
-  'computeTableLayout',
-  'calculateRowHeight',
-  'measureCellContentHeightPx',
-  'buildTableCellBlocks',
-  'renderHeaderFooter',
-  'measureFootnoteHeight',
-  'RenderState',
-  'deferFront',
-  'deferFrontDrawing',
-  'deferBehindDrawing',
-  'deferredFrontPaint',
-  'deferredPaintWrapper',
-  'bodyDrawingPass',
-  'sectionBreakSpacer',
-  'collapsedSpacer',
-  'leadsCollapsedRun',
-  'hiddenCollapsed',
-  'tableColWidthsPt',
-  'tableRowHeightsPt',
-  'tableLayoutInputs',
-];
-
-const DELETED_PAGE_PRODUCER_IDENTIFIERS = new Set([
-  'bodyFragmentFor',
-  'bodyLayoutFallback',
-  'computePages',
-  'paginateDocument',
-  'paginateWithHeaderFooterReserve',
-  'PaginatedBodyElement',
-  'physicalPageSizeForPage',
-  'prebuiltPages',
-  'retainedLayout',
-  'sectionBreakSpacer',
-  'collapsedSpacer',
-  'leadsCollapsedRun',
-  'hiddenCollapsed',
-  'computeTableRowHeights',
-  'estimateTableHeight',
-  'measureRetainedCellContentHeightPt',
-  'measureCellParagraphWindow',
-  'measureCellElementHeight',
-  'trimTrailingStructuralMarker',
-  'paragraphSegsStateSensitive',
-  'rescaleLayoutLines',
-]);
-
-const DELETED_LEGACY_STAMP_PROPERTIES = new Set([
-  'colIndex',
-  'colGeom',
-  'colTopPt',
-  'sectionHF',
-  'sectionGeom',
-  'sectionPageNumType',
-  'sectionTextDirection',
-]);
-
-const LEGACY_RENDERER_IMPORTS = new Set([
-  'layout-context.ts',
-  'layout-fragments.ts',
-  'line-layout.ts',
-  'paragraph-measure.ts',
-  'table-fragments.ts',
-  'table-geometry.ts',
-]);
-
 const ACQUISITION_CONTEXT_DECLARATIONS = new Set([
   'AnchorFloatRegistrationState',
   'AnchorGeometryContext',
@@ -307,7 +107,6 @@ const MEASUREMENT_ENVIRONMENT_DECLARATIONS = new Set([
   'canonicalParagraphTextScaleEligible',
   'docDefaultFontSizePt',
   'paragraphMeasurementEnvironment',
-  'segmentEnvironmentOf',
   'snapParaLineToGrid',
   'gridForParagraphContext',
 ]);
@@ -327,6 +126,8 @@ const EXACT_ACQUISITION_SURFACE_MEMBERS = new Map([
       'numberingMarkerShapeInput',
       'paragraphMarkShapeInput',
       'tableFormatInput',
+      'tableSourceAcquisitionInput',
+      'effectiveTablePreferredWidthPt',
       'tableColumnLayoutInput',
       'tableParticipatesInOrdinaryFlow',
       'paragraphAcquisitionInput',
@@ -334,10 +135,17 @@ const EXACT_ACQUISITION_SURFACE_MEMBERS = new Map([
   ])],
   [MEASUREMENT_CAPABILITIES, new Map([
     ['MeasurementTextContext', new Set([
+      'direction',
+      'textAlign',
       'font',
       'letterSpacing',
       'fontKerning',
+      // Language is shaping input; this capability still excludes paint.
+      'lang',
       'measureText',
+      // Optional save/restore of the applied measuring font; no paint state.
+      'saveFont',
+      'restoreFont',
     ])],
     ['VerticalGlyphMeasurementService', new Set([
       'fingerprint',
@@ -346,14 +154,6 @@ const EXACT_ACQUISITION_SURFACE_MEMBERS = new Map([
     ])],
   ])],
 ]);
-
-const ACQUISITION_CONTEXT_CONSUMERS = [
-  `${DOCX_SOURCE}/anchor-geometry.ts`,
-  `${DOCX_SOURCE}/float-table-geometry.ts`,
-  `${DOCX_SOURCE}/frame-geometry.ts`,
-  `${DOCX_SOURCE}/line-layout.ts`,
-  `${DOCX_SOURCE}/paragraph-measure.ts`,
-];
 
 const ACQUISITION_PAINT_PROPERTIES = new Set([
   'canvas',
@@ -371,11 +171,11 @@ function fail(code, detail) {
   throw new Error(`${code}: ${detail}`);
 }
 
-function posixPath(path) {
+export function posixPath(path) {
   return path.split(sep).join('/');
 }
 
-function isProductionTypeScript(path) {
+export function isProductionTypeScript(path) {
   return /\.tsx?$/.test(path)
     && !path.endsWith('.d.ts')
     // `.bench.ts` files are `vitest bench` tooling, not shipped code: they are
@@ -504,24 +304,6 @@ function assertAcquisitionContextBoundary(root) {
       }
     }
   }
-  const inspected = [
-    ...surfaces.keys(),
-    ...ACQUISITION_CONTEXT_CONSUMERS,
-  ];
-  for (const file of inspected) {
-    const path = resolve(root, file);
-    if (!existsSync(path)) continue;
-    for (const edge of moduleEdges(path)) {
-      if (!edge.literal || !edge.specifier.startsWith('.')) continue;
-      const dependency = resolveLocalImport(path, edge.specifier);
-      if (dependency && posixPath(relative(root, dependency)) === `${DOCX_SOURCE}/renderer.ts`) {
-        fail(
-          'ACQUISITION_RENDERER_DEPENDENCY',
-          `${file} -> ${DOCX_SOURCE}/renderer.ts`,
-        );
-      }
-    }
-  }
 }
 
 function assertProductionBodyAcquisitionAuthority(root) {
@@ -537,28 +319,33 @@ function assertProductionBodyAcquisitionAuthority(root) {
       'layoutLines',
       'lineBoxHeight',
     ])],
+    // table-geometry.ts is a tombstone (scripts/tombstones.mjs); the names
+    // stay listed so an import cannot precede the file's return.
     [`${DOCX_SOURCE}/table-geometry.ts`, new Set([
       'applyTableRowBoundaryFootprints',
       'resolveTableRowContentHeights',
     ])],
   ]);
-  for (const edge of moduleEdges(path)) {
-    if (!edge.literal || !edge.specifier.startsWith('.')) continue;
-    const resolvedTarget = resolveLocalImport(path, edge.specifier);
-    const fallbackTarget = resolve(dirname(path), edge.specifier)
-      .replace(/\.(?:[cm]?js)$/u, '.ts');
-    const target = posixPath(relative(root, resolvedTarget ?? fallbackTarget));
-    const forbidden = forbiddenImportsByTarget.get(target);
-    if (!forbidden) continue;
-    const importedNames = edge.importedNames ?? [];
-    if (edge.kind !== 'import'
-      || importedNames.includes('*')
-      || importedNames.includes('default')
-      || importedNames.some((name) => forbidden.has(name))) {
-      fail(
-        'PRODUCTION_ACQUISITION_AUTHORITY',
-        `${PRODUCTION_BODY_LAYOUT} imports fallback measurement from ${target}`,
-      );
+  for (const file of [PRODUCTION_BODY_LAYOUT, BODY_TABLE_MEASUREMENT]) {
+    const inspectedPath = resolve(root, file);
+    for (const edge of moduleEdges(inspectedPath)) {
+      if (!edge.literal || !edge.specifier.startsWith('.')) continue;
+      const resolvedTarget = resolveLocalImport(inspectedPath, edge.specifier);
+      const fallbackTarget = resolve(dirname(inspectedPath), edge.specifier)
+        .replace(/\.(?:[cm]?js)$/u, '.ts');
+      const target = posixPath(relative(root, resolvedTarget ?? fallbackTarget));
+      const forbidden = forbiddenImportsByTarget.get(target);
+      if (!forbidden) continue;
+      const importedNames = edge.importedNames ?? [];
+      if (edge.kind !== 'import'
+        || importedNames.includes('*')
+        || importedNames.includes('default')
+        || importedNames.some((name) => forbidden.has(name))) {
+        fail(
+          'PRODUCTION_ACQUISITION_AUTHORITY',
+          `${file} imports fallback measurement from ${target}`,
+        );
+      }
     }
   }
   const functions = [];
@@ -572,6 +359,10 @@ function assertProductionBodyAcquisitionAuthority(root) {
     return matches.length === 1 ? matches[0] : undefined;
   };
   const columns = uniqueFunction('resolveColumnWidths');
+  // Logical-table acquisition collects unnormalized member constraints through
+  // the same intrinsic-content owner before the sole column solver runs.
+  const columnInputs = uniqueFunction('acquireTableColumnInput');
+  const columnAuthority = columnInputs ?? columns;
   const baseContexts = [];
   const visitBaseContexts = (node) => {
     if (ts.isVariableDeclaration(node)
@@ -579,11 +370,13 @@ function assertProductionBodyAcquisitionAuthority(root) {
       && node.name.text === 'baseContext') baseContexts.push(node);
     ts.forEachChild(node, visitBaseContexts);
   };
-  if (columns?.body) visitBaseContexts(columns.body);
-  const paragraphContextCalls = columns?.body
-    ? callsNamed(columns.body, 'resolveParagraphLayoutContext')
+  if (columnAuthority?.body) visitBaseContexts(columnAuthority.body);
+  const paragraphContextCalls = columnAuthority?.body
+    ? callsNamed(columnAuthority.body, 'resolveParagraphLayoutContext')
     : [];
   if (!columns?.body
+    || !columnAuthority?.body
+    || (columnInputs && callsNamed(columns.body, 'acquireTableColumnInput').length !== 1)
     || baseContexts.length !== 1
     || paragraphContextCalls.length !== 1
     || callOf(baseContexts[0].initializer, 'resolveParagraphLayoutContext')
@@ -591,8 +384,55 @@ function assertProductionBodyAcquisitionAuthority(root) {
     fail('PRODUCTION_ACQUISITION_AUTHORITY', `${PRODUCTION_BODY_LAYOUT}#resolveColumnWidths`);
   }
 
+  // Table eligibility belongs to the sole post-merge decision boundary.
+  // Reject imports as well as calls so aliasing cannot reopen member-level gates.
+  const decisionHelpers = new Set(['tableOriginContext', 'wordMeasuredTableOriginMode',
+    'wordFixedOccupiedGridInput', 'wordTableEffectiveIndentPt', 'wordTableOriginTranslationPt']);
+  for (const name of ['production-body-layout.ts', 'table-acquisition.ts']) {
+    const path = resolve(root, DOCX_SOURCE, 'layout', name);
+    if (!existsSync(path)) continue;
+    const consumer = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+    const visit = (node) => {
+      if (ts.isIdentifier(node) && decisionHelpers.has(node.text)) {
+        fail('TABLE_LOGICAL_DECISION_AUTHORITY', `${name}:${node.text}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(consumer);
+  }
+
   const table = uniqueFunction('computeTablePtLayout');
   const tableSourceIndex = table?.parameters[3];
+  // Adjacent members pass their preparation lazily, so a cross-pass memo hit
+  // (retained-table-pass-cache.ts) skips the logical-table column solve.
+  const prepared = table?.parameters[4];
+  const preparedPassKey = table?.parameters[5];
+  const preparedGetter = prepared?.type;
+  const preparedType = preparedGetter && ts.isFunctionTypeNode(preparedGetter)
+    && preparedGetter.parameters.length === 0 ? preparedGetter.type : undefined;
+  const preparationFields = preparedType && ts.isTypeReferenceNode(preparedType)
+    && ts.isIdentifier(preparedType.typeName) && preparedType.typeName.text === 'Readonly'
+    && preparedType.typeArguments?.length === 1
+    && ts.isTypeLiteralNode(preparedType.typeArguments[0])
+    ? preparedType.typeArguments[0].members : [];
+  const preparedColumns = preparationFields.find((field) => field.name?.getText(source) === 'columns')?.type;
+  const preparedDecision = preparationFields.find((field) => field.name?.getText(source) === 'decision')?.type;
+  const preparedMember = preparationFields.find((field) => field.name?.getText(source) === 'member')?.type;
+  // Permit only immutable solved columns and the acquired logical/member decision;
+  // sourceIndex remains a required number at every call, including group rows.
+  const allowsPreparation = prepared && ts.isIdentifier(prepared.name) && prepared.name.text === 'preparedColumns'
+    && prepared.questionToken && preparationFields.length === 3
+    && preparedPassKey && ts.isIdentifier(preparedPassKey.name)
+    && preparedPassKey.name.text === 'preparedPassKey' && preparedPassKey.questionToken
+    && preparedPassKey.type?.kind === ts.SyntaxKind.StringKeyword
+    && preparedColumns && ts.isTypeOperatorNode(preparedColumns)
+    && preparedColumns.operator === ts.SyntaxKind.ReadonlyKeyword
+    && ts.isArrayTypeNode(preparedColumns.type)
+    && preparedColumns.type.elementType.kind === ts.SyntaxKind.NumberKeyword
+    && preparedDecision && ts.isTypeReferenceNode(preparedDecision)
+    && preparedDecision.typeName.getText(source) === 'LogicalTableDecision'
+    && preparedMember && ts.isTypeReferenceNode(preparedMember)
+    && preparedMember.typeName.getText(source) === 'TableMemberDecision';
   const tableBodyCalls = table?.body ? callsNamed(table.body, 'acquireRetainedTable') : [];
   const tableCalls = callsNamed(source, 'computeTablePtLayout');
   const forbiddenTableCalls = [
@@ -601,13 +441,14 @@ function assertProductionBodyAcquisitionAuthority(root) {
     'measureRetainedCellContentHeightPt',
   ].flatMap((name) => table?.body ? callsNamed(table.body, name) : []);
   if (!table?.body
-    || table.parameters.length !== 4
+    || (table.parameters.length !== 4 && !(table.parameters.length === 6 && allowsPreparation))
     || !tableSourceIndex
     || tableSourceIndex.questionToken
     || tableSourceIndex.type?.kind !== ts.SyntaxKind.NumberKeyword
     || tableBodyCalls.length !== 1
     || tableCalls.length === 0
-    || tableCalls.some((call) => call.arguments.length !== 4)
+    || tableCalls.some((call) => call.arguments.length !== 4
+      && !(allowsPreparation && call.arguments.length === 6))
     || forbiddenTableCalls.length !== 0) {
     fail('PRODUCTION_ACQUISITION_AUTHORITY', `${PRODUCTION_BODY_LAYOUT}#computeTablePtLayout`);
   }
@@ -897,7 +738,7 @@ function assertFloatPlacementAuthority(root) {
   }
 }
 
-function listFiles(root) {
+export function listFiles(root) {
   if (!existsSync(root)) return [];
   const files = [];
   for (const entry of readdirSync(root)) {
@@ -908,7 +749,7 @@ function listFiles(root) {
   return files;
 }
 
-function sourceFile(path) {
+export function sourceFile(path) {
   const kind = path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   return ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, kind);
 }
@@ -1023,72 +864,87 @@ function dependencyGraph(root) {
   return graph;
 }
 
-function paintBoundaryViolations(root) {
-  const graph = dependencyGraph(root);
+// Which modules and bindings paint may import is an ast-grep rule
+// (docx-paint-import-zone), which reads specifier text. What only the compiler
+// view can say stays here: a relative specifier names a real module, inside
+// paint or one of the two reviewed TypeScript contracts, and no `import()` or
+// `require()` call leaves paint.
+function assertPaintEdgeTargets(root) {
   const paintRoot = resolve(root, PAINT_SOURCE);
-  const layoutTypes = resolve(root, LAYOUT_SOURCE, 'types.ts');
-  const layoutAffine = resolve(root, LAYOUT_AFFINE);
-  const paintAffine = resolve(root, PAINT_SOURCE, 'affine.ts');
-  const entries = [...graph.keys()].filter((path) => path.startsWith(`${paintRoot}${sep}`));
-  const violations = [];
-  const nonLiteral = [];
-
-  for (const entry of entries) {
-    const stack = [{ path: entry, chain: [entry] }];
-    const visited = new Set([entry]);
-    while (stack.length > 0) {
-      const current = stack.pop();
-      for (const edge of graph.get(current.path) ?? []) {
-        if (!edge.literal) {
-          nonLiteral.push(posixPath(relative(root, current.path)));
-          continue;
-        }
-        if (edge.bare) {
-          violations.push([...current.chain.map((path) => posixPath(relative(root, path))), edge.specifier]);
-          continue;
-        }
-        if (!edge.specifier.startsWith('.')) {
-          const allowedNames = SHARED_PAINT_IMPORTS.get(edge.specifier);
-          const allowed = edge.kind === 'import'
-            && !edge.aliased
-            && allowedNames
-            && edge.importedNames?.length > 0
-            && edge.importedNames?.every((name) => (
-              allowedNames.get(name) === (edge.typeOnly ? 'type' : 'value')
-            ));
-          if (!allowed) {
-            violations.push([...current.chain.map((path) => posixPath(relative(root, path))), edge.specifier]);
-          }
-          continue;
-        }
-        const dependency = resolveLocalImport(current.path, edge.specifier);
-        if (!dependency) {
-          violations.push([...current.chain.map((path) => posixPath(relative(root, path))), edge.specifier]);
-          continue;
-        }
-        const chain = [...current.chain, dependency];
-        const insidePaint = dependency.startsWith(`${paintRoot}${sep}`);
-        const allowedAffineContract = current.path === paintAffine
-          && dependency === layoutAffine
-          && edge.kind === 'export'
-          && !edge.typeOnly
-          && !edge.aliased
-          && edge.importedNames?.length === LAYOUT_AFFINE_EXPORTS.size
-          && edge.importedNames.every((name) => LAYOUT_AFFINE_EXPORTS.has(name));
-        const allowedContract = (edge.typeOnly && dependency === layoutTypes)
-          || allowedAffineContract;
-        if (!insidePaint && !allowedContract) {
-          violations.push(chain.map((path) => posixPath(relative(root, path))));
-          continue;
-        }
-        if (insidePaint && !visited.has(dependency)) {
-          visited.add(dependency);
-          stack.push({ path: dependency, chain });
-        }
+  const outside = new Set([resolve(root, LAYOUT_SOURCE, 'types.ts'), resolve(root, LAYOUT_AFFINE)]);
+  for (const path of listFiles(paintRoot).filter(isProductionTypeScript)) {
+    for (const edge of moduleEdges(path)) {
+      // `import()` and `require()` are judged here, as the compiler reads them:
+      // literal, and inside paint. tree-sitter reads the erased
+      // `import('m').T` of a type as the same call.
+      const call = edge.kind === 'dynamic-import' || edge.kind === 'require';
+      if (call && (!edge.literal || !edge.specifier.startsWith('.'))) {
+        fail('PAINT_EDGE_TARGET', `${posixPath(relative(root, path))} -> ${edge.specifier}`);
+      }
+      if (!edge.literal || !edge.specifier.startsWith('.')) continue;
+      const dependency = resolveLocalImport(path, edge.specifier);
+      if (!dependency || !(dependency.startsWith(`${paintRoot}${sep}`) || (outside.has(dependency) && !call))) {
+        fail('PAINT_EDGE_TARGET', `${posixPath(relative(root, path))} -> ${edge.specifier}`);
       }
     }
   }
-  return { violations, nonLiteral };
+}
+
+// ast-grep reads source with tree-sitter, which separates tokens on ASCII
+// white space only. TypeScript also accepts U+0085, U+FEFF and the Unicode
+// space separators between tokens, so `import<U+0085>* as x from` would be an
+// import to the compiler and no import to the import-zone rules. Between
+// tokens DOCX source uses space, tab and line feeds; elsewhere (strings,
+// comments) any character is fine.
+function assertPlainTokenSeparators(root) {
+  const separators = /[\v\f\u0085\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+  for (const path of listFiles(resolve(root, DOCX_SOURCE)).filter(isProductionTypeScript)) {
+    // ast-grep skips a file that is not valid UTF-8 without a diagnostic.
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path));
+    } catch {
+      fail('IMPORT_ZONE_ENCODING', posixPath(relative(root, path)));
+    }
+    const source = sourceFile(path);
+    // The two parsers recover from a syntax error differently.
+    if (source.parseDiagnostics.length > 0) {
+      const { line } = ts.getLineAndCharacterOfPosition(source, source.parseDiagnostics[0].start);
+      fail('IMPORT_ZONE_SYNTAX', `${posixPath(relative(root, path))}:${line + 1}`);
+    }
+    const text = source.text;
+    // Blank out what is not between tokens: comments and literal text.
+    const between = text.split('');
+    const blank = (start, end) => between.fill(' ', start, end);
+    const visit = (node) => {
+      for (const comment of [
+        ...ts.getLeadingCommentRanges(text, node.getFullStart()) ?? [],
+        ...ts.getTrailingCommentRanges(text, node.end) ?? [],
+      ]) blank(comment.pos, comment.end);
+      if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)
+        || ts.isRegularExpressionLiteral(node) || ts.isJsxText(node)) blank(node.getStart(source), node.end);
+      for (const child of node.getChildren(source)) visit(child);
+    };
+    visit(source);
+    const at = between.join('').search(separators);
+    if (at >= 0 || readFileSync(path, 'utf8').startsWith('\uFEFF')) {
+      const { line } = ts.getLineAndCharacterOfPosition(source, Math.max(at, 0));
+      fail('IMPORT_ZONE_TOKEN_SEPARATOR', `${posixPath(relative(root, path))}:${line + 1}`);
+    }
+  }
+}
+
+// The import-zone rules (ids `docx-*`) are ast-grep rules, and ast-grep honors
+// `ast-grep-ignore` comments. A suppression in DOCX source must name the rules
+// it silences, and may not name an import-zone rule.
+function assertNoImportZoneSuppression(root) {
+  for (const path of listFiles(resolve(root, DOCX_SOURCE)).filter(isProductionTypeScript)) {
+    for (const match of readFileSync(path, 'utf8').matchAll(/ast-grep-ignore([^\n]*)/g)) {
+      const ids = /^: ([^\n]*?)(?: -- |\s*\*\/|$)/.exec(match[1])?.[1].split(',').map((id) => id.trim());
+      if (!ids || !ids.every((id) => /^[a-z0-9-]+$/.test(id) && !id.startsWith('docx-'))) {
+        fail('IMPORT_ZONE_SUPPRESSION', `${posixPath(relative(root, path))}: ${match[0].trim()}`);
+      }
+    }
+  }
 }
 
 function identifierText(node) {
@@ -1253,7 +1109,8 @@ function assertTextRunProjectionAdapterBoundary(root) {
   }
   const expected = new Map([
     ['@silurus/ooxml-core', [
-      { typeOnly: false, names: ['PT_TO_PX', 'canvasFontString'] },
+      { typeOnly: false, names: ['PT_TO_PX', 'canvasFontString', 'referenceTextFont'] },
+      { typeOnly: true, names: ['TextAdvanceLookup'] },
     ]],
     [`${DOCX_SOURCE}/renderer.ts`, [
       { typeOnly: true, names: ['DocxTextRunInfo'] },
@@ -1778,84 +1635,6 @@ function assertBodyPaintConsumesRetainedLayout(root) {
   }
 }
 
-function isExactLayoutParserModelGatewayImportEdge(currentRel, edge, dependency, parserModel) {
-  return currentRel === LAYOUT_PARSER_MODEL_GATEWAY
-    && dependency === parserModel
-    && edge.kind === 'import'
-    && edge.specifier === LAYOUT_PARSER_MODEL_GATEWAY_IMPORT
-    && edge.typeOnly === false
-    && edge.aliased === false
-    && edge.bare === false
-    && edge.importedNames?.length === 1
-    && edge.importedNames[0] === LAYOUT_PARSER_MODEL_GATEWAY_SYMBOL;
-}
-
-function hasExactLayoutParserModelGatewayProjection(path) {
-  const source = sourceFile(path);
-  let bindingReferences = 0;
-  const countBindingReferences = (node) => {
-    if (ts.isIdentifier(node) && node.text === LAYOUT_PARSER_MODEL_GATEWAY_SYMBOL) {
-      bindingReferences += 1;
-    }
-    ts.forEachChild(node, countBindingReferences);
-  };
-  countBindingReferences(source);
-  if (bindingReferences !== 3) return false;
-
-  const projections = source.statements.filter((statement) => (
-    ts.isFunctionDeclaration(statement)
-    && statement.name?.text === 'documentMathOccurrences'
-  ));
-  if (projections.length !== 1) return false;
-  const projection = projections[0];
-  const exported = projection.modifiers?.some((modifier) => (
-    modifier.kind === ts.SyntaxKind.ExportKeyword
-  ));
-  if (!exported || !projection.body || projection.parameters.length !== 1) return false;
-  const parameter = projection.parameters[0];
-  if (!ts.isIdentifier(parameter.name) || projection.body.statements.length !== 1) return false;
-  const returned = projection.body.statements[0];
-  if (!ts.isReturnStatement(returned)
-    || !returned.expression
-    || !ts.isArrayLiteralExpression(returned.expression)
-    || returned.expression.elements.length !== 1) return false;
-  const spread = returned.expression.elements[0];
-  if (!ts.isSpreadElement(spread)
-    || !ts.isPropertyAccessExpression(spread.expression)
-    || spread.expression.name.text !== 'mathOccurrences') return false;
-  const call = spread.expression.expression;
-  const exactMathProjection = ts.isCallExpression(call)
-    && ts.isIdentifier(call.expression)
-    && call.expression.text === LAYOUT_PARSER_MODEL_GATEWAY_SYMBOL
-    && call.arguments.length === 1
-    && ts.isIdentifier(call.arguments[0])
-    && call.arguments[0].text === parameter.name.text;
-  if (!exactMathProjection) return false;
-
-  const productionInputs = source.statements.filter((statement) => (
-    ts.isFunctionDeclaration(statement)
-    && statement.name?.text === 'productionDocumentInput'
-  ));
-  if (productionInputs.length !== 1) return false;
-  const productionInput = productionInputs[0];
-  const productionExported = productionInput.modifiers?.some((modifier) => (
-    modifier.kind === ts.SyntaxKind.ExportKeyword
-  ));
-  if (!productionExported || !productionInput.body || productionInput.parameters.length !== 1
-    || productionInput.body.statements.length !== 1) return false;
-  const productionParameter = productionInput.parameters[0];
-  const productionReturn = productionInput.body.statements[0];
-  if (!ts.isIdentifier(productionParameter.name)
-    || !ts.isReturnStatement(productionReturn)
-    || !productionReturn.expression
-    || !ts.isCallExpression(productionReturn.expression)
-    || !ts.isIdentifier(productionReturn.expression.expression)
-    || productionReturn.expression.expression.text !== LAYOUT_PARSER_MODEL_GATEWAY_SYMBOL
-    || productionReturn.expression.arguments.length !== 1
-    || !ts.isIdentifier(productionReturn.expression.arguments[0])) return false;
-  return productionReturn.expression.arguments[0].text === productionParameter.name.text;
-}
-
 function layoutParserModelBoundaryViolations(root) {
   const graph = dependencyGraph(root);
   const parserModel = resolve(root, PARSER_MODEL);
@@ -1870,7 +1649,6 @@ function layoutParserModelBoundaryViolations(root) {
     const visited = new Set([entry]);
     while (stack.length > 0) {
       const current = stack.pop();
-      const currentRel = posixPath(relative(root, current.path));
       for (const edge of graph.get(current.path) ?? []) {
         if (!edge.literal) {
           nonLiteral.push(current.chain.map((path) => posixPath(relative(root, path))));
@@ -1881,17 +1659,6 @@ function layoutParserModelBoundaryViolations(root) {
         if (!dependency) continue;
         const chain = [...current.chain, dependency];
         if (dependency === parserModel) {
-          // The parser-model gateway permits exactly one projection edge. Only
-          // that edge is terminal; every other resources.ts dependency remains
-          // part of the transitive runtime graph and is inspected normally.
-          if (isExactLayoutParserModelGatewayImportEdge(currentRel, edge, dependency, parserModel)) {
-            if (hasExactLayoutParserModelGatewayProjection(current.path)) continue;
-            violations.push([
-              ...chain.map((path) => posixPath(relative(root, path))),
-              `invalid use of ${LAYOUT_PARSER_MODEL_GATEWAY_SYMBOL}`,
-            ]);
-            continue;
-          }
           violations.push(chain.map((path) => posixPath(relative(root, path))));
           continue;
         }
@@ -1923,96 +1690,6 @@ function assertLayoutParserModelBoundaries(root) {
       violations.map((chain) => chain.join(' -> ')).join('\n'),
     );
   }
-}
-
-function assertBodyLayoutAdapterBoundary(root) {
-  const adapter = resolve(root, BODY_LAYOUT_ADAPTER);
-  if (!existsSync(adapter)) return;
-  const source = sourceFile(adapter);
-  const seenImports = new Map();
-  const declarations = [];
-  for (const statement of source.statements) {
-    if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)) {
-      fail('BODY_LAYOUT_ADAPTER_EXPORT', statement.getText(source));
-    }
-    if (statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)) {
-      fail('BODY_LAYOUT_ADAPTER_EXPORT', statement.getText(source));
-    }
-    if (ts.isImportDeclaration(statement)) {
-      if (!ts.isStringLiteralLike(statement.moduleSpecifier)) {
-        fail('BODY_LAYOUT_ADAPTER_IMPORT', '<dynamic>');
-      }
-      const dependency = resolveLocalImport(adapter, statement.moduleSpecifier.text);
-      const dependencyRelative = dependency ? posixPath(relative(root, dependency)) : null;
-      const reviewedBindings = dependencyRelative
-        ? BODY_LAYOUT_ADAPTER_IMPORT_BINDINGS.get(dependencyRelative)
-        : undefined;
-      const clause = statement.importClause;
-      if (!reviewedBindings || !clause || clause.name || !clause.namedBindings
-        || !ts.isNamedImports(clause.namedBindings)) {
-        fail('BODY_LAYOUT_ADAPTER_IMPORT', statement.getText(source));
-      }
-      if (seenImports.has(dependencyRelative)) {
-        fail('BODY_LAYOUT_ADAPTER_IMPORT', `duplicate:${dependencyRelative}`);
-      }
-      const actualBindings = new Map();
-      for (const element of clause.namedBindings.elements) {
-        const importedName = element.propertyName?.text ?? element.name.text;
-        const kind = clause.isTypeOnly || element.isTypeOnly ? 'type' : 'value';
-        if (element.name.text !== importedName || reviewedBindings.get(importedName) !== kind) {
-          fail('BODY_LAYOUT_ADAPTER_BINDING', `${dependencyRelative}#${importedName}:${kind}`);
-        }
-        actualBindings.set(importedName, kind);
-      }
-      if (actualBindings.size !== reviewedBindings.size
-        || [...reviewedBindings].some(([name, kind]) => actualBindings.get(name) !== kind)) {
-        fail('BODY_LAYOUT_ADAPTER_IMPORT', `incomplete:${dependencyRelative}`);
-      }
-      seenImports.set(dependencyRelative, actualBindings);
-    }
-    for (const name of declarationNames(statement)) {
-      declarations.push(name);
-      if (!BODY_LAYOUT_ADAPTER_DECLARATIONS.has(name)) {
-        fail('BODY_LAYOUT_ADAPTER_DECLARATION', name);
-      }
-    }
-  }
-  if (declarations.length !== 1 || declarations[0] !== 'createBodyLayoutInput') {
-    fail('BODY_LAYOUT_ADAPTER_DECLARATION', declarations.join(','));
-  }
-  if (seenImports.size !== BODY_LAYOUT_ADAPTER_IMPORT_BINDINGS.size
-    || [...BODY_LAYOUT_ADAPTER_IMPORT_BINDINGS.keys()].some((path) => !seenImports.has(path))) {
-    fail('BODY_LAYOUT_ADAPTER_IMPORT', 'exact-import-set-required');
-  }
-  const declaration = source.statements.find(ts.isFunctionDeclaration);
-  const returned = declaration?.body?.statements.length === 1
-    && ts.isReturnStatement(declaration.body.statements[0])
-    ? declaration.body.statements[0].expression
-    : null;
-  const isAcquisitionCall = returned && ts.isCallExpression(returned)
-    && ts.isIdentifier(returned.expression)
-    && returned.expression.text === 'projectBodyLayoutInput'
-    && returned.arguments.length === 1
-    && ts.isCallExpression(returned.arguments[0])
-    && ts.isIdentifier(returned.arguments[0].expression)
-    && returned.arguments[0].expression.text === 'bodyLayoutAcquisitionInput'
-    && returned.arguments[0].arguments.length === 1
-    && ts.isIdentifier(returned.arguments[0].arguments[0])
-    && returned.arguments[0].arguments[0].text === 'document';
-  if (!declaration
-    || declaration.name?.text !== 'createBodyLayoutInput'
-    || declaration.parameters.length !== 1
-    || !ts.isIdentifier(declaration.parameters[0].name)
-    || declaration.parameters[0].name.text !== 'document'
-    || !isAcquisitionCall) {
-    fail('BODY_LAYOUT_ADAPTER_BODY', declaration?.getText(source) ?? '<missing>');
-  }
-}
-
-function assertParagraphAnchorFrameAdapterBoundary(root) {
-  const adapter = resolve(root, PARAGRAPH_ANCHOR_FRAME_ADAPTER);
-  if (!existsSync(adapter)) return;
-  fail('FINAL_PARAGRAPH_ANCHOR_ADAPTER', PARAGRAPH_ANCHOR_FRAME_ADAPTER);
 }
 
 function assertBodyKernelServiceOwner(root) {
@@ -2064,65 +1741,6 @@ function assertBodyKernelServiceOwner(root) {
   }
 }
 
-const MIGRATION_IDENTIFIER = /(?:legacy|(?:use|enable|prefer|require)[a-z0-9]*(?:old|previous|alternate)[a-z0-9]*(?:engine|layout|path|algorithm)|(?:reuse|paint)enabled|requireslegacy|dryrun)/i;
-
-function matchingIdentifierCounts(root, predicate) {
-  const counts = {};
-  const sourceRoot = resolve(root, DOCX_SOURCE);
-  for (const path of listFiles(sourceRoot).filter(isProductionTypeScript)) {
-    const source = sourceFile(path);
-    const file = posixPath(relative(root, path));
-    const visit = (node) => {
-      if (ts.isIdentifier(node) && predicate(node.text)) {
-        const key = `${file}#${node.text}`;
-        counts[key] = (counts[key] ?? 0) + 1;
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
-}
-
-function assertNoDeletedPageProducerIdentifiers(root) {
-  const matches = {};
-  const sourceRoot = resolve(root, DOCX_SOURCE);
-  const record = (file, name) => {
-    const key = `${file}#${name}`;
-    matches[key] = (matches[key] ?? 0) + 1;
-  };
-  for (const path of listFiles(sourceRoot).filter(isProductionTypeScript)) {
-    const source = sourceFile(path);
-    const file = posixPath(relative(root, path));
-    const visit = (node) => {
-      if (ts.isIdentifier(node) && DELETED_PAGE_PRODUCER_IDENTIFIERS.has(node.text)) {
-        record(file, node.text);
-      } else if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node))
-        && DELETED_LEGACY_STAMP_PROPERTIES.has(node.text)) {
-        const parent = node.parent;
-        const isStaticPropertyName = (
-          (ts.isPropertyAccessExpression(parent) && parent.name === node)
-          || (ts.isElementAccessExpression(parent) && parent.argumentExpression === node)
-          || (ts.isPropertyAssignment(parent) && parent.name === node)
-          || (ts.isShorthandPropertyAssignment(parent) && parent.name === node)
-          || (ts.isPropertyDeclaration(parent) && parent.name === node)
-          || (ts.isPropertySignature(parent) && parent.name === node)
-          || (ts.isMethodDeclaration(parent) && parent.name === node)
-          || (ts.isGetAccessorDeclaration(parent) && parent.name === node)
-          || (ts.isSetAccessorDeclaration(parent) && parent.name === node)
-          || (ts.isBindingElement(parent) && (parent.propertyName ?? parent.name) === node)
-        );
-        if (isStaticPropertyName) record(file, node.text);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-  if (Object.keys(matches).length > 0) {
-    fail('FORBIDDEN_PAGE_PRODUCER_IDENTIFIER', stableJson(matches).trim());
-  }
-}
-
 function callsNamed(node, name) {
   const calls = [];
   const visit = (current) => {
@@ -2170,7 +1788,7 @@ function hasExactInvariantImports(source) {
     const elements = statement.importClause.namedBindings.elements;
     return elements.length === 1
       && elements.every((element) => !element.isTypeOnly && !element.propertyName)
-      && elements[0]?.name.text === 'assertAndDeepFreezeDocumentLayout';
+      && elements[0]?.name.text === 'assertAndDeepFreezeDocumentLayoutSteps';
   });
 }
 
@@ -2557,12 +2175,25 @@ function assertCanonicalCutoverBoundaries(root) {
       || !eagerPaginationRouteDrainsCanonicalSteps(eager)) {
       fail('CANONICAL_LAYOUT_PRODUCER', producerLabel);
     }
-    const returned = producer.body.statements.at(-1);
-    const frozenCall = returned && ts.isReturnStatement(returned)
-      ? callOf(returned.expression, 'assertAndDeepFreezeDocumentLayout')
+    let returned = producer.body.statements.at(-1);
+    // The recovery transaction may translate an exception to the original
+    // admission error, but must keep the sole validated layout return. A
+    // throw-only catch cannot introduce an unvalidated successful exit.
+    if (returned && ts.isTryStatement(returned)
+      && returned.tryBlock.statements.length === 1
+      && !returned.finallyBlock && returned.catchClause?.block.statements.length === 1
+      && ts.isThrowStatement(returned.catchClause.block.statements[0])) {
+      returned = returned.tryBlock.statements.at(-1);
+    }
+    const frozenExpression = returned && ts.isReturnStatement(returned)
+      ? unwrapStaticExpression(returned.expression)
+      : null;
+    const frozenCall = frozenExpression && ts.isYieldExpression(frozenExpression)
+      && frozenExpression.asteriskToken
+      ? callOf(frozenExpression.expression, 'assertAndDeepFreezeDocumentLayoutSteps')
       : null;
     if (!hasExactInvariantImports(source)
-      || callsNamed(source, 'assertAndDeepFreezeDocumentLayout').length !== 1
+      || callsNamed(source, 'assertAndDeepFreezeDocumentLayoutSteps').length !== 1
       || frozenCall?.arguments.length !== 1) {
       fail('RETAINED_LAYOUT_IMMUTABILITY', producerLabel);
     }
@@ -2630,25 +2261,6 @@ function assertCanonicalCutoverBoundaries(root) {
   }
 }
 
-function identifierCounts(root) {
-  const counts = {};
-  const sourceRoot = resolve(root, DOCX_SOURCE);
-  for (const path of listFiles(sourceRoot).filter(isProductionTypeScript)) {
-    const fileCounts = Object.fromEntries(LEGACY_SYMBOLS.map((symbol) => [symbol, 0]));
-    const source = sourceFile(path);
-    const visit = (node) => {
-      if (ts.isIdentifier(node) && Object.hasOwn(fileCounts, node.text)) fileCounts[node.text] += 1;
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-    const file = posixPath(relative(root, path));
-    for (const [symbol, count] of Object.entries(fileCounts)) {
-      if (count > 0) counts[`${file}#${symbol}`] = count;
-    }
-  }
-  return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
-}
-
 function bindingNames(name, names = []) {
   if (ts.isIdentifier(name)) names.push(name.text);
   else for (const element of name.elements) {
@@ -2671,40 +2283,6 @@ function declarationNames(statement) {
     return statement.declarationList.declarations.flatMap((declaration) => bindingNames(declaration.name));
   }
   return [];
-}
-
-function rendererImportEdges(root) {
-  const renderer = resolve(root, DOCX_SOURCE, 'renderer.ts');
-  if (!existsSync(renderer)) return [];
-  return [...new Set(moduleEdges(renderer)
-    .filter((edge) => edge.literal)
-    .map((edge) => resolveLocalImport(renderer, edge.specifier))
-    .filter((path) => path && LEGACY_RENDERER_IMPORTS.has(basename(path)))
-    .map((path) => `${DOCX_SOURCE}/renderer.ts -> ${posixPath(relative(root, path))}`))]
-    .sort();
-}
-
-function currentLegacyInventory(root) {
-  return {
-    version: 3,
-    legacySymbolCounts: identifierCounts(root),
-    migrationIdentifierCounts: matchingIdentifierCounts(root, (name) => MIGRATION_IDENTIFIER.test(name)),
-    rendererImportEdges: rendererImportEdges(root),
-  };
-}
-
-function stableJson(value) {
-  return `${JSON.stringify(value, null, 2)}\n`;
-}
-
-function assertPaintBoundaries(root) {
-  const { violations, nonLiteral } = paintBoundaryViolations(root);
-  if (nonLiteral.length > 0) {
-    fail('NON_LITERAL_MODULE_EDGE', nonLiteral.join('\n'));
-  }
-  if (violations.length > 0) {
-    fail('FORBIDDEN_PAINT_EDGE', violations.map((chain) => chain.join(' -> ')).join('\n'));
-  }
 }
 
 function hasExportModifier(statement) {
@@ -2928,18 +2506,50 @@ function parseArguments(argv) {
   return options;
 }
 
+/** Retained shaping ranges carry run offsets. A spread plus a text override
+ * bypasses that authority, even when a caller hides its substring in a local
+ * variable. Use sliceTextShapeRequest, or the explicit independent/transform
+ * helpers when the new text is not a retained range. */
+function assertTextShapeRangeContext(root) {
+  for (const path of listFiles(join(root, DOCX_SOURCE))) {
+    if (!path.endsWith('.ts') || /\.(?:test|stories)\.tsx?$/u.test(path)) continue;
+    const source = sourceFile(path);
+    const visit = (node) => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && node.expression.name.text === 'shape') {
+        const argument = node.arguments[0];
+        if (argument && ts.isObjectLiteralExpression(argument)) {
+          const textProperty = argument.properties.find((property) =>
+            (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))
+            && property.name.getText(source).replace(/['"]/gu, '') === 'text');
+          const textValue = textProperty && ts.isPropertyAssignment(textProperty)
+            ? textProperty.initializer : undefined;
+          const directSubstring = textValue && ts.isCallExpression(textValue)
+            && ts.isPropertyAccessExpression(textValue.expression)
+            && ['slice', 'substring', 'substr'].includes(textValue.expression.name.text);
+          if (textProperty && (argument.properties.some(ts.isSpreadAssignment) || directSubstring)) {
+            fail('TEXT_SHAPE_RANGE_CONTEXT', posixPath(relative(root, path)));
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    ts.forEachChild(source, visit);
+  }
+}
+
 export function checkDocxLayoutBoundaries(options) {
   const root = resolve(options.root);
-  const baselinePath = resolve(root, BASELINE_PATH);
-  const baselineExists = existsSync(baselinePath);
   assertNoProductionTestSupportImports(root);
+  assertTextShapeRangeContext(root);
   assertAcquisitionContextBoundary(root);
   assertProductionBodyAcquisitionAuthority(root);
   assertRendererAcquisitionProjectionBoundary(root);
   assertFloatRectTransportBoundary(root);
   assertFloatPlacementAuthority(root);
-  assertNoDeletedPageProducerIdentifiers(root);
-  assertPaintBoundaries(root);
+  assertPlainTokenSeparators(root);
+  assertNoImportZoneSuppression(root);
+  assertPaintEdgeTargets(root);
   assertCapabilityBoundaries(root);
   assertAffineRuntimeDependencies(root);
   assertTextRunProjectionAdapterBoundary(root);
@@ -2947,20 +2557,11 @@ export function checkDocxLayoutBoundaries(options) {
   assertOccurrenceProjectionRuntimeDependencies(root);
   assertBodyPaintConsumesRetainedLayout(root);
   assertLayoutParserModelBoundaries(root);
-  assertBodyLayoutAdapterBoundary(root);
-  assertParagraphAnchorFrameAdapterBoundary(root);
   assertBodyKernelServiceOwner(root);
   assertCanonicalCutoverBoundaries(root);
 
-  if (baselineExists) fail('FINAL_BASELINE_PRESENT', BASELINE_PATH);
   assertFinalRendererAdapter(root);
   assertFinalRendererAssetImports(root);
-  const actual = currentLegacyInventory(root);
-  if (Object.keys(actual.legacySymbolCounts).length > 0
-    || Object.keys(actual.migrationIdentifierCounts).length > 0
-    || actual.rendererImportEdges.length > 0) {
-    fail('FINAL_LEGACY_BOUNDARY', stableJson(actual).trim());
-  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

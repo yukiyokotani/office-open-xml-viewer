@@ -1,3 +1,4 @@
+import { withDocxParserErrors } from './internal/parser-errors.js';
 import {
   decodeOoxmlResourceUsage,
   exactTransferableArrayBuffer,
@@ -12,8 +13,10 @@ import {
   type PullSessionCommand,
   type PullSessionIdentity,
   type PullSessionResponse,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { WorkerBridgeTransport } from '@silurus/ooxml-core';
+import type { FinalViewModel } from './layout-source-model-adapter.js';
 import type { BodyElement, DocxDocumentModel } from './types.js';
 
 export interface DocxDocumentCursorArchive {
@@ -25,7 +28,8 @@ export interface DocxDocumentCursorArchive {
     byteCredit: number,
   ): Uint8Array;
   document_chunk_done(): boolean;
-  document_cursor_resource_usage?(): Uint8Array;
+  /** `undefined` when the package has no document-cursor checkpoint. */
+  document_cursor_resource_usage?(): Uint8Array | undefined;
   acknowledge_document_chunk(
     sequence: number,
     operationId: number,
@@ -39,21 +43,23 @@ export type DocxDocumentArchiveExecutor = <T>(
   operation: (archive: DocxDocumentCursorArchive) => T,
 ) => T;
 
-/** Decode the cursor checkpoint while preserving the degraded-container path. */
+/** Decode the cursor checkpoint. The archive admits only OPC packages, so every
+ * opened cursor owns a PackageOperation ledger; the archive reports a typed
+ * absence (`undefined`) only when no cursor operation has run yet. Malformed
+ * checkpoints and every thrown parser/resource failure escape, whatever their
+ * text. */
 export function readDocxDocumentCursorUsage(
   execute: DocxDocumentArchiveExecutor,
 ): ReturnType<typeof decodeOoxmlResourceUsage> | undefined {
-  try {
-    const bytes = execute((archive) => archive.document_cursor_resource_usage?.());
-    return bytes ? decodeOoxmlResourceUsage(bytes) : undefined;
-  } catch (error) {
-    // A corrupt container is represented by a degraded terminal document and
-    // has no PackageOperation ledger. Only that unavailable checkpoint is
-    // optional; malformed checkpoints and real parser/resource failures escape.
-    if (String(error).includes('document cursor usage is unavailable')) return undefined;
-    throw error;
-  }
+  const bytes = execute((archive) => archive.document_cursor_resource_usage?.());
+  return bytes ? decodeOoxmlResourceUsage(bytes) : undefined;
 }
+
+type Unit =
+  | { kind: 'body' | 'finalViewBody'; body: BodyElement[] }
+  | { kind: 'finalViewUnchanged'; start: number; count: number }
+  | { kind: 'complete'; document: DocxDocumentModel }
+  | { kind: 'finalViewComplete'; document: DocxDocumentModel; places?: FinalViewModel['places'] };
 
 /**
  * Destructive, bounded cursor over an already-materialized compatibility model.
@@ -62,17 +68,27 @@ export function readDocxDocumentCursorUsage(
  * former whole-document JSON spike while preserving the same public model.
  */
 export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArchive {
-  private body: Array<BodyElement | undefined>;
-  private document: DocxDocumentModel | null;
+  private units: Array<Unit | undefined>;
   private prepared: { sequence: number; bytes: Uint8Array; done: boolean } | null = null;
   private index = 0;
   private identity: PullSessionIdentity<number> | null = null;
   private completed = false;
 
-  constructor(document: DocxDocumentModel) {
-    this.body = document.body;
+  /** `finalView`: the final view, where it has blocks of its own. Its units
+   * precede the terminal document, as in the parser's cursor. */
+  constructor(document: DocxDocumentModel, finalView?: FinalViewModel) {
+    const { body } = document;
     document.body = [];
-    this.document = document;
+    this.units = [
+      ...body.map((element) => ({ kind: 'body' as const, body: [element] })),
+      ...(finalView ? [
+        ...finalView.blocks.flatMap((blocks): Unit[] => 'body' in blocks
+          ? blocks.body.map((element) => ({ kind: 'finalViewBody', body: [element] }))
+          : [{ kind: 'finalViewUnchanged', start: blocks.start, count: blocks.count }]),
+        { kind: 'finalViewComplete' as const, document: finalView.document, places: finalView.places },
+      ] : []),
+      { kind: 'complete' as const, document },
+    ];
   }
 
   open_document_cursor(operationId: number, generation: number): void {
@@ -90,14 +106,12 @@ export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArch
     if (this.completed) throw new Error('materialized DOCX cursor is complete');
     if (sequence !== this.index) throw new Error('materialized DOCX cursor sequence mismatch');
     if (!this.prepared) {
-      const element = this.body[this.index];
-      const unit = element === undefined
-        ? { kind: 'complete', document: this.requireDocument() }
-        : { kind: 'body', body: [element] };
+      const unit = this.units[this.index];
+      if (!unit) throw new Error('materialized DOCX terminal document is unavailable');
       this.prepared = {
         sequence,
         bytes: new TextEncoder().encode(JSON.stringify(unit)),
-        done: element === undefined,
+        done: unit.kind === 'complete',
       };
     }
     if (this.prepared.bytes.byteLength > byteCredit) {
@@ -129,18 +143,16 @@ export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArch
     this.prepared = null;
     if (done) {
       this.completed = true;
-      this.body = [];
-      this.document = null;
+      this.units = [];
       return;
     }
-    this.body[this.index] = undefined;
+    this.units[this.index] = undefined;
     this.index += 1;
   }
 
   cancel_document_cursor(): void {
     this.prepared = null;
-    this.body = [];
-    this.document = null;
+    this.units = [];
     this.completed = true;
   }
 
@@ -154,11 +166,6 @@ export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArch
       || this.identity.operationId !== operationId
       || this.identity.generation !== generation
     ) throw new Error('materialized DOCX cursor identity mismatch');
-  }
-
-  private requireDocument(): DocxDocumentModel {
-    if (!this.document) throw new Error('materialized DOCX terminal document is unavailable');
-    return this.document;
   }
 }
 
@@ -174,23 +181,28 @@ export class DocumentPullWorker {
   private host: PullSessionHost<ArrayBuffer, number> | null = null;
   private identity: PullSessionIdentity<number> | null = null;
 
+  private readonly executeArchive: DocxDocumentArchiveExecutor;
+
   constructor(
     private readonly archive: () => DocxDocumentCursorArchive | null | undefined,
-    private readonly executeArchive: <T>(
-      operation: (archive: DocxDocumentCursorArchive) => T,
-    ) => T = (operation) => operation(this.requireArchive()),
-  ) {}
+    executeArchive: DocxDocumentArchiveExecutor = (operation) => operation(this.requireArchive()),
+  ) {
+    // The shared pull host serializes driver failures itself. Decode DOCX
+    // parser-private reasons before handing any archive operation to that host.
+    this.executeArchive = (operation) => withDocxParserErrors(() => executeArchive(operation));
+  }
 
-  open(identity: PullSessionIdentity<number>): void {
+  open(identity: PullSessionIdentity<number>, internalLimitScale = 1): void {
     if (this.host) throw new Error('a DOCX document pull session is already active');
     this.executeArchive((archive) => {
       archive.open_document_cursor(identity.operationId, identity.generation);
     });
+    const maxByteCredit = scaleWasmByteCredit(MAX_DOCUMENT_UNIT_BYTES, internalLimitScale);
     let sequence = 0;
     this.identity = identity;
     this.host = new PullSessionHost<ArrayBuffer, number>({
       ...identity,
-      maxByteCredit: MAX_DOCUMENT_UNIT_BYTES,
+      maxByteCredit,
       coordinator: this.coordinator,
       driver: {
         pull: (byteCredit) => {
@@ -206,7 +218,7 @@ export class DocumentPullWorker {
             const insufficient = normalizePullSessionInsufficientCreditError(
               error,
               byteCredit,
-              MAX_DOCUMENT_UNIT_BYTES,
+              maxByteCredit,
             );
             if (insufficient) throw insufficient;
             throw error;

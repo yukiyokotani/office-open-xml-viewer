@@ -332,6 +332,89 @@ describe('preRegisterPageFloats — isPageLevelAnchorY classifier (§20.4.3.5)',
 });
 
 describe('canonical page-owned anchor prescan (§20.4.2.3/.17/.20)', () => {
+  it.each([
+    { keepNext: true, keptPage: 1 },
+    { keepNext: false, keptPage: 0 },
+  ])('places the paragraph before a top-and-bottom float with keepNext=$keepNext', ({
+    keepNext, keptPage,
+  }) => {
+    const picture = parserAnchor('keep-next-margin-top-bottom', {
+      xPt: 0,
+      yPt: 120,
+      widthPt: 150,
+      heightPt: 40,
+      wrap: 'topAndBottom',
+    });
+    const exactLine = (value: number) => ({ rule: 'exact' as const, value });
+    const layout = canonicalLayout([
+      { ...para({ text: 'A' }), lineSpacing: exactLine(100) } as BodyElement,
+      { ...para({ text: 'B' }), lineSpacing: exactLine(20), keepNext } as BodyElement,
+      { ...paraWith(parserAnchoredImage(picture)), lineSpacing: exactLine(20) } as BodyElement,
+      { ...para({ text: 'C' }), lineSpacing: exactLine(20) } as BodyElement,
+    ]);
+
+    // B starts at y=120 on page 1. Its successor would start inside the
+    // picture's y=140–180 wrap band, with no room for a line below it.
+    expect(layout.pages.map((page) => page.layers.body.flatMap((node) =>
+      node.kind === 'paragraph' ? [node.source.path[0]] : []))).toEqual(
+      keptPage === 1 ? [[0], [1, 2, 3]] : [[0, 1], [2, 3]],
+    );
+  });
+
+  it('uses the collapsed paragraph gap to locate a keepNext successor', () => {
+    const picture = parserAnchor('keep-next-collapsed-gap', {
+      xPt: 0,
+      yPt: 140,
+      widthPt: 150,
+      heightPt: 20,
+      wrap: 'topAndBottom',
+    });
+    const layout = canonicalLayout([
+      { ...para({ text: 'A' }), lineSpacing: { rule: 'exact', value: 80 } } as BodyElement,
+      {
+        ...para({ text: 'B' }),
+        lineSpacing: { rule: 'exact', value: 20 },
+        spaceAfter: 10,
+        keepNext: true,
+      } as BodyElement,
+      {
+        ...paraWith(parserAnchoredImage(picture)),
+        lineSpacing: { rule: 'exact', value: 20 },
+        spaceBefore: 20,
+      } as BodyElement,
+    ]);
+
+    // The collapsed 20pt gap puts the successor's line at y=140,
+    // just above the picture's y=160–180 wrap band.
+    expect(layout.pages).toHaveLength(1);
+    expect(sourceParagraphs(layout, 2)[0]?.lines[0]?.bounds.yPt).toBe(140);
+  });
+
+  it.each([[80, 0], [0, 60]])(
+    'retains a square-wrapped line with zero outer extent (%s × %s)',
+    (widthPt, heightPt) => {
+      const acquisition = parserAnchor('zero-extent-line', { widthPt, heightPt });
+      const [host] = parserAnchoredImage(acquisition);
+      const line = {
+        ...pageShapeRun({ widthPt, heightPt, wrapMode: 'square' }),
+        presetGeometry: 'line', fill: null, stroke: '000000', strokeWidth: 1,
+        __anchorAcquisition: acquisition,
+      } as unknown as DocRun;
+      const text = 'Text before the line';
+      const layout = canonicalLayout([
+        para({ text, fontSize: 10 }),
+        paraWith([host!, line]),
+      ]);
+
+      expect(layout.pages).toHaveLength(1);
+      expect(retainedText(sourceParagraphs(layout, 0))).toBe(text);
+      const drawings = sourceParagraphs(layout, 1).flatMap((paragraph) => paragraph.drawings);
+      expect(drawings).toHaveLength(1);
+      expect(drawings[0]!.flowBounds).toEqual({ xPt: 100, yPt: 20, widthPt, heightPt });
+      expect(drawings[0]!.commands).toContainEqual(expect.objectContaining({ kind: 'drawingml-shape' }));
+    },
+  );
+
   it('preserves page-owned wrapping for a hand-built public image anchor', () => {
     const layout = canonicalLayout([
       para({ text: 'あ'.repeat(40), fontSize: 20 }),
@@ -658,6 +741,31 @@ describe('canonical page-owned anchor prescan (§20.4.2.3/.17/.20)', () => {
     expectVerticalBounds('composition-trailing-host', 234.55, 121.45);
   });
 
+  it('does not displace an overlap-allowed anchor by its own paragraph\'s prescanned siblings', () => {
+    // Both page-owned square anchors sit in one paragraph and allow overlap
+    // (§20.4.2.3 allowOverlap=true). Prescan registers each one on the page
+    // before the paragraph lays out; that registration must not turn a
+    // same-paragraph sibling into a different-paragraph wrap blocker.
+    const upper = parserAnchor('same-paragraph-upper', {
+      xPt: 0, yPt: 0, widthPt: 160, heightPt: 60, wrap: 'square',
+    });
+    const lower = parserAnchor('same-paragraph-lower', {
+      xPt: 0, yPt: 40, widthPt: 160, heightPt: 40, wrap: 'square',
+    });
+    const layout = canonicalLayout([
+      paraWith([...parserAnchoredImage(upper), ...parserAnchoredImage(lower)]),
+    ]);
+    const drawings = sourceParagraphs(layout, 0).flatMap((paragraph) => paragraph.drawings);
+    const bounds = (suffix: string) => drawings.find((drawing) =>
+      drawing.anchorLayer?.occurrenceId.endsWith(suffix))?.flowBounds;
+    const upperBounds = bounds('same-paragraph-upper');
+    const lowerBounds = bounds('same-paragraph-lower');
+
+    expect(upperBounds).toBeDefined();
+    expect(lowerBounds).toBeDefined();
+    expect(lowerBounds!.yPt - upperBounds!.yPt).toBe(40);
+  });
+
   it('does not let a future prescanned text float displace an earlier object', () => {
     const earlier = parserAnchor('earlier-object', {
       xPt: 80, yPt: 0, widthPt: 80, heightPt: 60,
@@ -830,6 +938,17 @@ describe('canonical paragraph-owned anchor registry (§20.4.2.3/.20 + §20.4.3.5
     expect(carriesOccurrenceExclusion(anchored[0]!)).toBe(false);
     expect(ownsOccurrence(anchored[1]!)).toBe(true);
     expect(carriesOccurrenceExclusion(anchored[1]!)).toBe(true);
+    // The remeasured continuation keeps its own wrap geometry: the image sits
+    // at the fragment top and its lines, and the fragment advance, stay below
+    // it instead of being rebased over it (or lifting the image off the page).
+    const drawing = anchored[1]!.drawings[0]!;
+    expect(drawing.flowBounds.yPt).toBe(anchored[1]!.flowBounds.yPt);
+    expect(anchored[1]!.lines[0]!.bounds.yPt)
+      .toBe(drawing.flowBounds.yPt + drawing.flowBounds.heightPt);
+    expect(anchored[1]!.flowBounds.heightPt)
+      .toBeGreaterThanOrEqual(drawing.flowBounds.heightPt);
+    // word-host-anchor-line-deferral: the earlier page is laid out without it.
+    expect(anchored[0]!.lines[0]!.bounds.yPt).toBe(anchored[0]!.flowBounds.yPt);
     expect(following).toHaveLength(2);
     expect(layout.pages).toHaveLength(3);
   });

@@ -8,10 +8,16 @@ interface TextCall {
   rotation: number;
   translateX: number;
   translateY: number;
+  fillStyle: string;
 }
 
-function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] } {
+function recordingContext(): {
+  ctx: CanvasRenderingContext2D; texts: TextCall[]; frameWidths: number[];
+  frameRects: number[][];
+} {
   const texts: TextCall[] = [];
+  const frameWidths: number[] = [];
+  const frameRects: number[][] = [];
   const state: Record<string, unknown> = {
     font: '10px sans-serif',
     fillStyle: '#000',
@@ -29,7 +35,11 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
       if (prop in state && typeof state[prop] !== 'function') return state[prop];
       switch (prop) {
         case 'measureText':
-          return (text: string) => ({ width: String(text).length * 7 });
+          // Line box of 1.2 em, as of common fonts.
+          return (text: string) => {
+            const px = Number.parseFloat(/([\d.]+)px/.exec(String(state.font))![1]);
+            return { width: String(text).length * 7, fontBoundingBoxAscent: 0.95 * px, fontBoundingBoxDescent: 0.25 * px };
+          };
         case 'fillText':
           return (text: string) => texts.push({
             text,
@@ -37,6 +47,7 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
             rotation: Number(state.rotation),
             translateX: Number(state.translateX),
             translateY: Number(state.translateY),
+            fillStyle: String(state.fillStyle),
           });
         case 'save':
           return () => stack.push({
@@ -55,7 +66,12 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
           return (angle: number) => { state.rotation = Number(state.rotation) + angle; };
         case 'beginPath': case 'closePath': case 'fill': case 'stroke':
         case 'moveTo': case 'lineTo': case 'arc': case 'rect': case 'clip':
-        case 'fillRect': case 'strokeRect': case 'clearRect': case 'strokeText':
+        case 'strokeRect':
+          return (...rect: number[]) => {
+            if (state.strokeStyle === '#FF0000') frameRects.push(rect);
+            if (state.strokeStyle === '#FF0000') frameWidths.push(Number(state.lineWidth));
+          };
+        case 'fillRect': case 'clearRect': case 'strokeText':
           return () => undefined;
         case 'translate':
           return (x: number, y: number) => {
@@ -77,6 +93,8 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
   return {
     ctx: new Proxy(state, handler) as unknown as CanvasRenderingContext2D,
     texts,
+    frameWidths,
+    frameRects,
   };
 }
 
@@ -185,8 +203,9 @@ describe('axis-title compatibility defaults', () => {
     expect(call.font).toContain('12px');
     expect(call.font).toContain('Aptos Display');
     expect(call.rotation).toBeCloseTo(Math.PI / 6);
-    expect(call.translateX).toBeCloseTo(187.248711, 5);
-    expect(call.translateY).toBeCloseTo(45.196152, 5);
+    // Turned by 30 degrees: a frame of 62 x 17.4 round a text of 56 x 12.
+    expect(call.translateX).toBeCloseTo(160 + (62 * Math.cos(Math.PI / 6) + 17.4 / 2) / 2, 5);
+    expect(call.translateY).toBeCloseTo(26 + (62 / 2 + 17.4 * Math.cos(Math.PI / 6)) / 2, 5);
   });
 
   it('keeps authored rot and vertical mode independent at paint time', () => {
@@ -211,9 +230,88 @@ describe('axis-title compatibility defaults', () => {
     }), WIDE, 1);
 
     const call = titleCall(texts, 'Vertical');
-    // 8 glyphs × 7px = 56px. After a quarter turn, the fitted title box is
-    // 10×56, so edge coordinates (8,26) place its centre at (13,54).
-    expect(call.translateX).toBeCloseTo(13);
-    expect(call.translateY).toBeCloseTo(54);
+    // 8 glyphs × 7px = 56px. After a quarter turn, the frame of the title is
+    // 15×62, so edge coordinates (8,26) place its centre at (15.5,57).
+    expect(call.translateX).toBeCloseTo(15.5);
+    expect(call.translateY).toBeCloseTo(57);
+  });
+
+  it('keeps the frame of a manual title inside the chart', () => {
+    const centre = (x: number, y: number, xMode: 'edge' | 'factor' = 'edge') => {
+      const { ctx, texts } = recordingContext();
+      renderChart(ctx, model({
+        catAxisTitle: 'Category', catAxisTitleManualLayout: { xMode, yMode: xMode, x, y },
+      }), WIDE, 1);
+      const call = titleCall(texts, 'Category');
+      return [call.translateX, call.translateY];
+    };
+    const [x, y] = centre(0.99, 0.99);
+    expect(x).toBeCloseTo(WIDE.w - 31);
+    expect(y).toBeCloseTo(WIDE.h - 7.5);
+    // An offset of nothing leaves the title at its automatic place.
+    const { ctx, texts } = recordingContext();
+    renderChart(ctx, model({ catAxisTitle: 'Category' }), WIDE, 1);
+    const automatic = titleCall(texts, 'Category');
+    expect(centre(0, 0, 'factor')).toEqual([automatic.translateX, automatic.translateY]);
+  });
+});
+
+describe('filled title frames', () => {
+  const frame = {
+    fillColors: ['FFF2CC'], fillPaintAuthored: true,
+    lineColors: ['FF0000'], linePaintAuthored: true, lineWidthEmu: 25_400,
+  };
+
+  const chartStyleRoles = { title: {}, axisTitle: {} };
+
+  it('paints each title in its text color over its own fill', () => {
+    const { ctx, texts } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      title: 'Chart title', titleFontColor: '112233', titleStyle: frame,
+      catAxisTitle: 'Category title', catAxisTitleFontColor: '445566', catAxisTitleStyle: frame,
+      valAxisTitle: 'Value title', valAxisTitleFontColor: '778899', valAxisTitleStyle: frame,
+    }), WIDE, 1);
+    expect(titleCall(texts, 'Chart title').fillStyle).toBe('#112233');
+    expect(titleCall(texts, 'Category title').fillStyle).toBe('#445566');
+    expect(titleCall(texts, 'Value title').fillStyle).toBe('#778899');
+  });
+
+  it.each([null, 2_000])('strokes the axis-title outline in points at font size %s', size => {
+    const { ctx, frameWidths } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      catAxisTitle: 'Category title', catAxisTitleStyle: frame, catAxisTitleFontSizeHpt: size,
+    }), WIDE, 2);
+    expect(frameWidths).toEqual([4]);
+  });
+
+  it('sizes the frame of a mixed title by its tallest run', () => {
+    const { ctx, frameRects } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles, title: 'Big small', titleStyle: frame, titleFontSizeHpt: 1000,
+      titleRichRuns: [{ text: 'Big', fontSizeHpt: 4000 }, { text: ' small' }],
+    }), WIDE, 1);
+    expect(frameRects[0]![3]).toBeCloseTo(40 * 1.2 + 3);
+  });
+
+  // PowerPoint control exports (chart-2332-titles): 3 pt beside the text, 1.5 pt
+  // above and below the line box of the font.
+  it.each([1, 2])('keeps the frame clear of the text at %i px per point', ptToPx => {
+    const { ctx, texts, frameRects } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      title: 'Chart title', titleStyle: frame, titleFontSizeHpt: 1000,
+      catAxisTitle: 'Category title', catAxisTitleStyle: frame, catAxisTitleFontSizeHpt: 1000,
+    }), WIDE, ptToPx);
+    expect(frameRects).toHaveLength(2);
+    for (const title of ['Chart title', 'Category title']) {
+      const call = texts.find(text => text.text === title)!;
+      ctx.font = call.font;
+      const width = ctx.measureText(title).width;
+      const rect = frameRects.find(([, , w]) => Math.abs(w - width - 6 * ptToPx) < 0.001);
+      expect(rect).toBeDefined();
+      expect(rect![3]).toBeCloseTo((12 + 3) * ptToPx);
+    }
   });
 });

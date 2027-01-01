@@ -368,7 +368,7 @@ describe('canonical body layout — text-frame keep-with-anchor (§17.3.1.11)', 
     expect(pages[0].length).toBe(2);
   });
 
-  it('keeps anchor text below a lowered drop cap without extending its authored line count', () => {
+  it('sets anchor text beside a lowered drop cap where it stands without one', () => {
     const body = [
       framePara(
         frame({ dropCap: 'drop', lines: 2, wrap: 'around' }),
@@ -385,15 +385,15 @@ describe('canonical body layout — text-frame keep-with-anchor (§17.3.1.11)', 
       throw new Error('Expected retained drop-cap and anchor paragraphs');
     }
 
-    // `position=-5pt` lowers the retained glyph baseline by 5pt. Word keeps the
-    // frame's §17.3.1.11 two-line height, but starts its anchor band 5pt lower so
-    // the first line after those two lines cannot collide with the glyph.
+    // `position=-5pt` lowers the retained glyph baseline by 5pt. Neither the
+    // frame's §17.3.1.11 two-line height nor the anchor's first line moves with
+    // it (WORD_LOWERED_DROP_CAP_BOX).
     const glyph = dropCap.lines[0]!.placements.find((placement) => placement.kind === 'text');
     expect(glyph?.kind).toBe('text');
     if (glyph?.kind !== 'text') throw new Error('Expected drop-cap text placement');
     expect(Math.max(...glyph.paintOps.map((operation) => operation.offset.yPt)))
       .toBeCloseTo(5, 6);
-    expect(anchor.lines[0]!.bounds.yPt - dropCap.flowBounds.yPt).toBeCloseTo(5, 6);
+    expect(anchor.lines[0]!.bounds.yPt - dropCap.flowBounds.yPt).toBeCloseTo(0, 6);
     expect(dropCap.flowBounds.heightPt).toBeCloseTo(40, 6);
   });
 });

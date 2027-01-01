@@ -8,7 +8,29 @@ import test from 'node:test';
 const repositoryRoot = resolve(import.meta.dirname, '..');
 const checker = resolve(import.meta.dirname, 'check-docx-compatibility-evidence.mjs');
 
-function fixture() {
+const realCatalog = JSON.parse(readFileSync(
+  resolve(repositoryRoot, 'scripts/docx-compatibility-microsoft-evidence.json'),
+  'utf8',
+));
+
+// A catalog holding only the named Microsoft sections; every catalog section
+// must be cited by a rule, so fixtures carry exactly what their rules cite.
+function catalog(sections) {
+  return {
+    version: 1,
+    documents: realCatalog.documents.flatMap((document) => {
+      const cited = document.sections.filter((section) =>
+        sections.includes(`${document.id} ${section.id}`));
+      return cited.length > 0 ? [{ ...document, sections: cited }] : [];
+    }),
+  };
+}
+
+function cite(root, ids, path = 'packages/docx/src/layout/fixture-consumer.ts') {
+  write(root, path, ids.map((id) => `// \`${id}\``).join('\n') + '\nexport {};\n');
+}
+
+function fixture({ microsoftSections = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'docx-compatibility-evidence-'));
   cpSync(
     resolve(repositoryRoot, 'packages/docx/src/layout/compatibility.ts'),
@@ -18,11 +40,8 @@ function fixture() {
   const references = [
     ['packages/docx/src/layout/coordinate-space.test.ts', ['maps Transitional text direction %s to %s']],
     ['packages/docx/src/float-line-start-one-inch.test.ts', [
-      '(e) the boundary is identical across scales (absolute pt width)',
       'keeps an anchor-host metric-only line on the paragraph-mark threshold',
     ]],
-    ['packages/docx/src/layout/floats.test.ts', ['keeps observed different-paragraph displacement on exclusion bounds']],
-    ['packages/docx/src/float-table-page-fit.test.ts', ['(g) DEFERS a page-anchored floating table when its raw band intersects an existing table float']],
   ];
   for (const [path, titles] of references) {
     write(
@@ -34,11 +53,13 @@ function fixture() {
   write(
     root,
     'scripts/docx-compatibility-microsoft-evidence.json',
-    readFileSync(
-      resolve(repositoryRoot, 'scripts/docx-compatibility-microsoft-evidence.json'),
-      'utf8',
-    ),
+    JSON.stringify(catalog(microsoftSections)),
   );
+  const owner = readFileSync(
+    resolve(root, 'packages/docx/src/layout/compatibility.ts'),
+    'utf8',
+  );
+  cite(root, [...owner.matchAll(/\bid: '([a-z0-9-]+)'/g)].map((match) => match[1]));
   return root;
 }
 
@@ -58,12 +79,19 @@ function run(root, ...args) {
 test('accepts literal rules with live regression evidence', () => {
   const result = run(fixture());
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /verified \(5 rules\)/);
+  // compatibility.ts declares eleven rules: the Windows Word controls of #1896
+  // and #1902 retired word-float-different-paragraph-displacement and
+  // word-page-anchored-table-collision-deferral, #1902 added three
+  // office-observation table-pagination rules, #2044 added
+  // word-text-box-physical-insets, #2545 added word-square-wrap-gap and
+  // word-keep-lines-picture-strips, #2454 added
+  // word-text-table-earlier-line-push, and #3164 added word-covered-column-line.
+  assert.match(result.stdout, /verified \(11 rules\)/);
 });
 
 test('rejects a stale regression test title', () => {
   const root = fixture();
-  write(root, 'packages/docx/src/layout/floats.test.ts', 'it("renamed", () => {});\n');
+  write(root, 'packages/docx/src/layout/coordinate-space.test.ts', 'it("renamed", () => {});\n');
   const result = run(root);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /COMPATIBILITY_EVIDENCE_STALE/);
@@ -77,7 +105,7 @@ test('rejects a rule declaration outside the closed authority set', () => {
       id: 'word-inline',
       evidence: {
         kind: 'regression-test',
-        reference: 'packages/docx/src/layout/floats.test.ts#keeps observed different-paragraph displacement on exclusion bounds',
+        reference: 'packages/docx/src/layout/coordinate-space.test.ts#maps Transitional text direction %s to %s',
       },
       description: 'Inline rule',
     });
@@ -88,11 +116,11 @@ test('rejects a rule declaration outside the closed authority set', () => {
 });
 
 test('rejects duplicate rule ids across compatibility modules', () => {
-  const root = fixture();
+  const root = fixture({ microsoftSections: ['MS-OI29500 2.1.120'] });
   write(root, 'packages/docx/src/layout/table-compatibility.ts', `
     import { defineCompatibilityRule } from './compatibility.js';
     export const WORD_DUPLICATE = defineCompatibilityRule({
-      id: 'word-square-line-start-one-inch',
+      id: 'word-float-gap-flow',
       evidence: { kind: 'microsoft-note', reference: '[MS-OI29500] §2.1.120' },
       description: 'Duplicate rule',
     });
@@ -295,18 +323,253 @@ test('does not exempt an unreviewed file merely because its name ends in compati
   assert.match(result.stderr, /INLINE_COMPATIBILITY_OBSERVATION/);
 });
 
-test('rejects any transitional observation baseline in the final architecture', () => {
-  const root = fixture();
-  write(root, 'scripts/docx-compatibility-observation-baseline.json',
-    '{ "version": 1, "observations": [] }\n');
-  const result = run(root);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /FINAL_COMPATIBILITY_OBSERVATION_BASELINE/);
-});
-
 test('rejects the removed transitional observation inventory argument', () => {
   const root = fixture();
   const result = run(root, '--print-observations');
   assert.equal(result.status, 1);
   assert.match(result.stderr, /UNKNOWN_ARGUMENT: --print-observations/);
+});
+
+// The AST gate must validate the same fields that the runtime object exposes.
+// Later entries can replace an otherwise valid id or evidence reference.
+test('rejects rule entries that can override validated literal fields', () => {
+  for (const override of [
+    "'id': 'overridden-rule',",
+    "...{ id: 'overridden-rule' },",
+    "['id']: 'overridden-rule',",
+    "get id() { return 'overridden-rule'; },",
+  ]) {
+    const root = fixture();
+    write(root, 'packages/docx/src/layout/table-compatibility.ts', `
+      import { defineCompatibilityRule } from './compatibility.js';
+      export const WORD_OVERRIDE = defineCompatibilityRule({
+        id: 'word-literal-override',
+        evidence: { kind: 'microsoft-note', reference: '[MS-OI29500] §2.1.120' },
+        description: 'Literal override regression',
+        ${override}
+      });
+    `);
+    const result = run(root);
+    assert.equal(result.status, 1, `accepted rule override: ${override}`);
+    assert.match(result.stderr, /COMPATIBILITY_LITERAL_SCHEMA/);
+  }
+});
+
+test('rejects evidence entries that can override validated literal fields', () => {
+  for (const override of [
+    "reference: 'unverified reference',",
+    "...{ reference: 'unverified reference' },",
+    "['reference']: 'unverified reference',",
+    "reference() { return 'unverified reference'; },",
+  ]) {
+    const root = fixture();
+    write(root, 'packages/docx/src/layout/table-compatibility.ts', `
+      import { defineCompatibilityRule } from './compatibility.js';
+      export const WORD_OVERRIDE = defineCompatibilityRule({
+        id: 'word-literal-override',
+        evidence: {
+          kind: 'microsoft-note',
+          reference: '[MS-OI29500] §2.1.120',
+          ${override}
+        },
+        description: 'Literal override regression',
+      });
+    `);
+    const result = run(root);
+    assert.equal(result.status, 1, `accepted evidence override: ${override}`);
+    assert.match(result.stderr, /COMPATIBILITY_LITERAL_SCHEMA/);
+  }
+});
+
+test('accepts quoted literal keys and extra static metadata', () => {
+  const root = fixture({ microsoftSections: ['MS-OI29500 2.1.120'] });
+  cite(root, ['word-quoted-literal'], 'packages/docx/src/layout/table.ts');
+  write(root, 'packages/docx/src/layout/table-compatibility.ts', `
+    import { defineCompatibilityRule } from './compatibility.js';
+    export const WORD_QUOTED = defineCompatibilityRule({
+      'id': 'word-quoted-literal',
+      'evidence': {
+        'kind': 'microsoft-note',
+        'reference': '[MS-OI29500] §2.1.120',
+        'metadata': 'Static evidence metadata',
+      },
+      'description': 'Quoted literal regression',
+      'metadata': 'Static rule metadata',
+    });
+  `);
+  const result = run(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /verified \(12 rules\)/);
+});
+
+test('rejects a rule that no production source cites', () => {
+  const root = fixture();
+  cite(root, []);
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /COMPATIBILITY_RULE_UNCITED/);
+});
+
+test('does not count test, test-support or prefix citations', () => {
+  const root = fixture();
+  const owner = readFileSync(
+    resolve(root, 'packages/docx/src/layout/compatibility.ts'),
+    'utf8',
+  );
+  const [first, ...rest] = [...owner.matchAll(/\bid: '([a-z0-9-]+)'/g)]
+    .map((match) => match[1]);
+  cite(root, [...rest, `${first}-extended`]);
+  cite(root, [first], 'packages/docx/src/layout/consumer.test.ts');
+  cite(root, [first], 'packages/docx/src/test-support/consumer.ts');
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, new RegExp(`COMPATIBILITY_RULE_UNCITED: .*${first}`));
+});
+
+test('rejects a Microsoft catalog section that no rule cites', () => {
+  const result = run(fixture({ microsoftSections: ['MS-OI29500 2.1.120'] }));
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /COMPATIBILITY_MICROSOFT_CATALOG_UNUSED: no rule cites MS-OI29500 2\.1\.120/);
+});
+
+test('counts Rust parser citations only outside test items', () => {
+  const root = fixture();
+  const owner = readFileSync(
+    resolve(root, 'packages/docx/src/layout/compatibility.ts'),
+    'utf8',
+  );
+  const [first, ...rest] = [...owner.matchAll(/\bid: '([a-z0-9-]+)'/g)]
+    .map((match) => match[1]);
+  cite(root, rest);
+  const testOnly = `
+fn production() { let brace = '{'; let text = "}"; }
+
+#[cfg(test)]
+mod tests {
+    // \`${first}\`
+    #[test]
+    fn cites() { let fixture = r#"{ } }"#; }
+}
+
+#[test]
+fn stray() {
+    // \`${first}\`
+}
+
+/// Helper for \`${first}\` fixtures.
+#[cfg(any(test))]
+fn helper() {}
+
+/// Documents \`${first}\` above a test-only module.
+#[cfg(all(test, feature = "x"))]
+mod more_tests {}
+
+/** Block docs for \`${first}\`. */
+#[cfg(any(test))]
+fn block_doc_helper() {}
+
+#[cfg(any(all(test, feature = "x")))]
+fn nested() { let id = "${first}"; }
+`;
+  const rustPath = 'packages/docx/parser/src/chart_compatibility.rs';
+  write(root, rustPath, testOnly);
+  const rejected = run(root);
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, new RegExp(`COMPATIBILITY_RULE_UNCITED: .*${first}`));
+
+  write(root, rustPath, `${testOnly}\n/// \`${first}\`\npub(crate) fn implementation() {}\n`);
+  const accepted = run(root);
+  assert.equal(accepted.status, 0, accepted.stderr);
+});
+
+function profile(fields) {
+  return `export interface DocxCompatProfile {\n${fields}\n}\n`;
+}
+
+test('accepts profile fields that name declared rules or settings references', () => {
+  const root = fixture();
+  write(root, 'packages/docx/src/layout/compat-profile.ts', profile(`
+  /** Gate. @compatRule word-float-gap-flow */
+  readonly gap: boolean;
+  /**
+   * Two rules share one gate.
+   * @compatRule word-float-gap-flow
+   * @compatRule word-text-box-physical-insets
+   */
+  readonly shared: boolean;
+  /** @compatSetting ECMA-376 Part 4 §14.8.3.20 */
+  readonly flag: boolean;`));
+  const result = run(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('rejects a profile field without evidence', () => {
+  const root = fixture();
+  write(root, 'packages/docx/src/layout/compat-profile.ts', profile(`
+  /** Undocumented gate. */
+  readonly gate: boolean;`));
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /COMPATIBILITY_PROFILE_FIELD_EVIDENCE: DocxCompatProfile\.gate/);
+});
+
+test('rejects a profile field naming an undeclared rule', () => {
+  const root = fixture();
+  write(root, 'packages/docx/src/layout/compat-profile.ts', profile(`
+  /** @compatRule word-retired-rule */
+  readonly gate: boolean;`));
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /COMPATIBILITY_PROFILE_UNKNOWN_RULE: .*word-retired-rule/);
+});
+
+test('rejects an invalid profile settings reference and a missing interface', () => {
+  const root = fixture();
+  write(root, 'packages/docx/src/layout/compat-profile.ts', profile(`
+  /** @compatSetting the settings flag */
+  readonly gate: boolean;`));
+  const invalid = run(root);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /COMPATIBILITY_PROFILE_FIELD_EVIDENCE: .*invalid @compatSetting/);
+
+  write(root, 'packages/docx/src/layout/compat-profile.ts', 'export interface Other {}\n');
+  const missing = run(root);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /COMPATIBILITY_PROFILE_SHAPE/);
+});
+
+test('rejects Microsoft and malformed settings references', () => {
+  for (const reference of ['[MS-OI29500] §2.1.120', 'ECMA-376 §---', 'ECMA-376 §17', 'ECMA-376 Part 4 §14.8.3.20 and more']) {
+    const root = fixture();
+    write(root, 'packages/docx/src/layout/compat-profile.ts', profile(`
+  /** @compatSetting ${reference} */
+  readonly flag: boolean;`));
+    const result = run(root);
+    assert.equal(result.status, 1, reference);
+    assert.match(result.stderr, /COMPATIBILITY_PROFILE_FIELD_EVIDENCE: DocxCompatProfile\.flag has an invalid/, reference);
+  }
+});
+
+test('rejects a merged second profile declaration', () => {
+  const root = fixture();
+  write(root, 'packages/docx/src/layout/compat-profile.ts', `${profile(`
+  /** @compatRule word-float-gap-flow */
+  readonly gap: boolean;`)}export interface DocxCompatProfile { readonly undocumentedGate: boolean; }\n`);
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /COMPATIBILITY_PROFILE_SHAPE/);
+});
+
+test('rejects a compatibilityMode read outside the profile', () => {
+  const root = fixture();
+  write(root, 'packages/docx/src/layout/fixture-mode-reader.ts',
+    '// compatibilityMode in a comment is allowed\nexport const gate = (s: { compatibilityMode?: number }) => s.compatibilityMode === 15;\n');
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /COMPATIBILITY_MODE_OUTSIDE_PROFILE: packages\/docx\/src\/layout\/fixture-mode-reader\.ts/);
+
+  write(root, 'packages/docx/src/layout/fixture-mode-reader.ts',
+    '// compatibilityMode in a comment is allowed\nexport const gate = 1;\n');
+  const accepted = run(root);
+  assert.equal(accepted.status, 0, accepted.stderr);
 });

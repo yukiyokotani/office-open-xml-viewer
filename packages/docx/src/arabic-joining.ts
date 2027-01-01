@@ -1,7 +1,5 @@
+import { joiningType, joinsToFollowing, joinsToPreceding } from '@silurus/ooxml-core/internal/joining-type';
 import {
-  JT_NAMES,
-  JT_RANGE_STARTS,
-  JT_RANGE_VALUE,
   KASHIDA_ALEF_TAH_CUR,
   KASHIDA_BEH_PREV,
   KASHIDA_HAH_PREV,
@@ -11,41 +9,15 @@ import {
 } from './arabic-joining.generated.js';
 import { wordKashidaFinalFormApplies } from './layout/script-compatibility.js';
 
-export type JoiningType = 'U' | 'C' | 'D' | 'L' | 'R' | 'T';
-
-/** Return the Unicode Joining_Type for one code point. */
-export function joiningType(cp: number): JoiningType {
-  let lo = 0;
-  let hi = JT_RANGE_STARTS.length - 1;
-  let rangeIndex = -1;
-
-  while (lo <= hi) {
-    const mid = lo + ((hi - lo) >> 1);
-    if (JT_RANGE_STARTS[mid] <= cp) {
-      rangeIndex = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-
-  if (rangeIndex < 0) return 'U';
-  return JT_NAMES[JT_RANGE_VALUE[rangeIndex]] ?? 'U';
-}
-
-export function joinsToFollowing(cp: number): boolean {
-  const jt = joiningType(cp);
-  return jt === 'D' || jt === 'L' || jt === 'C';
-}
-
-export function joinsToPreceding(cp: number): boolean {
-  const jt = joiningType(cp);
-  return jt === 'D' || jt === 'R' || jt === 'C';
-}
-
 const LAM = 0x0644;
 const LAM_ALEF_PARTNERS = new Set([0x0627, 0x0622, 0x0623, 0x0625, 0x0671]);
 const TATWEEL = 0x0640;
+
+/** Whether lam `previous` and alef `current`, adjacent but for transparent
+ * marks, are drawn as the one obligatory ligature glyph. */
+export function isLamAlef(previous: number, current: number): boolean {
+  return previous === LAM && LAM_ALEF_PARTNERS.has(current);
+}
 
 /*
  * Priority values follow usp10.h SCRIPT_JUSTIFY and Qt's qtextengine.cpp
@@ -87,7 +59,7 @@ export function kashidaInsertionPoints(text: string): number[] {
 
     if (preceding >= 0) {
       const previous = cps[preceding];
-      const lamAlef = previous === LAM && LAM_ALEF_PARTNERS.has(current);
+      const lamAlef = isLamAlef(previous, current);
       if (
         !lamAlef &&
         joinsToFollowing(previous) &&

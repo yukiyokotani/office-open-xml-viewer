@@ -92,6 +92,30 @@ describe('buildDocxHighlightLayer', () => {
     expect(box.style['pointer-events']).toBe('none');
   });
 
+  it.each(['a\u030Ab', 'a\u00ADb'])('does not add mark/SHY pitch to find positions in %s', text => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const natural = () => (value: string) => [...value].filter(c => c === 'a' || c === 'b').length * W;
+    buildDocxHighlightLayer(layer as unknown as HTMLDivElement,
+      [run({ text, letterSpacingPx: 2 })],
+      [{ slices: [{ runIndex: 0, start: 2, end: 3 }], active: false }],
+      100, 100, natural);
+    expect(layer.children[0].style.left).toBe('9%');
+    expect(layer.children[0].style.width).toBe(`${(7 / 100) * 100}%`);
+  });
+
+  it('keeps main fractional pitch multiplication for an unchanged slice', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    const text = 'AV To WAVE AVATAR';
+    buildDocxHighlightLayer(layer as unknown as HTMLDivElement,
+      [run({ text, letterSpacingPx: 0.35 })],
+      [{ slices: [{ runIndex: 0, start: 3, end: 11 }], active: false }],
+      100, 100, measureForFont);
+    expect(layer.children[0].style.left).toBe(`${((3 * W + 3 * 0.35) / 100) * 100}%`);
+    expect(layer.children[0].style.width).toBe(`${((8 * W + 7 * 0.35) / 100) * 100}%`);
+  });
+
   it('uses the active colour for the active match', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
     const layer = makeEl('div');
@@ -115,10 +139,8 @@ describe('buildDocxHighlightLayer', () => {
     expect(layer.children.map((box) => box.style.background)).toEqual(['rgba(255, 0, 0, 0.4)', DEFAULT_FIND_ACTIVE_HIGHLIGHT]);
   });
 
-  it('draws a box per run for a cross-run match', () => {
+  it('draws one box over the touching runs of a cross-run match, and a box per run across a gap', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
-    const layer = makeEl('div');
-    const runs = [run({ text: 'Hel', x: 0 }), run({ text: 'lo', x: 21 })];
     const matches: DocxHighlightMatch[] = [
       {
         slices: [
@@ -128,11 +150,17 @@ describe('buildDocxHighlightLayer', () => {
         active: false,
       },
     ];
-    // cssWidth = 100 so the percentage reads directly as the px value.
-    buildDocxHighlightLayer(layer as unknown as HTMLDivElement, runs, matches, 100, 100, measureForFont);
-    expect(layer.children).toHaveLength(2);
-    expect(layer.children[0].style.left).toBe('0%'); // run 0 origin (0/100)
-    expect(layer.children[1].style.left).toBe(`${(21 / 100) * 100}%`); // run 1 origin
+    const boxes = (secondX: number) => {
+      const layer = makeEl('div');
+      // cssWidth = 100 so the percentage reads directly as the px value.
+      buildDocxHighlightLayer(layer as unknown as HTMLDivElement,
+        [run({ text: 'Hel', x: 0 }), run({ text: 'lo', x: secondX })], matches, 100, 100, measureForFont);
+      return layer.children.map((box) => box.style.left);
+    };
+    // `Hel` ends where `lo` starts: one match, one box.
+    expect(boxes(21)).toEqual(['0%']);
+    // Something else stands between the runs: it is not highlighted.
+    expect(boxes(30)).toEqual(['0%', `${(30 / 100) * 100}%`]);
   });
 
   it('carries the run transform for a vertical (tbRl) page', () => {

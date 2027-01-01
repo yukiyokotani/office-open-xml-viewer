@@ -6,6 +6,10 @@ import type {
 } from './anchor-input.js';
 import {
   WORD_ZERO_RELATIVE_SIZE_EXTENT_FALLBACK,
+  wordAlignedAnchorOriginPt,
+  wordPageBandAlignInsetsPt,
+  wordParagraphInsideOutsideLeads,
+  wordPercentAnchorOriginPt,
   wordZeroRelativeSizeUsesExtent,
 } from './anchor-compatibility.js';
 import { snapshotPlainData } from './plain-data.js';
@@ -25,11 +29,17 @@ export interface AnchorReferenceFramesInput {
   line: AnchorFrameRect | null;
   character: AnchorFrameRect | null;
   pageParity: 'odd' | 'even' | null;
+  /** The section's header and footer distances from the page edges
+   * (ECMA-376 §17.6.11 w:header / w:footer), in points. */
+  pageBandDistances?: Readonly<{ headerPt: number; footerPt: number }> | null;
 }
 
 export interface AnchorFrameInput {
   readonly acquisition: Readonly<AnchorAcquisitionInput>;
   readonly frames: AnchorReferenceFramesInput;
+  /** The frames a wp14 relative object size resolves against, when they are
+   * not the positioning `frames` (`word-layout-in-cell-reference-box`). */
+  readonly sizeFrames?: AnchorReferenceFramesInput;
 }
 
 export type AnchorFrameIssueCode =
@@ -184,6 +194,16 @@ export type AnchorFrameResult = Readonly<{
   }>;
   issues: readonly AnchorFrameIssue[];
 }>;
+
+/** Canonical authored allocation and axes, resolved before the wrap exclusion
+ * and effect geometry that complete anchor acquisition validates. */
+type AnchorPlacementResult = Readonly<{
+  status: 'resolved';
+  occurrenceId: string;
+  axes: Readonly<{ horizontal: AnchorAxisDiagnostic; vertical: AnchorAxisDiagnostic }>;
+  issues: readonly AnchorFrameIssue[];
+  geometry: Readonly<Pick<AnchorFrameGeometry, 'objectFrame' | 'size'>>;
+}> | Extract<AnchorFrameResult, { status: 'unsupported' }>;
 
 type Axis = 'horizontal' | 'vertical';
 type ReferenceFrameName = ResolvedAxisDiagnostic['referenceFrame'];
@@ -375,6 +395,22 @@ function axisBase(
   };
 }
 
+/**
+ * The object size `resolveAnchorFrame` will use against these frames: the
+ * wp:extent, or the wp14:sizeRelH/sizeRelV size relative to its page or margin
+ * reference (ECMA-376 §20.4.2.7 and the wp14 size extensions). Null when either
+ * axis is unresolvable, in which case the frame resolution reports the issue.
+ */
+export function resolveAnchorObjectSize(
+  acquisition: Readonly<AnchorAcquisitionInput>,
+  frames: AnchorReferenceFramesInput,
+): Readonly<{ widthPt: number; heightPt: number }> | null {
+  const width = resolveSize('horizontal', acquisition, frames);
+  const height = resolveSize('vertical', acquisition, frames);
+  if (!width.resolved || !height.resolved) return null;
+  return { widthPt: width.resolved.valuePt, heightPt: height.resolved.valuePt };
+}
+
 function resolveSize(
   axis: Axis,
   acquisition: Readonly<AnchorAcquisitionInput>,
@@ -394,12 +430,17 @@ function resolveSize(
     if (status === 'missing') {
       return { problem: issue('missing-size', `extent.${axisName}`, `${axisName} is required`) };
     }
-    if (status !== 'valid' || !finite(value) || value <= 0) {
+    // ECMA-376 §20.4.2.7: wp:extent uses CT_PositiveSize2D, whose
+    // ST_PositiveCoordinate axes include zero (minInclusive=0). Preserve a
+    // line's collapsed axis; effectExtent and wrap distances expand its bounds
+    // independently. Requiring area here would abort page-anchor prescan for
+    // valid horizontal/vertical lines with square wrapping.
+    if (status !== 'valid' || !finite(value) || value < 0) {
       return {
         problem: issue(
           'invalid-size',
           `extent.${axisName}`,
-          `${axisName} extent must be finite and positive`,
+          `${axisName} extent must be finite and non-negative`,
         ),
       };
     }
@@ -512,6 +553,21 @@ function resolveSize(
   };
 }
 
+/** The authored effect extent on the leading and trailing physical edges of
+ * one axis (ECMA-376 §20.4.2.6); absent extents are zero. */
+function axisEffectEdges(
+  axis: Axis,
+  acquisition: Readonly<AnchorAcquisitionInput>,
+): { values?: { leadingPt: number; trailingPt: number }; problem?: AnchorFrameIssue } {
+  const effects = effectEdges(acquisition.parentEffectExtent, 'parentEffectExtent', false);
+  if (effects.problem || !effects.values) return { problem: effects.problem as AnchorFrameIssue };
+  return {
+    values: axis === 'horizontal'
+      ? { leadingPt: effects.values.leftPt, trailingPt: effects.values.rightPt }
+      : { leadingPt: effects.values.topPt, trailingPt: effects.values.bottomPt },
+  };
+}
+
 function resolveAxis(
   axis: Axis,
   sizePt: number,
@@ -565,7 +621,19 @@ function resolveAxis(
       const problem = issue('invalid-axis-value', `${path}.choice`, 'percentage must be finite');
       return { diagnostic: unsupportedAxis(axis, acquisition, problem), problem };
     }
-    resolvedOriginPt = baseResult.base.startPt + lengthPt * choice.fraction;
+    const effects = axisEffectEdges(axis, acquisition);
+    if (!effects.values) {
+      const problem = effects.problem as AnchorFrameIssue;
+      return { diagnostic: unsupportedAxis(axis, acquisition, problem), problem };
+    }
+    // `word-align-includes-effect-extent`: a non-zero percentage offsets the
+    // extent by the leading effect edge as well.
+    resolvedOriginPt = wordPercentAnchorOriginPt(
+      baseResult.base.startPt,
+      lengthPt,
+      choice.fraction,
+      effects.values.leadingPt,
+    );
     value = choice.fraction;
   } else if (choice.kind === 'align') {
     const valid = axis === 'horizontal'
@@ -583,21 +651,38 @@ function resolveAxis(
       );
       return { diagnostic: unsupportedAxis(axis, acquisition, problem), problem };
     }
-    const leadingName = axis === 'horizontal' ? 'left' : 'top';
-    const trailingName = axis === 'horizontal' ? 'right' : 'bottom';
-    const isInside = choice.value === 'inside';
-    const parityLeading = frames.pageParity === 'odd';
-    const alignedLeading = choice.value === leadingName
-      || (isInside && parityLeading)
-      || (choice.value === 'outside' && !parityLeading);
-    const alignedTrailing = choice.value === trailingName
-      || (isInside && !parityLeading)
-      || (choice.value === 'outside' && parityLeading);
-    resolvedOriginPt = alignedLeading
-      ? baseResult.base.startPt
-      : alignedTrailing
-        ? baseResult.base.endPt - sizePt
-        : baseResult.base.startPt + (lengthPt - sizePt) / 2;
+    // ECMA-376 §20.4.2.6 wp:effectExtent widens the extent on each physical
+    // edge; the aligned box is that widened box (`word-align-includes-effect-extent`).
+    const effects = axisEffectEdges(axis, acquisition);
+    if (!effects.values) {
+      const problem = effects.problem as AnchorFrameIssue;
+      return { diagnostic: unsupportedAxis(axis, acquisition, problem), problem };
+    }
+    const pageBandAligned = axis === 'vertical'
+      && authored.relativeFrom === 'page'
+      && (choice.value === 'inside' || choice.value === 'outside');
+    if (pageBandAligned && !frames.pageBandDistances) {
+      const problem = issue(
+        'invalid-reference-frame',
+        'frames.pageBandDistances',
+        'page-relative vertical inside/outside alignment requires the header and footer distances',
+      );
+      return { diagnostic: unsupportedAxis(axis, acquisition, problem), problem };
+    }
+    const insets = pageBandAligned && frames.pageBandDistances
+      ? wordPageBandAlignInsetsPt(frames.pageBandDistances)
+      : { leadingPt: 0, trailingPt: 0 };
+    const placement = wordParagraphInsideOutsideLeads(axis, authored.relativeFrom, choice.value)
+      ? 'leading'
+      : alignedAnchorPlacement(axis, choice.value, frames.pageParity);
+    resolvedOriginPt = wordAlignedAnchorOriginPt(
+      placement,
+      baseResult.base.startPt + insets.leadingPt,
+      baseResult.base.endPt - insets.trailingPt,
+      sizePt,
+      effects.values.leadingPt,
+      effects.values.trailingPt,
+    );
     value = choice.value;
   } else {
     const problem = issue('invalid-axis-choice', `${path}.choice`, `${axis} choice is invalid`);
@@ -625,6 +710,36 @@ function resolveAxis(
         : null,
     },
   };
+}
+
+/**
+ * Which edge of the alignment base an ECMA-376 §20.4.3.1 `wp:align` value
+ * holds the object against. `inside`/`outside` follow the page parity
+ * (odd pages lead with inside). Callers validate the value beforehand.
+ */
+export function alignedAnchorPlacement(
+  axis: Axis,
+  value: string,
+  pageParity: 'odd' | 'even' | null,
+): 'leading' | 'center' | 'trailing' {
+  const leadingName = axis === 'horizontal' ? 'left' : 'top';
+  const trailingName = axis === 'horizontal' ? 'right' : 'bottom';
+  const parityLeading = pageParity === 'odd';
+  if (
+    value === leadingName
+    || (value === 'inside' && parityLeading)
+    || (value === 'outside' && !parityLeading)
+  ) {
+    return 'leading';
+  }
+  if (
+    value === trailingName
+    || (value === 'inside' && !parityLeading)
+    || (value === 'outside' && parityLeading)
+  ) {
+    return 'trailing';
+  }
+  return 'center';
 }
 
 function simpleAxis(
@@ -787,12 +902,17 @@ function polygonGeometry(
       yPt: frame.yPt + (point.y / FIXED_WRAP_COORDINATE_SIZE) * frame.heightPt,
     });
   }
-  const xs = points.map((point) => point.xPt);
-  const ys = points.map((point) => point.yPt);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
+  // Do not spread authored vertices into Math.min/max arguments.
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.xPt);
+    maxX = Math.max(maxX, point.xPt);
+    minY = Math.min(minY, point.yPt);
+    maxY = Math.max(maxY, point.yPt);
+  }
   return {
     polygon: { edited: polygon.edited, points },
     bounds: { xPt: minX, yPt: minY, widthPt: maxX - minX, heightPt: maxY - minY },
@@ -827,7 +947,7 @@ function frozenResult(result: AnchorFrameResult): AnchorFrameResult {
  * §§20.4.3.1-.7; implementation-note evidence is owned by the compatibility
  * decision module.
  */
-export function resolveAnchorFrame(input: AnchorFrameInput): AnchorFrameResult {
+function resolveAnchorPlacement(input: AnchorFrameInput): AnchorPlacementResult {
   const { acquisition, frames } = input;
   // CT_Anchor makes these authoring controls required even when a particular
   // layout stage does not consume their values. Rejecting incomplete facts at
@@ -859,8 +979,8 @@ export function resolveAnchorFrame(input: AnchorFrameInput): AnchorFrameResult {
     });
   }
   const issues: AnchorFrameIssue[] = [];
-  const width = resolveSize('horizontal', acquisition, frames);
-  const height = resolveSize('vertical', acquisition, frames);
+  const width = resolveSize('horizontal', acquisition, input.sizeFrames ?? frames);
+  const height = resolveSize('vertical', acquisition, input.sizeFrames ?? frames);
   if (width.problem) issues.push(width.problem);
   if (height.problem) issues.push(height.problem);
 
@@ -922,6 +1042,10 @@ export function resolveAnchorFrame(input: AnchorFrameInput): AnchorFrameResult {
     const y = resolveAxis('vertical', height.resolved.valuePt, acquisition, frames);
     horizontal = { ...x, diagnostic: x.diagnostic as AnchorAxisDiagnostic };
     vertical = { ...y, diagnostic: y.diagnostic as AnchorAxisDiagnostic };
+    // WORD_STORY_VML_PAGE_POSITION: the text-box story's floor at the top margin.
+    if (acquisition.storyTopMarginFloor === true && vertical.valuePt !== undefined && frames.margin) {
+      vertical = { ...vertical, valuePt: Math.max(vertical.valuePt, frames.margin.yPt) };
+    }
     if (x.problem) issues.push(x.problem);
     if (y.problem) issues.push(y.problem);
   }
@@ -947,6 +1071,24 @@ export function resolveAnchorFrame(input: AnchorFrameInput): AnchorFrameResult {
     widthPt: width.resolved.valuePt,
     heightPt: height.resolved.valuePt,
   };
+  return snapshotPlainData<AnchorPlacementResult>({
+    status: 'resolved', occurrenceId: acquisition.occurrenceId,
+    axes: { horizontal: horizontal.diagnostic, vertical: vertical.diagnostic },
+    issues: [], geometry: { objectFrame, size: {
+      horizontal: width.resolved.diagnostic, vertical: height.resolved.diagnostic,
+    } },
+  }, 'anchor placement result');
+}
+
+/** Complete ordinary anchor acquisition preserves the canonical placement
+ * guards and issue precedence, then validates all wrap/effect geometry. */
+export function resolveAnchorFrame(input: AnchorFrameInput): AnchorFrameResult {
+  const { acquisition } = input;
+  const placement = resolveAnchorPlacement(input);
+  if (placement.status !== 'resolved') return placement;
+  const objectFrame = placement.geometry.objectFrame;
+  const horizontal = { diagnostic: placement.axes.horizontal };
+  const vertical = { diagnostic: placement.axes.vertical };
   const parentEffects = effectEdges(acquisition.parentEffectExtent, 'parentEffectExtent', false);
   if (parentEffects.problem || !parentEffects.values) {
     const problem = parentEffects.problem as AnchorFrameIssue;
@@ -1089,10 +1231,7 @@ export function resolveAnchorFrame(input: AnchorFrameInput): AnchorFrameResult {
       objectFrame,
       inkBounds,
       wrapBounds,
-      size: {
-        horizontal: width.resolved.diagnostic,
-        vertical: height.resolved.diagnostic,
-      },
+      size: placement.geometry.size,
       parentEffectExtent: parentEffects.values,
       wrap: {
         kind: acquisition.wrap.kind,

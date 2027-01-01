@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createBodyLayoutInput } from './body-layout-input.js';
 import { bodyLayoutAcquisitionInput } from './parser-model.js';
+import { projectBodyLayoutInput } from './layout/body-layout-input.js';
 import type { BodyElement, DocxDocumentModel, SectionProps } from './types.js';
 
 const paragraph = (text: string, spaceBefore = 0, spaceAfter = 0): BodyElement => ({
@@ -37,8 +37,11 @@ const finalSection = (overrides: Partial<SectionProps> = {}): SectionProps => ({
   ...overrides,
 });
 
+const createBodyLayoutInput = (document: DocxDocumentModel) =>
+  projectBodyLayoutInput(bodyLayoutAcquisitionInput(document));
+
 describe('canonical body layout input', () => {
-  it('distinguishes ordinary visible text from inline-object and mark-only paragraphs', () => {
+  it('distinguishes textual paragraphs and empty marks from inline objects', () => {
     const image = { type: 'image', src: 'word/media/picture.png' };
     const withRuns = (runs: readonly unknown[]): BodyElement => ({
       ...paragraph(''), runs,
@@ -49,6 +52,7 @@ describe('canonical body layout input', () => {
         withRuns([image]),
         withRuns([{ type: 'text', text: 'caption' }, image]),
         paragraph(''),
+        withRuns([{ type: 'break', breakType: 'line' }]),
       ],
       section: finalSection(),
       headers: { default: null, first: null, even: null },
@@ -58,9 +62,14 @@ describe('canonical body layout input', () => {
 
     expect(bodyLayoutAcquisitionInput(document).sequence.map((entry) =>
       entry.kind === 'body-block' && entry.block.kind === 'paragraph'
-        ? entry.block.onlyVisibleText
+        ? entry.block.onlyTextualContent
         : undefined,
-    )).toEqual([true, false, false, false]);
+    )).toEqual([true, false, false, true, true]);
+    expect(bodyLayoutAcquisitionInput(document).sequence.map((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? entry.block.onlyTextAndPictures
+        : undefined,
+    )).toEqual([undefined, true, true, undefined, undefined]);
   });
 
   it('acquires clone-safe parser facts before resolving layout section owners', () => {
@@ -99,6 +108,14 @@ describe('canonical body layout input', () => {
     expect(acquired.noteLayoutSettings).toEqual({
       footnotePosition: 'pageBottom',
       endnotePosition: 'docEnd',
+      // §17.11.18/.20 defaults; endnotes take Word's lowerRoman default
+      // (WORD_NOTE_NUMBER_FORMAT_DEFAULTS, [MS-OI29500] §2.1.306).
+      footnoteNumbering: { format: 'decimal', start: 1, restart: 'continuous' },
+      endnoteNumbering: { format: 'lowerRoman', start: 1, restart: 'continuous' },
+      footnoteSeparator: 'default',
+      endnoteSeparator: 'default',
+      endnoteContinuationSeparator: 'default',
+      footnoteContinuationSeparator: 'default',
     });
   });
 
@@ -112,13 +129,91 @@ describe('canonical body layout input', () => {
       __noteLayoutSettings: {
         footnotePosition: 'beneathText',
         endnotePosition: 'sectEnd',
+        footnoteNumberFormat: 'upperLetter',
+        footnoteNumberStart: 4,
+        endnoteNumberFormat: 'lowerRoman',
+        footnoteSeparator: 'none',
+        footnoteContinuationSeparator: 'short',
       },
     } as unknown as DocxDocumentModel;
 
     expect(createBodyLayoutInput(document).noteLayoutSettings).toEqual({
+      // A producer's document position (the DOCX parser emits none).
       footnotePosition: 'beneathText',
       endnotePosition: 'sectEnd',
+      footnoteNumbering: { format: 'upperLetter', start: 4, restart: 'continuous' },
+      endnoteNumbering: { format: 'lowerRoman', start: 1, restart: 'continuous' },
+      footnoteSeparator: 'none',
+      endnoteSeparator: 'default',
+      endnoteContinuationSeparator: 'default',
+      footnoteContinuationSeparator: 'short',
     });
+  });
+
+  it('preserves an authored short rule in both note roles across serialization', () => {
+    const document = {
+      body: [paragraph('body')], section: finalSection(),
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null }, fontFamilyClasses: {},
+      __noteLayoutSettings: { footnoteSeparator: 'short', footnoteContinuationSeparator: 'short' },
+    } as unknown as DocxDocumentModel;
+    const input = createBodyLayoutInput(structuredClone(document));
+    expect(input.noteLayoutSettings).toMatchObject({
+      footnoteSeparator: 'short', footnoteContinuationSeparator: 'short',
+    });
+    expect(structuredClone(input)).toEqual(input);
+    const invalid = { ...document, __noteLayoutSettings: { footnoteContinuationSeparator: 'custom' } };
+    expect(() => createBodyLayoutInput(invalid as DocxDocumentModel)).toThrow('Unsupported note separator');
+  });
+
+  it('retains reserved separator formatting once as an independent frozen snapshot', () => {
+    const rule = (mark: string, probe: number) => ({
+      rule: {
+        mark,
+        control: { run: { text: '', fontSize: 14, __typographyAcquisition: { probe } } },
+      },
+      paragraph: {
+        paragraph: { runs: [], defaultFontSize: 14 },
+        contentMark: { run: { text: '', fontSize: 9 } },
+      },
+    });
+    const reservedSeparators = {
+      footnote: {
+        separator: rule('short', 0),
+        continuationSeparator: rule('full', 3),
+        continuationNotice: {},
+      },
+    };
+    const document = {
+      body: [paragraph('body')], section: finalSection(),
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null }, fontFamilyClasses: {},
+      __noteLayoutSettings: {
+        footnoteSeparator: 'short', footnoteContinuationSeparator: 'full', reservedSeparators,
+      },
+    } as unknown as DocxDocumentModel;
+    const acquired = bodyLayoutAcquisitionInput(document);
+    const settings = projectBodyLayoutInput(acquired).noteLayoutSettings;
+    // Normalized once: projection reuses the frozen acquisition snapshot.
+    expect(settings).toBe(acquired.noteLayoutSettings);
+    expect(settings).toMatchObject({ footnoteSeparator: 'short', footnoteContinuationSeparator: 'full' });
+    const retained = settings?.reservedSeparators?.footnote;
+    const authoredControl = reservedSeparators.footnote.separator.rule.control.run;
+    expect(retained?.separator.rule?.control.run).toEqual(authoredControl);
+    // The content paragraph mark keeps its own character properties.
+    expect(retained?.separator.paragraph?.contentMark?.run?.fontSize).toBe(9);
+    expect(retained?.continuationNotice).toEqual({});
+    authoredControl.fontSize = 99;
+    expect(retained?.separator.rule?.control.run?.fontSize).toBe(14);
+    expect(Object.isFrozen(retained?.separator.rule?.control.run)).toBe(true);
+
+    const withSettings = (value: unknown) =>
+      ({ ...document, __noteLayoutSettings: value }) as DocxDocumentModel;
+    expect(createBodyLayoutInput(withSettings({ footnoteSeparator: 'short' })).noteLayoutSettings)
+      .not.toHaveProperty('reservedSeparators');
+    const footnote = { ...reservedSeparators.footnote, continuationNotice: { rule: { mark: 'dotted', control: {} } } };
+    expect(() => createBodyLayoutInput(withSettings({ reservedSeparators: { footnote } })))
+      .toThrow('Unsupported reserved note separator story');
   });
 
   it('projects section ownership and authored transitions without parser handles', () => {
@@ -203,6 +298,26 @@ describe('canonical body layout input', () => {
     expect(JSON.stringify(input)).not.toContain('__sectionPlacement');
   });
 
+  it('projects a parser-private pageBreakBefore transition without retaining the wire field', () => {
+    const document = {
+      body: [
+        { type: 'pageBreak', origin: 'authored', __pageBreakBefore: true },
+        { type: 'columnBreak' },
+        paragraph('mark'),
+      ],
+      section: finalSection(),
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel;
+    const input = createBodyLayoutInput(document);
+    expect(input.sequence.slice(0, 2)).toMatchObject([
+      { kind: 'authored-break', break: 'pageBreakBefore' },
+      { kind: 'authored-break', break: 'column' },
+    ]);
+    expect(JSON.stringify(input)).not.toContain('__pageBreakBefore');
+  });
+
   it('retains page-break parity and authored versus synthetic provenance during acquisition', () => {
     const document = {
       body: [
@@ -242,7 +357,7 @@ describe('canonical body layout input', () => {
     ]);
   });
 
-  it('projects the suppress-before role from the resolved incoming continuous section', () => {
+  it('collapses a spaced empty mark before the resolved incoming continuous section', () => {
     const geometry = finalSection({ sectionStart: 'continuous' });
     const document = {
       body: [
@@ -259,14 +374,87 @@ describe('canonical body layout input', () => {
 
     const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
       entry.kind === 'body-block' && entry.block.kind === 'paragraph'
-        ? [entry.block.continuousSectionRole]
+        ? [entry.block.sectionMarkRole]
         : []);
     expect(roles).toEqual([
-      undefined, 'suppress-before', undefined,
+      undefined, 'collapse-mark', undefined,
     ]);
   });
 
-  it('projects mutually exclusive collapsed-mark and drop-previous-after roles', () => {
+  it('lays out the empty paragraph that ends a section of an OpenDocument model', () => {
+    // LibreOffice PDF exports: the empty last paragraph of a text section
+    // keeps its line and both its margins.
+    const geometry = finalSection({ sectionStart: 'continuous' });
+    const document = {
+      body: [
+        paragraph('A', 0, 40),
+        paragraph(''),
+        paragraph(''),
+        { type: 'sectionBreak', kind: 'continuous', geom: geometry } as BodyElement,
+        paragraph('B'),
+      ],
+      section: geometry,
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+      settings: { __plainTableRowPagination: true },
+    } as unknown as DocxDocumentModel;
+    const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? [entry.block.sectionMarkRole]
+        : []);
+    expect(roles).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it('keeps the line of a mark that is all its section holds', () => {
+    const geometry = finalSection({ sectionStart: 'continuous' });
+    const end = { type: 'sectionBreak', kind: 'continuous', geom: geometry } as BodyElement;
+    const document = {
+      body: [
+        paragraph(''), end,
+        paragraph('A'), paragraph(''), end,
+        paragraph(''), end,
+        paragraph('B'),
+      ],
+      section: geometry,
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      fontFamilyClasses: {},
+    } as DocxDocumentModel;
+    const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
+      entry.kind === 'body-block' && entry.block.kind === 'paragraph'
+        ? [entry.block.sectionMarkRole]
+        : []);
+    expect(roles).toEqual([undefined, undefined, 'collapse-mark', undefined, undefined]);
+  });
+
+  it.each([[14, 'collapse-mark'], [15, undefined]] as const)(
+    'reads past a hidden paragraph to a table or a section start in mode %s', (compatibilityMode, belowTable) => {
+      const geometry = finalSection({ sectionStart: 'continuous' });
+      const end = { type: 'sectionBreak', kind: 'continuous', geom: geometry } as BodyElement;
+      const hidden = { ...paragraph(''), markVanish: true } as BodyElement;
+      const table = {
+        type: 'table', colWidths: [100], borders: {}, cellMarginTop: 0, cellMarginBottom: 0,
+        cellMarginLeft: 0, cellMarginRight: 0, jc: 'left', rows: [{ isHeader: false, rowHeight: null, rowHeightRule: 'auto',
+          cells: [{ content: [paragraph('cell')], colSpan: 1, vMerge: null, borders: {}, background: null, vAlign: 'top', widthPt: 100 }] }],
+      } as unknown as BodyElement;
+      const document = {
+        body: [
+          paragraph('A'), end, hidden, paragraph(''), end,
+          table, paragraph(''), end, table, hidden, paragraph(''), end, paragraph('B'),
+        ],
+        section: geometry,
+        headers: { default: null, first: null, even: null },
+        footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+        settings: { compatibilityMode },
+      } as DocxDocumentModel;
+      const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
+        entry.kind === 'body-block' && entry.block.kind === 'paragraph' ? [entry.block.sectionMarkRole] : []);
+      expect(roles).toEqual([undefined, undefined, belowTable, belowTable, undefined]);
+    });
+
+  it('gives the collapsed role to the section mark alone', () => {
     const geometry = finalSection({ sectionStart: 'continuous' });
     const document = {
       body: [
@@ -284,10 +472,10 @@ describe('canonical body layout input', () => {
 
     const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
       entry.kind === 'body-block' && entry.block.kind === 'paragraph'
-        ? [entry.block.continuousSectionRole]
+        ? [entry.block.sectionMarkRole]
         : []);
     expect(roles).toEqual([
-      undefined, 'drop-previous-after', 'collapse-mark', undefined,
+      undefined, undefined, 'collapse-mark', undefined,
     ]);
   });
 });

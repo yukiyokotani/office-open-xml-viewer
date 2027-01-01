@@ -12,6 +12,136 @@ export function autoResize(render: (width: number, height: number) => void | Pro
 export interface AutoResizeOptions {
     pauseWhenHidden?: boolean;
 }
+export type BlendMode = 'darken' | 'lighten' | 'mult' | 'over' | 'screen';
+export type BlipEffect = {
+    type: 'grayscale';
+} | {
+    type: 'biLevel';
+    thresh: number;
+} | {
+    type: 'colorChange';
+    from: string;
+    fromAlpha: number;
+    to: string;
+    toAlpha: number;
+    useAlpha: boolean;
+} | {
+    type: 'luminance';
+    bright: number;
+    contrast: number;
+} | {
+    type: 'duotone';
+    clr1?: string;
+    clr2?: string;
+} | {
+    type: 'alphaBiLevel';
+    thresh: number;
+} | {
+    type: 'alphaCeiling' | 'alphaFloor';
+} | {
+    type: 'alphaInv';
+    color?: string;
+} | {
+    type: 'hsl';
+    hue: number;
+    sat: number;
+    lum: number;
+} | {
+    type: 'tint';
+    hue: number;
+    amt: number;
+} | {
+    type: 'blur';
+    radius: number;
+    grow: boolean;
+} | {
+    type: 'alphaMod';
+    container: BlipEffectContainer;
+} | {
+    type: 'container';
+    container: BlipEffectContainer;
+} | {
+    type: 'reference';
+    reference: string;
+} | {
+    type: 'definitions';
+    containers: readonly BlipEffectContainer[];
+    work: number;
+} | {
+    type: 'effectCountLimit';
+    observed: number;
+} | {
+    type: 'alphaOutset';
+    radius: number;
+} | {
+    type: 'blend';
+    container: BlipEffectContainer;
+    blend: BlendMode;
+} | {
+    type: 'fill';
+    fill: BlipEffectFill;
+} | {
+    type: 'glow';
+    glow: Glow;
+} | {
+    type: 'shadow';
+    shadow: Shadow;
+    inner: boolean;
+} | {
+    type: 'softEdge';
+    radius: number;
+} | {
+    type: 'reflection';
+    reflection: Reflection & {
+        kx?: number;
+        ky?: number;
+        algn?: Shadow['algn'];
+        fadeDir?: number;
+        rotWithShape?: boolean;
+    };
+} | {
+    type: 'transform';
+    sx: number;
+    sy: number;
+    kx: number;
+    ky: number;
+    tx: number;
+    ty: number;
+} | {
+    type: 'relativeOffset';
+    tx: number;
+    ty: number;
+} | {
+    type: 'presetShadow';
+    shadows: readonly Shadow[];
+} | {
+    type: 'fillOverlay';
+    fill: BlipEffectFill;
+    blend: BlendMode;
+} | {
+    type: 'alphaModFix';
+    amt: number;
+} | {
+    type: 'alphaRepl';
+    alpha: number;
+} | {
+    type: 'colorReplace';
+    color: string;
+} | {
+    type: 'unsupported';
+    effect: string;
+};
+export interface BlipEffectContainer {
+    readonly kind: 'sib' | 'tree';
+    readonly name?: string;
+    readonly effects: readonly BlipEffect[];
+}
+export type BlipEffectFill = SolidFill | NoFill | PatternFill | (Omit<GradientFill, 'stops'> & {
+    readonly stops: readonly GradientStop[];
+}) | BlipEffectImageFill;
+export type BlipEffectImageFill = Omit<ImageFill, 'blipEffects'> & {
+    readonly blipEffects?: readonly BlipEffect[];
+};
 export interface Border {
     left: BorderEdge | null;
     right: BorderEdge | null;
@@ -26,6 +156,26 @@ export interface BorderEdge {
     style: string;
     color: string | null;
 }
+export type Bullet = {
+    type: 'none';
+} | {
+    type: 'inherit';
+} | {
+    type: 'char';
+    char: string;
+    color: string | null;
+    sizePct: number | null;
+    sizePts?: number;
+    fontFamily: string | null;
+} | {
+    type: 'autoNum';
+    numType: string;
+    startAt: number | null;
+    color: string | null;
+    sizePct?: number | null;
+    sizePts?: number;
+    fontFamily?: string | null;
+};
 type CanvasViewerRenderMode = 'main' | 'worker';
 export interface Cell {
     col: number;
@@ -55,6 +205,7 @@ export interface CellFont {
     name: string | null;
     scheme?: 'major' | 'minor';
     charset?: number;
+    family?: number;
     underlineStyle?: string;
     vertAlign?: 'superscript' | 'subscript';
 }
@@ -66,6 +217,7 @@ export type CellValue = {
     runs?: Run[];
     phoneticRuns?: PhoneticRun[];
     phoneticPr?: PhoneticProperties;
+    explicitBreaks?: boolean;
 } | {
     type: 'number';
     number: number;
@@ -91,6 +243,7 @@ export interface CellXf {
     textRotation?: number;
     shrinkToFit?: boolean;
     readingOrder?: number;
+    ownFontColor?: boolean;
 }
 export interface CfIcon {
     iconSet: string;
@@ -102,6 +255,7 @@ export type CfRule = {
     formulas: string[];
     dxfId: number | null;
     priority: number;
+    stopIfTrue?: boolean;
 } | {
     type: 'expression';
     formula: string;
@@ -112,6 +266,8 @@ export type CfRule = {
     type: 'colorScale';
     stops: CfStop[];
     priority: number;
+    activeFormula?: string;
+    stopIfTrue?: boolean;
 } | {
     type: 'dataBar';
     color: string;
@@ -119,6 +275,9 @@ export type CfRule = {
     max: CfValue;
     priority: number;
     gradient: boolean;
+    activeFormula?: string;
+    extThresholdFormula?: boolean;
+    stopIfTrue?: boolean;
 } | {
     type: 'top10';
     top: boolean;
@@ -126,6 +285,7 @@ export type CfRule = {
     rank: number;
     dxfId: number | null;
     priority: number;
+    stopIfTrue?: boolean;
 } | {
     type: 'aboveAverage';
     aboveAverage: boolean;
@@ -133,6 +293,7 @@ export type CfRule = {
     stdDev?: number;
     dxfId: number | null;
     priority: number;
+    stopIfTrue?: boolean;
 } | {
     type: 'iconSet';
     iconSet: string;
@@ -140,10 +301,14 @@ export type CfRule = {
     reverse: boolean;
     priority: number;
     customIcons?: CfIcon[];
+    activeFormula?: string;
+    stopIfTrue?: boolean;
 } | {
     type: 'other';
     kind: string;
     priority: number;
+    unsupportedFormulaPhases?: number;
+    stopIfTrue?: boolean;
 };
 export interface CfStop {
     kind: string;
@@ -253,7 +418,7 @@ export interface ChartDataTable {
     fontBold?: boolean | null;
     fontItalic?: boolean | null;
     fillColor?: string | null;
-    fill?: SolidFill | GradientFill | PatternFill | null;
+    fill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     fillHidden?: boolean | null;
     fillPaintAuthored?: boolean | null;
     lineColor?: string | null;
@@ -397,6 +562,7 @@ export interface ChartexHistogramBinning {
     intervalClosed?: 'l' | 'r' | null;
     underflow?: number | null;
     overflow?: number | null;
+    edgeFormatCode?: string | null;
 }
 export interface ChartexRegionMap {
     rows: ChartexRegionMapRow[];
@@ -489,9 +655,11 @@ export interface ChartModel {
     title: string | null;
     titleRichRuns?: ChartTextRun[] | null;
     titlePresent?: boolean;
+    authoredWithoutSeries?: boolean;
     categories: string[];
     categorySourceHidden?: boolean[] | null;
     categoryLevels?: string[][] | null;
+    categoriesNumeric?: boolean;
     series: ChartSeries[];
     plotGroups?: ChartPlotGroup[] | null;
     chartTextBoxes?: ChartTextBox[] | null;
@@ -568,6 +736,7 @@ export interface ChartModel {
     subtotalIndices: number[];
     legendManualLayout?: LegendManualLayout | null;
     valAxisFormatCode?: string | null;
+    valAxisFormatDivisors?: number[] | null;
     valAxisNumberFormat?: ChartAxisNumberFormat | null;
     valAxisDisplayUnits?: ChartDisplayUnits | null;
     catAxisDisplayUnits?: ChartDisplayUnits | null;
@@ -633,6 +802,7 @@ export interface ChartModel {
     legendLinePaintAuthored?: boolean | null;
     themeMajorFontLatin?: string | null;
     themeMinorFontLatin?: string | null;
+    fontSubstitutions?: Readonly<Record<string, string>>;
     chartBorderColor?: string | null;
     chartBorderLineFill?: SolidFill | GradientFill | PatternFill | null;
     chartBorderWidthEmu?: number | null;
@@ -657,9 +827,11 @@ export interface ChartModel {
     valAxisLineDash?: string | null;
     valAxisLinePaintAuthored?: boolean | null;
     catAxisFormatCode?: string | null;
+    catAxisFormatDivisors?: number[] | null;
     catAxisNumberFormat?: ChartAxisNumberFormat | null;
     catAxisMin?: number | null;
     catAxisMax?: number | null;
+    titleOverlay?: boolean | null;
     titleManualLayout?: ChartManualLayout | null;
     plotAreaManualLayout?: ChartManualLayout | null;
     cartesianAutoLayoutProfile?: 'wordClassicColumn' | null;
@@ -673,6 +845,8 @@ export interface ChartModel {
     date1904?: boolean;
     holeSize?: number | null;
     firstSliceAngle?: number | null;
+    counterClockwise?: boolean;
+    firstAreaInFront?: boolean;
     dispBlanksAs?: string | null;
     showDataLabelsOverMax?: boolean | null;
     valAxisMajorGridlines?: boolean | null;
@@ -700,6 +874,7 @@ export interface ChartModel {
     catAxisMajorUnit?: number | null;
     catAxisMinorUnit?: number | null;
     catAxisIsDate?: boolean | null;
+    catAxisAutoType?: boolean;
     catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMajorTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMinorTimeUnit?: 'days' | 'months' | 'years' | string | null;
@@ -741,6 +916,13 @@ export interface ChartModel {
     chartexTreemap?: ChartexTreemap | null;
     chartexRegionMap?: ChartexRegionMap | null;
     chartexHistogramBinning?: ChartexHistogramBinning | null;
+    chartexParetoOwnerIndex?: number | null;
+    chartexParetoSortDescending?: boolean | null;
+    chartexParetoFlatEndpoint?: boolean | null;
+    chartexSuppressGeometry?: boolean | null;
+    chartexParetoOutlineOwner?: boolean | null;
+    chartexPrimaryAxisRight?: boolean | null;
+    chartexShowUnpairedPercentageAxis?: boolean | null;
     chartexAccents?: string[] | null;
     chartexColorPalette?: Array<string | null> | null;
     chartexColorStyleMethod?: string | null;
@@ -813,7 +995,7 @@ export interface ChartSeries {
     fillPattern?: PatternFill | null;
     invertIfNegative?: boolean | null;
     automaticNegativeStyle?: boolean | null;
-    invertedFill?: SolidFill | GradientFill | PatternFill | null;
+    invertedFill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     invertedFillHidden?: boolean | null;
     invertedFillAuthored?: boolean | null;
     invertedLineColor?: string | null;
@@ -840,6 +1022,8 @@ export interface ChartSeries {
     barGroupOverlap?: number | null;
     useSecondaryAxis?: boolean | null;
     categories?: string[] | null;
+    categoriesNumeric?: boolean;
+    categoryOuterLevels?: string[][];
     bubbleXSourceIsString?: boolean | null;
     showMarker?: boolean | null;
     valFormatCode?: string | null;
@@ -880,6 +1064,9 @@ export interface ChartSeriesDataLabels {
     fontPaintAuthored?: boolean;
     fontHidden?: boolean;
     formatCode?: string;
+    formatDivisors?: number[] | null;
+    percentFormatCode?: string | null;
+    percentFormatDivisors?: number[] | null;
     separator?: string;
     fontBold?: boolean;
     fontItalic?: boolean;
@@ -929,7 +1116,7 @@ type ChartStyleRole = 'axisTitle' | 'categoryAxis' | 'chartArea' | 'dataLabel' |
 export interface ChartSurfaceBandFormat {
     idx: number;
     style?: ChartExElementStyle | null;
-    fill?: SolidFill | GradientFill | PatternFill | null;
+    fill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     fillHidden?: boolean | null;
     lineColor?: string | null;
     lineWidthEmu?: number | null;
@@ -963,10 +1150,11 @@ export interface ChartTextRun {
     fontFace?: string | null;
     language?: string | null;
     baseline?: number | null;
+    letterSpacing?: number;
     paragraphAlign?: 'l' | 'ctr' | 'r' | 'just' | 'dist' | string | null;
 }
 export interface ChartThreeD {
-    view3DPresent?: boolean | null;
+    view3dPresent?: boolean | null;
     rotationX?: number | null;
     rotationXAuthored?: boolean | null;
     rotationY?: number | null;
@@ -1093,6 +1281,7 @@ type CjkLang = 'kr' | 'sc' | 'tc' | 'hk' | 'jp';
 export interface ConditionalFormat {
     sqref: WorksheetCellRange[];
     rules: CfRule[];
+    firstMatch?: boolean;
 }
 export interface DataValidation {
     sqref: string;
@@ -1111,6 +1300,7 @@ export interface DefinedName {
     name: string;
     formula: string;
 }
+export type DrawingAnchorTag = 'oneCellAnchor' | 'twoCellAnchor' | 'absoluteAnchor';
 export interface DrawingMLCustomDashSegment {
     dash: number;
     space: number;
@@ -1128,6 +1318,19 @@ export interface Dxf {
     fill: CellFill | null;
     border: Border | null;
     numFmt?: NumFmt | null;
+    fontToggles?: DxfFontToggles;
+}
+export interface DxfFontToggles {
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
+    strike?: boolean;
+    automaticColor?: boolean;
+}
+export type ErrorPlaceholderOption<F> = ErrorPlaceholderText | ((failure: Readonly<F>) => ErrorPlaceholderText | undefined);
+export interface ErrorPlaceholderText {
+    readonly title?: string;
+    readonly detail?: string | null;
 }
 type ExtensibleLiteral<Known extends string> = Known | (string & Record<never, never>);
 type Fill = SolidFill | NoFill | GradientFill | PatternFill | ImageFill;
@@ -1145,22 +1348,77 @@ export interface FindMatch<Loc = unknown> {
     matchIndex: number;
     text: string;
     location: Loc;
-    color?: string;
 }
 export interface FindMatchesOptions {
     caseSensitive?: boolean;
-    wholeWord?: boolean;
 }
-export type FindQuery = string | readonly (string | FindTerm)[];
-export interface FindTerm {
-    text: string;
-    color?: string;
+export function fontCss(options: FontCssOptions): FontSource;
+export function fontCssApi(options: FontCssApiOptions): FontSource;
+export interface FontCssApiOptions {
+    readonly urlTemplate: string;
+    readonly query?: string;
+    readonly families?: Readonly<Record<string, string | true>>;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export interface FontCssOptions {
+    readonly url: string;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export interface FontDemand {
+    readonly authoredFamilies: readonly string[];
+    readonly fallbackFamilies: readonly string[];
+}
+export interface FontFaceDeclaration {
+    readonly family: string;
+    readonly url?: string;
+    readonly data?: ArrayBuffer;
+    readonly weight?: string;
+    readonly style?: string;
+    readonly stretch?: string;
+    readonly unicodeRange?: string;
+}
+export function fontFiles(options: FontFilesOptions): FontSource;
+export interface FontFilesOptions {
+    readonly faces: readonly FontFaceDeclaration[];
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export function fontResolver(resolve: FontResolver, options?: FontResolverOptions): FontSource;
+export type FontResolver = (demand: FontDemand, context: FontResolverContext) => readonly (Omit<FontFaceDeclaration, 'weight'> & {
+    readonly weight?: string | number;
+})[] | Promise<readonly (Omit<FontFaceDeclaration, 'weight'> & {
+    readonly weight?: string | number;
+})[]>;
+export interface FontResolverContext {
+    readonly signal: AbortSignal;
+}
+export interface FontResolverOptions {
+    readonly substitutions?: readonly FontSubstitution[];
+}
+export interface FontSource {
+    readonly __ooxmlFontSource: 'opaque';
+}
+export type FontSourceCredentials = 'omit' | 'same-origin';
+export type FontSubstituteScript = 'arabic';
+export interface FontSubstitution {
+    readonly for: string;
+    readonly use: string;
+    readonly script?: FontSubstituteScript;
 }
 export interface Glow {
     color: string;
     alpha: number;
     radius: number;
 }
+export function googleFonts(options?: GoogleFontsOptions): FontSource;
+export interface GoogleFontsOptions {
+    readonly baseUrl?: string;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly additionalFamilies?: Readonly<Record<string, string>>;
+}
+export const googleFontsSubstitutions: readonly FontSubstitution[];
 export interface GradientFill {
     fillType: 'gradient';
     stops: GradientStop[];
@@ -1216,8 +1474,14 @@ export interface ImageAnchor {
     toRow: number;
     toRowOff: number;
     editAs?: string;
+    anchorTag?: DrawingAnchorTag;
+    anchorExtCx?: number;
+    anchorExtCy?: number;
     nativeExtCx: number;
     nativeExtCy: number;
+    rotation?: number;
+    flipH?: boolean;
+    flipV?: boolean;
     imagePath: string;
     mimeType: string;
     svgImagePath?: string;
@@ -1229,6 +1493,7 @@ export interface ImageAnchor {
     };
     alpha?: number;
     duotone?: Duotone;
+    blipEffects?: BlipEffect[];
 }
 export interface ImageFill {
     fillType: 'image';
@@ -1243,6 +1508,7 @@ export interface ImageFill {
     tile?: TileInfo;
     alpha?: number;
     duotone?: Duotone__emitterCollision1;
+    blipEffects?: BlipEffect[];
 }
 export interface ImageResourceOptions {
     decodedByteBudget?: number;
@@ -1263,14 +1529,18 @@ export interface LegendManualLayout {
 }
 export interface LoadOptions extends LoadOptions__emitterCollision1 {
     mode?: 'main' | 'worker';
+    legacyXls?: ModelSource<'xlsx'>;
+    ods?: ModelSource<'xlsx'>;
 }
 interface LoadOptions__emitterCollision1 {
-    useGoogleFonts?: boolean;
+    fonts?: readonly FontSource[];
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     password?: string;
     wasmUrl?: string | URL;
     maxZipEntryBytes?: number;
     resourceLimits?: OoxmlResourceLimits;
+    xlsxWorksheetLimits?: XlsxWorksheetLimits;
     debug?: boolean;
     onResourceMetrics?: (metrics: OoxmlResourceMetrics) => void;
     workerTimeoutMs?: number;
@@ -1279,6 +1549,9 @@ interface LoadOptions__emitterCollision1 {
     regionMap?: ChartRegionMapRenderer;
     chartEx?: ChartExRenderer;
     tiff?: TiffRenderer;
+}
+export interface LoadSignalOptions {
+    readonly signal?: AbortSignal;
 }
 const loadXlsxViewerSource: unique symbol;
 export interface MathAccent {
@@ -1404,13 +1677,58 @@ export interface MergeCell {
     bottom: number;
     right: number;
 }
+const MODEL_SOURCE_MODULE_PROTOCOL = 'ooxml-model-source-module/v2';
+export interface ModelSource<T extends ModelSourceTarget = ModelSourceTarget> {
+    readonly target: T;
+    claim(bytes: Uint8Array): boolean;
+    beginLoad(): ModelSourceLoad;
+}
+export type ModelSourceConfig = Readonly<Record<string, ModelSourceConfigValue>>;
+export type ModelSourceConfigValue = string | number | boolean | null;
+export interface ModelSourceLoad {
+    readonly module: ModelSourceModuleDescriptor;
+    readonly transfer?: readonly Transferable[];
+    release(): void;
+}
+export interface ModelSourceModule<TArchive = unknown> {
+    openModelSource(bytes: Uint8Array, config: ModelSourceConfig, signal?: AbortSignal, transfer?: readonly Transferable[], context?: ModelSourceOpenContext): Promise<OpenedModelSource<TArchive>>;
+}
+export interface ModelSourceModuleDescriptor {
+    readonly protocol: typeof MODEL_SOURCE_MODULE_PROTOCOL;
+    readonly target: ModelSourceTarget;
+    readonly moduleUrl: string;
+    readonly config: ModelSourceConfig;
+}
+export interface ModelSourceOpenContext {
+    readonly resourcePolicy: ModelSourceResourcePolicy;
+    readonly worksheetPolicy?: Readonly<{
+        worksheet: ModelSourceWorksheetLimits;
+        cache: ModelSourceWorksheetLimits;
+        maxCoordinateIndexEntries: number;
+    }>;
+}
+export interface ModelSourceResourcePolicy {
+    readonly maxArchiveEntryBytes: number | null;
+    readonly maxTotalInflatedBytes: number | null;
+    readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
+}
+export type ModelSourceTarget = 'docx' | 'xlsx' | 'pptx';
+export interface ModelSourceWorksheetLimits {
+    readonly maxRows: number;
+    readonly maxCells: number;
+    readonly maxOwnedUtf8Bytes: number;
+    readonly maxJsonBytes: number;
+}
 export interface NoFill {
     fillType: 'none';
 }
 export interface NumFmt {
     numFmtId: number;
     formatCode: string;
+    sectionDivisors?: number[];
 }
+export const officeFontSubstitutions: readonly FontSubstitution[];
 export class OoxmlDecodedImageLimitError extends RangeError {
     readonly metric: OoxmlDecodedImageLimitMetric;
     readonly limit: number;
@@ -1418,13 +1736,23 @@ export class OoxmlDecodedImageLimitError extends RangeError {
     readonly code: 'ooxml-decoded-image-limit';
     constructor(metric: OoxmlDecodedImageLimitMetric, limit: number, observed: number);
 }
-export type OoxmlDecodedImageLimitMetric = 'image-dimension' | 'image-pixels' | 'active-decoded-bytes';
+export type OoxmlDecodedImageLimitMetric = 'image-dimension' | 'image-pixels' | 'active-decoded-bytes' | 'image-effect-count' | 'image-effect-work' | 'tiff-lzw-work' | 'tiff-packbits-work' | 'metafile-path-commands' | 'metafile-record-points' | 'metafile-record-polygons' | 'metafile-record-rectangles' | 'metafile-record-text-units';
 export class OoxmlError extends Error {
     readonly code: OoxmlErrorCode;
-    constructor(code: OoxmlErrorCode, message: string);
+    readonly details?: OoxmlUnsupportedContentDetails;
+    readonly violation?: OoxmlFontSourceViolation;
+    constructor(code: OoxmlErrorCode, message: string, details?: OoxmlUnsupportedContentDetails | OoxmlFontSourceViolation);
 }
-export type OoxmlErrorCode = 'encrypted' | 'invalid-password' | 'unsupported-encryption' | 'legacy-binary-format' | 'not-ooxml';
+export type OoxmlErrorCode = 'encrypted' | 'invalid-password' | 'unsupported-encryption' | 'legacy-binary-format' | 'not-ooxml' | 'unsupported-image-effect' | 'invalid-numbering' | 'unsupported-content' | 'font-source-limit';
 export type OoxmlErrorStage = 'container' | 'decompression' | 'parsing' | 'serialization' | 'layout' | 'rendering' | 'worker';
+export type OoxmlFontSourceQuota = ExtensibleLiteral<'stylesheet' | 'declarations' | 'families' | 'face' | 'retained' | 'url'>;
+export interface OoxmlFontSourceViolation {
+    readonly resource: 'font-source';
+    readonly quota: OoxmlFontSourceQuota;
+    readonly metric: 'bytes' | 'entry-count' | 'length' | (string & Record<never, never>);
+    readonly limit: number;
+    readonly observed: number;
+}
 export type OoxmlFormat = 'docx' | 'xlsx' | 'pptx';
 export type OoxmlResourceLimit = number | null;
 export class OoxmlResourceLimitError extends Error {
@@ -1440,6 +1768,15 @@ export interface OoxmlResourceLimits {
     maxArchiveEntryBytes?: OoxmlResourceLimit;
     maxTotalInflatedBytes?: OoxmlResourceLimit;
     maxArchiveEntries?: OoxmlResourceLimit;
+    /**
+     * Multiplier for internal work, byte, and count ceilings. A safe integer
+     * from 1 to 1024, defaulting to 1 in the browser and Node.
+     *
+     * Raising it accepts additional CPU, memory, and out-of-memory risk. Use
+     * higher values in isolated backends with their own timeouts and process
+     * recycling. Recursion and nesting depth ceilings stay fixed.
+     */
+    internalLimitScale?: number;
 }
 export type OoxmlResourceMetric = ExtensibleLiteral<'declared-inflated-bytes' | 'actual-inflated-bytes' | 'entry-count' | 'central-directory-bytes' | 'distinct-inflated-bytes' | 'bytes' | 'depth' | 'projected-bytes'>;
 export interface OoxmlResourceMetrics {
@@ -1471,6 +1808,13 @@ export interface OoxmlResourcePolicySnapshot {
     readonly maxArchiveEntryBytes: number | null;
     readonly maxTotalInflatedBytes: number | null;
     readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
+    readonly xlsxWorksheetLimits?: Readonly<{
+        readonly maxRows: number;
+        readonly maxCells: number;
+        readonly maxOwnedUtf8Bytes: number;
+        readonly maxJsonBytes: number;
+    }>;
 }
 export interface OoxmlResourceUsageSnapshot {
     readonly archiveEntryCount: number;
@@ -1488,7 +1832,18 @@ export interface OoxmlResourceViolation {
     readonly limit: number;
     readonly observed: number;
     readonly configurable: boolean;
+    /** Whether the binding ceiling can be raised with resourceLimits.internalLimitScale. */
+    readonly scalable: boolean;
     readonly usage: OoxmlResourceUsageSnapshot;
+}
+export interface OoxmlUnsupportedContentDetails {
+    readonly format: string;
+    readonly reason: 'source-subset';
+}
+export interface OpenedModelSource<TArchive> {
+    readonly archive: TArchive;
+    readonly viewDefaults?: Readonly<Record<string, boolean>>;
+    close(): void;
 }
 export function openExternalHyperlink(url: string, allowed?: readonly string[], win?: Pick<Window, 'open'> | undefined): boolean;
 export interface OutlinePr {
@@ -1499,6 +1854,9 @@ export interface ParsedWorkbook {
     workbook: Workbook;
     styles: Styles;
     sharedStrings: SharedString[];
+    layoutMetrics?: {
+        maximumDigitWidth: number;
+    };
 }
 export type PathCmd = {
     op: 'moveTo';
@@ -1534,6 +1892,8 @@ export type PathCmd = {
 export interface PathInfo {
     w: number;
     h: number;
+    fill?: 'none' | 'lighten' | 'lightenLess' | 'darken' | 'darkenLess';
+    stroke?: false;
     commands: PathCmd[];
 }
 export interface PatternFill {
@@ -1554,6 +1914,10 @@ export interface PhoneticRun {
     text: string;
 }
 export type PhoneticType = 'fullwidthKatakana' | 'halfwidthKatakana' | 'Hiragana' | 'noConversion';
+export interface PivotAxisItem {
+    kind: string;
+    depth: number;
+}
 export type PivotCacheSource = {
     kind: 'worksheet';
     sheet?: string;
@@ -1649,6 +2013,23 @@ export interface PivotTableMetadata {
     cacheSource?: PivotCacheSource;
     status: PivotMetadataStatus;
     extensionUris?: string[];
+    style?: PivotTableStyle;
+    rowItems?: PivotAxisItem[];
+    columnItems?: PivotAxisItem[];
+}
+export interface PivotTableStyle {
+    name: string;
+    showRowHeaders: boolean;
+    showColumnHeaders: boolean;
+    showRowStripes: boolean;
+    showColumnStripes: boolean;
+    showLastColumn: boolean;
+    elements: PivotTableStyleElement[];
+}
+export interface PivotTableStyleElement {
+    kind: string;
+    size: number;
+    dxf: Dxf;
 }
 export interface Reflection {
     blur: number;
@@ -1661,6 +2042,7 @@ export interface Reflection {
     sx: number;
     sy: number;
 }
+type RegionalFormat = 'auto' | (string & {});
 export type RenderViewportToBitmapOptions = Omit<XlsxRenderViewportOptions, 'onTextRun'> & {
     width: number;
     height: number;
@@ -1694,8 +2076,11 @@ export interface RunFont {
     size?: number;
     color?: string | null;
     name?: string | null;
+    charset?: number;
+    family?: number;
     underlineStyle?: string;
     vertAlign?: 'superscript' | 'subscript';
+    normalColor?: boolean;
 }
 export interface SecondaryValueAxis {
     style?: ChartExElementStyle | null;
@@ -1707,6 +2092,7 @@ export interface SecondaryValueAxis {
     title: string | null;
     hidden: boolean;
     formatCode?: string | null;
+    formatDivisors?: number[] | null;
     numberFormat?: ChartAxisNumberFormat | null;
     displayUnits?: ChartDisplayUnits | null;
     fontColor?: string | null;
@@ -1741,6 +2127,10 @@ export interface SecondaryValueAxis {
     labelOffsetPercent?: number | null;
     tickLabelSkip?: number | null;
     tickMarkSkip?: number | null;
+    dateAxis?: boolean | null;
+    autoType?: boolean;
+    crossBetween?: 'between' | 'midCat' | string | null;
+    pairedBesidePrimary?: boolean | null;
     crosses?: string | null;
     crossesAt?: number | null;
     titleFontSizeHpt?: number | null;
@@ -1778,13 +2168,16 @@ export interface ShapeAnchor {
     editAs?: string;
     nativeExtCx: number;
     nativeExtCy: number;
+    anchorTag?: DrawingAnchorTag;
+    anchorExtCx?: number;
+    anchorExtCy?: number;
     shapes: ShapeInfo[];
 }
 export type ShapeFill = Exclude<Fill, {
     fillType: 'image';
 } | {
     fillType: 'none';
-}>;
+}> | ShapeHatchFill | ShapeImageFill;
 export type ShapeGeom = {
     type: 'preset';
     name: string;
@@ -1805,9 +2198,47 @@ export type ShapeGeom = {
     };
     alpha?: number;
     duotone?: Duotone;
+    blipEffects?: BlipEffect[];
+};
+export interface ShapeHatchFill {
+    fillType: 'hatch';
+    color: string;
+    background?: string;
+    angle: number;
+    distancePt: number;
+    lines: number;
+    alpha?: number;
+}
+export interface ShapeImageFill {
+    fillType: 'image';
+    imagePath: string;
+    mimeType: string;
+    layout: 'stretch' | 'tile' | 'once';
+    width?: ShapeImageSize;
+    height?: ShapeImageSize;
+    align: [
+        number,
+        number
+    ];
+    offset: [
+        number,
+        number
+    ];
+    shift?: {
+        rows: number;
+    } | {
+        columns: number;
+    };
+    alpha?: number;
+}
+export type ShapeImageSize = {
+    pt: number;
+} | {
+    fraction: number;
 };
 export interface ShapeInfo {
     zOrder?: number;
+    isConnector?: boolean;
     x: number;
     y: number;
     w: number;
@@ -1845,15 +2276,30 @@ export interface ShapeParagraph {
     marL?: number;
     marR?: number;
     indent?: number;
+    defTabSz?: number;
+    tabStops?: {
+        pos: number;
+        algn: string;
+    }[];
     spaceLine?: SpaceLine | null;
+    spaceBefore?: SpaceLine | null;
+    spaceAfter?: SpaceLine | null;
+    bullet?: Bullet & {
+        lvl?: number;
+    };
     runs: ShapeTextRun[];
 }
 export interface ShapeText {
+    vert?: string;
+    anchorCtr?: boolean;
+    spcFirstLastPara?: boolean;
     anchor: string;
     wrap: string;
     autoFit?: string;
     fontScale?: number | null;
     lnSpcReduction?: number | null;
+    vertOverflow?: 'overflow' | 'ellipsis' | 'clip';
+    horzOverflow?: 'overflow' | 'clip';
     lIns: number;
     tIns: number;
     rIns: number;
@@ -1866,12 +2312,16 @@ export type ShapeTextRun = {
     bold: boolean;
     italic: boolean;
     size: number;
+    spacing?: number;
     color?: string;
     fontFace?: string;
+    fontCharset?: number;
     fontFaceEa?: string;
     fontFaceCs?: string;
+    fontFaceSym?: string;
 } | {
     type: 'break';
+    fontSize?: number;
 } | {
     type: 'math';
     nodes: MathNode[];
@@ -2005,6 +2455,8 @@ export interface TableInfo {
     lastColumnDxf?: number;
     band1HorizontalDxf?: number;
     band2HorizontalDxf?: number;
+    styleElements?: PivotTableStyleElement[];
+    styleError?: string;
     columns: TableColumnInfo[];
 }
 export class TiffDecodeError extends Error {
@@ -2078,6 +2530,7 @@ export interface Worksheet {
     colHidden?: Record<number, boolean>;
     defaultColWidth: number;
     baseColWidth?: number;
+    defaultColWidthIsUi?: boolean;
     defaultRowHeight: number;
     defaultRowHeightCustom?: boolean;
     mergeCells: MergeCell[];
@@ -2107,6 +2560,9 @@ export interface Worksheet {
     defaultFontSize?: number;
     defaultFontBold?: boolean;
     defaultFontItalic?: boolean;
+    defaultFontFamilyClass?: number;
+    defaultFontCharset?: number;
+    normalFontSize?: number;
     themeJapaneseMajorFont?: string;
     themeJapaneseMinorFont?: string;
     date1904?: boolean;
@@ -2197,6 +2653,7 @@ export interface XlsxMatchLocation {
     row: number;
     col: number;
 }
+export type XlsxPartFailure = XlsxSheetPartFailure | XlsxWorkbookPartFailure;
 export interface XlsxRangeSelectionContext {
     readonly format: 'xlsx';
     readonly kind: 'range';
@@ -2234,6 +2691,7 @@ export interface XlsxRenderViewportOptions {
         end: number;
         strong: boolean;
     } | null;
+    errorPlaceholder?: ErrorPlaceholderOption<XlsxSheetPartFailure>;
 }
 export interface XlsxScrollToCellOptions {
     readonly align?: 'nearest' | 'start' | 'center' | 'end';
@@ -2288,6 +2746,12 @@ export type XlsxSheetLoadOptions = Readonly<{
     encoding?: string;
     sheetName?: string;
 }>;
+export interface XlsxSheetPartFailure {
+    readonly kind: 'sheet';
+    readonly sheetIndex: number;
+    readonly sheetName: string;
+    readonly message: string;
+}
 export class XlsxSheetViewer implements ZoomableViewer {
     readonly canvasElement: HTMLCanvasElement;
     static fromWorkbook(canvasElement: HTMLCanvasElement, workbook: XlsxWorkbook, options?: Omit<XlsxSheetViewerOptions, keyof LoadOptions>): Omit<XlsxSheetViewer, 'load'>;
@@ -2295,6 +2759,7 @@ export class XlsxSheetViewer implements ZoomableViewer {
     load(source: string | ArrayBuffer, options?: XlsxSheetLoadOptions): Promise<void>;
     get sheetIndex(): number;
     get sheetCount(): number;
+    get partFailures(): readonly XlsxPartFailure[];
     get sheetNames(): string[];
     goToSheet(index: number): Promise<void>;
     nextSheet(): Promise<void>;
@@ -2321,7 +2786,7 @@ export class XlsxSheetViewer implements ZoomableViewer {
     setHiddenSheetMode(mode: HiddenSheetMode): Promise<void>;
     get hiddenSheetMode(): HiddenSheetMode;
     get visibleSheetCount(): number;
-    findText(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<XlsxMatchLocation>[]>;
+    findText(query: string, options?: FindMatchesOptions): Promise<FindMatch<XlsxMatchLocation>[]>;
     findNext(): Promise<FindMatch<XlsxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<XlsxMatchLocation> | null>;
     clearFind(): void;
@@ -2334,12 +2799,18 @@ export interface XlsxSheetViewerOptions extends LoadOptions {
     cellScale?: number;
     resizable?: boolean;
     showScrollbars?: boolean;
+    minRows?: number;
+    minCols?: number;
+    marginRows?: number;
+    marginCols?: number;
     zoomMin?: number;
     zoomMax?: number;
     onScaleChange?: (scale: number) => void;
     onReady?: (sheetNames: string[]) => void;
     onSheetChange?: (index: number, total: number) => void;
     onError?: (err: Error) => void;
+    errorPlaceholder?: ErrorPlaceholderOption<XlsxSheetPartFailure>;
+    onPartFailure?: (failure: Readonly<XlsxPartFailure>) => void;
     onSelectionStateChange?: (selection: XlsxSelectionState | null) => void;
     onSelectionContextChange?: (context: XlsxSelectionContext | null) => void;
     onContextMenu?: (event: ViewerContextMenuEvent<XlsxSelectionContext>) => void;
@@ -2373,6 +2844,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     [loadXlsxViewerSource](source: string | ArrayBuffer, sourceOptions?: XlsxSheetLoadOptions): Promise<void>;
     get sheetIndex(): number;
     get sheetCount(): number;
+    get partFailures(): readonly XlsxPartFailure[];
     goToSheet(index: number): Promise<void>;
     nextSheet(): Promise<void>;
     prevSheet(): Promise<void>;
@@ -2392,7 +2864,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     get hiddenSheetMode(): HiddenSheetMode;
     get visibleSheetCount(): number;
     copySelection(): Promise<XlsxCopyResult>;
-    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<XlsxMatchLocation>[]>;
+    findText(query: string, opts?: FindMatchesOptions): Promise<FindMatch<XlsxMatchLocation>[]>;
     findNext(): Promise<FindMatch<XlsxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<XlsxMatchLocation> | null>;
     clearFind(): void;
@@ -2424,8 +2896,9 @@ export interface XlsxViewportOffset {
 }
 export class XlsxWorkbook {
     get mode(): 'main' | 'worker';
-    static load(source: string | ArrayBuffer, opts?: LoadOptions): Promise<XlsxWorkbook>;
+    static load(source: string | ArrayBuffer, options?: LoadOptions & LoadSignalOptions): Promise<XlsxWorkbook>;
     get sheetNames(): string[];
+    get partFailures(): readonly XlsxPartFailure[];
     get sheetCount(): number;
     get tabColors(): (string | null)[];
     sheetVisibility(sheetIndex: number): SheetVisibility;
@@ -2443,6 +2916,16 @@ export class XlsxWorkbook {
     private __privatePresence;
     private static __staticPrivatePresence;
     private constructor();
+}
+export interface XlsxWorkbookPartFailure {
+    readonly kind: 'workbook';
+    readonly message: string;
+}
+export interface XlsxWorksheetLimits {
+    maxRows?: number;
+    maxCells?: number;
+    maxOwnedUtf8Bytes?: number;
+    maxJsonBytes?: number;
 }
 export interface ZoomableViewer {
     getScale(): number;

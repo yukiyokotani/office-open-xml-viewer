@@ -20,10 +20,11 @@
 // KANJINUM1–3, IROHA, AIUEO — are intentionally OMITTED: a single argument like
 // `\* DBNUM1` maps to ideographDigital (ja-JP) OR koreanDigital (ko-KR)
 // depending on the field's `w:lang`, which this parser does not thread. Guessing
-// a locale would be a heuristic (root CLAUDE.md forbids), so they return null and
+// a locale would be a heuristic (root AGENTS.md forbids), so they return null and
 // the caller keeps the section format instead of choosing the wrong script.
 
 import type { NumberFormat } from './number-format';
+import { ownValue } from '../internal/own-key';
 
 // Case-sensitive switch-argument → ST_NumberFormat, restricted to the values
 // `formatOrdinalNumber` renders natively AND unambiguous across locales. Text
@@ -69,7 +70,7 @@ export function parseFieldFormatSwitch(instruction: string): NumberFormat | null
   const re = /\\\*\s+(\S+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(instruction)) !== null) {
-    const fmt = SWITCH_TO_FORMAT[m[1]];
+    const fmt = ownValue(SWITCH_TO_FORMAT, m[1]);
     if (fmt) return fmt;
   }
   return null;

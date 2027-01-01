@@ -14,6 +14,136 @@ export function autoResize(render: (width: number, height: number) => void | Pro
 export interface AutoResizeOptions {
     pauseWhenHidden?: boolean;
 }
+export type BlendMode = 'darken' | 'lighten' | 'mult' | 'over' | 'screen';
+export type BlipEffect = {
+    type: 'grayscale';
+} | {
+    type: 'biLevel';
+    thresh: number;
+} | {
+    type: 'colorChange';
+    from: string;
+    fromAlpha: number;
+    to: string;
+    toAlpha: number;
+    useAlpha: boolean;
+} | {
+    type: 'luminance';
+    bright: number;
+    contrast: number;
+} | {
+    type: 'duotone';
+    clr1?: string;
+    clr2?: string;
+} | {
+    type: 'alphaBiLevel';
+    thresh: number;
+} | {
+    type: 'alphaCeiling' | 'alphaFloor';
+} | {
+    type: 'alphaInv';
+    color?: string;
+} | {
+    type: 'hsl';
+    hue: number;
+    sat: number;
+    lum: number;
+} | {
+    type: 'tint';
+    hue: number;
+    amt: number;
+} | {
+    type: 'blur';
+    radius: number;
+    grow: boolean;
+} | {
+    type: 'alphaMod';
+    container: BlipEffectContainer;
+} | {
+    type: 'container';
+    container: BlipEffectContainer;
+} | {
+    type: 'reference';
+    reference: string;
+} | {
+    type: 'definitions';
+    containers: readonly BlipEffectContainer[];
+    work: number;
+} | {
+    type: 'effectCountLimit';
+    observed: number;
+} | {
+    type: 'alphaOutset';
+    radius: number;
+} | {
+    type: 'blend';
+    container: BlipEffectContainer;
+    blend: BlendMode;
+} | {
+    type: 'fill';
+    fill: BlipEffectFill;
+} | {
+    type: 'glow';
+    glow: Glow;
+} | {
+    type: 'shadow';
+    shadow: Shadow;
+    inner: boolean;
+} | {
+    type: 'softEdge';
+    radius: number;
+} | {
+    type: 'reflection';
+    reflection: Reflection & {
+        kx?: number;
+        ky?: number;
+        algn?: Shadow['algn'];
+        fadeDir?: number;
+        rotWithShape?: boolean;
+    };
+} | {
+    type: 'transform';
+    sx: number;
+    sy: number;
+    kx: number;
+    ky: number;
+    tx: number;
+    ty: number;
+} | {
+    type: 'relativeOffset';
+    tx: number;
+    ty: number;
+} | {
+    type: 'presetShadow';
+    shadows: readonly Shadow[];
+} | {
+    type: 'fillOverlay';
+    fill: BlipEffectFill;
+    blend: BlendMode;
+} | {
+    type: 'alphaModFix';
+    amt: number;
+} | {
+    type: 'alphaRepl';
+    alpha: number;
+} | {
+    type: 'colorReplace';
+    color: string;
+} | {
+    type: 'unsupported';
+    effect: string;
+};
+export interface BlipEffectContainer {
+    readonly kind: 'sib' | 'tree';
+    readonly name?: string;
+    readonly effects: readonly BlipEffect[];
+}
+export type BlipEffectFill = SolidFill | NoFill | PatternFill | (Omit<GradientFill, 'stops'> & {
+    readonly stops: readonly GradientStop__emitterCollision1[];
+}) | BlipEffectImageFill;
+export type BlipEffectImageFill = Omit<ImageFill, 'blipEffects'> & {
+    readonly blipEffects?: readonly BlipEffect[];
+};
 export type BodyElement = ({
     type: 'paragraph';
 } & DocParagraph) | ({
@@ -41,8 +171,8 @@ export interface BorderSpec {
     color: string | null;
     style: string;
 }
-export function buildDocxHighlightLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], matches: DocxHighlightMatch[], cssWidth: number, cssHeight: number, measureForFont: (font: string) => (s: string) => number, colors?: DocxHighlightColors): void;
-export function buildDocxTextLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], cssWidth: number, cssHeight: number, onHyperlinkClick?: (target: HyperlinkTarget) => void, measureForFont?: (font: string) => (s: string) => number, pageIndex?: number): void;
+export function buildDocxHighlightLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], matches: DocxHighlightMatch[], cssWidth: number, cssHeight: number, measureForFont: (font: string, lang?: string) => (s: string) => number, colors?: DocxHighlightColors): void;
+export function buildDocxTextLayer(layer: HTMLDivElement, runs: DocxTextRunInfo[], cssWidth: number, cssHeight: number, onHyperlinkClick?: (target: HyperlinkTarget) => void, measureForFont?: (font: string, lang?: string) => (s: string) => number, pageIndex?: number): void;
 export interface CellBorders {
     top: BorderSpec | null;
     bottom: BorderSpec | null;
@@ -50,6 +180,8 @@ export interface CellBorders {
     right: BorderSpec | null;
     insideH: BorderSpec | null;
     insideV: BorderSpec | null;
+    tl2br?: BorderSpec;
+    tr2bl?: BorderSpec;
 }
 export type CellElement = ({
     type: 'paragraph';
@@ -143,7 +275,7 @@ export interface ChartDataTable {
     fontBold?: boolean | null;
     fontItalic?: boolean | null;
     fillColor?: string | null;
-    fill?: SolidFill | GradientFill | PatternFill | null;
+    fill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     fillHidden?: boolean | null;
     fillPaintAuthored?: boolean | null;
     lineColor?: string | null;
@@ -287,6 +419,7 @@ export interface ChartexHistogramBinning {
     intervalClosed?: 'l' | 'r' | null;
     underflow?: number | null;
     overflow?: number | null;
+    edgeFormatCode?: string | null;
 }
 export interface ChartexRegionMap {
     rows: ChartexRegionMapRow[];
@@ -379,9 +512,11 @@ export interface ChartModel {
     title: string | null;
     titleRichRuns?: ChartTextRun[] | null;
     titlePresent?: boolean;
+    authoredWithoutSeries?: boolean;
     categories: string[];
     categorySourceHidden?: boolean[] | null;
     categoryLevels?: string[][] | null;
+    categoriesNumeric?: boolean;
     series: ChartSeries[];
     plotGroups?: ChartPlotGroup[] | null;
     chartTextBoxes?: ChartTextBox[] | null;
@@ -458,6 +593,7 @@ export interface ChartModel {
     subtotalIndices: number[];
     legendManualLayout?: LegendManualLayout | null;
     valAxisFormatCode?: string | null;
+    valAxisFormatDivisors?: number[] | null;
     valAxisNumberFormat?: ChartAxisNumberFormat | null;
     valAxisDisplayUnits?: ChartDisplayUnits | null;
     catAxisDisplayUnits?: ChartDisplayUnits | null;
@@ -523,6 +659,7 @@ export interface ChartModel {
     legendLinePaintAuthored?: boolean | null;
     themeMajorFontLatin?: string | null;
     themeMinorFontLatin?: string | null;
+    fontSubstitutions?: Readonly<Record<string, string>>;
     chartBorderColor?: string | null;
     chartBorderLineFill?: SolidFill | GradientFill | PatternFill | null;
     chartBorderWidthEmu?: number | null;
@@ -547,9 +684,11 @@ export interface ChartModel {
     valAxisLineDash?: string | null;
     valAxisLinePaintAuthored?: boolean | null;
     catAxisFormatCode?: string | null;
+    catAxisFormatDivisors?: number[] | null;
     catAxisNumberFormat?: ChartAxisNumberFormat | null;
     catAxisMin?: number | null;
     catAxisMax?: number | null;
+    titleOverlay?: boolean | null;
     titleManualLayout?: ChartManualLayout | null;
     plotAreaManualLayout?: ChartManualLayout | null;
     cartesianAutoLayoutProfile?: 'wordClassicColumn' | null;
@@ -563,6 +702,8 @@ export interface ChartModel {
     date1904?: boolean;
     holeSize?: number | null;
     firstSliceAngle?: number | null;
+    counterClockwise?: boolean;
+    firstAreaInFront?: boolean;
     dispBlanksAs?: string | null;
     showDataLabelsOverMax?: boolean | null;
     valAxisMajorGridlines?: boolean | null;
@@ -590,6 +731,7 @@ export interface ChartModel {
     catAxisMajorUnit?: number | null;
     catAxisMinorUnit?: number | null;
     catAxisIsDate?: boolean | null;
+    catAxisAutoType?: boolean;
     catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMajorTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMinorTimeUnit?: 'days' | 'months' | 'years' | string | null;
@@ -631,6 +773,13 @@ export interface ChartModel {
     chartexTreemap?: ChartexTreemap | null;
     chartexRegionMap?: ChartexRegionMap | null;
     chartexHistogramBinning?: ChartexHistogramBinning | null;
+    chartexParetoOwnerIndex?: number | null;
+    chartexParetoSortDescending?: boolean | null;
+    chartexParetoFlatEndpoint?: boolean | null;
+    chartexSuppressGeometry?: boolean | null;
+    chartexParetoOutlineOwner?: boolean | null;
+    chartexPrimaryAxisRight?: boolean | null;
+    chartexShowUnpairedPercentageAxis?: boolean | null;
     chartexAccents?: string[] | null;
     chartexColorPalette?: Array<string | null> | null;
     chartexColorStyleMethod?: string | null;
@@ -697,6 +846,12 @@ export interface ChartRegionMapRenderer {
     render(ctx: CanvasRenderingContext2D, chart: ChartModel, rect: ChartRect, ptToPx: number, shapeRotationDeg?: number): boolean;
 }
 export interface ChartRun {
+    inlineEffectExtent?: [
+        number,
+        number,
+        number,
+        number
+    ];
     chart: ChartModel;
     widthPt: number;
     heightPt: number;
@@ -724,7 +879,7 @@ export interface ChartSeries {
     fillPattern?: PatternFill | null;
     invertIfNegative?: boolean | null;
     automaticNegativeStyle?: boolean | null;
-    invertedFill?: SolidFill | GradientFill | PatternFill | null;
+    invertedFill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     invertedFillHidden?: boolean | null;
     invertedFillAuthored?: boolean | null;
     invertedLineColor?: string | null;
@@ -751,6 +906,8 @@ export interface ChartSeries {
     barGroupOverlap?: number | null;
     useSecondaryAxis?: boolean | null;
     categories?: string[] | null;
+    categoriesNumeric?: boolean;
+    categoryOuterLevels?: string[][];
     bubbleXSourceIsString?: boolean | null;
     showMarker?: boolean | null;
     valFormatCode?: string | null;
@@ -791,6 +948,9 @@ export interface ChartSeriesDataLabels {
     fontPaintAuthored?: boolean;
     fontHidden?: boolean;
     formatCode?: string;
+    formatDivisors?: number[] | null;
+    percentFormatCode?: string | null;
+    percentFormatDivisors?: number[] | null;
     separator?: string;
     fontBold?: boolean;
     fontItalic?: boolean;
@@ -840,7 +1000,7 @@ type ChartStyleRole = 'axisTitle' | 'categoryAxis' | 'chartArea' | 'dataLabel' |
 export interface ChartSurfaceBandFormat {
     idx: number;
     style?: ChartExElementStyle | null;
-    fill?: SolidFill | GradientFill | PatternFill | null;
+    fill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     fillHidden?: boolean | null;
     lineColor?: string | null;
     lineWidthEmu?: number | null;
@@ -874,10 +1034,11 @@ export interface ChartTextRun {
     fontFace?: string | null;
     language?: string | null;
     baseline?: number | null;
+    letterSpacing?: number;
     paragraphAlign?: 'l' | 'ctr' | 'r' | 'just' | 'dist' | string | null;
 }
 export interface ChartThreeD {
-    view3DPresent?: boolean | null;
+    view3dPresent?: boolean | null;
     rotationX?: number | null;
     rotationXAuthored?: boolean | null;
     rotationY?: number | null;
@@ -1029,6 +1190,8 @@ export interface CommentAnchorRange {
     readonly endRunIndex: number;
     readonly reference: CommentAnchorPoint;
     readonly geometryFallback?: CommentAnchorGeometryFallback;
+    readonly coveredGeometry?: true;
+    readonly cardOwner?: true;
 }
 export type DecodedImageBudgetStrategy = 'adaptive' | 'strict';
 export interface DocComment {
@@ -1046,6 +1209,7 @@ export interface DocNote {
     content: BodyElement[];
 }
 export interface DocParagraph {
+    outlineLevel?: number;
     paragraphId?: string;
     alignment: 'left' | 'start' | 'center' | 'right' | 'end' | 'justify' | 'both' | 'distribute' | 'lowKashida' | 'mediumKashida' | 'highKashida' | 'thaiDistribute' | string;
     indentLeft: number;
@@ -1053,6 +1217,8 @@ export interface DocParagraph {
     indentFirst: number;
     spaceBefore: number;
     spaceAfter: number;
+    beforeAutospacing?: boolean;
+    afterAutospacing?: boolean;
     lineSpacing: LineSpacing | null;
     numbering: NumberingInfo | null;
     tabStops: TabStop[];
@@ -1067,6 +1233,13 @@ export interface DocParagraph {
     markVanish?: boolean;
     widowControl?: boolean;
     overflowPunct?: boolean;
+    topLinePunct?: boolean;
+    wordWrap?: boolean;
+    kinsoku?: boolean;
+    endsAtHardBreak?: boolean;
+    continuesParagraph?: boolean;
+    autoSpaceDE?: boolean;
+    autoSpaceDN?: boolean;
     adjustRightInd?: boolean;
     borders?: ParagraphBorders | null;
     styleId?: string | null;
@@ -1112,10 +1285,26 @@ type DocRunContent = ({
 } | ({
     type: 'ptab';
 } & PTabRun);
+export interface DocKinsokuCustomTable {
+    lang?: string;
+    val: string;
+}
+export interface DocKinsokuCustomTables {
+    noLineBreaksBefore?: DocKinsokuCustomTable[];
+    noLineBreaksAfter?: DocKinsokuCustomTable[];
+}
 export interface DocSettings {
+    doNotSuppressIndentation?: boolean;
+    ww11IndentRules?: boolean;
+    doNotUseIndentAsNumberingTabStop?: boolean;
+    noTabHangInd?: boolean;
+    footnoteLayoutLikeWW8?: boolean;
+    doNotUseHtmlParagraphAutoSpacing?: boolean;
     kinsoku?: boolean;
     noLineBreaksBefore?: string;
     noLineBreaksAfter?: string;
+    kinsokuCustomTables?: DocKinsokuCustomTables;
+    eastAsiaLanguage?: string;
     mathDefJc?: string;
     defaultTabStop?: number;
     characterSpacingControl?: string;
@@ -1124,6 +1313,9 @@ export interface DocSettings {
     useFeLayout?: boolean;
     balanceSingleByteDoubleByteWidth?: boolean;
     adjustLineHeightInTable?: boolean;
+    ulTrailSpace?: boolean;
+    doNotExpandShiftReturn?: boolean;
+    compatibilityMode?: number;
 }
 export interface DocTable {
     colWidths: number[];
@@ -1135,6 +1327,7 @@ export interface DocTable {
     cellMarginRight: number;
     jc: string;
     tblInd?: number;
+    tblIndInherited?: boolean;
     layout?: string;
     widthPt?: number;
     widthPct?: number;
@@ -1151,10 +1344,13 @@ export interface DocTableCell {
     vAlign: 'top' | 'center' | 'bottom';
     widthPt: number | null;
     widthPct?: number;
+    noWrap?: boolean;
     marginTop?: number | null;
     marginBottom?: number | null;
     marginLeft?: number | null;
     marginRight?: number | null;
+    textDirection?: string;
+    hideMark?: boolean;
 }
 export interface DocTableRow {
     cells: DocTableCell[];
@@ -1165,6 +1361,19 @@ export interface DocTableRow {
     isHeader: boolean;
     cantSplit?: boolean;
 }
+export interface DocxClipRegion {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+    readonly transform?: string;
+    readonly rects?: readonly Readonly<{
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    }>[];
+}
 export type DocxCommentAnchorKind = 'range' | 'point' | 'fallback';
 export interface DocxCommentHighlightRect {
     readonly x: number;
@@ -1172,6 +1381,7 @@ export interface DocxCommentHighlightRect {
     readonly width: number;
     readonly height: number;
     readonly transform?: string;
+    readonly clips?: readonly Readonly<DocxClipRegion>[];
 }
 export interface DocxCommentMark {
     id: string;
@@ -1196,8 +1406,17 @@ export interface DocxCommentsOptions extends ViewerCommentsOptions {
     readonly markers?: boolean;
     readonly connectors?: ViewerCommentConnectorOptions;
 }
+export interface DocxDiagnostic {
+    readonly code: DocxDiagnosticCode;
+    readonly severity: 'warning' | 'error';
+    readonly source?: Readonly<DocxStorySource>;
+    readonly message: string;
+}
+export type DocxDiagnosticCode = 'FLOW_OVERLAP' | 'BOTTOM_MARGIN_INVASION' | 'FLOW_DOMAIN_INVASION' | 'INVALID_REFERENCE' | 'INVALID_GEOMETRY' | 'INVALID_VALUE' | 'MISSING_RESOURCE' | 'NON_CONVERGENCE' | 'UNSUPPORTED_FEATURE';
 export class DocxDocument {
-    static load(source: string | ArrayBuffer, opts?: LoadOptions): Promise<DocxDocument>;
+    get diagnostics(): readonly DocxDiagnostic[];
+    get partFailures(): readonly DocxPartFailure[];
+    static load(source: string | ArrayBuffer, opts?: LoadOptions & LoadSignalOptions): Promise<DocxDocument>;
     destroy(): void;
     getImage(imagePath: string, mimeType: string): Promise<Blob>;
     getFontBytes(partPath: string): Promise<Uint8Array>;
@@ -1219,6 +1438,7 @@ export class DocxDocument {
         currentDate?: Date | number;
     }>): Promise<void>;
     getBookmarkPage(bookmarkName: string): number | undefined;
+    getOutline(): Promise<readonly DocxOutlineEntry[]>;
     pageSize(pageIndex: number): {
         widthPt: number;
         heightPt: number;
@@ -1227,8 +1447,10 @@ export class DocxDocument {
     renderPageToBitmap(pageIndex: number, opts?: RenderPageToBitmapOptions): Promise<ImageBitmap>;
     collectPageRuns(pageIndex: number, opts?: CollectPageRunsOptions): Promise<DocxTextRunInfo[]>;
     getCommentThreads(pageIndex: number, options?: DocxPageCommentThreadsOptions): Promise<readonly Readonly<ResolvedDocxCommentThread>[]>;
+    collectPageElements(pageIndex: number, opts?: DocxElementContextOptions): Promise<DocxElementContext[]>;
     getElementContextAt(pageIndex: number, point: DocxPagePoint, opts?: DocxElementContextOptions): Promise<DocxElementContext | null>;
     private __privatePresence;
+    private static __staticPrivatePresence;
     private constructor();
 }
 export interface DocxDocumentModel {
@@ -1277,10 +1499,16 @@ export type DocxHighlightColors = FindHighlightColors;
 export interface DocxHighlightMatch {
     slices: MatchRunSlice[];
     active: boolean;
-    color?: string;
 }
 export interface DocxMatchLocation {
     page: number;
+}
+export interface DocxOutlineEntry {
+    readonly level: number;
+    readonly text: string;
+    readonly paragraphId?: string;
+    readonly source: Readonly<DocxStorySource>;
+    readonly pageIndex?: number;
 }
 export interface DocxPageCommentThreadsOptions extends CollectPageRunsOptions, ResolveDocxCommentThreadsOptions {
 }
@@ -1288,17 +1516,28 @@ export interface DocxPagePoint {
     readonly xPt: number;
     readonly yPt: number;
 }
+export interface DocxPartFailure {
+    readonly kind: 'document';
+    readonly message: string;
+}
 export interface DocxRunBorder {
     style: string;
     color?: string | null;
     width: number;
     space: number;
 }
+export interface DocxRunEffects {
+    outline?: boolean;
+    shadow?: boolean;
+    emboss?: boolean;
+    imprint?: boolean;
+}
 export class DocxScrollViewer implements ZoomableViewer {
     static fromDocument(container: HTMLElement, document: DocxDocument, opts?: Omit<DocxScrollViewerOptions, keyof LoadOptions>): Omit<DocxScrollViewer, 'load'>;
     constructor(container: HTMLElement, opts?: DocxScrollViewerOptions);
     load(source: string | ArrayBuffer): Promise<void>;
     get pageCount(): number;
+    get partFailures(): readonly DocxPartFailure[];
     get layoutComplete(): boolean;
     waitUntilLayoutComplete(): Promise<void>;
     relayout(): void;
@@ -1316,7 +1555,7 @@ export class DocxScrollViewer implements ZoomableViewer {
         pageIndex?: number;
         behavior?: 'auto' | 'smooth';
     }): Promise<boolean>;
-    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<DocxMatchLocation>[]>;
+    findText(query: string, opts?: FindMatchesOptions): Promise<FindMatch<DocxMatchLocation>[]>;
     findNext(): Promise<FindMatch<DocxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<DocxMatchLocation> | null>;
     clearFind(): void;
@@ -1353,6 +1592,7 @@ export interface DocxScrollViewerOptions extends Omit<RenderPageOptions, 'onText
     onHyperlinkClick?: (target: HyperlinkTarget) => void;
     enableHyperlinks?: boolean;
     onError?: (err: Error) => void;
+    onPartFailure?: (failure: Readonly<DocxPartFailure>) => void;
 }
 export type DocxSelectionContext = DocxTextSelectionContext | DocxElementContext | DocxCommentSelectionContext;
 export type DocxSelectionContextOptions = TextSelectionContextOptions;
@@ -1394,6 +1634,7 @@ export interface DocxTextRun {
     allCaps?: boolean;
     smallCaps?: boolean;
     doubleStrikethrough?: boolean;
+    effects?: DocxRunEffects;
     highlight?: string | null;
     emphasisMark?: EmphasisMark;
     ruby?: RubyAnnotation;
@@ -1423,6 +1664,7 @@ export interface DocxTextRunInfo {
     paragraphId?: string;
     sourceRunIndex?: number;
     direction?: 'ltr' | 'rtl';
+    optionalHyphenGlyph?: true;
     text: string;
     x: number;
     y: number;
@@ -1437,10 +1679,31 @@ export interface DocxTextRunInfo {
     }>;
     fontSize: number;
     font: string;
+    referenceFont?: Readonly<{
+        font: string;
+        scale: number;
+    }>;
+    lang?: string;
     letterSpacingPx?: number;
+    clusterBoxes?: readonly Readonly<{
+        start: number;
+        end: number;
+        x: number;
+        width: number;
+        rtl: boolean;
+        trackingExcluded?: true;
+        glyphX?: number;
+        glyphWidth?: number;
+        y?: number;
+        height?: number;
+        glyphY?: number;
+        glyphHeight?: number;
+    }>[];
     transform?: string;
     hyperlink?: HyperlinkTarget;
     eastAsianVert?: boolean;
+    inlineContent?: 'tab' | 'object';
+    clips?: readonly Readonly<DocxClipRegion>[];
 }
 export interface DocxTextSelectionContext {
     readonly format: 'docx';
@@ -1460,6 +1723,7 @@ export class DocxViewer implements ZoomableViewer {
     constructor(canvas: HTMLCanvasElement, opts?: DocxViewerOptions);
     load(source: string | ArrayBuffer): Promise<void>;
     get pageCount(): number;
+    get partFailures(): readonly DocxPartFailure[];
     get currentPage(): number;
     get layoutComplete(): boolean;
     waitUntilLayoutComplete(): Promise<void>;
@@ -1473,7 +1737,7 @@ export class DocxViewer implements ZoomableViewer {
     zoomOut(): Promise<void>;
     fitWidth(): Promise<void>;
     fitPage(): Promise<void>;
-    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<DocxMatchLocation>[]>;
+    findText(query: string, opts?: FindMatchesOptions): Promise<FindMatch<DocxMatchLocation>[]>;
     findNext(): Promise<FindMatch<DocxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<DocxMatchLocation> | null>;
     clearFind(): void;
@@ -1497,6 +1761,7 @@ export interface DocxViewerOptions extends Omit<RenderPageOptions, 'onTextRun'>,
     onHyperlinkClick?: (target: HyperlinkTarget) => void;
     enableHyperlinks?: boolean;
     onError?: (err: Error) => void;
+    onPartFailure?: (failure: Readonly<DocxPartFailure>) => void;
 }
 export interface DrawingMLCustomDashSegment {
     dash: number;
@@ -1513,11 +1778,19 @@ export interface EmbeddedFontRef {
     fontKey: string;
 }
 type EmphasisMark = 'dot' | 'comma' | 'circle' | 'underDot';
+export type ErrorPlaceholderOption<F> = ErrorPlaceholderText | ((failure: Readonly<F>) => ErrorPlaceholderText | undefined);
+export interface ErrorPlaceholderText {
+    readonly title?: string;
+    readonly detail?: string | null;
+}
 type ExtensibleLiteral<Known extends string> = Known | (string & Record<never, never>);
 export interface FieldRun {
     fieldType: string;
     instruction: string;
     fallbackText: string;
+    isLink?: boolean;
+    hyperlink?: string | null;
+    hyperlinkAnchor?: string | null;
     bold: boolean;
     italic: boolean;
     underline: boolean;
@@ -1530,6 +1803,7 @@ export interface FieldRun {
     allCaps?: boolean;
     smallCaps?: boolean;
     doubleStrikethrough?: boolean;
+    effects?: DocxRunEffects;
     highlight?: string | null;
     emphasisMark?: EmphasisMark;
 }
@@ -1548,16 +1822,64 @@ export interface FindMatch<Loc = unknown> {
     matchIndex: number;
     text: string;
     location: Loc;
-    color?: string;
 }
 export interface FindMatchesOptions {
     caseSensitive?: boolean;
-    wholeWord?: boolean;
 }
-export type FindQuery = string | readonly (string | FindTerm)[];
-export interface FindTerm {
-    text: string;
-    color?: string;
+export function fontCss(options: FontCssOptions): FontSource;
+export function fontCssApi(options: FontCssApiOptions): FontSource;
+export interface FontCssApiOptions {
+    readonly urlTemplate: string;
+    readonly query?: string;
+    readonly families?: Readonly<Record<string, string | true>>;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export interface FontCssOptions {
+    readonly url: string;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export interface FontDemand {
+    readonly authoredFamilies: readonly string[];
+    readonly fallbackFamilies: readonly string[];
+}
+export interface FontFaceDeclaration {
+    readonly family: string;
+    readonly url?: string;
+    readonly data?: ArrayBuffer;
+    readonly weight?: string;
+    readonly style?: string;
+    readonly stretch?: string;
+    readonly unicodeRange?: string;
+}
+export function fontFiles(options: FontFilesOptions): FontSource;
+export interface FontFilesOptions {
+    readonly faces: readonly FontFaceDeclaration[];
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export function fontResolver(resolve: FontResolver, options?: FontResolverOptions): FontSource;
+export type FontResolver = (demand: FontDemand, context: FontResolverContext) => readonly (Omit<FontFaceDeclaration, 'weight'> & {
+    readonly weight?: string | number;
+})[] | Promise<readonly (Omit<FontFaceDeclaration, 'weight'> & {
+    readonly weight?: string | number;
+})[]>;
+export interface FontResolverContext {
+    readonly signal: AbortSignal;
+}
+export interface FontResolverOptions {
+    readonly substitutions?: readonly FontSubstitution[];
+}
+export interface FontSource {
+    readonly __ooxmlFontSource: 'opaque';
+}
+export type FontSourceCredentials = 'omit' | 'same-origin';
+export type FontSubstituteScript = 'arabic';
+export interface FontSubstitution {
+    readonly for: string;
+    readonly use: string;
+    readonly script?: FontSubstituteScript;
 }
 export interface FramePr {
     dropCap: 'none' | 'drop' | 'margin' | string;
@@ -1580,6 +1902,13 @@ export interface Glow {
     alpha: number;
     radius: number;
 }
+export function googleFonts(options?: GoogleFontsOptions): FontSource;
+export interface GoogleFontsOptions {
+    readonly baseUrl?: string;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly additionalFamilies?: Readonly<Record<string, string>>;
+}
+export const googleFontsSubstitutions: readonly FontSubstitution[];
 export interface GradientFill {
     fillType: 'gradient';
     stops: GradientStop__emitterCollision1[];
@@ -1629,6 +1958,7 @@ export interface ImageFill {
     tile?: TileInfo;
     alpha?: number;
     duotone?: Duotone;
+    blipEffects?: BlipEffect[];
 }
 export interface ImageResourceOptions {
     decodedByteBudget?: number;
@@ -1636,6 +1966,12 @@ export interface ImageResourceOptions {
     resolution?: 'native-if-fit' | 'display';
 }
 export interface ImageRun {
+    inlineEffectExtent?: [
+        number,
+        number,
+        number,
+        number
+    ];
     imagePath: string;
     mimeType: string;
     svgImagePath?: string;
@@ -1655,8 +1991,9 @@ export interface ImageRun {
     anchorYPt?: number;
     anchorXFromMargin?: boolean;
     anchorYFromPara?: boolean;
-    colorReplaceFrom?: string;
+    colorReplaceFrom?: string | null;
     duotone?: Duotone;
+    blipEffects?: BlipEffect[];
     alpha?: number;
     wrapMode?: string;
     distTop?: number;
@@ -1699,6 +2036,9 @@ export interface LineSpacing {
     explicit?: boolean;
 }
 export interface LoadOptions extends LoadOptions__emitterCollision1 {
+    allowFootnoteContinuation?: boolean;
+    legacyDoc?: ModelSource<'docx'>;
+    odt?: ModelSource<'docx'>;
     math?: MathRenderer;
     mode?: 'main' | 'worker';
     sliceLayout?: boolean;
@@ -1710,12 +2050,14 @@ export interface LoadOptions extends LoadOptions__emitterCollision1 {
     currentDate?: Date | number;
 }
 interface LoadOptions__emitterCollision1 {
-    useGoogleFonts?: boolean;
+    fonts?: readonly FontSource[];
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     password?: string;
     wasmUrl?: string | URL;
     maxZipEntryBytes?: number;
     resourceLimits?: OoxmlResourceLimits;
+    xlsxWorksheetLimits?: XlsxWorksheetLimits;
     debug?: boolean;
     onResourceMetrics?: (metrics: OoxmlResourceMetrics) => void;
     workerTimeoutMs?: number;
@@ -1724,6 +2066,9 @@ interface LoadOptions__emitterCollision1 {
     regionMap?: ChartRegionMapRenderer;
     chartEx?: ChartExRenderer;
     tiff?: TiffRenderer;
+}
+export interface LoadSignalOptions {
+    readonly signal?: AbortSignal;
 }
 export interface MatchRunSlice {
     runIndex: number;
@@ -1844,12 +2189,56 @@ export interface MathSvg {
     ascentEm: number;
     descentEm: number;
 }
+const MODEL_SOURCE_MODULE_PROTOCOL = 'ooxml-model-source-module/v2';
+export interface ModelSource<T extends ModelSourceTarget = ModelSourceTarget> {
+    readonly target: T;
+    claim(bytes: Uint8Array): boolean;
+    beginLoad(): ModelSourceLoad;
+}
+export type ModelSourceConfig = Readonly<Record<string, ModelSourceConfigValue>>;
+export type ModelSourceConfigValue = string | number | boolean | null;
+export interface ModelSourceLoad {
+    readonly module: ModelSourceModuleDescriptor;
+    readonly transfer?: readonly Transferable[];
+    release(): void;
+}
+export interface ModelSourceModule<TArchive = unknown> {
+    openModelSource(bytes: Uint8Array, config: ModelSourceConfig, signal?: AbortSignal, transfer?: readonly Transferable[], context?: ModelSourceOpenContext): Promise<OpenedModelSource<TArchive>>;
+}
+export interface ModelSourceModuleDescriptor {
+    readonly protocol: typeof MODEL_SOURCE_MODULE_PROTOCOL;
+    readonly target: ModelSourceTarget;
+    readonly moduleUrl: string;
+    readonly config: ModelSourceConfig;
+}
+export interface ModelSourceOpenContext {
+    readonly resourcePolicy: ModelSourceResourcePolicy;
+    readonly worksheetPolicy?: Readonly<{
+        worksheet: ModelSourceWorksheetLimits;
+        cache: ModelSourceWorksheetLimits;
+        maxCoordinateIndexEntries: number;
+    }>;
+}
+export interface ModelSourceResourcePolicy {
+    readonly maxArchiveEntryBytes: number | null;
+    readonly maxTotalInflatedBytes: number | null;
+    readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
+}
+export type ModelSourceTarget = 'docx' | 'xlsx' | 'pptx';
+export interface ModelSourceWorksheetLimits {
+    readonly maxRows: number;
+    readonly maxCells: number;
+    readonly maxOwnedUtf8Bytes: number;
+    readonly maxJsonBytes: number;
+}
 export interface NoFill {
     fillType: 'none';
 }
 export interface NoteRef {
     kind: 'footnote' | 'endnote' | string;
     id: string;
+    customMarkFollows?: boolean;
 }
 export function noteText(note: DocNote): string;
 export interface NumberingInfo {
@@ -1869,7 +2258,9 @@ export interface NumberingInfo {
     picBulletMimeType?: string;
     picBulletWidthPt?: number;
     picBulletHeightPt?: number;
+    picBulletTransform?: Pick<ImageRun, 'srcRect' | 'rotation' | 'flipH' | 'flipV'>;
 }
+export const officeFontSubstitutions: readonly FontSubstitution[];
 export class OoxmlDecodedImageLimitError extends RangeError {
     readonly metric: OoxmlDecodedImageLimitMetric;
     readonly limit: number;
@@ -1877,13 +2268,23 @@ export class OoxmlDecodedImageLimitError extends RangeError {
     readonly code: 'ooxml-decoded-image-limit';
     constructor(metric: OoxmlDecodedImageLimitMetric, limit: number, observed: number);
 }
-export type OoxmlDecodedImageLimitMetric = 'image-dimension' | 'image-pixels' | 'active-decoded-bytes';
+export type OoxmlDecodedImageLimitMetric = 'image-dimension' | 'image-pixels' | 'active-decoded-bytes' | 'image-effect-count' | 'image-effect-work' | 'tiff-lzw-work' | 'tiff-packbits-work' | 'metafile-path-commands' | 'metafile-record-points' | 'metafile-record-polygons' | 'metafile-record-rectangles' | 'metafile-record-text-units';
 export class OoxmlError extends Error {
     readonly code: OoxmlErrorCode;
-    constructor(code: OoxmlErrorCode, message: string);
+    readonly details?: OoxmlUnsupportedContentDetails;
+    readonly violation?: OoxmlFontSourceViolation;
+    constructor(code: OoxmlErrorCode, message: string, details?: OoxmlUnsupportedContentDetails | OoxmlFontSourceViolation);
 }
-export type OoxmlErrorCode = 'encrypted' | 'invalid-password' | 'unsupported-encryption' | 'legacy-binary-format' | 'not-ooxml';
+export type OoxmlErrorCode = 'encrypted' | 'invalid-password' | 'unsupported-encryption' | 'legacy-binary-format' | 'not-ooxml' | 'unsupported-image-effect' | 'invalid-numbering' | 'unsupported-content' | 'font-source-limit';
 export type OoxmlErrorStage = 'container' | 'decompression' | 'parsing' | 'serialization' | 'layout' | 'rendering' | 'worker';
+export type OoxmlFontSourceQuota = ExtensibleLiteral<'stylesheet' | 'declarations' | 'families' | 'face' | 'retained' | 'url'>;
+export interface OoxmlFontSourceViolation {
+    readonly resource: 'font-source';
+    readonly quota: OoxmlFontSourceQuota;
+    readonly metric: 'bytes' | 'entry-count' | 'length' | (string & Record<never, never>);
+    readonly limit: number;
+    readonly observed: number;
+}
 export type OoxmlFormat = 'docx' | 'xlsx' | 'pptx';
 export type OoxmlResourceLimit = number | null;
 export class OoxmlResourceLimitError extends Error {
@@ -1899,6 +2300,15 @@ export interface OoxmlResourceLimits {
     maxArchiveEntryBytes?: OoxmlResourceLimit;
     maxTotalInflatedBytes?: OoxmlResourceLimit;
     maxArchiveEntries?: OoxmlResourceLimit;
+    /**
+     * Multiplier for internal work, byte, and count ceilings. A safe integer
+     * from 1 to 1024, defaulting to 1 in the browser and Node.
+     *
+     * Raising it accepts additional CPU, memory, and out-of-memory risk. Use
+     * higher values in isolated backends with their own timeouts and process
+     * recycling. Recursion and nesting depth ceilings stay fixed.
+     */
+    internalLimitScale?: number;
 }
 export type OoxmlResourceMetric = ExtensibleLiteral<'declared-inflated-bytes' | 'actual-inflated-bytes' | 'entry-count' | 'central-directory-bytes' | 'distinct-inflated-bytes' | 'bytes' | 'depth' | 'projected-bytes'>;
 export interface OoxmlResourceMetrics {
@@ -1930,6 +2340,13 @@ export interface OoxmlResourcePolicySnapshot {
     readonly maxArchiveEntryBytes: number | null;
     readonly maxTotalInflatedBytes: number | null;
     readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
+    readonly xlsxWorksheetLimits?: Readonly<{
+        readonly maxRows: number;
+        readonly maxCells: number;
+        readonly maxOwnedUtf8Bytes: number;
+        readonly maxJsonBytes: number;
+    }>;
 }
 export interface OoxmlResourceUsageSnapshot {
     readonly archiveEntryCount: number;
@@ -1947,7 +2364,18 @@ export interface OoxmlResourceViolation {
     readonly limit: number;
     readonly observed: number;
     readonly configurable: boolean;
+    /** Whether the binding ceiling can be raised with resourceLimits.internalLimitScale. */
+    readonly scalable: boolean;
     readonly usage: OoxmlResourceUsageSnapshot;
+}
+export interface OoxmlUnsupportedContentDetails {
+    readonly format: string;
+    readonly reason: 'source-subset';
+}
+export interface OpenedModelSource<TArchive> {
+    readonly archive: TArchive;
+    readonly viewDefaults?: Readonly<Record<string, boolean>>;
+    close(): void;
 }
 export function openExternalHyperlink(url: string, allowed?: readonly string[], win?: Pick<Window, 'open'> | undefined): boolean;
 export interface PageBorderEdge {
@@ -1976,11 +2404,11 @@ export interface ParaBorderEdge {
     space: number;
 }
 export interface ParagraphBorders {
-    top: ParaBorderEdge | null;
-    bottom: ParaBorderEdge | null;
-    left: ParaBorderEdge | null;
-    right: ParaBorderEdge | null;
-    between: ParaBorderEdge | null;
+    top?: ParaBorderEdge | null;
+    bottom?: ParaBorderEdge | null;
+    left?: ParaBorderEdge | null;
+    right?: ParaBorderEdge | null;
+    between?: ParaBorderEdge | null;
 }
 export type PathCmd = {
     cmd: 'moveTo';
@@ -2045,6 +2473,7 @@ export interface Reflection {
     sx: number;
     sy: number;
 }
+type RegionalFormat = 'auto' | (string & {});
 export interface RenderPageOptions {
     width?: number;
     dpr?: number;
@@ -2053,6 +2482,7 @@ export interface RenderPageOptions {
     onTextRun?: (run: DocxTextRunInfo) => void;
     currentDate?: Date | number;
     showTrackedChanges?: boolean;
+    errorPlaceholder?: ErrorPlaceholderOption<DocxPartFailure>;
 }
 export type RenderPageToBitmapOptions = Omit<RenderPageOptions, 'onTextRun'> & {
     onTextRun?: (run: DocxTextRunInfo) => void;
@@ -2105,6 +2535,7 @@ export interface SecondaryValueAxis {
     title: string | null;
     hidden: boolean;
     formatCode?: string | null;
+    formatDivisors?: number[] | null;
     numberFormat?: ChartAxisNumberFormat | null;
     displayUnits?: ChartDisplayUnits | null;
     fontColor?: string | null;
@@ -2139,6 +2570,10 @@ export interface SecondaryValueAxis {
     labelOffsetPercent?: number | null;
     tickLabelSkip?: number | null;
     tickMarkSkip?: number | null;
+    dateAxis?: boolean | null;
+    autoType?: boolean;
+    crossBetween?: 'between' | 'midCat' | string | null;
+    pairedBesidePrimary?: boolean | null;
     crosses?: string | null;
     crossesAt?: number | null;
     titleFontSizeHpt?: number | null;
@@ -2217,6 +2652,29 @@ export type ShapeFill = {
     preset: string;
 } | {
     fillType: 'image';
+    vml?: {
+        repeat: boolean;
+        size: [
+            {
+                value: number;
+                fraction: boolean;
+            },
+            {
+                value: number;
+                fraction: boolean;
+            }
+        ] | null;
+        origin: [
+            number,
+            number
+        ];
+        position: [
+            number,
+            number
+        ];
+        aspect: string;
+        alignShape: boolean;
+    };
     imagePath: string;
     mimeType: string;
     svgImagePath?: string;
@@ -2230,9 +2688,18 @@ export type ShapeFill = {
     tile?: TileInfo;
     alpha?: number;
     duotone?: Duotone;
+    blipEffects?: BlipEffect[];
 };
 export interface ShapeRun {
+    inlineEffectExtent?: [
+        number,
+        number,
+        number,
+        number
+    ];
     inline?: boolean;
+    inlineOffsetXPt?: number;
+    inlineOffsetYPt?: number;
     widthPt: number;
     heightPt: number;
     anchorXPt: number;
@@ -2253,10 +2720,48 @@ export interface ShapeRun {
     groupHeightPt?: number | null;
     behindDoc?: boolean;
     zOrder: number;
+    vmlShadow?: {
+        kind: 'single' | 'double' | 'emboss' | 'perspective';
+        color: string;
+        color2: string;
+        offset: {
+            xPt: number;
+            yPt: number;
+            xFraction: number;
+            yFraction: number;
+        };
+        offset2: {
+            xPt: number;
+            yPt: number;
+            xFraction: number;
+            yFraction: number;
+        };
+        opacity: number;
+        obscured: boolean;
+        origin: [
+            number,
+            number
+        ];
+        matrix: [
+            number,
+            number,
+            number,
+            number,
+            number,
+            number
+        ];
+        absolutePerspective: boolean;
+    };
     subpaths: PathCmd[][];
+    subpathPaint?: Array<{
+        fillRule?: 'nonzero' | 'evenodd';
+        fill?: 'none' | 'lighten' | 'lightenLess' | 'darken' | 'darkenLess';
+        stroke?: false;
+    }>;
     presetGeometry?: string | null;
     adjValues?: Array<number | null>;
-    fill: ShapeFill | null;
+    vmlPicture?: Pick<ImageRun, 'imagePath' | 'mimeType' | 'srcRect' | 'colorReplaceFrom' | 'duotone' | 'blipEffects'>;
+    fill?: ShapeFill | null;
     stroke: string | null;
     strokeWidth?: number;
     strokeFill?: ShapeStrokeFill | null;
@@ -2285,11 +2790,13 @@ export interface ShapeRun {
     defaultTextColor?: string | null;
     textAnchor?: string | null;
     textAutofit?: string | null;
+    textWrap?: string | null;
     textInsetL?: number;
     textInsetT?: number;
     textInsetR?: number;
     textInsetB?: number;
     textVert?: string | null;
+    textUpright?: boolean | null;
     textPath?: TextPath | null;
     fillOpacity?: number | null;
 }
@@ -2313,6 +2820,7 @@ export type ShapeStrokeFill = {
 export interface ShapeText {
     text: string;
     fontSizePt: number;
+    defaultFontSize?: number;
     color?: string | null;
     paragraphMarkColor?: string | null;
     fontFamily?: string | null;
@@ -2323,6 +2831,8 @@ export interface ShapeText {
     alignment: string;
     spaceBefore?: number;
     spaceAfter?: number;
+    beforeAutospacing?: boolean;
+    afterAutospacing?: boolean;
     lineSpacingVal?: number;
     lineSpacingRule?: string;
     indentLeft?: number;
@@ -2346,6 +2856,12 @@ export interface ShapeTextRun {
     fontFamilyEastAsia?: string | null;
     bold?: boolean;
     italic?: boolean;
+    rtl?: boolean;
+    cs?: boolean;
+    fontFamilyCs?: string | null;
+    fontSizeCsPt?: number;
+    boldCs?: boolean;
+    italicCs?: boolean;
     ruby?: RubyAnnotation | null;
 }
 export interface SoftEdge {
@@ -2442,6 +2958,12 @@ export interface ViewerCommentThreadContext {
 export interface ViewerContextMenuEvent<TContext> {
     readonly originalEvent: MouseEvent;
     getContext(): Promise<TContext | null>;
+}
+export interface XlsxWorksheetLimits {
+    maxRows?: number;
+    maxCells?: number;
+    maxOwnedUtf8Bytes?: number;
+    maxJsonBytes?: number;
 }
 export interface ZoomableViewer {
     getScale(): number;

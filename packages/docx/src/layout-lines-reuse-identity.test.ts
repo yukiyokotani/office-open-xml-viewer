@@ -472,7 +472,8 @@ describe('body retained paragraph acquisition and paint', () => {
     // must consume the acquired partition without treating identity as semantics.
     const text = Array.from({ length: 120 }, () => 'w').join(' ');
     const model = doc([para(text) as unknown as BodyElement], 60,
-      { kinsoku: true, noLineBreaksBefore: '、。！' , noLineBreaksAfter: '（「' });
+      { kinsoku: true, kinsokuCustomTables: {
+        noLineBreaksBefore: [{ lang: 'ja-JP', val: '、。！' }], noLineBreaksAfter: [{ lang: 'ja-JP', val: '（「' }] } });
     const r = await assertRetainedPaint(model);
     expect(r.pages).toBeGreaterThan(1);
     expect(r.measures).toBe(0);
@@ -753,7 +754,7 @@ describe('table-cell retained paragraph paint', () => {
       call.text === String(pageIndex + 1))).toBe(true);
   });
 
-  it('acquires every repeated-header PAGE occurrence from its destination page', async () => {
+  it('acquires every repeated-header PAGE occurrence with the page of the first one', async () => {
     const pageField = para('');
     (pageField.runs as unknown[]).push({
       type: 'field', fieldType: 'page', instruction: 'PAGE', fallbackText: '?',
@@ -805,14 +806,16 @@ describe('table-cell retained paragraph paint', () => {
     });
     expect(retainedHeaderPages).toEqual([
       { pageIndex: 0, ownership: 'source', occurrenceId: expect.any(String), text: 'IX' },
-      { pageIndex: 1, ownership: 'repeated-header', occurrenceId: expect.any(String), text: 'X' },
-      { pageIndex: 2, ownership: 'repeated-header', occurrenceId: expect.any(String), text: 'XI' },
+      // WORD_REPEATED_HEADER_ROW_FIELD_COPY: the repetitions show the first
+      // occurrence's result, in that page's number format.
+      { pageIndex: 1, ownership: 'repeated-header', occurrenceId: expect.any(String), text: 'IX' },
+      { pageIndex: 2, ownership: 'repeated-header', occurrenceId: expect.any(String), text: 'IX' },
     ]);
 
     const production = await renderAllPages(layout);
     expect(production.measures).toBe(0);
     expect(production.perPage.map((calls, pageIndex) => calls.some((call) =>
-      call.text === ['IX', 'X', 'XI'][pageIndex]))).toEqual([true, true, true]);
+      call.text === 'IX'))).toEqual([true, true, true]);
   });
 
   it('acquires the following cell paragraph in the preceding float wrap context', async () => {

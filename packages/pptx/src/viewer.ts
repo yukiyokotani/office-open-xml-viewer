@@ -3,12 +3,15 @@ import {
   type RenderOptions,
   type PptxTextRunInfo,
 } from './renderer';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
+import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
 import { PptxFindController, type PptxMatchLocation } from './find';
-import { PptxPresentation, type LoadOptions } from './presentation';
+import { elementContextAtRender, PptxPresentation, viewerRenders, type LoadOptions } from './presentation';
+import { renderExtentsOf, type TableExtents } from './table-hit-extents';
 import type { PresentationHandle } from './presentation-handle';
-import { countVisible } from './hidden';
+import { countVisible, resolveHiddenSlideDim, type HiddenSlideMode } from './hidden';
 import type { DimOptions } from './types';
 import {
   type HyperlinkTarget,
@@ -16,6 +19,7 @@ import {
   type FindMatch,
   type FindMatchesOptions,
   type FindQuery,
+  normalizeFindQuery,
   type OoxmlResourceMetrics,
   type ViewerContextMenuEvent,
   type ZoomableViewer,
@@ -25,10 +29,11 @@ import {
   prevZoomStep,
   clampScale,
   fitScale,
-  normalizeFindQuery,
+  defaultDpr,
 } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
+  CanvasLoadingIndicator,
   CanvasOverlayHost,
   CanvasViewerErrorRouter,
   renderCanvasElementOutline,
@@ -49,22 +54,20 @@ import {
   MAX_ELEMENT_TEXT_CHARACTERS,
 } from './element-selection';
 import { renderPptxFocusedSlide } from './focused-view-runtime';
+import { PartFailureDelivery, prepareErrorPlaceholder } from '@silurus/ooxml-core/internal/part-failures';
+import { pptxPartFailureLog, type PptxPartFailure } from './part-failures';
 import {
   subscribePptxLayout,
   type PptxLayoutPublication,
 } from './presentation-layout-events';
-import { createPptxLoadingLayer } from './loading-indicator';
+import { createPptxLoadingIndicator } from './loading-indicator';
 
 const borrowedPresentationOption = Symbol('PptxViewer.borrowedPresentation');
 type InternalPptxViewerOptions = PptxViewerOptions & {
   [borrowedPresentationOption]?: PptxPresentation;
 };
 
-/** How {@link PptxViewer} presents hidden slides (`<p:sld show="0">`). */
-export type HiddenSlideMode = 'show' | 'skip' | 'dim';
-
-/** Default `'dim'` overlay: 60% white (hidden content shows at 40%). */
-const DEFAULT_HIDDEN_DIM: DimOptions = { color: '#ffffff', opacity: 0.6 };
+export type { HiddenSlideMode } from './hidden';
 
 export interface PptxViewerOptions extends Pick<RenderOptions, 'width' | 'dpr' | 'imageResources'>, LoadOptions {
   /** Called when a slide finishes rendering or progressive availability changes. */
@@ -83,6 +86,21 @@ export interface PptxViewerOptions extends Pick<RenderOptions, 'width' | 'dpr' |
    * trap, not a reliably classified OOM.
    */
   onError?: (err: Error) => void;
+  /**
+   * Replacement text for the "Slide N could not be displayed" placeholder of a
+   * slide whose part failed to parse (#1974). Static text, or a function of
+   * the failure evaluated on the main thread (also in worker mode). `detail:
+   * null` hides the detail line. Ignored for healthy slides.
+   */
+  errorPlaceholder?: import('@silurus/ooxml-core').ErrorPlaceholderOption<import('./part-failures').PptxPartFailure>;
+  /**
+   * Called once per loaded presentation for each slide whose part failed to
+   * parse (#1974). Failures known at load are delivered before `load()`
+   * resolves; with `progressiveLayout`, later ones when the slide is reached.
+   * Never routed to `onError`; `load()` still resolves. The same records are
+   * available from `partFailures`.
+   */
+  onPartFailure?: (failure: Readonly<import('./part-failures').PptxPartFailure>) => void;
   /** IX9 zoom contract ({@link ZoomableViewer}) — the clamp range for
    *  {@link PptxViewer.setScale} / `zoomIn` / `zoomOut` / `fitWidth` / `fitPage`,
    *  as user-facing zoom factors (`1` = 100% = the slide at its natural
@@ -124,9 +142,15 @@ export interface PptxViewerOptions extends Pick<RenderOptions, 'width' | 'dpr' |
   /**
    * How hidden slides (`<p:sld show="0">`, §19.3.1.38) are presented:
    * - `'show'` (default): drawn like any other slide.
-   * - `'skip'`: sequential navigation (`nextSlide`/`prevSlide`, initial load)
-   *   jumps over them; absolute indices are unchanged, and an explicit
-   *   `goToSlide(i)` to a hidden slide is still honored.
+   * - `'skip'`: hidden slides are never drawn. Sequential navigation
+   *   (`nextSlide`/`prevSlide`, initial load) jumps over them; `goToSlide(i)`
+   *   (and an internal hyperlink or find match) aimed at a hidden slide lands on
+   *   the next shown slide after it, else the nearest shown slide before it
+   *   (a `previousslide` jump, like `prevSlide`, looks before it first);
+   *   `findText` returns no matches on hidden slides. Absolute indices are
+   *   unchanged. If every slide is hidden there is nothing to skip to, and the
+   *   deck behaves as in `'show'`: the requested slide is drawn and `findText`
+   *   matches every slide.
    * - `'dim'`: drawn under a translucent overlay (PowerPoint thumbnail look).
    *
    * Named to match the {@link PptxViewer.hiddenSlideMode} getter and
@@ -200,12 +224,20 @@ export class PptxViewer implements ZoomableViewer {
   private readonly opts: PptxViewerOptions;
   private currentSlide = 0;
   private _renderedSlide = -1;
+  private _renderedGeneration: number | undefined;
+  /** Table extents of the render on screen (`_renderedSlide`), committed with
+   * it (table-hit-extents.ts). */
+  private _renderedTableExtents: TableExtents | undefined;
   private _hiddenMode: HiddenSlideMode;
+  /** Whether the running find leaves hidden slides out: `'skip'` with at least
+   *  one shown slide. Decided once per find, after layout completes. */
+  private _findSkipsHidden = false;
   private handle: PresentationHandle | null = null;
   private readonly _mode: 'main' | 'worker';
   private readonly renderDispatcher: StaticCanvasRenderDispatcher;
   private readonly errorRouter: CanvasViewerErrorRouter;
   private destroyed = false;
+  private readonly _partFailureDelivery: PartFailureDelivery<PptxPartFailure>;
   private selectionChangeListener: (() => void) | null = null;
   private selectionContextKey = 'null';
   private elementClickListener: ((event: MouseEvent) => void) | null = null;
@@ -213,7 +245,7 @@ export class PptxViewer implements ZoomableViewer {
   private elementContext: PptxElementContext | null = null;
   private elementHitGeneration = 0;
   private readonly elementHitTolerance: number;
-  private readonly _loadingLayer: HTMLSpanElement;
+  private readonly _loadingIndicator: CanvasLoadingIndicator;
   private _layoutUnsubscribe: (() => void) | null = null;
   private readonly _layoutWaiters = new Set<() => void>();
   private _layoutFailed = false;
@@ -273,6 +305,8 @@ export class PptxViewer implements ZoomableViewer {
       this._mode === 'worker' && !opts.enableMediaPlayback,
     );
     this.errorRouter = new CanvasViewerErrorRouter('PptxViewer', opts.onError);
+    prepareErrorPlaceholder(opts.errorPlaceholder);
+    this._partFailureDelivery = new PartFailureDelivery('PptxViewer', opts.onPartFailure, (failure) => failure.slideIndex);
     const overlays = new CanvasOverlayHost(
       this.wrapper,
       opts.enableTextSelection === true,
@@ -281,8 +315,8 @@ export class PptxViewer implements ZoomableViewer {
     this.textLayer = overlays.textLayer;
     this.highlightLayer = overlays.highlightLayer;
     this.elementLayer = overlays.elementLayer;
-    this._loadingLayer = createPptxLoadingLayer(this.wrapper.ownerDocument);
-    this.wrapper.insertBefore(this._loadingLayer, this.elementLayer);
+    this._loadingIndicator = createPptxLoadingIndicator(this.wrapper);
+    this.wrapper.insertBefore(this._loadingIndicator.layer, this.elementLayer);
     if (this.textLayer && (opts.onSelectionContextChange || opts.enableElementSelection)) {
       this.selectionChangeListener = () => this._emitSelectionContextChange();
       this.wrapper.ownerDocument.addEventListener('selectionchange', this.selectionChangeListener);
@@ -301,6 +335,9 @@ export class PptxViewer implements ZoomableViewer {
     this._find = new PptxFindController(
       () => this.slideCount,
       (slide) => this._collectSlideRuns(slide),
+      // 'skip' never draws a hidden slide, so find neither scans nor matches
+      // it, unless every slide is hidden and the deck behaves as in 'show'.
+      (slide) => !(this._findSkipsHidden && this.engine?.isHidden(slide)),
     );
     if (borrowedPresentation) this._bindLayoutPresentation(borrowedPresentation);
   }
@@ -313,6 +350,18 @@ export class PptxViewer implements ZoomableViewer {
    * awaitable method result, so one failure is never delivered twice.
    */
   async load(source: string | ArrayBuffer): Promise<void> {
+    // #1974: a reload stops delivering the committed engine's part failures at
+    // once; the engine committed when it settles is delivered again.
+    const failureLoad = this._partFailureDelivery.beginLoad();
+    try {
+      await this._loadSource(source);
+    } finally {
+      const committed = this.destroyed ? null : this.engine;
+      this._partFailureDelivery.endLoad(failureLoad, committed ? pptxPartFailureLog(committed) : null);
+    }
+  }
+
+  private async _loadSource(source: string | ArrayBuffer): Promise<void> {
     if (this.destroyed) throw new Error('PptxViewer is destroyed');
     if (this.borrowed) {
       throw new Error(
@@ -330,8 +379,10 @@ export class PptxViewer implements ZoomableViewer {
     try {
       const engine = await this.presentationOwner.replace(() => PptxPresentation.load(source, {
         password: this.opts.password,
-        useGoogleFonts: this.opts.useGoogleFonts,
+        ...removedUseGoogleFonts(this.opts),
+        fonts: this.opts.fonts,
         cjkFallback: this.opts.cjkFallback,
+        regionalFormat: this.opts.regionalFormat,
         maxZipEntryBytes: this.opts.maxZipEntryBytes,
         resourceLimits: this.opts.resourceLimits,
         debug: this.opts.debug,
@@ -344,6 +395,8 @@ export class PptxViewer implements ZoomableViewer {
         chartEx: this.opts.chartEx,
         tiff: this.opts.tiff,
         mode: this._mode,
+        ...(this.opts.legacyPpt === undefined ? undefined : { legacyPpt: this.opts.legacyPpt }),
+        ...(this.opts.odp === undefined ? undefined : { odp: this.opts.odp }),
         progressiveLayout: this.opts.progressiveLayout,
         onLayoutProgress: this.opts.onLayoutProgress,
         onLayoutPartial: this.opts.onLayoutPartial,
@@ -355,6 +408,7 @@ export class PptxViewer implements ZoomableViewer {
         this._invalidateElementSelection(false);
         selectionInvalidated = true;
         this.renderDispatcher.begin();
+        invalidatePptxRenderTarget(this.canvas);
         this._invalidateFind();
         this.handle?.destroy();
         this.handle = null;
@@ -368,10 +422,14 @@ export class PptxViewer implements ZoomableViewer {
       // Discard the stale slide's media handle before swapping engines so its RAF
       // loop / object URLs don't outlive the replaced presentation.
       this._bindLayoutPresentation(engine);
+      if (this.destroyed) throw new Error('PptxViewer is destroyed');
+      if (engine !== this.engine) return;
       const navigationGeneration = this._beginNavigation();
       this.currentSlide = await this._initialSlide(navigationGeneration);
       if (navigationGeneration !== this._navigationGeneration || engine !== this.engine) return;
       this._renderedSlide = -1;
+      this._renderedTableExtents = undefined;
+      this._lastReportedSlide = -1;
       // A new presentation invalidates any prior find state.
       this._invalidateFind();
       await this.renderCurrentSlide();
@@ -384,16 +442,31 @@ export class PptxViewer implements ZoomableViewer {
     if (selectionInvalidated && !this.destroyed) this._emitSelectionContextChange();
   }
 
-  /** Navigate to a specific slide (0-indexed). */
+  /**
+   * Navigate to a specific slide (0-indexed; out-of-range indices clamp). With
+   * `hiddenSlideMode: 'skip'` a hidden target is replaced by the next shown
+   * slide after it, else the nearest shown slide before it (see
+   * {@link PptxViewerOptions.hiddenSlideMode}).
+   */
   async goToSlide(index: number): Promise<void> {
     const generation = this._beginNavigation();
     await this._goToSlide(index, generation);
   }
 
-  private async _goToSlide(index: number, generation: number): Promise<void> {
+  /** `backward`: a `previousslide` jump, whose hidden target resolves to the
+   *  nearest shown slide before it first. */
+  private async _goToSlide(index: number, generation: number, backward = false): Promise<void> {
     if (generation !== this._navigationGeneration) return;
     if (!this.engine || this.slideCount === 0) return;
-    const next = Math.max(0, Math.min(index, this.slideCount - 1));
+    let next = Math.max(0, Math.min(index, this.slideCount - 1));
+    if (this._hiddenMode === 'skip') {
+      const shown = await this._nearestShownSlide(next, generation, backward);
+      if (generation !== this._navigationGeneration) return;
+      // `undefined`: every slide is hidden, so the target is drawn as in 'show'
+      // (as the initial load does). `null`: the slide never became available;
+      // the render below reports that exactly as before.
+      if (typeof shown === 'number') next = shown;
+    }
     const changed = next !== this.currentSlide;
     if (changed) this._invalidateElementSelection(false);
     this.currentSlide = next;
@@ -420,16 +493,50 @@ export class PptxViewer implements ZoomableViewer {
     const engine = this.engine;
     const from = this.currentSlide;
     if (this._hiddenMode !== 'skip' || !engine) return from + dir;
-    for (let i = from + dir; i >= 0 && i < this.slideCount; i += dir) {
+    const found = await this._scanShown(from + dir, dir, generation);
+    return typeof found === 'number' ? found : from;
+  }
+
+  /**
+   * First non-hidden slide from `start` (inclusive) in direction `dir`, waiting
+   * for progressively laid-out slides. `undefined` when there is none; `null`
+   * when the scan was superseded or a slide never became available.
+   */
+  private async _scanShown(
+    start: number,
+    dir: 1 | -1,
+    generation: number,
+  ): Promise<number | undefined | null> {
+    const engine = this.engine;
+    if (!engine) return null;
+    for (let i = start; i >= 0 && i < this.slideCount; i += dir) {
       if (i >= engine.availableSlideCount) {
         if (!engine.layoutComplete) this._setLoading(true);
         if (!await this._waitForSlide(engine, i, () => generation === this._navigationGeneration)) {
-          return from;
+          return null;
         }
       }
       if (!engine.isHidden(i)) return i;
     }
-    return from;
+    return undefined;
+  }
+
+  /** Skip-mode target for an absolute jump: `index` itself when shown, else the
+   *  next shown slide after it, else the nearest shown slide before it (the
+   *  same direction preference as {@link setHiddenSlideMode}). */
+  private async _nearestShownSlide(
+    index: number,
+    generation: number,
+    backward = false,
+  ): Promise<number | undefined | null> {
+    if (backward) {
+      const before = await this._scanShown(index, -1, generation);
+      if (before !== undefined) return before;
+      return await this._scanShown(index + 1, 1, generation);
+    }
+    const forward = await this._scanShown(index, 1, generation);
+    if (forward !== undefined) return forward;
+    return await this._scanShown(index - 1, -1, generation);
   }
 
   /** Initial slide for load() / mode switch: skip mode lands on a visible one. */
@@ -447,18 +554,21 @@ export class PptxViewer implements ZoomableViewer {
 
   /** Resolved `'dim'` overlay (defaults merged with the `hiddenSlideDim` option). */
   private _dim(): DimOptions {
-    return {
-      color: this.opts.hiddenSlideDim?.color ?? DEFAULT_HIDDEN_DIM.color,
-      opacity: this.opts.hiddenSlideDim?.opacity ?? DEFAULT_HIDDEN_DIM.opacity,
-    };
+    return resolveHiddenSlideDim(this.opts.hiddenSlideDim);
   }
 
   /**
    * Switch the hidden-slide mode at runtime and re-render. Entering `'skip'`
-   * while on a hidden slide advances to the nearest visible slide.
+   * while on a hidden slide advances to the nearest visible slide. Entering or
+   * leaving `'skip'` changes which slides find may match, so it clears the
+   * current search (matches, active match and highlights); call
+   * {@link findText} again.
    */
   async setHiddenSlideMode(mode: HiddenSlideMode): Promise<void> {
     const generation = this._beginNavigation();
+    // Entering or leaving 'skip' changes which slides find may match, so the
+    // current find (and its highlights) is cleared; call findText again.
+    if ((this._hiddenMode === 'skip') !== (mode === 'skip')) this._invalidateFind();
     this._hiddenMode = mode;
     let next = this.currentSlide;
     if (mode === 'skip' && this.engine) {
@@ -493,6 +603,12 @@ export class PptxViewer implements ZoomableViewer {
 
   get slideIndex(): number { return this.currentSlide; }
   get slideCount(): number { return this.engine?.slideCount ?? 0; }
+
+  /** Slides of the loaded presentation whose part failed to parse (#1974);
+   *  `[]` before load and after destroy. */
+  get partFailures(): readonly PptxPartFailure[] {
+    return this.destroyed ? [] : this.engine?.partFailures ?? [];
+  }
   /** Number of opening slides currently paintable under progressive layout. */
   get availableSlideCount(): number { return this.engine?.availableSlideCount ?? this.slideCount; }
   /** Whether all slides are paintable. */
@@ -616,8 +732,11 @@ export class PptxViewer implements ZoomableViewer {
     if (!engine) return;
     const slide = this.currentSlide;
     const progressGeneration = ++this._renderProgressGeneration;
-    this._setLoading(slide >= this.availableSlideCount && !this.layoutComplete);
     const generation = this.renderDispatcher.begin();
+    // The next slide can still be waiting for progressive layout. Retire any
+    // earlier canvas writer before waiting for this slide to become available.
+    invalidatePptxRenderTarget(this.canvas);
+    this._setLoading(slide >= this.availableSlideCount && !this.layoutComplete);
     try {
       if (slide >= engine.availableSlideCount) {
         const ready = await this._waitForSlide(
@@ -628,13 +747,13 @@ export class PptxViewer implements ZoomableViewer {
             engine === this.engine &&
             slide === this.currentSlide,
         );
-        if (!ready) return;
+        if (!ready || !this.renderDispatcher.isCurrent(generation)) return;
       }
       const dim = this._hiddenMode === 'dim' && engine.isHidden(slide)
         ? this._dim()
         : undefined;
       const targetWidth = this._targetWidth();
-      const dpr = this.opts.dpr ?? (window.devicePixelRatio || 1);
+      const dpr = this.opts.dpr ?? defaultDpr();
       const scale = targetWidth / engine.slideWidth;
       const cssHeight = Math.round(engine.slideHeight * scale);
       this.canvas.style.width = `${targetWidth}px`;
@@ -651,20 +770,27 @@ export class PptxViewer implements ZoomableViewer {
       // `onTextRun`), so both modes populate the same `runs` array.
       const runs: PptxTextRunInfo[] = [];
       const onTextRun = (r: PptxTextRunInfo) => runs.push(r);
+      const commitBase = (extents: TableExtents | undefined) => {
+        this._renderedSlide = slide;
+        this._renderedGeneration = generation;
+        this._renderedTableExtents = extents;
+      };
 
       if (this.opts.enableMediaPlayback) {
         // presentSlide supports both modes (worker: base off-thread, video
         // overlay composited on the main thread).
-        const handle = await engine.presentSlide(this.canvas, slide, {
+        const handle = await viewerRenders.presentSlide(engine, this.canvas, slide, {
           width: targetWidth,
           dpr,
           imageResources: this.opts.imageResources,
           dim,
           onTextRun,
+          onBaseCommitted: commitBase,
+          ...(this.opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this.opts.errorPlaceholder }),
           onError: (error) => {
             if (this.renderDispatcher.isCurrent(generation)) this._reportRenderError(error);
           },
-        });
+        }, () => this.renderDispatcher.isCurrent(generation));
         if (!this.renderDispatcher.isCurrent(generation)) {
           handle.destroy();
           return;
@@ -676,20 +802,29 @@ export class PptxViewer implements ZoomableViewer {
           this.canvas,
           slide,
           'worker',
-          { width: targetWidth, dpr, imageResources: this.opts.imageResources, dim, onTextRun },
+          {
+            width: targetWidth, dpr, imageResources: this.opts.imageResources, dim, onTextRun,
+            ...(this.opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this.opts.errorPlaceholder }),
+          },
         );
+        // Read before the commit, which may consume the bitmap.
+        const bitmapExtents = renderExtentsOf(bmp);
         if (!this.renderDispatcher.commitBitmap(generation, bmp)) return;
+        commitBase(bitmapExtents);
       } else {
         await renderPptxFocusedSlide(
           this.engine,
           this.canvas,
           slide,
           'main',
-          { width: targetWidth, dpr, imageResources: this.opts.imageResources, onTextRun, dim },
+          {
+            width: targetWidth, dpr, imageResources: this.opts.imageResources, onTextRun, dim,
+            ...(this.opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this.opts.errorPlaceholder }),
+          },
         );
         if (!this.renderDispatcher.isCurrent(generation)) return;
+        commitBase(renderExtentsOf(this.canvas));
       }
-      this._renderedSlide = slide;
       this._emitSlideChange(true);
       // IX6 — identical overlay build for both modes: the run geometry the worker
       // shipped is the same shape `onTextRun` emits in main mode.
@@ -731,9 +866,12 @@ export class PptxViewer implements ZoomableViewer {
       },
       (error) => this._reportRenderError(error),
     );
+    // Engine commit: replay this presentation's part failures (#1974).
+    this._partFailureDelivery.attach(pptxPartFailureLog(presentation));
   }
 
   private _unbindLayoutPresentation(): void {
+    this._partFailureDelivery.attach(null);
     this._layoutUnsubscribe?.();
     this._layoutUnsubscribe = null;
     this._layoutFailed = false;
@@ -764,7 +902,9 @@ export class PptxViewer implements ZoomableViewer {
       );
       return;
     }
-    if (this._renderedSlide !== this.currentSlide) return;
+    // Layout updates follow the first slide-change notification, which still
+    // waits for media setup even though the base is already selectable.
+    if (this._lastReportedSlide !== this.currentSlide) return;
     this._emitSlideChange();
   }
 
@@ -816,7 +956,7 @@ export class PptxViewer implements ZoomableViewer {
   }
 
   private _setLoading(loading: boolean): void {
-    this._loadingLayer.style.display = loading ? 'flex' : 'none';
+    this._loadingIndicator.setLoading(loading);
   }
 
   /** Draw the find-highlight boxes for the current slide from its runs. */
@@ -859,13 +999,14 @@ export class PptxViewer implements ZoomableViewer {
   }
 
   /**
-   * IX2 — find every occurrence of `query` across all slides and highlight them
-   * (a soft box per match on the highlight overlay). Returns every match in
-   * document order, each tagged with its `{ slide }` (0-based). Case-insensitive
-   * by default; pass `{ caseSensitive: true }` for an exact match.
+   * IX2 — find every occurrence of `query` and highlight them (a soft box per
+   * match on the highlight overlay). Returns every match in document order, each
+   * tagged with its `{ slide }` (0-based). Case-insensitive by default; pass
+   * `{ caseSensitive: true }` for an exact match.
    *
-   * Scans all slides (each rendered once offscreen to read its text; the visible
-   * slide reuses its on-screen render). IX6 — works in BOTH `mode: 'main'` and
+   * Scans every slide, except that with `hiddenSlideMode: 'skip'` hidden slides
+   * are neither scanned nor matched unless every slide is hidden (each scanned slide is rendered once
+   * offscreen to read its text; the visible slide reuses its on-screen render). IX6 — works in BOTH `mode: 'main'` and
    * `mode: 'worker'`: in worker mode each slide's run geometry is collected
    * off-thread and shipped back, so find returns the same matches on the same
    * code path. An empty query clears the find.
@@ -874,11 +1015,10 @@ export class PptxViewer implements ZoomableViewer {
     query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<PptxMatchLocation>[]> {
-    const terms = normalizeFindQuery(query);
     const engine = this.engine;
     if (!engine) return [];
     const generation = ++this._findGeneration;
-    if (terms.length === 0) {
+    if (normalizeFindQuery(query).length === 0) {
       this._find.invalidate();
       this._redrawHighlights();
       return [];
@@ -889,6 +1029,7 @@ export class PptxViewer implements ZoomableViewer {
       );
     }
     if (this.destroyed || generation !== this._findGeneration || engine !== this.engine) return [];
+    this._findSkipsHidden = this._hiddenMode === 'skip' && this.visibleSlideCount > 0;
     const matches = await this.errorRouter.ownAwaitable(() => this._find.find(query, opts));
     if (this.destroyed || generation !== this._findGeneration || engine !== this.engine) return [];
     this._redrawHighlights();
@@ -989,7 +1130,10 @@ export class PptxViewer implements ZoomableViewer {
       return;
     }
     if (enriched.slideIndex !== undefined) {
-      void this.goToSlide(enriched.slideIndex).catch((error) => this._reportRenderError(error));
+      const backward = isBackwardSlideJump(enriched.ref);
+      const generation = this._beginNavigation();
+      void this._goToSlide(enriched.slideIndex, generation, backward)
+        .catch((error) => this._reportRenderError(error));
     }
   }
 
@@ -1108,6 +1252,9 @@ export class PptxViewer implements ZoomableViewer {
       return this.destroyed ? null : this.getSelectionContext();
     }
     if (!this.opts.enableElementSelection) return this.getSelectionContext();
+    // Hit test only after the current render has committed its pixels and extents.
+    const renderedGeneration = this._renderedGeneration;
+    if (renderedGeneration === undefined || !this.renderDispatcher.isCurrent(renderedGeneration)) return null;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       this._invalidateElementSelection();
@@ -1120,24 +1267,25 @@ export class PptxViewer implements ZoomableViewer {
       return null;
     }
     const generation = ++this.elementHitGeneration;
-    const slideIndex = this.currentSlide;
+    const slideIndex = this._renderedSlide;
     const point = {
       x: localX / rect.width * engine.slideWidth,
       y: localY / rect.height * engine.slideHeight,
     };
     let context: PptxElementContext | null;
     try {
-      context = await engine.getElementContextAt(slideIndex, point, {
+      // Grown tables are hit by the render on screen.
+      context = await elementContextAtRender(engine, slideIndex, point, {
         tolerance: this.elementHitTolerance / rect.width * engine.slideWidth,
         maxTextCharacters: MAX_ELEMENT_TEXT_CHARACTERS,
-      });
+      }, this._renderedTableExtents);
     } catch (error) {
       if (this.destroyed || generation !== this.elementHitGeneration ||
-        slideIndex !== this.currentSlide || engine !== this.engine) return null;
+        !this.renderDispatcher.isCurrent(renderedGeneration) || engine !== this.engine) return null;
       throw error;
     }
     if (this.destroyed || generation !== this.elementHitGeneration ||
-      slideIndex !== this.currentSlide || engine !== this.engine) return null;
+      !this.renderDispatcher.isCurrent(renderedGeneration) || engine !== this.engine) return null;
     // Keep consumer callback exceptions outside the engine-error path. They are
     // application failures, not presentation/render failures.
     this._setElementContext(context);
@@ -1161,6 +1309,7 @@ export class PptxViewer implements ZoomableViewer {
     // too so a load() still in flight is treated as superseded and its engine is
     // cleaned up rather than installed onto a torn-down viewer.
     this.errorRouter.close();
+    this._partFailureDelivery.close();
     this.renderDispatcher.destroy();
     invalidatePptxRenderTarget(this.canvas);
     this.handle?.destroy();

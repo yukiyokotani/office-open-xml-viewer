@@ -188,6 +188,20 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
     expect(g?.style).toBe('#FF0000');
   });
 
+  // Word's PDF: black from a luma of 60 on. The shared picker (128), which
+  // run shading keeps, would paint all but the last of these white.
+  it.each([
+    ['3B3B3B', '#FFFFFF', '#FFFFFF'], ['3C3C3C', '#000000', '#FFFFFF'],
+    ['C00000', '#FFFFFF', '#FFFFFF'], ['0070C0', '#000000', '#FFFFFF'],
+    ['008000', '#000000', '#FFFFFF'], ['C0C0C0', '#000000', '#000000'],
+  ])('changes automatic text at a luma of 60 on cell and paragraph shading (%s)', async (fill, onShading, onRun) => {
+    const glyphs = await renderGlyphs([
+      cell([cellPara(textRun('C'))], fill), cell([cellPara(textRun('P'), fill)], null),
+      cell([cellPara(textRun('R', { background: fill }))], null),
+    ]);
+    expect(glyphs.map((x) => [x.text, x.style])).toEqual([['C', onShading], ['P', onShading], ['R', onRun]]);
+  });
+
   it('prefers RUN shading over cell shading for the auto contrast (run fill wins)', async () => {
     // A run-level light `<w:shd>` inside a dark cell: the background immediately
     // behind the glyphs is the RUN fill, so auto contrasts against THAT (stays
@@ -198,5 +212,46 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
     const g = glyphs.find((x) => x.text.includes('W'));
     expect(g).toBeDefined();
     expect(g?.style).toBe('#000000');
+  });
+  it('contrasts automatic text with a highlight that covers dark run shading', async () => {
+    // §17.3.2.15 highlight paints over §17.3.2.32 run shading, so the
+    // visible colour behind the glyphs is the white highlight.
+    const g = (await renderGlyphs([
+      cell([cellPara(textRun('H', { colorAuto: true, background: '000000', highlight: 'white' }))], null),
+    ])).find((x) => x.text.includes('H'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#000000');
+  });
+  it('keeps automatic text black on a pct50 #7F7F7F auto-fill composite (docx-037 Word PDFs)', async () => {
+    const run = {
+      ...textRun('P', { colorAuto: true, background: '7F7F7F' }),
+      __typographyAcquisition: { autoFillShading: true },
+    } as DocxTextRun;
+    const g = (await renderGlyphs([cell([cellPara(run)], null)])).find((x) => x.text.includes('P'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#000000');
+  });
+
+  it('keeps the shared contrast picker on an explicit #7F7F7F fill', async () => {
+    const g = (await renderGlyphs([
+      cell([cellPara(textRun('Q', { colorAuto: true, background: '7F7F7F' }))], null),
+    ])).find((x) => x.text.includes('Q'));
+    expect(g).toBeDefined();
+    expect(g?.style).toBe('#FFFFFF');
+  });
+  it('does not merge a composite run with an equal explicit fill run', async () => {
+    const composite = {
+      ...textRun('AAA', { colorAuto: true, background: '7F7F7F' }),
+      __typographyAcquisition: { autoFillShading: true },
+    } as DocxTextRun;
+    const para = cellPara(composite);
+    para.runs = [
+      ...para.runs,
+      { type: 'text', ...textRun('BBB', { colorAuto: true, background: '7F7F7F' }) } as DocParagraph['runs'][number],
+    ];
+    const glyphs = await renderGlyphs([cell([para], null)]);
+    // (FORMATTING_SEAM_NO_BREAK: the two runs are one text, drawn once in
+    // each run's colour over that run's stretch.)
+    expect(glyphs.map((x) => [x.text, x.style])).toEqual([['AAABBB', '#000000'], ['AAABBB', '#FFFFFF']]);
   });
 });

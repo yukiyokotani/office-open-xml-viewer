@@ -15,7 +15,7 @@
   <div id="main-host"></div>
   <div id="worker-host"></div>
   <script type="module">
-    import { DocxViewer } from '/src/index.ts';
+    import { DocxViewer, googleFonts } from '/src/index.ts';
 
     const params = new URLSearchParams(location.search);
     const name = params.get('docx') ?? 'demo/sample-1';
@@ -28,10 +28,6 @@
     // OffscreenCanvas cannot spuriously fail an exact-equality assertion. The
     // run GEOMETRY is computed identically in both modes (same renderer), so the
     // rounded boxes must match exactly.
-    const layersOf = (host) => {
-      const wrapper = host.querySelector('div'); // the viewer's positioned wrapper
-      return wrapper ? [...wrapper.children].filter((c) => c.tagName === 'DIV') : [];
-    };
     // Read RESOLVED pixel geometry (getBoundingClientRect), relative to the
     // wrapper's top-left, rather than parsing the inline `style.left` string.
     // The overlay coordinates are CSS PERCENTAGES (so the overlay tracks a canvas
@@ -39,10 +35,9 @@
     // follow the zoom if read verbatim. The laid-out px position DOES follow the
     // zoom (page geometry px = pt × scale), which is what this spec asserts, and
     // is identical whether the CSS is px or %.
-    const wrapperRect = (host) => host.querySelector('div').getBoundingClientRect();
-    // Wrapper stacking order: [canvas, textLayer, highlightLayer].
+    const wrapperRect = (host) => host.querySelector('canvas').parentElement.getBoundingClientRect();
     const serializeOverlay = (host) => {
-      const layer = layersOf(host)[0];
+      const layer = host.querySelector('[data-overlay="text"]');
       const spans = layer ? [...layer.querySelectorAll('span')] : [];
       const wr = wrapperRect(host);
       return spans.map((s) => {
@@ -54,11 +49,10 @@
         };
       });
     };
-    // IX2 highlight boxes (absolutely positioned divs in the LAST layer). Read
+    // IX2 highlight boxes (absolutely positioned divs in the highlight layer). Read
     // resolved px relative to the wrapper.
     const serializeHighlights = (host) => {
-      const layers = layersOf(host);
-      const layer = layers[layers.length - 1];
+      const layer = host.querySelector('[data-overlay="highlight"]');
       const boxes = layer ? [...layer.children] : [];
       const wr = wrapperRect(host);
       return boxes.map((b) => {
@@ -90,7 +84,8 @@
         mode,
         width,
         enableTextSelection: true,
-        useGoogleFonts: true,
+        enableElementSelection: true,
+        fonts: [googleFonts()],
       });
       await viewer.load(buf);
       // findText scans every page; findNext navigates to the first match's page

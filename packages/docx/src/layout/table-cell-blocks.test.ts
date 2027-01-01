@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CellElement, DocParagraph, DocTable, DocTableCell } from '../types.js';
+import type { CellElement, DocTable, DocTableCell } from '../types.js';
 import type { FlowFragment } from './flow-fragment.js';
 import type { ParagraphLayout, TableLayout } from './types.js';
 import { acquireTableCellBlocks, resolveRetainedCellBlockPlacement } from './table-cell-blocks.js';
@@ -87,6 +87,7 @@ describe('table cell block acquisition', () => {
       outerState: { yPt: 99 }, sourcePath: [0, 0],
     }, {
       resolveContentWidthPt: (_cell, _table, totalWidthPt) => totalWidthPt - 10,
+      splitsChangedBorderBox: () => false,
       createCellState: (_outerState, contentWidthPt) => ({ yPt: 0, contentWidthPt }),
       acquireParagraph: (state, _paragraph, contentWidthPt, path) => {
         events.push(`p:${path.join('.')}:${state.yPt}:${contentWidthPt}`);
@@ -142,6 +143,7 @@ describe('table cell block acquisition', () => {
       outerState: { yPt: 0 }, sourcePath: [0, 0],
     }, {
       resolveContentWidthPt: (_cell, _table, widthPt) => widthPt,
+      splitsChangedBorderBox: () => false,
       createCellState: () => ({ yPt: 0 }),
       acquireParagraph: (state, para, _widthPt, path, edges?: unknown) => {
         decisions.push([(para.runs[0] as { text: string }).text, edges]);

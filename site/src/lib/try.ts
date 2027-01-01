@@ -11,7 +11,7 @@ import {
   DocxScrollViewer,
   type DocxScrollViewerOptions,
 } from '@silurus/ooxml-docx';
-import { XlsxSheetViewer, XlsxViewer } from '@silurus/ooxml-xlsx';
+import { XlsxSheetViewer, XlsxViewer, googleFonts } from '@silurus/ooxml-xlsx';
 import { math } from '../../../src/math';
 import { threeD } from '../../../src/three-d';
 import { regionMap } from '../../../src/region-map';
@@ -101,10 +101,21 @@ export async function renderFile(
     ext !== 'docx'
     && ext !== 'xlsx'
     && ext !== 'pptx'
+    && ext !== 'doc'
+    && ext !== 'xls'
+    && ext !== 'ppt'
+    && ext !== 'odt'
+    && ext !== 'ott'
+    && ext !== 'ods'
+    && ext !== 'ots'
+    && ext !== 'odp'
+    && ext !== 'otp'
     && ext !== 'csv'
     && ext !== 'tsv'
   ) {
-    throw new Error('Unsupported file — choose a .docx, .xlsx or .pptx file.');
+    throw new Error(
+      'Unsupported file — choose .docx, .xlsx or .pptx, or experimental .doc, .xls, .ppt, .odt, .ods or .odp.',
+    );
   }
 
   if ((ext === 'csv' || ext === 'tsv') && file.size > MAX_DELIMITED_TEXT_FILE_BYTES) {
@@ -115,15 +126,38 @@ export async function renderFile(
   assertCurrentRender(generation);
   stage.innerHTML = '';
 
-  if (ext === 'xlsx') {
+  // Only Try Yours opts in, and only the selected binary family is imported.
+  // Source modules and reader WASM remain URL assets loaded on a structural claim.
+  const legacyDoc = ext === 'doc'
+    ? (await import('@silurus/ooxml-legacy-office/doc')).legacyDoc
+    : undefined;
+  const legacyXls = ext === 'xls'
+    ? (await import('@silurus/ooxml-legacy-office/xls')).legacyXls
+    : undefined;
+  const legacyPpt = ext === 'ppt'
+    ? (await import('@silurus/ooxml-legacy-office/ppt')).legacyPpt
+    : undefined;
+  // OpenDocument follows the same rule: one reader per selected family
+  // (templates share their document's reader), nothing at page load.
+  const isOdt = ext === 'odt' || ext === 'ott';
+  const isOds = ext === 'ods' || ext === 'ots';
+  const isOdp = ext === 'odp' || ext === 'otp';
+  const odt = isOdt ? (await import('@silurus/ooxml-opendocument/odt')).odt : undefined;
+  const ods = isOds ? (await import('@silurus/ooxml-opendocument/ods')).ods : undefined;
+  const odp = isOdp ? (await import('@silurus/ooxml-opendocument/odp')).odp : undefined;
+  assertCurrentRender(generation);
+
+  if (ext === 'xlsx' || ext === 'xls' || isOds) {
     const host = document.createElement('div');
     host.className = 'lv-xlsx';
     stage.appendChild(host);
     const viewer = new XlsxViewer(host, {
       mode: 'main',
-      useGoogleFonts: true,
+      fonts: [googleFonts()],
       showZoomSlider: true,
       comments: false,
+      ...(legacyXls === undefined ? {} : { legacyXls }),
+      ...(ods === undefined ? {} : { ods }),
       math,
       ...fullRenderers,
     });
@@ -151,7 +185,7 @@ export async function renderFile(
     stage.appendChild(host);
     const viewer = new XlsxSheetViewer(canvas, {
       mode: 'main',
-      useGoogleFonts: true,
+      fonts: [googleFonts()],
       comments: false,
       math,
       ...fullRenderers,
@@ -170,7 +204,7 @@ export async function renderFile(
     return { format: 'xlsx', units: 0, unitLabel: 'sheet' };
   }
 
-  if (ext === 'pptx') {
+  if (ext === 'pptx' || ext === 'ppt' || isOdp) {
     const host = scrollViewerHost(stage);
     let viewer!: PptxScrollViewer;
     const viewerOptions: PptxScrollViewerOptions = {
@@ -182,8 +216,10 @@ export async function renderFile(
       enableZoom: true,
       zoomMin: MIN_SCALE,
       pageShadow: false,
-      useGoogleFonts: true,
+      fonts: [googleFonts()],
       comments: false,
+      ...(legacyPpt === undefined ? {} : { legacyPpt }),
+      ...(odp === undefined ? {} : { odp }),
       math,
       // Keep progressive preflight and paint off the UI thread while the user
       // scrolls through slides that are still becoming available.
@@ -247,8 +283,10 @@ export async function renderFile(
     enableZoom: true,
     zoomMin: MIN_SCALE,
     pageShadow: false,
-    useGoogleFonts: true,
+    fonts: [googleFonts()],
     comments: false,
+    ...(legacyDoc === undefined ? {} : { legacyDoc }),
+    ...(odt === undefined ? {} : { odt }),
     math,
     // Keep progressive pagination and painting off the UI thread so scrolling
     // remains responsive while later pages are still being prepared.
@@ -322,18 +360,16 @@ export function prewarmEngines(): void {
   const sample = (f: string) => `${base}samples/${f}`.replace(/([^:])\/\/+/g, '$1/');
 
   const run = (): void => {
-    // Fonts are intentionally disabled here. Prewarming should prime only the
-    // parser binaries; downloading fonts used by bundled samples would compete
-    // with (and may be irrelevant to) the user's own file.
+    // No `fonts` sources here, so no font is downloaded. Prewarming should
+    // prime only the parser binaries; fonts used by bundled samples would
+    // compete with (and may be irrelevant to) the user's own file.
     void PptxPresentation.load(sample('sample-1.pptx'), {
-      useGoogleFonts: false,
       mode: 'main',
       ...fullRenderers,
     })
       .then((d) => d.destroy())
       .catch(() => {});
     void DocxDocument.load(sample('sample-1.docx'), {
-      useGoogleFonts: false,
       mode: 'main',
       ...fullRenderers,
     })
@@ -343,7 +379,6 @@ export function prewarmEngines(): void {
     // DOM, then dispose. The parse + one render warms the xlsx WASM engine.
     const host = document.createElement('div');
     const v = new XlsxViewer(host, {
-      useGoogleFonts: false,
       mode: 'main',
       ...fullRenderers,
     });

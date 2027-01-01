@@ -3,6 +3,7 @@
 
 import type { MathNode } from './math';
 import type { Duotone } from '../image/duotone';
+import type { BlipEffect } from '../image/blip-effects';
 import type { SrcRect } from '../image/crop';
 
 export type PathCmd =
@@ -119,7 +120,9 @@ export interface ImageFill {
   svgImagePath?: string;
   /** MIME type of the blip at {@link ImageFill.imagePath} (e.g. `image/png`). */
   mimeType: string;
-  /** `<a:blipFill@dpi>` used to convert native image pixels to a physical tile size. */
+  /** DPI that converts native image pixels to a physical tile size; without one
+   * the picture's own applies. A PPTX shape, table or background fill has none:
+   * PowerPoint ignores `<a:blipFill@dpi>`. */
   dpi?: number;
   /** `<a:blipFill@rotWithShape>`; absence is preserved because the schema has no default. */
   rotWithShape?: boolean;
@@ -147,6 +150,12 @@ export interface ImageFill {
    * the picture-FILL path (§20.1.8.14) by issue #889.
    */
   duotone?: Duotone;
+  /**
+   * CT_Blip pixel effects (§20.1.8.13: grayscl, biLevel, clrChange) in
+   * document order, with a `duotone` entry marking where {@link duotone}
+   * applies. Absent when the blip carries none of them.
+   */
+  blipEffects?: BlipEffect[];
 }
 
 export interface Shadow {
@@ -259,9 +268,11 @@ export interface TextBody {
   paragraphs: Paragraph[];
   /** Default pt size from lstStyle (overrides renderer default when present) */
   defaultFontSize: number | null;
-  /** Inherited bold from layout/master defRPr (null = not set, use false as final default) */
+  /** Bold of the whole body, set by a table style only; list-style bold is per
+   *  paragraph (`defBold` / `defItalic`). null = not set. */
   defaultBold: boolean | null;
-  /** Inherited italic from layout/master defRPr (null = not set, use false as final default) */
+  /** Italic of the whole body, set by a table style only; list-style italic is per
+   *  paragraph (`defBold` / `defItalic`). null = not set. */
   defaultItalic: boolean | null;
   /** Text insets in EMU (defaults: lIns=rIns=91440, tIns=bIns=45720) */
   lIns: number;
@@ -285,6 +296,11 @@ export interface TextBody {
   /** `<a:normAutofit lnSpcReduction>` — stored line-spacing reduction fraction
    *  (e.g. 0.20 for `lnSpcReduction="20000"`). Null/absent when not stored. */
   lnSpcReduction?: number | null;
+  /**
+   * ODF `style:shrink-to-fit` without a stored scale (model sources only):
+   * shrink the font until the text fits the frame, as LibreOffice does.
+   */
+  shrinkOnOverflow?: boolean;
   /**
    * `<a:bodyPr numCol>` (ECMA-376 §20.1.10.34) — number of text columns inside
    * the shape. Defaults to 1; values > 1 cause the renderer to flow paragraphs
@@ -331,8 +347,19 @@ export interface Paragraph {
   marR: number;
   /** First-line indent in EMU (negative = hanging indent) */
   indent: number;
+  /** `<a:spcBef><a:spcPts>` in hundredths of a point. */
   spaceBefore: number | null;
+  /** `<a:spcAft><a:spcPts>` in hundredths of a point. */
   spaceAfter: number | null;
+  /**
+   * `<a:spcBef><a:spcPct>` (ECMA-376 §21.1.2.2.10, §21.1.2.3.11) in
+   * thousandths of a percent of the text size of the paragraph's first line
+   * (100000 = one line). Absent unless the effective choice is a percentage;
+   * never set together with `spaceBefore`.
+   */
+  spaceBeforePct?: number;
+  /** `<a:spcAft><a:spcPct>` (ECMA-376 §21.1.2.2.9), same unit, of the last line. */
+  spaceAfterPct?: number;
   spaceLine: SpaceLine | null;
   /** List nesting level (0–8) */
   lvl: number;
@@ -351,6 +378,9 @@ export interface Paragraph {
    */
   rtl?: boolean;
   runs: TextRun[];
+  /** Effective endParaRPr insertion formatting; never paints over existing runs.
+   *  Run properties only: the parser emits no `type` discriminant here. */
+  endRunProperties?: Omit<TextRunData, 'type'>;
 }
 
 export type TextRun = TextRunData | LineBreak | EquationRun;
@@ -361,10 +391,13 @@ export type TextRun = TextRunData | LineBreak | EquationRun;
  * PowerPoint stores these as `a14:m` inside `mc:AlternateContent`.
  */
 export interface EquationRun {
+  /** Plain text retained from an inline MCE Fallback; used on conversion failure. */
+  fallbackText?: string;
   type: 'math';
   /** Parsed OMML node list. */
   nodes: MathNode[];
-  /** True for block (`m:oMathPara`) math, false for inline (`m:oMath`). */
+  /** True for an equation set as a display. In a presentation that is one with
+   *  nothing else on its line; beside text an `m:oMathPara` is set inline. */
   display: boolean;
   /** Paragraph default run size in pt, if declared; absent → renderer inherits. */
   fontSize?: number | null;
@@ -374,6 +407,8 @@ export interface EquationRun {
 
 export interface TextRunData {
   type: 'text';
+  /** PowerPoint hlinkClr="tx" extension: hyperlink keeps the authored text fill. */
+  hyperlinkUsesTextFill?: boolean;
   text: string;
   /** null = not set, inherit from paragraph/body defaults */
   bold: boolean | null;
@@ -391,10 +426,16 @@ export interface TextRunData {
    */
   underlineStyle?: string;
   /**
-   * Underline-only colour from rPr > uFill (ECMA-376 §21.1.2.3.12). Absent
-   * means the underline follows the text colour (uFillTx default).
+   * Solid underline colour from rPr > uFill (ECMA-376 §21.1.2.3.12).
+   * Absent also covers patterned uFill and uFillTx, which follows glyph paint.
    */
   underlineColor?: string;
+  /** Explicit DrawingML rPr > uFill paint; uFillTx follows the glyph fill. */
+  underlineFill?: Fill;
+  /** Explicit a:uLn line width/paint, independent of the glyph fill. */
+  underlineLine?: TextOutline;
+  /** Explicit a:uLn/a:noFill suppresses the underline stroke. */
+  underlineLineNoFill?: boolean;
   /** True when rPr strike is sngStrike or dblStrike. */
   strikethrough: boolean;
   /**
@@ -406,13 +447,22 @@ export interface TextRunData {
   /** Font size in points */
   fontSize: number | null;
   color: string | null;
+  /** Patterned glyph fill from DrawingML rPr/defRPr (ECMA-376 §21.1.2.3.9). */
+  patternFill?: PatternFill;
+  /** Complete resolved DrawingML glyph-fill choice; patternFill remains the canvas adapter. */
+  glyphFill?: Fill;
+  /** Explicit DrawingML text noFill hides glyphs but preserves advance. */
+  noFill?: boolean;
   fontFamily: string | null;
   /**
    * East Asian font family from rPr > a:ea (ECMA-376 §21.1.2.3.3),
-   * resolved through the theme. Renderer uses this for CJK glyphs when
-   * present; absent means CJK falls back to fontFamily.
+   * resolved through the theme. PPTX resolves theme tokens with the run
+   * language's theme script font and leaves this absent when the slot has
+   * no face (the renderer then applies PowerPoint's application default).
    */
   fontFamilyEa?: string;
+  /** Complex-script font from rPr > cs, after the DrawingML style cascade. */
+  fontFamilyCs?: string;
   /**
    * Symbol font family from rPr > a:sym (ECMA-376 §21.1.2.3.10), resolved
    * through the theme. PowerPoint stores symbol-font glyphs as Private-Use
@@ -420,6 +470,10 @@ export interface TextRunData {
    * Absent means no symbol font was declared.
    */
   fontFamilySym?: string;
+  /** Cascaded run language (DrawingML `rPr@lang`, ECMA-376 §21.1.2.3.9). */
+  lang?: string;
+  /** Cascaded alternate language (DrawingML `rPr@altLang`). */
+  altLang?: string;
   /** Baseline shift in thousandths of a point. Positive = superscript, negative = subscript. */
   baseline?: number;
   /**
@@ -438,7 +492,7 @@ export interface TextRunData {
    */
   letterSpacing?: number;
   /** Set for OOXML field runs (e.g. "slidenum"). When set, renderer replaces text with field value. */
-  fieldType?: string;
+  fieldType?: string | null;
   /**
    * Hyperlink target resolved from rPr > a:hlinkClick @r:id via the slide's _rels.
    * For an external link this is the URL; for an internal slide jump it is the
@@ -453,6 +507,10 @@ export interface TextRunData {
    * when the hlinkClick has no @action. ECMA-376 §21.1.2.3.5. (IX1)
    */
   hyperlinkAction?: string;
+  /** Resolved inherited a:hlinkMouseOver target, if present. */
+  hyperlinkMouseOver?: string;
+  /** a:hlinkMouseOver action, independently inherited from click navigation. */
+  hyperlinkMouseOverAction?: string;
   /**
    * Run-level drop shadow on glyphs (`<a:rPr><a:effectLst><a:outerShdw>`),
    * ECMA-376 §20.1.8.45. Independent of the shape-level shadow on `spPr`.
@@ -483,17 +541,31 @@ export interface TextRunData {
    * Absent means no highlight.
    */
   highlight?: string;
+  /** Effective CT_TextCharacterProperties attributes, including inherited ones. */
+  characterAttributes?: Record<string, string>;
+  /** Effective direct child attributes after schema-choice and per-attribute merge. */
+  characterChildAttributes?: Record<string, Record<string, string>>;
 }
 
 /** Run-level glyph outline. Width is in OOXML EMU (12700 EMU = 1 pt). */
 export interface TextOutline {
   width: number;
-  /** Hex without '#'. Absent = inherit from text fill colour. */
+  /** Legacy solid hex without '#'; absent with no `fill` inherits glyph paint. */
   color?: string;
+  /** Authored a:ln fill, including gradient or preset pattern. */
+  fill?: Fill;
 }
 
 export interface LineBreak {
   type: 'break';
+  /** Effective a:br/rPr size in points for the break's line box. */
+  fontSize?: number;
+  fontFamily?: string;
+  bold?: boolean;
+  italic?: boolean;
+  /** Effective character metadata carried by an authored a:br/rPr. */
+  characterAttributes?: Record<string, string>;
+  characterChildAttributes?: Record<string, Record<string, string>>;
 }
 
 export interface RenderOptions {

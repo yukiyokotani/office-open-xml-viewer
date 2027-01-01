@@ -3,6 +3,7 @@ use crate::types::*;
 use crate::{parse_color, resolve_zip_path};
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::{is_x_ns, is_xdr_ns};
+use ooxml_common::xstring::xstring_attr;
 use std::collections::HashMap;
 
 // ─── Slicer loading ─────────────────────────────────────────────────────────
@@ -52,7 +53,7 @@ pub(crate) fn load_all_pivot_cache_fields(archive: &mut crate::XlsxZip) -> Pivot
             if field.tag_name().name() != "cacheField" || !is_x_ns(field.tag_name().namespace()) {
                 continue;
             }
-            let Some(field_name) = field.attribute("name") else {
+            let Some(field_name) = xstring_attr(field, "name") else {
                 continue;
             };
             let mut items: Vec<String> = Vec::new();
@@ -62,7 +63,7 @@ pub(crate) fn load_all_pivot_cache_fields(archive: &mut crate::XlsxZip) -> Pivot
             {
                 for item in shared.children().filter(|n| n.is_element()) {
                     match item.tag_name().name() {
-                        "s" => items.push(item.attribute("v").unwrap_or("").to_string()),
+                        "s" => items.push(xstring_attr(item, "v").unwrap_or_default()),
                         "n" => items.push(item.attribute("v").unwrap_or("").to_string()),
                         "d" => items.push(item.attribute("v").unwrap_or("").to_string()),
                         "b" => items.push(item.attribute("v").unwrap_or("").to_string()),
@@ -72,7 +73,7 @@ pub(crate) fn load_all_pivot_cache_fields(archive: &mut crate::XlsxZip) -> Pivot
                 }
             }
             if !items.is_empty() {
-                out.by_name.insert(field_name.to_string(), items);
+                out.by_name.insert(field_name, items);
             }
         }
     }
@@ -99,8 +100,8 @@ pub(crate) fn load_all_slicer_caches(
             continue;
         };
         let root = doc.root_element();
-        let cache_name = root.attribute("name").unwrap_or("").to_string();
-        let source_name = root.attribute("sourceName").unwrap_or("").to_string();
+        let cache_name = xstring_attr(root, "name").unwrap_or_default();
+        let source_name = xstring_attr(root, "sourceName").unwrap_or_default();
         let mut items: Vec<(u32, bool)> = Vec::new();
         for tabular in doc
             .descendants()
@@ -145,10 +146,10 @@ pub(crate) fn parse_slicers_xml(xml: &str) -> HashMap<String, SlicerDef> {
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "slicer")
     {
-        let name = slicer.attribute("name").unwrap_or("").to_string();
-        let caption = slicer.attribute("caption").unwrap_or("").to_string();
-        let cache = slicer.attribute("cache").unwrap_or("").to_string();
-        let style = slicer.attribute("style").unwrap_or("").to_string();
+        let name = xstring_attr(slicer, "name").unwrap_or_default();
+        let caption = xstring_attr(slicer, "caption").unwrap_or_default();
+        let cache = xstring_attr(slicer, "cache").unwrap_or_default();
+        let style = xstring_attr(slicer, "style").unwrap_or_default();
         if !name.is_empty() {
             out.insert(
                 name,
@@ -205,7 +206,7 @@ pub(crate) fn load_sheet_slicers(
     //    graphicFrame name.
     let mut slicer_defs: HashMap<String, SlicerDef> = HashMap::new();
     for target in &slicer_targets {
-        let slicer_path = resolve_zip_path(&format!("xl/{}", sheet_dir), target);
+        let slicer_path = resolve_zip_path(&format!("xl/{sheet_path}"), target);
         let Ok(xml) = read_zip_string(archive, &slicer_path) else {
             continue;
         };
@@ -225,7 +226,7 @@ pub(crate) fn load_sheet_slicers(
     // 4. Walk each drawing and pick up slicer graphicFrames.
     let mut out: Vec<SlicerAnchor> = Vec::new();
     for target in drawing_targets {
-        let drawing_path = resolve_zip_path(&format!("xl/{}", sheet_dir), &target);
+        let drawing_path = resolve_zip_path(&format!("xl/{sheet_path}"), &target);
         let Ok(drawing_xml) = read_zip_string(archive, &drawing_path) else {
             continue;
         };
@@ -389,7 +390,7 @@ fn load_slicer_styles(
     archive: &mut crate::XlsxZip,
     theme_colors: &[String],
 ) -> HashMap<String, SlicerStyle> {
-    let Ok(xml) = read_zip_string(archive, "xl/styles.xml") else {
+    let Ok(xml) = crate::styles::read_styles_part(archive) else {
         return HashMap::new();
     };
     parse_slicer_styles_xml(&xml, theme_colors)
@@ -510,9 +511,7 @@ fn parse_slicer_element_style(
                                 .and_then(|value| value.parse().ok())
                         }
                         "b" => style.font_bold = Some(crate::styles::parse_st_on_off(&property)),
-                        "name" => {
-                            style.font_family = property.attribute("val").map(ToString::to_string)
-                        }
+                        "name" => style.font_family = xstring_attr(property, "val"),
                         _ => {}
                     }
                 }

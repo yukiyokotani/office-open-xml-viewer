@@ -18,11 +18,9 @@ import type { TextRunData } from '@silurus/ooxml-core';
 //     paragraph genuinely wraps, which trips the consistent measurement anyway
 //     — but the measurement's *contract* was wrong, so the three expressions
 //     could drift apart in the future. The fix makes them one shared helper.)
-//  2. For a NEGATIVE non-bullet indent the wrap pass clamps to 0 (full width),
-//     but the draw side honored the raw negative `indentPx`, shifting the first
-//     line left of marL and widening its centre/justify region. Draw and wrap
-//     must agree: a negative non-bullet first-line indent is clamped to 0
-//     everywhere (we do not extend the first line into the marL gutter).
+//  2. A NEGATIVE non-bullet indent extends the first line left of marL. The
+//     measurement, wrap and draw paths must all preserve this signed value;
+//     clamping every path consistently is still incorrect DrawingML geometry.
 
 const SCALE = 1 / 12700; // emuToPx(emu) = emu * scale ⇒ 1pt → 1px
 const emu = (px: number) => Math.round(px * 12700); // px → EMU at this scale
@@ -83,7 +81,7 @@ function makeBody(para: Paragraph, over: Partial<TextBody> = {}): TextBody {
   } as TextBody;
 }
 
-describe('pptx first-line indent: the measurement path ignores indent for a bulleted paragraph (§21.1.2.2.7)', () => {
+describe('pptx first-line indent: the measurement path counts a positive indent of a bulleted paragraph (§21.1.2.2.7)', () => {
   // Box 200px wide, insets 7.2px each ⇒ full text room ≈ 185.6px.
   // 18 glyphs (180px) fit the FULL width but NOT (185.6 − 50) = 135.6.
   const TEXT18 = 'あ'.repeat(18);
@@ -93,16 +91,18 @@ describe('pptx first-line indent: the measurement path ignores indent for a bull
     return naturalWidthExceedsBbox(ctx, makeBody(para), 200, 7.2, 7.2, SCALE, RC);
   };
 
-  it('returns FALSE for a bulleted paragraph whose text fits the box without the indent', () => {
-    // A bullet does not consume first-line width, so the measurement must NOT
-    // subtract the indent: 180px ≤ 185.6px ⇒ does not overflow.
-    expect(measure(makePara({ runs: [run(TEXT18)], indent: INDENT_50, bullet: charBullet }))).toBe(false);
+  it('returns TRUE for a bulleted paragraph: the indent moves its text, not its marker', () => {
+    expect(measure(makePara({ runs: [run(TEXT18)], indent: INDENT_50, bullet: charBullet }))).toBe(true);
+  });
+
+  it('returns FALSE for a hanging gutter inside marL, which takes no text width', () => {
+    const para = makePara({ runs: [run('あ'.repeat(13))], indent: -INDENT_50, bullet: charBullet });
+    para.marL = INDENT_50;
+    expect(measure(para)).toBe(false);
   });
 
   it('control: returns TRUE for the SAME positive indent on a NON-bullet paragraph', () => {
-    // A non-bullet positive indent legitimately eats the first line's width:
-    // 180px > 135.6px ⇒ overflows (so the bullet — not a blanket "never
-    // overflows" — is the discriminator).
+    // 180px > 135.6px ⇒ overflows.
     expect(measure(makePara({ runs: [run(TEXT18)], indent: INDENT_50, bullet: noBullet }))).toBe(true);
   });
 });
@@ -129,21 +129,90 @@ describe('pptx spAutoFit measurement includes DrawingML rPr@spc (§21.1.2.3.9)',
   });
 });
 
+describe('pptx spAutoFit measurement uses the font slot that paints each character', () => {
+  it('measures East Asian text in the run’s a:ea face, as layout and paint do', () => {
+    // Glyphs whose primary face is Meiryo advance 20 px; every other face 10 px.
+    let font = '';
+    const ctx = {
+      get font() { return font; }, set font(v: string) { font = v; },
+      measureText: (s: string) => ({ width: [...s].length * (/px "Meiryo"/.test(font) ? 20 : 10) }),
+    } as unknown as CanvasRenderingContext2D;
+    // Twelve kana paint 240 px in Meiryo, beyond the 185.6 px text width.
+    const para = makePara({ runs: [{ ...run('あ'.repeat(12)), fontFamilyEa: 'Meiryo' }] });
+    expect(naturalWidthExceedsBbox(ctx, makeBody(para), 200, 7.2, 7.2, SCALE, RC)).toBe(true);
+  });
+});
+
 describe('pptx first-line indent: the draw path matches the wrap path for a negative indent (§21.1.2.2.7)', () => {
-  it('draws a negative non-bullet first-line indent at the SAME x as indent 0 (no left shift)', () => {
+  it('draws a negative non-bullet first-line indent left of marL, not left of the text edge', () => {
     // Short single-line text, wrap disabled so only the draw offset is in play.
     const zero = mockCtx();
     renderTextBody(zero.ctx, makeBody(makePara({ runs: [run('AAAA')], indent: 0 }), { wrap: 'none' }), 0, 0, 200, 200, SCALE);
     const neg = mockCtx();
-    renderTextBody(neg.ctx, makeBody(makePara({ runs: [run('AAAA')], indent: emu(-50) }), { wrap: 'none' }), 0, 0, 200, 200, SCALE);
+    const hanging = makePara({ runs: [run('AAAA')], indent: emu(-50) });
+    hanging.marL = emu(80);
+    renderTextBody(neg.ctx, makeBody(hanging, { wrap: 'none' }), 0, 0, 200, 200, SCALE);
+    const beyond = mockCtx();
+    hanging.marL = emu(20);
+    renderTextBody(beyond.ctx, makeBody(hanging, { wrap: 'none' }), 0, 0, 200, 200, SCALE);
 
     expect(zero.texts.length).toBeGreaterThan(0);
     expect(neg.texts.length).toBeGreaterThan(0);
     const firstX = (t: Array<{ x: number }>) => Math.min(...t.map((c) => c.x));
-    // Negative non-bullet indent is clamped to 0 at draw time (matching the wrap
-    // pass), so the first line starts at the same x as a zero indent — it is NOT
-    // shifted ~50px left into the marL gutter.
-    expect(firstX(neg.texts)).toBeCloseTo(firstX(zero.texts), 5);
+    expect(firstX(neg.texts) - firstX(zero.texts)).toBeCloseTo(30, 5);
+    expect(firstX(beyond.texts) - firstX(zero.texts)).toBeCloseTo(0, 5);
+  });
+
+  it('extends only the first wrap line and keeps continuation lines at marL', () => {
+    const para = makePara({ runs: [run('あ'.repeat(40))], indent: emu(-50) });
+    para.marL = emu(50);
+    const { ctx, texts } = mockCtx();
+    renderTextBody(ctx, makeBody(para, { lIns: 0, rIns: 0 }), 0, 0, 200, 200, SCALE);
+    const rows = [...new Set(texts.map(t => t.y))].map(y => texts.filter(t => t.y === y));
+    expect(rows.map(row => row.map(t => t.text).join('').length)).toEqual([20, 15, 5]);
+    expect(rows.map(row => Math.min(...row.map(t => t.x)))).toEqual([0, 50, 50]);
+    for (const row of rows) expect(Math.max(...row.map(t => t.x + t.text.length * 10))).toBeLessThanOrEqual(200);
+  });
+
+  it.each(['l', 'ctr', 'r'] as const)('uses the same expanded first-line region for %s alignment', alignment => {
+    const para = makePara({ runs: [run('AAAA')], indent: emu(-50), alignment });
+    para.marL = emu(50);
+    const { ctx, texts } = mockCtx();
+    renderTextBody(ctx, makeBody(para, { lIns: 0, rIns: 0, wrap: 'none' }), 0, 0, 200, 200, SCALE);
+    expect(Math.min(...texts.map(t => t.x))).toBeCloseTo({ l: 0, ctr: 80, r: 160 }[alignment], 5);
+  });
+
+  it('keeps tab stops anchored to the text body while the first line hangs left', () => {
+    const para = makePara({ runs: [run('A\tB')], indent: emu(-50) });
+    para.marL = emu(50);
+    para.tabStops = [{ pos: emu(100), algn: 'l' }];
+    const { ctx, texts } = mockCtx();
+    renderTextBody(ctx, makeBody(para, { lIns: 0, rIns: 0 }), 0, 0, 200, 200, SCALE);
+    expect(texts.find(t => t.text === 'A')?.x).toBeCloseTo(0, 5);
+    expect(texts.find(t => t.text === 'B')?.x).toBeCloseTo(100, 5);
+  });
+
+  it('tabs from a hanging first line to the left margin before the default grid', () => {
+    const para = makePara({ runs: [run('A\tB\tC')], indent: emu(-50) });
+    para.marL = emu(50);
+    const positions = (loneTabAtLeftStop: boolean) => {
+      const { ctx, texts } = mockCtx();
+      renderTextBody(ctx, makeBody(para, { lIns: 0, rIns: 0 }), 0, 0, 200, 200, SCALE, null, 0, false, false, '#000000', undefined, { ...RC, loneTabAtLeftStop });
+      return texts.map(t => [t.text, t.x]);
+    };
+    // marL 50 px, then the 1-inch (72 px) default grid.
+    expect(positions(true)).toEqual([['A', 0], ['B', 50], ['C', 72]]);
+    // Input the PPTX parser did not admit has the default grid only.
+    expect(positions(false)).toEqual([['A', 0], ['B', 72], ['C', 144]]);
+  });
+
+  it('does not request wrapping when text fits the expanded first-line region', () => {
+    const para = makePara({ runs: [run('あ'.repeat(18))], indent: emu(-50) });
+    para.marL = emu(50);
+    const { ctx } = mockCtx();
+    expect(naturalWidthExceedsBbox(ctx, makeBody(para), 200, 7.2, 7.2, SCALE, RC)).toBe(false);
+    para.indent = 0;
+    expect(naturalWidthExceedsBbox(ctx, makeBody(para), 200, 7.2, 7.2, SCALE, RC)).toBe(true);
   });
 
   it('still applies a POSITIVE non-bullet first-line indent at draw time (regression guard)', () => {

@@ -761,7 +761,7 @@ describe('PullSessionHostCoordinator', () => {
       stage: 'decompression',
       violation: {
         format: 'docx', operation: 'parse', resource: 'archive-entry', part: 'word/a.xml',
-        metric: 'actual-inflated-bytes', limit: 1, observed: 2, configurable: true, usage,
+        metric: 'actual-inflated-bytes', limit: 1, observed: 2, configurable: true, scalable: false, usage,
       },
     });
     const failing = new TestPullSessionHost<Payload, string>({
@@ -803,7 +803,7 @@ describe('PullSessionHostCoordinator', () => {
       stage: 'decompression',
       violation: {
         format: 'docx', operation: 'parse', resource: 'archive-entry', part: 'word/b.xml',
-        metric: 'actual-inflated-bytes', limit: 1, observed: 2, configurable: true, usage,
+        metric: 'actual-inflated-bytes', limit: 1, observed: 2, configurable: true, scalable: false, usage,
       },
     });
     const failing = new TestPullSessionHost<Payload, string>({
@@ -914,7 +914,7 @@ describe('PullSessionHostCoordinator', () => {
       stage: 'decompression',
       violation: {
         format: 'docx', operation: 'parse', resource: 'archive-entry', part: 'word/a.xml',
-        metric: 'actual-inflated-bytes', limit: 3, observed: 4, configurable: true, usage,
+        metric: 'actual-inflated-bytes', limit: 3, observed: 4, configurable: true, scalable: false, usage,
       },
     });
     const failing = new TestPullSessionHost<Payload, string>({
@@ -961,7 +961,7 @@ describe('PullSessionHostCoordinator', () => {
       stage: 'decompression',
       violation: {
         format: 'docx', operation: 'parse', resource: 'archive-entry', part: 'word/a.xml',
-        metric: 'actual-inflated-bytes', limit: 1, observed: 2, configurable: true, usage,
+        metric: 'actual-inflated-bytes', limit: 1, observed: 2, configurable: true, scalable: false, usage,
       },
     });
     const failing = new TestPullSessionHost<Payload, string>({
@@ -1223,7 +1223,7 @@ describe('client/host protocol parity', () => {
         metric: 'actual-inflated-bytes',
         limit: 3,
         observed: 4,
-        configurable: true,
+        configurable: true, scalable: false,
         usage,
       },
     });

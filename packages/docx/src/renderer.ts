@@ -1,14 +1,17 @@
+import { DocxCallerInputError } from './layout/caller-input-error.js';
+import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
 import type { DocxDocumentModel, BodyElement, DocxTextRunInfo } from './types';
 import type { LayoutServices, MathRenderer } from './layout/types.js';
 import type { ChartThreeDRenderer, ChartRegionMapRenderer, ChartExRenderer, ImageResourceOptions, TiffRenderer, SvgBlobDecoder } from '@silurus/ooxml-core';
 export type { DocxTextRunInfo } from './types';
 import { bodyMathOccurrences } from './layout/resources.js';
-import { paintResourceRegistryOf, privateResourceLookupOf } from './layout/runtime-state.js';
-import { selectDocumentLayoutPage } from './layout/document-layout-variants.js';
+import { layoutViewServices, paintResourceRegistryOf, privateResourceLookupOf, textAdvanceLookupOf, vertAliasSessionOf } from './layout/runtime-state.js';
+import { selectDocumentLayoutPage, withErrorPlaceholderPage } from './layout/document-layout-variants.js';
+import type { WireErrorPlaceholder } from './layout/error-page.js';
 import { rasterPaintOccurrencesForPage } from './layout/text-index.js';
 import { textRunsForPage } from './text-run-projection.js';
 import { dropBrowserImageCache } from './paint/browser-images.js';
-import { canvasPageScale, renderSelectedDocumentPage } from './paint/canvas-document.js';
+import { canvasPageScale, renderSelectedDocumentPage, acquireDocumentCanvasTargetContext } from './paint/canvas-document.js';
 import { ensureDocumentLayoutVariants } from './layout/document.js';
 import { prepareMathResources } from './paint/math-resources.js';
 import { createLayoutServices } from './layout-runtime.js';
@@ -31,14 +34,18 @@ export function documentHasMath(input: BodyElement[] | DocxDocumentModel): boole
 export async function prepareMathRuns(
   input: BodyElement[] | DocxDocumentModel,
   math: MathRenderer,
+  signal?: AbortSignal,
 ) {
   if (Array.isArray(input)) {
     throw new TypeError('prepareMathRuns requires a document model so every story has an explicit structural source');
   }
-  return prepareMathResources(layoutSourceStore(input).mathOccurrences, math);
+  return prepareMathResources(
+    layoutSourceStore(input).mathOccurrences, math, signal && (() => throwIfAborted(signal, 'Math preparation was aborted')),
+  );
 }
 
 export interface RenderDocumentOptions {
+  onDiagnostic?: (diagnostic: import('./layout/types.js').LayoutDiagnostic) => void;
   width?: number;
   dpr?: number;
   defaultTextColor?: string;
@@ -74,10 +81,17 @@ export interface RenderDocumentOptions {
   regionMap?: ChartRegionMapRenderer;
   /** Internal load-time optional ChartEx renderer retained by DocxDocument. */
   chartEx?: ChartExRenderer;
+  regionalFormat?: string;
   /** Internal load-time optional TIFF codec retained by DocxDocument. */
   tiff?: TiffRenderer;
   /** Adaptive decoded-raster memory policy shared by every OOXML renderer. */
   imageResources?: ImageResourceOptions;
+  /** Internal: the unscoped substitutions this document's font sources
+   * loaded, painted by chart text (`ChartModel.fontSubstitutions`). */
+  chartFontSubstitutions?: Readonly<Record<string, string>>;
+  /** Internal: placeholder text already resolved on the main thread (#1974).
+   * Absent means the built-in text. */
+  errorPlaceholderText?: WireErrorPlaceholder;
 }
 
 export function dropColorReplacedCache(
@@ -90,36 +104,44 @@ function normalizeRenderOptions(
   source: LayoutSourceStore,
   canvas: HTMLCanvasElement | OffscreenCanvas,
   pageIndex: number,
-  options: RenderDocumentOptions,
+  options: RenderDocumentOptions & { readonly callerOwnedCanvasTarget?: boolean },
 ) {
-  const services = options.layoutServices ?? createLayoutServices(
+  if (canvas === null || typeof canvas !== 'object' || typeof canvas.getContext !== 'function') {
+    if (options.callerOwnedCanvasTarget === false) throw new Error('Internally acquired DOCX paint target is invalid');
+    throw new DocxCallerInputError('DOCX paint requires a canvas target');
+  }
+  const validatedTargetContext = acquireDocumentCanvasTargetContext(canvas, options.callerOwnedCanvasTarget !== false);
+  const documentServices = options.layoutServices ?? createLayoutServices(
     source,
     source.fatalParse === null ? {
-      measureContext: canvas.getContext('2d') as
+      measureContext: validatedTargetContext as
         | CanvasRenderingContext2D
         | OffscreenCanvasRenderingContext2D
         | null,
     } : {},
   );
-  const retainedSource = layoutSourceStoreOf(services);
+  const retainedSource = layoutSourceStoreOf(documentServices);
   if (retainedSource && retainedSource !== source) {
     throw new Error('Layout services belong to a different document source');
   }
   const defaultCurrentDateMs = options.defaultCurrentDateMs ?? Date.now();
   ensureDocumentLayoutVariants(
-    services,
+    documentServices,
     defaultCurrentDateMs,
     () => source,
   );
-  const selection = selectDocumentLayoutPage(services, {
+  const selection = withErrorPlaceholderPage(documentServices, selectDocumentLayoutPage(documentServices, {
     currentDate: options.currentDate,
     defaultCurrentDateMs,
     showTrackedChanges: options.showTrackedChanges,
-  }, pageIndex);
+  }, pageIndex), options.errorPlaceholderText, pageIndex);
+  // Resource keys name sources of the view that is painted.
+  const services = layoutViewServices(documentServices, options.showTrackedChanges);
   const scale = canvasPageScale(selection.page, options.width);
   return {
     selection,
     paintOptions: {
+      onDiagnostic: options.onDiagnostic,
       width: options.width,
       dpr: options.dpr,
       defaultTextColor: options.defaultTextColor,
@@ -127,27 +149,36 @@ function normalizeRenderOptions(
       svgDecoder: options.svgDecoder,
       parseError: source.fatalParse !== null,
       registry: paintResourceRegistryOf(services),
+      textAdvances: textAdvanceLookupOf(services),
+      vertAliases: vertAliasSessionOf(services),
       rasterPaintOccurrences: rasterPaintOccurrencesForPage(selection.layout, pageIndex),
       privateResources: privateResourceLookupOf<CanvasImageSource>(services),
       textRuns: options.onTextRun
-        ? textRunsForPage(selection.layout, pageIndex, { scale })
+        ? textRunsForPage(selection.layout, pageIndex, { scale, textAdvances: textAdvanceLookupOf(services) })
         : [],
       onTextRun: options.onTextRun,
+      callerOwnedCanvasTarget: options.callerOwnedCanvasTarget,
+      validatedTargetContext,
       threeD: options.threeD,
       regionMap: options.regionMap,
       chartEx: options.chartEx,
+      regionalFormat: options.regionalFormat,
       tiff: options.tiff,
       imageResources: options.imageResources,
+      chartFontSubstitutions: options.chartFontSubstitutions,
     },
   };
 }
 
-/** Internal production entry: paint from the same sealed source used by layout. */
+/** Internal production entry: paint from the same sealed source used by layout.
+ * A source that failed to parse comes with its error page's code loaded
+ * (`errorPageLayoutReady`, #2248): whatever produced it asynchronously awaited
+ * that, so this adapter stays free of waits ahead of the paint's render token. */
 export async function renderLayoutSourceToCanvas(
   source: LayoutSourceStore,
   canvas: HTMLCanvasElement | OffscreenCanvas,
   pageIndex: number,
-  opts: RenderDocumentOptions = {},
+  opts: RenderDocumentOptions & { readonly callerOwnedCanvasTarget?: boolean } = {},
 ): Promise<void> {
   const normalized = normalizeRenderOptions(source, canvas, pageIndex, opts);
   return renderSelectedDocumentPage(

@@ -17,6 +17,7 @@ export interface Bevel3d {
     h: number;
     prst: string;
 }
+export type BlendMode = 'darken' | 'lighten' | 'mult' | 'over' | 'screen';
 export interface BlipBullet {
     type: 'blip';
     imagePath: string;
@@ -24,6 +25,135 @@ export interface BlipBullet {
     sizePct: number | null;
     sizePts?: number;
 }
+export type BlipEffect = {
+    type: 'grayscale';
+} | {
+    type: 'biLevel';
+    thresh: number;
+} | {
+    type: 'colorChange';
+    from: string;
+    fromAlpha: number;
+    to: string;
+    toAlpha: number;
+    useAlpha: boolean;
+} | {
+    type: 'luminance';
+    bright: number;
+    contrast: number;
+} | {
+    type: 'duotone';
+    clr1?: string;
+    clr2?: string;
+} | {
+    type: 'alphaBiLevel';
+    thresh: number;
+} | {
+    type: 'alphaCeiling' | 'alphaFloor';
+} | {
+    type: 'alphaInv';
+    color?: string;
+} | {
+    type: 'hsl';
+    hue: number;
+    sat: number;
+    lum: number;
+} | {
+    type: 'tint';
+    hue: number;
+    amt: number;
+} | {
+    type: 'blur';
+    radius: number;
+    grow: boolean;
+} | {
+    type: 'alphaMod';
+    container: BlipEffectContainer;
+} | {
+    type: 'container';
+    container: BlipEffectContainer;
+} | {
+    type: 'reference';
+    reference: string;
+} | {
+    type: 'definitions';
+    containers: readonly BlipEffectContainer[];
+    work: number;
+} | {
+    type: 'effectCountLimit';
+    observed: number;
+} | {
+    type: 'alphaOutset';
+    radius: number;
+} | {
+    type: 'blend';
+    container: BlipEffectContainer;
+    blend: BlendMode;
+} | {
+    type: 'fill';
+    fill: BlipEffectFill;
+} | {
+    type: 'glow';
+    glow: Glow;
+} | {
+    type: 'shadow';
+    shadow: Shadow;
+    inner: boolean;
+} | {
+    type: 'softEdge';
+    radius: number;
+} | {
+    type: 'reflection';
+    reflection: Reflection & {
+        kx?: number;
+        ky?: number;
+        algn?: Shadow['algn'];
+        fadeDir?: number;
+        rotWithShape?: boolean;
+    };
+} | {
+    type: 'transform';
+    sx: number;
+    sy: number;
+    kx: number;
+    ky: number;
+    tx: number;
+    ty: number;
+} | {
+    type: 'relativeOffset';
+    tx: number;
+    ty: number;
+} | {
+    type: 'presetShadow';
+    shadows: readonly Shadow[];
+} | {
+    type: 'fillOverlay';
+    fill: BlipEffectFill;
+    blend: BlendMode;
+} | {
+    type: 'alphaModFix';
+    amt: number;
+} | {
+    type: 'alphaRepl';
+    alpha: number;
+} | {
+    type: 'colorReplace';
+    color: string;
+} | {
+    type: 'unsupported';
+    effect: string;
+};
+export interface BlipEffectContainer {
+    readonly kind: 'sib' | 'tree';
+    readonly name?: string;
+    readonly effects: readonly BlipEffect[];
+}
+export type BlipEffectFill = SolidFill | NoFill | PatternFill | (Omit<GradientFill, 'stops'> & {
+    readonly stops: readonly GradientStop[];
+}) | BlipEffectImageFill;
+export type BlipEffectImageFill = Omit<ImageFill, 'blipEffects'> & {
+    readonly blipEffects?: readonly BlipEffect[];
+};
 export function buildPptxHighlightLayer(layer: HTMLDivElement, runs: PptxTextRunInfo[], matches: PptxHighlightMatch[], cssWidth: number, cssHeight: number, measureForFont: (font: string) => (s: string) => number, colors?: PptxHighlightColors): void;
 export function buildPptxTextLayer(layer: HTMLDivElement, runs: PptxTextRunInfo[], cssWidth: number, cssHeight: number, onHyperlinkClick?: (target: HyperlinkTarget) => void, slideIndex?: number): void;
 export type Bullet = Bullet__emitterCollision1 | BlipBullet;
@@ -140,7 +270,7 @@ export interface ChartDataTable {
     fontBold?: boolean | null;
     fontItalic?: boolean | null;
     fillColor?: string | null;
-    fill?: SolidFill | GradientFill | PatternFill | null;
+    fill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     fillHidden?: boolean | null;
     fillPaintAuthored?: boolean | null;
     lineColor?: string | null;
@@ -296,6 +426,7 @@ export interface ChartexHistogramBinning {
     intervalClosed?: 'l' | 'r' | null;
     underflow?: number | null;
     overflow?: number | null;
+    edgeFormatCode?: string | null;
 }
 export interface ChartexRegionMap {
     rows: ChartexRegionMapRow[];
@@ -388,9 +519,11 @@ export interface ChartModel {
     title: string | null;
     titleRichRuns?: ChartTextRun[] | null;
     titlePresent?: boolean;
+    authoredWithoutSeries?: boolean;
     categories: string[];
     categorySourceHidden?: boolean[] | null;
     categoryLevels?: string[][] | null;
+    categoriesNumeric?: boolean;
     series: ChartSeries[];
     plotGroups?: ChartPlotGroup[] | null;
     chartTextBoxes?: ChartTextBox[] | null;
@@ -467,6 +600,7 @@ export interface ChartModel {
     subtotalIndices: number[];
     legendManualLayout?: LegendManualLayout | null;
     valAxisFormatCode?: string | null;
+    valAxisFormatDivisors?: number[] | null;
     valAxisNumberFormat?: ChartAxisNumberFormat | null;
     valAxisDisplayUnits?: ChartDisplayUnits | null;
     catAxisDisplayUnits?: ChartDisplayUnits | null;
@@ -532,6 +666,7 @@ export interface ChartModel {
     legendLinePaintAuthored?: boolean | null;
     themeMajorFontLatin?: string | null;
     themeMinorFontLatin?: string | null;
+    fontSubstitutions?: Readonly<Record<string, string>>;
     chartBorderColor?: string | null;
     chartBorderLineFill?: SolidFill | GradientFill | PatternFill | null;
     chartBorderWidthEmu?: number | null;
@@ -556,9 +691,11 @@ export interface ChartModel {
     valAxisLineDash?: string | null;
     valAxisLinePaintAuthored?: boolean | null;
     catAxisFormatCode?: string | null;
+    catAxisFormatDivisors?: number[] | null;
     catAxisNumberFormat?: ChartAxisNumberFormat | null;
     catAxisMin?: number | null;
     catAxisMax?: number | null;
+    titleOverlay?: boolean | null;
     titleManualLayout?: ChartManualLayout | null;
     plotAreaManualLayout?: ChartManualLayout | null;
     cartesianAutoLayoutProfile?: 'wordClassicColumn' | null;
@@ -572,6 +709,8 @@ export interface ChartModel {
     date1904?: boolean;
     holeSize?: number | null;
     firstSliceAngle?: number | null;
+    counterClockwise?: boolean;
+    firstAreaInFront?: boolean;
     dispBlanksAs?: string | null;
     showDataLabelsOverMax?: boolean | null;
     valAxisMajorGridlines?: boolean | null;
@@ -599,6 +738,7 @@ export interface ChartModel {
     catAxisMajorUnit?: number | null;
     catAxisMinorUnit?: number | null;
     catAxisIsDate?: boolean | null;
+    catAxisAutoType?: boolean;
     catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMajorTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMinorTimeUnit?: 'days' | 'months' | 'years' | string | null;
@@ -640,6 +780,13 @@ export interface ChartModel {
     chartexTreemap?: ChartexTreemap | null;
     chartexRegionMap?: ChartexRegionMap | null;
     chartexHistogramBinning?: ChartexHistogramBinning | null;
+    chartexParetoOwnerIndex?: number | null;
+    chartexParetoSortDescending?: boolean | null;
+    chartexParetoFlatEndpoint?: boolean | null;
+    chartexSuppressGeometry?: boolean | null;
+    chartexParetoOutlineOwner?: boolean | null;
+    chartexPrimaryAxisRight?: boolean | null;
+    chartexShowUnpairedPercentageAxis?: boolean | null;
     chartexAccents?: string[] | null;
     chartexColorPalette?: Array<string | null> | null;
     chartexColorStyleMethod?: string | null;
@@ -712,7 +859,7 @@ export interface ChartSeries {
     fillPattern?: PatternFill | null;
     invertIfNegative?: boolean | null;
     automaticNegativeStyle?: boolean | null;
-    invertedFill?: SolidFill | GradientFill | PatternFill | null;
+    invertedFill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     invertedFillHidden?: boolean | null;
     invertedFillAuthored?: boolean | null;
     invertedLineColor?: string | null;
@@ -739,6 +886,8 @@ export interface ChartSeries {
     barGroupOverlap?: number | null;
     useSecondaryAxis?: boolean | null;
     categories?: string[] | null;
+    categoriesNumeric?: boolean;
+    categoryOuterLevels?: string[][];
     bubbleXSourceIsString?: boolean | null;
     showMarker?: boolean | null;
     valFormatCode?: string | null;
@@ -779,6 +928,9 @@ export interface ChartSeriesDataLabels {
     fontPaintAuthored?: boolean;
     fontHidden?: boolean;
     formatCode?: string;
+    formatDivisors?: number[] | null;
+    percentFormatCode?: string | null;
+    percentFormatDivisors?: number[] | null;
     separator?: string;
     fontBold?: boolean;
     fontItalic?: boolean;
@@ -828,7 +980,7 @@ type ChartStyleRole = 'axisTitle' | 'categoryAxis' | 'chartArea' | 'dataLabel' |
 export interface ChartSurfaceBandFormat {
     idx: number;
     style?: ChartExElementStyle | null;
-    fill?: SolidFill | GradientFill | PatternFill | null;
+    fill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
     fillHidden?: boolean | null;
     lineColor?: string | null;
     lineWidthEmu?: number | null;
@@ -862,10 +1014,11 @@ export interface ChartTextRun {
     fontFace?: string | null;
     language?: string | null;
     baseline?: number | null;
+    letterSpacing?: number;
     paragraphAlign?: 'l' | 'ctr' | 'r' | 'just' | 'dist' | string | null;
 }
 export interface ChartThreeD {
-    view3DPresent?: boolean | null;
+    view3dPresent?: boolean | null;
     rotationX?: number | null;
     rotationXAuthored?: boolean | null;
     rotationY?: number | null;
@@ -1002,12 +1155,23 @@ export interface Duotone {
     clr1: string;
     clr2: string;
 }
+export interface EquationBranchFallback {
+    elements: SlideElement[];
+    before: number;
+    after: number;
+}
 export interface EquationRun {
+    fallbackText?: string;
     type: 'math';
     nodes: MathNode[];
     display: boolean;
     fontSize?: number | null;
     color?: string | null;
+}
+export type ErrorPlaceholderOption<F> = ErrorPlaceholderText | ((failure: Readonly<F>) => ErrorPlaceholderText | undefined);
+export interface ErrorPlaceholderText {
+    readonly title?: string;
+    readonly detail?: string | null;
 }
 type ExtensibleLiteral<Known extends string> = Known | (string & Record<never, never>);
 export type Fill = SolidFill | NoFill | GradientFill | PatternFill | ImageFill;
@@ -1025,22 +1189,77 @@ export interface FindMatch<Loc = unknown> {
     matchIndex: number;
     text: string;
     location: Loc;
-    color?: string;
 }
 export interface FindMatchesOptions {
     caseSensitive?: boolean;
-    wholeWord?: boolean;
 }
-export type FindQuery = string | readonly (string | FindTerm)[];
-export interface FindTerm {
-    text: string;
-    color?: string;
+export function fontCss(options: FontCssOptions): FontSource;
+export function fontCssApi(options: FontCssApiOptions): FontSource;
+export interface FontCssApiOptions {
+    readonly urlTemplate: string;
+    readonly query?: string;
+    readonly families?: Readonly<Record<string, string | true>>;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export interface FontCssOptions {
+    readonly url: string;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export interface FontDemand {
+    readonly authoredFamilies: readonly string[];
+    readonly fallbackFamilies: readonly string[];
+}
+export interface FontFaceDeclaration {
+    readonly family: string;
+    readonly url?: string;
+    readonly data?: ArrayBuffer;
+    readonly weight?: string;
+    readonly style?: string;
+    readonly stretch?: string;
+    readonly unicodeRange?: string;
+}
+export function fontFiles(options: FontFilesOptions): FontSource;
+export interface FontFilesOptions {
+    readonly faces: readonly FontFaceDeclaration[];
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly credentials?: FontSourceCredentials;
+}
+export function fontResolver(resolve: FontResolver, options?: FontResolverOptions): FontSource;
+export type FontResolver = (demand: FontDemand, context: FontResolverContext) => readonly (Omit<FontFaceDeclaration, 'weight'> & {
+    readonly weight?: string | number;
+})[] | Promise<readonly (Omit<FontFaceDeclaration, 'weight'> & {
+    readonly weight?: string | number;
+})[]>;
+export interface FontResolverContext {
+    readonly signal: AbortSignal;
+}
+export interface FontResolverOptions {
+    readonly substitutions?: readonly FontSubstitution[];
+}
+export interface FontSource {
+    readonly __ooxmlFontSource: 'opaque';
+}
+export type FontSourceCredentials = 'omit' | 'same-origin';
+export type FontSubstituteScript = 'arabic';
+export interface FontSubstitution {
+    readonly for: string;
+    readonly use: string;
+    readonly script?: FontSubstituteScript;
 }
 export interface Glow {
     color: string;
     alpha: number;
     radius: number;
 }
+export function googleFonts(options?: GoogleFontsOptions): FontSource;
+export interface GoogleFontsOptions {
+    readonly baseUrl?: string;
+    readonly substitutions?: readonly FontSubstitution[];
+    readonly additionalFamilies?: Readonly<Record<string, string>>;
+}
+export const googleFontsSubstitutions: readonly FontSubstitution[];
 export interface GradientFill {
     fillType: 'gradient';
     stops: GradientStop[];
@@ -1079,6 +1298,7 @@ export interface ImageFill {
     tile?: TileInfo;
     alpha?: number;
     duotone?: Duotone;
+    blipEffects?: BlipEffect[];
 }
 export interface ImageResourceOptions {
     decodedByteBudget?: number;
@@ -1104,8 +1324,16 @@ export interface LightRig {
 }
 export interface LineBreak {
     type: 'break';
+    fontSize?: number;
+    fontFamily?: string;
+    bold?: boolean;
+    italic?: boolean;
+    characterAttributes?: Record<string, string>;
+    characterChildAttributes?: Record<string, Record<string, string>>;
 }
 export type LoadOptions = LoadOptions__emitterCollision1 & {
+    legacyPpt?: ModelSource<'pptx'>;
+    odp?: ModelSource<'pptx'>;
     mode?: 'main' | 'worker';
     progressiveLayout?: boolean;
     onLayoutProgress?: (progress: Readonly<ProgressiveLayoutProgress>) => void;
@@ -1113,12 +1341,14 @@ export type LoadOptions = LoadOptions__emitterCollision1 & {
     onLayoutComplete?: (error?: unknown) => void;
 };
 interface LoadOptions__emitterCollision1 {
-    useGoogleFonts?: boolean;
+    fonts?: readonly FontSource[];
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     password?: string;
     wasmUrl?: string | URL;
     maxZipEntryBytes?: number;
     resourceLimits?: OoxmlResourceLimits;
+    xlsxWorksheetLimits?: XlsxWorksheetLimits;
     debug?: boolean;
     onResourceMetrics?: (metrics: OoxmlResourceMetrics) => void;
     workerTimeoutMs?: number;
@@ -1127,6 +1357,9 @@ interface LoadOptions__emitterCollision1 {
     regionMap?: ChartRegionMapRenderer;
     chartEx?: ChartExRenderer;
     tiff?: TiffRenderer;
+}
+export interface LoadSignalOptions {
+    readonly signal?: AbortSignal;
 }
 export interface MatchRunSlice {
     runIndex: number;
@@ -1263,9 +1496,53 @@ export interface MediaElement {
     mediaPath: string;
     mimeType: string;
 }
+const MODEL_SOURCE_MODULE_PROTOCOL = 'ooxml-model-source-module/v2';
+export interface ModelSource<T extends ModelSourceTarget = ModelSourceTarget> {
+    readonly target: T;
+    claim(bytes: Uint8Array): boolean;
+    beginLoad(): ModelSourceLoad;
+}
+export type ModelSourceConfig = Readonly<Record<string, ModelSourceConfigValue>>;
+export type ModelSourceConfigValue = string | number | boolean | null;
+export interface ModelSourceLoad {
+    readonly module: ModelSourceModuleDescriptor;
+    readonly transfer?: readonly Transferable[];
+    release(): void;
+}
+export interface ModelSourceModule<TArchive = unknown> {
+    openModelSource(bytes: Uint8Array, config: ModelSourceConfig, signal?: AbortSignal, transfer?: readonly Transferable[], context?: ModelSourceOpenContext): Promise<OpenedModelSource<TArchive>>;
+}
+export interface ModelSourceModuleDescriptor {
+    readonly protocol: typeof MODEL_SOURCE_MODULE_PROTOCOL;
+    readonly target: ModelSourceTarget;
+    readonly moduleUrl: string;
+    readonly config: ModelSourceConfig;
+}
+export interface ModelSourceOpenContext {
+    readonly resourcePolicy: ModelSourceResourcePolicy;
+    readonly worksheetPolicy?: Readonly<{
+        worksheet: ModelSourceWorksheetLimits;
+        cache: ModelSourceWorksheetLimits;
+        maxCoordinateIndexEntries: number;
+    }>;
+}
+export interface ModelSourceResourcePolicy {
+    readonly maxArchiveEntryBytes: number | null;
+    readonly maxTotalInflatedBytes: number | null;
+    readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
+}
+export type ModelSourceTarget = 'docx' | 'xlsx' | 'pptx';
+export interface ModelSourceWorksheetLimits {
+    readonly maxRows: number;
+    readonly maxCells: number;
+    readonly maxOwnedUtf8Bytes: number;
+    readonly maxJsonBytes: number;
+}
 export interface NoFill {
     fillType: 'none';
 }
+export const officeFontSubstitutions: readonly FontSubstitution[];
 export class OoxmlDecodedImageLimitError extends RangeError {
     readonly metric: OoxmlDecodedImageLimitMetric;
     readonly limit: number;
@@ -1273,13 +1550,23 @@ export class OoxmlDecodedImageLimitError extends RangeError {
     readonly code: 'ooxml-decoded-image-limit';
     constructor(metric: OoxmlDecodedImageLimitMetric, limit: number, observed: number);
 }
-export type OoxmlDecodedImageLimitMetric = 'image-dimension' | 'image-pixels' | 'active-decoded-bytes';
+export type OoxmlDecodedImageLimitMetric = 'image-dimension' | 'image-pixels' | 'active-decoded-bytes' | 'image-effect-count' | 'image-effect-work' | 'tiff-lzw-work' | 'tiff-packbits-work' | 'metafile-path-commands' | 'metafile-record-points' | 'metafile-record-polygons' | 'metafile-record-rectangles' | 'metafile-record-text-units';
 export class OoxmlError extends Error {
     readonly code: OoxmlErrorCode;
-    constructor(code: OoxmlErrorCode, message: string);
+    readonly details?: OoxmlUnsupportedContentDetails;
+    readonly violation?: OoxmlFontSourceViolation;
+    constructor(code: OoxmlErrorCode, message: string, details?: OoxmlUnsupportedContentDetails | OoxmlFontSourceViolation);
 }
-export type OoxmlErrorCode = 'encrypted' | 'invalid-password' | 'unsupported-encryption' | 'legacy-binary-format' | 'not-ooxml';
+export type OoxmlErrorCode = 'encrypted' | 'invalid-password' | 'unsupported-encryption' | 'legacy-binary-format' | 'not-ooxml' | 'unsupported-image-effect' | 'invalid-numbering' | 'unsupported-content' | 'font-source-limit';
 export type OoxmlErrorStage = 'container' | 'decompression' | 'parsing' | 'serialization' | 'layout' | 'rendering' | 'worker';
+export type OoxmlFontSourceQuota = ExtensibleLiteral<'stylesheet' | 'declarations' | 'families' | 'face' | 'retained' | 'url'>;
+export interface OoxmlFontSourceViolation {
+    readonly resource: 'font-source';
+    readonly quota: OoxmlFontSourceQuota;
+    readonly metric: 'bytes' | 'entry-count' | 'length' | (string & Record<never, never>);
+    readonly limit: number;
+    readonly observed: number;
+}
 export type OoxmlFormat = 'docx' | 'xlsx' | 'pptx';
 export type OoxmlResourceLimit = number | null;
 export class OoxmlResourceLimitError extends Error {
@@ -1295,6 +1582,15 @@ export interface OoxmlResourceLimits {
     maxArchiveEntryBytes?: OoxmlResourceLimit;
     maxTotalInflatedBytes?: OoxmlResourceLimit;
     maxArchiveEntries?: OoxmlResourceLimit;
+    /**
+     * Multiplier for internal work, byte, and count ceilings. A safe integer
+     * from 1 to 1024, defaulting to 1 in the browser and Node.
+     *
+     * Raising it accepts additional CPU, memory, and out-of-memory risk. Use
+     * higher values in isolated backends with their own timeouts and process
+     * recycling. Recursion and nesting depth ceilings stay fixed.
+     */
+    internalLimitScale?: number;
 }
 export type OoxmlResourceMetric = ExtensibleLiteral<'declared-inflated-bytes' | 'actual-inflated-bytes' | 'entry-count' | 'central-directory-bytes' | 'distinct-inflated-bytes' | 'bytes' | 'depth' | 'projected-bytes'>;
 export interface OoxmlResourceMetrics {
@@ -1326,6 +1622,13 @@ export interface OoxmlResourcePolicySnapshot {
     readonly maxArchiveEntryBytes: number | null;
     readonly maxTotalInflatedBytes: number | null;
     readonly maxArchiveEntries: number | null;
+    readonly internalLimitScale: number;
+    readonly xlsxWorksheetLimits?: Readonly<{
+        readonly maxRows: number;
+        readonly maxCells: number;
+        readonly maxOwnedUtf8Bytes: number;
+        readonly maxJsonBytes: number;
+    }>;
 }
 export interface OoxmlResourceUsageSnapshot {
     readonly archiveEntryCount: number;
@@ -1343,11 +1646,28 @@ export interface OoxmlResourceViolation {
     readonly limit: number;
     readonly observed: number;
     readonly configurable: boolean;
+    /** Whether the binding ceiling can be raised with resourceLimits.internalLimitScale. */
+    readonly scalable: boolean;
     readonly usage: OoxmlResourceUsageSnapshot;
+}
+export interface OoxmlUnsupportedContentDetails {
+    readonly format: string;
+    readonly reason: 'source-subset';
+}
+export interface OpenedModelSource<TArchive> {
+    readonly archive: TArchive;
+    readonly viewDefaults?: Readonly<Record<string, boolean>>;
+    close(): void;
 }
 export function openExternalHyperlink(url: string, allowed?: readonly string[], win?: Pick<Window, 'open'> | undefined): boolean;
 export interface Paragraph extends Paragraph__emitterCollision1 {
+    mathFallbacks?: {
+        start: number;
+        end: number;
+        text: string;
+    }[];
     eaLnBrk: boolean;
+    fontAlgn?: 't' | 'ctr' | 'b';
     defTabSz?: number;
 }
 interface Paragraph__emitterCollision1 {
@@ -1357,6 +1677,8 @@ interface Paragraph__emitterCollision1 {
     indent: number;
     spaceBefore: number | null;
     spaceAfter: number | null;
+    spaceBeforePct?: number;
+    spaceAfterPct?: number;
     spaceLine: SpaceLine | null;
     lvl: number;
     bullet: Bullet__emitterCollision1;
@@ -1368,6 +1690,7 @@ interface Paragraph__emitterCollision1 {
     tabStops: TabStop[];
     rtl?: boolean;
     runs: TextRun[];
+    endRunProperties?: Omit<TextRunData, 'type'>;
 }
 export type PathCmd = {
     cmd: 'moveTo';
@@ -1421,7 +1744,8 @@ export interface PictureElement {
     svgImagePath?: string;
     intrinsicWidthPx?: number;
     intrinsicHeightPx?: number;
-    stroke: Stroke | null;
+    stroke?: Stroke | null;
+    fill?: Fill;
     prstGeom?: string;
     prstAdjust?: number[];
     srcRect?: {
@@ -1432,6 +1756,7 @@ export interface PictureElement {
     };
     alpha?: number;
     duotone?: Duotone;
+    blipEffects?: BlipEffect[];
     custGeom?: PathCmd[][] | null;
     shadow?: Shadow;
     innerShadow?: Shadow;
@@ -1440,6 +1765,7 @@ export interface PictureElement {
     reflection?: Reflection;
     scene3d?: Scene3d;
     sp3d?: Sp3d;
+    textShape?: ShapeElement;
 }
 export interface PptxComment {
     authorId?: number;
@@ -1546,15 +1872,21 @@ export type PptxHighlightColors = FindHighlightColors;
 export interface PptxHighlightMatch {
     slices: MatchRunSlice[];
     active: boolean;
-    color?: string;
 }
 export interface PptxMatchLocation {
     slide: number;
 }
+export interface PptxPartFailure {
+    readonly kind: 'slide';
+    readonly slideIndex: number;
+    readonly slideNumber: number;
+    readonly message: string;
+}
 export class PptxPresentation {
-    static load(source: string | ArrayBuffer, opts?: LoadOptions): Promise<PptxPresentation>;
+    static load(source: string | ArrayBuffer, options?: LoadOptions & LoadSignalOptions): Promise<PptxPresentation>;
     get slideCount(): number;
     get availableSlideCount(): number;
+    get partFailures(): readonly PptxPartFailure[];
     get layoutComplete(): boolean;
     waitUntilLayoutComplete(): Promise<void>;
     get slideWidth(): number;
@@ -1569,6 +1901,7 @@ export class PptxPresentation {
     renderSlideToBitmap(slideIndex: number, opts?: RenderSlideToBitmapOptions): Promise<ImageBitmap>;
     collectSlideRuns(slideIndex: number, width?: number): Promise<PptxTextRunInfo[]>;
     getElementContextAt(slideIndex: number, point: PptxSlidePoint, options?: PptxElementContextOptions): Promise<PptxElementContext | null>;
+    collectSlideElements(slideIndex: number, options?: Pick<PptxElementContextOptions, "maxTextCharacters">): Promise<PptxElementContext[]>;
     getElementBoundsByIds(slideIndex: number, elementIds: readonly string[]): Promise<readonly PptxElementBounds[]>;
     getMedia(mediaPath: string): Promise<Blob>;
     getImage(imagePath: string, mimeType: string): Promise<Blob>;
@@ -1577,6 +1910,7 @@ export class PptxPresentation {
     presentSlide(canvas: HTMLCanvasElement, slideIndex: number, opts?: PresentSlideOptions): Promise<PresentationHandle>;
     destroy(): void;
     private __privatePresence;
+    private static __staticPrivatePresence;
     private constructor();
 }
 export class PptxScrollViewer implements ZoomableViewer {
@@ -1584,6 +1918,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     constructor(container: HTMLElement, opts?: PptxScrollViewerOptions);
     load(source: string | ArrayBuffer): Promise<void>;
     get slideCount(): number;
+    get partFailures(): readonly PptxPartFailure[];
     get availableSlideCount(): number;
     get layoutComplete(): boolean;
     waitUntilLayoutComplete(): Promise<void>;
@@ -1597,10 +1932,13 @@ export class PptxScrollViewer implements ZoomableViewer {
     scrollToSlide(index: number, opts?: {
         behavior?: 'auto' | 'smooth';
     }): void;
+    setHiddenSlideMode(mode: HiddenSlideMode): Promise<void>;
+    get hiddenSlideMode(): HiddenSlideMode;
+    get visibleSlideCount(): number;
     goToComment(slideIndex: number, commentIndex: number, opts?: {
         behavior?: 'auto' | 'smooth';
     }): Promise<boolean>;
-    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<PptxMatchLocation>[]>;
+    findText(query: string, opts?: FindMatchesOptions): Promise<FindMatch<PptxMatchLocation>[]>;
     findNext(): Promise<FindMatch<PptxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<PptxMatchLocation> | null>;
     clearFind(): void;
@@ -1625,6 +1963,8 @@ export interface PptxScrollViewerOptions extends Pick<RenderSlideOptions, 'width
     onSelectionContextChange?: (context: PptxSelectionContext | null) => void;
     onContextMenu?: (event: ViewerContextMenuEvent<PptxSelectionContext>) => void;
     findHighlightColors?: FindHighlightColors;
+    hiddenSlideMode?: HiddenSlideMode;
+    hiddenSlideDim?: Partial<DimOptions>;
     enableMediaPlayback?: boolean;
     mediaOverscan?: number;
     zoomMin?: number;
@@ -1636,6 +1976,8 @@ export interface PptxScrollViewerOptions extends Pick<RenderSlideOptions, 'width
     onVisibleSlideChange?: (topIndex: number, total: number, layoutComplete: boolean) => void;
     onScaleChange?: (scale: number) => void;
     onError?: (err: Error) => void;
+    errorPlaceholder?: ErrorPlaceholderOption<PptxPartFailure>;
+    onPartFailure?: (failure: Readonly<PptxPartFailure>) => void;
     onHyperlinkClick?: (target: HyperlinkTarget) => void;
     enableHyperlinks?: boolean;
 }
@@ -1653,6 +1995,7 @@ export interface PptxSlidePoint {
     readonly y: number;
 }
 export interface PptxTextRunInfo {
+    renderElementIndex?: number;
     elementIndex?: number;
     origin?: SlideElementOrigin;
     shapeId?: string;
@@ -1674,6 +2017,7 @@ export interface PptxTextRunInfo {
         row: number;
         column: number;
     }>;
+    cellHorzOverflow?: 'clip' | 'overflow';
     textBodyRotation?: number;
     hyperlink?: HyperlinkTarget;
 }
@@ -1702,6 +2046,7 @@ export class PptxViewer implements ZoomableViewer {
     get visibleSlideCount(): number;
     get slideIndex(): number;
     get slideCount(): number;
+    get partFailures(): readonly PptxPartFailure[];
     get availableSlideCount(): number;
     get layoutComplete(): boolean;
     waitUntilLayoutComplete(): Promise<void>;
@@ -1713,7 +2058,7 @@ export class PptxViewer implements ZoomableViewer {
     zoomOut(): Promise<void>;
     fitWidth(): Promise<void>;
     fitPage(): Promise<void>;
-    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<PptxMatchLocation>[]>;
+    findText(query: string, opts?: FindMatchesOptions): Promise<FindMatch<PptxMatchLocation>[]>;
     findNext(): Promise<FindMatch<PptxMatchLocation> | null>;
     findPrev(): Promise<FindMatch<PptxMatchLocation> | null>;
     clearFind(): void;
@@ -1725,6 +2070,8 @@ export class PptxViewer implements ZoomableViewer {
 export interface PptxViewerOptions extends Pick<RenderOptions, 'width' | 'dpr' | 'imageResources'>, LoadOptions {
     onSlideChange?: (index: number, total: number, layoutComplete: boolean) => void;
     onError?: (err: Error) => void;
+    errorPlaceholder?: ErrorPlaceholderOption<PptxPartFailure>;
+    onPartFailure?: (failure: Readonly<PptxPartFailure>) => void;
     zoomMin?: number;
     zoomMax?: number;
     onScaleChange?: (scale: number) => void;
@@ -1778,6 +2125,7 @@ export interface Reflection {
     sx: number;
     sy: number;
 }
+type RegionalFormat = 'auto' | (string & {});
 export interface RenderOptions {
     width?: number;
     defaultTextColor?: string | null;
@@ -1798,6 +2146,7 @@ export interface RenderSlideOptions {
     onTextRun?: TextRunCallback;
     skipMediaControls?: boolean;
     dim?: DimOptions;
+    errorPlaceholder?: ErrorPlaceholderOption<PptxPartFailure>;
 }
 export interface RenderSlideToBitmapOptions {
     width?: number;
@@ -1805,6 +2154,7 @@ export interface RenderSlideToBitmapOptions {
     imageResources?: ImageResourceOptions;
     dim?: DimOptions;
     onTextRun?: TextRunCallback;
+    errorPlaceholder?: ErrorPlaceholderOption<PptxPartFailure>;
 }
 export interface Rot3d {
     lat: number;
@@ -1825,6 +2175,7 @@ export interface SecondaryValueAxis {
     title: string | null;
     hidden: boolean;
     formatCode?: string | null;
+    formatDivisors?: number[] | null;
     numberFormat?: ChartAxisNumberFormat | null;
     displayUnits?: ChartDisplayUnits | null;
     fontColor?: string | null;
@@ -1859,6 +2210,10 @@ export interface SecondaryValueAxis {
     labelOffsetPercent?: number | null;
     tickLabelSkip?: number | null;
     tickMarkSkip?: number | null;
+    dateAxis?: boolean | null;
+    autoType?: boolean;
+    crossBetween?: 'between' | 'midCat' | string | null;
+    pairedBesidePrimary?: boolean | null;
     crosses?: string | null;
     crossesAt?: number | null;
     titleFontSizeHpt?: number | null;
@@ -1885,7 +2240,10 @@ export interface Shadow {
     rotWithShape?: boolean;
 }
 export interface ShapeElement {
+    mathFallback?: EquationBranchFallback;
     type: 'shape';
+    placeholderType?: string;
+    placeholderIdx?: number;
     x: number;
     y: number;
     width: number;
@@ -1899,6 +2257,12 @@ export interface ShapeElement {
     textBody: TextBody | null;
     defaultTextColor: string | null;
     custGeom: PathCmd[][] | null;
+    custGeomPaint?: {
+        fill: string | null;
+        stroke: boolean;
+        fillRule?: 'nonzero' | 'evenodd';
+    }[];
+    custGeomTextRect?: [number, number, number, number];
     adj: number | null;
     adj2: number | null;
     adj3: number | null;
@@ -1921,6 +2285,12 @@ export interface ShapeElement {
     hyperlinkAction?: string;
 }
 export interface Slide {
+    theme?: {
+        defaultTextColor: string | null;
+        majorFont: string | null;
+        minorFont: string | null;
+        hlinkColor: string | null;
+    };
     index: number;
     slideNumber: number;
     partName?: string;
@@ -1944,6 +2314,7 @@ export type SlideRenderOptions = RenderOptions & {
     chartEx?: ChartExRenderer;
     tiff?: TiffRenderer;
     dim?: DimOptions;
+    errorPlaceholder?: ErrorPlaceholderOption<PptxPartFailure>;
 };
 export interface SoftEdge {
     radius: number;
@@ -1995,20 +2366,23 @@ export interface Stroke {
 }
 export interface TableCell {
     textBody: TextBody | null;
+    horzOverflow?: 'clip' | 'overflow';
     fill: Fill | null;
     textColor?: string;
     borderL: Stroke | null;
     borderR: Stroke | null;
     borderT: Stroke | null;
     borderB: Stroke | null;
-    diagonalTL?: Stroke | null;
-    diagonalTR?: Stroke | null;
+    diagonalTl?: Stroke | null;
+    diagonalTr?: Stroke | null;
     gridSpan: number;
     rowSpan: number;
     hMerge: boolean;
     vMerge: boolean;
 }
 export interface TableElement {
+    mathFallback?: EquationBranchFallback;
+    background?: Fill;
     type: 'table';
     id?: string;
     x: number;
@@ -2021,17 +2395,22 @@ export interface TableElement {
     cols: number[];
     rows: TableRow[];
     rtl?: boolean;
+    rowHeightRule?: TableRowHeightRule;
 }
 export interface TableRow {
     height: number;
     cells: TableCell[];
 }
+export type TableRowHeightRule = 'contentGrows' | 'fixedUnlessSlack';
 export interface TabStop {
     pos: number;
     algn: string;
 }
 export interface TextBody extends TextBody__emitterCollision1 {
     rtlCol?: boolean;
+    spcFirstLastPara?: boolean;
+    anchorCtr?: boolean;
+    compatLnSpc?: boolean;
     textWarp?: {
         preset: string;
         adj?: number[];
@@ -2053,12 +2432,14 @@ interface TextBody__emitterCollision1 {
     autoFit: string;
     fontScale?: number | null;
     lnSpcReduction?: number | null;
+    shrinkOnOverflow?: boolean;
     numCol?: number;
     spcCol?: number;
 }
 export interface TextOutline {
     width: number;
     color?: string;
+    fill?: Fill;
 }
 export interface TextRect {
     x: number;
@@ -2070,29 +2451,43 @@ export type TextRun = TextRunData | LineBreak | EquationRun;
 export type TextRunCallback = (run: PptxTextRunInfo) => void;
 export interface TextRunData {
     type: 'text';
+    hyperlinkUsesTextFill?: boolean;
     text: string;
     bold: boolean | null;
     italic: boolean | null;
     underline: boolean;
     underlineStyle?: string;
     underlineColor?: string;
+    underlineFill?: Fill;
+    underlineLine?: TextOutline;
+    underlineLineNoFill?: boolean;
     strikethrough: boolean;
     strikeDouble?: boolean;
     fontSize: number | null;
     color: string | null;
+    patternFill?: PatternFill;
+    glyphFill?: Fill;
+    noFill?: boolean;
     fontFamily: string | null;
     fontFamilyEa?: string;
+    fontFamilyCs?: string;
     fontFamilySym?: string;
+    lang?: string;
+    altLang?: string;
     baseline?: number;
     caps?: 'none' | 'small' | 'all';
     letterSpacing?: number;
-    fieldType?: string;
+    fieldType?: string | null;
     hyperlink?: string;
     hyperlinkAction?: string;
+    hyperlinkMouseOver?: string;
+    hyperlinkMouseOverAction?: string;
     shadow?: Shadow;
     reflection?: Reflection;
     outline?: TextOutline;
     highlight?: string;
+    characterAttributes?: Record<string, string>;
+    characterChildAttributes?: Record<string, Record<string, string>>;
 }
 export interface TextSelectionContextOptions {
     readonly maxTextCharacters?: number;
@@ -2143,6 +2538,12 @@ export interface ViewerCommentThreadContext {
 export interface ViewerContextMenuEvent<TContext> {
     readonly originalEvent: MouseEvent;
     getContext(): Promise<TContext | null>;
+}
+export interface XlsxWorksheetLimits {
+    maxRows?: number;
+    maxCells?: number;
+    maxOwnedUtf8Bytes?: number;
+    maxJsonBytes?: number;
 }
 export interface ZoomableViewer {
     getScale(): number;

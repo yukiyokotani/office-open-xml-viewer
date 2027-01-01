@@ -1,15 +1,16 @@
+import { normalizeDocxParserError } from './parser-errors.js';
 import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
   normalizeLoadResourceOptions,
   OoxmlResourceMetricsSession,
-  parseResourceLimitError,
+  parseTypedParserError,
   resourcePolicyForWasm,
   type PullSessionCommand,
   type PullSessionResponse,
 } from '@silurus/ooxml-core/worker';
 import { InProcessPullTransport } from '@silurus/ooxml-core/internal/in-process-pull-transport';
 import {
-  WasmRuntimeGenerationHost,
+  wasmRuntimeSingleton,
   type WasmArchiveHandle,
   type WasmModuleRuntime,
 } from '@silurus/ooxml-core/internal/wasm-runtime-generation';
@@ -20,6 +21,9 @@ import {
 } from '../document-pull-worker.js';
 // @ts-ignore wasm-pack generated module has no declaration entry
 import * as docxWasm from '../wasm/docx_parser.js';
+import { createAbortError, throwIfAborted } from '@silurus/ooxml-core/internal/abort';
+
+const ABORT_MESSAGE = 'DOCX document session was aborted';
 
 export interface DocxNodeAcquisitionOptions {
   readonly resourceLimits?: import('@silurus/ooxml-core').OoxmlResourceLimits;
@@ -32,9 +36,25 @@ export interface DocxNodeAcquisitionOptions {
 export interface DocxNodeArchive extends DocxDocumentCursorArchive {
   free(): void;
   extract_image(path: string): Uint8Array;
-  document_cursor_resource_usage(): Uint8Array;
+  /** OOXML packages only: whether the part's content type is `image/*`. A
+   * model-source archive omits it because its picture keys are already the
+   * only readable entries. */
+  is_picture_part?(path: string): boolean;
+  /** `undefined` when the package has no document-cursor checkpoint. */
+  document_cursor_resource_usage(): Uint8Array | undefined;
   resource_usage(): Uint8Array;
 }
+
+/**
+ * The archive a Node DOCX session reads after acquisition: the DOCX parser
+ * archive, or a model-source archive whose ZIP accounting is optional.
+ */
+export interface DocxNodeSessionArchive extends DocxDocumentCursorArchive {
+  extract_image(path: string): Uint8Array;
+  /** Absent when the source has no ZIP accounting; absence is not zero usage. */
+  resource_usage?(): Uint8Array;
+}
+
 
 interface DocxArchiveConstructor {
   new (
@@ -42,24 +62,14 @@ interface DocxArchiveConstructor {
     maxArchiveEntryBytes?: bigint | null,
     maxTotalInflatedBytes?: bigint | null,
     maxArchiveEntries?: bigint | null,
+    internalLimitScale?: number | null,
   ): DocxNodeArchive;
 }
 
-let runtimeModule: WebAssembly.Module | undefined;
-let runtimeHost: WasmRuntimeGenerationHost<DocxNodeArchive> | undefined;
-
-function formatRuntime(module: WebAssembly.Module): WasmRuntimeGenerationHost<DocxNodeArchive> {
-  if (!runtimeHost) {
-    runtimeModule = module;
-    runtimeHost = new WasmRuntimeGenerationHost(
-      docxWasm as unknown as WasmModuleRuntime,
-      module,
-    );
-  } else if (runtimeModule !== module) {
-    throw new Error('DOCX runtime was already initialized with another WebAssembly.Module');
-  }
-  return runtimeHost;
-}
+const formatRuntime = wasmRuntimeSingleton<DocxNodeArchive>(
+  docxWasm as unknown as WasmModuleRuntime,
+  'DOCX',
+);
 
 export type DocxNodePullIdentity = Readonly<{
   sessionId: number;
@@ -70,13 +80,15 @@ export type DocxNodePullTransport = InProcessPullTransport<
   PullSessionResponse<ArrayBuffer, number>
 >;
 export type DocxNodePullOptions = Readonly<{
+  internalLimitScale?: number;
   signal?: AbortSignal;
   onUsage: (usage: OoxmlResourceUsageSnapshot) => void;
 }>;
 
 export interface AcquiredDocxNodeDocument<TResult> {
-  readonly archive: DocxNodeArchive;
+  readonly archive: DocxNodeSessionArchive;
   readonly result: TResult;
+  readonly internalLimitScale: number;
   readonly usage: OoxmlResourceUsageSnapshot | undefined;
   readonly metrics: OoxmlResourceMetricsSession;
   closeArchive(): void;
@@ -85,7 +97,7 @@ export interface AcquiredDocxNodeDocument<TResult> {
 /** Format-owned DOCX archive, cursor transport, accounting, and cleanup. */
 export async function acquireDocxNodeDocument<TResult>(
   bytes: Uint8Array,
-  module: WebAssembly.Module,
+  wasmModule: WebAssembly.Module,
   options: DocxNodeAcquisitionOptions,
   consume: (
     transport: DocxNodePullTransport,
@@ -108,29 +120,30 @@ export async function acquireDocxNodeDocument<TResult>(
   let pull: DocumentPullWorker | undefined;
   let transport: DocxNodePullTransport | undefined;
   try {
-    throwIfAborted(options.signal);
-    const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(resourceOptions.policy);
+    throwIfAborted(options.signal, ABORT_MESSAGE);
+    const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(resourceOptions.policy);
     const Archive = (docxWasm as unknown as { DocxArchive: DocxArchiveConstructor }).DocxArchive;
-    handle = await formatRuntime(module).open(
-      () => new Archive(bytes, maxEntry, maxTotal, maxEntries),
+    handle = await formatRuntime(wasmModule).open(
+      () => new Archive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale),
       {
         signal: options.signal,
-        abortError: createAbortError,
+        abortError: () => createAbortError(ABORT_MESSAGE),
         disposeOnAbort: (archive) => archive.free(),
       },
     );
-    throwIfAborted(options.signal);
+    throwIfAborted(options.signal, ABORT_MESSAGE);
     const archive = handle.proxy;
     metrics.checkpoint('container ready');
     pull = new DocumentPullWorker(() => archive);
     const identity = { sessionId: 1, operationId: 1, generation: 1 } as const;
-    pull.open(identity);
+    pull.open(identity, internalLimitScale);
     transport = new InProcessPullTransport(
       (command, respond) => pull?.dispatch(command as PullSessionCommand<number>, respond),
       () => undefined,
     );
     let usage: OoxmlResourceUsageSnapshot | undefined;
     const result = await consume(transport, identity, {
+      internalLimitScale,
       signal: options.signal,
       onUsage: (checkpoint) => {
         usage = checkpoint;
@@ -145,6 +158,7 @@ export async function acquireDocxNodeDocument<TResult>(
     return {
       archive,
       result,
+      internalLimitScale,
       usage,
       metrics,
       closeArchive: () => handle?.close((current: DocxNodeArchive) => current.free()),
@@ -153,19 +167,8 @@ export async function acquireDocxNodeDocument<TResult>(
     await pull?.reset().catch(() => undefined);
     transport?.terminate();
     try { handle?.close((archive: DocxNodeArchive) => archive.free()); } catch {}
-    const normalized = parseResourceLimitError(error) ?? error;
+    const normalized = parseTypedParserError(error) ?? normalizeDocxParserError(error);
     metrics.fail(normalized);
     throw normalized;
   }
-}
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (!signal?.aborted) return;
-  throw createAbortError();
-}
-
-function createAbortError(): Error {
-  const error = new Error('DOCX document session was aborted');
-  error.name = 'AbortError';
-  return error;
 }

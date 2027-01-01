@@ -103,6 +103,16 @@ export interface AnchorAcquisitionInput {
       readonly flipV: boolean;
     };
   } | null;
+  /** The anchor is a VML shape (ECMA-376 Part 4 §19.1), not a DrawingML
+   * wp:anchor: its `layoutInCell` is o:allowincell. */
+  readonly vml?: boolean;
+  /** WORD_STORY_VML_PAGE_POSITION: a text-box story's text- or line-relative
+   * wrapping VML shape stays at or below the page's top margin. */
+  readonly storyTopMarginFloor?: boolean;
+  /** WORD_STORY_VML_PAGE_POSITION: a text-box or note story's VML shape
+   * placed from the page origin, painted and indexed in its text box's host
+   * frame. */
+  readonly storyPagePosition?: boolean;
 }
 
 export interface InternalAnchorRunWire {

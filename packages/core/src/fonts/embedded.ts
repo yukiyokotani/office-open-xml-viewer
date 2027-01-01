@@ -20,12 +20,13 @@
  *   for WordprocessingML, so pptx font bytes are consumed as-is (no XOR).
  *
  * The registration mechanism (build `FontFace` from bytes, add to the set,
- * force `load()`, await `fonts.ready`) mirrors {@link preloadGoogleFonts}: the
- * two loaders share {@link activeFontSet} and the same first-paint determinism
- * contract (fonts must be ready before the caller measures/paints text).
+ * await each face's `load()`) mirrors the font-source session
+ * (`source-session.ts`): every loader shares {@link activeFontSet} and the same
+ * first-paint determinism contract (fonts must be ready before the caller
+ * measures/paints text).
  */
-import { activeFontSet, withFontCeiling } from './preload.js';
-import { retainFace, releaseFaces, _resetFontRegistryForTests } from './font-registry.js';
+import { activeFontSet, retainFace, releaseFaces, withFontCeiling } from './font-registry.js';
+import type { VertAliasSession } from './vert-alias-binding.js';
 import { HARD_MAX_EMBEDDED_FONT_BYTES } from '../worker/resource-policy.generated.js';
 
 /** Shared admission check for work that must inspect an embedded font before
@@ -37,12 +38,6 @@ export function embeddedFontBytesAreWithinLimit(
 ): boolean {
   return bytes.byteLength > 0 && bytes.byteLength <= maxBytes;
 }
-
-/** Test hook — clears the shared FontFace refcount registry (does NOT touch any
- *  FontFaceSet; tests install a fresh fake set per case). Re-exported here under
- *  the embedded name so existing embedded-font tests keep their reset call; the
- *  registry itself is now shared with the Google-Fonts preloader. */
-export const _resetEmbeddedRegistryForTests = _resetFontRegistryForTests;
 
 /**
  * ECMA-376 §17.8.1 — de-obfuscate a WordprocessingML embedded font (`.odttf`).
@@ -119,7 +114,7 @@ export interface EmbeddedFontFace {
  * ({@link contentSignature}) and refcount: the first registration adds the
  * `FontFace`; later ones reuse it and bump refs; {@link unregisterEmbeddedFonts}
  * decrements and only `document.fonts.delete()`s the face when the last holder
- * releases it. The refcount machinery is shared with the Google-Fonts preloader.
+ * releases it. The refcount machinery is shared with the font-source session.
  */
 
 /** Cheap 32-bit FNV-1a over the (de-obfuscated) font bytes — the content key for
@@ -151,7 +146,7 @@ function contentSignature(family: string, weight: string, style: string, bytes: 
  * them — the face leaves the FontFaceSet only when the last holder releases it.
  *
  * No-ops (resolves to `[]`) when there is no FontFaceSet or `FontFace` in the
- * current context (e.g. Node without a shim), matching {@link preloadGoogleFonts}.
+ * current context (e.g. Node without a shim), matching the font-source session.
  *
  * @param faces      the embedded faces to register
  * @param maxBytes   per-face size ceiling; faces larger than this are skipped
@@ -162,6 +157,12 @@ function contentSignature(family: string, weight: string, style: string, bytes: 
 export async function registerEmbeddedFonts(
   faces: Iterable<EmbeddedFontFace>,
   maxBytes = HARD_MAX_EMBEDDED_FONT_BYTES,
+  options: {
+    /** The session of a document that lays out vertical text where `vert`
+     * needs aliases (vert-feature-aliases.ts): each face is aliased from the
+     * bytes it is registered from, here, so none are kept. */
+    readonly vertAliases?: VertAliasSession;
+  } = {},
 ): Promise<FontFace[]> {
   const set = activeFontSet();
   if (!set || typeof FontFace === 'undefined') return [];
@@ -179,7 +180,7 @@ export async function registerEmbeddedFonts(
         ? deobfuscateOdttf(face.bytes, face.fontKey ?? '')
         : face.bytes;
       // `embedded:` namespaces the signature so an embedded face can never share
-      // a registry entry with a Google-Fonts face (a different keyspace).
+      // a registry entry with a font-source face (a different keyspace).
       const sig = `embedded:${contentSignature(face.family, face.weight, face.style, data)}`;
       // One package can legally point multiple slots at the same part. Retain a
       // content-identical face only once per caller so release remains exactly
@@ -203,6 +204,7 @@ export async function registerEmbeddedFonts(
         set.add(created);
         return created;
       });
+      options.vertAliases?.add(ff, data, { weight: face.weight, style: face.style });
       held.push(ff);
     } catch {
       // Malformed fontKey / unreadable part: skip this face, keep the document.
@@ -215,6 +217,9 @@ export async function registerEmbeddedFonts(
     // FontFace.load() is idempotent. Calling it for reused faces also closes the
     // concurrent-holder race: every caller observes the shared face's real load
     // result instead of assuming that the first holder already succeeded.
+    // CSS Font Loading Level 3 §2.2: a successful load makes that face usable.
+    // Do not await FontFaceSet.ready (§3.4), which synchronizes the whole set
+    // and layout; Chromium workers can leave it pending for loaded binary faces.
     const results = await withFontCeiling(
       Promise.allSettled(held.map((font) => Promise.resolve().then(() => font.load()))),
     );
@@ -235,10 +240,6 @@ export async function registerEmbeddedFonts(
           releaseFaces([font]);
         }
       });
-      // Loading the exact faces above is the readiness proof. This extra wait
-      // lets the FontFaceSet settle without making a wedged `ready` promise turn
-      // already-loaded faces back into failures.
-      await withFontCeiling(set.ready);
     }
   }
 

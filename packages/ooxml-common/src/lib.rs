@@ -9,6 +9,7 @@
 pub mod blip;
 #[doc(hidden)]
 pub mod bounded_xml;
+pub mod bullet;
 pub mod chart;
 pub mod color;
 pub mod content_types;
@@ -19,14 +20,25 @@ pub mod effect;
 pub mod fill;
 pub mod json_measurement;
 pub mod line;
+pub mod markdown;
 pub mod math;
 pub mod mce;
 pub mod ns;
+#[doc(hidden)]
+pub mod numbering;
+pub mod opc;
 pub mod package_session;
+pub mod preset_geometry;
 pub mod pull;
 pub mod rels;
 pub mod resource;
+pub mod retained_package;
+pub mod spreadsheet_color;
+pub mod spreadsheet_style_presets;
 pub mod text;
 pub mod theme;
 pub mod units;
+pub mod vml;
+pub mod xml_node;
+pub mod xstring;
 pub mod zip;

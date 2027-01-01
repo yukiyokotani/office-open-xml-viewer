@@ -7,6 +7,7 @@ import {
 import type { FrameBox } from './frame-geometry.js';
 import type { FramePr } from './types.js';
 import type { FloatRect } from './float-layout.js';
+import { wordParagraphFrameGeometry } from './layout/anchor-compatibility.js';
 
 // Table-driven geometry assertions for paragraph frames / drop caps
 // (ECMA-376 §17.3.1.11). The VRT only exercises dropCap="drop" wrap="around"
@@ -85,13 +86,25 @@ describe('frame geometry (§17.3.1.11) — drop cap placement', () => {
     expect(b.h).toBe(3 * 14); // lines × anchor line height (y/yAlign ignored)
   });
 
-  it('dropCap="margin": frame hangs into the left margin (left = band left − width)', () => {
-    const st = makeState();
-    const fp = frame({ dropCap: 'margin', lines: 2, hAnchor: 'text' });
-    const b = box(fp, st, 150, 30, 40, 12);
-    expect(b.x).toBe(100 - 30); // outside the column margin
-    expect(b.w).toBe(30);
-    expect(b.h).toBe(2 * 12);
+  it.each(['drop', 'margin'])('dropCap="%s", hAnchor="page": the frame ends hSpace before the page text margin', (dropCap) => {
+    const fp = frame({ dropCap, lines: 3, hAnchor: 'page', hSpace: 8 });
+    // The second column does not matter.
+    for (const st of [makeState(), makeState({ contentX: 320, contentW: 180 })]) {
+      const b = box(fp, st, 150, 39, 40, 12);
+      expect(b.x).toBe(100 - 39 - 8);
+      expect(b.exRight).toBe(100);
+      expect(b.h).toBe(3 * 12);
+    }
+  });
+
+  it('hAnchor="page": a drop cap wider than the margin starts at the page edge', () => {
+    const b = box(frame({ dropCap: 'margin', lines: 3, hAnchor: 'page' }), makeState(), 150, 130, 40, 12);
+    expect([b.x, b.exRight]).toEqual([0, 130]);
+  });
+
+  it.each(['text', 'margin'])('dropCap="margin", hAnchor="%s": the frame starts at the text of its column', (hAnchor) => {
+    const st = makeState({ contentX: 320, contentW: 180 });
+    expect(box(frame({ dropCap: 'margin', lines: 3, hAnchor, hSpace: 8 }), st, 150, 39, 40, 12).x).toBe(320);
   });
 
   it('drop cap emits a right-side square float (text wraps to the right only)', () => {
@@ -133,11 +146,57 @@ describe('legacy float transport facts', () => {
     })).toThrow('Floating-table transport omitted tblOverlap');
   });
 
-  it('keeps a displaced anchor wrap band within the page-right boundary', () => {
+  // Windows Word 16.0.20430 (#1896 controls): a frame keeps its position over
+  // a frame of another paragraph.
+  it('keeps a frame at its resolved position over a frame of another paragraph', () => {
     const st = makeState({
       pageWidth: 100,
       floats: [{
         kind: 'frame',
+        mode: 'square',
+        imageKey: 'blocker',
+        imageX: 0,
+        imageY: 0,
+        imageW: 50,
+        imageH: 50,
+        xLeft: 0,
+        xRight: 50,
+        yTop: 0,
+        yBottom: 50,
+        side: 'bothSides',
+        distLeft: 0,
+        distRight: 0,
+        distTop: 0,
+        distBottom: 0,
+        paraId: 1,
+      }],
+    });
+
+    const placed = pushFloatRect(st as never, {
+      x: 20,
+      y: 10,
+      w: 45,
+      h: 10,
+      dl: 0,
+      dr: 8,
+      dt: 0,
+      db: 0,
+      kind: 'frame',
+      mode: 'square',
+      side: 'bothSides',
+      imageKey: 'moving',
+      paraId: 2,
+      avoidOverlap: true,
+    });
+
+    expect(placed).toMatchObject({ imageX: 20, imageY: 10 });
+  });
+
+  it('keeps an overlap-permitted DrawingML anchor at its resolved position (issue #1623)', () => {
+    const st = makeState({
+      pageWidth: 100,
+      floats: [{
+        kind: 'shape',
         mode: 'square',
         imageKey: 'blocker',
         imageX: 0,
@@ -175,8 +234,7 @@ describe('legacy float transport facts', () => {
       avoidOverlap: true,
     });
 
-    expect(placed).toMatchObject({ imageX: 20, imageY: 50 });
-    expect(placed.xRight).toBeLessThanOrEqual(100.5);
+    expect(placed).toMatchObject({ imageX: 20, imageY: 10 });
   });
 });
 
@@ -215,12 +273,15 @@ describe('frame geometry (§17.3.1.11) — wrap modes', () => {
     }
   });
 
-  it('wrap="none" → no float registered (absolute draw only, no exclusion)', () => {
+  it('wrap="none" → topAndBottom float, as notBeside (§17.18.104: next line clear of the frame)', () => {
+    // ST_Wrap of w:framePr, not DrawingML wrapNone: text neither wraps
+    // beside nor overlaps the frame.
     const st = st0();
     const fp = dc('none');
     const b = box(fp, st, 200, 42, 50, 14);
     registerFloat(b, fp, st);
-    expect(st.floats).toHaveLength(0);
+    expect(st.floats).toHaveLength(1);
+    expect(st.floats[0].mode).toBe('topAndBottom');
   });
 });
 
@@ -450,5 +511,34 @@ describe('frame geometry (§17.3.1.11) — generic frame (dropCap="none") sizing
     registerFloat(b, fp, st);
     expect(st.floats).toHaveLength(1);
     expect(st.floats[0].side).toBe('bothSides');
+  });
+});
+
+describe('frame geometry (§17.3.1.11) — authored zero width', () => {
+  // #2626 round 2: a table cell-owner host keeps the exact authored w="0";
+  // only paragraph frames read it as automatic (wordParagraphFrameGeometry).
+  // The parser marks a literal w="0" with the private __wAutomatic fact.
+  const zero = { ...frame({ w: 0, hAnchor: 'page', vAnchor: 'page', xAlign: 'right', y: 36, wrap: 'around' }), __wAutomatic: true } as FramePr;
+  const page = makeState({ pageWidth: 300, contentX: 72, contentW: 156, marginLeft: 72, marginRight: 72 });
+
+  it('keeps an exact zero width for the shared geometry (table hosts)', () => {
+    const b = box(zero, page, 0, 100, 20, 0);
+    expect(b.w).toBe(0);
+    expect(b.x).toBe(300);
+  });
+
+  it('sizes a paragraph frame with w="0" to its content', () => {
+    const geometry = wordParagraphFrameGeometry(zero);
+    expect(geometry.w).toBeUndefined();
+    expect(zero.w).toBe(0);
+    const b = box(geometry, page, 0, 100, 20, 0);
+    expect(b.w).toBe(100);
+    expect(b.x).toBe(200);
+  });
+
+  it('keeps the exact width of a zero w that was not written "0"', () => {
+    // An unparseable w (for example "bogus") also reads as 0 without the fact.
+    const unmarked = frame({ w: 0, hAnchor: 'page', vAnchor: 'page', xAlign: 'right', y: 36, wrap: 'around' });
+    expect(wordParagraphFrameGeometry(unmarked).w).toBe(0);
   });
 });

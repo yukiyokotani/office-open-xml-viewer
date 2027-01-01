@@ -1,15 +1,36 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+
+/** Which authored families the fake host has installed: the family presence
+ * probe (core family-presence.ts) measures Canvas font boxes, which this
+ * environment has none of, so installed-family exclusion asks this instead. */
+const presence = vi.hoisted(() => ({ installed: (_family: string): boolean => true }));
+vi.mock('@silurus/ooxml-core/internal/font-sources', async (load) => {
+  const actual = await load<typeof import('@silurus/ooxml-core/internal/font-sources')>();
+  class FakeHostExclusion extends actual.InstalledFamilyExclusion {
+    constructor() {
+      super(async (families) => {
+        const keys = families.map((family) => family.trim().toLowerCase());
+        return {
+          installed: new Set(families.filter((family) => presence.installed(family))
+            .map((family) => family.trim().toLowerCase())),
+          checked: new Set(keys),
+        };
+      });
+    }
+  }
+  return { ...actual, InstalledFamilyExclusion: FakeHostExclusion };
+});
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import {
   WorkerBridge,
-  preloadGoogleFonts,
   getCachedBitmapByPath,
   getCachedDuotoneBitmapByPath,
   type WorkerLike,
-  type FontPreloadEntry,
   type OffscreenFactory,
 } from '@silurus/ooxml-core';
-import { XlsxWorkbook, retainXlsxViewerFonts } from './workbook.js';
+import { fontFiles, OFFICE_FONT_SUBSTITUTIONS } from '@silurus/ooxml-core/internal/font-sources';
+import type { ParsedWorkbook } from './types.js';
+import { XlsxWorkbook, acquireXlsxWorksheetPreview, retainXlsxViewerFonts } from './workbook.js';
 
 /**
  * `XlsxWorkbook.destroy()` tears the parser worker down via
@@ -26,7 +47,7 @@ class SilentWorker implements WorkerLike {
   constructor() {
     SilentWorker.instances.push(this);
   }
-  postMessage(): void {}
+  postMessage(_message: unknown): void {}
   addEventListener(): void {}
   removeEventListener(): void {}
   terminated = false;
@@ -42,7 +63,7 @@ interface DestroyProbe {
   destroy(): void;
 }
 
-// ── Fake FontFaceSet so destroy()'s Google-Fonts release is observable ───────
+// ── Fake FontFaceSet so destroy()'s font-source release is observable ───────
 const G = globalThis as Record<string, unknown>;
 const ORIG_FONTS = {
   document: G.document,
@@ -63,29 +84,64 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const CSS = `@font-face { font-family: 'Carlito'; font-style: normal; font-weight: 400; src: url(https://fonts.gstatic.com/s/carlito/y.woff2) format('woff2'); }`;
 interface FakeFace { family: string }
-function installFontFaceSet(): { added: FakeFace[] } {
+/** Faces load when `gate` resolves. With `missingLocal`, the host has no such
+ * authored face (a predicate receives `local("Family")`), so a font source is
+ * consulted. */
+function installFontFaceSet(gate: Promise<void> = Promise.resolve(), missingLocal: boolean | ((source: string) => boolean) = false): { added: FakeFace[] } {
   const added: FakeFace[] = [];
+  presence.installed = (family) => !(typeof missingLocal === 'function'
+    ? missingLocal(`local("${family}")`) : missingLocal);
   class FakeFontFace {
-    status = 'loaded';
+    status: FontFaceLoadStatus = 'unloaded';
+    weight = '400';
+    style = 'normal';
     constructor(public family: string, public source: string, public descriptors?: object) {}
-    load(): Promise<FakeFontFace> { return Promise.resolve(this); }
+    async load(): Promise<FakeFontFace> {
+      if (typeof this.source === 'string' && this.source.startsWith('local(')
+        && (typeof missingLocal === 'function' ? missingLocal(this.source) : missingLocal)) {
+        this.status = 'error';
+        throw new Error('not installed');
+      }
+      await gate;
+      this.status = 'loaded';
+      return this;
+    }
   }
   const set = {
     add: (f: FakeFace) => { added.push(f); },
     delete: (f: FakeFace) => { const i = added.indexOf(f); if (i >= 0) added.splice(i, 1); return i >= 0; },
+    has: (f: FakeFace) => added.includes(f),
     [Symbol.iterator]() { return added[Symbol.iterator](); },
     ready: Promise.resolve(),
   };
   G.FontFace = FakeFontFace;
   G.document = { fonts: set };
-  G.fetch = async () => ({ ok: true, text: async () => CSS });
+  // Only the face file the library fetches itself is answered.
+  G.fetch = vi.fn(async (url: string) => {
+    if (!/\.woff2$/.test(url)) throw new Error('no network');
+    return { ok: true, status: 200, url, arrayBuffer: async () => new Uint8Array(16).buffer };
+  });
   delete G.self;
   return { added };
 }
-const MAP: Record<string, FontPreloadEntry> = {
-  calibri: { url: 'https://fonts.googleapis.com/css2?family=Carlito', loadFamily: 'Carlito' },
+/** The faces other than the route sentinels every retained set registers for
+ * the symbol-font oracle (core route-sentinels.ts); a set's release removes
+ * those too, which the empty-set assertions check on `added` itself. */
+function authoredFaces(added: readonly FakeFace[]): FakeFace[] {
+  return added.filter((face) => !face.family.startsWith('__ooxml_route_sentinel_'));
+}
+/** An application font source serving Carlito for Calibri / Cambria. */
+const FONTS = [fontFiles({
+  faces: [{ family: 'Carlito', url: 'https://fonts.example/carlito.woff2' }],
+  substitutions: OFFICE_FONT_SUBSTITUTIONS,
+})];
+const FONT_WORKBOOK = {
+  styles: { fonts: [{ name: 'Calibri', bold: false, italic: false }], cellXfs: [], numFmts: [], dxfs: [] },
+  sharedStrings: [],
+} as unknown as ParsedWorkbook;
+type FontSourceInternals = {
+  prepareFontSources(workbook: ParsedWorkbook, fonts: typeof FONTS): Promise<void>;
 };
 
 describe('XlsxWorkbook.destroy() — rejects in-flight worker requests', () => {
@@ -98,10 +154,13 @@ describe('XlsxWorkbook.destroy() — rejects in-flight worker requests', () => {
     instance.bridge = bridge;
     // Fields destroy() clears after terminate(); undefined would throw.
     instance.sheetCache = new Map();
+    instance.sheetCacheUsage = new Map();
+    instance.sheetLeases = new Map();
+    instance.evictingSheets = new Map();
     instance.sheetLoads = new Map();
     instance.rawParts = new BoundedRawPartCache({ maxEntries: 4, maxBytes: 1024 });
-    instance.googleFontNames = [];
-    instance.officeFontRequests = [];
+    instance.fontDeltas = [];
+    instance.shapeLineFamilies = [];
     instance.retainedFontSets = new Map();
     instance.fontsDestroyed = false;
     instance._fetchImage = () => Promise.resolve(new Blob());
@@ -114,6 +173,35 @@ describe('XlsxWorkbook.destroy() — rejects in-flight worker requests', () => {
     wb.destroy();
     expect(worker.terminated).toBe(true);
     await expect(inFlight).rejects.toThrow(/terminated/i);
+  });
+
+  it('observes the sheet completion when destroyed before a preview is ready', async () => {
+    const { wb, worker } = makeWorkbook();
+    const workbook = wb as XlsxWorkbook;
+    Object.assign(workbook, {
+      parsedWorkbook: { workbook: { sheets: [{ name: 'Sheet1' }] }, sharedStrings: [], styles: {} },
+    });
+    let opened!: () => void;
+    const opening = new Promise<void>((resolve) => { opened = resolve; });
+    vi.spyOn(worker, 'postMessage').mockImplementation((message) => {
+      if ((message as { type?: string }).type === 'openSheetSession') opened();
+    });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const preview = acquireXlsxWorksheetPreview(workbook, 0);
+      // Keep the real WorkerBridge request pending until teardown rejects it.
+      await opening;
+      workbook.destroy();
+      await expect(preview).rejects.toThrow('XLSX workbook has been destroyed');
+      await flush();
+      expect(worker.terminated).toBe(true);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      workbook.destroy();
+    }
   });
 
   it('is safe to call destroy() twice', () => {
@@ -157,15 +245,17 @@ describe('XlsxWorkbook.destroy() — rejects in-flight worker requests', () => {
     expect(SilentWorker.instances[0].terminated).toBe(true);
   });
 
-  it('terminates directly when construction fails before the factory owns an instance', async () => {
+  it('starts no worker when the WASM URL cannot be resolved', async () => {
     G.Worker = SilentWorker;
     G.location = { href: 'not a valid base URL' };
 
     await expect(
       XlsxWorkbook.load(new ArrayBuffer(0), { wasmUrl: 'relative.wasm' }),
     ).rejects.toThrow();
-    expect(SilentWorker.instances).toHaveLength(1);
-    expect(SilentWorker.instances[0].terminated).toBe(true);
+    // The WASM URL names the worker's recycling pool (core
+    // recycling-pool.ts), so an unresolvable one fails before any worker
+    // starts: nothing is left to terminate.
+    expect(SilentWorker.instances).toHaveLength(0);
   });
 
   it('rejects invalid resource options before fetch or worker creation', async () => {
@@ -183,64 +273,85 @@ describe('XlsxWorkbook.destroy() — rejects in-flight worker requests', () => {
     expect(SilentWorker.instances).toHaveLength(0);
   });
 
-  // Wiring guard: destroy() must actually release the Google-Fonts substitutes
+  // Wiring guard: destroy() must actually release the font-source faces
   // retained in the workbook's per-document FontFaceSet registry.
-  it('destroy() releases the workbook’s Google fonts from the FontFaceSet', async () => {
-    const { added } = installFontFaceSet();
-    const held = await preloadGoogleFonts(['Calibri'], MAP);
-    expect(added).toHaveLength(1);
-
+  it('destroy() releases the workbook’s font-source faces from the FontFaceSet', async () => {
+    const { added } = installFontFaceSet(Promise.resolve(), true);
     const { wb } = makeWorkbook();
-    const retainedFontSets = (wb as unknown as {
-      retainedFontSets: Map<FontFaceSet, { refs: number; loaded: { google: FontFace[]; office: { faces: FontFace[]; routes: Record<string, never> } }; loading: Promise<unknown> }>;
-    }).retainedFontSets;
-    const fontSet = (G.document as { fonts: FontFaceSet }).fonts;
-    const loaded = { google: held, office: { faces: [], routes: {} } };
-    retainedFontSets.set(fontSet, { refs: 1, loaded, loading: Promise.resolve(loaded) });
+    const workbook = wb as unknown as XlsxWorkbook;
+    await (workbook as unknown as FontSourceInternals).prepareFontSources(FONT_WORKBOOK, FONTS);
+    await workbook[retainXlsxViewerFonts](G.document as Document);
+    expect(authoredFaces(added)).toHaveLength(1);
     wb.destroy();
-
     expect(added).toHaveLength(0);
-    expect(retainedFontSets.size).toBe(0);
+    expect((wb as unknown as { retainedFontSets: Map<unknown, unknown> }).retainedFontSets.size).toBe(0);
   });
 
-  it('an in-flight destroy releases once and preserves another workbook holder', async () => {
-    const { added } = installFontFaceSet();
-    let resolveFetch!: (response: { ok: boolean; text(): Promise<string> }) => void;
-    G.fetch = vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; }));
+  it('an in-flight destroy releases once and preserves another workbook\'s faces', async () => {
+    let open!: () => void;
+    const { added } = installFontFaceSet(new Promise<void>((resolve) => { open = resolve; }), true);
     const first = makeWorkbook().wb as unknown as XlsxWorkbook;
     const second = makeWorkbook().wb as unknown as XlsxWorkbook;
-    (first as unknown as { googleFontNames: string[] }).googleFontNames = ['Cambria'];
-    (second as unknown as { googleFontNames: string[] }).googleFontNames = ['Cambria'];
+    await (first as unknown as FontSourceInternals).prepareFontSources(FONT_WORKBOOK, FONTS);
+    await (second as unknown as FontSourceInternals).prepareFontSources(FONT_WORKBOOK, FONTS);
     const targetDocument = G.document as Document;
 
     const firstRetain = first[retainXlsxViewerFonts](targetDocument);
     const secondRetain = second[retainXlsxViewerFonts](targetDocument);
+    // Destroy while the faces are still loading. Each workbook registers its
+    // own face (under its private family); the destroyed one's goes.
+    await vi.waitFor(() => expect(authoredFaces(added)).toHaveLength(2));
     first.destroy();
-    resolveFetch({ ok: true, text: async () => CSS });
+    open();
     const [releaseFirst] = await Promise.all([firstRetain, secondRetain]);
     releaseFirst(); // stale viewer completion after workbook teardown: no-op
 
-    expect(added).toHaveLength(1);
+    expect(authoredFaces(added)).toHaveLength(1);
     second.destroy();
     expect(added).toHaveLength(0);
   });
 
-  it('retains a sheet-only shape face until its empty-bootstrap workbook closes', async () => {
+  it('releases every face of a load whose font-source demand breaches a ceiling', async () => {
+    // Local Calibri is installed; 257 other authored families are not, which
+    // breaches the 256-family font-source ceiling: the families beyond it
+    // fail with a warning, and the load itself resolves.
+    const { added } = installFontFaceSet(Promise.resolve(), (source) => !/calibri/i.test(source));
+    const { wb } = makeWorkbook();
+    const workbook = wb as unknown as XlsxWorkbook;
+    const parsed = {
+      ...FONT_WORKBOOK,
+      styles: { ...FONT_WORKBOOK.styles, fonts: [
+        { name: 'Calibri', bold: false, italic: false },
+        ...Array.from({ length: 257 }, (_, index) => ({ name: `Absent ${index}`, bold: false, italic: false })),
+      ] },
+    } as unknown as ParsedWorkbook;
+    const internals = workbook as unknown as FontSourceInternals & {
+      retainFontsInSet(set: FontFaceSet): Promise<() => void>;
+    };
+    await internals.prepareFontSources(parsed, FONTS);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const release = await internals.retainFontsInSet((G.document as Document).fonts);
+    expect(String(warn.mock.calls.at(-1)?.[0])).toContain('families over the limit: 1 [Absent 256] (Font source limit exceeded (families)');
+    release();
+    wb.destroy();
+    expect(added).toHaveLength(0);
+  });
+
+  it('probes a sheet-only shape face without retaining a face for it', async () => {
     const { added } = installFontFaceSet();
     const { wb } = makeWorkbook();
     const workbook = wb as unknown as XlsxWorkbook;
     const targetDocument = G.document as Document;
     const internals = workbook as unknown as {
-      retainedFontSets: Map<FontFaceSet, { loaded: { office: { routes: Record<string, unknown> } } }>;
+      shapeLineFamilies: string[];
       retainFontsInSet(set: FontFaceSet): Promise<() => void>;
-      retainWorksheetOfficeFonts(worksheet: object): Promise<void>;
+      retainWorksheetShapeFonts(worksheet: object): Promise<void>;
     };
-    // load() owns the document registry before any worksheet has a request;
+    // load() owns the document registry before any worksheet has a shape;
     // the viewer holds a separate reference to that same registry.
     await internals.retainFontsInSet(targetDocument.fonts);
     const releaseViewer = await workbook[retainXlsxViewerFonts](targetDocument);
-    expect(added).toHaveLength(0);
-    await internals.retainWorksheetOfficeFonts({
+    await internals.retainWorksheetShapeFonts({
       rows: [],
       shapeGroups: [{ shapes: [{ text: {
         anchor: 't', wrap: 'square', autoFit: 'none',
@@ -248,34 +359,33 @@ describe('XlsxWorkbook.destroy() — rejects in-flight worker requests', () => {
           fontFace: 'Meiryo UI', fontFaceEa: 'Meiryo UI', bold: true, size: 25 }] }],
       } }] }],
     });
-
-    const retained = internals.retainedFontSets.get(targetDocument.fonts);
-    expect(retained?.loaded.office.routes['meiryo ui:700:normal']).toBeDefined();
-    expect(added).toHaveLength(1);
+    // Presence is a probe, not a load: no face of the family is registered.
+    expect(internals.shapeLineFamilies).toEqual(['Meiryo UI']);
+    expect(authoredFaces(added)).toHaveLength(0);
     releaseViewer();
-    expect(added).toHaveLength(1);
     wb.destroy();
     expect(added).toHaveLength(0);
-    expect(internals.retainedFontSets.size).toBe(0);
+    expect((internals as unknown as { retainedFontSets: Map<unknown, unknown> }).retainedFontSets.size).toBe(0);
   });
 
-  it('releases a worksheet face if its popup closes during the extra tuple load', async () => {
+  it('registers nothing for a popup that closes during a shape-face probe', async () => {
     const { added } = installFontFaceSet();
     const { wb } = makeWorkbook();
     const set = (G.document as { fonts: FontFaceSet }).fonts;
-    const loaded = { google: [], office: { faces: [], routes: {} } };
+    const loaded = { faces: [], installed: new Set<string>(), checked: new Set<string>() };
     let resolveInitial!: (value: typeof loaded) => void;
     const loading = new Promise<typeof loaded>((resolve) => { resolveInitial = resolve; });
-    const retained = { refs: 1, loaded: null, loading };
+    const retained = { refs: 1, loaded: null, loading, session: null, fontQueue: Promise.resolve() };
     const internals = wb as unknown as {
       retainedFontSets: Map<FontFaceSet, typeof retained>;
-      retainWorksheetOfficeFonts(worksheet: object): Promise<void>;
+      retainWorksheetShapeFonts(worksheet: object): Promise<void>;
     };
     internals.retainedFontSets.set(set, retained);
-    const load = internals.retainWorksheetOfficeFonts({
-      rows: [{ cells: [{ value: { type: 'text', runs: [
-        { text: 'x', font: { name: 'Calibri', bold: true, italic: false } },
-      ] } }] }],
+    const load = internals.retainWorksheetShapeFonts({
+      rows: [],
+      shapeGroups: [{ shapes: [{ text: { paragraphs: [{ runs: [
+        { type: 'text', text: 'x', fontFace: 'Calibri', bold: true, italic: false, size: 11 },
+      ] }] } }] }],
     });
     // The popup closes while the initial font promise still holds the load.
     retained.refs = 0;
@@ -303,9 +413,12 @@ describe('XlsxWorkbook.destroy() — drops the shared image caches (GPU-leak gua
     const instance = Object.create(XlsxWorkbook.prototype) as Record<string, unknown>;
     instance.bridge = bridge;
     instance.sheetCache = new Map();
+    instance.sheetCacheUsage = new Map();
+    instance.sheetLeases = new Map();
+    instance.evictingSheets = new Map();
     instance.sheetLoads = new Map();
     instance.rawParts = new BoundedRawPartCache({ maxEntries: 4, maxBytes: 1024 });
-    instance.googleFontNames = [];
+    instance.fontDeltas = [];
     instance.retainedFontSets = new Map();
     instance.fontsDestroyed = false;
     instance._fetchImage = fetchImage;

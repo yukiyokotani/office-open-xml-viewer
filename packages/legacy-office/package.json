@@ -1,0 +1,75 @@
+{
+  "name": "@silurus/ooxml-legacy-office",
+  "version": "0.92.1",
+  "description": "Optional legacy Office (DOC/XLS/PPT) model sources for @silurus/ooxml",
+  "license": "MIT",
+  "author": "Yuki Yokotani <silurus.dev@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yukiyokotani/office-open-xml-viewer.git",
+    "directory": "packages/legacy-office"
+  },
+  "homepage": "https://ooxml.silurus.dev",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./doc": {
+      "types": "./dist/types/doc.d.ts",
+      "import": "./dist/doc.mjs",
+      "default": "./dist/doc.mjs"
+    },
+    "./xls": {
+      "types": "./dist/types/xls.d.ts",
+      "import": "./dist/xls.mjs",
+      "default": "./dist/xls.mjs"
+    },
+    "./ppt": {
+      "types": "./dist/types/ppt.d.ts",
+      "import": "./dist/ppt.mjs",
+      "default": "./dist/ppt.mjs"
+    }
+  },
+  "scripts": {
+    "wasm:direct-doc": "cd parser && wasm-pack build --target web --out-dir ../src/wasm-direct-doc --out-name legacy_doc_direct --features direct-doc && node ../../../scripts/append-wasm-reinit.mjs ../src/wasm-direct-doc/legacy_doc_direct.js",
+    "wasm:direct-ppt": "cd parser && wasm-pack build --target web --out-dir ../src/wasm-direct-ppt --out-name legacy_ppt_direct --features direct-ppt && node ../../../scripts/append-wasm-reinit.mjs ../src/wasm-direct-ppt/legacy_ppt_direct.js",
+    "wasm:direct-xls": "cd parser && wasm-pack build --target web --out-dir ../src/wasm-direct-xls --out-name legacy_xls_direct --features direct-xls && node ../../../scripts/append-wasm-reinit.mjs ../src/wasm-direct-xls/legacy_xls_direct.js",
+    "typecheck": "tsc --noEmit",
+    "survey": "playwright test --config playwright.config.ts",
+    "build": "vite build && node ../../scripts/bundle-declarations.mjs doc xls ppt",
+    "test": "cd ../.. && vitest run packages/legacy-office/src"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "@types/node": "^25.6.0",
+    "@types/pngjs": "^6.0.5",
+    "pixelmatch": "^7.1.0",
+    "playwright": "^1.64.1",
+    "pngjs": "^7.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.0.8",
+    "vitest": "^4.1.4",
+    "@silurus/ooxml-core": "workspace:*",
+    "@silurus/ooxml": "workspace:*"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "keywords": [
+    "ooxml",
+    "office",
+    "doc",
+    "xls",
+    "ppt",
+    "viewer",
+    "wasm"
+  ],
+  "peerDependencies": {
+    "@silurus/ooxml": "0.92.1"
+  }
+}

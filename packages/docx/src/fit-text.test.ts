@@ -9,14 +9,15 @@ import type { FitTextRun } from './fit-text.js';
 // several CONSECUTIVE runs carry the SAME `w:id`, they are treated as ONE fit
 // region whose combined contents fill `w:val` together (the spec's example: a
 // 1-inch region split across three runs occupies one inch in total, not one inch
-// each). An id-less fitText run never links to a neighbour. A non-fitText run
+// each). An id-less fitText run has id 0 (WORD_FIT_TEXT_OMITTED_ID_LINKING). A non-fitText run
 // breaks adjacency, so two same-id runs separated by a plain run do NOT merge.
 //
 // Word's observed geometry (private fixture, Word-generated PDF): the glyphs keep
-// their natural advance (incl. §17.3.2.43 `w:w` glyph scaling) and the extra /
-// negative slack `(w:val − Σnatural)` is distributed EVENLY as inter-character
-// gaps — one gap between every adjacent glyph pair across run boundaries, and NO
-// gap after the region's last glyph. Any cached §17.3.2.35 `w:spacing` on the runs
+// their natural advance (incl. §17.3.2.43 `w:w` glyph scaling) and the extra
+// slack `(w:val − Σnatural)` is distributed EVENLY as inter-character gaps — one
+// gap between every adjacent glyph pair across run boundaries, and NO gap after
+// the region's last glyph. A region wider than `w:val` is compressed by scaling
+// every glyph horizontally by `w:val / Σnatural` instead (docx-038 Word PDFs). Any cached §17.3.2.35 `w:spacing` on the runs
 // is IGNORED inside a fit region (Word recomputes the spacing from `w:val`).
 //
 // This kernel is the pure numeric heart. Each run reports its natural glyph-advance
@@ -33,7 +34,7 @@ const EM = 12;
 function fitRun(
   n: number,
   fitTextValTwips: number,
-  fitTextId: number | undefined,
+  fitTextId: number | string | undefined,
   extra: Partial<FitTextRun> = {},
 ): FitTextRun {
   return {
@@ -145,16 +146,27 @@ describe('groupFitTextRegions — ECMA-376 §17.3.2.14 fit-region math', () => {
     expect(regions[1].start).toBe(1);
   });
 
-  it('treats an id-less fitText run as a standalone region (never links, even to another id-less run)', () => {
-    const regions = groupFitTextRegions(
-      [fitRun(3, 2400, undefined), fitRun(3, 2400, undefined)],
+  it('links contiguous id-less and id-0 fitText runs as id 0 (WORD_FIT_TEXT_OMITTED_ID_LINKING)', () => {
+    const linked = groupFitTextRegions(
+      [fitRun(3, 2400, undefined), fitRun(3, 2400, undefined), fitRun(3, 2400, '0')],
       1,
     );
-    expect(regions).toHaveLength(2);
-    expect(regions[0].start).toBe(0);
-    expect(regions[0].end).toBe(1);
-    expect(regions[1].start).toBe(1);
-    expect(regions[1].end).toBe(2);
+    expect(linked.map((r) => [r.start, r.end])).toEqual([[0, 3]]);
+    // Another id, or a plain run between them, still separates regions.
+    const separate = groupFitTextRegions(
+      [fitRun(3, 2400, undefined), fitRun(3, 2400, 7), fitRun(3, 2400, undefined)],
+      1,
+    );
+    expect(separate.map((r) => [r.start, r.end])).toEqual([[0, 1], [1, 2], [2, 3]]);
+  });
+
+  it('compares integer ids by value at arbitrary precision', () => {
+    const regions = groupFitTextRegions(
+      [fitRun(3, 2400, '0012345678901234567890'), fitRun(3, 2400, '12345678901234567890'),
+        fitRun(3, 2400, '12345678901234567891')],
+      1,
+    );
+    expect(regions.map((r) => [r.start, r.end])).toEqual([[0, 2], [2, 3]]);
   });
 
   it('converts w:val twips → px through the layout scale', () => {
@@ -170,12 +182,25 @@ describe('groupFitTextRegions — ECMA-376 §17.3.2.14 fit-region math', () => {
     expect(regions[0].perGapPx).toBeCloseTo(19.2, 9);
   });
 
-  it('yields a NEGATIVE per-gap when the natural width exceeds the target (compression)', () => {
-    // 6 glyphs (Σ = 72 px) into a 1000-twip (50 pt) region ⇒ per-gap = (50 − 72)/5 = −4.4 px.
+  it('compresses by scaling every glyph horizontally (target / natural), no gaps', () => {
+    // 6 glyphs (Σ = 72 px) into a 1000-twip (50 pt) region ⇒ glyph scale 50/72,
+    // per-gap 0 and no trailing pad (word-fit-text-inter-character-expansion).
     const regions = groupFitTextRegions([fitRun(6, 1000, undefined)], 1);
     expect(regions).toHaveLength(1);
-    expect(regions[0].perGapPx).toBeCloseTo(-4.4, 9);
-    expect(regions[0].perGapPx).toBeLessThan(0);
+    expect(regions[0].glyphScale).toBeCloseTo(50 / 72, 9);
+    expect(regions[0].perGapPx).toBe(0);
+    expect(regions[0].trailingPadPx).toBe(0);
+  });
+
+  it('compresses a w:w-scaled region by target over the scaled natural width', () => {
+    // 12 glyphs at w:w 80% (Σ = 115.2 px) into 1440 twips (72 pt).
+    const regions = groupFitTextRegions([fitRun(12, 1440, 1, { charScale: 0.8 })], 1);
+    expect(regions[0].glyphScale).toBeCloseTo(72 / 115.2, 9);
+  });
+
+  it('keeps glyph scale 1 for an expanding region', () => {
+    const regions = groupFitTextRegions([fitRun(2, 960, 1)], 1);
+    expect(regions[0].glyphScale).toBe(1);
   });
 
   it('uses per-gap 0 for a single-glyph region (no division by zero)', () => {

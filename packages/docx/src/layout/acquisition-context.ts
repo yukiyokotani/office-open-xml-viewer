@@ -1,3 +1,4 @@
+import type { NoteNumbering } from '../line-layout.js';
 import type {
   KinsokuRules,
   NumberFormat,
@@ -20,7 +21,9 @@ import type {
   RetainedTableAcquisition,
   RetainedTableAcquisitionDependencies,
 } from './table-acquisition.js';
-import type { LayoutServices } from './types.js';
+import type { LayoutRect, LayoutServices, WritingMode } from './types.js';
+import type { ReferenceResults } from './runtime-state.js';
+import type { UprightBlockPageIndex } from './upright-block-index.js';
 
 /** One acquired body-table occurrence and the point-space placement facts that
  * bind it to the current retained-layout session. */
@@ -43,7 +46,17 @@ export interface PhysicalAnchorFrame {
   readonly marginRight: number;
   readonly marginTop: number;
   readonly marginBottom: number;
-  readonly physicalPageWidthPt: number;
+  /** The section frame (sectionWritingMode) whose canonical matrix maps
+   * between this upright physical page and the section-logical frame. */
+  readonly writingMode: WritingMode;
+}
+
+/** The authority a nested text-box story inherits from the state that owns it. */
+export interface CompleteTextBoxStoryOwner {
+  readonly sectionLayout: SectionLayoutContext;
+  readonly pageIndex: number;
+  /** Results of the reference fields that the owner's story shows. */
+  readonly references?: ReferenceResults;
 }
 
 /** Read-only page/container geometry consumed by DrawingML anchor placement. */
@@ -69,6 +82,18 @@ export interface FloatRegistrationState extends AnchorGeometryContext {
  * projection and page-start pre-scan ownership. */
 export interface AnchorFloatRegistrationState extends FloatRegistrationState {
   pageAnchorPrescanned?: Set<ParagraphLayoutSource>;
+  /** WORD_LATER_ANCHOR_EARLIER_LINE_WRAP: object frames of paragraph-relative
+   * drawings carried to this page, keyed by anchor occurrence. The anchor
+   * paragraph keeps the carried frame instead of re-resolving it. */
+  frozenAnchorFrames?: Map<string, LayoutRect>;
+  /** `word-vertical-section-upright-block-table`: frames of the drawings
+   * pinned for this layout of the page, keyed by anchor occurrence; the
+   * anchor paragraph places each exactly there. */
+  pinnedAnchorFrames?: Map<string, LayoutRect>;
+  /** `word-vertical-section-upright-block-table`: the frame and text
+   * exclusion of each wrapped drawing registered when this page started,
+   * keyed by anchor occurrence, as registered. */
+  registeredDrawings?: Map<string, Readonly<{ bounds: LayoutRect; exclusionBounds: LayoutRect }>>;
   verticalCJK?: boolean;
   verticalAllRotated?: boolean;
   verticalPhys?: PhysicalAnchorFrame;
@@ -112,8 +137,46 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
   layoutServices?: LayoutServices;
   retainedTableAcquisition:
     RetainedTableAcquisitionDependencies<BodyAcquisitionState>;
-  acquireCompleteTextBoxStory?: CompleteTextBoxStoryAcquirer;
+  /** Session-level nested story acquisition. The section and page of the
+   * state that contains the text box (body location, table cell or story
+   * candidate) are passed explicitly, so they, and the frame derived from
+   * them, govern the nested story; callers bind it per owner. */
+  acquireCompleteTextBoxStory?: (
+    owner: CompleteTextBoxStoryOwner,
+    request: Parameters<CompleteTextBoxStoryAcquirer>[0],
+  ) => ReturnType<CompleteTextBoxStoryAcquirer>;
+  /** A table cell paragraph re-acquired by its table's page placement (its
+   * text boxes hold page-placed content): the page translation its host flow
+   * receives there (ParagraphAcquisitionOptions.hostFlowPageTranslationPt). */
+  cellHostFlowPageTranslationPt?: Readonly<{ xPt: number; yPt: number; cellContentTopPt?: number }>;
+  cellParagraphAnchorReferenceDeltaPt?: number;
+  /** A text box story and its tables: the page frames its page-owned anchor
+   * axes keep and the translation its flow receives to reach them
+   * (story-page-frames.ts storyAnchorPageFrames); null when its box carries
+   * no page band into it. Absent outside text box stories. */
+  /** The column of the story enclosing this table cell (outermost cell
+   * first), in story coordinates: the text frame of the cell's
+   * page-positioned story shapes (WORD_STORY_VML_PAGE_POSITION). */
+  storyColumnFrame?: Readonly<{ xPt: number; widthPt: number }>;
+  /** The authored content height of the table cell this state lays out
+   * (table-acquisition.ts layoutInCellAnchorCellHeightPt). */
+  anchorCellMinimumHeightPt?: number | null;
+  /** That cell is a fragment of a row split across pages
+   * (TableCellLayoutInput.splitRowFragment). */
+  anchorCellSplitRow?: boolean;
+  /** That cell is in a row of exact height (WORD_ROTATED_CELL_FLOATING_PICTURE). */
+  anchorCellExactRow?: boolean;
+  textBoxStoryHostFrames?: Readonly<{
+    frames: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
+    flowPt: Readonly<{ xPt: number; yPt: number }>;
+  }> | null;
   retainedTablesBySourceIndex: Map<number, RetainedTableRecord>;
+  /** Set only while acquiring a body table that is placed upright in the
+   * physical page (identity paint root); its cells take that frame. */
+  uprightPhysicalTable?: boolean;
+  /** `word-vertical-section-upright-block-table`: the upright blocks placed
+   * on the current page (upright-block-index.ts). */
+  uprightBlockIndex?: UprightBlockPageIndex;
   kinsoku: KinsokuRules;
   defaultTabPt: number;
   currentDateMs?: number;
@@ -124,6 +187,8 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
    * layout session (only when showTrackedChanges is set). */
   revisionAuthorColor?: (author?: string) => string;
   noteNumbers?: Map<string, number>;
+  /** §17.11.17/.18/.20 display format and start for each note kind. */
+  noteNumbering?: NoteNumbering;
   noteReferenceNumber?: number;
   containerShading?: string | null;
 }
@@ -155,8 +220,10 @@ export type BodyMeasurementContext = Readonly<Pick<
   | 'showTrackedChanges'
   | 'revisionAuthorColor'
   | 'noteNumbers'
+  | 'noteNumbering'
   | 'noteReferenceNumber'
   | 'verticalCJK'
   | 'verticalAllRotated'
+  | 'uprightPhysicalTable'
   | 'containerShading'
 >>;

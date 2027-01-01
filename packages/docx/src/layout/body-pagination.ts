@@ -8,8 +8,14 @@ import {
 import type { PageFlowEvent, PageFlowState, PageFlowTransition } from './paginator.js';
 
 export type CanonicalPageDraft = Readonly<{
-  kind: 'content' | 'parity-blank';
+  kind: 'content' | 'parity-blank' | 'section-blank';
   accumulator: LayoutPageAccumulator;
+  /** The positioned tables of the page that stand in the flow of their anchor
+   * (w:vertAnchor text): they add no flow advance, but notes start below them. */
+  positionedTableEnds?: readonly Readonly<{ flowDomainId: string; endPt: number }>[];
+  /** Flow domains of authored page breaks, which retain no node
+   * (WORD_CONTINUOUS_SECTION_PAGE_NUMBER_RESTART). */
+  breakFlowDomainIds?: readonly string[];
 }>;
 
 export type CanonicalPageDraftInput = LayoutPageAccumulatorInput & Readonly<{
@@ -43,7 +49,10 @@ export interface BodyPageTransitionFactory {
 function retain(input: BodyPaginationState): BodyPaginationState {
   return Object.freeze({
     ...input,
-    pages: Object.freeze([...input.pages]),
+    // Reducer inputs own their new arrays; scalar updates reuse the already
+    // frozen sequence. Do not traverse the completed prefix for a reserve or
+    // balance-only change.
+    pages: Object.freeze(input.pages),
   });
 }
 
@@ -54,7 +63,7 @@ export function createCanonicalPageDraft(input: CanonicalPageDraftInput): Canoni
   if (kind === 'content' && accumulator.sectionRegions.length === 0) {
     throw new RangeError('A content page draft requires an initial section region');
   }
-  if (kind === 'parity-blank' && accumulator.sectionRegions.length !== 0) {
+  if (kind !== 'content' && accumulator.sectionRegions.length !== 0) {
     throw new RangeError('A parity blank cannot retain a section region');
   }
   return Object.freeze({ kind, accumulator });
@@ -85,16 +94,51 @@ export function setBodyBalanceTarget(
   return retain({ ...state, balanceTargetPt });
 }
 
-export function addPageFootnoteReserve(
+export function addPageFootnoteReserves(
   state: BodyPaginationState,
-  additionalPt: number,
+  additionalExtentsPt: readonly number[],
 ): BodyPaginationState {
-  if (!Number.isFinite(additionalPt) || additionalPt < 0) {
-    throw new RangeError('A footnote reserve increment must be finite and non-negative');
+  let footnoteReservePt = state.footnoteReservePt;
+  for (const additionalPt of additionalExtentsPt) {
+    if (!Number.isFinite(additionalPt) || additionalPt < 0) {
+      throw new RangeError('A footnote reserve increment must be finite and non-negative');
+    }
+    footnoteReservePt += additionalPt;
   }
-  return additionalPt === 0 ? state : retain({
+  if (!Number.isFinite(footnoteReservePt)) {
+    throw new RangeError('A footnote reserve must be finite');
+  }
+  // Preserve each note's addition order without copying the page sequence
+  // once per note in a multi-reference group.
+  return footnoteReservePt === state.footnoteReservePt ? state : retain({
     ...state,
-    footnoteReservePt: state.footnoteReservePt + additionalPt,
+    footnoteReservePt,
+  });
+}
+
+/** Records an authored page break as content of the last page's `flowDomainId`. */
+export function recordPageBreakContent(state: BodyPaginationState, flowDomainId: string): BodyPaginationState {
+  const page = state.pages.at(-1)!;
+  return retain({
+    ...state,
+    pages: [...state.pages.slice(0, -1), Object.freeze({
+      ...page, breakFlowDomainIds: Object.freeze([...page.breakFlowDomainIds ?? [], flowDomainId]),
+    })],
+  });
+}
+
+/** Replace the active flow region's footnote reserve, for note bands owned by
+ * one column (see the paginator's per-column footnote bands). */
+export function setBodyFootnoteReserve(
+  state: BodyPaginationState,
+  footnoteReservePt: number,
+): BodyPaginationState {
+  if (!Number.isFinite(footnoteReservePt) || footnoteReservePt < 0) {
+    throw new RangeError('A footnote reserve must be finite and non-negative');
+  }
+  return footnoteReservePt === state.footnoteReservePt ? state : retain({
+    ...state,
+    footnoteReservePt,
   });
 }
 

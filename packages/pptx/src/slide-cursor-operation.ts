@@ -2,6 +2,7 @@ import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
   decodeOoxmlResourceUsage,
   HARD_MAX_PPTX_SLIDE_JSON_BYTES,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { Slide } from './types.js';
 
@@ -104,6 +105,7 @@ export function loadPptxSlideFromCursor(
   slideIndex: number,
   identity: PptxSlideOperationIdentity,
   acceptSlide?: PptxSlideAcceptor,
+  internalLimitScale = 1,
 ): Slide {
   let slide: Slide | undefined;
   try {
@@ -111,7 +113,7 @@ export function loadPptxSlideFromCursor(
       slideIndex,
       identity.operationId,
       identity.generation,
-      HARD_MAX_PPTX_SLIDE_JSON_BYTES,
+      scaleWasmByteCredit(HARD_MAX_PPTX_SLIDE_JSON_BYTES, internalLimitScale),
     ));
     slide = JSON.parse(new TextDecoder().decode(bytes)) as Slide;
     acknowledgePptxSlide(execute, identity, slideIndex, slide, acceptSlide);

@@ -2,14 +2,12 @@ import { describe, it, expect } from 'vitest';
 import {
   isUprightVerticalGlyph,
   verticalDrawMode,
-  verticalGlyphOffset,
   splitVerticalOrientationRuns,
   drawVerticalRun,
   drawVerticalRunWithCapability,
   drawTateChuYokoRun,
   drawUprightBox,
   planVerticalRunWithCapability,
-  physicalToLogicalAnchorBox,
   verticalRunInkExtraPx,
   verticalRunInkExtraPxWithCapability,
 } from './vertical-text.js';
@@ -42,6 +40,67 @@ describe('verticalDrawMode (UAX#50 vo → draw mode)', () => {
 });
 
 describe('planVerticalRunWithCapability (retained vertical paint geometry)', () => {
+  it.each([2, -1])('keeps vertical retained origins aligned with mark-free tracking at %s pt', pitch => {
+    const { ctx } = mockCtx();
+    ctx.measureText = (text: string) => ({ width: [...text].filter(c => c === 'a' || c === 'b' || c === '字').length * 10 } as TextMetrics);
+    const cells = planVerticalRunWithCapability(ctx, 'a\u030Ab字', 10, pitch);
+    expect(cells.map(c => [c.text, c.originPt, c.advancePt])).toEqual([
+      ['a\u030Ab', 0, 20 + 2 * pitch], ['字', 20 + 2 * pitch + (10 + pitch) / 2, 10 + pitch],
+    ]);
+  });
+
+  // #1975 WORD_CONDENSED_SPACING_ADVANCE_FLOOR: with acquisition's opt-in an
+  // over-condensed character advances zero; a sideways piece that floors
+  // paints per cluster. Without it the plan is the ordinary unfloored one.
+  it('floors over-condensed vertical cells at zero advance', () => {
+    const floor = () => 0;
+    const { ctx } = mockCtx();
+    ctx.measureText = (text: string) => ({
+      width: [...text].reduce((sum, c) => sum + (c === 'i' ? 4 : 10), 0),
+    } as TextMetrics);
+    const cells = planVerticalRunWithCapability(ctx, 'Mi字字', 10, -6, 1, false, () => false, 'vertical-rl', 0, floor);
+    expect(cells.map(c => [c.text, c.orientation, c.advancePt])).toEqual([
+      ['M', 'sideways', 4], ['i', 'sideways', 0], ['字', 'upright', 4], ['字', 'upright', 4],
+    ]);
+    expect(cells.map(c => c.originPt)).toEqual([0, 4, 6, 10]);
+    const deep = planVerticalRunWithCapability(ctx, '字', 10, -30, 1, false, () => false, 'vertical-rl', 0, floor);
+    expect(deep[0]!.advancePt).toBe(0);
+    // Unfloored pieces keep one contextual operation.
+    expect(planVerticalRunWithCapability(ctx, 'MM', 10, -2, 1, false, () => false, 'vertical-rl', 0, floor)
+      .map(c => c.text)).toEqual(['MM']);
+    // No opt-in (e.g. fitText's own allocation): the ordinary signed plan.
+    expect(planVerticalRunWithCapability(ctx, '字', 10, -30)[0]!.advancePt).toBe(-20);
+  });
+
+  // The floor covers each character's punctuation compression / width balance
+  // supplied by acquisition, whatever their sign.
+  it('floors vertical cells together with their character adjustments', () => {
+    const { ctx } = mockCtx();
+    ctx.measureText = (text: string) => ({
+      width: [...text].reduce((sum, c) => sum + (c === 'M' ? 20 : c === ' ' ? 12 : 10), 0),
+    } as TextMetrics);
+    const positive = planVerticalRunWithCapability(
+      ctx, '  ', 10, -30, 1, false, () => false, 'vertical-rl', 0, () => 5,
+    );
+    expect(positive.map(c => [c.advancePt, c.floored ?? false])).toEqual([[0, true], [0, true]]);
+    const balanced = planVerticalRunWithCapability(
+      ctx, 'M  ', 10, -11, 1, false, () => false, 'vertical-rl', 0,
+      (start, end) => (start === 0 && end === 1 ? 0 : -2),
+    );
+    expect(balanced.map(c => [c.text, c.advancePt])).toEqual([['M', 9], [' ', 0], [' ', 0]]);
+  });
+
+  it('keeps a floored cursive sideways piece as one cell advancing by its floored sum', () => {
+    const { ctx } = mockCtx();
+    ctx.measureText = (text: string) => ({
+      width: [...text].reduce((sum, c) => sum + (c === 'ي' ? 4 : 10), 0),
+    } as TextMetrics);
+    const cells = planVerticalRunWithCapability(
+      ctx, 'بيت', 10, -6, 1, false, () => false, 'vertical-rl', 0, () => 0,
+    );
+    expect(cells.map(c => [c.text, c.advancePt, c.floored ?? false])).toEqual([['بيت', 8, true]]);
+  });
+
   it('retains the font em-box cross-axis correction for a sideways phone number', () => {
     const { ctx } = mockCtx({
       fontBoundingBoxAscent: 10,
@@ -112,7 +171,7 @@ describe('planVerticalRunWithCapability (retained vertical paint geometry)', () 
     expect(cells.map(({ drawOffsetPt }) => drawOffsetPt.xPt)).toEqual([0, 0, 0]);
   });
 
-  it('retains counter-rotated logical block ink after the upright glyph offset', () => {
+  it('retains counter-rotated logical block ink for the upright base glyph', () => {
     const { ctx } = mockCtx({
       inkLR: { '．': { left: 2, right: 6 } },
     });
@@ -129,11 +188,11 @@ describe('planVerticalRunWithCapability (retained vertical paint geometry)', () 
 
     expect(cell).toMatchObject({
       orientation: 'upright',
-      drawOffsetPt: { xPt: 4, yPt: -4 },
-      // Paint rotates the local x ink [4 - 2, 4 + 6] onto logical -y.
+      drawOffsetPt: { xPt: 0, yPt: 0 },
+      // Paint rotates the local x ink [-2, 6] onto logical -y.
       // vertical-rl w:w scales local y, so the 0.5 scale does not alter this
       // block-axis interval.
-      blockAxisInkBounds: { startPt: -10, endPt: -2 },
+      blockAxisInkBounds: { startPt: -6, endPt: 2 },
     });
   });
 });
@@ -145,23 +204,6 @@ describe('isUprightVerticalGlyph (UAX#50 vo ∈ {U, Tu})', () => {
     for (const ch of ['富', 'あ', '、', '。']) expect(isUprightVerticalGlyph(cp(ch))).toBe(true);
     // ー「」（） are Tr (rotate), Latin/digits are R — not upright.
     for (const ch of ['ー', '「', '）', 'A', '5']) expect(isUprightVerticalGlyph(cp(ch))).toBe(false);
-  });
-});
-
-describe('verticalGlyphOffset (upper-right nudge — fallback when no vertical form)', () => {
-  const cp = (ch: string): number => ch.codePointAt(0) ?? 0;
-
-  it('nudges ． (FF0E, no U+FExx vertical form) toward the upper-right corner', () => {
-    const off = verticalGlyphOffset(cp('．'));
-    expect(off.dx).toBeGreaterThan(0); // rightward
-    expect(off.dy).toBeLessThan(0); // upward
-  });
-
-  it('returns {0,0} for glyphs that get a substituted vertical form (、。，) or need no shift', () => {
-    // These have vertical presentation forms → substituted, not nudged.
-    for (const ch of ['、', '。', '，', '富', 'A', 'ー']) {
-      expect(verticalGlyphOffset(cp(ch))).toEqual({ dx: 0, dy: 0 });
-    }
   });
 });
 
@@ -330,6 +372,25 @@ function mockCtx(metrics: MockMetrics = {}): { ctx: any; ops: Op[] } {
 }
 
 describe('drawVerticalRun (§17.6.20 — upright CJK counter-rotated, Latin sideways)', () => {
+  it.each([
+    { fontPx: 12, ink: undefined, expectedY: 0 },
+    { fontPx: 24, ink: { asc: 2, desc: 10 }, expectedY: -4 },
+  ])('uses the ordinary upright fallback for an unreachable fullwidth period at $fontPx px', ({ fontPx, ink, expectedY }) => {
+    const { ctx, ops } = mockCtx({ inkMiddle: ink ? { '．': ink } : undefined });
+    const cells = planVerticalRunWithCapability(ctx, '．', fontPx, 0, 1, false, () => false);
+    drawVerticalRunWithCapability(ctx, '．', 0, 0, fontPx, 0, 1, false, () => false);
+    const fills = ops.filter((op): op is Extract<Op, { op: 'fillText' }> => op.op === 'fillText');
+    // UAX #50 Tu permits the original upright glyph when its vertical alternate
+    // is inaccessible. Horizontal ink metrics cannot recover that alternate.
+    expect(fills).toEqual([
+      { op: 'fillText', text: '．', x: 0, y: expectedY,
+        align: 'center', baseline: 'middle', feature: 'normal' },
+    ]);
+    expect(cells[0].drawOffsetPt).toEqual({ xPt: 0, yPt: expectedY });
+    expect(cells[0].orientation).toBe('upright');
+    expect(cells[0].verticalFeature).toBe(false);
+  });
+
   it('uses the original code point under vert for every reachable Tu/Tr glyph', () => {
     const { ctx, ops } = mockCtx();
     drawVerticalRunWithCapability(
@@ -529,12 +590,12 @@ describe('drawVerticalRun (§17.6.20 — upright CJK counter-rotated, Latin side
 
   it('substitutes a Tu comma/period with its vertical presentation form (、→︑, 。→︒)', () => {
     const { ctx, ops } = mockCtx();
-    drawVerticalRun(ctx, '、。', 0, 0, 12, 0);
+    drawVerticalRun(ctx, '、。，', 0, 0, 12, 0);
     const fills = ops.filter((o): o is Extract<Op, { op: 'fillText' }> => o.op === 'fillText');
-    // Drawn glyphs are the vertical forms U+FE11 / U+FE12; both counter-rotated.
-    expect(fills.map((f) => f.text)).toEqual(['︑', '︒']);
+    // U+FE11 / U+FE12 / U+FE10 keep their designed position.
+    expect(fills.map((f) => f.text)).toEqual(['︑', '︒', '︐']);
     const rotates = ops.filter((o): o is Extract<Op, { op: 'rotate' }> => o.op === 'rotate');
-    expect(rotates).toHaveLength(2);
+    expect(rotates).toHaveLength(3);
     // Substituted forms are pre-positioned by the font → drawn at the cell centre
     // with no upper-right nudge (local x offset 0). With no ink metrics the mock
     // reports none, so the along-column correction is 0 (y = 0) too.
@@ -662,19 +723,21 @@ describe('reachable vert glyph cells (issue #1024 — feature-state measure == p
     expect(secondInkCenter - firstInkCenter).toBe(5);
   });
 
-  it('keeps the feature-designed upper-right placement of 、。', () => {
+  it('keeps the feature-designed upper-right placement of ．、。，', () => {
     const { ctx, ops } = mockCtx({
       vert: {
+        '．': { asc: 8, desc: -3 },
         '、': { asc: 9, desc: -4 },
         '。': { asc: 9, desc: -4 },
+        '，': { asc: 7, desc: -2 },
       },
     });
-    drawVerticalRunWithCapability(ctx, '、。', 0, 0, 12, 0, 1, true, () => true);
+    drawVerticalRunWithCapability(ctx, '．、。，', 0, 0, 12, 0, 1, true, () => true);
     const fills = ops.filter((o): o is Extract<Op, { op: 'fillText' }> => o.op === 'fillText');
-    expect(fills.map((fill) => fill.text)).toEqual(['、', '。']);
+    expect(fills.map((fill) => fill.text)).toEqual(['．', '、', '。', '，']);
     expect(fills.every((fill) => fill.y === 0 && fill.feature === '"vert" 1')).toBe(true);
     const translates = ops.filter((o): o is Extract<Op, { op: 'translate' }> => o.op === 'translate');
-    expect(translates.map((op) => op.x)).toEqual([5, 15]);
+    expect(translates.map((op) => op.x)).toEqual([5, 15, 25, 35]);
   });
 
   it('scales the featured cell and origin before adding letter spacing', () => {
@@ -932,72 +995,5 @@ describe('drawUprightBox (§17.6.20 — keep images upright inside the rotated p
     // Balanced save/restore.
     expect(ops[0]).toEqual({ op: 'save' });
     expect(ops[ops.length - 1]).toEqual({ op: 'restore' });
-  });
-});
-
-describe('physicalToLogicalAnchorBox (§17.6.20 + §20.4.3.x — physical anchor ↦ logical flow)', () => {
-  it('projects a physical image box into the swapped logical frame (w↔h swap)', () => {
-    // sample-26 ground truth (px at scale=1 = pt): physical page width 842pt,
-    // image physical TL (444.3, 397.85), size 96.2 × 123.0. Word's physical
-    // centroid (PDF-verified) is (492.4, 459.35).
-    const cssW = 842;
-    const box = physicalToLogicalAnchorBox(444.3, 397.85, 96.2, 123.0, cssW);
-    // logical.x = physical.y ; logical.y = cssW − (physical.x + w) ; w↔h swap.
-    expect(box.x).toBeCloseTo(397.85, 5);
-    expect(box.y).toBeCloseTo(842 - (444.3 + 96.2), 5); // 301.5
-    expect(box.w).toBeCloseTo(123.0, 5);
-    expect(box.h).toBeCloseTo(96.2, 5);
-  });
-
-  it('round-trips: drawUprightBox on the logical box lands the image at the physical centroid', () => {
-    // Feed the logical box through drawUprightBox and reconstruct the physical
-    // rectangle by composing the page transform (translate(cssW,0)·rotate(+90))
-    // with drawUprightBox's own (translate(centre)·rotate(−90)) — the net must be
-    // the physical image box, upright.
-    const cssW = 842;
-    const px = 444.3;
-    const py = 397.85;
-    const w = 96.2;
-    const h = 123.0;
-    const box = physicalToLogicalAnchorBox(px, py, w, h, cssW);
-    const { ctx, ops } = mockCtx();
-    let local: number[] | null = null;
-    drawUprightBox(ctx, box.x, box.y, box.w, box.h, (dx, dy, dw, dh) => {
-      local = [dx, dy, dw, dh];
-    });
-    // The draw rect corners, transformed through page·drawUprightBox, must span
-    // the physical image box.
-    const translate = ops.find(
-      (o): o is Extract<Op, { op: 'translate' }> => o.op === 'translate',
-    );
-    // Compose: physical = P · translate(cx,cy) · rotate(−90) · localCorner.
-    const cx = translate?.x ?? 0;
-    const cy = translate?.y ?? 0;
-    const P = (lx: number, ly: number): [number, number] => {
-      // page transform: translate(cssW,0) then rotate(+90): (x,y) → (cssW−y, x)
-      return [cssW - ly, lx];
-    };
-    const boxLocal = (dx: number, dy: number): [number, number] => {
-      // drawUprightBox frame: translate(cx,cy)·rotate(−90): (x,y)→(cx+y, cy−x)
-      const rx = cx + dy;
-      const ry = cy - dx;
-      return P(rx, ry);
-    };
-    const [dx, dy, dw, dh] = local as unknown as number[];
-    const corners = [
-      boxLocal(dx, dy),
-      boxLocal(dx + dw, dy),
-      boxLocal(dx, dy + dh),
-      boxLocal(dx + dw, dy + dh),
-    ];
-    const xs = corners.map((c) => c[0]);
-    const ys = corners.map((c) => c[1]);
-    expect(Math.min(...xs)).toBeCloseTo(px, 4); // physical left
-    expect(Math.min(...ys)).toBeCloseTo(py, 4); // physical top
-    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(w, 4); // physical width
-    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(h, 4); // physical height
-    // Centroid matches Word / PDF ground truth.
-    expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(492.4, 3);
-    expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo(459.35, 3);
   });
 });

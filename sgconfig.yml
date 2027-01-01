@@ -1,4 +1,6 @@
 ruleDirs:
-  - rules
+  - ast-grep/rules
+utilDirs:
+  - ast-grep/utils
 testConfigs:
-  - testDir: rule-tests
+  - testDir: ast-grep/tests

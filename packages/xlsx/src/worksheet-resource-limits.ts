@@ -1,4 +1,8 @@
 import {
+  DEFAULT_XLSX_WORKSHEET_POLICY,
+  type NormalizedXlsxWorksheetPolicy,
+} from './internal/worksheet-policy.js';
+import {
   HARD_MAX_XLSX_WORKBOOK_CACHED_CELLS,
   HARD_MAX_XLSX_WORKBOOK_CACHED_CELL_CONTENT_UTF8_BYTES,
   HARD_MAX_XLSX_WORKBOOK_CACHED_JSON_BYTES,
@@ -7,6 +11,7 @@ import {
   HARD_MAX_XLSX_WORKSHEET_CELL_CONTENT_UTF8_BYTES,
   HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
   HARD_MAX_XLSX_WORKSHEET_ROWS,
+  resourceLimitMessage,
 } from '@silurus/ooxml-core/worker';
 import {
   OoxmlResourceLimitError,
@@ -19,16 +24,7 @@ import {
 } from '@silurus/ooxml-core/internal/resource-measurement';
 import type { Row, Worksheet } from './types.js';
 
-export const XLSX_MAX_MATERIALIZED_ROWS = HARD_MAX_XLSX_WORKSHEET_ROWS;
-export const XLSX_MAX_MATERIALIZED_CELLS = HARD_MAX_XLSX_WORKSHEET_CELLS;
-export const XLSX_MAX_MATERIALIZED_OWNED_UTF8_BYTES =
-  HARD_MAX_XLSX_WORKSHEET_CELL_CONTENT_UTF8_BYTES;
 export const XLSX_MAX_MATERIALIZED_JSON_BYTES = HARD_MAX_XLSX_WORKSHEET_JSON_BYTES;
-export const XLSX_MAX_CACHED_ROWS = HARD_MAX_XLSX_WORKBOOK_CACHED_ROWS;
-export const XLSX_MAX_CACHED_CELLS = HARD_MAX_XLSX_WORKBOOK_CACHED_CELLS;
-export const XLSX_MAX_CACHED_OWNED_UTF8_BYTES =
-  HARD_MAX_XLSX_WORKBOOK_CACHED_CELL_CONTENT_UTF8_BYTES;
-export const XLSX_MAX_CACHED_JSON_BYTES = HARD_MAX_XLSX_WORKBOOK_CACHED_JSON_BYTES;
 
 export interface WorksheetModelUsage {
   rows: number;
@@ -50,9 +46,13 @@ const ZERO_RESOURCE_USAGE: OoxmlResourceUsageSnapshot = Object.freeze({
   operationInflatedBytes: 0,
 });
 
-export function measureRows(rows: readonly Row[]): WorksheetModelUsage {
+export function measureRows(
+  rows: readonly Row[],
+  policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
+): WorksheetModelUsage {
+  const { maxCells, maxOwnedUtf8Bytes } = policy.worksheet;
   const cells = rows.reduce(
-    (total, row) => cappedAdd(total, row.cells.length, XLSX_MAX_MATERIALIZED_CELLS),
+    (total, row) => cappedAdd(total, row.cells.length, maxCells),
     0,
   );
   return {
@@ -66,22 +66,25 @@ export function measureRows(rows: readonly Row[]): WorksheetModelUsage {
     ownedUtf8Bytes: rows.reduce((rowTotal, row) => row.cells.reduce((cellTotal, cell) => {
       const valueBytes = measureStructuralJson(
         cell.value,
-        XLSX_MAX_MATERIALIZED_OWNED_UTF8_BYTES,
+        maxOwnedUtf8Bytes,
       ).stringValueUtf8Bytes;
       const formulaBytes = cell.formula === undefined
         ? 0
-        : utf8Bytes(cell.formula, XLSX_MAX_MATERIALIZED_OWNED_UTF8_BYTES);
+        : utf8Bytes(cell.formula, maxOwnedUtf8Bytes);
       return cappedAdd(
         cellTotal,
-        cappedAdd(valueBytes, formulaBytes, XLSX_MAX_MATERIALIZED_OWNED_UTF8_BYTES),
-        XLSX_MAX_MATERIALIZED_OWNED_UTF8_BYTES,
+        cappedAdd(valueBytes, formulaBytes, maxOwnedUtf8Bytes),
+        maxOwnedUtf8Bytes,
       );
     }, rowTotal), 0),
   };
 }
 
-export function measureWorksheet(worksheet: Worksheet): WorksheetModelUsage & { jsonBytes: number } {
-  return completeWorksheetUsage(worksheet, measureRows(worksheet.rows));
+export function measureWorksheet(
+  worksheet: Worksheet,
+  policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
+): WorksheetModelUsage & { jsonBytes: number } {
+  return completeWorksheetUsage(worksheet, measureRows(worksheet.rows, policy), policy);
 }
 
 /** Complete an incrementally accumulated row/cell measurement with the exact
@@ -90,25 +93,27 @@ export function measureWorksheet(worksheet: Worksheet): WorksheetModelUsage & { 
 export function completeWorksheetUsage(
   worksheet: Worksheet,
   model: WorksheetModelUsage,
+  policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
 ): WorksheetCacheUsage {
-  const measured = measureStructuralJson(worksheet, Math.max(
-    XLSX_MAX_MATERIALIZED_OWNED_UTF8_BYTES,
-    XLSX_MAX_MATERIALIZED_JSON_BYTES,
-  ));
+  // The JSON budget is independent of the owned-string budget: measure the
+  // canonical JSON.stringify structural graph against maxJsonBytes only.
+  const measured = measureStructuralJson(worksheet, policy.worksheet.maxJsonBytes);
   return { ...model, jsonBytes: measured.jsonBytes };
 }
 
 export function addWorksheetUsage(
   current: WorksheetModelUsage,
   addition: WorksheetModelUsage,
+  policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
 ): WorksheetModelUsage {
+  const limits = policy.worksheet;
   return {
-    rows: cappedAdd(current.rows, addition.rows, XLSX_MAX_MATERIALIZED_ROWS),
-    cells: cappedAdd(current.cells, addition.cells, XLSX_MAX_MATERIALIZED_CELLS),
+    rows: cappedAdd(current.rows, addition.rows, limits.maxRows),
+    cells: cappedAdd(current.cells, addition.cells, limits.maxCells),
     ownedUtf8Bytes: cappedAdd(
       current.ownedUtf8Bytes,
       addition.ownedUtf8Bytes,
-      XLSX_MAX_MATERIALIZED_OWNED_UTF8_BYTES,
+      limits.maxOwnedUtf8Bytes,
     ),
   };
 }
@@ -117,7 +122,9 @@ export function addWorksheetCacheUsage(
   current: WorksheetCacheUsage,
   addition: WorksheetModelUsage & { jsonBytes: number },
   subtraction: Partial<WorksheetCacheUsage> = {},
+  policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
 ): WorksheetCacheUsage {
+  const limits = policy.cache;
   const baseRows = current.rows - (subtraction.rows ?? 0);
   const baseCells = current.cells - (subtraction.cells ?? 0);
   const baseOwnedUtf8Bytes = current.ownedUtf8Bytes - (subtraction.ownedUtf8Bytes ?? 0);
@@ -126,14 +133,14 @@ export function addWorksheetCacheUsage(
     throw new Error('worksheet cache accounting underflow');
   }
   return {
-    rows: cappedAdd(baseRows, addition.rows, XLSX_MAX_CACHED_ROWS),
-    cells: cappedAdd(baseCells, addition.cells, XLSX_MAX_CACHED_CELLS),
+    rows: cappedAdd(baseRows, addition.rows, limits.maxRows),
+    cells: cappedAdd(baseCells, addition.cells, limits.maxCells),
     ownedUtf8Bytes: cappedAdd(
       baseOwnedUtf8Bytes,
       addition.ownedUtf8Bytes,
-      XLSX_MAX_CACHED_OWNED_UTF8_BYTES,
+      limits.maxOwnedUtf8Bytes,
     ),
-    jsonBytes: cappedAdd(baseJsonBytes, addition.jsonBytes, XLSX_MAX_CACHED_JSON_BYTES),
+    jsonBytes: cappedAdd(baseJsonBytes, addition.jsonBytes, limits.maxJsonBytes),
   };
 }
 
@@ -150,10 +157,14 @@ export function worksheetLimitError(
   limit: number,
   observed: number,
   usage?: OoxmlResourceUsageSnapshot,
+  // Worksheet model/cache/JSON budgets are adjustable policy values. The
+  // independent delimited-text source ceiling stays non-configurable unless a
+  // caller states otherwise explicitly.
+  configurable: boolean = resource !== 'delimited-text-source',
 ): OoxmlResourceLimitError {
   const stage = resource === 'worksheet-json' ? 'serialization' : 'parsing';
   return new OoxmlResourceLimitError(
-    `OOXML resource limit exceeded${part ? ` for ${part}` : ''}: ${metric} ${observed} > ${limit}`,
+    resourceLimitMessage({ stage, violation: { part, resource, metric, observed, limit } }),
     {
       stage,
       violation: {
@@ -164,7 +175,8 @@ export function worksheetLimitError(
         ...(part === undefined ? {} : { part }),
         limit,
         observed: Math.min(observed, limit + 1),
-        configurable: false,
+        configurable,
+        scalable: !configurable && resource === 'delimited-text-source',
         usage: usage ?? ZERO_RESOURCE_USAGE,
       },
     },
@@ -176,11 +188,13 @@ export function assertWorksheetModelUsage(
   operation: string,
   part: string | undefined,
   usage?: OoxmlResourceUsageSnapshot,
+  policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
 ): void {
+  const limits = policy.worksheet;
   const checks = [
-    ['rows', measured.rows, XLSX_MAX_MATERIALIZED_ROWS],
-    ['cells', measured.cells, XLSX_MAX_MATERIALIZED_CELLS],
-    ['owned-utf8-bytes', measured.ownedUtf8Bytes, XLSX_MAX_MATERIALIZED_OWNED_UTF8_BYTES],
+    ['rows', measured.rows, limits.maxRows],
+    ['cells', measured.cells, limits.maxCells],
+    ['owned-utf8-bytes', measured.ownedUtf8Bytes, limits.maxOwnedUtf8Bytes],
   ] as const;
   for (const [metric, observed, limit] of checks) {
     if (observed > limit) {
@@ -202,14 +216,16 @@ export function assertWorksheetJsonBytes(
   operation: string,
   part: string | undefined,
   usage?: OoxmlResourceUsageSnapshot,
+  policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
 ): void {
-  if (observed > XLSX_MAX_MATERIALIZED_JSON_BYTES) {
+  const limit = policy.worksheet.maxJsonBytes;
+  if (observed > limit) {
     throw worksheetLimitError(
       operation,
       part,
       'worksheet-json',
       'bytes',
-      XLSX_MAX_MATERIALIZED_JSON_BYTES,
+      limit,
       observed,
       usage,
     );
@@ -221,35 +237,37 @@ export function assertWorksheetCacheUsage(
   operation: string,
   part: string | undefined,
   resourceUsage?: OoxmlResourceUsageSnapshot,
+  policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
 ): void {
-  if (usage.rows > XLSX_MAX_CACHED_ROWS) {
+  const limits = policy.cache;
+  if (usage.rows > limits.maxRows) {
     throw worksheetLimitError(
-      operation, part, 'worksheet-cache', 'rows', XLSX_MAX_CACHED_ROWS, usage.rows, resourceUsage,
+      operation, part, 'worksheet-cache', 'rows', limits.maxRows, usage.rows, resourceUsage,
     );
   }
-  if (usage.cells > XLSX_MAX_CACHED_CELLS) {
+  if (usage.cells > limits.maxCells) {
     throw worksheetLimitError(
-      operation, part, 'worksheet-cache', 'cells', XLSX_MAX_CACHED_CELLS, usage.cells, resourceUsage,
+      operation, part, 'worksheet-cache', 'cells', limits.maxCells, usage.cells, resourceUsage,
     );
   }
-  if (usage.ownedUtf8Bytes > XLSX_MAX_CACHED_OWNED_UTF8_BYTES) {
+  if (usage.ownedUtf8Bytes > limits.maxOwnedUtf8Bytes) {
     throw worksheetLimitError(
       operation,
       part,
       'worksheet-cache',
       'owned-utf8-bytes',
-      XLSX_MAX_CACHED_OWNED_UTF8_BYTES,
+      limits.maxOwnedUtf8Bytes,
       usage.ownedUtf8Bytes,
       resourceUsage,
     );
   }
-  if (usage.jsonBytes > XLSX_MAX_CACHED_JSON_BYTES) {
+  if (usage.jsonBytes > limits.maxJsonBytes) {
     throw worksheetLimitError(
       operation,
       part,
       'worksheet-cache',
       'bytes',
-      XLSX_MAX_CACHED_JSON_BYTES,
+      limits.maxJsonBytes,
       usage.jsonBytes,
       resourceUsage,
     );

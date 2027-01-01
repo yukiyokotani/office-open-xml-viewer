@@ -1,3 +1,4 @@
+import { viewerState } from './scroll-viewer-test-dom.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PptxPresentation } from './presentation.js';
 import { PptxScrollViewer } from './scroll-viewer.js';
@@ -56,8 +57,8 @@ describe('PptxScrollViewer progressive layout', () => {
       engine.asPres(),
       { overscan: 3, onVisibleSlideChange },
     ) as PptxScrollViewer;
-    const slots = (viewer as unknown as { _slots: Map<number, { loadingLayer: FakeEl }> })._slots;
-    const loadingLayer = slots.get(1)?.loadingLayer;
+    const slots = (viewer as unknown as { _slots: Map<number, { loadingIndicator: { layer: FakeEl } }> })._slots;
+    const loadingLayer = slots.get(1)?.loadingIndicator.layer;
 
     expect(loadingLayer?.style.display).toBe('flex');
     expect(loadingLayer?.children.some((child) => child.tag === 'progress')).toBe(false);
@@ -66,7 +67,7 @@ describe('PptxScrollViewer progressive layout', () => {
     expect(onVisibleSlideChange).toHaveBeenLastCalledWith(0, 4, false);
 
     engine.setLayoutProgress(4, true);
-    await vi.waitFor(() => expect(slots.get(1)?.loadingLayer.style.display).toBe('none'));
+    await vi.waitFor(() => expect(slots.get(1)?.loadingIndicator.layer.style.display).toBe('none'));
     expect(onVisibleSlideChange).toHaveBeenLastCalledWith(0, 4, true);
     viewer.destroy();
   });
@@ -130,6 +131,38 @@ describe('PptxScrollViewer progressive layout', () => {
     },
   );
 
+  it('moves a mounted slide only by what a late review rail lacks', async () => {
+    installDom();
+    const engine = new FakePptxEngine(3, WIDTH, HEIGHT, 'worker');
+    engine.commentsBySlide = [[], [], [{
+      id: 'later-narrow', author: 'Reviewer', text: 'Later', x: 100, y: 100,
+    }]];
+    engine.setLayoutProgress(1, false);
+    const container = makeContainer();
+    const viewer = PptxScrollViewer.fromPresentation(
+      container as unknown as HTMLElement,
+      engine.asPres(),
+      { comments: true, overscan: 0, width: 480, paddingLeft: 10, paddingRight: 10 },
+    ) as PptxScrollViewer;
+    const state = viewer as unknown as { _slots: Map<number, { canvas: FakeEl; wrapper: FakeEl }> };
+    const scrollHost = container.children[0]!.children[0]!;
+    const spacer = scrollHost.children[0]!;
+    scrollHost.clientWidth = 800;
+    viewer.relayout();
+    const slot = state._slots.get(0)!;
+    const openingCanvas = slot.canvas;
+    const openingWidth = parseFloat(spacer.style.width);
+    expect(slot.wrapper.style.left).toBe('160px');
+
+    engine.setLayoutProgress(3, true);
+    await vi.waitFor(() => expect(parseFloat(spacer.style.width)).toBeGreaterThan(openingWidth));
+    const rail = parseFloat(spacer.style.width) - openingWidth;
+    expect(parseFloat(slot.wrapper.style.left)).toBe(800 - 10 - rail - 480);
+    expect(rail).toBeLessThan(800 - 20 - 480);
+    expect(slot.canvas).toBe(openingCanvas);
+    viewer.destroy();
+  });
+
   it('keeps authored slide screen position stable when a left review rail appears', async () => {
     installDom();
     const engine = new FakePptxEngine(3, WIDTH, HEIGHT, 'worker');
@@ -144,8 +177,6 @@ describe('PptxScrollViewer progressive layout', () => {
       { comments: { side: 'left' }, overscan: 0 },
     ) as PptxScrollViewer;
     const state = viewer as unknown as {
-      _hasComments: boolean;
-      _reviewOriginPx: number;
       _slots: Map<number, { wrapper: FakeEl }>;
     };
     const scrollHost = container.children[0]!.children[0]!;
@@ -161,21 +192,21 @@ describe('PptxScrollViewer progressive layout', () => {
     });
     const openingLeft = state._slots.get(0)!.wrapper.style.left;
     const authoredLeft = Number(openingLeft.match(/calc\(([-\d.]+)px/)?.[1]);
-    const openingScreenX = authoredLeft + state._reviewOriginPx - scrollHost.scrollLeft;
+    const reviewOrigin = () => parseFloat(scrollHost.style['--ooxml-review-origin-x'] ?? '0') || 0;
+    const openingScreenX = authoredLeft + reviewOrigin() - scrollHost.scrollLeft;
 
     engine.setLayoutProgress(3, true);
-    await vi.waitFor(() => expect(state._hasComments).toBe(true));
+    await vi.waitFor(() => expect(reviewOrigin()).toBeGreaterThan(0));
     expect(state._slots.get(0)!.wrapper.style.left).toBe(openingLeft);
-    expect(state._reviewOriginPx).toBeGreaterThan(0);
-    expect(scrollHost.scrollLeft).toBe(state._reviewOriginPx);
-    expect(authoredLeft + state._reviewOriginPx - scrollHost.scrollLeft).toBe(openingScreenX);
+    expect(scrollHost.scrollLeft).toBe(reviewOrigin());
+    expect(authoredLeft + reviewOrigin() - scrollHost.scrollLeft).toBe(openingScreenX);
 
     scrollHost.scrollTop = 10_000;
     scrollHost.dispatch('scroll');
     expect(state._slots.get(2)!.wrapper.style.left).toBe(openingLeft);
     viewer.relayout();
     expect(state._slots.get(2)!.wrapper.style.left).toBe(openingLeft);
-    expect(authoredLeft + state._reviewOriginPx - scrollHost.scrollLeft).toBe(openingScreenX);
+    expect(authoredLeft + reviewOrigin() - scrollHost.scrollLeft).toBe(openingScreenX);
     viewer.destroy();
   });
 
@@ -255,7 +286,7 @@ describe('PptxScrollViewer progressive layout', () => {
     expect(calls.map((call) => call.slide)).toEqual([0]);
     scrollHost.scrollTop = 10_000;
     scrollHost.dispatch('scroll');
-    expect(viewer.mountedSlideIndicesForTest()).not.toContain(1);
+    expect(viewerState(viewer).mounted()).not.toContain(1);
 
     engine.setLayoutProgress(2, false);
     await Promise.resolve();

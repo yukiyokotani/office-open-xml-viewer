@@ -1,3 +1,5 @@
+import type { ChartModel } from '../types/chart.js';
+
 /** Which format owns the omitted category-axis gap policy. */
 export type CategoryGapPolicy = 'legacy' | 'chartex';
 export type CategoryLabelAlignment = 'l' | 'ctr' | 'r' | string | null | undefined;
@@ -79,11 +81,10 @@ export function categoryLabelAnchorFraction(
   reversed: boolean,
   alignment: CategoryLabelAlignment,
 ): CategoryLabelAnchor {
-  // Omission preserves the chart family's established tick anchor. In
-  // particular, a mid-category axis labels the endpoint tick itself; treating
-  // omission as an authored `ctr` would instead move the end labels halfway
-  // into their neighbouring intervals.
-  if (alignment == null) {
+  // Centered labels, authored or by omission, stand on the category point. On a
+  // mid-category axis that is the tick, also for the end labels: PowerPoint
+  // control exports (lblAlgn="ctr") center them on the plot edges.
+  if (alignment !== 'l' && alignment !== 'r') {
     return {
       fraction: categoryPositionFraction(index, count, between, reversed),
       textAlign: 'center',
@@ -109,8 +110,7 @@ export function categoryLabelAnchorFraction(
     start = reversedStart;
   }
   if (alignment === 'l') return { fraction: start, textAlign: 'left' };
-  if (alignment === 'r') return { fraction: end, textAlign: 'right' };
-  return { fraction: (start + end) / 2, textAlign: 'center' };
+  return { fraction: end, textAlign: 'right' };
 }
 
 /**
@@ -129,4 +129,65 @@ export function resolveCategoryGapWidthPercent(
     return Math.max(0, Math.min(500, authoredPercent));
   }
   return policy === 'legacy' ? 150 : 33;
+}
+
+// ─── Category helper ────────────────────────────────────────────────────────
+
+export function chartCategories(chart: ChartModel): string[] {
+  if (chart.categories.length > 0) return chart.categories;
+  const first = chart.series[0];
+  if (first?.categories && first.categories.length > 0) return first.categories;
+  // ECMA-376 §21.2.2.24 — when <c:cat> is absent the category axis uses
+  // integer values starting at 1. Fall back to the longest series so the
+  // chart still renders instead of bailing out at n === 0.
+  let n = 0;
+  for (const s of chart.series) if (s.values.length > n) n = s.values.length;
+  return n > 0 ? Array.from({ length: n }, (_, i) => String(i + 1)) : [];
+}
+
+/** Provenance of a label a series paints from the SHARED category list.
+ *
+ * The flag applied to a label always belongs to the list its text came from,
+ * so this is `shared`, the shared list's own flag. One case differs: a series
+ * with no list of its own shares the shared list by formula, and its own
+ * source can be of another kind than the first series'. Only then does its
+ * `categoriesNumeric` speak about the shared list: `false` (its source is a
+ * hierarchy, whose labels are text) or `true` (numeric cells after a
+ * hierarchy first series). A series that has its own list never overrides
+ * the shared flag; its `categoriesNumeric` describes that own list. */
+export function sharedCategoriesNumeric(
+  shared: boolean | undefined,
+  series: { categories?: readonly string[] | null; categoriesNumeric?: boolean } | null | undefined,
+): boolean | undefined {
+  if (series == null || series.categories != null) return shared;
+  if (series.categoriesNumeric === false) return undefined;
+  return series.categoriesNumeric === true ? true : shared;
+}
+
+/** Provenance of a label a series paints from `selected`, the list the
+ * renderer actually chose for the text ({@link chartCategories}). The series
+ * override ({@link sharedCategoriesNumeric}) speaks about `chart.categories`
+ * and nothing else: when the renderer fell back to another list (the first
+ * series' own, after visibility filtering emptied the shared one), the label
+ * has that list's flag. */
+export function selectedCategoriesNumeric(
+  chart: ChartModel,
+  selected: readonly string[],
+  selectedNumeric: boolean | undefined,
+  series: { categories?: readonly string[] | null; categoriesNumeric?: boolean } | null | undefined,
+): boolean | undefined {
+  return selected === chart.categories ? sharedCategoriesNumeric(selectedNumeric, series) : selectedNumeric;
+}
+
+/** A generated date-axis tick is a serial number by construction: where no
+ * number format applies to it, its decimal point (a half-day major unit
+ * gives `45658.5`) is the host decimal separator, like any numeric category. */
+export const DATE_TICK_IS_NUMERIC = true;
+
+/** Provenance of the list {@link chartCategories} returns (the
+ * `categoriesNumeric` of that same list), for `localizedCategoryText`. */
+export function chartCategoriesNumeric(chart: ChartModel): boolean | undefined {
+  if (chart.categories.length > 0) return chart.categoriesNumeric;
+  const first = chart.series[0];
+  return first?.categories && first.categories.length > 0 ? first.categoriesNumeric : undefined;
 }

@@ -34,7 +34,7 @@
        measurements taken AFTER a find highlight + selection overlay are built. -->
   <div id="stage"></div>
   <script type="module">
-    import { PptxViewer } from '/src/index.ts';
+    import { PptxViewer, googleFonts } from '/src/index.ts';
 
     const params = new URLSearchParams(location.search);
     const name = params.get('pptx') ?? 'demo/sample-1';
@@ -55,7 +55,8 @@
       const viewer = new PptxViewer(canvas, {
         width: 960,
         enableTextSelection: true,
-        useGoogleFonts: true,
+        enableElementSelection: true,
+        fonts: [googleFonts()],
       });
       await viewer.load(buf);
       await viewer.findText(query);
@@ -68,10 +69,10 @@
       // canvas's parent). Read their laid-out size to prove they track the SCALED
       // canvas, not the intended 960×540.
       const wrapper = canvas.parentElement;
-      const overlayLayers = [...wrapper.children].filter((c) => c.tagName === 'DIV');
+      const overlayLayers = [...wrapper.querySelectorAll(':scope > [data-overlay]')];
       const overlayRects = overlayLayers.map((l) => {
         const r = l.getBoundingClientRect();
-        return { w: Math.round(r.width), h: Math.round(r.height) };
+        return { tag: l.dataset.overlay, w: Math.round(r.width), h: Math.round(r.height) };
       });
       const canvasRect = canvas.getBoundingClientRect();
 

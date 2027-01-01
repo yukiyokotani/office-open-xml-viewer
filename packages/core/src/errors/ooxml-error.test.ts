@@ -45,7 +45,7 @@ describe('OoxmlError', () => {
         metric: 'actual-inflated-bytes',
         limit: 10,
         observed: 11,
-        configurable: true,
+        configurable: true, scalable: false,
         usage: {
           archiveEntryCount: 1,
           declaredInflatedBytes: 11,

@@ -1,199 +1,245 @@
-// Per-line bidi ordering for the docx renderer.
-//
-// `buildSegments` splits each run's text into space-delimited word pieces, so
-// WITHIN a run Arabic joining never crosses a segment boundary (a mid-word
-// run split — e.g. one letter bolded — still seams at the run boundary; that
-// pre-existing limitation is tracked for Phase 4). That lets us reorder at SEGMENT
-// granularity (1:1 with the laid-out segments — every per-segment property is
-// preserved) using the shared UAX#9 engine, and let Canvas shape/mirror each
-// segment internally when it is drawn with `ctx.direction` set to the segment's
-// resolved direction. Inline objects (image / math / tab) participate as a
-// single neutral object-replacement character.
-
+import type { BidiEngine } from '@silurus/ooxml-core';
+// WordprocessingML segment ordering uses the shared UAX#9 kernel with
+// Word's run isolates and content-level Canvas direction.
 import {
-  getDefaultBidiEngine,
-  hasStrongRtl,
-  OBJECT_PLACEHOLDER,
-  buildVisualOrder,
-  type BidiClass,
-} from '@silurus/ooxml-core';
-import { wordRtlAmbiguousCharacter } from './layout/script-compatibility.js';
+  resolveSegmentNativeLevelUnits,
+  computeSegmentLineVisualOrder, computeSegmentLineSourceCellOrder, segmentLineHasRtl,
+  type ParagraphLevelSpan, type SegmentLineSourceCell,
+  type SegmentLineVisualOrder, type SegmentLineBidiOptions,
+  getDefaultBidiEngine, getBidiEngineLifecycleToken,
+  certifyNativeSegmentLineOrder,
+} from '@silurus/ooxml-core/internal/bidi-line';
+import { wordRunDirectionSpan } from './layout/script-compatibility.js';
 
-/** A laid-out segment as seen here: only its optional text matters for bidi.
- *  Typed as `unknown` element so the renderer's LayoutSeg union (whose image /
- *  math / tab members carry no `text`) assigns cleanly. */
-const segText = (s: unknown): string | undefined => {
-  const t = (s as { text?: unknown }).text;
-  return typeof t === 'string' ? t : undefined;
-};
+const options = Object.freeze({
+  isTab: (segment: unknown) => 'isTab' in (segment as object),
+  isRtlMarked: (segment: unknown) => (segment as { rtl?: unknown }).rtl === true,
+  digitsAsAN: (segment: unknown) => (segment as { digitsAsAN?: unknown }).digitsAsAN === true,
+  directionFromAnyOdd: true,
+  // Compatibility shape text: only an rtl mark names a direction.
+  isolateDirection: (segment: unknown) => wordRunDirectionSpan(segment) === 'rtl' ? 'rtl' as const : undefined,
+  paragraphLevels: (segment: unknown) => (segment as { bidiSpan?: ParagraphLevelSpan }).bidiSpan,
+});
+export type LineVisualOrder = SegmentLineVisualOrder;
+export type LineOrderModel = 'line-level' | 'word';
 
-/** Does this segment carry a run-level `<w:rtl>` (ECMA-376 §17.3.2.30)? */
-const segRtl = (s: unknown): boolean => (s as { rtl?: unknown }).rtl === true;
-
-/** Should this segment's European digits be classified AN (Word's Arabic
- *  complex-script digit ordering)? Set by the renderer from `w:lang w:bidi`
- *  (§17.3.2.20). See {@link computeLineVisualOrder}. */
-const segDigitsAsAN = (s: unknown): boolean =>
-  (s as { digitsAsAN?: unknown }).digitsAsAN === true;
-
-/** Is this a laid-out TAB segment (ECMA-376 §17.3.1.37)? A tab character is
- *  Unicode Bidi_Class S (Segment Separator), NOT a neutral object — see
- *  {@link computeLineVisualOrder}. */
-const segIsTab = (s: unknown): boolean => 'isTab' in (s as object);
-
-/**
- * Cheap gate: does this run of segments need the bidi pass? True when any
- * segment contains a strong-RTL character OR carries a run-level `<w:rtl>`
- * mark (§17.3.2.30 — e.g. a digits-only run that must resolve RTL).
- */
-export function segmentsHaveRtl(segments: readonly unknown[]): boolean {
-  for (const s of segments) {
-    if (segRtl(s)) return true;
-    const t = segText(s);
-    if (t !== undefined && hasStrongRtl(t)) return true;
-  }
-  return false;
+/** The one order of a paragraph's text (WORD_RUN_DIRECTION_ISOLATE), shared by
+ * acquisition and final placement. Compatibility shape text lacks
+ * authoritative run-direction provenance: its unmarked runs are no isolates. */
+export function paragraphLineOrderModel(input: Readonly<{ runDirectionUnauthored?: boolean }>): LineOrderModel {
+  return input.runDirectionUnauthored ? 'line-level' : 'word';
 }
 
-export interface LineVisualOrder {
-  /** Logical segment indices in visual (left-to-right) order. */
-  order: number[];
-  /** Per-LOGICAL-index resolved direction (true = RTL) for `ctx.direction`. */
-  rtl: boolean[];
+export const segmentsHaveRtl = (segments: readonly unknown[]): boolean =>
+  segmentLineHasRtl(segments, options);
+// WORD_RUN_DIRECTION_ISOLATE: paragraphs whose runs name their direction.
+const authoredOptions = Object.freeze({ ...options, isolateDirection: wordRunDirectionSpan, paragraphLevels: undefined });
+/** Acquisition-only source units. The authored scope is assembled once from
+ * the complete original source, never reconstructed from generated children. */
+export const resolveNativeSourceLevelUnits = (segments: readonly unknown[], baseRtl: boolean) =>
+  resolveSegmentNativeLevelUnits(segments, baseRtl, authoredOptions);
+/** The level runs of a paragraph's segments, for the pieces its lines place. */
+export const resolveLevelUnits = (segments: readonly unknown[], baseRtl: boolean, model: LineOrderModel) =>
+  resolveSegmentNativeLevelUnits(segments, baseRtl, lineOrderPolicy(model));
+
+// One anchor is retained per segment. Paragraph acquisition divides segments
+// at level changes (divideAtLevelChanges); a fixed cell keeps one (#2076).
+/** The frozen production policy for one line-order model, shared by the
+ * canonical resolver and the native certificate (and their differential test). */
+export const lineOrderPolicy = (model: LineOrderModel): SegmentLineBidiOptions =>
+  model === 'word' ? authoredOptions : options;
+
+/** The order, from the start of the line, in which consecutive runs stand
+ * on their own: a ruby cell's base runs, or a ruby guide's shaped runs.
+ * It is the line's own resolution (UAX #9 over the characters of the joined
+ * text, with the run isolates of §17.3.2.30), so European digits keep
+ * their direction in a right-to-left run and run seams matter only where
+ * direction does. The runs are resolved by themselves, in the paragraph's
+ * base direction, whatever stands beside them on the line. */
+export function runDisplayOrder(
+  runs: readonly Readonly<{ text: string; rtl?: boolean; digitsAsAN?: boolean }>[],
+  baseRtl: boolean,
+): readonly number[] {
+  if (runs.length <= 1) return runs.map((_, index) => index);
+  // Only the facts of direction: a base run's cell identity must not make
+  // the cell an isolate of itself.
+  return computeSegmentLineVisualOrder(
+    runs.map((run) => ({ text: run.text, rtl: run.rtl === true, digitsAsAN: run.digitsAsAN === true })),
+    baseRtl, authoredOptions,
+  ).order;
 }
 
-/**
- * Compute the visual draw order of a line's segments under `baseRtl`. Text
- * segments contribute their text; non-text segments contribute one neutral
- * placeholder so they take the surrounding direction. Each segment is assigned
- * the embedding level of its first code unit (segments are single-script in
- * practice because they are space-split); Canvas resolves any residual
- * intra-segment bidi when the slice is drawn with the matching `ctx.direction`.
- *
- * A run-level `<w:rtl>` (§17.3.2.30) gives punctuation and symbols
- * right-to-left characteristics. Under
- * `word-rtl-run-ambiguous-class-override`, this is modelled as a UAX #9 §4.3
- * HL1 Bidi_Class override (punctuation/symbols → R), not as an RLE…PDF
- * embedding; whitespace and strong letters retain their ordinary classes, and
- * digits use the separate language-gated `digitsAsAN` override:
- * an embedding raises the run's level above the paragraph base, which strands
- * sibling base-level content on the wrong side (e.g. a trailing "." run after
- * "2022" in an RTL paragraph was over-embedded to level 3 and reordered to
- * "2022." instead of the recorded ".2022"). With the class override the run's
- * neutrals resolve RTL at the base level: a literal "1. " prefix mirrors to
- * ".1", while strong-Latin content keeps its even (LTR)
- * level so English words in an rtl-marked run keep their LTR word order.
- */
-export function computeLineVisualOrder(
+/** The ruby cell a line item belongs to: the breaker's cell, or the cell
+ * identity a placement descriptor carries (`rubyCell`). */
+const rubyCellOfItem = (segment: unknown): unknown =>
+  (segment as { rubyGroup?: unknown; rubyCell?: unknown }).rubyGroup
+    ?? (segment as { rubyCell?: unknown }).rubyCell;
+
+/** WORD_RUBY_ALIGN_PLACEMENT: a ruby cell is one unit of its line, so it is
+ * one unit of the line's reordering too. A cell whose runs are all of one
+ * direction stays together under UAX #9 as it is. A cell of mixed direction
+ * would be parted when right-to-left text beside it joined its
+ * right-to-left runs, so it is reordered as an isolate: an object
+ * (U+FFFC) in the line, placed by the text around it, with its own runs in
+ * their order inside it (runDisplayOrder, the order its widening is padded by).
+ * Library policy: the specification does not say how a ruby base takes part
+ * in bidirectional reordering. */
+function withRubyCellIsolates(
   segments: readonly unknown[],
   baseRtl: boolean,
+  compute: (segments: readonly unknown[]) => LineVisualOrder,
 ): LineVisualOrder {
-  const n = segments.length;
-  if (n === 0) return { order: [], rtl: [] };
-
-  // Concatenate every segment into one logical string for the bidi algorithm.
-  let full = '';
-  const segStart: number[] = new Array(n);
-  const segEnd: number[] = new Array(n);
-  // UAX#9 §4.3 HL1 per-code-unit Bidi_Class override (see engine.computeLevels).
-  //  - `digitsAsAN` segments: European digits → AN, so a logical "28-02-2026"
-  //    reorders to Word's "2026-02-28" under an RTL base (§17.3.2.20).
-  //  - rtl-marked segments (§17.3.2.30): punctuation/symbols → R, so the run's
-  //    ambiguous characters resolve RTL at the base level (see doc above).
-  //  - TAB segments (§17.3.1.37): the placeholder is forced to S (Segment
-  //    Separator) — a tab character's real Bidi_Class. Rules L1/L2 then reset it
-  //    to the paragraph level and reorder each tab-delimited CELL independently,
-  //    so an RTL paragraph's tab-aligned cells appear in mirrored (leading-cell-
-  //    at-the-right) order. `word-rtl-run-ambiguous-class-override` records this
-  //    compatibility mapping. Modelled as a class override rather
-  //    than by emitting a literal "\t" so the segment↔code-unit mapping stays
-  //    1:1 (every non-text inline object is one code unit).
-  // `undefined` until any segment opts in, so the pure algorithm runs for
-  // ordinary lines.
-  let classOverride: (BidiClass | null)[] | undefined;
-  const ensureOverride = (): (BidiClass | null)[] => {
-    if (!classOverride) classOverride = [];
-    while (classOverride.length < full.length) classOverride.push(null);
-    return classOverride;
-  };
-  for (let i = 0; i < n; i++) {
-    const t = segText(segments[i]) ?? '';
-    segStart[i] = full.length;
-    full += t.length > 0 ? t : OBJECT_PLACEHOLDER;
-    segEnd[i] = full.length;
-
-    if (segIsTab(segments[i])) {
-      // Single placeholder code unit at segStart[i]; classify it S.
-      ensureOverride()[segStart[i]] = 'S';
-    } else if (t.length > 0 && (segDigitsAsAN(segments[i]) || segRtl(segments[i]))) {
-      const ov = ensureOverride();
-      const digitsAN = segDigitsAsAN(segments[i]);
-      const rtlMarked = segRtl(segments[i]);
-      for (let k = segStart[i]; k < segEnd[i]; k++) {
-        const c = full.charCodeAt(k);
-        if (digitsAN && c >= 0x30 && c <= 0x39) {
-          ov[k] = 'AN';
-        } else if (rtlMarked && wordRtlAmbiguousCharacter(full[k])) {
-          ov[k] = 'R';
-        }
-      }
+  // Lines without ruby, nearly all of them, are resolved as they are.
+  let hasCell = false;
+  for (let index = 0; index < segments.length && !hasCell; index += 1) {
+    hasCell = rubyCellOfItem(segments[index]) !== undefined;
+  }
+  if (!hasCell) return compute(segments);
+  const isRtl = (segment: unknown) => (segment as { rtl?: unknown }).rtl === true;
+  // Each reduced item: the original indexes it stands for.
+  const groups: number[][] = [];
+  let isolated = false;
+  for (let index = 0; index < segments.length;) {
+    const cell = rubyCellOfItem(segments[index]);
+    let end = index + 1;
+    while (cell !== undefined && end < segments.length && rubyCellOfItem(segments[end]) === cell) end += 1;
+    const mixed = end - index > 1
+      && segments.slice(index, end).some((segment) => isRtl(segment) !== isRtl(segments[index]));
+    if (mixed) {
+      groups.push(Array.from({ length: end - index }, (_, offset) => index + offset));
+      isolated = true;
+    } else {
+      for (let at = index; at < end; at += 1) groups.push([at]);
+    }
+    index = end;
+  }
+  if (!isolated) return compute(segments);
+  const reduced = groups.map((group) => (group.length === 1 ? segments[group[0]!] : { text: '\uFFFC' }));
+  const visual = compute(reduced);
+  const order: number[] = [];
+  const rtl: boolean[] = new Array<boolean>(segments.length);
+  visual.rtl.forEach((value, reducedIndex) => {
+    const group = groups[reducedIndex]!;
+    if (group.length === 1) rtl[group[0]!] = value;
+    else for (const index of group) rtl[index] = isRtl(segments[index]);
+  });
+  for (const reducedIndex of visual.order) {
+    const group = groups[reducedIndex]!;
+    if (group.length === 1) order.push(group[0]!);
+    else {
+      const pieces = group.map((index) => segments[index] as { text: string; rtl?: boolean; digitsAsAN?: boolean });
+      for (const at of runDisplayOrder(pieces, baseRtl)) order.push(group[at]!);
     }
   }
-  if (classOverride) while (classOverride.length < full.length) classOverride.push(null);
-
-  const engine = getDefaultBidiEngine();
-  const { levels, paragraphLevel } = engine.computeLevels(
-    full,
-    baseRtl ? 'rtl' : 'ltr',
-    classOverride,
-  );
-
-  // Direction hint = "does the segment contain ANY odd-level unit". A
-  // digits-with-punctuation slice like "1. " has its "." resolve to the odd
-  // level, so the slice draws with ctx.direction rtl and Canvas mirrors it to
-  // ".1" under the registered override — whereas a pure-Latin slice is all-even and
-  // keeps its LTR rendering. This is docx-specific (pptx/xlsx use plain
-  // first-unit level parity), so it stays here rather than in buildVisualOrder.
-  const rtl: boolean[] = new Array(n);
-  const visualAnchor: number[] = new Array(n);
-  for (let i = 0; i < n; i++) {
-    // Scan excludes the segment's TRAILING whitespace: an inter-word space's
-    // level is seam context (N2 gives it the embedding level between
-    // opposite-direction neighbours), not segment content — only the content
-    // decides whether the slice must mirror.
-    let scanEnd = segEnd[i];
-    while (scanEnd > segStart[i] && full[scanEnd - 1] === ' ') scanEnd--;
-    let anyOdd = false;
-    for (let k = segStart[i]; k < scanEnd; k++) {
-      const l = levels[k];
-      if (l !== 255 && (l & 1) === 1) {
-        anyOdd = true;
-        break;
-      }
-    }
-    rtl[i] = anyOdd;
-    // L2 must order the slice with the same parity Canvas will use to paint it.
-    // A leading neutral can resolve to the paragraph level even when the rest
-    // of its whitespace-delimited slice is strong RTL (`:word` under an LTR
-    // paragraph base). Using segStart would strand that whole RTL slice on the
-    // LTR edge. Pick the first retained unit with the paint parity instead.
-    visualAnchor[i] = segStart[i];
-    for (let k = segStart[i]; k < scanEnd; k++) {
-      const level = levels[k];
-      if (level !== 255 && ((level & 1) === 1) === anyOdd) {
-        visualAnchor[i] = k;
-        break;
-      }
-    }
-  }
-
-  // UAX#9 L2 permutes the segment representatives. This does not force a new
-  // embedding level: Latin content still selects an even anchor, while RTL
-  // content and registered rtl-run punctuation select an odd anchor.
-  const { order } = buildVisualOrder(levels, paragraphLevel, visualAnchor);
-
   return { order, rtl };
 }
+
+export const computeLineVisualOrder = (
+  segments: readonly unknown[], baseRtl: boolean, model: LineOrderModel = 'line-level',
+): LineVisualOrder => withRubyCellIsolates(segments, baseRtl, (items) =>
+  computeSegmentLineVisualOrder(items, baseRtl, lineOrderPolicy(model)));
+
+/** Final acquired source cells only; acquisition's coarse memo and decimal
+ * anchors keep their established API/lifetime and native certificates. The
+ * parent model is the SAME canonical resolver's original segment view, not
+ * an alternate layout or paint pipeline. `keepsEndSpaces`: lineLevelParts left
+ * the spaces that end the line with the text before them, so they take the
+ * level of that text, as a mark does (UAX #9 W1), not that of L1. */
+export const computeLineSourceCellOrder = (
+  parents: readonly unknown[], cells: readonly SegmentLineSourceCell[],
+  baseRtl: boolean, model: LineOrderModel, keepsEndSpaces: boolean,
+) => {
+  const last = parents.length - 1;
+  const { text = '' } = (keepsEndSpaces ? parents[last] : {}) as { text?: string };
+  const visible = text.replace(/ +$/u, '');
+  return visible === text ? computeSegmentLineSourceCellOrder(parents, cells, baseRtl, lineOrderPolicy(model))
+    : computeSegmentLineSourceCellOrder(
+      [...parents.slice(0, last), { ...parents[last] as object, text: visible.padEnd(text.length, '\u0300') }],
+      cells.map((cell) => cell.parentIndex === last && cell.startUTF16 >= visible.length ? { ...cell, spaceOnly: false } : cell),
+      baseRtl, lineOrderPolicy(model),
+    );
+};
+
+export type LineOrderResolver = (
+  segments: readonly unknown[], baseRtl: boolean, model?: LineOrderModel,
+) => Readonly<{ order: readonly number[]; rtl: readonly boolean[] }>;
+
+type OrderSegmentFacts = Readonly<{
+  text: string | undefined; tab: boolean; rtl: boolean; digits: boolean;
+  isolate: ReturnType<typeof wordRunDirectionSpan>;
+  span: ParagraphLevelSpan | undefined;
+  /** The ruby cell the segment is a piece of (withRubyCellIsolates). */
+  cell: unknown;
+}>;
+const sameSpan = (a: ParagraphLevelSpan | undefined, b: ParagraphLevelSpan | undefined): boolean =>
+  a?.levels === b?.levels && a?.start === b?.start;
+const orderText = (segment: unknown): string | undefined => {
+  const text = (segment as { text?: unknown }).text;
+  return typeof text === 'string' ? text : undefined;
+};
+export const lineOrderEngineIdentity = (): Readonly<{
+  engine: BidiEngine; token: object;
+  compute: BidiEngine['computeLevels']; reorder: BidiEngine['reorderVisual'];
+}> => {
+  const engine = getDefaultBidiEngine();
+  const compute = engine.computeLevels;
+  const reorder = engine.reorderVisual;
+  return { engine, compute, reorder, token: getBidiEngineLifecycleToken() } as const;
+};
+export const sameEngineState = (a: ReturnType<typeof lineOrderEngineIdentity>, b: ReturnType<typeof lineOrderEngineIdentity>): boolean =>
+  a.engine === b.engine && a.token === b.token && a.compute === b.compute && a.reorder === b.reorder;
+
+/** One synchronous acquisition's canonical ordering reuse. The owner drops
+ * this single entry when layout returns/throws; changed contexts replace it,
+ * never accumulate prefix history. Match the SAME hook facts as resolution,
+ * including empty text versus objects and tab-property presence. Source
+ * addresses, widths, seams and cell membership are deliberately not cached:
+ * callers project their current acquisition through readonly order anew.
+ * Engine lifecycle/method changes invalidate reuse, including same-object
+ * setter calls; hidden semantic closure changes require that setter contract.
+ * Only DOCX terminal-tab lookahead revisits the full hypothetical context in
+ * convergence. XLSX/PPTX keep their existing uncached ordering consumers. */
+export function createLineOrderResolver(): LineOrderResolver {
+  let entry: Readonly<{
+    baseRtl: boolean; model: LineOrderModel; engine: ReturnType<typeof lineOrderEngineIdentity>;
+    facts: readonly OrderSegmentFacts[];
+    visual: ReturnType<LineOrderResolver>;
+  }> | undefined;
+  return (segments, baseRtl, model = 'line-level') => {
+    const active = lineOrderEngineIdentity();
+    const policy = lineOrderPolicy(model);
+    if (entry && entry.baseRtl === baseRtl && entry.model === model
+      && sameEngineState(entry.engine, active) && entry.facts.length === segments.length
+      && entry.facts.every((fact, i) => {
+        const segment = segments[i];
+        return fact.text === orderText(segment) && fact.tab === (policy.isTab?.(segment) === true)
+          && fact.rtl === (policy.isRtlMarked?.(segment) === true)
+          && fact.digits === (policy.digitsAsAN?.(segment) === true)
+          && fact.isolate === policy.isolateDirection?.(segment)
+          && sameSpan(fact.span, policy.paragraphLevels?.(segment))
+          && fact.cell === rubyCellOfItem(segment);
+      })) return entry.visual;
+    entry = undefined;
+    // These new primitive snapshots never escape this closure or get mutated.
+    // Runtime freezes belong to the returned visual arrays, not private facts.
+    const facts: readonly OrderSegmentFacts[] = segments.map(segment => ({
+      text: orderText(segment), tab: policy.isTab?.(segment) === true,
+      rtl: policy.isRtlMarked?.(segment) === true, digits: policy.digitsAsAN?.(segment) === true,
+      isolate: policy.isolateDirection?.(segment),
+      span: policy.paragraphLevels?.(segment),
+      cell: rubyCellOfItem(segment),
+    }));
+    const computed = withRubyCellIsolates(segments, baseRtl, (items) =>
+      certifyNativeSegmentLineOrder(items, baseRtl, policy)
+        ?? computeSegmentLineVisualOrder(items, baseRtl, policy));
+    // Copy before freezing: a third-party engine may own its returned array.
+    const visual = Object.freeze({ order: Object.freeze([...computed.order]), rtl: Object.freeze([...computed.rtl]) });
+    entry = sameEngineState(active, lineOrderEngineIdentity())
+      ? Object.freeze({ baseRtl, model, engine: active, facts, visual }) : undefined;
+    return visual;
+  };
+}
+
 /** Physical edge a line aligns to, resolving logical start/end against base direction. */
 export type AlignEdge = 'left' | 'right' | 'center' | 'justify';
 

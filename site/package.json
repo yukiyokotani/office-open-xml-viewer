@@ -1,24 +1,24 @@
 {
   "name": "@silurus/ooxml-site",
-  "version": "0.88.0",
+  "version": "0.92.1",
   "private": true,
   "type": "module",
   "description": "Showcase / marketing site for @silurus/ooxml",
   "scripts": {
-    "copy-samples": "node scripts/copy-samples.mjs",
-    "predev": "node scripts/copy-samples.mjs",
-    "prebuild": "node scripts/copy-samples.mjs",
-    "prebuild:ci": "node scripts/copy-samples.mjs",
+    "predev": "pnpm --filter @silurus/ooxml-legacy-office --filter @silurus/ooxml-opendocument build && node scripts/copy-samples.mjs",
+    "prebuild": "pnpm --filter @silurus/ooxml-legacy-office --filter @silurus/ooxml-opendocument build && node scripts/copy-samples.mjs",
     "dev": "astro dev",
     "build": "astro build",
-    "build:ci": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "postbuild": "node ../scripts/build-model-source-sidecars.mjs --out-dir dist/_astro"
   },
   "dependencies": {
     "@silurus/ooxml-core": "workspace:*",
     "@silurus/ooxml-docx": "workspace:*",
     "@silurus/ooxml-pptx": "workspace:*",
-    "@silurus/ooxml-xlsx": "workspace:*"
+    "@silurus/ooxml-xlsx": "workspace:*",
+    "@silurus/ooxml-legacy-office": "workspace:*",
+    "@silurus/ooxml-opendocument": "workspace:*"
   },
   "devDependencies": {
     "astro": "^6.4.8",

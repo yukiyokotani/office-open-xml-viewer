@@ -13,7 +13,9 @@ type Rgba = readonly [number, number, number, number];
 interface SyntheticImageCase {
   readonly id: string;
   readonly filename: string;
+  readonly duotone?: true;
   readonly bytes: Uint8Array;
+  readonly effects?: string;
   /** Expected pixel after the image is composited onto the white DOCX page. */
   readonly expected: Rgba;
 }
@@ -180,7 +182,17 @@ function solidPixels(width: number, height: number, color: readonly number[]): U
 function syntheticImageCases(): readonly SyntheticImageCase[] {
   const smallWidth = 8;
   const smallHeight = 8;
+  // An IDAT chunk whose type is zeroed: a PNG signature no codec can decode.
+  const brokenPng = Buffer.from(indexedPng(smallWidth, smallHeight, [255, 0, 0]));
+  brokenPng.fill(0, brokenPng.indexOf('IDAT'), brokenPng.indexOf('IDAT') + 4);
   return [
+    // The page is still painted; only the picture's box stays empty.
+    { id: 'undecodable-png', filename: 'broken.png', bytes: brokenPng, expected: [255, 255, 255, 255] },
+    // A viewBox-only SVG requires explicit host rasterization in Chromium.
+    // Its white authored pixels must pass through duotone in both realms.
+    { id: 'svg-duotone', filename: 'duotone.svg', duotone: true,
+      bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="white"/></svg>'),
+      expected: [255, 0, 0, 255] },
     {
       id: 'bilevel-tiff',
       filename: 'bilevel.tif',
@@ -248,6 +260,24 @@ function syntheticImageCases(): readonly SyntheticImageCase[] {
       expected: [30, 70, 220, 255],
     },
     {
+      id: 'svg-with-authored-brightness',
+      filename: 'corrected.svg',
+      bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="black"/></svg>'),
+      effects: '<a:lum bright="90000"/>',
+      expected: [230, 230, 230, 255],
+    },
+    {
+      id: 'svg-with-recursive-color-and-blur-effects',
+      filename: 'recursive-effects.svg',
+      bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>'),
+      effects: '<a:hsl hue="7200000"/><a:tint hue="0" amt="50000"/>'
+        + '<a:fillOverlay blend="mult"><a:solidFill><a:srgbClr val="808080"/></a:solidFill></a:fillOverlay>'
+        + '<a:alphaMod><a:cont type="tree"><a:alphaModFix amt="50000"/></a:cont></a:alphaMod>'
+        + '<a:blur rad="9525" grow="0"/>',
+      // Red -> green -> olive -> (64,64,0), half alpha over white.
+      expected: [159, 159, 127, 255],
+    },
+    {
       id: 'large-indexed-png-1',
       filename: 'large-1.png',
       bytes: indexedPng(LARGE_RASTER_WIDTH, LARGE_RASTER_HEIGHT, [17, 34, 51]),
@@ -284,7 +314,7 @@ function xml(value: string): Uint8Array {
   return encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${value}`);
 }
 
-function inlinePicture(relationshipId: string, index: number, name: string): string {
+function inlinePicture(relationshipId: string, index: number, name: string, effects = ''): string {
   const extent = 2_286_000; // 180 pt square: a small display target for every source raster.
   return `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">
     <wp:extent cx="${extent}" cy="${extent}"/>
@@ -293,7 +323,7 @@ function inlinePicture(relationshipId: string, index: number, name: string): str
     <a:graphic><a:graphicData uri="${PICTURE_NS}">
       <pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 1}" name="${name}"/>
         <pic:cNvPicPr/></pic:nvPicPr>
-        <pic:blipFill><a:blip r:embed="${relationshipId}"/>
+        <pic:blipFill><a:blip r:embed="${relationshipId}">${effects}</a:blip>
           <a:stretch><a:fillRect/></a:stretch></pic:blipFill>
         <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${extent}" cy="${extent}"/></a:xfrm>
           <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
@@ -307,7 +337,7 @@ function syntheticImageDocx(images: readonly SyntheticImageCase[]): Uint8Array {
     `<Relationship Id="rIdImage${index + 1}" Type="${REL_IMAGE}" Target="media/${image.filename}"/>`,
   ).join('');
   const body = images.map((image, index) =>
-    `${inlinePicture(`rIdImage${index + 1}`, index, image.id)}${index === images.length - 1
+    `${inlinePicture(`rIdImage${index + 1}`, index, image.id, (image.effects ?? '') + (image.duotone ? '<a:duotone><a:srgbClr val="000000"/><a:srgbClr val="FF0000"/></a:duotone>' : ''))}${index === images.length - 1
       ? ''
       : '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'}`,
   ).join('');
@@ -320,6 +350,7 @@ function syntheticImageDocx(images: readonly SyntheticImageCase[]): Uint8Array {
       <Default Extension="tiff" ContentType="image/tiff"/>
       <Default Extension="bin" ContentType="application/octet-stream"/>
       <Default Extension="png" ContentType="image/png"/>
+      <Default Extension="svg" ContentType="image/svg+xml"/>
       <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
     </Types>`)],
     ['_rels/.rels', xml(`<Relationships xmlns="${PACKAGE_REL_NS}">
@@ -341,7 +372,7 @@ function syntheticImageDocx(images: readonly SyntheticImageCase[]): Uint8Array {
   return storeZip(parts);
 }
 
-test('synthetic TIFF classes and aggregate-large rasters survive DocxScrollViewer main/worker traversal', async ({ page }) => {
+test('synthetic image codecs, corrected SVG effects and aggregate-large rasters survive DocxScrollViewer main/worker traversal', async ({ page }) => {
   test.setTimeout(180_000);
   const images = syntheticImageCases();
   const docx = syntheticImageDocx(images);
@@ -391,5 +422,85 @@ test('synthetic TIFF classes and aggregate-large rasters survive DocxScrollViewe
     for (let channel = 0; channel < 4; channel += 1) {
       expect(Math.abs(workerPixel[channel] - mainPixel[channel])).toBeLessThanOrEqual(1);
     }
+  }
+});
+
+/** #1950: a square `asvg:svgBlip` (with a differently coloured PNG fallback)
+ * in boxes whose aspect differs from the SVG's. The host rasterizer covers the
+ * box without distorting the SVG, so the worker must admit that coverage grid
+ * and paint the SVG exactly as main mode does. */
+function aspectMismatchedSvgDocx(heightsIn: readonly number[]): Uint8Array {
+  const emuPerInch = 914_400;
+  const svgBlipExt = '<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">'
+    + '<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/>'
+    + '</a:ext></a:extLst>';
+  const body = heightsIn.map((heightIn, index) => {
+    const cx = emuPerInch;
+    const cy = Math.round(heightIn * emuPerInch);
+    return `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">
+      <wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${index + 1}" name="svg-${index}"/>
+      <a:graphic><a:graphicData uri="${PICTURE_NS}"><pic:pic>
+        <pic:nvPicPr><pic:cNvPr id="${index + 1}" name="svg-${index}"/><pic:cNvPicPr/></pic:nvPicPr>
+        <pic:blipFill><a:blip r:embed="rIdPng">${svgBlipExt}</a:blip>
+          <a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+        <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+      </pic:pic></a:graphicData></a:graphic>
+    </wp:inline></w:drawing></w:r></w:p>${index === heightsIn.length - 1
+      ? ''
+      : '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'}`;
+  }).join('');
+  return storeZip(new Map<string, Uint8Array>([
+    ['[Content_Types].xml', xml(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+      <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+      <Default Extension="xml" ContentType="application/xml"/>
+      <Default Extension="png" ContentType="image/png"/>
+      <Default Extension="svg" ContentType="image/svg+xml"/>
+      <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+    </Types>`)],
+    ['_rels/.rels', xml(`<Relationships xmlns="${PACKAGE_REL_NS}">
+      <Relationship Id="rId1" Type="${OFFICE_REL_NS}/officeDocument" Target="word/document.xml"/>
+    </Relationships>`)],
+    ['word/_rels/document.xml.rels', xml(`<Relationships xmlns="${PACKAGE_REL_NS}">
+      <Relationship Id="rIdPng" Type="${REL_IMAGE}" Target="media/fallback.png"/>
+      <Relationship Id="rIdSvg" Type="${REL_IMAGE}" Target="media/square.svg"/>
+    </Relationships>`)],
+    ['word/document.xml', xml(`<w:document xmlns:w="${WORD_NS}" xmlns:r="${OFFICE_REL_NS}"
+        xmlns:wp="${WORD_DRAWING_NS}" xmlns:a="${DRAWING_NS}" xmlns:pic="${PICTURE_NS}">
+      <w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>
+        <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"
+          w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body>
+    </w:document>`)],
+    ['word/media/fallback.png', indexedPng(96, 96, [200, 40, 40])],
+    ['word/media/square.svg', encoder.encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">'
+      + '<rect width="96" height="96" fill="#0078d7"/></svg>',
+    )],
+  ]));
+}
+
+test('aspect-mismatched SVG pictures render the SVG in both main and worker modes (#1950)', async ({ page }) => {
+  test.setTimeout(120_000);
+  const heightsIn = [0.9, 0.98, 0.99, 1] as const;
+  const docx = aspectMismatchedSvgDocx(heightsIn);
+  await page.goto('/tests/visual/image-decode-scroll-fixture.html');
+  await page.waitForFunction(() => document.body.dataset.status === 'ready');
+  const report = await page.evaluate(async ({ base64, expectations }) =>
+    (window as unknown as {
+      runSyntheticImageAcceptance: (
+        encodedDocx: string,
+        expected: readonly { id: string; rgba: Rgba }[],
+      ) => Promise<BrowserAcceptanceReport>;
+    }).runSyntheticImageAcceptance(base64, expectations), {
+    base64: Buffer.from(docx).toString('base64'),
+    // The SVG colour, not the PNG fallback's.
+    expectations: heightsIn.map((heightIn) => ({
+      id: `svg-1.00x${heightIn.toFixed(2)}in`, rgba: [0, 120, 215, 255] as Rgba,
+    })),
+  });
+  for (const mode of [report.main, report.worker]) {
+    expect(mode.errors).toEqual([]);
+    expect(mode.pageCount).toBe(heightsIn.length);
+    for (const rendered of mode.pages) expect(rendered.maxChannelDelta).toBeLessThanOrEqual(8);
   }
 });

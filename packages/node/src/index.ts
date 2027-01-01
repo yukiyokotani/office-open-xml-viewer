@@ -1,3 +1,7 @@
+// Node entry: the document entry points are the asynchronous owned sessions
+// (`open*`) and the asynchronous `materialize*` functions. There is
+// deliberately no synchronous wrapper; Worker threads and `Atomics.wait` must
+// not be used to imitate one.
 export {
   materializePptxPresentation,
   openPptxPresentation,
@@ -9,7 +13,9 @@ export {
   materializeDocxDocument,
   openDocxDocument,
   type DocxDocumentSession,
+  type DocxOutlineEntry,
   type DocxPageRenderOptions,
+  type DocxPictureSession,
   type DocxRenderedPage,
   type OpenDocxDocumentOptions,
 } from './docx';
@@ -39,13 +45,33 @@ export type {
   OoxmlResourceMetricsCheckpoint,
   OoxmlResourcePolicySnapshot,
 } from '@silurus/ooxml-core';
+// Application-supplied model sources (each format's opt-in source option).
+export type {
+  ModelSource,
+  ModelSourceConfig,
+  ModelSourceConfigValue,
+  ModelSourceLoad,
+  ModelSourceModule,
+  ModelSourceModuleDescriptor,
+  ModelSourceOpenContext,
+  ModelSourceResourcePolicy,
+  ModelSourceTarget,
+  ModelSourceWorksheetLimits,
+  OpenedModelSource,
+} from '@silurus/ooxml-core';
 export {
   OoxmlDecodedImageLimitError,
+  OoxmlError,
+  type OoxmlErrorCode,
   OoxmlResourceLimitError,
   isOoxmlDecodedImageLimitError,
   type OoxmlDecodedImageLimitMetric,
   type OoxmlResourceLimit,
   type OoxmlResourceLimitErrorDetails,
+  type OoxmlUnsupportedContentDetails,
+  type OoxmlFontSourceQuota,
+  type OoxmlFontSourceViolation,
   type OoxmlResourceLimits,
   type OoxmlResourceUsageSnapshot,
+  type XlsxWorksheetLimits,
 } from '@silurus/ooxml-core';

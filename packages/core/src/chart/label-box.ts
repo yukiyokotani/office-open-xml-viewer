@@ -1,6 +1,6 @@
 import type { ChartExElementStyle, ChartLabelBox, ChartRect } from '../types/chart.js';
 import { drawingmlLineDashArray } from '../draw/dash.js';
-import { fillCanProduceVisiblePixels, resolveFill } from '../shape/paint.js';
+import { fillCanProduceVisiblePixels, resolveNativeFill as resolveFill } from '../shape/paint.js';
 import { EMU_PER_PT } from '../units.js';
 import { chartStyleEffectOwner, paintChartStyleEffects } from './style-effects.js';
 import {
@@ -9,6 +9,7 @@ import {
   chartStyleFillDecision,
 } from './style-paint.js';
 import { paintActiveChartImageFill } from './image-fill-context.js';
+import { canvasLineJoin } from '../draw/line-join';
 
 /** Resolve only the fill component of a label shape. Hosts use this same pure
  * decision before rendering to warm picture fills; the painter's full label
@@ -113,6 +114,17 @@ export function mergeChartLabelBoxes(
   };
 }
 
+/** Frame of a chart or axis title around its text lines. `text` counts one
+ * em of height for each line. PowerPoint keeps 3 pt beside the text, 1.5 pt
+ * above and below its font line boxes, and ignores the insets of `a:bodyPr`
+ * (control exports for issue #2332, 9 pt and 18 pt). The 0.1 em stand for what
+ * a font line box extends beyond the em, as in the 1.2 em title line height. */
+export function titleFrameRect(text: ChartRect, fontPx: number, ptToPx: number): ChartRect {
+  const padX = 3 * ptToPx;
+  const padY = 1.5 * ptToPx + fontPx * 0.1;
+  return { x: text.x - padX, y: text.y - padY, w: text.w + 2 * padX, h: text.h + 2 * padY };
+}
+
 /** Paint a data/trendline label shape from one effective DrawingML recipe. */
 export function paintChartLabelBox(
   ctx: CanvasRenderingContext2D,
@@ -135,8 +147,11 @@ export function paintChartLabelBox(
           ? resolveFill(box.fillPaint, target, rect.x, rect.y, rect.w, rect.h, shapeRotationDeg)
           : box.fill ? `#${box.fill}` : null;
       if (fill) {
+        // Title callers set the text paint before the box; keep it.
+        const textPaint = target.fillStyle;
         target.fillStyle = fill;
         target.fillRect(rect.x, rect.y, rect.w, rect.h);
+        target.fillStyle = textPaint;
       }
     }
     if (box.borderHidden === true) return;
@@ -153,13 +168,10 @@ export function paintChartLabelBox(
       box.borderCustomDash,
       box.borderDash,
       target.lineWidth,
+      box.borderCap,
     ));
-    if (box.borderCap === 'rnd') target.lineCap = 'round';
-    else if (box.borderCap === 'sq') target.lineCap = 'square';
-    else if (box.borderCap === 'flat') target.lineCap = 'butt';
-    if (box.borderJoin === 'round') target.lineJoin = 'round';
-    else if (box.borderJoin === 'bevel') target.lineJoin = 'bevel';
-    else if (box.borderJoin === 'miter') target.lineJoin = 'miter';
+    target.lineCap = box.borderCap === 'rnd' ? 'round' : box.borderCap === 'sq' ? 'square' : 'butt';
+    target.lineJoin = canvasLineJoin(box.borderJoin);
     // Compound rails remain parsed-only until Office rail geometry is established;
     // painting a single authored stroke is preferable to inventing rail ratios.
     target.strokeRect(rect.x, rect.y, rect.w, rect.h);

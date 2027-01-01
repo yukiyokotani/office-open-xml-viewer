@@ -4,11 +4,10 @@
 //! policy, accounting, usage snapshots, and poison state live in `resource`.
 
 use crate::resource::{
-    self, OoxmlFormat, ResourceGovernor, ResourceScope, HARD_MAX_ARCHIVE_ENTRIES,
-    HARD_MAX_ARCHIVE_ENTRY_BYTES, HARD_MAX_CENTRAL_DIRECTORY_BYTES,
+    self, HardResourceLimitKind, OoxmlFormat, ResourceGovernor, ResourceScope,
+    HARD_MAX_ARCHIVE_ENTRIES, HARD_MAX_CENTRAL_DIRECTORY_BYTES,
 };
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 
 /// Cap eager allocation based on attacker-controlled ZIP declarations. Large
 /// legitimate entries grow incrementally while reads remain resource-bounded.
@@ -46,6 +45,23 @@ fn le_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     ))
 }
 
+/// How a package's ZIP item names are validated and looked up. Structural
+/// validation and resource accounting are identical under both policies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ItemNamePolicy {
+    /// OPC naming (ECMA-376 Part 2): ASCII item names (§7.3.3), unique under
+    /// part-name equivalence (§6.2.2.3: ASCII case folding and percent-encoded
+    /// unreserved characters), no part name derivable from another, and
+    /// lookups by equivalent part name.
+    #[default]
+    Opc,
+    /// Exact naming for ZIP containers whose item names are case-sensitive
+    /// strings: every name is valid UTF-8 (a non-ASCII name must also carry the
+    /// APPNOTE 4.4.4 bit-11 UTF-8 flag, since without it a reader decodes the
+    /// bytes as CP437), names are unique octet-for-octet, and lookups never fold.
+    ExactUtf8,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct NameRange {
     start: usize,
@@ -57,6 +73,11 @@ struct ArchivePreflight {
     entry_count: u64,
     entries: Vec<PreflightEntryIdentity>,
     archive_base: u64,
+    /// What the ZIP reader may see while it builds its index.
+    index_view: IndexView,
+    /// (locator, record) offsets when the directory was validated through a
+    /// ZIP64 footer; `None` for a classic footer.
+    zip64_footer: Option<(usize, usize)>,
 }
 
 #[derive(Debug)]
@@ -101,7 +122,7 @@ impl ArchivePreflight {
             let matches = entry.name_raw() == expected.name.as_ref()
                 && entry.central_header_start() == expected.central_header_start
                 && entry.header_start() == expected.local_header_start
-                && entry.data_start() == expected.data_start
+                && entry.data_start() == Some(expected.data_start)
                 && entry.compressed_size() == expected.compressed_size
                 && entry.size() == expected.uncompressed_size
                 && entry.crc32() == expected.crc32
@@ -129,26 +150,6 @@ struct CentralDirectory {
     entry_count: u64,
     archive_base: u64,
     footer_metadata_bytes: u64,
-}
-
-#[derive(Clone, Copy)]
-struct AsciiFoldedName<'a>(&'a [u8]);
-
-impl PartialEq for AsciiFoldedName<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.eq_ignore_ascii_case(other.0)
-    }
-}
-
-impl Eq for AsciiFoldedName<'_> {}
-
-impl Hash for AsciiFoldedName<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.len().hash(state);
-        for byte in self.0 {
-            byte.to_ascii_lowercase().hash(state);
-        }
-    }
 }
 
 enum CandidateError {
@@ -229,6 +230,7 @@ fn classic_directory(data: &[u8], eocd: usize) -> Option<CentralDirectory> {
 
 fn inspect_zip64_candidates(
     data: &[u8],
+    policy: ItemNamePolicy,
     eocd: usize,
     classic_count_on_disk: u16,
     classic_count: u16,
@@ -305,28 +307,29 @@ fn inspect_zip64_candidates(
         if validate_central_directory_structure(data, directory).is_err() {
             continue;
         }
-        if resolved_directory.replace(directory).is_some() {
+        if resolved_directory.replace((directory, zip64)).is_some() {
             return Err("ambiguous ZIP64 end-of-central-directory records".to_string());
         }
     }
-    let Some(directory) = resolved_directory else {
+    let Some((directory, zip64)) = resolved_directory else {
         return Ok(None);
     };
-    match inspect_central_directory(data, directory) {
-        Ok(preflight) => Ok(Some(preflight)),
+    match inspect_central_directory(data, directory, policy) {
+        Ok(mut preflight) => {
+            preflight.zip64_footer = Some((locator, zip64));
+            Ok(Some(preflight))
+        }
         Err(CandidateError::Malformed) => Ok(None),
         Err(CandidateError::Rejected(error)) => Err(error),
     }
 }
 
-fn inspect_eocd_candidate(data: &[u8], eocd: usize) -> Result<Option<ArchivePreflight>, String> {
-    let Some(comment_len) = le_u16(data, eocd + 20) else {
-        return Ok(None);
-    };
-    if eocd.checked_add(22 + comment_len as usize) != Some(data.len())
-        || le_u16(data, eocd + 4) != Some(0)
-        || le_u16(data, eocd + 6) != Some(0)
-    {
+fn inspect_eocd_candidate(
+    data: &[u8],
+    eocd: usize,
+    policy: ItemNamePolicy,
+) -> Result<Option<ArchivePreflight>, String> {
+    if le_u16(data, eocd + 4) != Some(0) || le_u16(data, eocd + 6) != Some(0) {
         return Ok(None);
     }
 
@@ -357,6 +360,7 @@ fn inspect_eocd_candidate(data: &[u8], eocd: usize) -> Result<Option<ArchivePref
     if uses_zip64 || has_zip64_locator {
         let zip64 = inspect_zip64_candidates(
             data,
+            policy,
             eocd,
             classic_count_on_disk,
             classic_count,
@@ -371,7 +375,7 @@ fn inspect_eocd_candidate(data: &[u8], eocd: usize) -> Result<Option<ArchivePref
     let Some(directory) = classic_directory(data, eocd) else {
         return Ok(None);
     };
-    match inspect_central_directory(data, directory) {
+    match inspect_central_directory(data, directory, policy) {
         Ok(preflight) => Ok(Some(preflight)),
         Err(CandidateError::Malformed) => Ok(None),
         Err(CandidateError::Rejected(error)) => Err(error),
@@ -607,6 +611,116 @@ fn signed_descriptor_matches(
             .is_some_and(|crc| descriptor_fields_match(data, crc, directory_start, fields))
 }
 
+/// APPNOTE 4.4.3.2: version needed 4.5 marks ZIP64 format extensions.
+const ZIP64_VERSION_NEEDED: u16 = 45;
+
+/// Compatibility policy: a streaming writer that cannot know whether an entry
+/// will exceed 4 GiB marks the local header 4.5, leaves its CRC and sizes zero
+/// and writes the signed data descriptor with 8-byte sizes (APPNOTE 4.3.9.2),
+/// but announces no ZIP64 extra field and writes a classic central entry for a
+/// small one. Apache POI's streaming workbook writer (`SXSSFWorkbook`) writes
+/// every entry so by default since 5.0.0, as the form of ZIP64 it documents as
+/// compatible with Excel. Python's `zipfile` and Info-ZIP read it, LibreOffice
+/// 24.2 does not. Nothing here selects a size: the central entry does, and the
+/// descriptor must repeat its CRC and both sizes. A local ZIP64 field would
+/// select nothing either, so it is not inspected.
+fn streamed_zip64_entry(
+    data: &[u8],
+    local: usize,
+    descriptor: usize,
+    directory_start: usize,
+    entry: CentralEntry,
+    fields: CentralEntryFields,
+) -> bool {
+    le_u16(data, local + 4) == Some(ZIP64_VERSION_NEEDED)
+        && le_u16(data, entry.header + 6).is_some_and(|version| version < ZIP64_VERSION_NEEDED)
+        && !fields.zip64_sizes
+        && fields.flags & (1 << 3) != 0
+        && [14, 18, 22]
+            .into_iter()
+            .all(|field| le_u32(data, local + field) == Some(0))
+        && signed_descriptor_matches(
+            data,
+            descriptor,
+            directory_start,
+            CentralEntryFields {
+                zip64_sizes: true,
+                ..fields
+            },
+        )
+}
+
+/// ECMA-376 Part 2, Annex B.2 requires the local and central "version needed
+/// to extract" values to agree. Compatibility policy (#1976): a writer that
+/// reserves a local ZIP64 field before the sizes are known marks that header
+/// 4.5, then fills the real 32-bit sizes and writes a classic central entry.
+/// Unzip, Python's `zipfile`, LibreOffice and Word 16.114 on macOS (no repair
+/// prompt, zero or matching reserved sizes) read that form. Word also ignores
+/// conflicting reserved sizes; keep those excluded as in #1924. The version
+/// field selects nothing here (flags, method, CRC and sizes are compared
+/// separately), so accept only that explained difference:
+/// - the local header says exactly 4.5 and the central entry an older version;
+/// - bit 3 is clear, so the data-descriptor policy above is unchanged;
+/// - neither header uses a ZIP64 sentinel, so every size and offset comes from
+///   the classic fields, which must still equal each other exactly;
+/// - the local extra block holds one complete ZIP64 field of the local form
+///   (APPNOTE 4.5.3: both sizes, 16 bytes) and each reserved size is zero or
+///   equals the central value, so no reader can derive a conflicting size.
+fn local_version_needed_matches(
+    data: &[u8],
+    local: usize,
+    local_extra: NameRange,
+    entry: CentralEntry,
+    fields: CentralEntryFields,
+) -> bool {
+    let (Some(local_version), Some(central_version)) =
+        (le_u16(data, local + 4), le_u16(data, entry.header + 6))
+    else {
+        return false;
+    };
+    if local_version == central_version {
+        return true;
+    }
+    let classic_central = [20, 24, 42]
+        .into_iter()
+        .all(|field| le_u32(data, entry.header + field).is_some_and(|v| v != u32::MAX))
+        && le_u16(data, entry.header + 34).is_some_and(|disk| disk != u16::MAX);
+    let classic_local = [18, 22]
+        .into_iter()
+        .all(|field| le_u32(data, local + field).is_some_and(|v| v != u32::MAX));
+    if local_version != ZIP64_VERSION_NEEDED
+        || central_version >= ZIP64_VERSION_NEEDED
+        || fields.flags & (1 << 3) != 0
+        || !classic_central
+        || !classic_local
+    {
+        return false;
+    }
+    let mut cursor = local_extra.start;
+    let end = local_extra.start + local_extra.len;
+    let mut zip64 = None;
+    while cursor < end {
+        let (Some(id), Some(size)) = (le_u16(data, cursor), le_u16(data, cursor + 2)) else {
+            return false;
+        };
+        let value = cursor + 4;
+        cursor = value + usize::from(size);
+        if cursor > end {
+            return false;
+        }
+        if id == ZIP64_EXTRA_FIELD_ID && zip64.replace((value, size)).is_some() {
+            return false;
+        }
+    }
+    let Some((value, 16)) = zip64 else {
+        return false;
+    };
+    let reserved_or_equal =
+        |at: usize, size: u64| le_u64(data, at).is_some_and(|v| v == 0 || v == size);
+    reserved_or_equal(value, fields.uncompressed_size)
+        && reserved_or_equal(value + 8, fields.compressed_size)
+}
+
 fn validate_local_entry(
     data: &[u8],
     directory: CentralDirectory,
@@ -625,10 +739,13 @@ fn validate_local_entry(
     let local_name_start = local.checked_add(30)?;
     let local_extra_start = local_name_start.checked_add(local_name_len)?;
     let data_start = local_extra_start.checked_add(local_extra_len)?;
+    let local_extra = NameRange {
+        start: local_extra_start,
+        len: local_extra_len,
+    };
     if data_start > directory.start
         || data.get(local_name_start..local_extra_start)
             != data.get(entry.name.start..entry.name.start + entry.name.len)
-        || le_u16(data, local + 4) != le_u16(data, entry.header + 6)
         || le_u16(data, local + 6) != Some(fields.flags)
         || le_u16(data, local + 8) != Some(fields.compression_method)
     {
@@ -645,36 +762,55 @@ fn validate_local_entry(
     if payload_end > directory.start {
         return None;
     }
-    if fields.flags & (1 << 3) != 0 {
+    let streamed_zip64 =
+        streamed_zip64_entry(data, local, payload_end, directory.start, entry, fields);
+    if !streamed_zip64 && !local_version_needed_matches(data, local, local_extra, entry, fields) {
+        return None;
+    }
+    if streamed_zip64 {
+        // Every duplicated field is compared by streamed_zip64_entry.
+    } else if fields.flags & (1 << 3) != 0 {
         let local_crc = le_u32(data, local + 14)?;
         let local_compressed = le_u32(data, local + 18)?;
         let local_uncompressed = le_u32(data, local + 22)?;
         let canonical_local_fields =
             local_crc == 0 && local_compressed == 0 && local_uncompressed == 0;
+        // A streamed ZIP64 entry may state its zero sizes in the local ZIP64
+        // field, behind 32-bit sentinels (APPNOTE 4.4.8, 4.4.9, 4.5.3). Commons
+        // Compress writes this in the mode `AlwaysWithCompatibility`, which
+        // Apache POI's `SXSSFWorkbook` offers.
+        let zero_zip64_local_fields = fields.zip64_sizes
+            && local_crc == 0
+            && [local_compressed, local_uncompressed] == [u32::MAX; 2]
+            && local_entry_sizes(data, local_extra, u32::MAX, u32::MAX) == Some((0, 0));
         let signed_descriptor =
             signed_descriptor_matches(data, payload_end, directory.start, fields);
         let valid_descriptor = signed_descriptor
             || descriptor_fields_match(data, payload_end, directory.start, fields);
         // ECMA-376 Part 2, Annex B.2/Table B.5 requires zero local fields when
-        // bit 3 is set. NPOI 2.3.0 output reported in #1428 is a legacy form
-        // that Excel accepts: non-ZIP64, with a signed descriptor and all three
-        // local fields populated. Keep that exception bounded to exact agreement.
+        // bit 3 is set. Compatibility policy (#1428, #1924): accept zero or
+        // matching values independently, only for signed descriptors with 32-bit
+        // entry sizes.
+        // Word 16.114 on macOS opened Word-produced DOCX entries repackaged as
+        // Stored/Deflate with all eight zero/matching combinations, without a
+        // repair dialog, including a typed empty Deflate entry (CRC/size zero,
+        // compressed size populated). This extends the NPOI 2.3.0 form that
+        // Excel accepts. It does not establish Office behavior for conflicting
+        // values or populated unsigned/ZIP64 headers; keep those excluded.
+        // Central sizes still bound the payload and descriptor, and the signed
+        // descriptor must agree exactly with the central CRC and both sizes.
         let compatible_populated_local_fields = !fields.zip64_sizes
             && signed_descriptor
-            && local_crc != 0
-            && local_compressed != 0
-            && local_uncompressed != 0
-            && local_crc == fields.crc32
-            && u64::from(local_compressed) == fields.compressed_size
-            && u64::from(local_uncompressed) == fields.uncompressed_size;
-        if (!canonical_local_fields && !compatible_populated_local_fields) || !valid_descriptor {
+            && (local_crc == 0 || local_crc == fields.crc32)
+            && (local_compressed == 0 || u64::from(local_compressed) == fields.compressed_size)
+            && (local_uncompressed == 0
+                || u64::from(local_uncompressed) == fields.uncompressed_size);
+        if !(canonical_local_fields || zero_zip64_local_fields || compatible_populated_local_fields)
+            || !valid_descriptor
+        {
             return None;
         }
     } else {
-        let local_extra = NameRange {
-            start: local_extra_start,
-            len: local_extra_len,
-        };
         let (local_compressed, local_uncompressed) = local_entry_sizes(
             data,
             local_extra,
@@ -712,6 +848,7 @@ fn validate_central_directory_structure(
 fn inspect_central_directory(
     data: &[u8],
     directory: CentralDirectory,
+    policy: ItemNamePolicy,
 ) -> Result<ArchivePreflight, CandidateError> {
     // Establish semantic coherence before latching a resource error. A shallow
     // EOCD-looking byte sequence inside ordinary data or the real EOCD comment
@@ -720,9 +857,10 @@ fn inspect_central_directory(
 
     resource::observe_archive_metadata(directory.entry_count, 0)
         .map_err(CandidateError::Rejected)?;
-    if directory.entry_count > HARD_MAX_ARCHIVE_ENTRIES {
+    let entry_limit = HardResourceLimitKind::ArchiveEntries.limit(HARD_MAX_ARCHIVE_ENTRIES);
+    if directory.entry_count > entry_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard entry-count limit of {HARD_MAX_ARCHIVE_ENTRIES}"
+            "ZIP archive exceeds hard entry-count limit of {entry_limit}"
         )));
     }
     let fixed_metadata_bytes = directory
@@ -731,9 +869,11 @@ fn inspect_central_directory(
         .ok_or(CandidateError::Malformed)?;
     resource::observe_archive_central_directory_bytes(fixed_metadata_bytes)
         .map_err(CandidateError::Rejected)?;
-    if fixed_metadata_bytes > HARD_MAX_CENTRAL_DIRECTORY_BYTES {
+    let metadata_limit =
+        HardResourceLimitKind::ArchiveCentralDirectoryBytes.limit(HARD_MAX_CENTRAL_DIRECTORY_BYTES);
+    if fixed_metadata_bytes > metadata_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard central-directory metadata limit of {HARD_MAX_CENTRAL_DIRECTORY_BYTES} bytes"
+            "ZIP archive exceeds hard central-directory metadata limit of {metadata_limit} bytes"
         )));
     }
 
@@ -742,37 +882,55 @@ fn inspect_central_directory(
         .ok_or(CandidateError::Malformed)?;
     resource::observe_archive_central_directory_bytes(metadata_bytes)
         .map_err(CandidateError::Rejected)?;
-    if metadata_bytes > HARD_MAX_CENTRAL_DIRECTORY_BYTES {
+    if metadata_bytes > metadata_limit {
         return Err(CandidateError::Rejected(format!(
-            "ZIP archive exceeds hard central-directory metadata limit of {HARD_MAX_CENTRAL_DIRECTORY_BYTES} bytes"
+            "ZIP archive exceeds hard central-directory metadata limit of {metadata_limit} bytes"
         )));
     }
 
     let capacity = usize::try_from(directory.entry_count).map_err(|_| CandidateError::Malformed)?;
     let mut entries = Vec::with_capacity(capacity);
     let mut exact_names = HashSet::<&[u8]>::with_capacity(capacity);
-    let mut folded_names = HashMap::<AsciiFoldedName<'_>, NameRange>::with_capacity(capacity);
+    // ECMA-376 Part 2 §6.2.2.3: part names are equivalent under ASCII case
+    // folding, and (RFC 3986 §6.2.2) a percent-encoded unreserved character
+    // equals the character. Keys follow `rels::part_name_equivalence_key`.
+    let mut folded_names = HashMap::<String, NameRange>::with_capacity(capacity);
     walk_central_directory(data, directory, |entry| {
         let range = entry.name;
         let name = &data[range.start..range.start + range.len];
-        if !name.is_ascii() {
+        if policy == ItemNamePolicy::ExactUtf8 {
+            let flags = le_u16(data, entry.header + 8).ok_or(CandidateError::Malformed)?;
+            if std::str::from_utf8(name).is_err() || (!name.is_ascii() && flags & (1 << 11) == 0) {
+                return Err(CandidateError::Rejected(
+                    "ZIP item names must be UTF-8 and flagged as UTF-8 when not ASCII (APPNOTE 4.4.4)"
+                        .to_string(),
+                ));
+            }
+            if !exact_names.insert(name) {
+                return Err(CandidateError::Rejected(format!(
+                    "ZIP item names must be unique: {}",
+                    String::from_utf8_lossy(name)
+                )));
+            }
+        } else if !name.is_ascii() {
             return Err(CandidateError::Rejected(
                 "OPC ZIP item names must contain only ASCII bytes (ECMA-376 Part 2, 7.3.3)"
                     .to_string(),
             ));
         }
-        if !exact_names.insert(name) {
+        if policy == ItemNamePolicy::Opc && !exact_names.insert(name) {
             return Err(CandidateError::Rejected(format!(
                 "ZIP item names must be unique: {}",
                 String::from_utf8_lossy(name)
             )));
         }
         let represents_file = !name.ends_with(b"/") && !name.ends_with(b"\\");
-        if represents_file {
-            if let Some(previous) = folded_names.insert(AsciiFoldedName(name), range) {
+        if policy == ItemNamePolicy::Opc && represents_file {
+            let key = crate::rels::part_name_equivalence_key(&String::from_utf8_lossy(name));
+            if let Some(previous) = folded_names.insert(key, range) {
                 let previous_name = &data[previous.start..previous.start + previous.len];
                 return Err(CandidateError::Rejected(format!(
-                    "OOXML part names must be unique ignoring ASCII case: {} and {}",
+                    "OOXML part names must be unique under part-name equivalence: {} and {}",
                     String::from_utf8_lossy(previous_name),
                     String::from_utf8_lossy(name)
                 )));
@@ -798,7 +956,10 @@ fn inspect_central_directory(
     // ZIP item names omit the leading slash, so every internal slash is one
     // possible segment boundary at which a shorter part could end.
     for entry in &entries {
-        if entry.name.ends_with(b"/") || entry.name.ends_with(b"\\") {
+        if policy != ItemNamePolicy::Opc
+            || entry.name.ends_with(b"/")
+            || entry.name.ends_with(b"\\")
+        {
             continue;
         }
         for slash in entry
@@ -807,7 +968,8 @@ fn inspect_central_directory(
             .enumerate()
             .filter_map(|(index, byte)| (*byte == b'/').then_some(index))
         {
-            if folded_names.contains_key(&AsciiFoldedName(&entry.name[..slash])) {
+            let prefix = String::from_utf8_lossy(&entry.name[..slash]);
+            if folded_names.contains_key(&crate::rels::part_name_equivalence_key(&prefix)) {
                 return Err(CandidateError::Rejected(format!(
                     "OOXML part name must not be derivable from another part name: {}",
                     String::from_utf8_lossy(&entry.name)
@@ -820,46 +982,321 @@ fn inspect_central_directory(
         entry_count: directory.entry_count,
         entries,
         archive_base: directory.archive_base,
+        index_view: IndexView {
+            range: directory.start..directory.start,
+            rewrites: Vec::new(),
+            hidden: Vec::new(),
+            footers: Vec::new(),
+        },
+        zip64_footer: None,
     })
 }
 
-/// Validate the legal EOCD tail and walk its central directory before
+/// ZIP64 extended information extra field id (APPNOTE 4.5.3).
+const ZIP64_EXTRA_FIELD_ID: u16 = 0x0001;
+/// An extra-field id the ZIP reader does not interpret.
+const OPAQUE_EXTRA_FIELD_ID: u16 = 0x7a7a;
+
+/// The extra block the ZIP reader sees: the first complete ZIP64 field, then
+/// one opaque filler field (or, for fewer than four remaining bytes, zero
+/// padding the reader skips). The length is unchanged, the reader keeps one
+/// ignored field per record however many fields the block holds, and it
+/// cannot reject unrelated or truncated metadata.
+fn opaque_extra_block(extra: &[u8]) -> Box<[u8]> {
+    let mut block = Vec::with_capacity(extra.len());
+    let mut cursor = 0;
+    while let (Some(id), Some(len)) = (le_u16(extra, cursor), le_u16(extra, cursor + 2)) {
+        let Some(field) = extra.get(cursor..cursor + 4 + len as usize) else {
+            break;
+        };
+        // Only the first ZIP64 field carries the validated sizes and offsets
+        // (the preflight reads the same one); repeats join the filler.
+        if id == ZIP64_EXTRA_FIELD_ID && block.is_empty() {
+            block.extend_from_slice(field);
+        }
+        cursor += field.len();
+    }
+    let rest = extra.len() - block.len();
+    if rest >= 4 {
+        block.extend_from_slice(&OPAQUE_EXTRA_FIELD_ID.to_le_bytes());
+        block.extend_from_slice(&((rest - 4) as u16).to_le_bytes());
+    }
+    block.resize(extra.len(), 0);
+    block.into_boxed_slice()
+}
+
+/// What a ZIP reader may observe while it builds its index from a package
+/// whose footer and central directory a preflight has already validated.
+///
+/// - Only `range` (the central directory through the EOCD fixed fields) is
+///   visible; payloads and the archive comment read as zero, so inert bytes
+///   there can never be taken for a footer.
+/// - Every central extra field except ZIP64 (which carries the validated
+///   sizes and offsets) is opaque. OPC never uses that metadata, and the
+///   reader would otherwise reject some APPNOTE-valid encodings (an NTFS
+///   attribute sequence, an empty timestamp) and then retry other footers.
+/// - Entry comments read as zero, so their bytes are never footer-like.
+/// - A fixed-size footer read (EOCD, ZIP64 locator or record) at any other
+///   position than the validated ones fails, so the reader can never index an
+///   unvalidated directory. Comments read as zero and non-ZIP64 extra ids
+///   are remapped, so only a name that itself begins with a footer
+///   signature (never a valid OPC part name in practice) can collide; such a
+///   package fails closed.
+#[derive(Debug, Clone)]
+pub struct IndexView {
+    range: std::ops::Range<usize>,
+    /// Replacement bytes for each directory record's extra block, sorted by
+    /// offset: its complete ZIP64 fields, then one opaque filler field.
+    rewrites: Vec<(usize, Box<[u8]>)>,
+    /// Entry comments: metadata OPC never uses, read as zero while indexing.
+    hidden: Vec<std::ops::Range<usize>>,
+    footers: Vec<usize>,
+}
+
+impl IndexView {
+    /// Build the view for a validated `[directory_start, eocd)` central
+    /// directory region ending in the EOCD at `eocd`; `zip64_records` are the
+    /// validated ZIP64 locator/record offsets, if any.
+    pub fn for_validated_directory(
+        data: &[u8],
+        directory_start: usize,
+        eocd: usize,
+        zip64_records: &[usize],
+    ) -> Self {
+        let mut rewrites = Vec::new();
+        let mut hidden = Vec::new();
+        let mut cursor = directory_start;
+        while cursor + 46 <= eocd
+            && le_u32(data, cursor) == Some(CENTRAL_DIRECTORY_HEADER_SIGNATURE)
+        {
+            let (Some(name_len), Some(extra_len), Some(comment_len)) = (
+                le_u16(data, cursor + 28),
+                le_u16(data, cursor + 30),
+                le_u16(data, cursor + 32),
+            ) else {
+                break;
+            };
+            let name_start = cursor + 46;
+            let extra_start = name_start + name_len as usize;
+            let extra_end = (extra_start + extra_len as usize).min(eocd);
+            let comment_start = extra_start + extra_len as usize;
+            hidden.push(comment_start..comment_start + comment_len as usize);
+            if extra_len > 0 && extra_end == extra_start + extra_len as usize {
+                rewrites.push((
+                    extra_start,
+                    opaque_extra_block(&data[extra_start..extra_end]),
+                ));
+            }
+            cursor = extra_start + extra_len as usize + comment_len as usize;
+        }
+        let mut footers = zip64_records.to_vec();
+        footers.push(eocd);
+        Self {
+            range: directory_start..eocd + 22,
+            rewrites,
+            hidden,
+            footers,
+        }
+    }
+
+    /// Fill `output` with the view of `data` starting at `start`.
+    pub fn read(&self, data: &[u8], start: usize, output: &mut [u8]) -> std::io::Result<usize> {
+        let start = start.min(data.len());
+        let count = output.len().min(data.len() - start);
+        let end = start + count;
+        let footer_block = match output.len() {
+            22 => Some(EOCD_SIGNATURE),
+            20 => Some(ZIP64_LOCATOR_SIGNATURE),
+            56 => Some(ZIP64_EOCD_SIGNATURE),
+            _ => None,
+        };
+        output[..count].fill(0);
+        let visible_start = start.max(self.range.start);
+        let visible_end = end.min(self.range.end);
+        if visible_start < visible_end {
+            output[visible_start - start..visible_end - start]
+                .copy_from_slice(&data[visible_start..visible_end]);
+        }
+        let first = self
+            .rewrites
+            .partition_point(|(at, bytes)| at + bytes.len() <= start);
+        for (at, bytes) in self.rewrites[first..]
+            .iter()
+            .take_while(|(at, _)| *at < end)
+        {
+            let from = (*at).max(start);
+            let to = (at + bytes.len()).min(end);
+            output[from - start..to - start].copy_from_slice(&bytes[from - at..to - at]);
+        }
+        let first_hidden = self.hidden.partition_point(|range| range.end <= start);
+        for range in self.hidden[first_hidden..]
+            .iter()
+            .take_while(|range| range.start < end)
+        {
+            let hidden_start = range.start.max(start);
+            let hidden_end = range.end.min(end);
+            if hidden_start < hidden_end {
+                output[hidden_start - start..hidden_end - start].fill(0);
+            }
+        }
+        // Judge what the reader would see: hidden bytes are never footers.
+        if footer_block.is_some_and(|signature| le_u32(output, 0) == Some(signature))
+            && !self.footers.contains(&start)
+        {
+            return Err(std::io::Error::other("unvalidated ZIP footer record"));
+        }
+        Ok(count)
+    }
+}
+
+/// The reader handed to the ZIP crate. While it builds its index (the only
+/// time it reads footers and the central directory), just `index_range` (the
+/// validated directory, any ZIP64 footer records and the EOCD fixed fields)
+/// is visible: every other byte, payloads and the archive comment included,
+/// reads as zero and the view's rewrites apply. The crate therefore sees exactly
+/// one footer and directory, so it cannot retry an unvalidated EOCD, and NTFS
+/// metadata it would reject stays opaque. Afterwards every read passes
+/// through to the real bytes unchanged; lengths and offsets never differ.
+#[derive(Debug)]
+pub struct PackageReader<T> {
+    cursor: std::io::Cursor<T>,
+    view: IndexView,
+    /// Shared with the opener, which clears it once the index is built.
+    indexing: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl<T: AsRef<[u8]>> PackageReader<T> {
+    /// A reader that shows `view` until the returned flag is cleared, then
+    /// the real bytes. For ZIP readers outside this module that validate an
+    /// embedded package with their own preflight.
+    pub fn with_view(data: T, view: IndexView) -> (Self, std::rc::Rc<std::cell::Cell<bool>>) {
+        let indexing = std::rc::Rc::new(std::cell::Cell::new(true));
+        (
+            Self {
+                cursor: std::io::Cursor::new(data),
+                view,
+                indexing: std::rc::Rc::clone(&indexing),
+            },
+            indexing,
+        )
+    }
+}
+
+impl<T: AsRef<[u8]>> std::io::Read for PackageReader<T> {
+    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+        if !self.indexing.get() {
+            return std::io::Read::read(&mut self.cursor, output);
+        }
+        let data = self.cursor.get_ref().as_ref();
+        let start = usize::try_from(self.cursor.position()).unwrap_or(usize::MAX);
+        let count = self.view.read(data, start, output)?;
+        self.cursor
+            .set_position((start.min(data.len()) + count) as u64);
+        Ok(count)
+    }
+}
+
+impl<T: AsRef<[u8]>> std::io::Seek for PackageReader<T> {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        std::io::Seek::seek(&mut self.cursor, position)
+    }
+}
+
+/// OPC-policy preflight (tests).
+#[cfg(test)]
+fn preflight_archive_limits(data: &[u8]) -> Result<ArchivePreflight, String> {
+    preflight_archive_with_policy(data, ItemNamePolicy::Opc)
+}
+
+/// Validate the EOCD tail and walk its central directory before
 /// `zip::ZipArchive::new` allocates its filename index. Malformed/truncated
 /// metadata is left to the ZIP crate's ordinary corruption path rather than
 /// being mislabeled as a resource violation.
-fn preflight_archive_limits(data: &[u8]) -> Result<ArchivePreflight, String> {
-    inspect_archive(data)?.ok_or_else(|| "ZIP central directory preflight failed".to_string())
+fn preflight_archive_with_policy(
+    data: &[u8],
+    policy: ItemNamePolicy,
+) -> Result<ArchivePreflight, String> {
+    inspect_archive(data, policy)?
+        .ok_or_else(|| "ZIP central directory preflight failed".to_string())
 }
 
-fn inspect_archive(data: &[u8]) -> Result<Option<ArchivePreflight>, String> {
-    const MAX_EOCD_SEARCH: usize = 22 + u16::MAX as usize;
+#[cfg(test)]
+fn inspect_archive_opc(data: &[u8]) -> Result<Option<ArchivePreflight>, String> {
+    inspect_archive(data, ItemNamePolicy::Opc)
+}
 
-    if data.len() < 22 {
+fn inspect_archive(
+    data: &[u8],
+    policy: ItemNamePolicy,
+) -> Result<Option<ArchivePreflight>, String> {
+    const EOCD_FIXED_BYTES: usize = 22;
+    const MAX_EOCD_SEARCH: usize = EOCD_FIXED_BYTES + u16::MAX as usize;
+
+    if data.len() < EOCD_FIXED_BYTES {
         return Ok(None);
     }
+    // The classic search window bounds the declared comment and trailing bytes
+    // together. Prefer exact-end records over early-ending ones in their comments.
     let start = data.len().saturating_sub(MAX_EOCD_SEARCH);
-    let mut resolved = None;
-    for relative in data[start..]
-        .windows(4)
+    let candidates = data[start..]
+        .windows(EOCD_FIXED_BYTES)
         .enumerate()
-        .filter_map(|(index, bytes)| (bytes == EOCD_SIGNATURE.to_le_bytes()).then_some(index))
-    {
-        let eocd = start + relative;
-        let Some(comment_end) = le_u16(data, eocd + 20)
-            .and_then(|comment_len| eocd.checked_add(22 + comment_len as usize))
-        else {
-            continue;
-        };
-        if comment_end != data.len() {
+        .filter_map(|(relative, footer)| {
+            if le_u32(footer, 0) != Some(EOCD_SIGNATURE) {
+                return None;
+            }
+            let eocd = start + relative;
+            let comment_len = usize::from(le_u16(footer, 20)?);
+            let available = data.len() - eocd - EOCD_FIXED_BYTES;
+            Some((eocd, available.checked_sub(comment_len)?))
+        });
+
+    let mut resolved = None;
+    for (eocd, trailing) in candidates.clone() {
+        if trailing != 0 {
             continue;
         }
-        if let Some(preflight) = inspect_eocd_candidate(data, eocd)? {
-            if resolved.replace(preflight).is_some() {
+        if let Some(preflight) = inspect_eocd_candidate(data, eocd, policy)? {
+            if resolved.replace((eocd, preflight)).is_some() {
                 return Err("ambiguous ZIP end-of-central-directory records".to_string());
             }
         }
     }
-    Ok(resolved)
+    if resolved.is_none() {
+        let mut rejected = None;
+        for (eocd, trailing) in candidates.rev() {
+            if trailing == 0 {
+                continue;
+            }
+            match resource::try_archive_candidate(|| inspect_eocd_candidate(data, eocd, policy)) {
+                Ok(Some(preflight)) => {
+                    resolved = Some((eocd, preflight));
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    rejected.get_or_insert(eocd);
+                }
+            }
+        }
+        if let (None, Some(eocd)) = (&resolved, rejected) {
+            // Preserve the diagnostic and resource accounting of the highest
+            // rejected candidate if no candidate passed validation.
+            resolved =
+                inspect_eocd_candidate(data, eocd, policy)?.map(|preflight| (eocd, preflight));
+        }
+    }
+    let Some((eocd, mut preflight)) = resolved else {
+        return Ok(None);
+    };
+    // Only records validated by the ZIP64 path are footers besides the EOCD.
+    let footers: Vec<usize> = preflight
+        .zip64_footer
+        .map(|(locator, record)| vec![locator, record])
+        .unwrap_or_default();
+    preflight.index_view =
+        IndexView::for_validated_directory(data, preflight.index_view.range.start, eocd, &footers);
+    Ok(Some(preflight))
 }
 
 /// Enforce the OPC package-wide part identity constraint before consumers can
@@ -881,24 +1318,49 @@ fn validate_archive_item_names<R: std::io::Read + std::io::Seek>(
 /// preflight, then revalidate the complete consumer index before returning it.
 ///
 /// This is the single construction path for both legacy owned archives and
-/// package sessions. It deliberately returns raw container errors; format
+/// package sessions (`open_validated_slice` / `open_validated_zip`). It deliberately returns raw container errors; format
 /// facades own their historical user-visible error context.
-pub(crate) fn open_validated_cursor<T: AsRef<[u8]>>(
-    cursor: std::io::Cursor<T>,
-) -> Result<zip::ZipArchive<std::io::Cursor<T>>, String> {
-    let preflight = preflight_archive_limits(cursor.get_ref().as_ref())?;
-    let mut archive = zip::ZipArchive::with_config(preflight.read_config(), cursor)
+pub(crate) fn open_validated_slice(
+    data: &[u8],
+) -> Result<zip::ZipArchive<PackageReader<&[u8]>>, String> {
+    open_validated_slice_with_policy(data, ItemNamePolicy::Opc)
+}
+
+/// [`open_validated_slice`] under an explicit item-name policy.
+pub(crate) fn open_validated_slice_with_policy(
+    data: &[u8],
+    policy: ItemNamePolicy,
+) -> Result<zip::ZipArchive<PackageReader<&[u8]>>, String> {
+    let preflight = preflight_archive_with_policy(data, policy)?;
+    open_preflighted(preflight, data)
+}
+
+fn open_preflighted<T: AsRef<[u8]>>(
+    preflight: ArchivePreflight,
+    data: T,
+) -> Result<zip::ZipArchive<PackageReader<T>>, String> {
+    let indexing = std::rc::Rc::new(std::cell::Cell::new(true));
+    let reader = PackageReader {
+        cursor: std::io::Cursor::new(data),
+        view: preflight.index_view.clone(),
+        indexing: std::rc::Rc::clone(&indexing),
+    };
+    let mut archive = zip::ZipArchive::with_config(preflight.read_config(), reader)
         .map_err(|error| error.to_string())?;
+    // The index is built; every later read (local headers, payloads) sees
+    // the real bytes.
+    indexing.set(false);
     preflight.validate_archive_item_names(&mut archive)?;
     validate_archive_limits(&mut archive)?;
     Ok(archive)
 }
 
-/// Open an owned ZIP through the shared validated construction path.
-pub fn open_validated_zip(
-    data: Vec<u8>,
-) -> Result<zip::ZipArchive<std::io::Cursor<Vec<u8>>>, String> {
-    open_validated_cursor(std::io::Cursor::new(data))
+/// Open an owned ZIP through the shared validated construction path (tests;
+/// production opens borrowed bytes through `open_validated_slice`).
+#[cfg(test)]
+fn open_validated_zip(data: Vec<u8>) -> Result<zip::ZipArchive<PackageReader<Vec<u8>>>, String> {
+    let preflight = preflight_archive_limits(&data)?;
+    open_preflighted(preflight, data)
 }
 
 /// Preserve the machine-readable resource envelope while adding the historical
@@ -927,11 +1389,6 @@ pub fn scoped_limits(
     .scope(operation)
 }
 
-/// Install a retained archive's persistent governor for one synchronous method.
-pub fn scoped_governor(governor: &ResourceGovernor, operation: &str) -> ResourceScope {
-    governor.scope(operation)
-}
-
 /// Record accessible central-directory metadata and enforce hard entry count.
 /// Declared bytes are diagnostic/early-entry evidence, never treated as proof of
 /// actual total inflation.
@@ -947,6 +1404,67 @@ fn validate_archive_limits<R: std::io::Read + std::io::Seek>(
         declared_total = declared_total.saturating_add(entry.size());
     }
     resource::observe_archive_metadata(archive.len() as u64, declared_total)
+}
+
+/// Inflate one entry from its raw stored bytes. Declared sizes only seed the
+/// resource allowance; actual output is charged by `read_entry` until EOF,
+/// where the CRC-32 is verified (APPNOTE 4.4.7), as the retained session's
+/// decoder does. The ZIP crate's own decompressing reader is not used because
+/// it rejects output past the declared size before that output is charged,
+/// which would hide an actual-inflation limit crossing.
+fn open_entry_content<'a, R: std::io::Read + std::io::Seek>(
+    archive: &'a mut zip::ZipArchive<R>,
+    part_id: usize,
+    path: &str,
+) -> Result<(CrcCheckedEntry<Box<dyn std::io::Read + 'a>>, u64), String> {
+    let raw = archive
+        .by_index_raw(part_id)
+        .map_err(|e| format!("entry not found: {path}: {e}"))?;
+    if raw.encrypted() {
+        return Err(format!(
+            "entry not found: {path}: unsupported Zip archive: Password required to decrypt file"
+        ));
+    }
+    let declared_size = raw.size();
+    let expected_crc = raw.crc32();
+    let content: Box<dyn std::io::Read + 'a> = match raw.compression() {
+        zip::CompressionMethod::Stored => Box::new(raw),
+        zip::CompressionMethod::Deflated => Box::new(flate2::read::DeflateDecoder::new(raw)),
+        _ => {
+            return Err(format!(
+                "entry not found: {path}: unsupported Zip archive: Compression method not supported"
+            ))
+        }
+    };
+    Ok((
+        CrcCheckedEntry {
+            inner: content,
+            hasher: crc32fast::Hasher::new(),
+            expected: expected_crc,
+        },
+        declared_size,
+    ))
+}
+
+/// Verifies the entry CRC-32 when the inflated stream ends.
+struct CrcCheckedEntry<R> {
+    inner: R,
+    hasher: crc32fast::Hasher,
+    expected: u32,
+}
+
+impl<R: std::io::Read> std::io::Read for CrcCheckedEntry<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(buf)?;
+        if count == 0 && !buf.is_empty() && self.hasher.clone().finalize() != self.expected {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Invalid checksum",
+            ));
+        }
+        self.hasher.update(&buf[..count]);
+        Ok(count)
+    }
 }
 
 fn read_entry<R: std::io::Read>(
@@ -1014,7 +1532,7 @@ pub fn extract_zip_entry(
         max_archive_entry_bytes,
         max_total_inflated_bytes,
     );
-    let mut archive = open_validated_cursor(std::io::Cursor::new(data)).map_err(|error| {
+    let mut archive = open_validated_slice(data).map_err(|error| {
         if error.starts_with("OOXML_RESOURCE_LIMIT:") {
             error
         } else {
@@ -1024,18 +1542,33 @@ pub fn extract_zip_entry(
     read_zip_bytes(&mut archive, path)
 }
 
+/// Index of the entry naming the same part as `path`: the exact ZIP item name
+/// first, else the item equivalent under ECMA-376 Part 2 §6.2.2.3 (see
+/// [`crate::rels::part_name_equivalence_key`]). Validation rejects two items
+/// with one key, so the match is unique. This linear fallback serves the
+/// one-shot archive helpers; retained package sessions keep a key index.
+fn equivalent_entry_index<R: std::io::Read + std::io::Seek>(
+    archive: &zip::ZipArchive<R>,
+    path: &str,
+) -> Option<usize> {
+    archive.index_for_name(path).or_else(|| {
+        let key = crate::rels::part_name_equivalence_key(path);
+        archive
+            .file_names()
+            .filter_map(Result::ok)
+            .find(|name| crate::rels::part_name_equivalence_key(name) == key)
+            .and_then(|name| archive.index_for_name(&name))
+    })
+}
+
 pub fn read_zip_bytes<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     path: &str,
 ) -> Result<Vec<u8>, String> {
     resource::assert_healthy()?;
-    let part_id = archive
-        .index_for_name(path)
-        .ok_or_else(|| format!("entry not found: {path}"))?;
-    let mut entry = archive
-        .by_index(part_id)
-        .map_err(|e| format!("entry not found: {path}: {e}"))?;
-    let declared_size = entry.size();
+    let part_id =
+        equivalent_entry_index(archive, path).ok_or_else(|| format!("entry not found: {path}"))?;
+    let (mut entry, declared_size) = open_entry_content(archive, part_id, path)?;
     read_entry(&mut entry, part_id, path, declared_size, None)
 }
 
@@ -1054,13 +1587,9 @@ pub fn read_zip_string_head<R: std::io::Read + std::io::Seek>(
     max_bytes: usize,
 ) -> Result<String, String> {
     resource::assert_healthy()?;
-    let part_id = archive
-        .index_for_name(path)
-        .ok_or_else(|| format!("entry not found: {path}"))?;
-    let mut entry = archive
-        .by_index(part_id)
-        .map_err(|e| format!("entry not found: {path}: {e}"))?;
-    let declared_size = entry.size();
+    let part_id =
+        equivalent_entry_index(archive, path).ok_or_else(|| format!("entry not found: {path}"))?;
+    let (mut entry, declared_size) = open_entry_content(archive, part_id, path)?;
     let mut bytes = read_entry(
         &mut entry,
         part_id,
@@ -1076,12 +1605,6 @@ pub fn read_zip_string_head<R: std::io::Read + std::io::Seek>(
         }
         Err(error) => Err(format!("read error: {error}")),
     }
-}
-
-/// Legacy fallback used only when a parser test/helper has not installed a
-/// governor. Public browser paths always install a normalized session policy.
-pub fn fallback_max_archive_entry_bytes() -> u64 {
-    HARD_MAX_ARCHIVE_ENTRY_BYTES
 }
 
 #[cfg(test)]
@@ -1137,7 +1660,9 @@ mod tests {
         {
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
             if zip64 {
-                writer.set_zip64_comment(Some("metadata PK\u{6}\u{6} with a false signature"));
+                writer.set_raw_zip64_extensible_data_sector(
+                    b"metadata PK\x06\x06 with a false signature"[..].into(),
+                );
             }
             let options = zip::write::SimpleFileOptions::default();
             writer.start_file("word/a.xml", options).unwrap();
@@ -1294,7 +1819,7 @@ mod tests {
         bytes
     }
 
-    fn npoi_230_descriptor_zip(body: &[u8]) -> Vec<u8> {
+    fn populated_deflate_descriptor_zip(body: &[u8]) -> Vec<u8> {
         const NAME: &str = "xl/worksheets/sheet1.xml";
         let mut bytes = Vec::new();
         {
@@ -1315,9 +1840,6 @@ mod tests {
         let crc = le_u32(&bytes, central + 16).unwrap();
         let compressed = le_u32(&bytes, central + 20).unwrap();
         let uncompressed = le_u32(&bytes, central + 24).unwrap();
-        assert_ne!(crc, 0);
-        assert_ne!(compressed, 0);
-        assert_ne!(uncompressed, 0);
 
         bytes[6..8].copy_from_slice(&(1u16 << 3).to_le_bytes());
         bytes[central + 8..central + 10].copy_from_slice(&(1u16 << 3).to_le_bytes());
@@ -1436,8 +1958,8 @@ mod tests {
             writer.finish().unwrap();
         }
         // Forge both local and central uncompressed-size fields down to one.
-        // The stored payload still delivers eight bytes, so metadata alone must
-        // not authorize the read.
+        // The payload still delivers eight bytes, so metadata alone must not
+        // authorize the read: the actual-inflation limit stops it, typed.
         bytes[22..26].copy_from_slice(&1u32.to_le_bytes());
         let central = bytes
             .windows(4)
@@ -1455,6 +1977,257 @@ mod tests {
         assert_eq!(violation["metric"], "actual-inflated-bytes");
         assert_eq!(violation["limit"], 4);
         assert_eq!(violation["observed"], 5);
+    }
+
+    #[test]
+    fn eocd_signature_in_the_archive_comment_cannot_select_a_decoy_directory() {
+        // The comment holds a decoy EOCD describing one directory entry at
+        // offset 0 (a local header), which the reader alone would try first.
+        let mut bytes = zip_bytes(false);
+        let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+        let mut decoy = EOCD_SIGNATURE.to_le_bytes().to_vec();
+        decoy.extend_from_slice(&[0, 0, 0, 0, 1, 0, 1, 0]);
+        decoy.extend_from_slice(&46u32.to_le_bytes());
+        decoy.extend_from_slice(&0u32.to_le_bytes());
+        decoy.extend_from_slice(&0u16.to_le_bytes());
+        bytes[eocd + 20..eocd + 22].copy_from_slice(&(decoy.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&decoy);
+        let mut archive = open_validated_zip(bytes.clone()).expect("validated directory");
+        assert_eq!(archive.len(), 2);
+        assert_eq!(read_zip_bytes(&mut archive, "word/b.xml").unwrap(), b"b");
+        let borrowed = open_validated_slice(&bytes).expect("validated directory");
+        assert_eq!(borrowed.len(), 2);
+    }
+
+    #[test]
+    fn index_view_exposes_only_the_validated_directory_until_indexing_ends() {
+        // A stored entry whose payload holds footer signatures, plus a stray
+        // EOCD signature inside a directory record's file comment.
+        let mut bytes = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("word/a.xml", stored).unwrap();
+            writer
+                .write_all(b"PK\x05\x06 PK\x06\x06 PK\x06\x07")
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let preflight = preflight_archive_limits(&bytes).unwrap();
+        let payload = bytes.windows(4).position(|w| w == b"PK\x05\x06").unwrap();
+        let indexing = std::rc::Rc::new(std::cell::Cell::new(true));
+        let mut reader = PackageReader {
+            cursor: Cursor::new(bytes.as_slice()),
+            view: preflight.index_view.clone(),
+            indexing: std::rc::Rc::clone(&indexing),
+        };
+        let mut seen = Vec::new();
+        reader.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen.len(), bytes.len());
+        assert!(seen[..preflight.index_view.range.start]
+            .iter()
+            .all(|byte| *byte == 0));
+        assert_eq!(
+            seen.windows(4)
+                .filter(|w| *w == EOCD_SIGNATURE.to_le_bytes())
+                .count(),
+            1,
+            "only the validated EOCD is visible while indexing"
+        );
+        assert_eq!(&seen[payload..payload + 4], &[0, 0, 0, 0]);
+
+        indexing.set(false);
+        std::io::Seek::seek(&mut reader, std::io::SeekFrom::Start(0)).unwrap();
+        let mut real = Vec::new();
+        reader.read_to_end(&mut real).unwrap();
+        assert_eq!(real, bytes, "after indexing every read is byte-exact");
+
+        let mut archive = open_validated_zip(bytes).unwrap();
+        assert_eq!(
+            read_zip_bytes(&mut archive, "word/a.xml").unwrap(),
+            b"PK\x05\x06 PK\x06\x06 PK\x06\x07"
+        );
+    }
+
+    #[test]
+    fn opaque_metadata_the_reader_would_reject_does_not_reach_payload_footers() {
+        // A zero-length Extended Timestamp passes preflight; the reader would
+        // reject it and then try the footer of the complete inner archive
+        // stored as a payload. It stays opaque, so the validated directory
+        // opens (as it did before the reader upgrade) and only it is indexed.
+        let mut inner = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut inner));
+            writer
+                .start_file("x.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"x").unwrap();
+            writer.finish().unwrap();
+        }
+        let mut outer = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut outer));
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("word/a.xml", stored).unwrap();
+            writer.write_all(&inner).unwrap();
+            writer.finish().unwrap();
+        }
+        let timestamp = [0x55, 0x54, 0, 0];
+        let bytes = with_central_extra(&outer, &timestamp);
+        assert!(preflight_archive_limits(&bytes).is_ok());
+        let mut archive = open_validated_zip(bytes).expect("opaque timestamp metadata");
+        assert_eq!(archive.len(), 1);
+        assert_eq!(read_zip_bytes(&mut archive, "word/a.xml").unwrap(), inner);
+    }
+
+    #[test]
+    fn signature_valued_metadata_fields_still_index() {
+        for signature in [
+            EOCD_SIGNATURE,
+            ZIP64_EOCD_SIGNATURE,
+            ZIP64_LOCATOR_SIGNATURE,
+        ] {
+            let mut bytes = zip_bytes(false);
+            // Forge the first entry's CRC (local and central) to a footer
+            // signature value; the index must still open unchanged.
+            bytes[14..18].copy_from_slice(&signature.to_le_bytes());
+            let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+            let central = le_u32(&bytes, eocd + 16).unwrap() as usize;
+            bytes[central + 16..central + 20].copy_from_slice(&signature.to_le_bytes());
+            let archive = open_validated_zip(bytes).expect("signature-valued CRC indexes");
+            assert_eq!(archive.len(), 2);
+        }
+    }
+
+    #[test]
+    fn entry_comments_shaped_like_footer_records_still_open() {
+        for comment in [
+            [&b"PK\x05\x06"[..], &[b'x'; 18][..]].concat(),
+            [&b"PK\x06\x06"[..], &[b'x'; 52][..]].concat(),
+            [&b"PK\x06\x07"[..], &[b'x'; 16][..]].concat(),
+        ] {
+            let mut bytes = Vec::new();
+            {
+                let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+                let stored = zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored);
+                writer.start_file("word/a.xml", stored).unwrap();
+                writer.write_all(b"a").unwrap();
+                writer.finish().unwrap();
+            }
+            // Splice an entry comment into the only central record.
+            let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+            let central = le_u32(&bytes, eocd + 16).unwrap() as usize;
+            let name_len = le_u16(&bytes, central + 28).unwrap() as usize;
+            let extra_len = le_u16(&bytes, central + 30).unwrap() as usize;
+            let at = central + 46 + name_len + extra_len;
+            let mut out = bytes[..at].to_vec();
+            out.extend_from_slice(&comment);
+            out.extend_from_slice(&bytes[at..]);
+            out[central + 32..central + 34].copy_from_slice(&(comment.len() as u16).to_le_bytes());
+            let eocd = eocd + comment.len();
+            let size = le_u32(&out, eocd + 12).unwrap() + comment.len() as u32;
+            out[eocd + 12..eocd + 16].copy_from_slice(&size.to_le_bytes());
+            let mut archive = open_validated_zip(out.clone()).expect("entry comment is metadata");
+            assert_eq!(read_zip_bytes(&mut archive, "word/a.xml").unwrap(), b"a");
+            assert!(open_validated_slice(&out).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_footer_shaped_entry_name_fails_closed_instead_of_steering_the_index() {
+        // A 22-byte name that begins with an EOCD signature: the reader's
+        // fixed-size read there must never be accepted as a footer.
+        let name = "PK\u{5}\u{6}aaaaaaaaaaaaaaaaaa";
+        let mut bytes = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            writer
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"a").unwrap();
+            writer.finish().unwrap();
+        }
+        let view = preflight_archive_limits(&bytes).unwrap().index_view;
+        let name_at =
+            le_u32(&bytes, last_signature(&bytes, EOCD_SIGNATURE) + 16).unwrap() as usize + 46;
+        let mut block = [0u8; 22];
+        assert!(view.read(&bytes, name_at, &mut block).is_err());
+    }
+
+    #[test]
+    fn unused_extra_metadata_is_tolerated_and_coalesced_for_the_index() {
+        // A truncated Extended Timestamp (declares 9 bytes, carries 1).
+        let truncated = [0x55, 0x54, 9, 0, 1];
+        let bytes = with_central_extra(&zip_bytes(false), &truncated);
+        let mut archive = open_validated_zip(bytes).expect("truncated unused metadata");
+        assert_eq!(read_zip_bytes(&mut archive, "word/a.xml").unwrap(), b"a");
+
+        // Many short unknown fields become one opaque field for the reader.
+        let many: Vec<u8> = (0..2_000u16)
+            .flat_map(|id| [(id | 0x8000).to_le_bytes(), [0, 0]].concat())
+            .collect();
+        let bytes = with_central_extra(&zip_bytes(false), &many);
+        let preflight = preflight_archive_limits(&bytes).unwrap();
+        assert_eq!(preflight.index_view.rewrites.len(), 1);
+        let mut archive = open_validated_zip(bytes).expect("many unknown fields");
+        assert_eq!(read_zip_bytes(&mut archive, "word/b.xml").unwrap(), b"b");
+    }
+
+    #[test]
+    fn truncated_unicode_fields_and_repeated_zip64_fields_stay_opaque() {
+        for truncated in [[0x75, 0x70, 9, 0, 1], [0x75, 0x63, 9, 0, 1]] {
+            let bytes = with_central_extra(&zip_bytes(false), &truncated);
+            let mut archive = open_validated_zip(bytes).expect("truncated Unicode metadata");
+            assert_eq!(read_zip_bytes(&mut archive, "word/a.xml").unwrap(), b"a");
+        }
+        let repeated: Vec<u8> = (0..500).flat_map(|_| [1u8, 0, 0, 0]).collect();
+        let block = opaque_extra_block(&repeated);
+        assert_eq!(&block[..4], &[1, 0, 0, 0], "first ZIP64 field kept");
+        assert_eq!(le_u16(&block, 4), Some(OPAQUE_EXTRA_FIELD_ID));
+        assert_eq!(block.len(), repeated.len());
+    }
+
+    #[test]
+    fn extended_ntfs_extra_fields_stay_opaque_metadata() {
+        // APPNOTE 4.5.5: reserved u32, then attribute records. One timestamp
+        // record plus a further (unknown) attribute is valid NTFS metadata
+        // that OPC ignores; the package must open and read unchanged.
+        let mut ntfs = 0x000au16.to_le_bytes().to_vec();
+        let mut body = vec![0u8; 4];
+        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&24u16.to_le_bytes());
+        body.extend_from_slice(&[0u8; 24]);
+        body.extend_from_slice(&2u16.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes());
+        ntfs.extend_from_slice(&(body.len() as u16).to_le_bytes());
+        ntfs.extend_from_slice(&body);
+        let bytes = with_central_extra(&zip_bytes(false), &ntfs);
+        assert!(zip::ZipArchive::new(Cursor::new(bytes.as_slice())).is_err());
+        let mut archive = open_validated_zip(bytes.clone()).expect("opaque NTFS metadata");
+        assert_eq!(read_zip_bytes(&mut archive, "word/a.xml").unwrap(), b"a");
+        let mut borrowed = open_validated_slice(&bytes).expect("borrowed open");
+        assert_eq!(read_zip_bytes(&mut borrowed, "word/a.xml").unwrap(), b"a");
+    }
+
+    /// Splice `extra` into the first central-directory entry.
+    fn with_central_extra(zip: &[u8], extra: &[u8]) -> Vec<u8> {
+        let eocd = last_signature(zip, EOCD_SIGNATURE);
+        let central = le_u32(zip, eocd + 16).unwrap() as usize;
+        let name_len = le_u16(zip, central + 28).unwrap() as usize;
+        let extra_len = le_u16(zip, central + 30).unwrap() as usize;
+        let at = central + 46 + name_len + extra_len;
+        let mut out = zip[..at].to_vec();
+        out.extend_from_slice(extra);
+        out.extend_from_slice(&zip[at..]);
+        out[central + 30..central + 32]
+            .copy_from_slice(&((extra_len + extra.len()) as u16).to_le_bytes());
+        let eocd = eocd + extra.len();
+        let size = le_u32(&out, eocd + 12).unwrap() + extra.len() as u32;
+        out[eocd + 12..eocd + 16].copy_from_slice(&size.to_le_bytes());
+        out
     }
 
     #[test]
@@ -1569,7 +2342,7 @@ mod tests {
             }
             let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
             validate_archive_item_names(&bytes, &mut archive).unwrap();
-            assert_eq!(inspect_archive(&bytes).unwrap().unwrap().entry_count, 2);
+            assert_eq!(inspect_archive_opc(&bytes).unwrap().unwrap().entry_count, 2);
         }
     }
 
@@ -1659,29 +2432,279 @@ mod tests {
     }
 
     #[test]
-    fn compatibility_accepts_matching_populated_local_fields_with_signed_descriptor() {
-        let bytes = npoi_230_descriptor_zip(b"confirmed NPOI 2.3.0 compatibility shape");
-        let preflight = preflight_archive_limits(&bytes).unwrap();
-        let mut archive =
-            zip::ZipArchive::with_config(preflight.read_config(), Cursor::new(bytes.as_slice()))
-                .unwrap();
-        preflight.validate_archive_item_names(&mut archive).unwrap();
-        let mut entry = archive.by_name("xl/worksheets/sheet1.xml").unwrap();
-        let mut body = Vec::new();
-        entry.read_to_end(&mut body).unwrap();
-        assert_eq!(body, b"confirmed NPOI 2.3.0 compatibility shape");
+    fn compatibility_accepts_partial_local_fields_with_signed_descriptor() {
+        let body = b"partial descriptor compatibility";
+        for bytes in [
+            stored_descriptor_zip(body),
+            populated_deflate_descriptor_zip(body),
+        ] {
+            let central = last_signature(&bytes, CENTRAL_DIRECTORY_HEADER_SIGNATURE);
+            // Each field can independently be zero or its central value. Include
+            // a mixed pair as well as the already-supported fully populated form.
+            for mask in [1, 2, 4, 6, 7] {
+                let mut partial = bytes.clone();
+                for (bit, (local, directory)) in
+                    [(14, 16), (18, 20), (22, 24)].into_iter().enumerate()
+                {
+                    let value = if mask & (1 << bit) != 0 {
+                        le_u32(&bytes, central + directory).unwrap()
+                    } else {
+                        0
+                    };
+                    partial[local..local + 4].copy_from_slice(&value.to_le_bytes());
+                }
+                let mut archive = open_validated_zip(partial)
+                    .unwrap_or_else(|error| panic!("local field mask {mask}: {error}"));
+                let mut actual = Vec::new();
+                archive
+                    .by_index(0)
+                    .unwrap()
+                    .read_to_end(&mut actual)
+                    .unwrap();
+                assert_eq!(actual, body);
+            }
+        }
+    }
+
+    /// One Stored `word/document.xml` entry whose local header says
+    /// `local_version` and carries `local_extra`; the central entry says
+    /// `central_version` and has no extra field. With `descriptor`, bit 3 is set
+    /// and the CRC and sizes move to a signed data descriptor.
+    fn local_version_zip(
+        body: &[u8],
+        local_version: u16,
+        central_version: u16,
+        local_extra: &[u8],
+        descriptor: bool,
+    ) -> Vec<u8> {
+        const NAME: &[u8] = b"word/document.xml";
+        let crc = crc32fast::hash(body);
+        let size = body.len() as u32;
+        let flags: u16 = if descriptor { 1 << 3 } else { 0 };
+        let local_fields = if descriptor {
+            [0; 3]
+        } else {
+            [crc, size, size]
+        };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&LOCAL_FILE_HEADER_SIGNATURE.to_le_bytes());
+        bytes.extend_from_slice(&local_version.to_le_bytes());
+        bytes.extend_from_slice(&flags.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+        for field in local_fields {
+            bytes.extend_from_slice(&field.to_le_bytes());
+        }
+        bytes.extend_from_slice(&(NAME.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&(local_extra.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(NAME);
+        bytes.extend_from_slice(local_extra);
+        bytes.extend_from_slice(body);
+        if descriptor {
+            bytes.extend_from_slice(&0x0807_4b50u32.to_le_bytes());
+            for field in [crc, size, size] {
+                bytes.extend_from_slice(&field.to_le_bytes());
+            }
+        }
+
+        let central_offset = bytes.len() as u32;
+        bytes.extend_from_slice(&CENTRAL_DIRECTORY_HEADER_SIGNATURE.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&central_version.to_le_bytes());
+        bytes.extend_from_slice(&flags.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+        for field in [crc, size, size] {
+            bytes.extend_from_slice(&field.to_le_bytes());
+        }
+        bytes.extend_from_slice(&(NAME.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&[0; 12]);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(NAME);
+        let central_size = bytes.len() as u32 - central_offset;
+        append_classic_eocd(&mut bytes, central_offset, central_size, 1, &[]);
+        bytes
+    }
+
+    fn zip64_local_field(uncompressed: u64, compressed: u64) -> Vec<u8> {
+        let mut field = ZIP64_EXTRA_FIELD_ID.to_le_bytes().to_vec();
+        field.extend_from_slice(&16u16.to_le_bytes());
+        field.extend_from_slice(&uncompressed.to_le_bytes());
+        field.extend_from_slice(&compressed.to_le_bytes());
+        field
     }
 
     #[test]
-    fn compatibility_rejects_partial_or_mismatched_populated_local_fields() {
-        let bytes = npoi_230_descriptor_zip(b"bounded compatibility");
+    fn compatibility_accepts_reserved_zip64_local_field_with_classic_central_entry() {
+        let body = b"reserved ZIP64 local field";
+        let size = body.len() as u64;
+        // Unrelated extra fields may surround the ZIP64 field.
+        let mut surrounded = vec![0x55, 0x54, 5, 0, 1, 0, 0, 0, 0];
+        surrounded.extend_from_slice(&zip64_local_field(0, 0));
+        surrounded.extend_from_slice(&[0x99, 0x99, 0, 0]);
+        for (central_version, extra) in [
+            (20, zip64_local_field(0, 0)),
+            (20, zip64_local_field(size, size)),
+            (20, zip64_local_field(size, 0)),
+            (20, zip64_local_field(0, size)),
+            (10, zip64_local_field(0, 0)),
+            (20, surrounded),
+        ] {
+            let bytes = local_version_zip(body, 45, central_version, &extra, false);
+            let mut archive = open_validated_zip(bytes)
+                .unwrap_or_else(|error| panic!("central {central_version} {extra:?}: {error}"));
+            let mut actual = Vec::new();
+            archive
+                .by_index(0)
+                .unwrap()
+                .read_to_end(&mut actual)
+                .unwrap();
+            assert_eq!(actual, body);
+        }
+    }
+
+    #[test]
+    fn compatibility_accepts_streamed_zip64_descriptors_with_classic_central_entry() {
+        let body = b"streamed ZIP64 descriptor";
+        let size = body.len() as u32;
+        // The form of Apache POI's SXSSFWorkbook: 8-byte descriptor sizes.
+        let widened = |local_version: u16, high: u32| {
+            let mut bytes = local_version_zip(body, local_version, 20, &[], true);
+            let central = last_signature(&bytes, CENTRAL_DIRECTORY_HEADER_SIGNATURE);
+            let sizes = [size, high, size, 0].map(u32::to_le_bytes).concat();
+            bytes.splice(central - 8..central, sizes);
+            let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+            bytes[eocd + 16..eocd + 20].copy_from_slice(&(central as u32 + 8).to_le_bytes());
+            bytes
+        };
+        let mut archive = open_validated_zip(widened(45, 0)).unwrap();
+        let mut actual = Vec::new();
+        archive
+            .by_index(0)
+            .unwrap()
+            .read_to_end(&mut actual)
+            .unwrap();
+        assert_eq!(actual, body);
+
+        // Sizes the central entry does not repeat stay rejected.
+        assert!(preflight_archive_limits(&widened(45, 1)).is_err());
+    }
+
+    #[test]
+    fn streamed_zip64_entries_may_state_zero_sizes_in_the_local_zip64_field() {
+        let body = b"streamed ZIP64 local field";
+        let size = body.len() as u64;
+        // `AlwaysWithCompatibility` of Commons Compress: sentinels and a ZIP64
+        // field in both headers, zero in the local one, 8-byte descriptor sizes.
+        let archive = |reserved: u64| {
+            let mut bytes =
+                local_version_zip(body, 45, 45, &zip64_local_field(reserved, reserved), true);
+            bytes[18..26].fill(0xff);
+            let central = last_signature(&bytes, CENTRAL_DIRECTORY_HEADER_SIGNATURE);
+            let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+            let central_field = zip64_local_field(size, size);
+            let directory_size = (eocd - central + central_field.len()) as u32;
+            bytes[eocd + 12..eocd + 16].copy_from_slice(&directory_size.to_le_bytes());
+            bytes[eocd + 16..eocd + 20].copy_from_slice(&(central as u32 + 8).to_le_bytes());
+            bytes[central + 20..central + 28].fill(0xff);
+            bytes[central + 30..central + 32]
+                .copy_from_slice(&(central_field.len() as u16).to_le_bytes());
+            bytes.splice(eocd..eocd, central_field);
+            bytes.splice(
+                central - 8..central,
+                [size, size].map(u64::to_le_bytes).concat(),
+            );
+            bytes
+        };
+        let mut actual = Vec::new();
+        open_validated_zip(archive(0))
+            .unwrap()
+            .by_index(0)
+            .unwrap()
+            .read_to_end(&mut actual)
+            .unwrap();
+        assert_eq!(actual, body);
+        assert!(preflight_archive_limits(&archive(1)).is_err());
+    }
+
+    #[test]
+    fn compatibility_rejects_unexplained_version_needed_mismatches() {
+        let body = b"version needed mismatch";
+        let size = body.len() as u64;
+        let reserved = zip64_local_field(0, 0);
+        let mut long_field = ZIP64_EXTRA_FIELD_ID.to_le_bytes().to_vec();
+        long_field.extend_from_slice(&28u16.to_le_bytes());
+        long_field.extend_from_slice(&[0; 28]);
+        let mut short_field = ZIP64_EXTRA_FIELD_ID.to_le_bytes().to_vec();
+        short_field.extend_from_slice(&8u16.to_le_bytes());
+        short_field.extend_from_slice(&[0; 8]);
+        let mut duplicate = reserved.clone();
+        duplicate.extend_from_slice(&reserved);
+        let mut truncated = reserved.clone();
+        truncated.extend_from_slice(&[0x99, 0x99, 8, 0]);
+        for (case, local_version, central_version, extra) in [
+            (
+                "conflicting uncompressed",
+                45,
+                20,
+                zip64_local_field(size + 1, 0),
+            ),
+            (
+                "conflicting compressed",
+                45,
+                20,
+                zip64_local_field(0, size + 1),
+            ),
+            ("no ZIP64 field", 45, 20, Vec::new()),
+            ("long ZIP64 field", 45, 20, long_field),
+            ("short ZIP64 field", 45, 20, short_field),
+            ("duplicate ZIP64 field", 45, 20, duplicate),
+            ("truncated extra block", 45, 20, truncated),
+            ("local newer than 4.5", 46, 20, reserved.clone()),
+            ("central also ZIP64", 45, 46, reserved.clone()),
+            ("local older than central", 20, 45, reserved.clone()),
+            ("plain mismatch", 20, 10, Vec::new()),
+        ] {
+            let bytes = local_version_zip(body, local_version, central_version, &extra, false);
+            assert!(preflight_archive_limits(&bytes).is_err(), "{case}");
+        }
+
+        // The data-descriptor policy stays as it is.
+        let descriptor = local_version_zip(body, 45, 20, &reserved, true);
+        assert!(preflight_archive_limits(&descriptor).is_err());
+        assert!(preflight_archive_limits(&local_version_zip(body, 20, 20, &[], true)).is_ok());
+
+        // A local 32-bit sentinel takes its size from the ZIP64 field, which then
+        // really is needed; keep requiring the same version in that case.
+        let mut sentinel = local_version_zip(body, 45, 20, &zip64_local_field(size, size), false);
+        sentinel[18..26].fill(0xff);
+        assert!(preflight_archive_limits(&sentinel).is_err());
+        sentinel[4..6].copy_from_slice(&20u16.to_le_bytes());
+        assert!(preflight_archive_limits(&sentinel).is_ok());
+    }
+
+    #[test]
+    fn compatibility_reads_empty_deflated_entry_with_populated_compressed_size() {
+        let mut archive = open_validated_zip(populated_deflate_descriptor_zip(b"")).expect(
+            "empty Deflate entry has zero CRC/uncompressed size but nonzero compressed size",
+        );
+        let mut actual = Vec::new();
+        archive
+            .by_index(0)
+            .unwrap()
+            .read_to_end(&mut actual)
+            .unwrap();
+        assert!(actual.is_empty());
+    }
+
+    #[test]
+    fn compatibility_rejects_mismatched_or_unsigned_populated_local_fields() {
+        let bytes = populated_deflate_descriptor_zip(b"bounded compatibility");
 
         for field in [14, 18, 22] {
-            let mut partial = bytes.clone();
-            partial[field..field + 4].copy_from_slice(&0u32.to_le_bytes());
-            assert!(preflight_archive_limits(&partial).is_err());
-
             let mut mismatched = bytes.clone();
+            // A partially filled header is tolerated only when its populated
+            // field agrees; zero placeholders must not hide a conflicting value.
+            mismatched[14..26].fill(0);
+            mismatched[field..field + 4].copy_from_slice(&bytes[field..field + 4]);
             mismatched[field] ^= 1;
             assert!(preflight_archive_limits(&mismatched).is_err());
         }
@@ -1741,7 +2764,7 @@ mod tests {
         {
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
             let comment = "x".repeat(128);
-            writer.set_zip64_comment(Some(comment));
+            writer.set_raw_zip64_extensible_data_sector(comment.into_bytes().into());
             writer
                 .start_file(
                     "word/document.xml",
@@ -1800,15 +2823,24 @@ mod tests {
     }
 
     #[test]
-    fn trailing_garbage_is_rejected_before_zip_archive_allocation() {
-        let mut bytes = zip_bytes(false);
-        bytes.extend_from_slice(b"trailing-garbage");
-        assert!(zip::ZipArchive::new(Cursor::new(bytes.as_slice())).is_ok());
-
+    fn eocd_search_bounds_comment_and_trailing_bytes_together() {
         let governor = ResourceGovernor::from_wasm(OoxmlFormat::Docx, Some(64), Some(64), None);
         let _scope = governor.scope("open");
-        let error = preflight_archive_limits(&bytes).unwrap_err();
-        assert!(!error.starts_with("OOXML_RESOURCE_LIMIT:"));
+        for comment_len in [0u16, 13] {
+            let mut bytes = zip_bytes(false);
+            let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+            bytes[eocd + 20..eocd + 22].copy_from_slice(&comment_len.to_le_bytes());
+            bytes.resize(bytes.len() + usize::from(comment_len), b'c');
+            bytes.resize(eocd + 22 + usize::from(u16::MAX), b'\n');
+            assert_eq!(open_validated_slice(&bytes).unwrap().len(), 2);
+
+            bytes.push(b'\n');
+            assert!(zip::ZipArchive::new(Cursor::new(bytes.as_slice())).is_ok());
+            assert_eq!(
+                preflight_archive_limits(&bytes).unwrap_err(),
+                "ZIP central directory preflight failed"
+            );
+        }
         assert!(governor.first_error().is_none());
     }
 
@@ -1822,7 +2854,6 @@ mod tests {
             if offset == 8 {
                 let error = preflight_archive_limits(&bytes).unwrap_err();
                 assert!(!error.starts_with("OOXML_RESOURCE_LIMIT:"));
-                assert!(zip::ZipArchive::new(Cursor::new(bytes)).is_err());
             } else {
                 let preflight = preflight_archive_limits(&bytes).unwrap();
                 assert_eq!(preflight.entry_count, 2);
@@ -1874,10 +2905,36 @@ mod tests {
         }
         let mut case_archive = zip::ZipArchive::new(Cursor::new(case_bytes.as_slice())).unwrap();
         let preflight_case_error = preflight_archive_limits(&case_bytes).unwrap_err();
-        assert!(preflight_case_error.contains("unique ignoring ASCII case"));
+        assert!(preflight_case_error.contains("unique under part-name equivalence"));
         let case_error = validate_archive_item_names(&case_bytes, &mut case_archive).unwrap_err();
-        assert!(case_error.contains("unique ignoring ASCII case"));
+        assert!(case_error.contains("unique under part-name equivalence"));
         assert!(!case_error.starts_with("OOXML_RESOURCE_LIMIT:"));
+
+        // RFC 3986 §6.2.2.2: `%41` names the same part as `A`.
+        let mut percent_bytes = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut percent_bytes));
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("word/a.xml", options).unwrap();
+            writer.write_all(b"plain").unwrap();
+            writer.start_file("word/%41.xml", options).unwrap();
+            writer.write_all(b"encoded").unwrap();
+            writer.finish().unwrap();
+        }
+        let percent_error = preflight_archive_limits(&percent_bytes).unwrap_err();
+        assert!(percent_error.contains("unique under part-name equivalence"));
+        // Other percent-encodings stay distinct octets.
+        let mut distinct = Vec::new();
+        {
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut distinct));
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("word/a b.xml", options).unwrap();
+            writer.write_all(b"space").unwrap();
+            writer.start_file("word/a%20b.xml", options).unwrap();
+            writer.write_all(b"encoded").unwrap();
+            writer.finish().unwrap();
+        }
+        assert!(preflight_archive_limits(&distinct).is_ok());
     }
 
     #[test]
@@ -1892,6 +2949,22 @@ mod tests {
             assert!(!error.starts_with("OOXML_RESOURCE_LIMIT:"));
             assert!(governor.first_error().is_none());
         }
+    }
+
+    #[test]
+    fn exact_name_policy_requires_flagged_utf8_for_non_ascii_names() {
+        // Non-ASCII bytes without the APPNOTE bit-11 flag, and invalid UTF-8.
+        for replacement in [b"\xc3\xa9rd/a.xml".as_slice(), b"\xfford/a.xml".as_slice()] {
+            let mut bytes = zip_bytes(false);
+            replace_raw_name(&mut bytes, replacement);
+            let error =
+                preflight_archive_with_policy(&bytes, ItemNamePolicy::ExactUtf8).unwrap_err();
+            assert!(error.contains("UTF-8"), "{error}");
+            assert!(!error.starts_with("OOXML_RESOURCE_LIMIT:"));
+        }
+        assert!(
+            preflight_archive_with_policy(&zip_bytes(false), ItemNamePolicy::ExactUtf8).is_ok()
+        );
     }
 
     #[test]
@@ -1969,6 +3042,72 @@ mod tests {
             resource::STANDARD_MAX_ARCHIVE_ENTRIES + 1
         );
         assert_eq!(violation["configurable"], true);
+    }
+
+    #[test]
+    fn opens_classic_and_zip64_with_bytes_after_the_declared_comment() {
+        for zip64 in [false, true] {
+            for comment_len in [0u16, 13] {
+                for trailing in [1, 3, 4096] {
+                    let mut bytes = zip_bytes(zip64);
+                    let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+                    bytes[eocd + 20..eocd + 22].copy_from_slice(&comment_len.to_le_bytes());
+                    bytes.resize(bytes.len() + usize::from(comment_len), b'c');
+                    bytes.resize(bytes.len() + trailing, b'\n');
+
+                    let mut archive = open_validated_slice(&bytes).unwrap_or_else(|error| {
+                        panic!(
+                            "zip64={zip64} comment_len={comment_len} trailing={trailing}: {error}"
+                        )
+                    });
+                    assert_eq!(archive.len(), 2);
+                    assert_eq!(read_zip_bytes(&mut archive, "word/b.xml").unwrap(), b"b");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejected_trailing_candidate_keeps_the_governor_healthy_if_another_validates() {
+        let mut bytes = archive_bytes_with_single("word/document.xml", b"document");
+        bytes.extend_from_slice(&zip_bytes(false));
+        bytes.extend_from_slice(b"end");
+
+        let governor = ResourceGovernor::from_wasm(OoxmlFormat::Docx, Some(64), Some(64), Some(1));
+        let _scope = governor.scope("open");
+        assert_eq!(open_validated_slice(&bytes).unwrap().len(), 1);
+        assert_eq!(governor.usage().archive_entry_count, 1);
+        assert!(governor.first_error().is_none());
+    }
+
+    #[test]
+    fn trailing_archive_without_a_valid_candidate_keeps_its_resource_error() {
+        let mut bytes = zip_bytes(false);
+        bytes.extend_from_slice(b"end");
+
+        let governor = ResourceGovernor::from_wasm(OoxmlFormat::Docx, Some(64), Some(64), Some(1));
+        let _scope = governor.scope("open");
+        let error = open_validated_slice(&bytes).unwrap_err();
+        assert_eq!(
+            details(&error)["details"]["violation"]["metric"],
+            "entry-count"
+        );
+        assert_eq!(governor.first_error().as_deref(), Some(error.as_str()));
+    }
+
+    #[test]
+    fn trailing_bytes_leave_the_highest_valid_eocd_authoritative() {
+        let mut bytes = zip_bytes(false);
+        bytes.extend_from_slice(&archive_bytes_with_single("word/last.xml", b"last"));
+        append_classic_eocd(&mut bytes, 0, 46, 1, &[]);
+        bytes.extend_from_slice(b"end");
+
+        let mut archive = open_validated_slice(&bytes).unwrap();
+        assert_eq!(archive.len(), 1);
+        assert_eq!(
+            read_zip_bytes(&mut archive, "word/last.xml").unwrap(),
+            b"last"
+        );
     }
 
     #[test]

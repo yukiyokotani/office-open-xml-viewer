@@ -1,3 +1,4 @@
+import { markRealmNotRecyclable } from '../worker/recycling-pool.js';
 import { type MathSvg, svgExtents } from './mathjax.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -25,7 +26,9 @@ function loadScript(src: string): Promise<void> {
  * a side-effect-only ES module, so dynamic import evaluates it in the worker's
  * own global realm and installs `globalThis.__ooxmlStix2`. */
 async function loadWorkerModule(src: string): Promise<void> {
-  await import(/* @vite-ignore */ src);
+  // webpack replaces an import of an expression with an empty context module
+  // unless it is told to leave it alone.
+  await import(/* webpackIgnore: true */ /* @vite-ignore */ src);
 }
 
 function ensureEngine(assetUrl: string): Promise<Stix2Engine> {
@@ -43,6 +46,10 @@ function ensureEngine(assetUrl: string): Promise<Stix2Engine> {
     if (!engine) throw new Error('Math engine failed to initialize');
     return engine;
   })();
+  // The failure stays cached for this realm's lifetime, which a recycled
+  // worker would carry into the next document: a worker whose engine failed
+  // to load is not reused (core worker/recycling-pool.ts).
+  enginePromise.catch(() => markRealmNotRecyclable());
   return enginePromise;
 }
 

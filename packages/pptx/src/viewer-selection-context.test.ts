@@ -182,7 +182,7 @@ describe('PptxViewer selection context', () => {
 
     expect(engine.elementContextCalls).toHaveLength(1);
     expect(viewer.getSelectionContext()).toMatchObject({ kind: 'element', shapeId: '7' });
-    const outlineLayer = (canvas.parentElement as FakeEl).children.at(-1)!;
+    const outlineLayer = (canvas.parentElement as FakeEl).children.find((child) => child.dataset.overlay === 'element')!;
     expect(outlineLayer.children).toHaveLength(1);
     expect(outlineLayer.children[0].style).toMatchObject({
       left: '0%',
@@ -253,6 +253,20 @@ describe('PptxViewer selection context', () => {
     expect(mounted.viewer.getSelectionContext()).toMatchObject({ shapeId: 'new' });
     expect(mounted.onSelectionContextChange).toHaveBeenCalledTimes(1);
     mounted.viewer.destroy();
+  });
+
+  it('discards a hit started before a same-slide render commits', async () => {
+    const { engine, viewer, wrapper } = await mount();
+    let resolveHit!: (context: PptxElementContext | null) => void;
+    const hit = new Promise<PptxElementContext | null>((resolve) => { resolveHit = resolve; });
+    engine.getElementContextAt = vi.fn(() => hit);
+    wrapper.dispatch('click', { button: 0, clientX: 100, clientY: 100, defaultPrevented: false });
+
+    await viewer.setScale(2);
+    resolveHit(elementContext('old-render'));
+    await hit;
+    expect(viewer.getSelectionContext()).toBeNull();
+    viewer.destroy();
   });
 
   it('invalidates focus and pending hits across reload and slide ABA navigation', async () => {

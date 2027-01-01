@@ -11,13 +11,10 @@
  * Scope: only enough of [MS-CFB] to enumerate the directory-entry names —
  *
  *   - §2.2 header: signature, sector shift (2^SectorShift @ 0x1E), first
- *     directory sector location (@ 0x30), and the in-header DIFAT (109 FAT
- *     sector locations @ 0x4C).
- *   - §2.3 FAT: walk the directory-stream sector chain via the FAT. The FAT
- *     sectors themselves are located through the in-header DIFAT only —
- *     DIFAT-sector extension (§2.5.1) is intentionally not followed, since a
- *     directory chain never needs more than 109 FAT sectors in practice and the
- *     sniffer only needs the directory. The mini FAT is likewise irrelevant.
+ *     directory sector location (@ 0x30), and DIFAT locations.
+ *   - §2.3 FAT / §2.5 DIFAT: walk the directory-stream sector chain via the
+ *     FAT, including DIFAT-sector extensions used by larger compound files. The
+ *     mini FAT is irrelevant because the directory is a regular FAT stream.
  *   - §2.6 directory entries: 128 bytes each, name is UTF-16LE @ 0x00..0x40
  *     with the byte length @ 0x40.
  *
@@ -25,6 +22,12 @@
  * arbitrary / hostile bytes can only make it return early — never throw, hang,
  * or read out of range.
  */
+
+import {
+  collectCfbFatSectors,
+  nextCfbFatSector,
+  type CfbFatIndexHeader,
+} from './cfb-read';
 
 /** CFB header signature (§2.2). */
 const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -101,8 +104,22 @@ export function sniffCfb(bytes: Uint8Array): CfbKind | null {
   const sectorSize = 1 << sectorShift;
 
   const firstDirSector = view.getUint32(0x30, true);
+  const fatHeader: CfbFatIndexHeader = {
+    sectorSize,
+    numFatSectors: view.getUint32(0x2c, true),
+    firstDifatSector: view.getUint32(0x44, true),
+    numDifatSectors: view.getUint32(0x48, true),
+  };
+  const fatSectors = collectCfbFatSectors(view, bytes.length, fatHeader);
+  if (fatSectors === null) return 'cfb-unknown';
 
-  const names = enumerateDirectoryNames(view, bytes.length, sectorSize, firstDirSector);
+  const names = enumerateDirectoryNames(
+    view,
+    bytes.length,
+    sectorSize,
+    firstDirSector,
+    fatSectors,
+  );
   if (names === null) return 'cfb-unknown';
 
   // Encryption wins over a legacy marker: an encrypted .doc is still routed to
@@ -118,11 +135,12 @@ export function sniffCfb(bytes: Uint8Array): CfbKind | null {
  * Walk the directory-stream sector chain via the FAT and collect entry names.
  * Returns `null` if the structure is out of range / unreadable.
  */
-function enumerateDirectoryNames(
+export function enumerateDirectoryNames(
   view: DataView,
   totalLen: number,
   sectorSize: number,
   firstDirSector: number,
+  fatSectors: number[],
 ): Set<string> | null {
   if (!isRegularSector(firstDirSector)) return null;
 
@@ -151,11 +169,98 @@ function enumerateDirectoryNames(
       if (name) names.add(name);
     }
 
-    const next = readFatEntry(view, totalLen, sectorSize, sector);
+    const next = nextCfbFatSector(view, totalLen, sectorSize, fatSectors, sector);
     if (next === null) break; // FAT entry unreadable -> stop with what we have
     sector = next;
   }
 
+  return names;
+}
+
+/** End of a FAT chain ([MS-CFB] §2.3). */
+const ENDOFCHAIN = 0xfffffffe;
+
+/** No sibling or child ([MS-CFB] §2.6.1 NOSTREAM). */
+const NOSTREAM = 0xffffffff;
+
+/**
+ * Names of the streams that are direct children of the root storage, each
+ * mapped through `key` (identity by default; null drops it), so a caller
+ * holds just the few names it routes on: the
+ * entries of the red-black tree under the root entry's child ID ([MS-CFB]
+ * §2.6.1, §2.6.4) whose object type is stream, so neither a storage nor a
+ * stream inside an embedded object's storage is among them. Entry IDs resolve
+ * through the directory's sectors, never an entry cap, so unused slots never
+ * hide a root child. The tree is trusted only whole: null when the directory
+ * chain is broken (cycle, sector outside the input, unreadable FAT link,
+ * terminator other than ENDOFCHAIN), a stream entry has a child, entry 0 is not a root storage
+ * without siblings, or a link of the root's tree is neither NOSTREAM nor an
+ * unvisited entry of the directory.
+ */
+export function enumerateRootChildNames(
+  view: DataView,
+  totalLen: number,
+  sectorSize: number,
+  firstDirSector: number,
+  fatSectors: number[],
+  key: (name: string) => string | null = (name) => name,
+): Set<string> | null {
+  if (!isRegularSector(firstDirSector)) return null;
+  const entriesPerSector = Math.floor(sectorSize / DIR_ENTRY_SIZE);
+  if (entriesPerSector < 1) return null;
+  const sectorOffsets: number[] = [];
+  // Each sector is visited once and must lie inside the input, so the walk
+  // is linear in the input's size (already bounded by the caller's input
+  // limit) and needs no sector budget that would cut a valid directory.
+  // Byte maps, not Sets, track what was visited: a Set would hit the
+  // engine's collection size limit on a directory of millions of sectors or
+  // entries.
+  const visitedSectors = new Uint8Array(Math.floor(totalLen / sectorSize));
+  let sector = firstDirSector;
+  while (sector !== ENDOFCHAIN) {
+    // A sector inside the input has a slot in the map; one past it is not.
+    const sectorOffset = fileOffsetOfSector(sector, sectorSize);
+    if (!isRegularSector(sector) || sectorOffset < 0 || sectorOffset + sectorSize > totalLen) return null;
+    if (visitedSectors[sector]) return null;
+    visitedSectors[sector] = 1;
+    for (let i = 0; i < entriesPerSector; i++) {
+      const entry = sectorOffset + i * DIR_ENTRY_SIZE;
+      // A stream has no children (§2.6.1), wherever it sits.
+      if (view.getUint8(entry + 0x42) === 2 && view.getUint32(entry + 0x4c, true) !== NOSTREAM) return null;
+    }
+    sectorOffsets.push(sectorOffset);
+    const next = nextCfbFatSector(view, totalLen, sectorSize, fatSectors, sector);
+    if (next === null) return null;
+    sector = next;
+  }
+  const entryCount = sectorOffsets.length * entriesPerSector;
+  const offsetOf = (id: number): number =>
+    sectorOffsets[Math.floor(id / entriesPerSector)] + (id % entriesPerSector) * DIR_ENTRY_SIZE;
+  // The root entry is entry 0, a root storage without siblings (§2.6.2).
+  if (entryCount === 0) return null;
+  const root = offsetOf(0);
+  if (view.getUint8(root + 0x42) !== 5
+    || view.getUint32(root + 0x44, true) !== NOSTREAM
+    || view.getUint32(root + 0x48, true) !== NOSTREAM) return null;
+  const names = new Set<string>();
+  const seen = new Uint8Array(entryCount);
+  const pending = [view.getUint32(root + 0x4c, true)];
+  while (pending.length > 0) {
+    const id = pending.pop()!;
+    if (id === NOSTREAM) continue;
+    if (id === 0 || id >= entryCount || seen[id]) return null;
+    seen[id] = 1;
+    const entry = offsetOf(id);
+    const type = view.getUint8(entry + 0x42);
+    // A storage's children are its own and are not walked.
+    if (type !== 1 && type !== 2) return null;
+    const name = readEntryName(view, entry);
+    if (type === 2 && name) {
+      const kept = key(name);
+      if (kept !== null) names.add(kept);
+    }
+    pending.push(view.getUint32(entry + 0x44, true), view.getUint32(entry + 0x48, true));
+  }
   return names;
 }
 
@@ -176,39 +281,6 @@ function readEntryName(view: DataView, entryOff: number): string {
     s += String.fromCharCode(code);
   }
   return s;
-}
-
-/**
- * Resolve the next sector in a FAT chain. The FAT sector that holds the entry
- * for `sector` is located through the in-header DIFAT (109 entries @ 0x4C).
- * Returns `null` if the FAT sector or entry cannot be read.
- */
-function readFatEntry(
-  view: DataView,
-  totalLen: number,
-  sectorSize: number,
-  sector: number,
-): number | null {
-  const fatEntriesPerSector = Math.floor(sectorSize / 4);
-  if (fatEntriesPerSector < 1) return null;
-
-  const fatSectorIndex = Math.floor(sector / fatEntriesPerSector);
-  const withinFat = sector % fatEntriesPerSector;
-
-  // In-header DIFAT covers the first 109 FAT sectors — enough for any directory
-  // chain we care about. Beyond that we deliberately give up (see module doc).
-  if (fatSectorIndex >= 109) return null;
-
-  const difatOff = 0x4c + fatSectorIndex * 4;
-  if (difatOff + 4 > totalLen) return null;
-  const fatSector = view.getUint32(difatOff, true);
-  if (!isRegularSector(fatSector)) return null;
-
-  const fatSectorOffset = fileOffsetOfSector(fatSector, sectorSize);
-  const entryOff = fatSectorOffset + withinFat * 4;
-  if (fatSectorOffset < 0 || entryOff + 4 > totalLen) return null;
-
-  return view.getUint32(entryOff, true);
 }
 
 /** File byte offset of logical sector N: the 512-byte header occupies "sector

@@ -1,32 +1,15 @@
 /**
- * End-to-end device-pixel probe for xlsx blip effects (issue #880):
- *  - `<a:duotone>` recolour (ECMA-376 §20.1.8.23), and
- *  - `<a:alphaModFix>` opacity (§20.1.8.6).
- *
- * Real file (sample-9.xlsx, "Gift budget and tracker"): a near-white opaque
- * photo is shown by Excel as PINK and SEMI-TRANSPARENT — the pink comes from a
- * duotone (`black` ↔ light-pink `FFF3F4`, resolved from `DAB6BA` + lumMod/lumOff/
- * tint/satMod), and the translucency from `alphaModFix amt="70000"` (0.70), which
- * blends the picture with the coloured cells beneath. We previously drew the raw
- * opaque white PNG.
- *
- * This probe is FIXTURE-FREE (CI-safe — sample-9 is private/redistribution-
- * restricted): it builds a synthetic worksheet whose single picture is a solid
- * near-white 4×4 PNG carrying `alpha: 0.7` + `duotone {clr1:000000,clr2:FFF3F4}`,
- * over a fully-coloured (pure blue) sheet region. It renders twice through the
- * SAME orchestrator path the browser/worker use, once WITH the effects and once
- * with a raw (effect-stripped) copy, and asserts, at real device pixels:
- *   1. duotone recolours the neutral white photo to a pink cast (R > G ≈ B); and
- *   2. alphaModFix < 1 makes the picture composite over the blue cell beneath
- *      (the drawn pixel is pulled toward blue vs. the opaque control).
- * Gated on skia like the sibling render probes.
+ * Synthetic device-pixel probes for XLSX DrawingML duotone (§20.1.8.23)
+ * and alphaModFix (§20.1.8.6). A neutral PNG above blue cells distinguishes
+ * recoloring, image opacity and duotone endpoint opacity through the same
+ * orchestrator and decoded owner used by browser/worker painting.
  */
 import { describe, it, expect } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { installImageBitmapShim, installOffscreenCanvasShim } from './render.ts';
 import type { NodeCanvasFactory } from './render.ts';
-import type { Worksheet, Styles, ViewportRange, ImageAnchor } from '@silurus/ooxml-xlsx';
+import type { Worksheet, Styles, ViewportRange, ImageAnchor, BlipEffect } from '@silurus/ooxml-xlsx';
 import { loadSkiaForTests } from './test-imports';
 
 const skia = await loadSkiaForTests();
@@ -83,7 +66,9 @@ function buildSynthetic(): { ws: Worksheet; styles: Styles } {
   }
 
   const image: ImageAnchor = {
-    fromCol: 1, fromColOff: 0, fromRow: 2, fromRowOff: 0,
+    // Start at the sheet origin so even a wide default digit on this
+    // host cannot move the picture's left edge into the colour probe.
+    fromCol: 0, fromColOff: 0, fromRow: 2, fromRowOff: 0,
     toCol: 5, toColOff: 0, toRow: 10, toRowOff: 0,
     nativeExtCx: 0, nativeExtCy: 0,
     imagePath: 'xl/media/image1.png',
@@ -116,13 +101,12 @@ function buildSynthetic(): { ws: Worksheet; styles: Styles } {
 const W = 500;
 const H = 400;
 
-async function render(effects: 'full' | 'duotone-opaque' | 'raw'): Promise<{ data: Uint8ClampedArray; w: number; h: number }> {
+async function render(
+  effects: 'full' | 'duotone-opaque' | 'duotone-rgba' | 'raw',
+  blipEffects?: BlipEffect[],
+): Promise<{ data: Uint8ClampedArray; w: number; h: number }> {
   const { ws, styles } = buildSynthetic();
-  // A mid-grey opaque source PNG. sample-9's photo corners are near-white, but a
-  // mid grey lands the duotone at a mid-pink (leaving clear channel headroom so
-  // the alpha blend over the blue cell is measurable — with a near-white source
-  // the pink endpoint FFF3F4 is itself so close to white that the blend delta is
-  // tiny). The recolour/blend LOGIC is identical for any luminance.
+  // A mid-gray source leaves enough channel headroom to verify compositing.
   const pngBytes = solidPngBytes(150, 150, 150);
   const fetchImage = async (): Promise<Blob> =>
     new Blob([pngBytes as unknown as BlobPart], { type: 'image/png' });
@@ -130,8 +114,10 @@ async function render(effects: 'full' | 'duotone-opaque' | 'raw'): Promise<{ dat
   // Clone + optionally strip effects for the controls.
   const ws2 = JSON.parse(JSON.stringify(ws)) as Worksheet;
   const im = (ws2.images as ImageAnchor[])[0];
-  if (effects === 'duotone-opaque') delete im.alpha;
+  if (effects === 'duotone-opaque' || effects === 'duotone-rgba') delete im.alpha;
+  if (effects === 'duotone-rgba') im.duotone = { clr1: 'FF000080', clr2: 'FF000080' };
   if (effects === 'raw') { delete im.alpha; delete im.duotone; }
+  if (blipEffects) im.blipEffects = blipEffects;
 
   const { renderWorksheetViewport } = (await import(ORCH_PATH)) as {
     renderWorksheetViewport: (
@@ -173,12 +159,47 @@ function mean(data: Uint8ClampedArray, w: number, x0: number, y0: number, x1: nu
 }
 
 describe.skipIf(!skia)('xlsx blip duotone + alphaModFix (issue #880)', () => {
+  it('renders nonopaque duotone endpoints through the XLSX decoder', async () => {
+    const image = await render('duotone-rgba');
+    const pixel = mean(image.data, image.w, 155, 140, 195, 180);
+    expect(pixel.r).toBeCloseTo(128, 0);
+    expect(pixel.g).toBe(0);
+    expect(pixel.b).toBeCloseTo(127, 0);
+  });
+  // Parsed XLSX pictures carry the shared ordered CT_Blip chain (§20.1.8.13):
+  // alphaModFix modulates alpha before a later alpha-sensitive clrChange, and
+  // each duotone applies its own palette in order.
+  it('rejects an unevaluable chain with a typed error instead of dropping the picture', async () => {
+    await expect(render('raw', [{ type: 'unsupported', effect: 'blipEffectFromTheFuture' }]))
+      .rejects.toMatchObject({ code: 'unsupported-image-effect' });
+  });
+
+  it('applies ordered alpha and independent duotone palettes through the orchestrator', async () => {
+    const box = [155, 140, 195, 180] as const;
+    const ordered = await render('raw', [
+      { type: 'alphaModFix', amt: 0.5 },
+      { type: 'colorChange', from: '969696', fromAlpha: 128 / 255, to: 'FF0000', toAlpha: 1, useAlpha: true },
+    ]);
+    const replaced = mean(ordered.data, ordered.w, ...box);
+    expect(replaced.r).toBeCloseTo(255, 0);
+    expect(replaced.g).toBeCloseTo(0, 0);
+    expect(replaced.b).toBeCloseTo(0, 0);
+    const palettes = await render('raw', [
+      { type: 'duotone', clr1: '000000', clr2: 'FF0000' },
+      { type: 'duotone', clr1: '000000', clr2: '00FF00' },
+    ]);
+    const second = mean(palettes.data, palettes.w, ...box);
+    expect(second.r).toBeCloseTo(0, 0);
+    expect(Math.abs(second.g - 45)).toBeLessThanOrEqual(1);
+    expect(second.b).toBeCloseTo(0, 0);
+  });
+
   it('recolours a white photo to pink (duotone) and composites it over the cell (alphaModFix)', async () => {
     const raw = await render('raw');
     const duoOpaque = await render('duotone-opaque');
     const full = await render('full');
 
-    // Sample a patch well inside the picture rect (cols 1..5 × rows 2..10 in a
+    // Sample a patch well inside the picture rect (cols 0..5 × rows 2..10 in a
     // 12-col-wide 14-row viewport at ~ (colStart + 1.5 cols, rowStart + 3 rows)).
     // A 40×40 patch near the picture centre is safely interior.
     const cx = Math.round(W * 0.35);

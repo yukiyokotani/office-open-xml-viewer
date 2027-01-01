@@ -1,18 +1,20 @@
 import type { Glow, Reflection, Shadow, SoftEdge } from '../types/common.js';
 import type { ChartExElementStyle } from '../types/chart.js';
 import { MAX_CANVAS_AREA } from '../canvas/clamp.js';
-import { hexToRgba } from '../shape/paint.js';
+import { hexToRgba, withInheritedPatternScope } from '../shape/paint.js';
 import {
-  applyInnerShadow,
+  createRasterCoveragePaint,
+  innerShadowPainter,
+  rasterEffectCoverageBounds,
   applyOuterShadow,
+  shadowBlurDeviation,
   applyReflection,
   applySoftEdge,
   type EffectBBox,
   type PaintShape,
 } from '../shape/effects.js';
 import { compactStyleIndex } from './sparse-style-index.js';
-
-const EMU_PER_PT = 12_700;
+import { EMU_PER_PT } from '../units.js';
 
 /**
  * One chart render may rasterize at most one maximum-size Canvas worth of
@@ -20,7 +22,7 @@ const EMU_PER_PT = 12_700;
  * chart can contain 10,000 points; an aggregate budget prevents a validly
  * bounded point list from multiplying auxiliary-canvas work without bound.
  */
-export const MAX_CHART_EFFECT_RASTER_PIXELS = MAX_CANVAS_AREA;
+const MAX_CHART_EFFECT_RASTER_PIXELS = MAX_CANVAS_AREA;
 
 interface Matrix2D {
   a: number;
@@ -157,8 +159,8 @@ function rasterCost(
   margin: number,
   surfaces: number,
 ): number {
-  const width = Math.max(1, Math.ceil(bbox.w + margin * 2));
-  const height = Math.max(1, Math.ceil(bbox.h + margin * 2));
+  const width = Math.max(1, Math.ceil(bbox.x + bbox.w + margin) - Math.floor(bbox.x - margin));
+  const height = Math.max(1, Math.ceil(bbox.y + bbox.h + margin) - Math.floor(bbox.y - margin));
   const cost = width * height * surfaces;
   return Number.isSafeInteger(cost) ? cost : Number.POSITIVE_INFINITY;
 }
@@ -175,19 +177,27 @@ export function chartEffectRasterWorkUpperBound(
     ? Math.ceil(effects.softEdge.radius * 3 * effectScale) + 2 : 0;
   const innerReach = effects.innerShadow
     ? Math.ceil(
-        (effects.innerShadow.blur * 3 + Math.abs(effects.innerShadow.dist)) * effectScale,
+        (effects.innerShadow.blur + Math.abs(effects.innerShadow.dist)) * effectScale,
       ) + 2
     : 0;
   const outerReach = effects.shadow
     ? Math.ceil(
-        (effects.shadow.blur * 3 + Math.abs(effects.shadow.dist)) * effectScale,
+        (effects.shadow.blur + Math.abs(effects.shadow.dist)) * effectScale,
       ) + 2
     : 0;
   const reflectionCost = effects.reflection ? deviceW * deviceH : 0;
+  const coverageBounds = rasterEffectCoverageBounds(bbox, effects, effectScale, deviceW, deviceH);
   return reflectionCost
     + (effects.shadow ? rasterCost(bbox, outerReach, 1) : 0)
-    + (effects.softEdge ? rasterCost(bbox, softReach, 2) : 0)
-    + (effects.innerShadow ? rasterCost(bbox, innerReach, 2) : 0);
+    + (effects.softEdge ? rasterCost(bbox, softReach, 3) : 0)
+    + (effects.innerShadow ? rasterCost(bbox, innerReach, 2) : 0)
+    // Outlines that a later fill covers, in the reflection and in the body.
+    + (effects.innerShadow ? rasterCost(bbox, 0, effects.reflection ? 2 : 1) : 0)
+    // A geometric mask for each of the two, plus its transient readback buffer.
+    // Charge the complete effect-source domain (already padded by the consumer),
+    // not just the mark's geometry; outlines and joins may extend past that box.
+    + (effects.softEdge ? rasterCost(coverageBounds, 0, 2) : 0)
+    + (effects.innerShadow ? rasterCost(coverageBounds, 0, 2) : 0);
 }
 
 function nativeShadow(
@@ -198,7 +208,7 @@ function nativeShadow(
   const direction = shadow.dir * Math.PI / 180;
   const distance = shadow.dist / EMU_PER_PT * ptToPx;
   ctx.shadowColor = hexToRgba(shadow.color, shadow.alpha);
-  ctx.shadowBlur = Math.max(0, shadow.blur / EMU_PER_PT * ptToPx);
+  ctx.shadowBlur = 2 * shadowBlurDeviation(Math.max(0, shadow.blur) / EMU_PER_PT * ptToPx);
   ctx.shadowOffsetX = Math.cos(direction) * distance;
   ctx.shadowOffsetY = Math.sin(direction) * distance;
 }
@@ -288,9 +298,11 @@ export function paintChartStyleEffects(
   const effectScale = Math.max(0, ptToPx * transformScale / EMU_PER_PT);
   const [deviceW, deviceH] = canvasExtent(ctx);
   const haveDeviceCanvas = deviceW > 0 && deviceH > 0;
-  const devicePaint: PaintShape = target => {
-    target.setTransform(transform as DOMMatrix2DInit);
-    paintBody(target as CanvasRenderingContext2D);
+  const paintMark: PaintShape = target => {
+    withInheritedPatternScope(ctx, target as CanvasRenderingContext2D, () => {
+      target.setTransform(transform as DOMMatrix2DInit);
+      paintBody(target as CanvasRenderingContext2D);
+    });
   };
   const resetToDevice = () => ctx.setTransform(1, 0, 0, 1, 0, 0);
 
@@ -302,13 +314,28 @@ export function paintChartStyleEffects(
     && Number.isSafeInteger(requiredRasterWork)
     && requiredRasterWork <= (budget?.perConsumerMaximum ?? 0);
 
+  // Marks can be translucent too. Use the same geometric coverage boundary
+  // as shapes/pictures rather than treating a colored body as an effect mask.
+  const coverageBounds = rasterAllowed && (effects.softEdge || effects.innerShadow)
+    ? rasterEffectCoverageBounds(transformedBBox, effects, effectScale, deviceW, deviceH) : null;
+  const coverage = coverageBounds && effects.softEdge
+    ? createRasterCoveragePaint(paintMark, coverageBounds) : null;
+  const fillCoverage = coverageBounds && effects.innerShadow
+    ? createRasterCoveragePaint(paintMark, coverageBounds, true) : null;
+  const { innerShadow } = effects;
+  const devicePaint: PaintShape = fillCoverage && innerShadow
+    ? innerShadowPainter(
+        paintMark, fillCoverage, transformedBBox, innerShadow, effectScale, deviceW, deviceH,
+      )
+    : paintMark;
+
   let shadowRasterized = false;
   if (rasterAllowed && effects.shadow) {
     ctx.save();
     resetToDevice();
     shadowRasterized = applyOuterShadow(
       ctx as never,
-      devicePaint,
+      paintMark,
       transformedBBox,
       effects.shadow,
       effectScale,
@@ -348,7 +375,7 @@ export function paintChartStyleEffects(
   // attach that native effect to the already-composited soft-edge bitmap, so
   // keep the visible outer effect and omit softEdge for this uncommon combined
   // recipe rather than silently losing the style's shadow.
-  if (!nativeEffect && rasterAllowed && effects.softEdge) {
+  if (!nativeEffect && rasterAllowed && effects.softEdge && coverage) {
       ctx.save();
       resetToDevice();
       applySoftEdge(
@@ -359,6 +386,7 @@ export function paintChartStyleEffects(
         effectScale,
         deviceW,
         deviceH,
+        coverage,
       );
       ctx.restore();
       bodyPainted = true;
@@ -369,22 +397,7 @@ export function paintChartStyleEffects(
       if ('radius' in nativeEffect) nativeGlow(ctx, nativeEffect, ptToPx);
       else nativeShadow(ctx, nativeEffect, ptToPx);
     }
-    paintBody(ctx);
+    if (fillCoverage) devicePaint(ctx as never); else paintBody(ctx);
     ctx.restore();
-  }
-
-  if (rasterAllowed && effects.innerShadow) {
-      ctx.save();
-      resetToDevice();
-      applyInnerShadow(
-        ctx as never,
-        devicePaint,
-        transformedBBox,
-        effects.innerShadow,
-        effectScale,
-        deviceW,
-        deviceH,
-      );
-      ctx.restore();
   }
 }

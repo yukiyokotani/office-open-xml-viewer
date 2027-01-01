@@ -6,6 +6,7 @@ import { boundedViewerCommentThreadContext } from '@silurus/ooxml-core/internal/
 import { readBoundedNativeTextSelection } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import type { CommentAnchorRange } from './comments.js';
 import type { DocComment } from './types.js';
+import { nonNegativeInteger } from '@silurus/ooxml-core/internal/selection-data';
 
 /** Bounds for a DOCX selection-context snapshot. Extensible per format. */
 export type DocxSelectionContextOptions = TextSelectionContextOptions;
@@ -137,12 +138,6 @@ export function createDocxCommentSelectionContext(
   });
 }
 
-function nonNegativeInteger(value: string | undefined): number | null {
-  if (value === undefined || !/^\d+$/.test(value)) return null;
-  const number = Number(value);
-  return Number.isSafeInteger(number) ? number : null;
-}
-
 function pageIndexFor(run: HTMLElement): number | null {
   for (let element: HTMLElement | null = run; element; element = element.parentElement) {
     const index = nonNegativeInteger(element.dataset.pageIndex);
@@ -176,6 +171,8 @@ export function readDocxTextSelectionContext(
   options: DocxSelectionContextOptions = {},
 ): DocxTextSelectionContext | null {
   const bounded = readBoundedNativeTextSelection(root, selection, (run) => {
+    // A run its cell clip hides wholly (text-layer.ts) is not selected text.
+    if (run.dataset.clippedAway !== undefined) return null;
     const pageIndex = pageIndexFor(run);
     const runIndex = nonNegativeInteger(run.dataset.runIndex);
     if (pageIndex === null || runIndex === null) return null;
@@ -188,6 +185,8 @@ export function readDocxTextSelectionContext(
   }, {
     maxChars: options.maxTextCharacters,
     maxLocators: options.maxRunLocators,
+    // A run split at a clip edge (text-layer.ts) is one locator.
+    locatorKey: (locator) => `${locator.pageIndex}:${locator.runIndex}`,
   });
   if (!bounded) return null;
   const runs = [...bounded.locators].sort(

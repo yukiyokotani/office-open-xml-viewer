@@ -7,27 +7,26 @@
  * - FATAL checks, which always run and are NOT governed by this policy: the
  *   full `assertDocumentLayout` invariant suite on every finished layout
  *   (non-finite or negative geometry, invalid ownership, broken layout
- *   invariants — fatal per the layout engine's error contract in
- *   docs/docx-layout-engine-redesign.md, with no test/production split), plus
+ *   invariants — always fatal, never downgraded to a diagnostic, with no
+ *   test/production split; see `assertAndDeepFreezeDocumentLayout`), plus
  *   the backstops fused into the unconditional clone/freeze walks in
  *   `plain-data.ts` and `invariants.ts` (non-cloneable values, foreign
  *   prototypes, non-finite numbers).
- * - PATH-PRECISE diagnostics, which this policy gates: the separate
- *   `assertPlainData` pre-pass that walks the graph a second time purely to
- *   report the exact property path of a violation. It is redundant with the
- *   fused backstops — the same violation is still detected and thrown without
- *   it, just with a terser message — so it is a development-time nicety, not a
- *   safety layer.
+ * - STRICT INPUT diagnostics, which this policy gates: the separate
+ *   `assertPlainData` pre-pass reports exact property paths and rejects cycles,
+ *   accessors, hidden properties, and other non-plain input. Snapshot validation
+ *   also uses native structuredClone to reject proxies. These extra input checks
+ *   are intended for diagnosing engine bugs; the internal clone/freeze helpers
+ *   receive engine-owned data, not arbitrary untrusted objects. Without the
+ *   pre-pass, those helpers do not promise to reject every non-plain input.
  *
  * `snapshotPlainData` runs on every block accepted during pagination, re-paid
  * on every convergence pass, so the duplicate pre-pass walk is a real cost on
  * big documents. The policy is:
  *
- * - ON by default under a test runner, so every suite (and therefore CI) keeps
- *   the path-precise reports.
- * - OFF otherwise. Internal tests and benchmarks can change the policy
- *   explicitly when they need to compare validated and production-equivalent
- *   execution.
+ * - OFF in every production realm. Tests may mock this internal policy to
+ *   exercise the additional reports; runtime environment variables never alter
+ *   the layout contract or add a second traversal.
  *
  * Freezing is NOT part of this policy and always runs: retained-layout
  * immutability is load-bearing (the identity WeakSets here and in
@@ -35,30 +34,7 @@
  * the assumption that a cached layout cannot be mutated by a consumer).
  */
 
-/** Whether a test runner is driving this process. Vitest sets `VITEST`; the
- *  `NODE_ENV` check covers other runners and Node's own test tooling. Guarded
- *  for realms without `process` (browser bundles, workers). */
-function detectTestEnvironment(): boolean {
-  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } })
-    .process?.env;
-  if (!env) return false;
-  return env.VITEST !== undefined || env.NODE_ENV === 'test';
-}
-
-let enabled = detectTestEnvironment();
-
-/** Whether the recursive retained-layout contract checks should run. */
+/** Production omits the extra strict-input diagnostic pre-pass. */
 export function documentLayoutValidationEnabled(): boolean {
-  return enabled;
-}
-
-/**
- * Turn the retained-layout contract checks on or off for this realm.
- *
- * This is an internal test and benchmark control, not a public runtime option.
- * Keeping the mutable policy inside the layout module avoids exposing realm-wide
- * process state as part of the document API.
- */
-export function setDocumentLayoutValidation(next: boolean): void {
-  enabled = next;
+  return false;
 }

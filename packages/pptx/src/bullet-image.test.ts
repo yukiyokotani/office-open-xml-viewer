@@ -244,6 +244,20 @@ describe('renderTextBody — picture bullet (buBlip) draws the bitmap', () => {
     expect(d.w).toBeCloseTo(d.h * SENTINEL_RATIO, 6);
   });
 
+  it.each(['wordArtVert', 'wordArtVertRtl'])('draws a warmed picture marker in %s', async (vert) => {
+    const path = 'ppt/media/vertical-bullet.png';
+    await getCachedBitmap(path, 'image/png', fetchImage);
+    const body = bodyWithBullet(blipBullet({ imagePath: path }));
+    body.vert = vert;
+    const { ctx, draws } = mockCtx();
+    renderTextBody(ctx, body, 0, 0, 4000, 2000, SCALE, null, 0, false, false, '#000000', 1,
+      { themeMajorFont: null, themeMinorFont: null, dpr: 1 }, undefined, false, fetchImage);
+    expect(draws).toHaveLength(1);
+    expect(draws[0].img).toBe(SENTINEL);
+    expect(draws[0].h).toBeCloseTo(20);
+    expect(draws[0].w).toBeCloseTo(20 * SENTINEL_RATIO);
+  });
+
   it('preserves a safe native cache variant prepared by renderSlide', async () => {
     const path = 'ppt/media/large-picture-bullet.png';
     const largePng = pngHeader(4096, 2048);
@@ -600,10 +614,10 @@ describe('renderTextBody — picture bullet (buBlip) draws the bitmap', () => {
     const bulletX = draws[0].x;
     expect(texts.length).toBeGreaterThan(0); // the run text was drawn
     const firstTextX = texts[0].x;
-    // First-line text starts to the RIGHT of the bullet by the hanging gap
-    // (|indent| = 457200 EMU = 36px at this scale), NOT at the bullet's x.
-    // Pre-fix this difference was 0 (overlap) → this assertion fails without it.
+    // First-line text starts after the picture, which is wider here than the
+    // hanging gap (|indent| = 457200 EMU = 36px at this scale).
+    expect(draws[0].w).toBeGreaterThan(457200 * SCALE);
     expect(firstTextX).toBeGreaterThan(bulletX);
-    expect(firstTextX - bulletX).toBeCloseTo(457200 * SCALE, 4);
+    expect(firstTextX - bulletX).toBeCloseTo(draws[0].w, 4);
   });
 });

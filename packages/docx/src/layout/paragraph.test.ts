@@ -1,3 +1,6 @@
+import { compatProfile } from '../test-support/compat-environment.test-support.js';
+import { normalizeDocxDocumentModel, paragraphAcquisitionInput } from '../parser-model.js';
+import { lineGapModel } from '../line-breaker/line-gaps.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import {
@@ -9,13 +12,17 @@ import {
 } from './paragraph.js';
 import type { AcquiredParagraphLayoutInput, TextPlacement } from './types.js';
 import { stableFingerprint } from './fingerprint.js';
+import { wordVerticalRlFinalLineAdmissionExtentPt } from './body-pagination-compatibility.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
 import type { LayoutImageSeg, LayoutMathSeg, LayoutTabSeg, LayoutTextSeg } from '../line-layout.js';
 import type { MeasuredParagraph } from '../paragraph-measure.js';
 import { measureParagraph } from '../paragraph-measure.js';
+import { buildSegments, layoutLines } from '../line-layout.js';
 import { createLayoutServices } from '../layout-runtime.js';
-import type { DocParagraph } from '../types.js';
+import { verticalGlyphMeasurementServiceOf } from './runtime-state.js';
+import type { DocParagraph, DocxDocumentModel } from '../types.js';
 import type { AnchorAcquisitionInput } from './anchor-input.js';
+import type { LayoutRect } from './types.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 
 const fontRoute = {
@@ -35,6 +42,18 @@ const acquisitionContext: ParagraphLayoutContext = {
   kinsoku: DEFAULT_KINSOKU_RULES, defaultTabPt: 36,
 };
 
+// Shared retained-projection fixture for the ordinary authority cases below.
+const paragraph = {
+  alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+  spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null,
+  tabStops: [],
+  runs: [{
+    type: 'text', text: 'AB', bold: false, italic: false, underline: false,
+    strikethrough: false, fontSize: 10, color: null, fontFamily: 'Test Sans',
+    background: null, vertAlign: null,
+  }],
+} as unknown as DocParagraph;
+
 function projectMeasuredSegment(
   paragraph: DocParagraph,
   segment: LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg
@@ -45,9 +64,10 @@ function projectMeasuredSegment(
   paragraphBorderEdges?: Parameters<typeof paragraphLayoutFromMeasurement>[1]['paragraphBorderEdges'],
   verticalGlyphMeasurement?: VerticalGlyphMeasurementService,
   verticalPageFrame = false,
+  precedingLines: MeasuredParagraph['lines'] = [],
 ) {
   const measured = {
-    lines: [{
+    lines: [...precedingLines, {
       layout: {
         segments: Array.isArray(segment) ? segment : [segment], height: 10, ascent: 8, descent: 2,
         visibleAscent: 8, visibleDescent: 2, intendedSingle: 10,
@@ -55,11 +75,11 @@ function projectMeasuredSegment(
       },
       topYPt: 10, advancePt: 12,
     }],
-    markOnly: false, requestedSpaceBeforePt: 0, requestedSpaceAfterPt: 0,
-    uniformRubyAdvancePt: 0, contentStartYPt: 10, contentEndYPt: 22,
+    markOnly: false, requestedSpaceBeforePt: context.spaceBeforePt, requestedSpaceAfterPt: 0,
+    contentStartYPt: 10, contentEndYPt: 22,
     lastLineBelowBaselinePt: 2,
     placement: {
-      startYPt: 10, paragraphXPt: 10, availableWidthPt: 100,
+      startYPt: 10 - context.spaceBeforePt, paragraphXPt: 10, availableWidthPt: 100,
       maximumYPt: 500, suppressSpaceBefore: false,
     },
   } as unknown as MeasuredParagraph;
@@ -183,6 +203,24 @@ function input(overrides: Partial<AcquiredParagraphLayoutInput> = {}): AcquiredP
   };
 }
 
+/** Retained geometry equal up to binary rounding: vertical single lines carry
+ * a fraction of the em (WORD_VERTICAL_LINE_CENTRED_BOX) that different
+ * summation orders round differently. */
+function expectSameGeometry(actual: unknown, expected: unknown, path = ''): void {
+  if (typeof actual === 'number' && typeof expected === 'number') {
+    expect(actual, path).toBeCloseTo(expected, 9);
+    return;
+  }
+  if (actual && expected && typeof actual === 'object' && typeof expected === 'object') {
+    expect(Object.keys(actual).sort(), path).toEqual(Object.keys(expected).sort());
+    for (const key of Object.keys(expected)) {
+      expectSameGeometry((actual as Record<string, unknown>)[key], (expected as Record<string, unknown>)[key], `${path}.${key}`);
+    }
+    return;
+  }
+  expect(actual, path).toEqual(expected);
+}
+
 describe('layoutParagraph', () => {
   it('retains exact text ranges and distinguishes flow advance from ink height', () => {
     const node = layoutParagraph(input());
@@ -217,6 +255,28 @@ describe('layoutParagraph', () => {
     expect(second.bookmarkStarts).toBeUndefined();
     expect(Object.isFrozen(whole)).toBe(true);
     expect(Object.isFrozen(whole.lines)).toBe(true);
+    expect(Object.isFrozen(second)).toBe(true);
+    expect(Object.isFrozen(second.lines[0])).toBe(true);
+    expect(Object.isFrozen(second.lines[0]?.placements[0])).toBe(true);
+  });
+
+  it('keeps a split paragraph\'s top and bottom borders in their band outside the box', () => {
+    // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a 1.5pt single border is centred
+    // 0.75pt outside the box (text ± w:space), on every fragment.
+    const rule = (edge: 'top' | 'bottom', yPt: number) => ({
+      edge, from: { xPt: 10, yPt }, to: { xPt: 55, yPt }, color: '#000000', widthPt: 1.5,
+      authoredStyle: 'single', style: 'solid' as const,
+    });
+    const whole = layoutParagraph(input({ borders: [rule('top', 10 - 0.75), rule('bottom', 34 + 0.75)] }));
+    const first = sliceParagraphLayout(whole, {
+      lineStart: 0, lineEnd: 1, continuesFromPrevious: false, continuesOnNext: true,
+    });
+    const second = sliceParagraphLayout(whole, {
+      lineStart: 1, lineEnd: 2, continuesFromPrevious: true, continuesOnNext: false,
+    });
+    expect(first.borders.map((border) => [border.edge, border.from.yPt])).toEqual([['top', 9.25]]);
+    const secondBottom = second.inkBounds.yPt + second.inkBounds.heightPt;
+    expect(second.borders.map((border) => [border.edge, border.from.yPt - secondBottom])).toEqual([['bottom', 0.75]]);
   });
 
   it('charges the initial jump and only intra-slice inter-line jumps', () => {
@@ -317,7 +377,8 @@ describe('layoutParagraph', () => {
     const whole = layoutParagraph(input({
       lines: [base.lines[0]!, secondLine], drawings: [drawing], textBoxes: [textBox],
       borders: [{
-        edge: 'bottom', from: { xPt: 10, yPt: 34 }, to: { xPt: 30, yPt: 34 },
+        // Acquired half its 1pt thickness below the box (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION).
+        edge: 'bottom', from: { xPt: 10, yPt: 34.5 }, to: { xPt: 30, yPt: 34.5 },
         color: '#000000', widthPt: 1, authoredStyle: 'single', style: 'solid',
       }],
     }));
@@ -345,7 +406,7 @@ describe('layoutParagraph', () => {
     expect(continuation.textBoxes[0]).toMatchObject({
       flowBounds: { yPt: 5 }, inkBounds: { yPt: 5 }, contentBounds: { yPt: 6 },
     });
-    expect(continuation.borders[0]).toMatchObject({ from: { yPt: 15 }, to: { yPt: 15 } });
+    expect(continuation.borders[0]).toMatchObject({ from: { yPt: 15.5 }, to: { yPt: 15.5 } });
   });
 
   it('characterizes continuation Y translation as the general translation with zero X delta', () => {
@@ -555,15 +616,21 @@ describe('layoutParagraph', () => {
     });
   });
 
-  it('slices one retained decoration box across paragraph continuations', () => {
+  it.each([
+    { edge: 'top', strokeYPt: 7.5, widthPt: 1, sideTopPt: 7 },
+    { edge: 'between', strokeYPt: 13.5, widthPt: 3, sideTopPt: 8 },
+  ] as const)('slices the $edge decoration across paragraph continuations', ({
+    edge, strokeYPt, widthPt, sideTopPt,
+  }) => {
     const whole = layoutParagraph(input({
       inkBounds: { xPt: 6, yPt: 8, widthPt: 108, heightPt: 30 },
       shading: { color: '#eeeeee' },
       borders: [
-        { edge: 'top', from: { xPt: 6, yPt: 8 }, to: { xPt: 114, yPt: 8 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
-        { edge: 'right', from: { xPt: 114, yPt: 8 }, to: { xPt: 114, yPt: 38 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
-        { edge: 'bottom', from: { xPt: 6, yPt: 38 }, to: { xPt: 114, yPt: 38 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
-        { edge: 'left', from: { xPt: 6, yPt: 8 }, to: { xPt: 6, yPt: 38 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
+        // The between rule sits inside the fill, with a 4pt band above it.
+        { edge, from: { xPt: 6, yPt: strokeYPt }, to: { xPt: 114, yPt: strokeYPt }, color: '#111111', widthPt, authoredStyle: 'single', style: 'solid' },
+        { edge: 'right', from: { xPt: 114, yPt: sideTopPt }, to: { xPt: 114, yPt: 39 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
+        { edge: 'bottom', from: { xPt: 6, yPt: 38.5 }, to: { xPt: 114, yPt: 38.5 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
+        { edge: 'left', from: { xPt: 6, yPt: sideTopPt }, to: { xPt: 6, yPt: 39 }, color: '#111111', widthPt: 1, authoredStyle: 'single', style: 'solid' },
       ],
     }));
     const first = sliceParagraphLayout(whole, {
@@ -575,18 +642,54 @@ describe('layoutParagraph', () => {
 
     expect(first.inkBounds).toEqual({ xPt: 6, yPt: 8, widthPt: 108, heightPt: 16 });
     expect(first.borders).toEqual(expect.arrayContaining([
-      expect.objectContaining({ edge: 'top', from: { xPt: 6, yPt: 8 }, to: { xPt: 114, yPt: 8 } }),
-      expect.objectContaining({ edge: 'left', from: { xPt: 6, yPt: 8 }, to: { xPt: 6, yPt: 24 } }),
-      expect.objectContaining({ edge: 'right', from: { xPt: 114, yPt: 8 }, to: { xPt: 114, yPt: 24 } }),
+      expect.objectContaining({ edge, from: { xPt: 6, yPt: strokeYPt }, to: { xPt: 114, yPt: strokeYPt } }),
+      expect.objectContaining({ edge: 'left', from: { xPt: 6, yPt: sideTopPt }, to: { xPt: 6, yPt: 24 } }),
+      expect.objectContaining({ edge: 'right', from: { xPt: 114, yPt: sideTopPt }, to: { xPt: 114, yPt: 24 } }),
     ]));
     expect(first.borders.some((border) => border.edge === 'bottom')).toBe(false);
     expect(second.inkBounds).toEqual({ xPt: 6, yPt: 5, widthPt: 108, heightPt: 14 });
     expect(second.borders).toEqual(expect.arrayContaining([
-      expect.objectContaining({ edge: 'left', from: { xPt: 6, yPt: 5 }, to: { xPt: 6, yPt: 19 } }),
-      expect.objectContaining({ edge: 'right', from: { xPt: 114, yPt: 5 }, to: { xPt: 114, yPt: 19 } }),
-      expect.objectContaining({ edge: 'bottom', from: { xPt: 6, yPt: 19 }, to: { xPt: 114, yPt: 19 } }),
+      expect.objectContaining({ edge: 'left', from: { xPt: 6, yPt: 5 }, to: { xPt: 6, yPt: 20 } }),
+      expect.objectContaining({ edge: 'right', from: { xPt: 114, yPt: 5 }, to: { xPt: 114, yPt: 20 } }),
+      expect.objectContaining({ edge: 'bottom', from: { xPt: 6, yPt: 19.5 }, to: { xPt: 114, yPt: 19.5 } }),
     ]));
-    expect(second.borders.some((border) => border.edge === 'top')).toBe(false);
+    expect(second.borders.some((border) => border.edge === edge)).toBe(false);
+  });
+
+  it.each([
+    ['left', 30], ['right', 30], ['top', 32], ['between', 32], ['bottom', 32],
+  ] as const)('uses the %s border extent for vertical-rl final-line admission', (edge, extent) => {
+    const side = edge === 'left' || edge === 'right';
+    const paragraph = layoutParagraph(input({
+      borders: [{
+        edge, authoredStyle: 'double', style: 'double', widthPt: 2, color: '#000000',
+        from: { xPt: 10, yPt: side ? 10 : 34 },
+        to: { xPt: side ? 10 : 110, yPt: 34 },
+      }],
+    }));
+    expect(wordVerticalRlFinalLineAdmissionExtentPt({
+      paragraph, writingMode: 'vertical-rl', availableBlockExtentPt: 31, logicalLineBoxExtentPt: 39,
+    })).toBe(extent);
+  });
+
+  it('preserves a literal backslash in a retained fallback font route', () => {
+    const family = 'Family \\31';
+    const segment = {
+      text: 'AB', sourceRunIndex: 0, measuredWidth: 10, fontSize: 10, fontFamily: family,
+      shapedClusters: [
+        { range: { start: 0, end: 1 }, offsetPt: 0, advancePt: 5 },
+        { range: { start: 1, end: 2 }, offsetPt: 5, advancePt: 5 },
+      ],
+    } as unknown as LayoutTextSeg;
+    const paragraph = {
+      type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, tabStops: [],
+      runs: [{ type: 'text', text: 'AB', fontSize: 10, fontFamily: family }],
+    } as unknown as DocParagraph;
+    const placement = projectMeasuredSegment(paragraph, segment).lines[0]?.placements[0];
+    expect(placement?.kind).toBe('text');
+    if (placement?.kind !== 'text') throw new Error('Expected retained text');
+    expect(JSON.parse(placement.fontRoute.familyList)).toBe(family);
   });
 
   it('retains paint-ready shared dash and double treatments for paragraph borders', () => {
@@ -606,7 +709,7 @@ describe('layoutParagraph', () => {
         top: { style: 'dotDash', width: 2, space: 0, color: '123456' },
         right: null,
         bottom: { style: 'double', width: 3, space: 0, color: '654321' },
-        left: null,
+        left: { style: 'thinThickSmallGap', width: 3, space: 0, color: '654321' },
         between: null,
       },
     } as unknown as DocParagraph;
@@ -616,9 +719,19 @@ describe('layoutParagraph', () => {
     expect(node.borders.find((border) => border.edge === 'top')).toMatchObject({
       authoredStyle: 'dotDash', style: 'dashed', dashPatternPt: [2, 4, 6, 4],
     });
+    expect(node.borders.find((border) => border.edge === 'top')).not.toHaveProperty('paragraphBandPt');
+    // A flow bottom double reserves and paints its whole 3w band (#2406);
+    // a compound side paints its whole band outside the box edge.
     expect(node.borders.find((border) => border.edge === 'bottom')).toMatchObject({
-      authoredStyle: 'double', style: 'double', dashPatternPt: [],
+      authoredStyle: 'double', style: 'double', dashPatternPt: [], widthPt: 3, paragraphBandPt: 9,
     });
+    const left = node.borders.find((border) => border.edge === 'left');
+    const top = node.borders.find((border) => border.edge === 'top');
+    expect(left).toMatchObject({
+      authoredStyle: 'thinThickSmallGap', style: 'compound', widthPt: 3, paragraphBandPt: 4.5,
+    });
+    // The dotDash top reaches the outer edge of the band.
+    expect(left!.from.xPt).toBeCloseTo(top!.from.xPt + 2.25, 6);
   });
 
   it('extends paragraph shading through visible border spacing', () => {
@@ -652,9 +765,45 @@ describe('layoutParagraph', () => {
     // ECMA-376 §17.3.1.31: shading owns the retained border box, including
     // each visible §17.3.1.7 spacing interval. A `none` edge contributes none.
     expect(node.shading).toEqual({ color: '#E0E0E0' });
+    // `word-paragraph-box-side-reach` adds 1.5pt on each side.
     expect(node.inkBounds).toEqual({
-      xPt: 8, yPt: 9, widthPt: 105, heightPt: 13,
+      xPt: 6.5, yPt: 9, widthPt: 108, heightPt: 13,
     });
+  });
+
+  it('grows side strokes outward from the box and closes the corners (word-paragraph-box-side-reach)', () => {
+    const segment = {
+      text: 'AB', sourceRunIndex: 0, measuredWidth: 10,
+      fontSize: 10, fontFamily: 'Test Sans', fontRoute,
+      shapedClusters: [
+        { range: { start: 0, end: 1 }, offsetPt: 0, advancePt: 5 },
+        { range: { start: 1, end: 2 }, offsetPt: 5, advancePt: 5 },
+      ],
+    } as unknown as LayoutTextSeg;
+    const layOut = (left: number | null, right: number | null, bidi = false) => {
+      const edge = (width: number, space = 0) => ({ style: 'single', width, space, color: '123456' });
+      const node = projectMeasuredSegment({
+        type: 'paragraph', alignment: 'left', bidi, indentLeft: 0, indentRight: 0, indentFirst: 0,
+        spaceBefore: 0, spaceAfter: 0, lineSpacing: null, tabStops: [],
+        runs: [{ type: 'text', text: 'AB', fontSize: 10, fontFamily: 'Test Sans' }],
+        borders: {
+          top: edge(1), bottom: edge(1), between: null,
+          left: left === null ? null : edge(left, 4), right: right === null ? null : edge(right, 4),
+        },
+      } as unknown as DocParagraph, segment);
+      const at = (side: string) => node.borders.find((border) => border.edge === side);
+      return {
+        box: [node.inkBounds.xPt, node.inkBounds.xPt + node.inkBounds.widthPt],
+        left: at('left')?.from.xPt, right: at('right')?.from.xPt,
+        top: [at('top')!.from.xPt, at('top')!.to.xPt],
+      };
+    };
+    // The text area is 10..110.
+    expect(layOut(null, null)).toEqual({ box: [8.5, 111.5], left: undefined, right: undefined, top: [8.5, 111.5] });
+    expect(layOut(1, 1)).toEqual({ box: [4.5, 115.5], left: 4, right: 116, top: [3.5, 116.5] });
+    expect(layOut(3, 3)).toEqual({ box: [4.5, 115.5], left: 3, right: 117, top: [1.5, 118.5] });
+    expect(layOut(3, null)).toEqual({ box: [8.5, 111.5], left: 3, right: undefined, top: [1.5, 111.5] });
+    expect(layOut(null, null, true).box).toEqual([8.5, 111.5]);
   });
 
   it('uses a retained between edge and suppresses an unowned bottom edge', () => {
@@ -693,9 +842,11 @@ describe('layoutParagraph', () => {
     );
 
     expect(node.inkBounds).toEqual({
-      xPt: 10, yPt: 8, widthPt: 100, heightPt: 14,
+      xPt: 8.5, yPt: 8, widthPt: 103, heightPt: 14,
     });
-    expect(node.borders.map((border) => border.edge)).toEqual(['between']);
+    expect(node.borders).toEqual([
+      expect.objectContaining({ edge: 'between', from: { xPt: 8.5, yPt: 7 }, to: { xPt: 111.5, yPt: 7 } }),
+    ]);
   });
 
   it.each([
@@ -750,23 +901,480 @@ describe('layoutParagraph', () => {
 });
 
 describe('paragraphLayoutFromMeasurement retained authorities', () => {
-  it('flows consecutive wp:inline WPS shapes at their paragraph pen positions', () => {
-    const inlineShape = () => ({
-      type: 'shape' as const,
-      inline: true,
-      widthPt: 20,
-      heightPt: 10,
-      anchorXPt: 0,
-      anchorYPt: 0,
-      anchorXFromMargin: false,
-      anchorYFromPara: false,
-      zOrder: 0,
-      subpaths: [],
-      presetGeometry: 'rect',
-      fill: { fillType: 'solid' as const, color: '009989' },
-      stroke: null,
-      textBlocks: [],
+  const inlineShape = (heightPt = 10) => ({
+    type: 'shape' as const,
+    inline: true,
+    widthPt: 20,
+    heightPt,
+    anchorXPt: 0,
+    anchorYPt: 0,
+    anchorXFromMargin: false,
+    anchorYFromPara: false,
+    zOrder: 0,
+    subpaths: [],
+    presetGeometry: 'rect',
+    fill: { fillType: 'solid' as const, color: '009989' },
+    stroke: null,
+    textBlocks: [],
+  });
+
+  function inlineFontMetricContext(eastAsian = false): CanvasRenderingContext2D {
+    return {
+      font: '', letterSpacing: '0px', fontKerning: 'auto',
+      measureText(this: { font: string }, text: string) {
+        const size = Number(/([\d.]+)px/u.exec(this.font)?.[1] ?? 10);
+        const ascent = size * (eastAsian && /[^\x00-\x7f]/u.test(text) ? 1.4 : 0.8);
+        return { width: [...text].length * size / 2, actualBoundingBoxAscent: ascent,
+          actualBoundingBoxDescent: size * 0.2, fontBoundingBoxAscent: ascent,
+          fontBoundingBoxDescent: size * 0.2 } as TextMetrics;
+      },
+    } as unknown as CanvasRenderingContext2D;
+  }
+
+  function measureInlineParagraph(runs: DocParagraph['runs'], multiple: number | null = 1, options: { markFontSize?: number; context?: CanvasRenderingContext2D; documentHasEastAsianText?: boolean; compatibilityMode?: number; admitRunLeading?: boolean; exactPt?: number; atLeastPt?: number; vertical?: boolean | 'lr'; libreOffice?: true; source?: typeof source | { story: 'header'; storyInstance: string; path: readonly number[] } } = {}) {
+    const selectedContext = options.context ?? measureContext;
+    const value = {
+      ...paragraph, runs, defaultFontSize: options.markFontSize ?? 10, defaultFontFamily: 'Test Sans',
+      lineSpacing: options.exactPt !== undefined
+        ? { rule: 'exact' as const, value: options.exactPt, explicit: true }
+        : options.atLeastPt !== undefined
+        ? { rule: 'atLeast' as const, value: options.atLeastPt, explicit: true }
+        : multiple === null ? null : { rule: 'auto' as const, value: multiple },
+    };
+    const context = { ...acquisitionContext, lineSpacing: value.lineSpacing };
+    const placement = {
+      startYPt: 10, paragraphXPt: 10, availableWidthPt: 100, maximumYPt: 500,
+      suppressSpaceBefore: false,
+    };
+    const measurer = { context: selectedContext, fontFamilyClasses: {} };
+    const layoutServices = createLayoutServices({
+      section: {
+        pageWidth: 612, pageHeight: 792,
+        marginTop: 72, marginRight: 72, marginBottom: 72, marginLeft: 72,
+        headerDistance: 36, footerDistance: 36,
+        titlePage: false, evenAndOddHeaders: false,
+      },
+      body: [], headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      ...(options.libreOffice ? { settings: { __libreOfficeLineBoxes: true } as never } : {}),
+    }, { measureContext: selectedContext });
+    const environment = {
+      documentHasEastAsianText: options.documentHasEastAsianText ?? false, pageWritingMode: 'horizontal-tb' as const,
+      pageIndex: 0, totalPages: 1, layoutServices,
+      compat: compatProfile({ compatibilityMode: options.compatibilityMode ?? 15 }),
+      ...(options.admitRunLeading === false ? {} : { inlineObjectRunLeadingAdmitted: true as const }),
+      ...(options.vertical ? {
+        pageWritingMode: options.vertical === 'lr' ? 'vertical-lr' as const : 'vertical-rl' as const, verticalPageFrame: true,
+        uprightResourceOrientation: 'upright-physical' as const,
+      } : {}),
+    };
+    // Parser-private run facts reach acquisition only through normalization.
+    const normalized = runs.some((run) => '__inlinePosition' in run)
+      ? normalizeDocxDocumentModel({
+          body: [{ type: 'paragraph', ...value }],
+          section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72, marginBottom: 72,
+            marginLeft: 72, headerDistance: 36, footerDistance: 36, titlePage: false, evenAndOddHeaders: false },
+          headers: { default: null, first: null, even: null },
+          footers: { default: null, first: null, even: null },
+        } as unknown as DocxDocumentModel).body[0] as unknown as typeof value
+      : value;
+    const paragraphSource = options.source ?? source;
+    const acquired = paragraphAcquisitionInput(normalized, paragraphSource);
+    const measured = measureParagraph(acquired, context, placement, measurer, environment);
+    return paragraphLayoutFromMeasurement(acquired, {
+      id: 'inline-shape-line', source: paragraphSource, flowDomainId: 'body', ordinaryFlow: true,
+      context, placement, measurer, environment, exclusions: [],
+    } as never, measured);
+  }
+
+  describe('inline object run position (§17.3.2.24, WORD_INLINE_OBJECT_POSITION)', () => {
+    const picture = (heightPt: number, positionPt: number, origin?: 'drawingml') => ({
+      type: 'image' as const, imagePath: 'inline.png', mimeType: 'image/png', widthPt: 20, heightPt,
+      anchor: false, anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: false, anchorYFromPara: false,
+      ...(origin ? { __inlineObjectOrigin: origin } : {}),
+      __inlineObjectFontFacts: { fontSize: 10, fontFamily: 'Test Sans' },
+      ...(positionPt ? { __inlinePosition: positionPt } : {}),
+    }) as unknown as DocParagraph['runs'][number];
+    const resource = (node: ReturnType<typeof measureInlineParagraph>) =>
+      node.lines[0]!.placements.find((placement) => placement.kind === 'resource')!;
+
+    it('lowers a picture with its run and keeps the text on the shifted union', () => {
+      const text = measureInlineParagraph([paragraph.runs[0]!]).lines[0]!;
+      const textAscent = text.baselinePt - text.bounds.yPt;
+      const textDescent = text.bounds.yPt + text.advancePt - text.baselinePt;
+      const node = measureInlineParagraph([paragraph.runs[0]!, picture(16, -15, 'drawingml')]);
+      const line = node.lines[0]!;
+      // Only 1pt of the 16pt picture stays above the baseline: the text ascent
+      // owns the line top and the lowered 15pt sets the descent.
+      expect(line.baselinePt - line.bounds.yPt).toBeCloseTo(textAscent, 10);
+      expect(line.advancePt).toBeCloseTo(textAscent + Math.max(15, textDescent), 10);
+      const box = resource(node).bounds;
+      expect(box.yPt).toBeCloseTo(line.baselinePt - 1, 10);
+      expect(box.yPt + box.heightPt).toBeCloseTo(line.baselinePt + 15, 10);
     });
+
+    it('adds a raise to a box-only line and keeps the object at the line top', () => {
+      const node = measureInlineParagraph([picture(16, 5, 'drawingml')]);
+      const line = node.lines[0]!;
+      expect(line.advancePt).toBeCloseTo(21, 10);
+      expect(resource(node).bounds.yPt).toBeCloseTo(line.bounds.yPt, 10);
+      expect(line.baselinePt).toBeCloseTo(line.bounds.yPt + 21, 10);
+    });
+
+    it('keeps a lowered box-only line at the object height', () => {
+      const line = measureInlineParagraph([picture(16, -15, 'drawingml')]).lines[0]!;
+      expect(line.advancePt).toBeCloseTo(16, 10);
+    });
+
+    it('stands objects on the four-fifths baseline of an exact line and clips only DrawingML (WORD_INLINE_OBJECT_EXACT_LINE)', () => {
+      for (const origin of ['drawingml', undefined] as const) {
+        const node = measureInlineParagraph([paragraph.runs[0]!, picture(30, -5, origin)], 1, { exactPt: 24 });
+        const line = node.lines[0]!;
+        expect(line.advancePt).toBeCloseTo(24, 10);
+        expect(line.baselinePt).toBeCloseTo(line.bounds.yPt + 19.2, 10);
+        const placement = resource(node);
+        expect(placement.bounds.yPt).toBeCloseTo(line.baselinePt - 25, 10);
+        expect(placement.kind === 'resource' && placement.lineClip !== undefined).toBe(origin === 'drawingml');
+      }
+    });
+
+    it('stands an inline chart on the four-fifths baseline of an exact line, moved by its run (WORD_INLINE_OBJECT_EXACT_LINE)', () => {
+      const chart = (heightPt: number, positionPt: number) => ({
+        type: 'chart', widthPt: 40, heightPt, anchor: false, chart: { plotArea: {} },
+        ...(positionPt ? { __inlinePosition: positionPt } : {}),
+      }) as unknown as DocParagraph['runs'][number];
+      const cell = { story: 'body', storyInstance: 'body', path: [3, 0, 0, 0] } as never;
+      for (const exactPt of [12, 24, 48]) {
+        for (const [heightPt, positionPt] of [[16, 0], [30, -5], [30, 5]] as const) {
+          for (const runs of [[chart(heightPt, positionPt)], [paragraph.runs[0]!, chart(heightPt, positionPt)]]) {
+            for (const [story, clips] of [[undefined, true], [cell, false]] as const) {
+              const node = measureInlineParagraph(runs, 1, { exactPt, ...(story ? { source: story } : {}) });
+              const line = node.lines[0]!;
+              expect(line.advancePt).toBeCloseTo(exactPt, 10);
+              expect(line.baselinePt).toBeCloseTo(line.bounds.yPt + exactPt * 0.8, 10);
+              const placement = resource(node);
+              expect(placement.kind === 'resource' && placement.resourceKind).toBe('chart');
+              expect(placement.bounds.yPt + placement.bounds.heightPt).toBeCloseTo(line.baselinePt - positionPt, 10);
+              const clip = placement.kind === 'resource' ? placement.lineClip : undefined;
+              expect(clip !== undefined).toBe(clips);
+              if (clip) {
+                expect(placement.bounds.yPt + clip.topPt).toBeCloseTo(line.bounds.yPt, 10);
+                expect(placement.bounds.yPt + clip.bottomPt).toBeCloseTo(line.bounds.yPt + exactPt, 10);
+              }
+            }
+          }
+        }
+      }
+      // Outside exact lines the chart keeps its unpositioned box on the baseline.
+      const single = measureInlineParagraph([paragraph.runs[0]!, chart(16, -5)]);
+      const placement = resource(single);
+      expect(placement.bounds.yPt + placement.bounds.heightPt).toBeCloseTo(single.lines[0]!.baselinePt, 10);
+    });
+
+    it('keeps the picture rule for an exact line that also holds a chart', () => {
+      const chart = { type: 'chart', widthPt: 40, heightPt: 30, anchor: false, chart: { plotArea: {} } } as unknown as DocParagraph['runs'][number];
+      const node = measureInlineParagraph([picture(30, -5, 'drawingml'), chart], 1, { exactPt: 24 });
+      const line = node.lines[0]!;
+      expect(line.baselinePt).toBeCloseTo(line.bounds.yPt + 19.2, 10);
+    });
+
+    it('hangs an upright picture from the exact line top in a vertical section (WORD_INLINE_OBJECT_EXACT_LINE)', () => {
+      for (const [heightPt, positionPt] of [[30, -5], [16, 5], [30, 0]] as const) {
+        const node = measureInlineParagraph([picture(heightPt, positionPt, 'drawingml')], 1,
+          { exactPt: 24, vertical: true });
+        const line = node.lines[0]!;
+        expect(line.advancePt).toBeCloseTo(24, 10);
+        const placement = resource(node);
+        // word-vertical-inline-picture-upright-extent: the 20pt physical width runs
+        // across the line and the physical height along it.
+        expect(placement.bounds.heightPt).toBeCloseTo(20, 10);
+        expect(placement.bounds.widthPt).toBeCloseTo(heightPt, 10);
+        expect(placement.bounds.yPt).toBeCloseTo(line.bounds.yPt - positionPt, 10);
+        expect(placement.kind === 'resource' && placement.lineClip !== undefined).toBe(true);
+      }
+    });
+
+    it('mirrors only a clipped DrawingML picture across a tbLrV strip', () => {
+      for (const origin of ['drawingml', undefined] as const) {
+        const node = measureInlineParagraph([picture(30, -5, origin)], 1, { exactPt: 24, vertical: 'lr' });
+        const line = node.lines[0]!;
+        const placement = resource(node);
+        // 20pt across a 24pt strip: lowered 5pt it starts 5pt from the far
+        // edge when mirrored, 5pt below the near edge otherwise.
+        expect(placement.bounds.yPt).toBeCloseTo(line.bounds.yPt + (origin ? 24 - 5 - 20 : 5), 10);
+      }
+    });
+
+    it('places a rotated clipped DrawingML picture like an unrotated one in a tbLrV exact line', () => {
+      // A turned picture clips to its line on its own account; its exact-line
+      // placement must not depend on that (180 degrees keeps the footprint).
+      const turned = { ...picture(30, -5, 'drawingml'), rotation: 180 } as DocParagraph['runs'][number];
+      const node = measureInlineParagraph([turned], 1, { exactPt: 24, vertical: 'lr' });
+      const line = node.lines[0]!;
+      const placement = resource(node);
+      expect(placement.bounds.yPt).toBeCloseTo(line.bounds.yPt + 24 - 5 - 20, 10);
+      expect(placement.kind === 'resource' && placement.lineClip !== undefined).toBe(true);
+    });
+
+    // Availability only changes what is painted: a placeholder lays out as the
+    // picture or chart it stands for.
+    describe('availability parity of inline pictures and charts', () => {
+      const facts = { __inlineObjectFontFacts: { fontSize: 10, fontFamily: 'Test Sans' } };
+      const subject = (kind: 'picture' | 'chart', available: boolean, positionPt: number,
+        orientation: Readonly<{ rotation?: number; flipH?: boolean; flipV?: boolean }> = {}) => {
+        // The parser records a run position on pictures and charts, for the
+        // resource and its placeholder, and the picture's a:xfrm orientation
+        // on both.
+        const position = { ...(positionPt ? { __inlinePosition: positionPt } : {}),
+          ...(kind === 'picture' ? orientation : {}) };
+        if (kind === 'picture') {
+          return (available
+            ? { type: 'image', imagePath: 'inline.png', mimeType: 'image/png', widthPt: 20, heightPt: 30,
+              anchor: false, anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: false, anchorYFromPara: false,
+              __inlineObjectOrigin: 'drawingml', ...facts, ...position }
+            : { type: 'unavailableDrawing', resourceKind: 'image', widthPt: 20, heightPt: 30, ...facts, ...position }
+          ) as unknown as DocParagraph['runs'][number];
+        }
+        return (available
+          ? { type: 'chart', widthPt: 40, heightPt: 30, anchor: false, chart: { plotArea: {} }, ...position }
+          : { type: 'unavailableDrawing', resourceKind: 'chart', widthPt: 40, heightPt: 30, ...position }
+        ) as unknown as DocParagraph['runs'][number];
+      };
+      const box = (node: ReturnType<typeof measureInlineParagraph>) => {
+        const placement = node.lines[0]!.placements.find((candidate) =>
+          (candidate.kind === 'resource' && candidate.resourceKind !== 'image')
+          || candidate.kind === 'drawing'
+          || (candidate.kind === 'resource' && candidate.resourceKind === 'image'
+            && candidate.bounds.heightPt !== 16 && candidate.bounds.widthPt !== 16))!;
+        return { bounds: placement.bounds,
+          clip: placement.kind === 'resource' || placement.kind === 'drawing' ? placement.lineClip : undefined };
+      };
+      const spacings = [
+        ['single', 1, {}], ['1.5', 1.5, {}], ['exact 24pt', 1, { exactPt: 24 }], ['atLeast 30pt', 1, { atLeastPt: 30 }],
+      ] as const;
+      const stories = [
+        ['body', undefined],
+        ['table cell', { story: 'body', storyInstance: 'body', path: [3, 0, 0, 0] }],
+        ['text box', { story: 'textbox', storyInstance: 'body:body:0.0', path: [0] }],
+      ] as const;
+      const modes = [['lrTb', undefined], ['tbRl', true], ['tbLrV', 'lr']] as const;
+      for (const kind of ['picture', 'chart'] as const) {
+        for (const [spacing, multiple, spacingOptions] of spacings) {
+          for (const [storyName, story] of stories) {
+            for (const [mode, vertical] of modes) {
+              it(`${kind}, ${spacing}, ${storyName}, ${mode}`, () => {
+                const orientations = kind === 'chart' ? [{}] : [0, 90, 180, 270].flatMap((rotation) =>
+                  [{}, { flipH: true }, { flipV: true }].map((flip) => ({ ...(rotation ? { rotation } : {}), ...flip })));
+                for (const [positionPt, layout, orientation] of [-5, 0, 5].flatMap((value) =>
+                  (['text', 'neighbour', 'alone'] as const).flatMap((variant) =>
+                    orientations.map((turn) => [value, variant, turn] as const)))) {
+                  const options = { ...spacingOptions, ...(story ? { source: story as never } : {}),
+                    ...(vertical === undefined ? {} : { vertical }) };
+                  // Beside text; beside text and a 16pt picture, which puts an
+                  // exact line in the inline-object class whichever the subject
+                  // is; and alone in its paragraph.
+                  const runs = (available: boolean) => layout === 'alone'
+                    ? [subject(kind, available, positionPt, orientation)]
+                    : [paragraph.runs[0]!, subject(kind, available, positionPt, orientation),
+                      ...(layout === 'neighbour' ? [picture(16, 0, 'drawingml')] : [])];
+                  const a = measureInlineParagraph(runs(true), multiple, options);
+                  const u = measureInlineParagraph(runs(false), multiple, options);
+                  const [al, ul] = [a.lines[0]!, u.lines[0]!];
+                  expect(ul.advancePt, `advance at ${positionPt} ${layout} ${JSON.stringify(orientation)}`).toBeCloseTo(al.advancePt, 10);
+                  expect(ul.baselinePt - ul.bounds.yPt, `baseline at ${positionPt} ${layout} ${JSON.stringify(orientation)}`)
+                    .toBeCloseTo(al.baselinePt - al.bounds.yPt, 10);
+                  const [ab, ub] = [box(a), box(u)];
+                  expect(ub.bounds, `box at ${positionPt} ${layout} ${JSON.stringify(orientation)}`).toEqual(ab.bounds);
+                  expect(ub.clip, `clip at ${positionPt} ${layout} ${JSON.stringify(orientation)}`).toEqual(ab.clip);
+                }
+              });
+            }
+          }
+        }
+      }
+    });
+
+    it('keeps the four-fifths baseline in every story and clips DrawingML outside cells and text boxes', () => {
+      for (const [other, clips] of [
+        [{ story: 'header', storyInstance: 'header:default', path: [0] }, true],
+        [{ story: 'footnote', storyInstance: 'footnote:1', path: [0] }, true],
+        [{ story: 'body', storyInstance: 'body', path: [3, 0, 0, 0] }, false],
+        [{ story: 'textbox', storyInstance: 'body:body:0.0', path: [0] }, false],
+      ] as const) {
+        for (const exactPt of [8, 48]) {
+          const node = measureInlineParagraph([paragraph.runs[0]!, picture(30, -5, 'drawingml')], 1,
+            { exactPt, source: other as never });
+          const line = node.lines[0]!;
+          expect(line.baselinePt).toBeCloseTo(line.bounds.yPt + exactPt * 0.8, 10);
+          const placement = resource(node);
+          expect(placement.kind === 'resource' && placement.lineClip !== undefined).toBe(clips);
+        }
+      }
+    });
+
+    it('keeps the ruby partition of an exact ruby line beside an inline chart', () => {
+      const rubyText = { ...paragraph.runs[0]!, ruby: { text: 'r', fontSizePt: 5, hpsRaisePt: 8 } } as DocParagraph['runs'][number];
+      const chart = { type: 'chart', widthPt: 40, heightPt: 30, anchor: false, chart: { plotArea: {} } } as unknown as DocParagraph['runs'][number];
+      const node = measureInlineParagraph([rubyText, chart], 1, { exactPt: 24 });
+      const line = node.lines[0]!;
+      expect(line.baselinePt).toBeCloseTo(line.bounds.yPt + 19.2, 10);
+    });
+
+    it('clips a DrawingML picture in an exact line whose baseline the ruby rule selects', () => {
+      const rubyText = { ...paragraph.runs[0]!, ruby: { text: 'r', fontSizePt: 5, hpsRaisePt: 8 } } as DocParagraph['runs'][number];
+      const node = measureInlineParagraph([rubyText, picture(30, -5, 'drawingml')], 1, { exactPt: 24 });
+      const line = node.lines[0]!;
+      expect(line.baselinePt).toBeCloseTo(line.bounds.yPt + 19.2, 10);
+      const placement = resource(node);
+      expect(placement.kind === 'resource' && placement.lineClip !== undefined).toBe(true);
+    });
+  });
+
+  it('keeps a single-spaced inline shape line exactly its box height', () => {
+    const node = measureInlineParagraph([inlineShape(40)]);
+    const line = node.lines[0]!;
+    const box = node.drawings[0]!.flowBounds;
+    expect(node.lines).toHaveLength(1);
+    expect(line.advancePt).toBe(40);
+    expect(box.yPt).toBe(line.bounds.yPt);
+    expect(box.yPt + box.heightPt).toBe(line.baselinePt);
+  });
+
+  it('adds paragraph-mark single-line leading to a 1.5-spaced inline shape', () => {
+    // Independent mark-only control supplies the selected face's single line.
+    const markSingle = measureInlineParagraph([]).advancePt;
+    expect(markSingle).toBeGreaterThan(0);
+    expect(markSingle).toBeLessThan(40);
+    const node = measureInlineParagraph([inlineShape(40)], 1.5);
+    expect(node.lines[0]!.advancePt).toBeCloseTo(40 + 0.5 * markSingle, 10);
+    expect(node.lines[0]!.advancePt).not.toBe(60);
+  });
+
+  it('reserves the drawing run minimum above a small box while preserving actual text descent', () => {
+    const context = inlineFontMetricContext();
+    const options = { context, markFontSize: 8 };
+    const minimum = measureInlineParagraph([], 1, { context, markFontSize: 20 }).advancePt;
+    const suffix = { ...paragraph.runs[0]!, fontSize: 8 };
+    for (const mixed of [false, true]) {
+      const drawing = { ...inlineShape(8), __inlineObjectOrigin: 'drawingml',
+        __inlineObjectFontFacts: { fontSize: 20, fontFamily: 'Test Sans' } };
+      const node = measureInlineParagraph(mixed ? [drawing, suffix] : [drawing], 1, options);
+      const line = node.lines[0]!;
+      expect(line.advancePt).toBeCloseTo(minimum, 10);
+      // Only the real suffix contributes descent; the drawing run is a
+      // minimum line box, not an invisible glyph with another descent.
+      expect(line.baselinePt).toBeCloseTo(line.bounds.yPt + minimum - (mixed ? 1.6 : 0), 10);
+      expect(node.drawings[0]!.flowBounds.heightPt).toBe(8);
+      expect(node.drawings[0]!.flowBounds.yPt + 8).toBeCloseTo(line.baselinePt, 10);
+      const large = { ...drawing, heightPt: 40 };
+      const largeNode = measureInlineParagraph(mixed ? [large, suffix] : [large], 1, options);
+      expect(largeNode.lines[0]!.advancePt).toBeCloseTo(40 + (mixed ? 1.6 : 0), 10);
+    }
+  });
+
+  it('treats line spacing never specified as auto single for the drawing-run minimum (§17.3.1.33)', () => {
+    const context = inlineFontMetricContext();
+    const options = { context, markFontSize: 8 };
+    const drawing = { ...inlineShape(8), __inlineObjectOrigin: 'drawingml',
+      __inlineObjectFontFacts: { fontSize: 20, fontFamily: 'Test Sans' } };
+    const explicit = measureInlineParagraph([drawing], 1, options).lines[0]!;
+    const absent = measureInlineParagraph([drawing], null, options).lines[0]!;
+    expect(explicit.advancePt).toBeGreaterThan(8);
+    expect(absent.advancePt).toBe(explicit.advancePt);
+    expect(absent.baselinePt).toBe(explicit.baselinePt);
+  });
+
+  it('keeps the measured static VML textbox top while its run reserves advance below', () => {
+    const context = inlineFontMetricContext();
+    const options = { context, markFontSize: 8 };
+    const drawing = { ...inlineShape(8), __inlineObjectOrigin: 'vmlStaticTextbox',
+      __inlineObjectFontFacts: { fontSize: 20, fontFamily: 'Test Sans' } };
+    const node = measureInlineParagraph([drawing], 1, options);
+    expect(node.lines[0]!.advancePt).toBeCloseTo(20, 10);
+    expect(node.drawings[0]!.flowBounds.yPt).toBeCloseTo(node.lines[0]!.bounds.yPt, 10);
+    expect(node.drawings[0]!.flowBounds.heightPt).toBe(8);
+    // Mixed VML is unmeasured: preserve its previous allocation rather than
+    // turning the absent outer glyph into a suffix descent or top offset.
+    const suffix = { ...paragraph.runs[0]!, fontSize: 8 };
+    const mixed = measureInlineParagraph([drawing, suffix], 1, options);
+    const unknownDrawing = { ...drawing, __inlineObjectOrigin: undefined };
+    const unknown = measureInlineParagraph([unknownDrawing, suffix], 1, options);
+    expect(mixed.lines[0]!.advancePt).toBe(unknown.lines[0]!.advancePt);
+  });
+
+  it('applies literal-picture minimum and resets it before the following physical line', () => {
+    const context = inlineFontMetricContext();
+    const drawing = { type: 'image' as const, imagePath: 'inline.png', mimeType: 'image/png',
+      widthPt: 20, heightPt: 8, anchor: false, anchorXPt: 0, anchorYPt: 0,
+      anchorXFromMargin: false, anchorYFromPara: false, __inlineObjectOrigin: 'drawingml',
+      __inlineObjectFontFacts: { fontSize: 20, fontFamily: 'Test Sans' } };
+    const suffix = { ...paragraph.runs[0]!, text: 'next', fontSize: 8 };
+    const node = measureInlineParagraph([drawing, { type: 'break', breakType: 'line' }, suffix], 1, { context, markFontSize: 8 });
+    expect(node.lines[0]!.advancePt).toBeCloseTo(20, 10);
+    expect(node.lines[1]!.advancePt).toBeCloseTo(8, 10);
+    expect(node.lines[1]!.bounds.yPt).toBeCloseTo(node.lines[0]!.bounds.yPt + 20, 10);
+    const unknownDrawing = { ...drawing, __inlineObjectOrigin: undefined };
+    const unknown = measureInlineParagraph([unknownDrawing], 1,
+      { context, markFontSize: 8 });
+    expect(unknown.lines[0]!.advancePt).toBe(8);
+  });
+
+  it.each(['shape', 'image'] as const)('takes inline %s leading from its effective drawing-run font, independently of its mark', (kind) => {
+    const context = inlineFontMetricContext(false);
+    const drawing = kind === 'shape' ? inlineShape(40) : { type: 'image' as const,
+      imagePath: 'inline.png', mimeType: 'image/png', widthPt: 20, heightPt: 40,
+      anchor: false, anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: false, anchorYFromPara: false };
+    const object = { ...drawing, __inlineObjectFontFacts: { fontSize: 30, fontFamily: 'Test Sans' } };
+    const runSingle = measureInlineParagraph([], 1, { context, markFontSize: 30 }).advancePt;
+    const node = measureInlineParagraph([object], 1.5, { context, markFontSize: 10 });
+    expect(node.lines[0]!.advancePt).toBeCloseTo(40 + runSingle / 2, 10);
+  });
+
+  it.each([
+    { compatibilityMode: 14 },
+    { admitRunLeading: false },
+    { mixed: true },
+  ])('keeps paragraph-mark leading outside the measured inline-run class: %j', (scope) => {
+    const context = inlineFontMetricContext();
+    const object = { ...inlineShape(40), __inlineObjectFontFacts: { fontSize: 30, fontFamily: 'Test Sans' } };
+    const markSingle = measureInlineParagraph([], 1, { context }).advancePt;
+    const runs = 'mixed' in scope ? [paragraph.runs[0]!, object] : [object];
+    const natural = measureInlineParagraph(runs, 1, { context }).lines[0]!.advancePt;
+    expect(measureInlineParagraph(runs, 1.5, { ...scope, context }).lines[0]!.advancePt)
+      .toBeCloseTo(natural + markSingle / 2, 10);
+  });
+
+  it('takes the leading of a line of drawings from the Latin face in a document with East Asian text', () => {
+    // WORD_INLINE_PICTURE_AUTO_LEADING: a Word control (picture-min) gives 1.5
+    // times the line of Times New Roman, not of the East Asian face.
+    const options = { context: inlineFontMetricContext(true), documentHasEastAsianText: true };
+    const object = { ...inlineShape(40), __inlineObjectFontFacts: { fontSize: 20, fontFamily: 'Test Sans' } };
+    const latin = measureInlineParagraph([object], 1.5, { context: options.context }).lines[0]!.advancePt;
+    expect(latin).toBeLessThan(40 + 20 * (1.4 + 0.2) / 2);
+    expect(measureInlineParagraph([object], 1.5, options).lines[0]!.advancePt).toBeCloseTo(latin, 10);
+  });
+
+  it.each([{ libreOffice: true as const }, { vertical: true }, { vertical: 'lr' as const }])('leaves the leading of such a line as it was: %j', (scope) => {
+    const context = inlineFontMetricContext(true);
+    const object = { ...inlineShape(40), __inlineObjectFontFacts: { fontSize: 10, fontFamily: 'Test Sans' } };
+    const height = (documentHasEastAsianText: boolean) =>
+      measureInlineParagraph([object], 1.5, { ...scope, context, documentHasEastAsianText }).lines[0]!.advancePt;
+    // Half of the 10pt line: 1.6 em of the East Asian face, 1 em of the Latin one.
+    expect(height(true) - height(false)).toBeCloseTo(3, 10);
+  });
+
+  it('places an inline shape bottom on the visible text baseline', () => {
+    const node = measureInlineParagraph([paragraph.runs[0]!, inlineShape(40)]);
+    const line = node.lines[0]!;
+    const box = node.drawings[0]!.flowBounds;
+    const text = line.placements.find((item) => item.kind === 'text')!;
+    expect(box.yPt + box.heightPt).toBe(line.baselinePt);
+    expect(text.origin.yPt).toBe(line.baselinePt);
+    // The fixture's visible text has 2pt descent; no synthetic host adds more.
+    expect(line.advancePt).toBe(42);
+  });
+
+  it('flows consecutive wp:inline WPS shapes at their paragraph pen positions', () => {
     const tabRun = {
       ...(paragraph.runs[0] as Extract<DocParagraph['runs'][number], { type: 'text' }>),
       text: '\t',
@@ -821,24 +1429,90 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
     expect(node.drawings.every((drawing) => drawing.anchorLayer === undefined)).toBe(true);
   });
 
+  it('offsets a relative inline shape from its pen position without changing the advance', () => {
+    const inlineShape = (offsetXPt: number, offsetYPt: number) => ({
+      type: 'shape' as const,
+      inline: true,
+      widthPt: 20,
+      heightPt: 10,
+      inlineOffsetXPt: offsetXPt,
+      inlineOffsetYPt: offsetYPt,
+      anchorXPt: 7,
+      anchorYPt: 7,
+      anchorXFromMargin: false,
+      anchorYFromPara: false,
+      zOrder: 0,
+      subpaths: [],
+      presetGeometry: 'rect',
+      fill: { fillType: 'solid' as const, color: '009989' },
+      stroke: null,
+      textBlocks: [],
+    });
+    const offsetParagraph = {
+      ...paragraph,
+      runs: [inlineShape(0, 0), inlineShape(5, 3), inlineShape(0, 0)],
+    } as unknown as DocParagraph;
+    const placement = {
+      startYPt: 10, paragraphXPt: 10, availableWidthPt: 100, maximumYPt: 500,
+      suppressSpaceBefore: false,
+    };
+    const measurer = { context: measureContext, fontFamilyClasses: {} };
+    const environment = {
+      documentHasEastAsianText: false, pageWritingMode: 'horizontal-tb' as const,
+      pageIndex: 0, totalPages: 1,
+    };
+    const context = { ...acquisitionContext, tabStops: [] };
+    const measured = measureParagraph(offsetParagraph as never, context, placement, measurer, environment);
+    const node = paragraphLayoutFromMeasurement(offsetParagraph as never, {
+      id: 'relative-vml', source, flowDomainId: 'body', ordinaryFlow: true,
+      context, placement, measurer, environment, exclusions: [],
+    } as never, measured);
+    const placements = node.lines.flatMap((line) => line.placements)
+      .filter((item) => item.kind === 'drawing');
+    expect(placements.map((item) => item.bounds.xPt)).toEqual([10, 35, 50]);
+    expect(placements[1]!.bounds.yPt - placements[0]!.bounds.yPt).toBe(3);
+    expect(placements.map((item) => item.advancePt)).toEqual([20, 20, 20]);
+    expect(node.drawings.map((drawing) => drawing.flowBounds.xPt)).toEqual([10, 35, 50]);
+  });
+
   it('retains selected-face anchor-host metrics instead of font-size ratios', () => {
     const paragraph = {
       alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
       spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null,
       tabStops: [], runs: [],
     } as unknown as DocParagraph;
-    const segment = {
+    // A genuine service: empty text has no extent, a glyph probe does.
+    const textLayoutService = {
+      shape: (request: { text: string; fontSizePt: number }) => ({
+        advancePt: request.text ? request.fontSizePt / 2 : 0,
+        ascentPt: request.text ? request.fontSizePt * 0.7 : 0,
+        descentPt: request.text ? request.fontSizePt * 0.3 : 0,
+        spans: [], diagnostics: [], graphemeBoundaries: [0],
+      }),
+    };
+    const host = (overrides: Record<string, unknown> = {}) => ({
       text: '', metricOnly: true, measuredWidth: 0, fontSize: 10,
       textShapeRequest: {
         text: '', fontSizePt: 10, fonts: { ascii: 'Test Sans' },
         weight: 400, style: 'normal', measure: true,
       },
-      textLayoutService: {
-        shape: () => ({ advancePt: 0, ascentPt: 7, descentPt: 3, spans: [], diagnostics: [], graphemeBoundaries: [0] }),
-      },
-    } as unknown as LayoutTextSeg;
-    expect(projectMeasuredSegment(paragraph, segment).lines[0]?.placements[0]).toMatchObject({
-      kind: 'anchor-host', sourceMetrics: { ascentPt: 7, descentPt: 3 },
+      textLayoutService,
+      ...overrides,
+    } as unknown as LayoutTextSeg);
+    const placement = (segment: LayoutTextSeg) => projectMeasuredSegment(paragraph, segment).lines[0]?.placements[0];
+    // A generic metric-only host keeps its existing empty-text authority.
+    expect(placement(host())).toMatchObject({ kind: 'anchor-host', sourceMetrics: { ascentPt: 0, descentPt: 0 } });
+    // A native separator participant retains its probe's selected-face sides
+    // at the existing effective size (super/sub scaling; small caps measured
+    // at full size), with no width and an empty source range.
+    expect(placement(host({ metricProbeText: 'x' }))).toMatchObject({
+      kind: 'anchor-host', range: { start: 0, end: 0 }, bounds: { widthPt: 0 },
+      sourceMetrics: { ascentPt: 7, descentPt: 3 },
+    });
+    const superscript = placement(host({ metricProbeText: 'x', vertAlign: 'super' }));
+    expect(superscript?.kind === 'anchor-host' && superscript.sourceMetrics?.ascentPt).toBeCloseTo(4.55);
+    expect(placement(host({ metricProbeText: 'x', smallCaps: true }))).toMatchObject({
+      sourceMetrics: { ascentPt: 7, descentPt: 3 },
     });
   });
 
@@ -865,6 +1539,87 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
         inkBounds: { xMinPt: 0, xMaxPt: 7, ascentPt: 7, descentPt: 3 },
       }],
     });
+  });
+
+  it.each(['paragraph', 'line'] as const)('keeps the first %s picture origin before paragraph spacing on a grid', (relativeFrom) => {
+    const occurrenceId = 'anchor:spacing-grid';
+    const seed = retainedAnchor(occurrenceId);
+    const anchored = { ...seed, vertical: { ...seed.vertical, relativeFrom } };
+    const anchorParagraph = { ...paragraph, runs: [
+      { type: 'anchorHost', fontSize: 10, anchorOccurrenceId: occurrenceId },
+      { type: 'image', imagePath: 'word/media/anchor.png', mimeType: 'image/png',
+        widthPt: 20, heightPt: 10, anchor: true, anchorAcquisitionInput: anchored },
+    ] } as unknown as DocParagraph;
+    const host = { text: '', metricOnly: true, sourceRunIndex: 0, measuredWidth: 0,
+      fontSize: 10, fontFamily: 'Test Sans', fontRoute } as unknown as LayoutTextSeg;
+    const node = projectMeasuredSegment(anchorParagraph, host, {
+      ...acquisitionContext, spaceBeforePt: 6, lineGrid: { active: true, pitchPt: 20 },
+    }, undefined, {
+      page: { xPt: 0, yPt: 0, widthPt: 200, heightPt: 300 },
+      margin: { xPt: 10, yPt: 20, widthPt: 180, heightPt: 260 },
+      column: { xPt: 10, yPt: 20, widthPt: 90, heightPt: 260 }, pageParity: 'odd',
+    });
+    // The retained text top is 10; paragraph/first-line origin is 4, and the
+    // authored picture offset is 3. Baseline leading does not move the picture.
+    expect(node.drawings[0]?.flowBounds.yPt).toBe(7);
+  });
+
+  it('keeps an aligned first-line picture in its own line on a grid', () => {
+    const occurrenceId = 'anchor:aligned-grid-line';
+    const seed = retainedAnchor(occurrenceId);
+    const anchored = { ...seed, vertical: { ...seed.vertical, relativeFrom: 'line',
+      choice: { kind: 'align', value: 'bottom' } } };
+    const anchorParagraph = { ...paragraph, runs: [
+      { type: 'anchorHost', fontSize: 10, anchorOccurrenceId: occurrenceId },
+      { type: 'image', imagePath: 'word/media/anchor.png', mimeType: 'image/png',
+        widthPt: 20, heightPt: 10, anchor: true, anchorAcquisitionInput: anchored },
+    ] } as unknown as DocParagraph;
+    const host = { text: '', metricOnly: true, sourceRunIndex: 0, measuredWidth: 0,
+      fontSize: 10, fontFamily: 'Test Sans', fontRoute } as unknown as LayoutTextSeg;
+    const node = projectMeasuredSegment(anchorParagraph, host, {
+      ...acquisitionContext, spaceBeforePt: 6, lineGrid: { active: true, pitchPt: 20 },
+    }, undefined, {
+      page: { xPt: 0, yPt: 0, widthPt: 200, heightPt: 300 },
+      margin: { xPt: 10, yPt: 20, widthPt: 180, heightPt: 260 },
+      column: { xPt: 10, yPt: 20, widthPt: 90, heightPt: 260 }, pageParity: 'odd',
+    });
+    // §20.4.2.2 / §20.4.3.2: bottom alignment holds the object against the line's bottom.
+    // The grid origin observation measured posOffset only; it moves no edge.
+    const line = node.lines[0]!.bounds;
+    const drawing = node.drawings[0]!.flowBounds;
+    expect(drawing.yPt + drawing.heightPt).toBe(line.yPt + line.heightPt);
+  });
+
+  it('uses physical host identity when later picture lines have the same numeric top', () => {
+    const occurrenceId = 'anchor:later-grid-line';
+    const seed = retainedAnchor(occurrenceId);
+    const anchored = { ...seed, vertical: { ...seed.vertical, relativeFrom: 'line' } };
+    const anchorParagraph = { ...paragraph, runs: [
+      { ...(paragraph.runs[0] as object), text: 'A' },
+      { type: 'anchorHost', fontSize: 10, anchorOccurrenceId: occurrenceId },
+      { type: 'image', imagePath: 'word/media/anchor.png', mimeType: 'image/png',
+        widthPt: 20, heightPt: 10, anchor: true, anchorAcquisitionInput: anchored },
+    ] } as unknown as DocParagraph;
+    const host = { text: '', metricOnly: true, sourceRunIndex: 1, measuredWidth: 0,
+      fontSize: 10, fontFamily: 'Test Sans', fontRoute } as unknown as LayoutTextSeg;
+    const precedingLine = {
+      layout: { segments: [{ ...host, text: 'A', metricOnly: undefined, sourceRunIndex: 0,
+        measuredWidth: 5, shapedClusters: [{ range: { start: 0, end: 1 }, offsetPt: 0, advancePt: 5 }] }],
+        height: 10, ascent: 8, descent: 2, intendedSingle: 10, gridCountSingle: 10,
+        xOffset: 0, availWidth: 100 },
+      topYPt: 10, advancePt: 0,
+    };
+    const node = projectMeasuredSegment(anchorParagraph, host, {
+      ...acquisitionContext, spaceBeforePt: 6, lineGrid: { active: true, pitchPt: 20 },
+    }, undefined, {
+      page: { xPt: 0, yPt: 0, widthPt: 200, heightPt: 300 },
+      margin: { xPt: 10, yPt: 20, widthPt: 180, heightPt: 260 },
+      column: { xPt: 10, yPt: 20, widthPt: 90, heightPt: 260 }, pageParity: 'odd',
+    }, undefined, undefined, false, [precedingLine]);
+    // Only the first physical line owns the before-spacing origin. A later
+    // line retains its own top even when numeric geometry happens to coincide.
+    expect(node.lines).toHaveLength(2);
+    expect(node.drawings[0]?.flowBounds.yPt).toBe(13);
   });
 
   it('matches one scoped host to one anchored payload and retains one drawing and exclusion', () => {
@@ -952,6 +1707,28 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
         issues: [expect.objectContaining({ path })],
       }),
     ]);
+  });
+
+  it('paints cluster-origin operations at their retained origins once (#1975)', () => {
+    // A floored cluster splits paint into cluster-origin operations; their
+    // origins already hold the leading word-boundary adjustment.
+    const segment = {
+      text: 'MiM', sourceRunIndex: 0, measuredWidth: 6.5,
+      fontSize: 10, fontFamily: 'Test Sans', fontRoute,
+      charSpacing: -6, leadingWordBoundaryPx: -1.5,
+      shapedClusters: [
+        { range: { start: 0, end: 1 }, offsetPt: 0, advancePt: 10 },
+        { range: { start: 1, end: 2 }, offsetPt: 10, advancePt: 4 },
+        { range: { start: 2, end: 3 }, offsetPt: 14, advancePt: 10 },
+      ],
+    } as unknown as LayoutTextSeg;
+    const node = projectMeasuredSegment(paragraph, segment, acquisitionContext);
+    const placement = node.lines[0]?.placements[0];
+    if (placement?.kind !== 'text') throw new Error('expected retained text placement');
+    expect(placement.clusters.map((cluster) => [cluster.offset.xPt, cluster.advancePt]))
+      .toEqual([[-1.5, 4], [2.5, 0], [2.5, 4]]);
+    expect(placement.paintOps.map((op) => [op.text, op.offset.xPt]))
+      .toEqual([['M', -1.5], ['i', 2.5], ['M', 2.5]]);
   });
 
   it('retains balanced authored-space width in LTR cluster geometry', () => {
@@ -1195,16 +1972,6 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
     });
   });
 
-  const paragraph = {
-    alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
-    spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null,
-    tabStops: [],
-    runs: [{
-      type: 'text', text: 'AB', bold: false, italic: false, underline: false,
-      strikethrough: false, fontSize: 10, color: null, fontFamily: 'Test Sans',
-      background: null, vertAlign: null,
-    }],
-  } as unknown as DocParagraph;
 
   const measureContext = {
     font: '', letterSpacing: '0px', fontKerning: 'auto',
@@ -1400,6 +2167,211 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       anchorYRelativeFrom: 'line',
       anchorYPt: 3,
     }).yPt).toBe(13);
+  });
+
+  it('keeps a bottom/centre aligned spAutoFit box aligned at its fitted height', () => {
+    // ECMA-376 §20.4.2.2 wp:align / §20.4.3.2 ST_AlignV + §21.1.2.1.3 spAutoFit: the aligned edge
+    // belongs to the drawn (fitted) extent, not to the authored extent.
+    const services = createLayoutServices({
+      section: {
+        pageWidth: 200, pageHeight: 300,
+        marginTop: 30, marginRight: 20, marginBottom: 30, marginLeft: 20,
+        headerDistance: 15, footerDistance: 15,
+        titlePage: false, evenAndOddHeaders: false,
+      },
+      body: [],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+    }, { measureContext });
+    const host = {
+      text: '', metricOnly: true, sourceRunIndex: 0, measuredWidth: 0,
+      fontSize: 10, fontFamily: 'Test Sans', fontRoute,
+    } as unknown as LayoutTextSeg;
+    const measured = {
+      lines: [{
+        layout: {
+          segments: [host], height: 10, ascent: 8, descent: 2,
+          visibleAscent: 8, visibleDescent: 2, intendedSingle: 10,
+          visibleIntendedSingle: 10, xOffset: 0, availWidth: 100,
+        },
+        topYPt: 40, advancePt: 12,
+      }],
+      markOnly: false, requestedSpaceBeforePt: 0, requestedSpaceAfterPt: 0,
+      contentStartYPt: 40, contentEndYPt: 52,
+      lastLineBelowBaselinePt: 2,
+      placement: {
+        startYPt: 40, paragraphXPt: 20, availableWidthPt: 160,
+        maximumYPt: 270, suppressSpaceBefore: false,
+      },
+    } as unknown as MeasuredParagraph;
+    const occurrenceId = 'aligned-autofit-anchor';
+    const layoutFor = (options: Readonly<{
+      vertical: AnchorAcquisitionInput['vertical']['choice'];
+      horizontal?: AnchorAcquisitionInput['horizontal']['choice'];
+      textAutofit?: string;
+      widthPt?: number;
+      heightPt?: number;
+      textVert?: string;
+      verticalSection?: boolean;
+    }>) => {
+      const widthPt = options.widthPt ?? 40;
+      const heightPt = options.heightPt ?? 100;
+      const input = retainedAnchor(occurrenceId, {
+        horizontal: {
+          relativeFrom: 'margin', relativeFromStatus: 'valid',
+          choice: options.horizontal ?? { kind: 'align', value: 'left' },
+        },
+        vertical: {
+          relativeFrom: 'margin', relativeFromStatus: 'valid', choice: options.vertical,
+        },
+        extent: { widthPt, widthStatus: 'valid', heightPt, heightStatus: 'valid' },
+        wrap: {
+          kind: 'none', authoredKinds: [], side: null,
+          distances: retainedAnchor(occurrenceId).wrap.distances,
+          effectExtent: null, polygon: null,
+        },
+      });
+      const anchored = {
+        ...paragraph,
+        runs: [
+          { type: 'anchorHost', fontSize: 10, anchorOccurrenceId: occurrenceId },
+          {
+            type: 'shape',
+            widthPt,
+            heightPt,
+            anchorXPt: 0,
+            anchorYPt: 0,
+            anchorXFromMargin: true,
+            anchorYFromPara: false,
+            anchorAcquisitionInput: input,
+            zOrder: 0,
+            subpaths: [],
+            presetGeometry: 'rect',
+            fill: null,
+            stroke: null,
+            textAutofit: options.textAutofit ?? 'sp',
+            textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
+            textAnchor: 't',
+            ...(options.textVert ? { textVert: options.textVert } : {}),
+            textBlocks: [{
+              text: 'abcdefghij', fontSizePt: 10, color: '112233', alignment: 'left',
+              runs: [{ text: 'abcdefghij', fontSizePt: 10, color: '112233' }],
+            }],
+          },
+        ],
+      } as unknown as DocParagraph;
+      const verticalSection = options.verticalSection ?? false;
+      return paragraphLayoutFromMeasurement(anchored as never, {
+        id: 'aligned-autofit', source, flowDomainId: 'body', ordinaryFlow: true,
+        context: acquisitionContext,
+        placement: measured.placement,
+        measurer: { context: measureContext, fontFamilyClasses: {} } as never,
+        environment: {
+          pageIndex: 0, totalPages: 1, documentHasEastAsianText: false,
+          layoutServices: services,
+          verticalGlyphMeasurement: verticalGlyphMeasurementServiceOf(services),
+          pageWritingMode: verticalSection ? 'vertical-rl' : 'horizontal-tb',
+          verticalPageFrame: verticalSection,
+        } as never,
+        exclusions: [],
+        anchorFrames: {
+          page: { xPt: 0, yPt: 0, widthPt: 200, heightPt: 300 },
+          margin: { xPt: 20, yPt: 30, widthPt: 160, heightPt: 240 },
+          column: { xPt: 20, yPt: 30, widthPt: 160, heightPt: 240 },
+          pageParity: 'odd',
+        },
+      }, measured);
+    };
+    const acquire = (
+      choice: AnchorAcquisitionInput['vertical']['choice'],
+      textAutofit = 'sp',
+    ) => layoutFor({ vertical: choice, textAutofit }).drawings[0]!.flowBounds;
+
+    const top = acquire({ kind: 'align', value: 'top' });
+    expect(top.yPt).toBe(30);
+    expect(top.heightPt).toBeLessThan(100);
+    const bottom = acquire({ kind: 'align', value: 'bottom' });
+    expect(bottom.heightPt).toBe(top.heightPt);
+    expect(bottom.yPt + bottom.heightPt).toBeCloseTo(270, 9);
+    const center = acquire({ kind: 'align', value: 'center' });
+    expect(center.heightPt).toBe(top.heightPt);
+    expect(center.yPt + center.heightPt / 2).toBeCloseTo(150, 9);
+    // inside/outside follow page parity: outside on an odd page is trailing.
+    const outside = acquire({ kind: 'align', value: 'outside' });
+    expect(outside.yPt + outside.heightPt).toBeCloseTo(270, 9);
+    // Offsets and percentages keep the authored top edge.
+    expect(acquire({ kind: 'offset', valuePt: 12 }).yPt).toBe(42);
+    expect(acquire({ kind: 'percent', fraction: 0.5 }).yPt).toBe(150);
+    // Without spAutoFit the authored extent is the drawn extent.
+    expect(acquire({ kind: 'align', value: 'bottom' }, 'none'))
+      .toMatchObject({ yPt: 170, heightPt: 100 });
+
+    // Invariance: an aligned spAutoFit box draws exactly like a fixed box
+    // authored at its fitted extent — drawing frame, text-box frame and text
+    // lines, all compared in section-logical points (a vertical section may
+    // choose a different upright-local origin for the same geometry). This
+    // also covers vertical text (the fitted axis is the width, so positionH
+    // carries the alignment) and vertical sections (alignment in the upright
+    // physical drawing frame).
+    type Affine = Readonly<{ a: number; b: number; c: number; d: number; e: number; f: number }>;
+    const logicalRect = (rect: LayoutRect, transforms: readonly (Affine | undefined)[]) => {
+      const corners = [
+        [rect.xPt, rect.yPt], [rect.xPt + rect.widthPt, rect.yPt],
+        [rect.xPt, rect.yPt + rect.heightPt], [rect.xPt + rect.widthPt, rect.yPt + rect.heightPt],
+      ].map(([x, y]) => transforms.reduce(([px, py], m) => m
+        ? [m.a * px! + m.c * py! + m.e, m.b * px! + m.d * py! + m.f]
+        : [px!, py!], [x!, y!]));
+      const xs = corners.map(([x]) => x!);
+      const ys = corners.map(([, y]) => y!);
+      const round = (value: number) => Math.round(value * 1e6) / 1e6;
+      return {
+        xPt: round(Math.min(...xs)), yPt: round(Math.min(...ys)),
+        widthPt: round(Math.max(...xs) - Math.min(...xs)),
+        heightPt: round(Math.max(...ys) - Math.min(...ys)),
+      };
+    };
+    const geometry = (layout: ReturnType<typeof layoutFor>) => {
+      const drawing = layout.drawings[0]!;
+      const textBox = layout.textBoxes[0]!;
+      const block = textBox.story.blocks[0]!;
+      const toLogical = [textBox.transform, drawing.transform];
+      return {
+        drawing: drawing.flowBounds,
+        textBox: logicalRect(textBox.flowBounds, [drawing.transform]),
+        line: block.kind === 'paragraph' ? logicalRect(block.lines[0]!.bounds, toLogical) : null,
+      };
+    };
+    for (const verticalSection of [false, true]) {
+      for (const choice of [
+        { kind: 'align', value: 'bottom' },
+        { kind: 'align', value: 'center' },
+      ] as const) {
+        const fitted = layoutFor({ vertical: choice, verticalSection });
+        const fittedHeightPt = fitted.textBoxes[0]!.flowBounds.heightPt;
+        expect(fittedHeightPt).toBeLessThan(100);
+        const fixed = layoutFor({
+          vertical: choice, verticalSection, textAutofit: 'none', heightPt: fittedHeightPt,
+        });
+        expectSameGeometry(geometry(fitted), geometry(fixed));
+      }
+      for (const choice of [
+        { kind: 'align', value: 'right' },
+        { kind: 'align', value: 'center' },
+      ] as const) {
+        const fitted = layoutFor({
+          vertical: { kind: 'align', value: 'top' }, horizontal: choice,
+          textVert: 'eaVert', widthPt: 100, heightPt: 40, verticalSection,
+        });
+        const fittedWidthPt = fitted.textBoxes[0]!.flowBounds.widthPt;
+        expect(fittedWidthPt).not.toBe(100);
+        const fixed = layoutFor({
+          vertical: { kind: 'align', value: 'top' }, horizontal: choice,
+          textVert: 'eaVert', widthPt: fittedWidthPt, heightPt: 40, verticalSection,
+          textAutofit: 'none',
+        });
+        expectSameGeometry(geometry(fitted), geometry(fixed));
+      }
+    }
   });
 
   it('acquires ordinary CJK as complete service-shaped grapheme clusters', () => {
@@ -1607,9 +2579,10 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
   });
 
   it.each([
-    ['ruby', { hasRuby: true }],
-    ['docGrid', { lineGrid: { active: true, pitchPt: 12 } }],
-  ] as const)('centers visible ink in the retained %s line advance', (_name, override) => {
+    // Its line has no guide (WORD_RUBY_LINE_HEIGHT): the baseline of a text line.
+    ['ruby paragraph', { hasRuby: true }, 18],
+    ['docGrid', { lineGrid: { active: true, pitchPt: 12 } }, 19],
+  ] as const)('places the baseline in the retained %s line advance', (_name, override, baselinePt) => {
     const segment = {
       text: 'AB', sourceRunIndex: 0, measuredWidth: 10,
       fontSize: 10, fontFamily: 'Test Sans', fontRoute,
@@ -1624,7 +2597,7 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       ...override,
     });
 
-    expect(node.lines[0]?.baselinePt).toBe(19);
+    expect(node.lines[0]?.baselinePt).toBe(baselinePt);
   });
 
   it('retains the vertical glyph plan instead of reclassifying text at paint time', () => {
@@ -1838,6 +2811,207 @@ describe('planLine visual geometry', () => {
     }],
   });
 
+  it('keeps attached and already-atomic source spaces equivalent across a joined word seam', () => {
+    const piece = (text: string, start: number, breakBefore = true) => ({
+      ...measuredText(text, start, text.length * 5, true), breakBefore,
+      clusters: [...text].map((_character, index) => ({
+        range: { start: start + index, end: start + index + 1 },
+        offset: { xPt: index * 5, yPt: 0 }, advancePt: 5,
+      })),
+    });
+    const projected = (segments: ReturnType<typeof piece>[]) => planLine({
+      paragraphXPt: 0, availableWidthPt: 100, alignment: 'distribute', baseRtl: true,
+      isFirstLine: true, isLastLine: true, stretchLastLine: true,
+      lineEndJustificationBeforeMode15: false,
+      line: { range: { start: 0, end: 10 }, topPt: 0, baselinePt: 8, advancePt: 10,
+        xOffsetPt: 0, availableWidthPt: 100, endsWithBreak: false, segments },
+    });
+    // Formatting split inside the first Hebrew word joins its visible pieces.
+    // Its later SPACE cuts are independent acquired cluster boundaries.
+    const attached = projected([piece('א', 0), piece('בגד  ', 1, false), piece('הוזח', 6)]);
+    const atomic = projected([piece('א', 0), piece('בגד', 1, false), piece(' ', 4), piece(' ', 5), piece('הוזח', 6)]);
+    for (const line of [attached, atomic]) {
+      const texts = line.placements.filter((placement): placement is TextPlacement => placement.kind === 'text')
+        .sort((a, b) => a.range.start - b.range.start);
+      expect(texts.map(placement => placement.text).join('')).toBe('אבגד  הוזח');
+      const spaces = texts.filter(placement => placement.text === ' ');
+      expect(spaces.map(placement => placement.range)).toEqual([{ start: 4, end: 5 }, { start: 5, end: 6 }]);
+      // 50 pt natural content in a 100 pt band: each source space is5+25.
+      expect(spaces.map(placement => placement.advancePt)).toEqual([30, 30]);
+      expect(spaces.map(placement => placement.clusters[0]!.advancePt)).toEqual([30, 30]);
+      expect(line.bounds.widthPt).toBe(100);
+    }
+    expect(atomic).toEqual(attached);
+  });
+
+  it.each([
+    { first: 'אבXray ', rtl: false },
+    { first: 'אבXray ', rtl: true },
+    // The decimal interior is now uniform; its terminal period still keeps
+    // the numeric word mixed. Plain 12.5 is covered by the production tab test.
+    { first: '12.5. ', rtl: true },
+  ])('keeps the whole segments of a line with mixed visible islands ($first, rtl=$rtl)', ({ first, rtl }) => {
+    const piece = (text: string, start: number, marked: boolean) => ({
+      ...measuredText(text, start, text.length * 5, marked), rtl: marked,
+      clusters: [...text].map((_character, index) => ({
+        range: { start: start + index, end: start + index + 1 },
+        offset: { xPt: index * 5, yPt: 0 }, advancePt: 5,
+      })),
+    });
+    const segments = [piece(first, 0, rtl), piece('Yoke ', first.length, rtl), piece('טקסט', first.length + 5, true)];
+    const line = planLine({
+      paragraphXPt: 0, availableWidthPt: 150, alignment: 'both', baseRtl: true,
+      isFirstLine: true, isLastLine: false, stretchLastLine: false,
+      line: { range: { start: 0, end: first.length + 9 }, topPt: 0, baselinePt: 8, advancePt: 10,
+        xOffsetPt: 0, availableWidthPt: 150, endsWithBreak: false, segments },
+    });
+    // Paint cannot cut a word of two levels, so no source cell is taken.
+    const placed = line.placements.filter((p): p is TextPlacement => p.kind === 'text');
+    expect(placed.sort((a, b) => a.range.start - b.range.start).map(p => p.text)).toEqual([first, 'Yoke ', 'טקסט']);
+  });
+
+  it.each([0, 5])('spreads a distribute RTL line by its visible prefix with a %s pt source-tail SPACE', (spaceAdvancePt) => {
+    const piece = (text: string, start: number) => ({
+      ...measuredText(text, start, [...text].reduce((sum, char) => sum + (char === ' ' ? spaceAdvancePt : 5), 0), true), rtl: true,
+      clusters: [...text].map((_character, index) => ({
+        range: { start: start + index, end: start + index + 1 },
+        offset: { xPt: index * 5, yPt: 0 }, advancePt: text[index] === ' ' ? spaceAdvancePt : 5,
+      })),
+    });
+    const segments = [piece('אבגד ', 0), piece('הוזח ', 5)];
+    const project = (legacy: boolean) => planLine({
+      paragraphXPt: 0, availableWidthPt: 100, alignment: 'distribute', baseRtl: true,
+      runDirectionUnauthored: legacy, isFirstLine: true, isLastLine: true, stretchLastLine: true,
+      lineEndJustificationBeforeMode15: false,
+      line: { range: { start: 0, end: 10 }, topPt: 0, baselinePt: 8, advancePt: 10,
+        xOffsetPt: 0, availableWidthPt: 100, endsWithBreak: false, segments },
+    });
+    // WORD_RTL_LINE_END_SPACE_HANGS: the line-end SPACE hangs past the end
+    // (left) edge, and the visible words spread over the whole band.
+    const texts = project(false).placements.filter((p): p is TextPlacement => p.kind === 'text');
+    const visible = texts.filter((p) => p.text.trim() !== '');
+    expect(Math.min(...visible.map((p) => p.bounds.xPt))).toBeCloseTo(0, 6);
+    expect(Math.max(...visible.map((p) => p.bounds.xPt + p.bounds.widthPt))).toBeCloseTo(100, 6);
+    const tail = texts.find((p) => p.range.start === 9)!;
+    expect(tail.bounds.xPt + tail.bounds.widthPt).toBeLessThanOrEqual(1e-6);
+  });
+
+  it('preserves a contextual operation when a space cut would remove a visible head across NBSP', () => {
+    const value = 'אבגד \u00a0הוזח';
+    const base = measuredText(value, 0, value.length * 5, true);
+    const segment = {
+      ...base,
+      clusters: [...value].map((_character, index) => ({
+        range: { start: index, end: index + 1 }, offset: { xPt: index * 5, yPt: 0 }, advancePt: 5,
+      })),
+      basePaintOps: [{ ...base.basePaintOps[0]!,
+        inkBounds: { xMinPt: 0, xMaxPt: 50, ascentPt: 8, descentPt: 2 },
+      }],
+    };
+    const projected = (before15: boolean) => planLine({
+      paragraphXPt: 0, availableWidthPt: 100, alignment: 'distribute', baseRtl: true,
+      isFirstLine: true, isLastLine: true, stretchLastLine: true,
+      lineEndJustificationBeforeMode15: before15,
+      line: { range: segment.range, topPt: 0, baselinePt: 8, advancePt: 10,
+        xOffsetPt: 0, availableWidthPt: 100, endsWithBreak: false, segments: [segment] },
+    });
+    // In this bounded RTL class both versions use the same legacy word
+    // allocator/order. The pre15 character-topology gate supplies its old path.
+    const legacy = projected(true);
+    const current = projected(false);
+    expect(current).toEqual(legacy);
+    const text = current.placements.filter((placement): placement is TextPlacement => placement.kind === 'text');
+    expect(text.map(placement => placement.text).join('')).toBe(value);
+    let cursor = 0;
+    for (const operation of text.flatMap(placement => placement.paintOps)) {
+      expect(operation.range.start).toBe(cursor);
+      expect(operation.text).toBe(value.slice(operation.range.start, operation.range.end));
+      cursor = operation.range.end;
+    }
+    expect(cursor).toBe(value.length);
+  });
+
+  it.each(['a😀 b  c', `a${' '.repeat(50_000)}b`])(
+    'projects retained proportional gaps through clusters and contextual paint ops in one sweep', (value) => {
+      let utf16 = 0;
+      let xPt = 0;
+      let spaceIndex = 0;
+      const spaceWidths = new Map<number, number>();
+      const clusters = [...value].map((character, cpIndex) => {
+        const advancePt = character === ' ' ? 2 + (spaceIndex++ % 3) : 3;
+        if (character === ' ') spaceWidths.set(cpIndex, advancePt);
+        const cluster = {
+          range: { start: utf16, end: utf16 + character.length },
+          offset: { xPt, yPt: 0 }, advancePt,
+        };
+        utf16 += character.length;
+        xPt += advancePt;
+        return cluster;
+      });
+      const segment = { ...measuredText(value, 0, xPt), clusters };
+      // The small case crosses op, surrogate and unequal-gap boundaries. The
+      // large case exposes a rescan per gap without a flaky timing threshold.
+      if (value.length < 20) {
+        segment.basePaintOps = [
+          { ...segment.basePaintOps[0]!, text: value.slice(0, 4), range: { start: 0, end: 4 } },
+          { ...segment.basePaintOps[0]!, text: value.slice(4), range: { start: 4, end: value.length },
+            offset: { xPt: clusters[3]!.offset.xPt, yPt: 0 } },
+        ];
+      }
+      const model = lineGapModel([{ text: value, widthPx: xPt, spacePx: 0, spaceWidths }]);
+      const slack = model.S / 8;
+      const line = planLine({
+        paragraphXPt: 0, availableWidthPt: xPt + slack,
+        alignment: 'both', baseRtl: false,
+        isFirstLine: true, isLastLine: false, stretchLastLine: false,
+        line: {
+          range: segment.range, topPt: 0, baselinePt: 10, advancePt: 12,
+          xOffsetPt: 0, availableWidthPt: xPt + slack, endsWithBreak: false,
+          justifiedCompressionPt: 0, gapPlan: model,
+          segments: [segment],
+        },
+      });
+      const placement = line.placements[0];
+      if (placement?.kind !== 'text') throw new Error('Expected retained text');
+      const characters = [...value];
+      let deltaPt = 0;
+      for (let i = 0; i < clusters.length; i++) {
+        const previous = characters[i - 1];
+        if (previous === ' ') deltaPt += clusters[i - 1]!.advancePt / 8;
+        expect(placement.clusters[i]!.offset.xPt).toBe(clusters[i]!.offset.xPt + deltaPt);
+      }
+      expect(placement.advancePt).toBe(xPt + slack);
+      expect(placement.paintOps.map(op => op.text).join('')).toBe(value);
+      // Independent small reference can afford repeated scans; the stress
+      // expectation above is incremental to keep the test itself linear.
+      if (value.length < 20) {
+        for (const op of placement.paintOps) {
+          const before = clusters.filter(c => c.range.end <= op.range.start
+            && value.slice(c.range.start, c.range.end) === ' ')
+            .reduce((sum, c) => sum + c.advancePt / 8, 0);
+          const natural = clusters.find(c => c.range.start === op.range.start)!;
+          expect(op.offset.xPt).toBe(natural.offset.xPt + before);
+        }
+      }
+    },
+  );
+
+  it('paints a line whose gaps give less than its fit took', () => {
+    const segment = measuredText('abcd', 0, 40);
+    const line = planLine({
+      paragraphXPt: 0, availableWidthPt: 38,
+      alignment: 'both', baseRtl: false,
+      isFirstLine: true, isLastLine: false, stretchLastLine: false,
+      line: {
+        range: segment.range, topPt: 0, baselinePt: 10, advancePt: 12,
+        xOffsetPt: 0, availableWidthPt: 38, endsWithBreak: false,
+        justifiedCompressionPt: 2, gapPlan: lineGapModel([{ text: 'abcd', widthPx: 40, spacePx: 0 }]),
+        segments: [segment],
+      },
+    });
+    expect(line.placements.map(placement => placement.kind === 'text' && [placement.origin.xPt, placement.advancePt])).toEqual([[0, 40]]);
+  });
+
   it.each([
     ['left', false, [10, 30]],
     ['center', false, [40, 60]],
@@ -2044,12 +3218,42 @@ describe('planLine visual geometry', () => {
       },
     });
 
+    // A justified line widens only gaps after its last tab, soft-wrapped lines
+    // included (WORD_ALIGNED_TAB_CELL_FIT_BACK); 'b' alone offers none.
     expect(line.placements).toEqual([
       expect.objectContaining({ kind: 'text', text: 'a ', origin: { xPt: 0, yPt: 10 } }),
-      expect.objectContaining({ kind: 'tab', advancePt: 10, bounds: expect.objectContaining({ xPt: 40 }) }),
-      expect.objectContaining({ kind: 'text', text: 'b', origin: { xPt: 50, yPt: 10 } }),
+      expect.objectContaining({ kind: 'tab', advancePt: 10, bounds: expect.objectContaining({ xPt: 10 }) }),
+      expect.objectContaining({ kind: 'text', text: 'b', origin: { xPt: 20, yPt: 10 } }),
     ]);
     expect(() => stableFingerprint('planned-line', line)).not.toThrow();
+  });
+
+  // WORD_ALIGNED_TAB_CELL_FIT_BACK: a cell fitted with no gap takes the room
+  // its unjustified line leaves, up to the stop-aligned gap; a justified line
+  // that has gaps after the tab spreads them and keeps the gap empty.
+  it.each([
+    { alignment: 'left' as const, cellX: 35 },
+    { alignment: 'both' as const, cellX: 10 },
+  ])('resolves a fitted-back aligned tab gap under jc=$alignment', ({ alignment, cellX }) => {
+    const line = planLine({
+      paragraphXPt: 0, availableWidthPt: 60, alignment, baseRtl: false,
+      isFirstLine: false, isLastLine: false, stretchLastLine: false,
+      line: {
+        range: { start: 0, end: 7 }, topPt: 0, baselinePt: 10, advancePt: 12,
+        xOffsetPt: 0, availableWidthPt: 60, endsWithBreak: false,
+        segments: [
+          measuredText('a', 0, 10),
+          { kind: 'tab', range: { start: 1, end: 2 }, measuredWidthPt: 0, leader: 'none', fontSizePt: 10, alignedGapLimitPt: 25 },
+          measuredText('bb ', 2, 15),
+          measuredText('cc', 5, 10),
+        ],
+      },
+    });
+    const texts = line.placements.filter((placement) => placement.kind === 'text');
+    // jc=left: the 25 pt slack all goes to the gap, so the cell starts at 35 pt;
+    // jc=both: the gap stays empty and the bb/cc space takes the slack.
+    expect(texts[1]?.origin.xPt).toBe(cellX);
+    expect(texts.at(-1)?.origin.xPt).toBe(50);
   });
 
   it('retains an underline across the full advance of an underlined tab run', () => {
@@ -2170,21 +3374,23 @@ describe('planLine visual geometry', () => {
         ],
       },
     });
-    const placement = line.placements.find((candidate) => candidate.range.start === start);
-    expect(placement?.kind).toBe('text');
-    if (placement?.kind !== 'text') throw new Error('expected retained text placement');
-
-    expect(placement.range).toEqual({ start: 246, end: 250 });
-    expect(placement.paintOps.map((operation) => operation.range)).toEqual([
-      { start: 246, end: 248 },
-      { start: 248, end: 249 },
-      { start: 249, end: 250 },
-    ]);
-    expect(placement.paintOps.map((operation) => operation.text)).toEqual([
-      'نص',
-      ' ',
-      ' ',
-    ]);
+    const owned = line.placements.filter((candidate): candidate is TextPlacement => candidate.kind === 'text'
+      && candidate.range.start >= start && candidate.range.end <= start + value.length)
+      .sort((a, b) => a.range.start - b.range.start);
+    expect(owned.map(placement => placement.text).join('')).toBe(value);
+    // Cell/op packetization may change; the protection is complete,
+    // exactly-once source coverage across visible and zero-ink fragments.
+    let cursor = start;
+    for (const placement of owned) {
+      expect(placement.range.start).toBe(cursor);
+      for (const operation of placement.paintOps) {
+        expect(operation.range.start).toBe(cursor);
+        expect(operation.text).toBe(value.slice(operation.range.start - start, operation.range.end - start));
+        cursor = operation.range.end;
+      }
+      expect(cursor).toBe(placement.range.end);
+    }
+    expect(cursor).toBe(start + value.length);
   });
 
   it('shifts cluster-aligned vertical paint operations during internal justification', () => {
@@ -2578,5 +3784,103 @@ describe('planLine visual geometry', () => {
         ],
       },
     });
+  });
+});
+
+describe('native separator metric participants in the line pipeline', () => {
+  /** Vertical metrics follow the requested size; empty text measures nothing. */
+  const sizedContext = () => {
+    const context = {
+      font: '10px serif', letterSpacing: '0px', fontKerning: 'auto',
+      measureText(text: string) {
+        const px = Number(/([0-9.]+)px/.exec(context.font)?.[1] ?? 10);
+        const extent = text ? 1 : 0;
+        return {
+          width: [...text].length * px / 2,
+          actualBoundingBoxAscent: px * 0.8 * extent, actualBoundingBoxDescent: px * 0.2 * extent,
+          fontBoundingBoxAscent: px * 0.8 * extent, fontBoundingBoxDescent: px * 0.2 * extent,
+        } as TextMetrics;
+      },
+    };
+    return context as unknown as CanvasRenderingContext2D;
+  };
+  const participant = (overrides: Record<string, unknown> = {}) => ({
+    type: 'text', text: '', bold: false, italic: false, underline: false, strikethrough: false,
+    fontSize: 10, color: null, fontFamily: 'serif', isLink: false, background: null,
+    vertAlign: null, hyperlink: null, noteSeparatorCharacter: 'paragraph-mark', ...overrides,
+  });
+  const measure = (run: Record<string, unknown>) => {
+    const context = sizedContext();
+    const services = createLayoutServices({
+      section: {
+        pageWidth: 200, pageHeight: 300, marginTop: 30, marginRight: 20, marginBottom: 30,
+        marginLeft: 20, headerDistance: 15, footerDistance: 15, titlePage: false, evenAndOddHeaders: false,
+      },
+      body: [], headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+    }, { measureContext: context });
+    const paragraph = {
+      type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+      spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+      runs: [run], defaultFontSize: 10,
+    } as unknown as DocParagraph;
+    const environment = {
+      pageIndex: 0, totalPages: 1, documentHasEastAsianText: false,
+      pageWritingMode: 'horizontal-tb', layoutServices: services,
+    } as const;
+    const placement = {
+      startYPt: 0, paragraphXPt: 0, availableWidthPt: 100, maximumYPt: 500, suppressSpaceBefore: false,
+    };
+    const measurer = { context, fontFamilyClasses: {} };
+    const measured = measureParagraph(paragraph, acquisitionContext, placement, measurer, environment);
+    const node = paragraphLayoutFromMeasurement(paragraph as never, {
+      id: 'separator-participant', source, flowDomainId: 'body', ordinaryFlow: true,
+      context: acquisitionContext, placement: measured.placement, measurer, environment, exclusions: [],
+    }, measured);
+    return { line: node.lines[0]!, advancePt: node.advancePt };
+  };
+
+  it('keeps probe vertical metrics and composes an authored raise without advance or ink', () => {
+    const plain = measure(participant());
+    expect(plain.line.placements).toEqual([expect.objectContaining({
+      kind: 'anchor-host', range: { start: 0, end: 0 },
+      bounds: expect.objectContaining({ widthPt: 0 }),
+      sourceMetrics: { ascentPt: 8, descentPt: 2 },
+    })]);
+    expect(plain.line.bounds.widthPt).toBe(0);
+    expect(plain.advancePt).toBeCloseTo(10);
+    // Existing library line-box composition for this controlled fixture (not
+    // an ECMA-376 or Office formula): a 6pt raise of the whole line adds what
+    // the probe's 2pt descent does not hold.
+    expect(measure(participant({ position: 6 })).advancePt).toBeCloseTo(14);
+    // The probe is measured at the reduced size of superscript; its line keeps
+    // the box of the full size (WORD_SUPERSCRIPT_LINE_BOX).
+    const superscript = measure(participant({ vertAlign: 'super' }));
+    expect(superscript.line.placements[0]).toMatchObject({ sourceMetrics: { ascentPt: 5.2, descentPt: 1.3 } });
+    expect(superscript.advancePt).toBeCloseTo(plain.advancePt);
+    // Small caps keep the existing full-size metric policy.
+    expect(measure(participant({ smallCaps: true })).advancePt).toBeCloseTo(plain.advancePt);
+  });
+
+  it('measures the probe at the caller scale without inline advance', () => {
+    const lineAt = (scale: number) => {
+      const context = sizedContext();
+      const services = createLayoutServices({
+        section: {
+          pageWidth: 200, pageHeight: 300, marginTop: 30, marginRight: 20, marginBottom: 30,
+          marginLeft: 20, headerDistance: 15, footerDistance: 15, titlePage: false, evenAndOddHeaders: false,
+        },
+        body: [], headers: { default: null, first: null, even: null },
+        footers: { default: null, first: null, even: null },
+      }, { measureContext: context });
+      const segments = buildSegments([participant({ vertAlign: 'super' })] as never, { layoutServices: services } as never);
+      return layoutLines(context as never, segments, 200 * scale, 0, scale)[0]!;
+    };
+    const unit = lineAt(1);
+    const double = lineAt(2);
+    expect(unit.ascent).toBeGreaterThan(0);
+    expect(double.ascent).toBeCloseTo(unit.ascent * 2);
+    expect(double.descent).toBeCloseTo(unit.descent * 2);
+    expect(double.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0)).toBe(0);
   });
 });

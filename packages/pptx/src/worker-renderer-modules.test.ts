@@ -6,6 +6,7 @@ describe('PPTX worker optional renderer wire', () => {
   it('carries and reconstructs the shared ChartEx module without cloning functions', async () => {
     const request = {
       kind: 'parse',
+  regionalFormat: 'en-US',
       id: 1,
       buffer: new ArrayBuffer(0),
       resourcePolicy: {} as never,

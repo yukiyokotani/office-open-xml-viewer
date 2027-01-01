@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { wordGridLeadingWrapExclusionOverlaps, wordGridLineAdmissionExtentPt } from './body-pagination-compatibility.js';
 import { selectParagraphFragment } from './paragraph-pagination.js';
 import type { LineLayout, ParagraphLayout } from './types.js';
 
@@ -16,7 +17,17 @@ const paragraph = (): ParagraphLayout => ({
   lines: Array.from({ length: 3 }, (_, index) => ({
     range: { start: index, end: index + 1 },
     bounds: { xPt: 0, yPt: index * 10, widthPt: 100, heightPt: 10 },
-    baselinePt: index * 10 + 8, advancePt: 10, placements: [],
+    baselinePt: index * 10 + 8, advancePt: 10,
+    placements: [{
+      kind: 'text', text: 'A', range: { start: index, end: index + 1 },
+      origin: { xPt: 0, yPt: index * 10 + 8 },
+      bounds: { xPt: 0, yPt: index * 10, widthPt: 5, heightPt: 10 },
+      advancePt: 5, clusters: [], paintOps: [],
+      color: { kind: 'default' },
+      fontRoute: { familyList: 'serif', scope: 'native', fingerprint: 'serif' },
+      fontSizePt: 10, fontWeight: 400, fontStyle: 'normal',
+      direction: 'ltr', writingMode: 'horizontal-tb', decorations: [],
+    }],
   })) as LineLayout[],
   borders: [], resources: [], drawings: [], textBoxes: [], events: [], exclusions: [],
 });
@@ -95,7 +106,7 @@ describe('paragraph page-local reserve selection', () => {
       flowBounds: { xPt: 0, yPt: 0, widthPt: 100, heightPt: 10 },
       inkBounds: { xPt: 0, yPt: 0, widthPt: 100, heightPt: 10 },
       advancePt: 10,
-      lines: paragraph().lines.slice(0, 1),
+      lines: paragraph().lines.slice(0, 1).map(line => ({ ...line, placements: [] })),
     };
 
     const selected = selectParagraphFragment(
@@ -112,6 +123,149 @@ describe('paragraph page-local reserve selection', () => {
     expect(selected.nextCursor).toBeNull();
   });
 
+  it.each([
+    // 60 exact 12pt advances from 56.6pt leave a 60pt remainder measured as
+    // 59.999999999999886pt (docx-019-mixed-columns page 2, column 2).
+    ['accumulated binary64 drift', 20 - 1.1368683772161603e-13, 2],
+    ['one EMU, a distinct authored length', 20 - 1 / 12700, 1],
+  ] as const)('decides line fit at layout resolution: %s short', (_label, availablePt, expectedLines) => {
+    const selected = selectParagraphFragment(
+      paragraph(), { boundary: null },
+      splittable([
+        { segIndex: 0, charOffset: 1 },
+        { segIndex: 0, charOffset: 2 },
+        { segIndex: 0, charOffset: 3 },
+      ]),
+      availablePt, 40, true, { keepLines: false, widowControl: false },
+    );
+    expect(selected.fragment?.lines).toHaveLength(expectedLines);
+  });
+
+  // Word's page-fit control r24: shading does not count.
+  it.each([false, true])('admits a continuing grid line while retaining preceding cells, shading=%s', shaded => {
+    const retained = paragraph();
+    const selected = selectParagraphFragment(
+      { ...retained,
+        ...(shaded ? { shading: { color: '#EEEEEE' } } : {}),
+        lines: retained.lines.map(line => ({ ...line, gridAfterLeadingPt: 2 })) },
+      { boundary: null },
+      splittable([
+        { segIndex: 0, charOffset: 1 },
+        { segIndex: 0, charOffset: 2 },
+        { segIndex: 0, charOffset: 3 },
+      ]),
+      18, 40, true,
+      { keepLines: false, widowControl: false, unreservedBodyBottomPt: 18 },
+    );
+    expect(selected.fragment?.lines).toHaveLength(2);
+    expect(selected.fragment?.advancePt).toBe(20);
+    expect(selected.admissionExtentPt).toBe(18);
+    expect(selected.nextCursor?.boundary).toEqual({ segIndex: 0, charOffset: 2 });
+  });
+
+  it('admits a visible grid prefix even when the following break line is blank', () => {
+    const retained = twoLineParagraph(0);
+    const selected = selectParagraphFragment({
+      ...retained,
+      lines: retained.lines.map((line, index) => ({
+        ...line, gridAfterLeadingPt: 2,
+        placements: index === 0 ? line.placements : [],
+      })),
+    }, { boundary: null }, splittable(twoLineBoundaries), 8, 40, true, {
+      keepLines: false, widowControl: false, unreservedBodyBottomPt: 8,
+    });
+    expect(selected.fragment?.lines).toHaveLength(1);
+    expect(selected.admissionExtentPt).toBe(8);
+    expect(selected.nextCursor?.boundary).toEqual(twoLineBoundaries[0]);
+  });
+
+  it.each([
+    ['candidate note band', 18, 2, false],
+    ['existing reservation or shortened column', undefined, 0, false],
+    ['bottom wrap exclusion', 18, 0, true],
+  ] as const)('charges continuing grid cells against a %s', (_label, bodyBottomPt, reservePt, excluded) => {
+    const retained = paragraph();
+    const selected = selectParagraphFragment({
+      ...retained,
+      lines: retained.lines.map(line => ({ ...line, gridAfterLeadingPt: 2 })),
+      exclusions: excluded ? [{ id: 'bottom', wrap: 'topAndBottom',
+        bounds: { xPt: 0, yPt: 17, widthPt: 100, heightPt: 1 }, polygon: [] }] : [],
+    }, { boundary: { segIndex: 0, charOffset: 0 } }, splittable([
+      { segIndex: 0, charOffset: 1 },
+      { segIndex: 0, charOffset: 2 },
+      { segIndex: 0, charOffset: 3 },
+    ]), 18 + reservePt, 40, true, {
+      keepLines: false, widowControl: false,
+      ...(bodyBottomPt === undefined ? {} : { unreservedBodyBottomPt: bodyBottomPt }),
+    }, () => reservePt);
+    // A discounted second cell would fit exactly, but the retained 20pt
+    // prefix cannot cross a reservation even on a continued paragraph.
+    expect(selected.fragment?.lines).toHaveLength(1);
+    expect(selected.admissionExtentPt).toBe(10);
+    expect(selected.nextCursor?.boundary).toEqual({ segIndex: 0, charOffset: 1 });
+  });
+
+  it.each([[4, 8, 'page'], [17, 10, 'page'], [14, 10, 'host']] as const)('checks exclusions at the keep-next successor position for exclusion top %s, extent %s, owner %s', (exclusionTop, expectedExtent, verticalOwnership) => {
+    const retained = paragraph();
+    const successor = {
+      ...retained,
+      flowBounds: { ...retained.flowBounds, yPt: 10 },
+      lines: [{
+        ...retained.lines[0],
+        bounds: { ...retained.lines[0]!.bounds, yPt: 10 },
+        gridAfterLeadingPt: 2,
+      }],
+      exclusions: [{ id: 'float', wrap: 'topAndBottom' as const, verticalOwnership,
+        bounds: { xPt: 0, yPt: exclusionTop, widthPt: 100, heightPt: 5 }, polygon: [] }],
+    };
+    // The successor starts after a 10pt heading. A page-owned exclusion
+    // ending at 9pt is above it; a host-owned exclusion starts at y=14.
+    expect(wordGridLineAdmissionExtentPt(successor, true, 10, 18)).toBe(expectedExtent);
+  });
+
+  it('lets a mode-15 float beside the trailing line keep the grid relief', () => {
+    const retained = paragraph();
+    const candidate = {
+      ...retained,
+      lines: [{ ...retained.lines[0], gridAfterLeadingPt: 2 }],
+      exclusions: [{ id: 'float', wrap: 'square' as const,
+        bounds: { xPt: 0, yPt: 0, widthPt: 40, heightPt: 9 }, polygon: [] }],
+    };
+    // word-grid-line-content-fit-admission: the mode-15 flag keeps the relief.
+    expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9)).toBe(10);
+    expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9, 0, true)).toBe(8);
+  });
+
+  it('counts a float starting at the body bottom beside the line cell', () => {
+    const retained = paragraph();
+    const candidate = {
+      ...retained,
+      lines: [{ ...retained.lines[0], gridAfterLeadingPt: 2 }],
+      exclusions: [{ id: 'float', wrap: 'square' as const,
+        bounds: { xPt: 0, yPt: 9, widthPt: 40, heightPt: 20 }, polygon: [] }],
+    };
+    // Body bottom 9pt, cell 0-10pt: the band is the whole cell
+    // (word-grid-line-content-fit-admission).
+    expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 9)).toBe(10);
+  });
+
+  it.each(['paragraph', 'line', 'text', 'glyph'] as const)(
+    'charges the full cell for an unknown %s paint capability', owner => {
+      const retained = verticalEdgeParagraph('horizontal-tb', 8, undefined, 2);
+      const line = { ...retained.lines[0]!, gridAfterLeadingPt: 2 };
+      const candidate = { ...retained, lines: [line] };
+      expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 18)).toBe(8);
+      // New retained paint must be reviewed before it joins the plain-text
+      // observation, even when an older admission implementation cannot paint it.
+      Object.assign(owner === 'paragraph' ? candidate
+        : owner === 'line' ? line
+          : owner === 'text' ? line.placements[0]!
+            : (line.placements[0]! as import('./types.js').TextPlacement).paintOps[0]!,
+      { futureDecoration: {} });
+      expect(wordGridLineAdmissionExtentPt(candidate, true, 10, 18)).toBe(10);
+    },
+  );
+
   it('fails closed when a splittable retained paragraph lacks a continuation boundary', () => {
     expect(() => selectParagraphFragment(
       paragraph(),
@@ -124,7 +278,8 @@ describe('paragraph page-local reserve selection', () => {
     )).toThrow(/align with retained lines/i);
   });
 
-  it('admits a vertical-rl final visible baseline when only the retained line box crosses the block end', () => {
+  it('relocates a vertical-rl final text line whose retained line box crosses the block end', () => {
+    // WORD_VERTICAL_RL_FINAL_LINE_BASELINE_ADMISSION.
     const selected = selectParagraphFragment(
       verticalEdgeParagraph('vertical-rl', 17.5),
       { boundary: null }, splittable([{ segIndex: 0, charOffset: 1 }]),
@@ -132,12 +287,10 @@ describe('paragraph page-local reserve selection', () => {
       { keepLines: false, widowControl: false, writingMode: 'vertical-rl' },
     );
 
-    expect(selected.fragment?.lines).toHaveLength(1);
-    expect(selected.fragment?.advancePt).toBe(25);
     expect(selected).toMatchObject({
-      nextCursor: null,
-      requiresFreshFlowRegion: false,
-      admittedBlockExtentPt: 20,
+      fragment: null,
+      nextCursor: { boundary: null },
+      requiresFreshFlowRegion: true,
     });
   });
 
@@ -332,7 +485,6 @@ describe('paragraph page-local reserve selection', () => {
         { segIndex: 0, charOffset: 3 },
       ]), 40, 40, false, { keepLines: false, widowControl: false },
       (fragment) => fragment.lines.length >= 2 ? 10 : 0,
-      undefined,
       (reservePt) => reservePt <= 5,
     );
 
@@ -340,21 +492,66 @@ describe('paragraph page-local reserve selection', () => {
     expect(selected.additionalReservePt).toBe(0);
   });
 
-  it('carries the uniform ruby advance into the exact next source cursor', () => {
+  it('carries the exact next source cursor', () => {
     const selected = selectParagraphFragment(
       paragraph(), { boundary: null }, splittable([
         { segIndex: 0, charOffset: 1 },
         { segIndex: 0, charOffset: 2 },
         { segIndex: 0, charOffset: 3 },
       ]), 15, 40, false, { keepLines: false, widowControl: false },
-      undefined,
-      30,
     );
 
     expect(selected.nextCursor).toEqual({
       boundary: { segIndex: 0, charOffset: 1 },
       sourceRangeStart: 1,
-      uniformRubyAdvancePt: 30,
+      wholeParagraphHasPlacements: true,
     });
+  });
+
+  it('keeps an anchor-line limit when completion has a smaller reserve than its prefix', () => {
+    const retained = twoLineParagraph(0);
+    const selected = selectParagraphFragment(
+      retained, { boundary: null }, splittable(twoLineBoundaries),
+      40, 80, true, { keepLines: false, widowControl: false, lineEndLimit: 1 },
+      (fragment) => fragment.continuation?.continuesOnNext ? 46 : 16,
+    );
+    expect(selected.fragment).toBeNull();
+    expect(selected.requiresFreshFlowRegion).toBe(true);
+  });
+
+  it('finalizes a completing continuation through the source slice metadata', () => {
+    const retained = twoLineParagraph(0);
+    const resumed = { ...retained, lines: retained.lines.map((line, index) => ({
+      ...line, range: { start: 4 + index, end: 5 + index },
+    })) };
+    const selected = selectParagraphFragment(
+      resumed, { boundary: { segIndex: 0, charOffset: 4 }, sourceRangeStart: 4 },
+      splittable([{ segIndex: 0, charOffset: 5 }, { segIndex: 0, charOffset: 6 }]), 40, 80, true,
+      { keepLines: false, widowControl: false },
+      (fragment) => fragment.continuation?.continuesOnNext ? 46 : 16,
+    );
+    expect(selected.fragment?.continuation?.continuesFromPrevious).toBe(true);
+    expect(selected.fragment?.continuation?.continuesOnNext).toBe(false);
+    expect(selected.fragment?.lines.map(line => line.range)).toEqual([{ start: 4, end: 5 }, { start: 5, end: 6 }]);
+    expect(selected.nextCursor).toBeNull();
+    expect(selected.additionalReservePt).toBe(16);
+  });
+});
+
+describe('grid leading relief beside wrap exclusions (WORD_GRID_LINE_CONTENT_FIT_ADMISSION)', () => {
+  // A trailing empty mark's cell at 752-772pt in a 72-540pt column.
+  const paragraph = (yPt: number, heightPt: number, xPt = 72) => ({
+    flowBounds: { xPt: 72, yPt: 752, widthPt: 468, heightPt: 20 },
+    exclusions: [{ id: 'float', wrap: 'square' as const,
+      bounds: { xPt, yPt, widthPt: 200, heightPt }, polygon: [] }],
+  });
+  it('keeps the relief for a float higher on the page', () => {
+    expect(wordGridLeadingWrapExclusionOverlaps(paragraph(150, 100), 752, 772)).toBe(false);
+  });
+  it('cancels the relief for a float beside the mark', () => {
+    expect(wordGridLeadingWrapExclusionOverlaps(paragraph(700, 60), 752, 772)).toBe(true);
+  });
+  it('keeps the relief for a float beside the band but outside the column', () => {
+    expect(wordGridLeadingWrapExclusionOverlaps(paragraph(700, 60, 560), 752, 772)).toBe(false);
   });
 });

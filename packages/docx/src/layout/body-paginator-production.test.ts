@@ -143,19 +143,21 @@ const bodyOwner = () => ({
   pageBordersAuthored: false, pageBorders: null,
   pageLayout: {
     physicalGeometry: section.geometry, columns: null, textDirection: 'lrTb' as const,
-    gutterPt: 0, rtlGutter: false, mirrorMargins: false, gutterAtTop: false,
+    gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false, gutterAtTop: false,
     bookFoldPrinting: false, bookFoldRevPrinting: false, printTwoOnOne: false,
   },
 });
 
 describe('canonical body producer', () => {
+  // Windows Word 16.0.20430 trr3 family C: empty and visible headings
+  // suppress before-spacing after automatic overflow (modes 14/15, keepNext off/on).
   it.each([
-    { kind: 'visible text', inkless: false, onlyVisibleText: true, expectedTopPt: 10 },
-    { kind: 'image only', inkless: false, onlyVisibleText: false, expectedTopPt: 16 },
-    { kind: 'mixed text and object', inkless: false, onlyVisibleText: false, expectedTopPt: 16 },
-    { kind: 'empty mark', inkless: true, onlyVisibleText: false, expectedTopPt: 16 },
-    { kind: 'unknown source', inkless: false, onlyVisibleText: undefined, expectedTopPt: 16 },
-  ])('suppresses automatic page-top spacing only for established $kind', ({ inkless, onlyVisibleText, expectedTopPt }) => {
+    { kind: 'visible text', inkless: false, onlyTextualContent: true, expectedTopPt: 10 },
+    { kind: 'inline picture', inkless: false, onlyTextualContent: false, pictures: true, expectedTopPt: 10 },
+    { kind: 'mixed text and object', inkless: false, onlyTextualContent: false, expectedTopPt: 16 },
+    { kind: 'empty mark', inkless: true, onlyTextualContent: false, expectedTopPt: 10 },
+    { kind: 'unknown source', inkless: false, onlyTextualContent: undefined, expectedTopPt: 16 },
+  ])('suppresses automatic page-top spacing only for established $kind', ({ inkless, onlyTextualContent, pictures, expectedTopPt }) => {
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -199,7 +201,8 @@ describe('canonical body producer', () => {
           spaceBeforePt: index === 4 ? 6 : 0, spaceAfterPt: 0,
           contextualSpacing: false, styleId: null,
           inkless: index === 4 && inkless,
-          ...(index === 4 && onlyVisibleText !== undefined ? { onlyVisibleText } : {}),
+          ...(index === 4 && onlyTextualContent !== undefined ? { onlyTextualContent } : {}),
+          ...(index === 4 && pictures ? { onlyTextAndPictures: true as const } : {}),
         },
       })),
     }, services, { currentDateMs: 0 });
@@ -207,6 +210,199 @@ describe('canonical body producer', () => {
     expect(layout.pages.map((page) => page.layers.body.map((node) => node.source.path[0])))
       .toEqual([[0, 1, 2, 3], [4]]);
     expect(layout.pages[1]!.layers.body[0]!.flowBounds.yPt).toBe(expectedTopPt);
+  });
+
+  // docx-019-mixed-columns (Word for Microsoft 365, Windows and macOS PDF
+  // exports): a text paragraph with 12pt before that overflows into column 2
+  // starts on the same line as column 1. word-automatic-column-top-spacing.
+  // The column-break case only checks that an authored break opens no
+  // automatic column start; it is not a Word measurement.
+  it.each([
+    { kind: 'automatic overflow', columnBreak: false, keepNext: false, expectedTopPt: 10 },
+    { kind: 'automatic overflow of a keep-with-next set', columnBreak: false, keepNext: true, expectedTopPt: 10 },
+    { kind: 'authored column break', columnBreak: true, keepNext: false, expectedTopPt: 16 },
+  ])('suppresses column-top spacing only after $kind', ({ columnBreak, keepNext, expectedTopPt }) => {
+    const twoColumnSection: SectionLayoutContext = {
+      ...section,
+      columns: [{ xPt: 10, wPt: 80 }, { xPt: 110, wPt: 80 }],
+    };
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: ({ input, location, suppressSpaceBefore }) => {
+          const beforePt = input.source.path[0] === 5 && !suppressSpaceBefore ? 6 : 0;
+          const retained = paragraph(`p${input.source.path[0]}`, input.source, 15);
+          return {
+            layout: {
+              ...retained,
+              flowBounds: { ...retained.flowBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
+              inkBounds: { ...retained.inkBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
+              spacing: { beforePt, afterPt: 0 },
+              advancePt: 15 + beforePt,
+            },
+            blockExtentPt: 15 + beforePt,
+            fragmentation: { kind: 'indivisible' },
+          };
+        },
+        measureTable: () => { throw new Error('unused'); },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const owner = {
+      ...bodyOwner(),
+      context: twoColumnSection,
+      pageLayout: {
+        ...bodyOwner().pageLayout,
+        columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] },
+      },
+    };
+    const block = (index: number) => ({
+      kind: 'body-block' as const,
+      block: {
+        kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
+        keepLines: false, keepNext: keepNext && index === 5, widowControl: true,
+        spaceBeforePt: index === 5 ? 6 : 0, spaceAfterPt: 0,
+        contextualSpacing: false, styleId: null,
+        // The keep set's leader is not text-only, so only the keep-with-next
+        // branch can suppress its spacing.
+        onlyTextualContent: !(keepNext && index === 5),
+      },
+    });
+    // Column 1 holds four 15pt paragraphs (60 of 80pt); paragraph 5 needs 21pt.
+    const layout = paginateBody({
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: owner,
+      sequence: [
+        block(0), block(1), block(2), block(3),
+        ...(columnBreak
+          ? [{ kind: 'authored-break' as const, source: source(4), break: 'column' as const,
+            origin: 'authored' as const, sameSourceParagraphAsPrevious: false }]
+          : []),
+        block(5),
+        ...(keepNext ? [block(6)] : []),
+      ],
+    } as unknown as BodyLayoutInput, services, { currentDateMs: 0 });
+
+    expect(layout.pages).toHaveLength(1);
+    const moved = layout.pages[0]!.layers.body.find((node) => node.source.path[0] === 5)!;
+    expect(moved.flowBounds.xPt).toBe(110);
+    expect(moved.flowBounds.yPt).toBe(expectedTopPt);
+  });
+
+  // word-automatic-column-top-spacing: a column top is a page top only when
+  // the column region starts at the page's body top. A two-column region that
+  // a continuous section opens below one-column text keeps the space before
+  // of the paragraph that overflow moves into column 2, for a text paragraph,
+  // an empty mark and a keep-with-next set alike. The keep-with-next heading
+  // fits column 1 on its own (16 of the 20pt left); only with its 15pt
+  // successor does the set overflow, so the keep-set relocation moves both.
+  it.each([
+    { kind: 'text paragraph', inkless: false, keepNext: false },
+    { kind: 'empty mark', inkless: true, keepNext: false },
+    { kind: 'keep-with-next set', inkless: false, keepNext: true },
+  ])('keeps column-top spacing of a $kind in a region opened below page content', ({ inkless, keepNext }) => {
+    const heightOf = (index: number) => (keepNext && index === 5 ? 10 : 15);
+    const twoColumnSection: SectionLayoutContext = {
+      ...section,
+      columns: [{ xPt: 10, wPt: 80 }, { xPt: 110, wPt: 80 }],
+    };
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: ({ input, location, suppressSpaceBefore }) => {
+          const beforePt = input.source.path[0] === 5 && !suppressSpaceBefore ? 6 : 0;
+          const heightPt = heightOf(input.source.path[0]!);
+          const retained = paragraph(`p${input.source.path[0]}`, input.source, heightPt);
+          return {
+            layout: {
+              ...retained,
+              flowBounds: { ...retained.flowBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
+              inkBounds: { ...retained.inkBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
+              spacing: { beforePt, afterPt: 0 },
+              advancePt: heightPt + beforePt,
+            },
+            blockExtentPt: heightPt + beforePt,
+            fragmentation: { kind: 'indivisible' },
+          };
+        },
+        measureTable: () => { throw new Error('unused'); },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: ({ input }) => {
+          const extentPt = input.source.path[0] === 6 ? heightOf(6) : 0;
+          return { fullExtentPt: extentPt, leadContentExtentPt: extentPt };
+        },
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const owner = (id: string, context: SectionLayoutContext, startType: 'continuous' | 'nextPage') => ({
+      sectionOccurrenceId: id, source: source(9), startType, context,
+      pageNumbering: { start: null, format: null }, titlePage: false, evenAndOddHeaders: false,
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      pageBordersAuthored: false, pageBorders: null,
+      pageLayout: {
+        physicalGeometry: context.geometry, columns: context === twoColumnSection
+          ? { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] }
+          : null,
+        textDirection: 'lrTb', gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false,
+        gutterAtTop: false, bookFoldPrinting: false, bookFoldRevPrinting: false,
+        printTwoOnOne: false,
+      },
+    });
+    const block = (index: number) => ({
+      kind: 'body-block' as const,
+      block: {
+        kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
+        keepLines: false, keepNext: keepNext && index === 5, widowControl: true,
+        spaceBeforePt: index === 5 ? 6 : 0, spaceAfterPt: 0,
+        contextualSpacing: false, styleId: null,
+        onlyTextualContent: true,
+        ...(inkless && index === 5 ? { inkless: true } : {}),
+      },
+    });
+    // The one-column paragraph 0 takes 10..25pt, so the two-column region
+    // starts at 25pt. Column 1 holds four 15pt paragraphs (60 of 65pt) and
+    // paragraph 5 needs 21pt; or, for the keep set, three (45pt), and the
+    // 16pt heading with its 15pt successor needs 31 of the 20pt left.
+    const layout = paginateBody({
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: owner('section:intro', section, 'nextPage'),
+      sequence: [
+        block(0),
+        { kind: 'begin-section', source: source(8), section: owner('section:columns', twoColumnSection, 'continuous') },
+        block(1), block(2), block(3),
+        ...(keepNext ? [block(5), block(6)] : [block(4), block(5)]),
+      ],
+    } as unknown as BodyLayoutInput, services, { currentDateMs: 0 });
+
+    expect(layout.pages).toHaveLength(1);
+    const nodes = layout.pages[0]!.layers.body;
+    expect(nodes.find((node) => node.source.path[0] === 1)!.flowBounds.yPt).toBe(25);
+    const moved = nodes.find((node) => node.source.path[0] === 5)!;
+    expect(moved.flowBounds.xPt).toBe(110);
+    expect(moved.flowBounds.yPt).toBe(31);
+    if (keepNext) {
+      const successor = nodes.find((node) => node.source.path[0] === 6)!;
+      expect([successor.flowBounds.xPt, successor.flowBounds.yPt]).toEqual([110, 41]);
+    }
   });
 
   it('prescans an anchored successor only on the final hidden-overflow page', () => {
@@ -466,7 +662,7 @@ describe('canonical body producer', () => {
       pageBordersAuthored: false, pageBorders: null,
       pageLayout: {
         physicalGeometry: section.geometry, columns: null, textDirection: 'lrTb',
-        gutterPt: 0, rtlGutter: false, mirrorMargins: false, gutterAtTop: false,
+        gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false, gutterAtTop: false,
         bookFoldPrinting: false, bookFoldRevPrinting: false, printTwoOnOne: false,
       },
     };
@@ -608,113 +804,11 @@ describe('canonical body producer', () => {
     expect(first!.flowBounds.yPt + first!.flowBounds.heightPt).toBe(second!.flowBounds.yPt);
   });
 
-  it('retains endnotes after terminal body flow in authored order', () => {
-    const services = Object.freeze({
-      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
-    }) as LayoutServices;
-    attachBodyLayoutKernel(services, {
-      openBodyLayoutSession: () => ({
-        hasPaginationFields: false,
-        measureParagraph: ({ input }) => ({
-          layout: paragraphWithEndnotes('body', input.source, 20, ['end-1', 'end-2']),
-          blockExtentPt: 20,
-          fragmentation: { kind: 'splittable', lineEndBoundaries: [{ segIndex: 0, charOffset: 1 }] },
-        }),
-        measureTable: () => { throw new Error('unused'); },
-        measureStoryExtent: () => 0,
-        measureFootnoteReserve: ({ referenceIds }) => referenceIds.length * 10,
-        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
-        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
-        resetPageAcquisition: () => undefined,
-        moveAcquisitionCursor: () => undefined,
-        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
-        commitFlowRegistryDelta: () => undefined,
-      }),
-    });
-    const input: BodyLayoutInput = {
-      source: { story: 'body', storyInstance: 'body', path: [] },
-      initialSection: bodyOwner(),
-      sequence: [{
-        kind: 'body-block',
-        block: {
-          kind: 'paragraph', source: source(0), pageBreakBefore: false,
-          keepLines: false, keepNext: false, widowControl: true,
-          spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-        },
-      }],
-      endnoteIds: ['end-1', 'end-2'],
-    };
-
-    const layout = paginateBody(input, services, { currentDateMs: 0 });
-    const page = layout.pages[0]!;
-    const note = page.layers.notes[0]!;
-
-    expect(layout.diagnostics).toEqual([]);
-    expect(note).toMatchObject({
-      kind: 'note',
-      source: { story: 'endnote', storyInstance: 'end-1' },
-      flowDomainId: 'endnotes:page:0',
-      flowBounds: { yPt: 30, heightPt: 20 },
-    });
-    expect(page.flowDomains.find((domain) => domain.kind === 'endnote')?.sectionRegionId)
-      .toBe(page.sectionRegions[0]!.id);
-    expect(page.readingOrder).toEqual([page.layers.body[0]!.id, note.id]);
-  });
-
-  it('reports a retained endnote story that cannot fit the terminal flow region', () => {
-    const services = Object.freeze({
-      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
-    }) as LayoutServices;
-    attachBodyLayoutKernel(services, {
-      openBodyLayoutSession: () => ({
-        hasPaginationFields: false,
-        measureParagraph: ({ input }) => ({
-          layout: paragraphWithFootnote('body', input.source, 20, 'end-1', 'endnote'),
-          blockExtentPt: 20,
-          fragmentation: { kind: 'splittable', lineEndBoundaries: [{ segIndex: 0, charOffset: 1 }] },
-        }),
-        measureTable: () => { throw new Error('unused'); },
-        layoutNotes: () => {
-          throw new NoteCapacityExceededError('endnote', 0, 'endnotes:page:0');
-        },
-        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
-        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
-        resetPageAcquisition: () => undefined,
-        moveAcquisitionCursor: () => undefined,
-        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
-        commitFlowRegistryDelta: () => undefined,
-      }),
-    });
-
-    const layout = paginateBody({
-      source: { story: 'body', storyInstance: 'body', path: [] },
-      initialSection: bodyOwner(),
-      sequence: [{
-        kind: 'body-block',
-        block: {
-          kind: 'paragraph', source: source(0), pageBreakBefore: false,
-          keepLines: false, keepNext: false, widowControl: true,
-          spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-        },
-      }],
-      endnoteIds: ['end-1'],
-    }, services, { currentDateMs: 0 });
-
-    expect(layout.pages[0]!.layers.notes).toEqual([]);
-    expect(layout.diagnostics).toEqual([
-      expect.objectContaining({
-        code: 'UNSUPPORTED_FEATURE',
-        severity: 'error',
-        source: expect.objectContaining({ story: 'endnote', storyInstance: 'end-1' }),
-        message: expect.stringContaining('do not fit the retained terminal flow region'),
-      }),
-    ]);
-  });
-
   it.each([
     new Error('endnote implementation bug'),
+    new NoteCapacityExceededError('endnote', 0, 'endnotes:page:0'),
     new NoteCapacityExceededError('endnote', 1, 'endnotes:page:1'),
-  ])('does not misreport an unrelated failure as the terminal endnote capacity limit', (failure) => {
+  ])('propagates endnote acquisition failures without dropping the story', (failure) => {
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -762,7 +856,7 @@ describe('canonical body producer', () => {
       context: verticalSection,
       pageLayout: {
         ...bodyOwner().pageLayout,
-        physicalGeometry: physicalSectionGeometry(verticalSection.geometry),
+        physicalGeometry: physicalSectionGeometry(verticalSection.geometry, 'vertical-rl'),
         textDirection: 'tbRl' as const,
       },
     };
@@ -866,6 +960,7 @@ describe('canonical body producer', () => {
         textDirection: 'lrTb',
         gutterPt: 0,
         rtlGutter: false,
+        sheetOrientation: 'portrait' as const,
         mirrorMargins: false,
         gutterAtTop: false,
         bookFoldPrinting: false,
@@ -921,7 +1016,7 @@ describe('canonical body producer', () => {
   it.each([
     { name: 'LTR to RTL', outgoingBidi: false, incomingBidi: true },
     { name: 'RTL to LTR', outgoingBidi: true, incomingBidi: false },
-  ])('rejects an overlapping $name nextColumn ownership cutover before page mutation', ({
+  ])('begins an overlapping $name nextColumn ownership cutover on the next page', ({
     outgoingBidi,
     incomingBidi,
   }) => {
@@ -983,6 +1078,7 @@ describe('canonical body producer', () => {
           textDirection: 'lrTb',
           gutterPt: 0,
           rtlGutter: false,
+          sheetOrientation: 'portrait' as const,
           mirrorMargins: false,
           gutterAtTop: false,
           bookFoldPrinting: false,
@@ -993,59 +1089,30 @@ describe('canonical body producer', () => {
     };
     const outgoing = owner('section:outgoing', 'nextPage', outgoingBidi);
     const incoming = owner('section:incoming', 'nextColumn', incomingBidi);
-
-    expect(() => paginateBody({
-      source: { story: 'body', storyInstance: 'body', path: [] },
-      initialSection: outgoing,
-      sequence: [
-        {
-          kind: 'body-block',
-          block: {
-            kind: 'paragraph', source: source(0), pageBreakBefore: false,
-            keepLines: false, keepNext: false, widowControl: true,
-            spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-          },
-        },
-        { kind: 'begin-section', source: source(9), section: incoming },
-      ],
-    }, services, { currentDateMs: 0 })).toThrow(expect.objectContaining({
-      code: 'NEXT_COLUMN_DESTINATION_UNAVAILABLE',
-      reason: 'physical-overlap',
-    }));
-
-    const recovered = paginateBody({
-      source: { story: 'body', storyInstance: 'body', path: [] },
-      initialSection: outgoing,
-      sequence: [
-        {
-          kind: 'body-block',
-          block: {
-            kind: 'paragraph', source: source(0), pageBreakBefore: false,
-            keepLines: false, keepNext: false, widowControl: true,
-            spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-          },
-        },
-        { kind: 'authored-break', source: source(1), break: 'page' },
-        {
-          kind: 'body-block',
-          block: {
-            kind: 'paragraph', source: source(2), pageBreakBefore: false,
-            keepLines: false, keepNext: false, widowControl: true,
-            spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-          },
-        },
-        { kind: 'begin-section', source: source(9), section: incoming },
-      ],
-    }, services, { currentDateMs: 0 });
-
-    expect(recovered.pages).toHaveLength(1);
-    expect(recovered.pages[0]!.pageIndex).toBe(0);
-    expect(recovered.pages[0]!.layers.body.map((node) => node.source.path)).toEqual([[0]]);
-    expect(recovered.diagnostics).toContainEqual(expect.objectContaining({
-      code: 'UNSUPPORTED_FEATURE',
-      severity: 'error',
-      source: source(9),
-    }));
+    const block = (index: number) => ({
+      kind: 'body-block' as const,
+      block: {
+        kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
+        keepLines: false, keepNext: false, widowControl: true,
+        spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
+      },
+    });
+    // No incoming column continues the outgoing successor band on this page
+    // (#2620): the section starts on the next page, on the first page as on
+    // a later one, and nothing after it is left out.
+    for (const [sequence, pathsByPage] of [
+      [[block(0), { kind: 'begin-section' as const, source: source(9), section: incoming }, block(2)], [[[0]], [[2]]]],
+      [[block(0), { kind: 'authored-break' as const, source: source(1), break: 'page' as const }, block(2),
+        { kind: 'begin-section' as const, source: source(9), section: incoming }, block(3)], [[[0]], [[2]], [[3]]]],
+    ] as const) {
+      const layout = paginateBody({
+        source: { story: 'body', storyInstance: 'body', path: [] },
+        initialSection: outgoing,
+        sequence,
+      }, services, { currentDateMs: 0 });
+      expect(layout.pages.map((page) => page.layers.body.map((node) => node.source.path))).toEqual(pathsByPage);
+      expect(layout.diagnostics).not.toContainEqual(expect.objectContaining({ code: 'UNSUPPORTED_FEATURE' }));
+    }
   });
 
   it('keeps pageBreakBefore on the first RTL population column of an empty page', () => {
@@ -1231,7 +1298,7 @@ describe('canonical body producer', () => {
       pageBordersAuthored: false, pageBorders: null,
       pageLayout: {
         physicalGeometry: section.geometry, columns: null, textDirection: 'lrTb',
-        gutterPt: 0, rtlGutter: false, mirrorMargins: false, gutterAtTop: false,
+        gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false, gutterAtTop: false,
         bookFoldPrinting: false, bookFoldRevPrinting: false, printTwoOnOne: false,
       },
     };
@@ -1308,7 +1375,182 @@ describe('canonical body producer', () => {
     expect(layout.pages[1]!.layers.body[0]!.id).toContain('tail-slice');
   });
 
-  it('still reports non-convergence for table overshoot beyond floating-point precision', () => {
+  it('admits a table fragment the measurer fits against a region reconstructed from page coordinates', () => {
+    // A table that ends a page exactly: 54.4 pt + 25.6 pt fill the 80 pt body.
+    // The second table's region extent is 90 - (10 + 54.4), which rounds to
+    // 2 ULPs of 25.6 below 25.6: the rounding scales with the page
+    // coordinates, not with their small difference, and the table's bottom
+    // edge agrees with the region end at page-coordinate precision. With no
+    // footnote reserve a retry would repeat the identical request, so the
+    // fit test must admit this drift rather than trip the revisit guard.
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    const requestedExtentsPt: number[] = [];
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: () => { throw new Error('unused'); },
+        measureTable: (request) => {
+          const extentPt = request.input.source.path[0] === 0 ? 54.4 : 25.6;
+          if (request.input.source.path[0] === 1) requestedExtentsPt.push(request.availableBlockExtentPt);
+          if (extentPt > request.availableBlockExtentPt + 0.0001) {
+            return {
+              layout: table('deferred', request.input.source, 0),
+              blockExtentPt: 0,
+              requiresFreshFlowRegion: true,
+            };
+          }
+          return {
+            layout: table(`table-${request.input.source.path[0]}`, request.input.source, extentPt),
+            blockExtentPt: extentPt,
+          };
+        },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const input = {
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: bodyOwner(),
+      sequence: [0, 1].map((index) => ({
+        kind: 'body-block',
+        block: { kind: 'table', source: source(index) },
+      })),
+    } as unknown as BodyLayoutInput;
+
+    const layout = paginateBody(input, services, { currentDateMs: 0 });
+
+    // The region really was reconstructed below the authored extent.
+    expect(requestedExtentsPt[0]).toBeLessThan(25.6);
+    expect(25.6 - requestedExtentsPt[0]!)
+      .toBeGreaterThan(Number.EPSILON * 25.6);
+    expect(layout.pages).toHaveLength(1);
+    expect(layout.pages[0]!.layers.body.map((node) => node.id))
+      .toEqual([expect.stringContaining('table-0'), expect.stringContaining('table-1')]);
+  });
+
+  it.each([
+    ['ordinary', undefined],
+    ['upright', {
+      coordinateSpace: 'upright-physical' as const, xPt: 10, yPt: 10,
+      sectionFlowOwnership: 'host-flow' as const,
+    }],
+  ])('does not admit an %s table whose retained end crosses the region end by one EMU', (_kind, placement) => {
+    // Region 36.1..100.1: the extent rounds to 63.99999999999999 and the
+    // fragment charges 64 pt plus one EMU, the smallest authored length
+    // difference. Its retained end lies one EMU past the region end, beyond
+    // the half-EMU layout resolution, which page containment rejects.
+    // Admission must decide on that retained end, and must do so for
+    // upright placements, which containment does not re-check.
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    const requestedExtentsPt: number[] = [];
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: () => { throw new Error('unused'); },
+        measureTable: (request) => {
+          if (request.input.source.path[0] === 0) {
+            return { layout: table('lead', request.input.source, 26.1), blockExtentPt: 26.1 };
+          }
+          requestedExtentsPt.push(request.availableBlockExtentPt);
+          const extentPt = 64 + 1 / 12700;
+          return {
+            layout: table('boundary', request.input.source, extentPt),
+            blockExtentPt: extentPt,
+            ...(placement ? { placement } : {}),
+          };
+        },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const tallSection: SectionLayoutContext = {
+      ...section,
+      geometry: { ...section.geometry, pageHeight: 110.1 },
+    };
+    const input = {
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: {
+        ...bodyOwner(),
+        context: tallSection,
+        pageLayout: { ...bodyOwner().pageLayout, physicalGeometry: tallSection.geometry },
+      },
+      sequence: [0, 1].map((index) => ({
+        kind: 'body-block',
+        block: { kind: 'table', source: source(index) },
+      })),
+    } as unknown as BodyLayoutInput;
+
+    expect(() => paginateBody(input, services, { currentDateMs: 0 }))
+      .toThrow('Table footnote admission did not converge');
+    expect(requestedExtentsPt[0]).toBe(63.99999999999999);
+  });
+
+  it('overflows a fresh band with an upright table whose grid is wider than the band', () => {
+    // §17.6.20: an upright table charges its grid width as block advance,
+    // which no region reduces. Word keeps such a table on a fresh page,
+    // overflowing (#2409); admission must not report non-convergence.
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: () => { throw new Error('unused'); },
+        measureTable: (request) => {
+          const extentPt = request.freshPageBlockExtentPt + 1;
+          return {
+            layout: table('wide-upright', request.input.source, extentPt),
+            blockExtentPt: extentPt,
+            placement: {
+              coordinateSpace: 'upright-physical' as const, xPt: 10, yPt: 10,
+              sectionFlowOwnership: 'host-flow' as const,
+            },
+          };
+        },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const input = {
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: bodyOwner(),
+      sequence: [{
+        kind: 'body-block',
+        block: { kind: 'table', source: source(0) },
+      }],
+    } as unknown as BodyLayoutInput;
+
+    expect(paginateBody(input, services, { currentDateMs: 0 }).pages).toHaveLength(1);
+  });
+
+  it.each([
+    ['horizontal', undefined],
+  ])('still reports non-convergence for %s table overshoot beyond floating-point precision', (_kind, placement) => {
+    // A fresh-band allocation of ordinary flow larger than the band is
+    // genuine overshoot, not rounding drift: the measurer splits ordinary
+    // tables, so admission must not accept the repeated identical request.
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -1321,6 +1563,7 @@ describe('canonical body producer', () => {
           return {
             layout: table('oversized-slice', request.input.source, extentPt),
             blockExtentPt: extentPt,
+            ...(placement ? { placement } : {}),
             nextCursor: {
               kind: 'table' as const,
               cursor: { rowIndex: 1, rowFragmentIndex: 0, cells: [] },
@@ -1630,6 +1873,189 @@ describe('canonical body producer', () => {
 
     expect(layout.pages.map((page) => page.layers.body.map((node) => node.source.path[0])))
       .toEqual([[0], [1, 2]]);
+  });
+
+  it('accumulates fractional note heights in retained order, independently of reference grouping', () => {
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    const heights = new Map([['a', 0.1], ['b', 0.2], ['c', 0.3]]);
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: ({ input }) => {
+          const ids = input.source.path[0] === 0 ? ['a'] : ['b', 'c'];
+          const layout = paragraphWithFootnote('body', input.source, 10, ids[0]!);
+          const line = layout.lines[0]!;
+          return {
+            layout: { ...layout, lines: [{ ...line, placements: ids.map(id => ({
+              ...line.placements[0]!, noteReference: { kind: 'footnote' as const, id },
+            })) }] },
+            blockExtentPt: 10, fragmentation: { kind: 'indivisible' },
+          };
+        },
+        layoutNotes: request => request.referenceIds.map(id => {
+          const heightPt = heights.get(id)!;
+          const bounds = { ...request.container.bounds, heightPt };
+          return {
+            kind: 'note', id: `footnote:${id}:page:${request.pageIndex}`,
+            source: { story: 'footnote', storyInstance: id, path: [] },
+            flowDomainId: request.container.id, ordinaryFlow: true,
+            flowBounds: bounds, inkBounds: bounds, advancePt: heightPt, separator: [],
+            story: { story: 'footnote', blocks: [], flowBounds: bounds, inkBounds: bounds, advancePt: heightPt, diagnostics: [] },
+          };
+        }),
+        measureTable: () => { throw new Error('unused'); },
+        measureStoryExtent: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 10, leadContentExtentPt: 10 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const layout = paginateBody({
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: bodyOwner(),
+      sequence: [0, 1].map(index => ({
+        kind: 'body-block', block: {
+          kind: 'paragraph', source: source(index), pageBreakBefore: false,
+          keepLines: false, keepNext: false, widowControl: false,
+          spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
+        },
+      })),
+    }, services, { currentDateMs: 0 });
+    expect(layout.pages).toHaveLength(1);
+    const page = layout.pages[0]!;
+    expect(page.layers.notes).toHaveLength(3);
+    expect(page.flowDomains.find(domain => domain.kind === 'footnote')?.logicalBounds.heightPt)
+      .toBe(0.1 + 0.2 + 0.3);
+  });
+
+  it('keeps a reference on its page and paints a long footnote on both pages', () => {
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+      allowFootnoteContinuation: true,
+    }) as LayoutServices;
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: ({ input }) => ({
+          layout: paragraphWithFootnote('body-note', input.source, 60, 'long'),
+          blockExtentPt: 60, fragmentation: { kind: 'indivisible' },
+        }),
+        layoutNotes: (request) => {
+          const noteSource = { story: 'footnote' as const, storyInstance: 'long', path: [0] };
+          const lines = Array.from({ length: 4 }, (_, index) => ({
+            range: { start: index, end: index + 1 },
+            bounds: { xPt: 10, yPt: 6 + index * 10, widthPt: 20, heightPt: 10 },
+            baselinePt: 14 + index * 10, advancePt: 10, placements: [],
+          }));
+          const bounds = { xPt: 10, yPt: 6, widthPt: 180, heightPt: 40 };
+          const noteParagraph = {
+            ...paragraph(`note:${request.pageIndex}`, noteSource, 40),
+            flowBounds: bounds, inkBounds: bounds, lines,
+            flowDomainId: `${request.container.id}:footnote:long`,
+          } as unknown as ParagraphLayout;
+          const noteBounds = { xPt: 10, yPt: 0, widthPt: 180, heightPt: 46 };
+          return [{
+            kind: 'note', id: `footnote:long:page:${request.pageIndex}`,
+            source: { story: 'footnote' as const, storyInstance: 'long', path: [] },
+            flowDomainId: request.container.id, ordinaryFlow: true,
+            flowBounds: noteBounds, inkBounds: noteBounds, advancePt: 46, separator: [],
+            story: {
+              story: 'footnote' as const, blocks: [noteParagraph],
+              flowBounds: bounds, inkBounds: bounds, advancePt: 40, diagnostics: [],
+            },
+          }];
+        },
+        measureTable: () => { throw new Error('unused'); },
+        measureStoryExtent: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 60, leadContentExtentPt: 60 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const layout = paginateBody({
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: bodyOwner(),
+      sequence: [{
+        kind: 'body-block', block: {
+          kind: 'paragraph', source: source(0), pageBreakBefore: false,
+          keepLines: false, keepNext: false, widowControl: false,
+          spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
+        },
+      }],
+    }, services, { currentDateMs: 0 });
+    expect(layout.pages).toHaveLength(2);
+    expect(layout.pages.map(page => page.layers.notes.map(note => note.advancePt)))
+      .toEqual([[16], [36]]);
+    expect(layout.pages.map(page => page.layers.body.length)).toEqual([1, 0]);
+  });
+
+  it.each([0, 16])('places page-bottom notes after all continuous regions with footer extent %s', (footerExtent) => {
+    // ECMA-376 17.11.21 / 17.18.34: pageBottom is the physical page's
+    // reserved body edge, not the end of an earlier continuous section.
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: ({ input }) => ({
+          layout: input.source.path[0] === 2
+            ? paragraphWithFootnote('last-region-note', input.source, 10, 'last')
+            : paragraph(`prior-${input.source.path[0]}`, input.source, 10),
+          blockExtentPt: 10,
+          fragmentation: { kind: 'indivisible' },
+        }),
+        measureTable: () => { throw new Error('unused'); },
+        measureStoryExtent: () => footerExtent,
+        measureFootnoteReserve: () => 10,
+        measureFollowingBlock: () => ({ fullExtentPt: 10, leadContentExtentPt: 10 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const owner = {
+      ...bodyOwner(),
+      footers: { default: { story: 'footer' as const, storyInstance: 'default', path: [] }, first: null, even: null },
+    };
+    const block = (index: number) => ({
+      kind: 'body-block' as const,
+      block: {
+        kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
+        keepLines: false, keepNext: false, widowControl: false,
+        spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
+      },
+    });
+    const incoming = (index: number) => ({
+      kind: 'begin-section' as const, source: source(index),
+      section: { ...owner, sectionOccurrenceId: `section:${index}`, startType: 'continuous' as const },
+    });
+    const layout = paginateBody({
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: owner,
+      sequence: [block(0), incoming(1), block(1), incoming(2), block(2)],
+    }, services, { currentDateMs: 0 });
+    expect(layout.pages).toHaveLength(1);
+    const page = layout.pages[0]!;
+    expect(page.sectionRegions).toHaveLength(3);
+    const lastRegion = page.sectionRegions.at(-1)!;
+    const note = page.layers.notes[0]!;
+    expect(note.flowBounds.yPt + note.flowBounds.heightPt).toBe(lastRegion.blockEndPt);
+    expect(note.flowBounds.yPt).toBe(footerExtent === 0 ? 80 : 69);
+    expect(page.flowDomains.find(domain => domain.kind === 'footnote')?.sectionRegionId)
+      .toBe(lastRegion.id);
+    expect(page.layers.body.every(node => node.flowBounds.yPt + node.flowBounds.heightPt <= note.flowBounds.yPt))
+      .toBe(true);
   });
 
   it('retains a placed paragraph footnote across a continuous section boundary', () => {
@@ -2234,7 +2660,7 @@ describe('canonical body producer', () => {
       .toEqual([[0], [1, 2]]);
   });
 
-  it('rejects a placed footnote reserve that cannot fit a fresh physical page', () => {
+  it('retains a placed footnote reserve that cannot fit a fresh physical page', () => {
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -2279,12 +2705,11 @@ describe('canonical body producer', () => {
       }],
     };
 
-    expect(() => paginateBody(input, services, { currentDateMs: 0 })).toThrow(expect.objectContaining({
-      code: 'FOOTNOTE_RESERVE_EXCEEDS_FRESH_PAGE',
-    }));
+    const layout = paginateBody(input, services, { currentDateMs: 0 });
+    expect(layout.pages.flatMap(page => page.layers.body).map(node => node.source.path[0])).toEqual([0]);
   });
 
-  it('rejects an ordinary paragraph footnote reserve that cannot fit a fresh physical page', () => {
+  it('retains an ordinary paragraph footnote reserve that cannot fit a fresh physical page', () => {
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -2320,12 +2745,11 @@ describe('canonical body producer', () => {
       }],
     };
 
-    expect(() => paginateBody(input, services, { currentDateMs: 0 })).toThrow(expect.objectContaining({
-      code: 'FOOTNOTE_RESERVE_EXCEEDS_FRESH_PAGE',
-    }));
+    const layout = paginateBody(input, services, { currentDateMs: 0 });
+    expect(layout.pages.flatMap(page => page.layers.body).map(node => node.source.path[0])).toEqual([0]);
   });
 
-  it('rejects a table fragment and footnote reserve that cannot fit a fresh physical page', () => {
+  it('retains a table fragment and footnote reserve that cannot fit a fresh physical page', () => {
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -2356,9 +2780,8 @@ describe('canonical body producer', () => {
       }],
     };
 
-    expect(() => paginateBody(input, services, { currentDateMs: 0 })).toThrow(expect.objectContaining({
-      code: 'FOOTNOTE_RESERVE_EXCEEDS_FRESH_PAGE',
-    }));
+    const layout = paginateBody(input, services, { currentDateMs: 0 });
+    expect(layout.pages.flatMap(page => page.layers.body).map(node => node.source.path[0])).toEqual([0]);
   });
 
   it('keeps a paragraph with its note-bearing successor when the pair only fits a fresh page', () => {
@@ -2417,9 +2840,9 @@ describe('canonical body producer', () => {
   });
 
   it.each([
-    { kind: 'unknown-content', onlyVisibleText: undefined },
-    { kind: 'image-only', onlyVisibleText: false },
-  ])('suppresses leading spacing when a $kind keepNext unit moves to an automatic page', ({ onlyVisibleText }) => {
+    { kind: 'unknown-content', onlyTextualContent: undefined },
+    { kind: 'image-only', onlyTextualContent: false },
+  ])('suppresses leading spacing when a $kind keepNext unit moves to an automatic page', ({ onlyTextualContent }) => {
     const services = Object.freeze({
       text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
     }) as LayoutServices;
@@ -2465,7 +2888,7 @@ describe('canonical body producer', () => {
           keepLines: false, keepNext: index === 1, widowControl: true,
           spaceBeforePt: index === 1 ? 15 : 0,
           spaceAfterPt: 0, contextualSpacing: false, styleId: null,
-          ...(index === 1 && onlyVisibleText !== undefined ? { onlyVisibleText } : {}),
+          ...(index === 1 && onlyTextualContent !== undefined ? { onlyTextualContent } : {}),
         },
       })),
     };
@@ -2558,6 +2981,7 @@ describe('canonical body producer', () => {
         textDirection: 'lrTb',
         gutterPt: 0,
         rtlGutter: false,
+        sheetOrientation: 'portrait' as const,
         mirrorMargins: false,
         gutterAtTop: false,
         bookFoldPrinting: false,
@@ -2630,7 +3054,7 @@ describe('canonical body producer', () => {
       pageBordersAuthored: false, pageBorders: null,
       pageLayout: {
         physicalGeometry: section.geometry, columns: null, textDirection: 'lrTb',
-        gutterPt: 0, rtlGutter: false, mirrorMargins: false, gutterAtTop: false,
+        gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false, gutterAtTop: false,
         bookFoldPrinting: false, bookFoldRevPrinting: false, printTwoOnOne: false,
       },
     });
@@ -2691,7 +3115,7 @@ describe('canonical body producer', () => {
       pageBordersAuthored: false, pageBorders: null,
       pageLayout: {
         physicalGeometry: section.geometry, columns: null, textDirection: 'lrTb',
-        gutterPt: 0, rtlGutter: false, mirrorMargins: false, gutterAtTop: false,
+        gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false, gutterAtTop: false,
         bookFoldPrinting: false, bookFoldRevPrinting: false, printTwoOnOne: false,
       },
     };
@@ -2769,7 +3193,7 @@ describe('canonical body producer', () => {
         pageLayout: {
           physicalGeometry: twoColumnSection.geometry,
           columns: { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] },
-          textDirection: 'lrTb', gutterPt: 0, rtlGutter: false, mirrorMargins: false,
+          textDirection: 'lrTb', gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false,
           gutterAtTop: false, bookFoldPrinting: false, bookFoldRevPrinting: false,
           printTwoOnOne: false,
         },
@@ -2829,7 +3253,7 @@ describe('canonical body producer', () => {
       pageBordersAuthored: false, pageBorders: null,
       pageLayout: {
         physicalGeometry: centeredSection.geometry, columns: null, textDirection: 'lrTb',
-        gutterPt: 0, rtlGutter: false, mirrorMargins: false, gutterAtTop: false,
+        gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false, gutterAtTop: false,
         bookFoldPrinting: false, bookFoldRevPrinting: false, printTwoOnOne: false,
       },
     };
@@ -2881,7 +3305,7 @@ describe('canonical body producer', () => {
       pageBordersAuthored: false, pageBorders: null,
       pageLayout: {
         physicalGeometry: section.geometry, columns: null, textDirection: 'lrTb',
-        gutterPt: 0, rtlGutter: false, mirrorMargins: false, gutterAtTop: false,
+        gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false, gutterAtTop: false,
         bookFoldPrinting: false, bookFoldRevPrinting: false, printTwoOnOne: false,
       },
     };
@@ -2943,7 +3367,7 @@ describe('canonical body producer', () => {
       pageBordersAuthored: false, pageBorders: null,
       pageLayout: {
         physicalGeometry: section.geometry, columns: null, textDirection: 'lrTb',
-        gutterPt: 0, rtlGutter: false, mirrorMargins: false, gutterAtTop: false,
+        gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false, gutterAtTop: false,
         bookFoldPrinting: false, bookFoldRevPrinting: false, printTwoOnOne: false,
       },
     };
@@ -3011,7 +3435,7 @@ describe('canonical body producer', () => {
         physicalGeometry: context.geometry, columns: context === balancedSection
           ? { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] }
           : null,
-        textDirection: 'lrTb', gutterPt: 0, rtlGutter: false, mirrorMargins: false,
+        textDirection: 'lrTb', gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false,
         gutterAtTop: false, bookFoldPrinting: false, bookFoldRevPrinting: false,
         printTwoOnOne: false,
       },
@@ -3034,6 +3458,83 @@ describe('canonical body producer', () => {
     const balancedNodes = layout.pages[0]!.layers.body;
 
     expect(balancedNodes.map((node) => node.flowBounds.xPt)).toEqual([10, 10, 10, 110, 110, 110]);
+  });
+
+  // docx-004-section-columns (Word for Microsoft 365, Windows and macOS PDF
+  // exports): a paragraph with 12pt before that opens column 2 of a balanced
+  // continuous section keeps the spacing. word-automatic-column-top-spacing.
+  it('keeps space before at a column top cut by continuous-section balancing', () => {
+    const balancedSection: SectionLayoutContext = {
+      ...section,
+      columns: [{ xPt: 10, wPt: 80 }, { xPt: 110, wPt: 80 }],
+    };
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: ({ input, location, suppressSpaceBefore }) => {
+          const beforePt = input.source.path[0] === 2 && !suppressSpaceBefore ? 6 : 0;
+          const retained = paragraph(`p${input.source.path[0]}`, input.source, 10);
+          return {
+            layout: {
+              ...retained,
+              flowBounds: { ...retained.flowBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
+              inkBounds: { ...retained.inkBounds, yPt: location.cursorPt.yPt + beforePt, widthPt: 80 },
+              spacing: { beforePt, afterPt: 0 },
+              advancePt: 10 + beforePt,
+            },
+            blockExtentPt: 10 + beforePt,
+            fragmentation: { kind: 'indivisible' },
+          };
+        },
+        measureTable: () => { throw new Error('unused'); },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 10, leadContentExtentPt: 10 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: () => undefined,
+      }),
+    });
+    const owner = (id: string, context: SectionLayoutContext, startType: 'continuous' | 'nextPage') => ({
+      sectionOccurrenceId: id, source: source(7), startType, context,
+      pageNumbering: { start: null, format: null }, titlePage: false, evenAndOddHeaders: false,
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null },
+      pageBordersAuthored: false, pageBorders: null,
+      pageLayout: {
+        physicalGeometry: context.geometry, columns: context === balancedSection
+          ? { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] }
+          : null,
+        textDirection: 'lrTb', gutterPt: 0, rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false,
+        gutterAtTop: false, bookFoldPrinting: false, bookFoldRevPrinting: false,
+        printTwoOnOne: false,
+      },
+    });
+    const blocks = Array.from({ length: 4 }, (_, index) => ({
+      kind: 'body-block' as const,
+      block: {
+        kind: 'paragraph' as const, source: source(index), pageBreakBefore: false,
+        keepLines: false, keepNext: false, widowControl: true,
+        spaceBeforePt: index === 2 ? 6 : 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
+        onlyTextualContent: true,
+      },
+    }));
+    // Extents 10, 10, 16, 10: the balance target (26pt) ends column 1 after
+    // paragraph 1, far above the 80pt region end.
+    const layout = paginateBody({
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: owner('section:balanced', balancedSection, 'nextPage'),
+      sequence: [...blocks, { kind: 'begin-section', source: source(6), section: owner('section:final', section, 'continuous') }],
+    } as unknown as BodyLayoutInput, services, { currentDateMs: 0 });
+    const nodes = layout.pages[0]!.layers.body;
+
+    expect(nodes.map((node) => [node.source.path[0], node.flowBounds.xPt, node.flowBounds.yPt]))
+      .toEqual([[0, 10, 10], [1, 10, 20], [2, 110, 16], [3, 110, 26]]);
   });
 
   it.each([16, 64, 256])(
@@ -3107,6 +3608,7 @@ describe('canonical body producer', () => {
           textDirection: 'lrTb' as const,
           gutterPt: 0,
           rtlGutter: false,
+          sheetOrientation: 'portrait' as const,
           mirrorMargins: false,
           gutterAtTop: false,
           bookFoldPrinting: false,
@@ -3173,7 +3675,7 @@ describe('canonical body producer', () => {
         measureFollowingBlock: () => ({ fullExtentPt: 20, leadContentExtentPt: 20 }),
         prescanPageAnchors: ({ anchors, location }) => {
           events.push(`prescan:${anchors.map((anchor) => (
-            anchor.kind === 'drawing' ? anchor.paragraphSource : anchor.tableSource
+            anchor.kind === 'floating-table' ? anchor.tableSource : anchor.paragraphSource
           ).path[0]).join(',')}`);
           return {
             floats: {
@@ -3203,7 +3705,8 @@ describe('canonical body producer', () => {
       pageBordersAuthored: false, pageBorders: null,
       pageLayout: {
         physicalGeometry: section.geometry, columns: null, textDirection: 'lrTb', gutterPt: 0,
-        rtlGutter: false, mirrorMargins: false, gutterAtTop: false, bookFoldPrinting: false,
+        rtlGutter: false, sheetOrientation: 'portrait' as const, mirrorMargins: false,
+        gutterAtTop: false, bookFoldPrinting: false,
         bookFoldRevPrinting: false, printTwoOnOne: false,
       },
     };
@@ -3339,6 +3842,7 @@ describe('canonical body producer', () => {
         textDirection: 'lrTb',
         gutterPt: 0,
         rtlGutter: false,
+        sheetOrientation: 'portrait' as const,
         mirrorMargins: false,
         gutterAtTop: false,
         bookFoldPrinting: false,
@@ -3383,5 +3887,94 @@ describe('canonical body producer', () => {
     expect(incomingLead?.kind === 'paragraph' ? incomingLead.exclusions : []).toHaveLength(1);
     expect(commitCounts.length).toBeGreaterThan(0);
     expect(commitCounts.every((count) => count === 1)).toBe(true);
+  });
+
+  // `word-vertical-section-upright-table-rewrapped-strip`: the plan made
+  // with the paragraph fragment before an upright table is accepted only
+  // when the wrapped drawings of the fragment that is committed leave its
+  // box clear. The session stands in for an anchor bridge whose drawing the
+  // paragraph's acquisition does not place below the planned box.
+  it.each([
+    { name: 'drops the plan when a drawing of the wrapped fragment covers its box', drawingXPt: 20, accepted: false },
+    { name: 'commits the plan when the drawings of the wrapped fragment leave its box clear', drawingXPt: 70, accepted: true },
+  ])('$name', ({ drawingXPt, accepted }) => {
+    const services = Object.freeze({
+      text: { fingerprint: 'text' }, images: { fingerprint: 'images' }, math: { fingerprint: 'math' },
+    }) as LayoutServices;
+    const vertical: SectionLayoutContext = { ...section, textDirection: 'tbRl' };
+    const plannedBox = { xPt: 10, yPt: 25, widthPt: 40, heightPt: 30 };
+    const plan = Object.freeze({
+      box: plannedBox,
+      boxOrder: 1,
+      slots: Object.freeze([]),
+      exclusions: Object.freeze([]),
+      tail: Object.freeze({ sourceIndex: 1, flowDomainId: 'body', bounds: plannedBox }),
+    });
+    const committedPlans: unknown[] = [];
+    const committedDrawings: string[] = [];
+    const measuredBeside: boolean[] = [];
+    attachBodyLayoutKernel(services, {
+      openBodyLayoutSession: () => ({
+        hasPaginationFields: false,
+        measureParagraph: ({ input, besideUprightBlocks }) => {
+          measuredBeside.push(besideUprightBlocks !== undefined);
+          const retained = paragraph(besideUprightBlocks ? 'wrapped' : 'unwrapped', input.source, 15);
+          if (!besideUprightBlocks) return { layout: retained, blockExtentPt: 15, fragmentation: { kind: 'indivisible' } };
+          const frame = { xPt: drawingXPt, yPt: 30, widthPt: 20, heightPt: 10 };
+          return {
+            layout: {
+              ...retained,
+              drawings: [{ kind: 'drawing', anchorLayer: { occurrenceId: 'anchor:bridge' }, flowBounds: frame, inkBounds: frame, commands: [] }],
+            } as unknown as ParagraphLayout,
+            blockExtentPt: 15,
+            fragmentation: { kind: 'indivisible' },
+            flowRegistryDelta: {
+              floats: {
+                coordinateSpace: 'logical-page-points' as const,
+                flowDomainId: 'body',
+                baseEntries: [],
+                baseNextParagraphId: 0,
+                nextParagraphId: 1,
+                entries: [{
+                  kind: 'shape' as const, occurrenceId: 'anchor:bridge', exclusionId: 'anchor:bridge',
+                  paragraphId: 0, bounds: frame, exclusionBounds: frame, wrap: 'square' as const,
+                }],
+              },
+            },
+          } as never;
+        },
+        measureTable: ({ input }) => ({ layout: table('upright', input.source, 30), blockExtentPt: 0 }),
+        planUprightBlocks: () => plan,
+        commitUprightBlocks: (registration) => { committedPlans.push(registration); },
+        measureStoryExtent: () => 0,
+        measureFootnoteReserve: () => 0,
+        measureFollowingBlock: () => ({ fullExtentPt: 0, leadContentExtentPt: 0 }),
+        measureLineNumberGlyph: () => ({ widthPt: 0, ascentPt: 0, descentPt: 0 }),
+        resetPageAcquisition: () => undefined,
+        moveAcquisitionCursor: () => undefined,
+        flowRegistrySnapshot: emptyFlowRegistrySnapshot,
+        commitFlowRegistryDelta: (delta) => {
+          committedDrawings.push(...(delta.floats?.entries.map((entry) => entry.occurrenceId) ?? []));
+        },
+      }),
+    });
+    const layout = paginateBody({
+      source: { story: 'body', storyInstance: 'body', path: [] },
+      initialSection: { ...bodyOwner(), context: vertical },
+      sequence: [
+        { kind: 'body-block', block: {
+          kind: 'paragraph', source: source(0), pageBreakBefore: false,
+          keepLines: false, keepNext: false, widowControl: true,
+          spaceBeforePt: 0, spaceAfterPt: 0, contextualSpacing: false, styleId: null,
+        } },
+        { kind: 'body-block', block: { kind: 'table', source: source(1) } },
+      ],
+    } as unknown as BodyLayoutInput, services, { currentDateMs: 0 });
+
+    // Laid out without the table, then once around the plan.
+    expect(measuredBeside).toEqual([false, true]);
+    expect(layout.pages[0]!.layers.body[0]!.id.endsWith(accepted ? '/wrapped' : '/unwrapped')).toBe(true);
+    expect(committedPlans).toEqual(accepted ? [plan] : []);
+    expect(committedDrawings).toEqual(accepted ? ['anchor:bridge'] : []);
   });
 });

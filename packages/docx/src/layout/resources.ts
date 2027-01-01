@@ -3,7 +3,7 @@ import { stableFingerprint } from './fingerprint.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel } from '../types.js';
 import type { BodyAcquisitionInputProjections } from './acquisition-input-projections.js';
 import type { MathNode } from '@silurus/ooxml-core';
-import { rasterExceedsBudget, sniffRasterDimensions } from '@silurus/ooxml-core';
+import { mathOccurrence } from './math-drawings.js';
 import { mathResourceKey } from './source-key.js';
 import { projectDocumentSnapshotResources } from './production-paint-resources.js';
 
@@ -26,6 +26,8 @@ export interface MathLayoutResource {
   readonly descentEm: number;
   readonly diagnostics: readonly LayoutDiagnostic[];
   readonly available?: boolean;
+  /** The next, narrower drawing under its own key (math-drawings.ts). */
+  readonly broken?: MathLayoutResource;
 }
 
 export interface MathOccurrence {
@@ -33,6 +35,11 @@ export interface MathOccurrence {
   readonly display: boolean;
   readonly source: SourceRef;
   readonly resourceKey: string;
+  /** The next, narrower drawing (math-drawings.ts). */
+  readonly broken?: Pick<MathOccurrence, 'nodes' | 'resourceKey' | 'broken'> & Readonly<{
+    /** Only an equation wider than this can need the narrower drawing. */
+    beyondEm?: number;
+  }>;
 }
 
 export interface ImageMetadataService {
@@ -56,15 +63,10 @@ export function bodyMathOccurrences(
       const path = [...prefix, elementIndex];
       if (element.type === 'paragraph') {
         element.runs.forEach((run, runIndex) => {
-          if (run.type === 'math') found.push({
-            nodes: run.nodes,
-            display: run.display,
-            source: { story, storyInstance, path: [...path, runIndex] },
-            resourceKey: mathResourceKey(
-              { story, storyInstance, path: [...path, runIndex] },
-              run.display ? 'display' : 'inline',
-            ),
-          });
+          if (run.type === 'math') {
+            const source = { story, storyInstance, path: [...path, runIndex] };
+            found.push(mathOccurrence(run, source, mathResourceKey(source, run.display ? 'display' : 'inline')));
+          }
         });
       } else if (element.type === 'table') {
         element.rows.forEach((row, rowIndex) => row.cells.forEach((cell, cellIndex) => {
@@ -103,35 +105,17 @@ export function createImageMetadataService(records: readonly ImageMetadataRecord
   });
 }
 
-export function rasterImageMetadataRecord(
-  resourceKey: string,
-  bytes: Uint8Array,
-  mimeType: string,
-  dpi: number,
-): ImageMetadataRecord {
-  const dimensions = sniffRasterDimensions(bytes);
-  if (!dimensions || rasterExceedsBudget(dimensions)) {
-    throw new Error(`Raster dimensions are unavailable or unsafe for ${resourceKey}`);
-  }
-  if (!Number.isFinite(dpi) || dpi <= 0) throw new RangeError('dpi must be positive');
-  return {
-    resourceKey,
-    widthPt: dimensions.width * 72 / dpi,
-    heightPt: dimensions.height * 72 / dpi,
-    mimeType,
-  };
-}
-
 export function createMathMetadataService(records: readonly MathLayoutResource[]): MathMetadataService {
-  const snapshot = [...records]
-    .map((record) => Object.freeze({
-      resourceKey: record.resourceKey,
-      widthEm: finiteNonNegative(record.widthEm, 'widthEm'),
-      ascentEm: finiteNonNegative(record.ascentEm, 'ascentEm'),
-      descentEm: finiteNonNegative(record.descentEm, 'descentEm'),
-      diagnostics: Object.freeze(record.diagnostics.map((diagnostic) => Object.freeze({ ...diagnostic }))),
-      ...(record.available === false ? { available: false } : {}),
-    }))
+  const copy = (record: MathLayoutResource): MathLayoutResource => Object.freeze({
+    resourceKey: record.resourceKey,
+    widthEm: finiteNonNegative(record.widthEm, 'widthEm'),
+    ascentEm: finiteNonNegative(record.ascentEm, 'ascentEm'),
+    descentEm: finiteNonNegative(record.descentEm, 'descentEm'),
+    diagnostics: Object.freeze(record.diagnostics.map((diagnostic) => Object.freeze({ ...diagnostic }))),
+    ...(record.available === false ? { available: false } : {}),
+    ...(record.broken ? { broken: copy(record.broken) } : {}),
+  });
+  const snapshot = records.map(copy)
     .sort((a, b) => a.resourceKey.localeCompare(b.resourceKey));
   const byKey = new Map(snapshot.map((resource) => [resource.resourceKey, resource]));
   if (byKey.size !== snapshot.length) throw new Error('Duplicate math resource key');
@@ -160,4 +144,19 @@ export function documentImageMetadataRecords(
     [],
     resolvePictureBulletSize,
   ).imageMetadata];
+}
+
+/** Atomic upright OMML in a quarter-turn text frame. Library layout policy:
+ * §22.1.2.77 keeps the math zone intact; the rendered height advances along
+ * the column, and rendered width reserves its cross extent. Paint already
+ * counter-rotates resources and swaps these retained logical axes back. */
+export function quarterTurnMathMetadataService(math: MathMetadataService): MathMetadataService {
+  return Object.freeze({
+    fingerprint: stableFingerprint('quarter-turn-math', math.fingerprint),
+    resolve(resourceKey: string): DeepReadonly<MathLayoutResource> {
+      const resource = math.resolve(resourceKey);
+      return Object.freeze({ ...resource, widthEm: resource.ascentEm + resource.descentEm,
+        ascentEm: resource.widthEm / 2, descentEm: resource.widthEm / 2, broken: undefined });
+    },
+  });
 }

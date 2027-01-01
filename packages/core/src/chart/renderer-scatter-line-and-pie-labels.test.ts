@@ -307,16 +307,44 @@ describe('pie per-point dLbl flags override series defaults (§21.2.2.47)', () =
   });
 });
 
+describe('number format of a value beside a percentage', () => {
+  const texts = (over: Partial<ChartModel>, labels: object, point?: object, valFormatCode?: string) => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'pie',
+      categories: ['Alpha', 'Beta'],
+      series: [series({
+        values: [21, 63],
+        categories: ['Alpha', 'Beta'],
+        valFormatCode,
+        seriesDataLabels: {
+          showVal: true, showCatName: false, showSerName: false, showPercent: true, fontSizeHpt: 900, ...labels,
+        },
+        dataLabelOverrides: point ? [{ idx: 0, text: '', ...point }] : undefined,
+      })],
+      ...over,
+    }), { x: 0, y: 0, w: 640, h: 400 }, 1);
+    return rec.texts.map(t => t.text).join('|');
+  };
+
+  it.each([
+    ['pie', {}], ['doughnut', { chartType: 'doughnut' }], ['3-D pie', { threeD: { rotationX: 30, rotationY: 0, perspective: 0 } }],
+  ] as const)('gives the format of the label to the percentage alone in a %s', (_, over) => {
+    expect(texts(over, { formatCode: '0%' })).toBe('21, 25%|63, 75%');
+    expect(texts(over, { formatCode: '0.0%' }, undefined, '#,##0.00')).toBe('21.00, 25.0%|63.00, 75.0%');
+    expect(texts(over, { formatCode: '0' }, { formatCode: '0"x"' })).toBe('21, 0x|63, 1');
+    expect(texts(over, { formatCode: '0"x"', showPercent: false })).toBe('21x|63x');
+  });
+
+  it('keeps the format of the value where the percentage has its own', () => {
+    expect(texts({}, { formatCode: '0.0', percentFormatCode: '0%' })).toBe('21.0, 25%|63.0, 75%');
+  });
+});
+
 describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)', () => {
-  // Radial placement of `ctr` (and default) data labels, verified against the
-  // sample-14.pdf ground truth (PowerPoint's own render):
-  //   • SOLID pie   → labels sit near the rim at ≈0.88·outerR (measured 0.878 /
-  //     0.888 / 0.887 / 0.912 across the 54/27/14/5% slices; center + outer
-  //     radius from a least-squares rim fit, residual std 0.43pt). PowerPoint
-  //     does NOT place a pie `ctr` label at the disc's geometric mid-radius.
-  //   • DOUGHNUT    → labels sit at the RING midpoint (innerR+outerR)/2. For the
-  //     55% hole this is 0.775·outerR, matching the PDF (measured 0.772–0.778
-  //     across all five slices). This branch must not move.
+  // `ctr` centers labels halfway along the radial data marker. Unlike inEnd,
+  // it does not require the text rectangle to fit inside the wedge: even a
+  // narrow slice keeps its label. Check the production painter, not a helper.
   const pieModel = (chartType: 'pie' | 'doughnut', position?: string): ChartModel =>
     baseModel({
       chartType,
@@ -336,7 +364,39 @@ describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)'
       })],
     });
 
-  it('places SOLID-pie ctr labels near the rim (≈0.88R), not at mid-radius', () => {
+  it('gives the text of a label the share of the radius or of the chart that its file states', () => {
+    const text = 'x'.repeat(200);
+    let radius = 0;
+    const lengths = (chartType: 'pie' | 'clusteredBar', share?: number): number[] => {
+      const model = pieModel('pie', 'ctr');
+      model.chartType = chartType;
+      model.categories = ['A'];
+      model.series = [series({
+        name: text, values: [1], categories: ['A'],
+        seriesDataLabels: {
+          showVal: false, showCatName: false, showSerName: true, showPercent: false,
+          position: 'ctr', fontSizeHpt: 1000, ...{ __widthShare: share },
+        },
+      })];
+      const rec = recordingCtx();
+      renderChart(rec.ctx, model, RECT, 1);
+      if (chartType === 'pie') radius = pieGeometry(rec.arcs).outerR;
+      return rec.texts.filter(t => /^x+$/.test(t.text)).map(t => t.text.length);
+    };
+    const { ctx } = recordingCtx();
+    ctx.font = '10px sans-serif';
+    const fit = (width: number): number => Math.floor(width / ctx.measureText('x').width);
+    const pie = lengths('pie', 0.8);
+    expect(pie[0]).toBe(fit(0.8 * radius));
+    // The height leaves no line out.
+    expect(pie.reduce((sum, length) => sum + length, 0)).toBe(200);
+    expect(lengths('pie')[0]).toBe(fit(RECT.w / 5 - 6));
+    expect(lengths('pie', 0)).toEqual([200]);
+    expect(lengths('clusteredBar', 1 / 3)[0]).toBe(fit(RECT.h / 3));
+    expect(lengths('clusteredBar', 0)).toEqual([200]);
+  });
+
+  it('centers solid-pie labels at half-radius, including narrow slices', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, pieModel('pie', 'ctr'), RECT, 1);
     const { cx, cy, outerR } = pieGeometry(rec.arcs);
@@ -344,12 +404,45 @@ describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)'
     expect(labels.length).toBe(4);
     for (const l of labels) {
       const ratio = Math.hypot(l.x - cx, l.y - cy) / outerR;
-      // Near the rim: comfortably beyond mid-radius, inside the outer edge.
-      expect(ratio).toBeGreaterThan(0.8);
-      expect(ratio).toBeLessThan(1.0);
-      // And specifically close to the PowerPoint-measured ≈0.88 constant.
-      expect(Math.abs(ratio - 0.88)).toBeLessThan(0.06);
+      expect(ratio).toBeCloseTo(0.5, 5);
     }
+  });
+
+  it.each([false, true])('keeps ctr labels visible across a 5-degree wedge (boxed=%s)', boxed => {
+    const model = pieModel('pie', 'inEnd');
+    const s = model.series[0];
+    s.values = [5, 355];
+    s.dataPointOverrides = [{ idx: 0, explosion: 25 }];
+    s.dataLabelOverrides = [{ idx: 0, text: '', position: 'ctr' }];
+    s.seriesDataLabels = {
+      ...s.seriesDataLabels,
+      showVal: true, showPercent: false, showCatName: false, showSerName: false,
+      formatCode: '0', fontSizeHpt: 1200,
+      ...(boxed ? { labelBox: { fill: 'FFFFFF' } } : {}),
+    };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, model, RECT, 1);
+    const { cx, cy, outerR } = pieGeometry(rec.arcs);
+    const label = rec.texts.find(t => t.text === '5');
+    expect(label).toBeDefined();
+    expect(Math.hypot((label as TextCall).x - cx, (label as TextCall).y - cy) / outerR)
+      .toBeCloseTo(0.5, 5);
+    // The point override must not change its sibling's inside-end placement.
+    const sibling = rec.texts.find(t => t.text === '355') as TextCall;
+    expect(sibling).toBeDefined();
+    expect(Math.hypot(sibling.x - cx, sibling.y - cy) / outerR).toBeGreaterThan(0.8);
+  });
+
+  it('does not create a centered label for a zero-area slice', () => {
+    const model = pieModel('pie', 'ctr');
+    model.series[0].values = [0, 360];
+    model.series[0].seriesDataLabels = {
+      showVal: true, showPercent: false, showCatName: false, showSerName: false,
+      position: 'ctr', formatCode: '0', fontSizeHpt: 1200,
+    };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, model, RECT, 1);
+    expect(rec.texts.map(t => t.text)).toEqual(['360']);
   });
 
   it('keeps DOUGHNUT ctr labels at the ring midpoint (0.775R for a 55% hole)', () => {
@@ -362,6 +455,49 @@ describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)'
       const ratio = Math.hypot(l.x - cx, l.y - cy) / outerR;
       // (innerR + outerR)/2 with innerR = 0.55·outerR ⇒ 0.775.
       expect(Math.abs(ratio - 0.775)).toBeLessThan(0.02);
+    }
+  });
+
+  it.each([
+    ['title', [30, 28, 25, 2, 6, 1]], ['legend', [30, 14, 1, 1, 14, 30]],
+  ] as const)('keeps the automatic labels of small slices off the %s', (part, values) => {
+    const model = pieModel('pie', 'bestFit');
+    const names = ['North', 'South', 'West', 'East', 'Centre', 'Abroad'];
+    Object.assign(model, { categories: names }, part === 'title'
+      ? { title: 'Costs by kind', titleFontSizeHpt: 1400 }
+      : { showLegend: true, legendPos: 'b' });
+    Object.assign(model.series[0], { values: [...values], categories: names });
+    model.series[0].seriesDataLabels = {
+      ...model.series[0].seriesDataLabels!, showCatName: true, separator: ' ', fontSizeHpt: 1000,
+    };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, model, { x: 0, y: 0, w: 360, h: 216 }, 1);
+    const labels = rec.texts.filter(t => /%$/.test(t.text));
+    expect(labels).toHaveLength(6);
+    const others = rec.texts.filter(t => !/%$/.test(t.text));
+    expect(others.length).toBeGreaterThan(0);
+    // The text of a label takes 11.5 pt around its middle.
+    if (part === 'title') {
+      const edge = Math.max(...others.map(t => t.y));
+      for (const { y } of labels) expect(y - 5.75).toBeGreaterThan(edge);
+    } else {
+      const edge = Math.min(...others.map(t => t.y));
+      for (const { y } of labels) expect(y + 5.75).toBeLessThan(edge);
+    }
+  });
+
+  it('keeps an automatic label with a legend key inside its slice', () => {
+    const at = (showLegendKey: boolean) => {
+      const model = pieModel('pie', 'bestFit');
+      model.series[0].seriesDataLabels = { ...model.series[0].seriesDataLabels!, showLegendKey, fontSizeHpt: 900 };
+      const rec = recordingCtx();
+      renderChart(rec.ctx, model, RECT, 1);
+      const { cx, cy, outerR } = pieGeometry(rec.arcs);
+      return rec.texts.filter(t => /^(27|14)%$/.test(t.text)).map(t => Math.hypot(t.x - cx, t.y - cy) / outerR);
+    };
+    for (const distances of [at(false), at(true)]) {
+      expect(distances).toHaveLength(2);
+      for (const distance of distances) expect(distance).toBeLessThan(1);
     }
   });
 
@@ -524,10 +660,10 @@ describe('authored radial and bubble geometry', () => {
     const geometry = pieGeometry(rec.arcs);
     expect(geometry.cx).toBeCloseTo(RECT.w * 0.3);
     expect(geometry.cy).toBeCloseTo(RECT.h * 0.5);
-    expect(geometry.outerR).toBeCloseTo(Math.min(RECT.w * 0.4, RECT.h * 0.6) * 0.42);
+    expect(geometry.outerR).toBeCloseTo(Math.min(RECT.w * 0.4, RECT.h * 0.6) / 2);
   });
 
-  it('applies Office\'s bounded bubbleScale curve to the shorter plot dimension', () => {
+  it('sizes bubbles by the room of the chart, not by its plot', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'bubble',
@@ -544,8 +680,8 @@ describe('authored radial and bubble geometry', () => {
     }), RECT, 1);
 
     const marker = rec.arcs.at(-1);
-    // Plot is 320×180. Excel's curve is shortSide*scale/(300+scale), so an
-    // authored bubbleScale=40 gives a 21.176px diameter / 10.588px radius.
-    expect(marker?.r).toBeCloseTo(10.588235, 4);
+    // Excel's diameter is 0.12 / 1.12 of the shorter side of the chart less
+    // 5.2 pt at each edge, whatever the layout of the plot.
+    expect(marker?.r).toBeCloseTo((Math.min(RECT.w, RECT.h) - 10.4) * 0.12 / 1.12 / 2, 4);
   });
 });

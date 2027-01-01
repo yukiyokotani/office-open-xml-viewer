@@ -10,7 +10,12 @@ import type {
 } from '../types.js';
 import type { ImageMetadataRecord, MathOccurrence, PictureBulletSizeResolver } from './resources.js';
 import type { BodyAcquisitionInputProjections } from './acquisition-input-projections.js';
-import { chartResourceKey, imageResourceKey } from './source-key.js';
+import { mathDrawingKeys } from './math-drawings.js';
+import { shapeGeometry, shapeStroke, type ShapeGeometryFacts, type ShapeStrokeFacts } from './shape-drawing-plan.js';
+import { chartResourceKey, imageResourceKey, vmlPictureResourceKey, vmlStrokeResourceKey, vmlEdgeResourceKey } from './source-key.js';
+import { documentPageBackgroundStory, documentPageObjects } from '../page-object-wire.js';
+import { pageObjectStorySource } from './body-layout-input.js';
+import { pageBackgroundStorySource, type PageBackgroundLayoutInput } from './page-background.js';
 import {
   createPaintResourceRegistry,
 } from './paint-resources.js';
@@ -24,13 +29,15 @@ export function chartPaintResourceKey(source: import('./types.js').SourceRef): s
   return chartResourceKey(source);
 }
 
+type ImageDescriptorOptions = Partial<ImageRun> & Pick<ImagePaintResourceDescriptor, 'vmlFill' | 'vmlStrokePattern' | 'effectHost' | 'tile' | 'outline' | 'geometry'>;
+
 type ImageDescriptorCandidate = Omit<ImagePaintResourceDescriptor, 'intrinsicSize' | 'mimeType'>;
 
 function imageCandidate(
   kind: 'image' | 'picture-bullet',
   resourceKey: string,
   partPath: string,
-  run: Partial<ImageRun> = {},
+  run: ImageDescriptorOptions = {},
 ): ImageDescriptorCandidate {
   return {
     kind,
@@ -42,16 +49,34 @@ function imageCandidate(
     ...(run.flipH === undefined ? {} : { flipH: run.flipH }),
     ...(run.flipV === undefined ? {} : { flipV: run.flipV }),
     ...(run.alpha === undefined ? {} : { alpha: run.alpha }),
-    ...(run.colorReplaceFrom === undefined ? {} : { colorReplaceFrom: run.colorReplaceFrom }),
+    // Rust ImageRun's absent color replacement is serialized null. Preserve
+    // every authored string; only None/omission has no decoded effect owner.
+    ...(run.colorReplaceFrom == null ? {} : { colorReplaceFrom: run.colorReplaceFrom }),
     ...(run.duotone === undefined ? {} : { duotone: { ...run.duotone } }),
+    ...(run.vmlStrokePattern === undefined ? {} : { vmlStrokePattern: run.vmlStrokePattern }),
+    ...(run.vmlFill === undefined ? {} : { vmlFill: run.vmlFill }),
+    ...(run.tile === undefined ? {} : { tile: { ...run.tile } }),
+    ...(run.blipEffects?.length ? { blipEffects: run.blipEffects.map(effect => ({ ...effect })) } : {}),
+    ...(run.effectHost === undefined ? {} : { effectHost: { ...run.effectHost } }),
+    ...(run.outline === undefined ? {} : { outline: run.outline }),
+    ...(run.geometry === undefined ? {} : { geometry: run.geometry }),
   };
 }
+
+/** Acquired paragraphs registered outside the document's own stories (the
+ * selected note separator stories): their source and acquisition runs. */
+export type ExtraResourceParagraph = Readonly<{
+  source: import('./types.js').SourceRef;
+  runs: readonly DocRun[];
+}>;
 
 function collectDescriptorCandidates(
   doc: DocxDocumentModel,
   acquisitionInputs: BodyAcquisitionInputProjections | undefined,
   mathOccurrences: readonly MathOccurrence[],
   resolvePictureBulletSize?: PictureBulletSizeResolver,
+  pageBackground?: PageBackgroundLayoutInput,
+  extraParagraphs: readonly ExtraResourceParagraph[] = [],
 ): Readonly<{ imageMetadata: ImageMetadataRecord[]; descriptors: PaintResourceDescriptor[] }> {
   const imageCandidates: ImageDescriptorCandidate[] = [];
   const imageMetadata: ImageMetadataRecord[] = [];
@@ -63,15 +88,21 @@ function collectDescriptorCandidates(
     mimeType: string,
     widthPt: number,
     heightPt: number,
-    run: Partial<ImageRun> = {},
+    run: ImageDescriptorOptions = {},
+    resourceKey = imageResourceKey(source, partPath),
   ): void => {
-    const resourceKey = imageResourceKey(source, partPath);
     imageCandidates.push(imageCandidate(kind, resourceKey, partPath, run));
     imageMetadata.push({ resourceKey, mimeType, widthPt, heightPt });
   };
   const visitRun = (run: DocRun, source: import('./types.js').SourceRef): void => {
     if (run.type === 'image') {
-      addImage('image', source, run.imagePath, run.mimeType, run.widthPt, run.heightPt, run);
+      const { __outline: line, __geometry: cut } =
+        run as Readonly<{ __outline?: ShapeStrokeFacts; __geometry?: ShapeGeometryFacts }>;
+      const outline = line && shapeStroke(line);
+      addImage('image', source, run.imagePath, run.mimeType, run.widthPt, run.heightPt,
+        outline || cut
+          ? { ...run, ...(outline ? { outline } : {}), ...(cut ? { geometry: shapeGeometry(cut) } : {}) }
+          : run);
       return;
     }
     if (run.type === 'chart') {
@@ -84,7 +115,7 @@ function collectDescriptorCandidates(
       return;
     }
     if (run.type !== 'shape') return;
-    const shape = run as ShapeRun & Readonly<{ textBoxContent?: BodyElement[] }>;
+    const shape = run as ShapeRun & import('./types.js').VmlShapeAcquisitionFacts & Readonly<{ textBoxContent?: BodyElement[] }>;
     if (shape.fill?.fillType === 'image') {
       addImage(
         'image', source, shape.fill.imagePath, shape.fill.mimeType,
@@ -98,8 +129,47 @@ function collectDescriptorCandidates(
           }),
           ...(shape.fill.alpha === undefined ? {} : { alpha: shape.fill.alpha }),
           ...(shape.fill.duotone === undefined ? {} : { duotone: shape.fill.duotone }),
+          ...(shape.fill.blipEffects?.length ? {
+            blipEffects: shape.fill.blipEffects,
+            effectHost: {
+              rotation: shape.rotation, flipH: shape.flipH, flipV: shape.flipV,
+              ...(shape.fill.fillRect === undefined ? {} : { fillRect: { ...shape.fill.fillRect } }),
+              // Physical effects of a tile sample at its DPI; preparation
+              // replaces this with the one the blip declares.
+              ...(shape.fill.tile ? { tileDpi: 96 } : {}),
+            },
+          } : {}),
+          ...(shape.fill.vml === undefined ? {} : { vmlFill: shape.fill.vml }),
+          ...(shape.fill.tile === undefined ? {} : { tile: shape.fill.tile }),
         },
       );
+    }
+    if (shape.vmlStrokeFill) {
+      const fill = shape.vmlStrokeFill;
+      addImage('image', source, fill.imagePath, fill.mimeType, shape.widthPt + (shape.vmlInsetPen === true ? 0 : shape.strokeWidth ?? 0), shape.heightPt + (shape.vmlInsetPen === true ? 0 : shape.strokeWidth ?? 0),
+        { alpha: fill.alpha, duotone: fill.duotone, vmlFill: fill.vml, vmlStrokePattern: shape.vmlStrokePattern },
+        vmlStrokeResourceKey(source, fill.imagePath));
+    }
+    for (const edge of shape.vmlEdgeStrokes ?? []) {
+      const fill = edge.image;
+      if (fill) addImage('image', source, fill.imagePath, fill.mimeType,
+        shape.widthPt + edge.widthPt, shape.heightPt + edge.widthPt,
+        { alpha: fill.alpha, vmlFill: fill.vml, vmlStrokePattern: edge.pattern ?? undefined },
+        vmlEdgeResourceKey(source, edge.edge));
+    }
+    if (shape.vmlPicture) {
+      const picture = shape.vmlPicture;
+      // Part 4 §§19.1.2.10/.11/.19: the host owns picture placement.
+      // Project resource/crop/effect facts explicitly: Rust serializes a full
+      // ImageRun, and a TypeScript Pick does not erase its runtime transforms.
+      addImage('image', source, picture.imagePath, picture.mimeType,
+        shape.widthPt, shape.heightPt, {
+          srcRect: picture.srcRect,
+          colorReplaceFrom: picture.colorReplaceFrom,
+          duotone: picture.duotone,
+          // gain/blacklevel resolve to a §20.1.8.42 luminance correction.
+          blipEffects: picture.blipEffects,
+        }, vmlPictureResourceKey(source, picture.imagePath));
     }
     const storyInstance = `${source.story}:${source.storyInstance}:${source.path.join('.')}`;
     if (shape.textBoxContent !== undefined) {
@@ -166,6 +236,7 @@ function collectDescriptorCandidates(
       addImage(
         'picture-bullet', source, numbering.picBulletImagePath,
         numbering.picBulletMimeType, widthPt, heightPt,
+        numbering.picBulletTransform,
       );
     }
     const acquiredRuns = acquisitionInputs?.paragraphAcquisitionInput(paragraph, source).runs
@@ -176,6 +247,13 @@ function collectDescriptorCandidates(
       const run = paragraph.runs[publicRunIndex++];
       if (run && (run.type === 'image' || run.type === 'chart' || run.type === 'shape')) {
         visitRun(run, { ...source, path: [...source.path, authoredRunIndex] });
+      }
+    });
+    // Note shapes the paragraph carries, numbered after its runs.
+    const carried = (paragraph as Readonly<{ __carriedAnchorRuns?: readonly DocRun[] }>).__carriedAnchorRuns ?? [];
+    carried.forEach((run, carriedIndex) => {
+      if (run.type === 'image' || run.type === 'chart' || run.type === 'shape') {
+        visitRun(run, { ...source, path: [...source.path, acquiredRuns.length + carriedIndex] });
       }
     });
   };
@@ -201,8 +279,47 @@ function collectDescriptorCandidates(
   visitBody(doc.body, 'body', 'body');
   visitParts(doc.headers, 'header');
   visitParts(doc.footers, 'footer');
+  documentPageObjects(doc).forEach((object, ordinal) => {
+    visitBody(object.body, 'header', pageObjectStorySource(ordinal).storyInstance);
+  });
+  visitBody(documentPageBackgroundStory(doc), 'header', pageBackgroundStorySource().storyInstance);
   for (const note of doc.footnotes ?? []) visitBody(note.content, 'footnote', note.id);
   for (const note of doc.endnotes ?? []) visitBody(note.content, 'endnote', note.id);
+  for (const { source, runs } of extraParagraphs) {
+    runs.forEach((run, runIndex) => {
+      if (run.type === 'image' || run.type === 'chart' || run.type === 'shape') {
+        visitRun(run, { ...source, path: [...source.path, runIndex] });
+      }
+    });
+  }
+  // ECMA-376 §17.2.1 background picture fills: one resource per physical page
+  // size, whose extent is the host box of the Part 4 §19.1.2.5 brush.
+  for (const fill of pageBackground?.fills ?? []) {
+    if (fill.kind !== 'image') continue;
+    const image = fill.fill;
+    for (const resource of fill.resources) {
+      imageCandidates.push(imageCandidate('image', resource.resourceKey, image.imagePath, {
+        ...(image.svgImagePath === undefined ? {} : { svgImagePath: image.svgImagePath }),
+        ...(image.srcRect === undefined ? {} : { srcRect: { ...image.srcRect } }),
+        ...(image.alpha === undefined ? {} : { alpha: image.alpha }),
+        ...(image.duotone === undefined ? {} : { duotone: { ...image.duotone } }),
+        ...(image.blipEffects?.length ? {
+          blipEffects: structuredClone(image.blipEffects) as ImageRun['blipEffects'],
+          effectHost: {
+            rotation: 0, flipH: false, flipV: false,
+            ...(image.fillRect === undefined ? {} : { fillRect: { ...image.fillRect } }),
+          },
+        } : {}),
+        ...(image.vml === undefined ? {} : { vmlFill: image.vml }),
+      }));
+      imageMetadata.push({
+        resourceKey: resource.resourceKey,
+        mimeType: image.mimeType,
+        widthPt: resource.widthPt,
+        heightPt: resource.heightPt,
+      });
+    }
+  }
 
   const metadataByKey = new Map(imageMetadata.map((record) => [record.resourceKey, record]));
   if (metadataByKey.size !== imageMetadata.length) throw new Error('Duplicate image resource key');
@@ -217,7 +334,7 @@ function collectDescriptorCandidates(
     });
   }
   for (const occurrence of mathOccurrences) {
-    descriptors.push({ kind: 'math', resourceKey: occurrence.resourceKey });
+    for (const resourceKey of mathDrawingKeys(occurrence)) descriptors.push({ kind: 'math', resourceKey });
   }
   return { imageMetadata, descriptors };
 }
@@ -234,9 +351,11 @@ export function projectDocumentSnapshotResources(
   acquisitionInputs: BodyAcquisitionInputProjections | undefined,
   mathOccurrences: readonly MathOccurrence[],
   resolvePictureBulletSize?: PictureBulletSizeResolver,
+  pageBackground?: PageBackgroundLayoutInput,
+  extraParagraphs: readonly ExtraResourceParagraph[] = [],
 ): DocumentSnapshotResourceProjection {
   const projected = collectDescriptorCandidates(
-    doc, acquisitionInputs, mathOccurrences, resolvePictureBulletSize,
+    doc, acquisitionInputs, mathOccurrences, resolvePictureBulletSize, pageBackground, extraParagraphs,
   );
   return Object.freeze({
     imageMetadata: Object.freeze(projected.imageMetadata.map((record) => Object.freeze({ ...record }))),

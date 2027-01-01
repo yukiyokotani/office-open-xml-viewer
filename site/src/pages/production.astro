@@ -44,6 +44,18 @@ if (bitmap) {
   canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
   bitmap.close();
 }`;
+
+const standaloneMetafileExample = `import { metafile } from '@silurus/ooxml/metafile';
+
+const bytes = new Uint8Array(await file.arrayBuffer());
+const bitmap = await metafile.render(bytes, { targetWidthPx: 800 });
+if (bitmap) {
+  const canvas = document.getElementById('preview') as HTMLCanvasElement;
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+}`;
 ---
 
 <Base
@@ -73,7 +85,7 @@ if (bitmap) {
     <div class="production-content">
       <section id="rendering-mode">
         <p class="section-label">Rendering mode</p>
-        <h2>Choose where layout and paint run.</h2>
+        <h2>Where layout and paint run.</h2>
         <p>
           Parsing always runs in a Worker. Keep the default <code>mode: 'main'</code> for ordinary
           previews. Choose <code>mode: 'worker'</code> when document layout and Canvas paint compete
@@ -90,6 +102,10 @@ if (bitmap) {
           </table>
         </div>
         <p>
+          A DOCX that needs glyph selection or font measurement available only on the main thread
+          is rendered there even in <code>worker</code> mode, with a console warning.
+        </p>
+        <p>
           Both modes need to start a module Worker, so opaque-origin iframes such as
           <code>sandbox="allow-scripts"</code> are not a supported embedding setup. For a regular
           iframe, omit <code>sandbox</code>. To keep sandbox restrictions, serve the viewer
@@ -103,7 +119,7 @@ if (bitmap) {
 
       <section id="ownership">
         <p class="section-label">Ownership</p>
-        <h2>Let one Viewer own one document, unless views need to share it.</h2>
+        <h2>Viewer-owned and shared documents.</h2>
         <p>
           The usual path is to construct a Viewer, call <code>load(source)</code>, and destroy the
           Viewer when its host unmounts. The Viewer owns the loaded document.
@@ -129,7 +145,7 @@ if (bitmap) {
 
       <section id="optional-renderers">
         <p class="section-label">Optional modules</p>
-        <h2>Add only the rendering modules a product needs.</h2>
+        <h2>Optional rendering modules.</h2>
         <p>
           Equations, ChartEx, 3-D charts, Region Maps, and TIFF images use separate package entries.
           Import a module once and pass it to the Viewer or document engine. The same option works
@@ -138,11 +154,12 @@ if (bitmap) {
         <p>
           Omit a module when the product does not need that content. Its main-mode implementation
           stays outside the ordinary format import graph, while built-in capabilities such as
-          classic 2-D charts remain available. The separately loaded render-worker asset is
-          self-contained so it can render enabled first-party modules without another download.
+          classic 2-D charts remain available. The separately loaded render-worker asset
+          contains the first-party modules, so it renders them without another module download; only
+          equations also fetch the MathJax asset, when a document contains one.
         </p>
         <p>
-          Try Yours and the VS Code extension enable every first-party optional module. Applications
+          Try Yours and the VS Code extension enable every first-party optional rendering module. Applications
           built with the library choose their own set using the imports below.
         </p>
         <div class="code-card">
@@ -162,7 +179,24 @@ if (bitmap) {
             </tbody>
           </table>
         </div>
-        <h3>A small TIFF reuse</h3>
+        <h3>Experimental legacy Office add-on</h3>
+        <p>
+          Legacy .doc, .xls and .ppt reading is a separate, experimental opt-in package,
+          <code>@silurus/ooxml-legacy-office</code>. Pass each format's reader as its own option,
+          such as <code>&#123; legacyDoc &#125;</code>. Some unsupported structures reject the file; other details are
+          left out or approximated. The viewer and add-on versions must match exactly.
+          <a href="/legacy-office">Install and enable legacy sources →</a>
+        </p>
+        <h3>Experimental OpenDocument add-on</h3>
+        <p>
+          OpenDocument reading is another experimental opt-in package,
+          <code>@silurus/ooxml-opendocument</code>, installed next to the viewer at the exact same
+          version. Pass its reader as an option: <code>&#123; odp &#125;</code> from
+          <code>@silurus/ooxml-opendocument/odp</code> for the PPTX viewers and loaders,
+          <code>&#123; odt &#125;</code> for DOCX and <code>&#123; ods &#125;</code> for XLSX.
+          <a href="/opendocument">Install and enable OpenDocument sources →</a>
+        </p>
+        <h3>Standalone TIFF preview</h3>
         <p>
           The TIFF module exists to display images embedded in Office files; it is not a
           general-purpose TIFF library. As a small by-product, applications can reuse it for a
@@ -171,6 +205,22 @@ if (bitmap) {
         </p>
         <div class="code-card">
           <Code code={standaloneTiffExample} lang="ts" themes={codeThemes} defaultColor={false} />
+        </div>
+        <h3>Standalone EMF and WMF pictures</h3>
+        <p>
+          Documents draw their EMF and WMF pictures without an extra import, so
+          <code>@silurus/ooxml/metafile</code> is not a viewer option. As a small by-product, it
+          renders a stand-alone EMF or WMF file to a bitmap. The result is <code>null</code> when
+          the bytes are not an EMF or WMF, whatever the target size, or when the picture draws nothing. <code>render()</code> rejects
+          a target size that is not a positive finite number with a <code>RangeError</code>, and a
+          picture whose records exceed a processing limit with
+          an <code>OoxmlDecodedImageLimitError</code>, which <code>isOoxmlDecodedImageLimitError</code> from
+          the same entry recognises. It also rejects where there is no canvas; Node needs the canvas shims from
+          <code>@silurus/ooxml/node</code> first. In Node the result is a canvas of the package
+          behind the shims, and its <code>close()</code> frees nothing.
+        </p>
+        <div class="code-card">
+          <Code code={standaloneMetafileExample} lang="ts" themes={codeThemes} defaultColor={false} />
         </div>
         <p class="related"><a href="/bundle-size">Compare the current module sizes →</a></p>
       </section>

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FlowCapacityExceededError, layoutFlowBlocks } from './flow.js';
 import {
   assertAndDeepFreezeDocumentLayout,
@@ -29,6 +29,50 @@ const source = (index: number): SourceRef => ({
   story: 'body',
   storyInstance: 'body',
   path: [index],
+});
+
+describe('plain-data layout validation paths', () => {
+  it.each([
+    [{ pages: [{ content: [{ size: Number.NaN }] }], diagnostics: [] }, 'layout.pages[0].content[0].size is not finite'],
+    [{ pages: [{ content: [undefined] }], diagnostics: [] }, 'layout.pages[0].content[0] contains undefined'],
+    [{ pages: [], diagnostics: [], extra: new Date(0) }, 'layout.extra is not a plain record'],
+    [{ pages: [], diagnostics: [], extra: Object.assign([1], { note: 2 }) }, 'layout.extra.note is not an array index'],
+  ])('preserves the exact path and reason for a violation', (value, expected) => {
+    expect(() => layoutFingerprint(value as unknown as DocumentLayout))
+      .toThrow(new LayoutInvariantError('INVALID_GEOMETRY', expected));
+  });
+
+  it('rejects a violation in a shared node through every path that reaches it', () => {
+    // A node reached twice is validated once; the violation must still be
+    // reported at the first path that reaches it, whichever parent that is.
+    const bad = { xPt: Number.NaN };
+    expect(() => layoutFingerprint({ pages: [{ a: bad, b: bad }], diagnostics: [] } as never))
+      .toThrow(new LayoutInvariantError('INVALID_GEOMETRY', 'layout.pages[0].a.xPt is not finite'));
+    expect(() => layoutFingerprint({ pages: [{ a: { ok: 1 }, b: [bad], c: bad }], diagnostics: [] } as never))
+      .toThrow(new LayoutInvariantError('INVALID_GEOMETRY', 'layout.pages[0].b[0].xPt is not finite'));
+    // A shared node that passed once is not a certificate for a different,
+    // invalid sibling reached through the same parent.
+    const good = { xPt: 1 };
+    expect(() => layoutFingerprint({
+      pages: [{ a: good, b: good, c: { inner: good, broken: undefined } }], diagnostics: [],
+    } as never)).toThrow(new LayoutInvariantError('INVALID_GEOMETRY', 'layout.pages[0].c.broken contains undefined'));
+    // Aliasing is not a cycle; a genuine cycle through a shared node still is.
+    expect(() => layoutFingerprint({ pages: [{ a: good, b: good }], diagnostics: [] } as never)).not.toThrow();
+    const cyclic: Record<string, unknown> = { xPt: 1 };
+    cyclic.self = { back: cyclic };
+    expect(() => layoutFingerprint({ pages: [{ a: cyclic, b: cyclic }], diagnostics: [] } as never))
+      .toThrow(new LayoutInvariantError('INVALID_GEOMETRY', 'layout.pages[0].a.self.back contains a cycle'));
+  });
+
+  it('reports an accessor without invoking it', () => {
+    const getter = vi.fn(() => 1);
+    const value = { pages: [], diagnostics: [], extra: Object.defineProperty({}, 'value', {
+      enumerable: true, get: getter,
+    }) };
+    expect(() => layoutFingerprint(value as unknown as DocumentLayout))
+      .toThrow(new LayoutInvariantError('INVALID_GEOMETRY', 'layout.extra.value is not plain data'));
+    expect(getter).not.toHaveBeenCalled();
+  });
 });
 
 const rect = (xPt: number, yPt: number, widthPt: number, heightPt: number): LayoutRect => ({
@@ -304,6 +348,24 @@ describe('assertDocumentLayout', () => {
 
     expect(() => assertAndDeepFreezeDocumentLayout(frozen as DocumentLayout))
       .toThrow(/INVALID_REFERENCE/);
+  });
+
+  it('freezes every node of an accepted layout, below shallow-frozen nodes and outside its pages too', () => {
+    const layout = documentWith([drawing('node', rect(72, 100, 200, 30))]);
+    const color = { value: '#000000' };
+    const page = layout.pages[0] as unknown as Record<string, unknown>;
+    page.first = Object.freeze({ color });
+    page.second = { color };
+
+    const frozen = assertAndDeepFreezeDocumentLayout(layout);
+
+    const visit = (value: unknown, path: string): void => {
+      if (value === null || typeof value !== 'object') return;
+      expect(Object.isFrozen(value), path).toBe(true);
+      for (const [key, child] of Object.entries(value)) visit(child, `${path}.${key}`);
+    };
+    expect(frozen).toBe(layout);
+    visit(frozen, 'layout');
   });
 
   it('rejects duplicate or invalid retained DrawingML collision geometry', () => {

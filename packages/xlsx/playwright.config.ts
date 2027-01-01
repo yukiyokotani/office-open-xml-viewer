@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { vrtWebServer } from '../../tests/visual/private-corpus.mjs';
 
 const vrtPort = Number(process.env.VRT_PORT ?? 5175);
 if (!Number.isInteger(vrtPort) || vrtPort < 1 || vrtPort > 65_535) {
@@ -42,10 +43,5 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: `pnpm exec vite --host 127.0.0.1 --port ${vrtPort} --strictPort`,
-    url: `http://127.0.0.1:${vrtPort}/tests/visual/fixture.html`,
-    reuseExistingServer: privateCorpus ? false : !process.env.CI,
-    timeout: 60_000,
-  },
+  webServer: vrtWebServer(vrtPort, 60_000),
 });

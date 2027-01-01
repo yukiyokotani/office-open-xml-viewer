@@ -11,7 +11,7 @@ import {
   exactLengthKeyToNumber,
   multiplyExactLengthKeys,
 } from './exact-length.js';
-import type { DocTable } from '../types.js';
+import type { DocTable, FramePr } from '../types.js';
 import type { DeepReadonly } from './types.js';
 
 export type TableLayoutSource = DeepReadonly<DocTable>;
@@ -38,7 +38,11 @@ export interface TableMarginAcquisitionWire {
 
 export interface TableLayoutAcquisitionWire {
   readonly effectiveStyleId: string | null;
+  readonly cellFrame?: DeepReadonly<FramePr> | null;
   readonly ordinaryFlow: boolean;
+  /** The producer supplies the indent as the physical outer table edge and
+   * its own grid, so OOXML table compatibility modes do not apply. */
+  readonly outerEdgeIndent?: boolean;
   readonly logicalSequenceId?: string | null;
   readonly logicalRowOffset?: number;
   readonly logicalTotalRows?: number;
@@ -74,6 +78,9 @@ export interface TableRowLayoutAcquisitionWire {
   readonly justification: string | null;
   readonly beforeWidth: TableWidthAcquisitionWire | null;
   readonly afterWidth: TableWidthAcquisitionWire | null;
+  /** A positive gridBefore/gridAfter was authored, even when normalization
+   * against the grid cleared it (§17.4.14/.15). */
+  readonly gridSkipAuthored?: boolean;
   readonly cellSpacing: TableWidthAcquisitionWire | null;
   readonly styleCellSpacing?: TableWidthAcquisitionWire | null;
   readonly styleCellMargins?: TableMarginAcquisitionWire | null;
@@ -107,6 +114,7 @@ export interface TableSourceSemanticInput {
       colSpan: number;
       widthPt: number | null;
       widthPct: number | null;
+      noWrap?: boolean;
     }>[];
   }>[];
 }
@@ -123,6 +131,8 @@ export interface TableSourceAcquisitionInput {
 export interface CellIntrinsicWidths {
   readonly minWidthPt: number;
   readonly maxWidthPt: number;
+  /** The side insets the widths include, when they differ from the margins. */
+  readonly horizontalInsetPt?: number;
 }
 
 type TableLexicalWidth = Readonly<{
@@ -172,15 +182,37 @@ export function tableDxaPtFromLexical(
   return constraint?.kind === 'dxa' ? constraint.value : null;
 }
 
-function publicTableCellConstraint(
-  cell: TableSourceSemanticInput['rows'][number]['cells'][number],
+/** WORD_TABLE_CELL_ZERO_NIL_WIDTH_AUTO (table-compatibility.ts): lexical
+ * tcW zero and nil mean auto. Project this once before intrinsic measurement
+ * and carry the same preference into the solver; raw widthPt=0 is not dxa
+ * protection. Without lexical facts, public zero widths have the same meaning. */
+export function projectEffectiveCellPreferredWidth(
+  cell: Readonly<{ widthPt: number | null; widthPct?: number | null }>,
+  lexicalWidth?: TableWidthAcquisitionWire | null,
 ): TablePreferredWidthConstraint | null {
-  if (cell.widthPt != null) return { kind: 'dxa', value: cell.widthPt };
-  if (cell.widthPct != null) return { kind: 'pct', value: cell.widthPct / 5000 };
-  return null;
+  const constraint = lexicalWidth
+    ? tableWidthConstraintFromLexical(lexicalWidth)
+    : cell.widthPt != null ? { kind: 'dxa' as const, value: cell.widthPt }
+    : cell.widthPct != null ? { kind: 'pct' as const, value: cell.widthPct / 5000 }
+    : null;
+  return constraint?.value === 0 ? null : constraint;
 }
 
-function tablePreferredWidthPt(
+/** WORD_FIRST_ROW_TABLE_EXCEPTION_SCOPE: an authored first-row tblPrEx/tblW governs the
+ * whole table, including auto/nil/zero clearing the body's preference. Both
+ * occurrence ceiling selection and column projection use this resolver. */
+/** Whether the width projectEffectiveTablePreferredWidthPt resolves is a percentage. */
+function effectiveTablePreferredWidthIsRelative(input: TableSourceAcquisitionInput): boolean {
+  if (input.format.firstRowException?.preferredWidthAuthored) {
+    return input.format.firstRowException.preferredWidth?.kind === 'pct';
+  }
+  const lexical = tableWidthConstraintFromLexical(input.lexical.table?.preferredWidth);
+  if (lexical) return lexical.kind === 'pct';
+  return !(input.semantic.widthPt != null && input.semantic.widthPt > 0)
+    && input.semantic.widthPct != null && input.semantic.widthPct > 0;
+}
+
+export function projectEffectiveTablePreferredWidthPt(
   input: TableSourceAcquisitionInput,
   availableWidthPt: number,
 ): number | null {
@@ -200,6 +232,17 @@ function tablePreferredWidthPt(
     return input.semantic.widthPct / 5000 * availableWidthPt;
   }
   return null;
+}
+
+/** The effective tblW when it is an absolute length (dxa), else null. */
+export function absoluteTablePreferredWidthPt(input: TableSourceAcquisitionInput): number | null {
+  if (input.format.firstRowException?.preferredWidthAuthored) {
+    const exception = input.format.firstRowException.preferredWidth;
+    return exception?.kind === 'dxa' && exception.value > 0 ? exception.value : null;
+  }
+  const lexical = tableWidthConstraintFromLexical(input.lexical.table?.preferredWidth);
+  if (lexical) return lexical.kind === 'dxa' && lexical.value > 0 ? lexical.value : null;
+  return input.semantic.widthPt != null && input.semantic.widthPt > 0 ? input.semantic.widthPt : null;
 }
 
 const tableGridPointFactors: Readonly<Record<string, string>> = Object.freeze({
@@ -294,8 +337,11 @@ function skippedTableWidthConstraint(
 export function projectTableColumnLayoutInput(
   input: TableSourceAcquisitionInput,
   availableWidthPt: number,
-  intrinsicWidths: (rowIndex: number, cellIndex: number) => CellIntrinsicWidths,
+  intrinsicWidths: (
+    rowIndex: number, cellIndex: number, preferredWidth: TablePreferredWidthConstraint | null,
+  ) => CellIntrinsicWidths,
   maximumWidthPt: number | null = availableWidthPt,
+  spacingGeometry?: Readonly<{ spacingPt: number; borderPt: number; hostRuleInsetPt?: number }> | null,
 ): TableColumnLayoutInput {
   const table = input.semantic;
   const { widthsPt: gridWidthsPt, widthKeys: gridWidthKeys } = tableGridLayout(input);
@@ -319,10 +365,16 @@ export function projectTableColumnLayoutInput(
   );
   return {
     layout: layoutKind === 'fixed' ? 'fixed' : 'autofit',
+    ...(spacingGeometry ? {
+      separatedCellSpacingPt: spacingGeometry.spacingPt,
+      separatedBorderPt: spacingGeometry.borderPt,
+      ...(spacingGeometry.hostRuleInsetPt ? { separatedHostInsetPt: spacingGeometry.hostRuleInsetPt } : {}),
+    } : {}),
     availableWidthPt: maximumWidthPt === null ? null : Math.max(0, maximumWidthPt),
     gridWidthsPt,
     gridWidthKeys,
-    tablePreferredWidthPt: tablePreferredWidthPt(input, availableWidthPt),
+    tablePreferredWidthPt: projectEffectiveTablePreferredWidthPt(input, availableWidthPt),
+    ...(effectiveTablePreferredWidthIsRelative(input) ? { tablePreferredWidthRelative: true } : {}),
     rows: table.rows.map((row, rowIndex) => {
       const rowInput = input.lexical.rows[rowIndex];
       const beforeSpan = normalizedBeforeSpans[rowIndex] ?? 0;
@@ -346,21 +398,29 @@ export function projectTableColumnLayoutInput(
         cells: row.cells.map((cell, cellIndex) => {
           const wire = rowInput?.cells[cellIndex] ?? null;
           const span = Math.max(1, cell.colSpan);
+          const preferredWidth = projectEffectiveCellPreferredWidth(cell, wire?.preferredWidth);
           const intrinsic = layoutKind === 'fixed'
             ? { minWidthPt: 0, maxWidthPt: 0 }
-            : intrinsicWidths(rowIndex, cellIndex);
+            : intrinsicWidths(rowIndex, cellIndex, preferredWidth);
           const spacingInsets = tableCellHorizontalSpacingInsets(
             input.format.rows[rowIndex]?.cellSpacingPt ?? 0,
             columnStart,
             span,
             gridWidthsPt.length,
           );
-          const horizontalSpacingPt = spacingInsets.startPt + spacingInsets.endPt;
+          // Measured separated geometry solves independent cell boxes. Gaps are
+          // allocated after solving, while each full border precedes the margin.
+          const horizontalSpacingPt = spacingGeometry ? 2 * spacingGeometry.borderPt
+            : spacingInsets.startPt + spacingInsets.endPt;
+          const margins = input.format.rows[rowIndex]?.cells[cellIndex]?.marginsPt;
+          const horizontalMarginsPt = intrinsic.horizontalInsetPt ?? (Math.max(0, margins?.left ?? 0)
+            + Math.max(0, margins?.right ?? 0));
           const result = {
             columnStart,
             columnSpan: span,
-            preferredWidth: tableWidthConstraintFromLexical(wire?.preferredWidth)
-              ?? publicTableCellConstraint(cell),
+            preferredWidth,
+            ...(cell.noWrap ? { noWrap: true } : {}),
+            ...(horizontalMarginsPt > 0 ? { horizontalMarginsPt } : {}),
             minContentWidthPt: Math.max(0, intrinsic.minWidthPt) + horizontalSpacingPt,
             maxContentWidthPt:
               Math.max(intrinsic.minWidthPt, intrinsic.maxWidthPt) + horizontalSpacingPt,

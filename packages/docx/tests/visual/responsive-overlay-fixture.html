@@ -30,7 +30,7 @@
        scrollbar onto the #stage scroll area. -->
   <div id="stage"></div>
   <script type="module">
-    import { DocxViewer } from '/src/index.ts';
+    import { DocxViewer, googleFonts } from '/src/index.ts';
 
     const params = new URLSearchParams(location.search);
     const name = params.get('docx') ?? 'demo/sample-1';
@@ -50,7 +50,8 @@
       const viewer = new DocxViewer(canvas, {
         width: 794,
         enableTextSelection: true,
-        useGoogleFonts: true,
+        enableElementSelection: true,
+        fonts: [googleFonts()],
       });
       await viewer.load(buf);
       await viewer.findText(query);
@@ -59,10 +60,10 @@
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
       const wrapper = canvas.parentElement;
-      const overlayLayers = [...wrapper.children].filter((c) => c.tagName === 'DIV');
+      const overlayLayers = [...wrapper.querySelectorAll(':scope > [data-overlay]')];
       const overlayRects = overlayLayers.map((l) => {
         const r = l.getBoundingClientRect();
-        return { w: Math.round(r.width), h: Math.round(r.height) };
+        return { tag: l.dataset.overlay, w: Math.round(r.width), h: Math.round(r.height) };
       });
       const canvasRect = canvas.getBoundingClientRect();
 

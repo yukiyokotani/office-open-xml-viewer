@@ -1,3 +1,4 @@
+import { partitionFootnoteTable, registerFootnoteTable } from './footnote-table-fragmentation.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as tableModule from './table.js';
 import type { RetainedTableAcquisition } from './table-acquisition.js';
@@ -17,7 +18,9 @@ import type {
   TableLayoutInput,
   TableRowLayoutInput,
 } from './types.js';
+import { gapParagraph } from '../test-support/gap-paragraph.test-support.js';
 import { layoutParagraph } from './paragraph.js';
+import { isProcessedPlainDataRoot } from './plain-data.js';
 import { validateFloatingTableRegistryDelta } from './floating-table-transaction.js';
 
 const noBorders: TableEdgeInputs = {
@@ -95,6 +98,8 @@ function row(
 function acquisition(
   rows: readonly TableRowLayoutInput[],
   id = 'table-0',
+  /** A nested table is acquired at its cell's content origin, (0, 0). */
+  origin: Readonly<{ xPt: number; yPt: number }> = { xPt: 10, yPt: 20 },
 ): RetainedTableAcquisition {
   const columnCount = Math.max(1, ...rows.flatMap((item) => item.cells.map(
     (cell) => cell.columnStart + cell.columnSpan,
@@ -109,10 +114,10 @@ function acquisition(
   const placement = {
     container: {
       id: 'body', kind: 'body' as const,
-      bounds: { xPt: 10, yPt: 20, widthPt: 100, heightPt: 500 },
+      bounds: { ...origin, widthPt: 100, heightPt: 500 },
     },
-    cursor: { xPt: 10, yPt: 20 },
-    availableBounds: { xPt: 10, yPt: 20, widthPt: 100, heightPt: 500 },
+    cursor: origin,
+    availableBounds: { ...origin, widthPt: 100, heightPt: 500 },
   };
   return Object.freeze({
     input,
@@ -230,9 +235,80 @@ function take(
   });
 }
 
+/** A row of cells, each holding the given paragraphs as its blocks. */
+const cellsRow = (
+  logicalRowIndex: number,
+  cells: readonly (readonly ParagraphLayout[])[],
+  options: { repeatedHeader?: boolean } = {},
+): TableRowLayoutInput => {
+  const template = row(logicalRowIndex, 10, options);
+  return {
+    ...template,
+    cells: cells.map((paragraphs, columnStart) => ({
+      ...template.cells[0]!,
+      id: `cell-${logicalRowIndex}.${columnStart}`,
+      columnStart,
+      blocks: paragraphs.map((layout, sourceBlockIndex) => ({ layout, sourceBlockIndex })),
+    })),
+  };
+};
+
+/** The paragraph with a layoutInCell drawing whose containment interval
+ * (ECMA-376 §20.4.2.3) is `drawingBounds`, in the paragraph's coordinates. */
+const withContainedDrawing = (
+  plain: ParagraphLayout,
+  drawingBounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>,
+): ParagraphLayout => layoutParagraph({
+  ...plain,
+  lines: plain.lines.map((line, index) => index > 0 ? line : {
+    ...line,
+    placements: [{
+      kind: 'drawing' as const, range: line.range, drawingId: `${plain.id}:drawing`,
+      bounds: drawingBounds, advancePt: 0,
+    }],
+  }),
+  drawings: [{
+    kind: 'drawing', id: `${plain.id}:drawing`, source: plain.source,
+    flowDomainId: plain.flowDomainId, ordinaryFlow: false,
+    flowBounds: drawingBounds, inkBounds: drawingBounds,
+    advancePt: 0, commands: [],
+    anchorLayer: {
+      occurrenceId: `${plain.id}:drawing`, behindDoc: false, relativeHeight: 1, sourceOrder: 0,
+      horizontalOwnership: 'host', verticalOwnership: 'host',
+      layoutInCell: true, cellContainment: true,
+    },
+  }],
+  cellContainmentBounds: drawingBounds,
+});
+
+const bottomAlignedSecondCell = (input: TableRowLayoutInput): TableRowLayoutInput => ({
+  ...input,
+  cells: input.cells.map((cell, index) => index === 1 ? { ...cell, vAlign: 'bottom' as const } : cell),
+});
+
 describe('retained table pagination', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('splits a cell only after every gap of its admitted physical line', () => {
+    const p = gapParagraph().paragraph;
+    const result = take(acquisition([row(0, 30, { paragraph: p })]), 10);
+    const cell = result.fragment?.rows[0]?.cells[0];
+    expect(cell?.contentRanges).toEqual([{ kind: 'paragraph', blockIndex: 0, lineStart: 0, lineEnd: 1 }]);
+    const retained = cell?.blocks[0]?.layout;
+    if (retained?.kind !== 'paragraph') throw new Error('missing cell paragraph');
+    expect(retained.lines[0]?.placements).toHaveLength(2);
+    expect(retained.advancePt).toBe(10);
+  });
+
+  it('applies cell widow control to physical lines rather than gap count', () => {
+    const p = gapParagraph().paragraph;
+    const original = row(0, 30, { paragraph: p });
+    const source = acquisition([{ ...original, cells: [{ ...original.cells[0]!,
+      blocks: [{ layout: p, sourceBlockIndex: 0, widowControl: true }],
+    }] }]);
+    expect(take(source, 20, startTableFragmentCursor(), { freshPageHeightPt: 30 }).requiresFreshPage).toBe(true);
   });
 
   it('charges a completed partial row from a bounded row window, not the whole suffix', () => {
@@ -350,6 +426,28 @@ describe('retained table pagination', () => {
       // The column-0 interval ends at row 1, but the column-1 interval opening
       // at row 1 reaches row 3, so the window must extend to row 3.
       expect(completedPartialRowWindowEnd(rows[0]!, rows, 0)).toBe(3);
+    });
+
+    it('covers the interval a projected segment-opening continuation opens', () => {
+      // A cell-owner segment whose first own row (logical row 1) opens with a
+      // continuation: in the window's grid it is a projected empty owner
+      // (table.ts projectedMergeRole) reaching the continuations below it.
+      const rows = [
+        mergedRow(1, [mergedCell(1, 0, 'none'), mergedCell(1, 1, 'continue')]),
+        mergedRow(2, [mergedCell(2, 0, 'none'), mergedCell(2, 1, 'continue')]),
+        mergedRow(3, [mergedCell(3, 0, 'none'), mergedCell(3, 1, 'continue')]),
+        mergedRow(4, [mergedCell(4, 0, 'none'), mergedCell(4, 1, 'none')]),
+      ];
+      expect(completedPartialRowWindowEnd(rows[0]!, rows, 0, 1)).toBe(2);
+      // Without the segment fact the window is not extended: a fragment's
+      // continuation holds no content, and following it from every row of a
+      // long merge would lay out the merge's rest again for each of them.
+      expect(completedPartialRowWindowEnd(rows[0]!, rows, 0)).toBe(0);
+      const long = Array.from({ length: 200 }, (_unused, index) =>
+        mergedRow(index, [mergedCell(index, 0, 'none'), mergedCell(index, 1, index === 0 ? 'restart' : 'continue')]));
+      const followed = long.slice(1).reduce((sum, row, index) =>
+        sum + completedPartialRowWindowEnd(row, long, index + 1) - (index + 1), 0);
+      expect(followed).toBe(0);
     });
   });
 
@@ -1000,7 +1098,9 @@ describe('retained table pagination', () => {
     expect(second.requiresFreshPage).toBe(false);
   });
 
-  it('fails fast when no block boundary can advance on a fresh page', () => {
+  it('retains an over-page indivisible unit, clipped, on a fresh page', () => {
+    // Moving on cannot gain space, so the first unit is kept and clipped to
+    // the band (ECMA-376 §17.4.6 lets the row continue) instead of failing.
     const retained = paragraph('unplaceable-zero-line', []);
     const unplaceable = {
       ...retained,
@@ -1010,9 +1110,250 @@ describe('retained table pagination', () => {
     };
     const source = acquisition([row(0, 120, { paragraph: unplaceable })]);
 
-    expect(() => take(source, 100, startTableFragmentCursor(), {
-      freshPageHeightPt: 100,
-    })).toThrow('Table pagination cannot advance from a fresh page');
+    const result = take(source, 100, startTableFragmentCursor(), { freshPageHeightPt: 100 });
+    expect(result.requiresFreshPage).toBe(false);
+    expect(result.nextCursor).toBeNull();
+    expect(result.fragment?.advancePt).toBe(100);
+    expect(result.fragment?.clipBounds?.heightPt).toBe(100);
+    expect(result.fragment?.unpaintedOverflowPt).toBe(20);
+  });
+
+  it('cuts a page-end-clipped fragment at the page bottom only, keeping edge-centred side borders', () => {
+    // Vertical table borders straddle the table edge; the page-end clip must
+    // not shave their outer half off the continued fragment.
+    const rule = { widthPt: 4, color: '000000', authoredStyle: 'single' };
+    const ruledRow = row(0, 120, { paragraph: paragraph('over-page-line', [120]) });
+    const source = acquisition([{
+      ...ruledRow,
+      cells: ruledRow.cells.map((cell) => ({
+        ...cell, borders: { ...noBorders, left: rule, right: rule },
+      })),
+    }]);
+
+    const fragment = take(source, 100).fragment!;
+    // Content, fills and cell-anchored drawings keep the flow-box clip.
+    expect(fragment.clipBounds).toEqual(fragment.flowBounds);
+    const clip = fragment.borderClipBounds!;
+    expect(clip.yPt + clip.heightPt).toBe(fragment.flowBounds.yPt + 100);
+    const sides = fragment.borders.filter((border) => border.from.xPt === border.to.xPt);
+    expect(sides.length).toBeGreaterThan(0);
+    for (const border of sides) {
+      expect(clip.xPt).toBeLessThanOrEqual(border.from.xPt - border.widthPt / 2);
+      expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(border.from.xPt + border.widthPt / 2);
+    }
+  });
+
+  // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP: fresh-band recovery of cell units
+  // that no page can hold.
+  const rangesOf = (result: ReturnType<typeof take>, rowIndex = 0) =>
+    result.fragment?.rows[rowIndex]?.cells.map((cell) => cell.contentRanges);
+
+  it('clips an over-page first cell line on a fresh page and continues the cell on the next page', () => {
+    const source = acquisition([cellsRow(0, [[
+      paragraph('over-page-line', [120]),
+      paragraph('following', [10, 10]),
+    ]])]);
+
+    const first = take(source, 100);
+    expect(first.requiresFreshPage).toBe(false);
+    expect(rangesOf(first)).toEqual([[{ kind: 'paragraph', blockIndex: 0, lineStart: 0, lineEnd: 1 }]]);
+    expect(first.fragment?.advancePt).toBe(100);
+    expect(first.fragment?.clipBounds?.heightPt).toBe(100);
+    expect(first.fragment?.unpaintedOverflowPt).toBe(20);
+    expect(first.nextCursor).toMatchObject({ rowIndex: 0, rowFragmentIndex: 1, cells: [{ blockIndex: 1 }] });
+
+    const second = take(source, 100, first.nextCursor!);
+    expect(rangesOf(second)).toEqual([[{ kind: 'paragraph', blockIndex: 1, lineStart: 0, lineEnd: 2 }]]);
+    expect(second.fragment?.advancePt).toBe(20);
+    expect(second.fragment?.clipBounds).toBeUndefined();
+    expect(second.nextCursor).toBeNull();
+  });
+
+  type PaintedTable = Readonly<{
+    flowBounds: { yPt: number; heightPt: number };
+    clipBounds?: { yPt: number; heightPt: number };
+    rows: readonly Readonly<{ cells: readonly Readonly<{
+      contentBounds: { yPt: number };
+      blocks: readonly Readonly<{ offsetPt: number; layout: ParagraphLayout | PaintedTable & { kind: 'table' } }>[];
+    }>[] }>[];
+  }>;
+  /** Every cell line painted inside its table's clip, nested fragments
+   * included, as `paragraph:line`. A nested fragment counts only when its own
+   * clipped box lies inside the enclosing band. */
+  const paintedLines = (table: PaintedTable): string[] => {
+    const clip = table.clipBounds ?? table.flowBounds;
+    const bottomPt = clip.yPt + clip.heightPt + 1e-6;
+    return table.rows.flatMap((item) => item.cells.flatMap((cell) => cell.blocks.flatMap((block) => {
+      const layout = block.layout;
+      const originPt = cell.contentBounds.yPt + block.offsetPt;
+      if (layout.kind === 'table') {
+        const nestedClip = layout.clipBounds ?? layout.flowBounds;
+        return originPt >= clip.yPt - 1e-6 && originPt + nestedClip.heightPt <= bottomPt
+          ? paintedLines(layout) : [];
+      }
+      return layout.lines.flatMap((line) => {
+        const topPt = originPt + line.bounds.yPt - layout.flowBounds.yPt;
+        // Slices extend the source paragraph id.
+        return topPt >= clip.yPt - 1e-6 && topPt + line.advancePt <= bottomPt
+          ? [`${layout.id.split(':')[0]}:${line.range.start}`] : [];
+      });
+    })));
+  };
+  const visibleLines = (result: ReturnType<typeof take>): string[] =>
+    result.fragment ? paintedLines(result.fragment as unknown as PaintedTable) : [];
+  /** Take fragments on fresh 100pt pages until the table ends. */
+  const takeAll = (
+    source: RetainedTableAcquisition,
+    overrides: Partial<TableFragmentContext> = {},
+  ): ReturnType<typeof take>[] => {
+    const results: ReturnType<typeof take>[] = [];
+    let cursor: ReturnType<typeof take>['nextCursor'] = startTableFragmentCursor();
+    while (cursor && results.length < 4) {
+      const result = take(source, 100, cursor, overrides);
+      expect(result.requiresFreshPage).toBe(false);
+      results.push(result);
+      cursor = result.nextCursor;
+    }
+    expect(cursor).toBeNull();
+    return results;
+  };
+
+  it('admits cell text past a layoutInCell containment no fresh band can hold', () => {
+    // The drawing's containment ends 120pt below its paragraph top, past any
+    // 100pt band. It stops charging admission only on a fresh band; the text
+    // keeps flowing instead of one line per page.
+    const anchored = withContainedDrawing(
+      paragraph('contained-anchor', [10, 10, 10]),
+      { xPt: 0, yPt: 90, widthPt: 20, heightPt: 30 },
+    );
+    const source = acquisition([cellsRow(0, [[anchored, paragraph('after-anchor', [10])]])]);
+
+    // Relocating can still gain space: the containment keeps charging.
+    expect(take(source, 60).requiresFreshPage).toBe(true);
+
+    const fresh = take(source, 100);
+    expect(rangesOf(fresh)).toEqual([[
+      { kind: 'whole', blockIndex: 0 },
+      { kind: 'whole', blockIndex: 1 },
+    ]]);
+    expect(fresh.nextCursor).toBeNull();
+    // The drawing itself (30pt) fits a band, so the left-out interval does
+    // not grow the row; the drawing is clipped with the fragment.
+    expect(fresh.fragment?.advancePt).toBe(40);
+    expect(fresh.fragment?.clipBounds?.heightPt).toBe(40);
+    expect(visibleLines(fresh)).toHaveLength(4);
+  });
+
+  it('paints every recovered line once beside a drawing that starts above its text', () => {
+    // Containment from -20pt to +120pt of its paragraph: no 100pt band holds
+    // it. Materialization must not move the admitted text down by the 20pt
+    // above it, and a bottom-aligned sibling must not align against the
+    // over-band row; otherwise admitted lines are clipped with the cursor
+    // already past them.
+    const anchored = withContainedDrawing(
+      paragraph('raised-anchor', Array.from({ length: 12 }, () => 10)),
+      { xPt: 0, yPt: -20, widthPt: 20, heightPt: 140 },
+    );
+    const source = acquisition([bottomAlignedSecondCell(
+      cellsRow(0, [[anchored], [paragraph('bottom-aligned', [10])]]),
+    )]);
+    const seen = takeAll(source).flatMap(visibleLines);
+    expect(seen.sort()).toEqual([
+      ...Array.from({ length: 12 }, (_, line) => `raised-anchor:${line}`),
+      'bottom-aligned:0',
+    ].sort());
+  });
+
+  it('anchors a floating table to the recovered placement of its paragraph', () => {
+    // Materialization puts the recovered text at the cell top, not 20pt below
+    // the drawing that starts above it; a text-relative float follows it.
+    const anchored = withContainedDrawing(
+      paragraph('float-anchor', [10, 10, 10, 10]),
+      { xPt: 0, yPt: -20, widthPt: 20, heightPt: 140 },
+    );
+    const floating = acquisition([row(0, 10)], 'floating-table');
+    const source = withNestedFloatingTable(acquisition([cellsRow(0, [[anchored]])]), floating);
+
+    const results = takeAll(source, {
+      floatingTableFrames: {
+        page: { xPt: 0, yPt: 0, widthPt: 200, heightPt: 120 },
+        margin: { xPt: 10, yPt: 20, widthPt: 100, heightPt: 100 },
+        column: { xPt: 10, yPt: 20, widthPt: 100, heightPt: 100 },
+      },
+      floatingTableRegistry: {
+        coordinateSpace: 'logical-page-points', flowDomainId: 'logical-page:1',
+        entries: Object.freeze([]), nextParagraphId: 0,
+      },
+      reacquirePageDependentBlock: (request: { acquired: ParagraphLayout }) => request.acquired,
+    } as unknown as Partial<TableFragmentContext>);
+    expect(results).toHaveLength(1);
+    const fragment = results[0]!.fragment!;
+    const cell = fragment.rows[0]!.cells[0]!;
+    const paintedTopPt = cell.contentBounds.yPt + cell.blocks[0]!.offsetPt;
+    const [placement] = results[0]!.floatingTablePlacements ?? [];
+    expect(placement?.source.anchorBounds.yPt).toBe(paintedTopPt);
+    // The text-relative float (6pt below its anchor) stays inside the band.
+    expect(placement?.yPt).toBe(paintedTopPt + 6);
+    // take() places the fragment at y=20 in a 100pt band.
+    expect(placement!.bounds.yPt + placement!.bounds.heightPt).toBeLessThanOrEqual(120);
+    expect(results.flatMap(visibleLines).sort()).toEqual([
+      'float-anchor:0', 'float-anchor:1', 'float-anchor:2', 'float-anchor:3',
+    ]);
+  });
+
+  it.each([
+    // word-parallel-paragraph-row-cut rejects the short cell's progress alone;
+    // the recovery is decided after it, so both cells share one clipped page.
+    ['word', 1],
+    // No such rule: the short cell goes first, the tall one is recovered next.
+    ['standard', 2],
+  ] as const)(
+    'recovers a blocked cell beside a progressing cell on a fresh page (%s)',
+    (compatibility, expectedPages) => {
+      const source = acquisition([cellsRow(0, [
+        [paragraph('tall', [120])],
+        [paragraph('short', [10])],
+      ])]);
+      let cursor: ReturnType<typeof take>['nextCursor'] = startTableFragmentCursor();
+      const tallPages: number[] = [];
+      let pages = 0;
+      while (cursor && pages < 3) {
+        const result = take(source, 100, cursor, { compatibility });
+        expect(result.requiresFreshPage).toBe(false);
+        if (rangesOf(result)?.[0]?.length) tallPages.push(pages);
+        pages += 1;
+        cursor = result.nextCursor;
+        if (!cursor) {
+          expect(result.fragment?.clipBounds?.heightPt).toBe(100);
+          expect(result.fragment?.unpaintedOverflowPt).toBe(20);
+        }
+      }
+      expect(cursor).toBeNull();
+      expect(pages).toBe(expectedPages);
+      expect(tallPages).toEqual([expectedPages - 1]);
+    },
+  );
+
+  it('recovers a body row continued below a repeated header on a fresh page', () => {
+    const header = cellsRow(0, [[paragraph('header', [20])]], { repeatedHeader: true });
+    const body = cellsRow(1, [[paragraph('body', [10, 120, 10])]]);
+    const source = acquisition([header, body]);
+
+    const first = take(source, 100);
+    expect(rangesOf(first, 1)).toEqual([[{ kind: 'paragraph', blockIndex: 0, lineStart: 0, lineEnd: 1 }]]);
+    expect(first.fragment?.clipBounds).toBeUndefined();
+
+    const second = take(source, 100, first.nextCursor!);
+    expect(second.fragment?.rows.map((item) => item.ownership)).toEqual(['repeated-header', 'source']);
+    expect(rangesOf(second, 1)).toEqual([[{ kind: 'paragraph', blockIndex: 0, lineStart: 1, lineEnd: 2 }]]);
+    expect(second.fragment?.advancePt).toBe(100);
+    expect(second.fragment?.clipBounds?.heightPt).toBe(100);
+
+    const third = take(source, 100, second.nextCursor!);
+    expect(third.fragment?.rows.map((item) => item.ownership)).toEqual(['repeated-header', 'source']);
+    expect(rangesOf(third, 1)).toEqual([[{ kind: 'paragraph', blockIndex: 0, lineStart: 2, lineEnd: 3 }]]);
+    expect(third.fragment?.advancePt).toBe(30);
+    expect(third.nextCursor).toBeNull();
   });
 
   it('requests a fresh page for an unbreakable row that fits the fresh band', () => {
@@ -1026,7 +1367,8 @@ describe('retained table pagination', () => {
     expect(result.nextCursor).toEqual(cursor);
   });
 
-  it('defers a split row when its cell-owned anchor would paint beyond the page', () => {
+  // WORD_CELL_OWNED_ANCHOR_PAGE_CUT
+  it('cuts a row by its text where a picture of its cell ends past the page', () => {
     const first = paragraph('anchored', [20]);
     const anchored = layoutParagraph({
       ...first,
@@ -1054,46 +1396,31 @@ describe('retained table pagination', () => {
         },
       }],
     });
-    const base = row(0, 49, { heightRule: 'atLeast', paragraph: anchored });
-    const source = acquisition([{
-      ...base,
-      cells: [{
-        ...base.cells[0]!,
-        blocks: [anchored, paragraph('trailing-1', [20]), paragraph('trailing-2', [20]),
-          paragraph('trailing-3', [20]), paragraph('trailing-4', [20])]
-          .map((layout, sourceBlockIndex) => ({
-            layout, sourceBlockIndex,
-          })),
-      }],
-    }]);
+    const pictureRow = (index: number) => {
+      const base = row(index, 49, { heightRule: 'atLeast', paragraph: anchored });
+      return { ...base, cells: [{ ...base.cells[0]!,
+        blocks: [anchored, ...[1, 2, 3, 4].map((n) => paragraph(`trailing-${n}`, [20]))]
+          .map((layout, sourceBlockIndex) => ({ layout, sourceBlockIndex })),
+      }] };
+    };
+    const source = acquisition([pictureRow(0)]);
 
-    const constrained = take(source, 60, startTableFragmentCursor(), {
-      freshPageHeightPt: 150,
+    const constrained = take(source, 60, startTableFragmentCursor(), { freshPageHeightPt: 150 });
+    expect(rangesOf(constrained, 0)![0]).toHaveLength(3);
+    expect(constrained.fragment?.rows[0]?.cells[0]?.blocks[0]?.layout).toMatchObject({
+      drawings: [{ flowBounds: { heightPt: 70 } }],
     });
-    expect(constrained.fragment).toBeNull();
-    expect(constrained.requiresFreshPage).toBe(true);
+    expect(constrained.nextCursor?.rowFragmentIndex).toBe(1);
 
-    const stillVisible = take(source, 90, startTableFragmentCursor(), {
-      freshPageHeightPt: 150,
-    });
-    expect(stillVisible.fragment?.rows[0]?.fragmentIndex).toBe(0);
-    expect(stillVisible.nextCursor?.rowFragmentIndex).toBe(1);
+    const withPrecedingRow = acquisition([row(0, 20), pictureRow(1)]);
+    const cut = take(withPrecedingRow, 80, startTableFragmentCursor(), { freshPageHeightPt: 150 });
+    expect(cut.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0, 1]);
+    expect(rangesOf(cut, 1)![0]).toHaveLength(3);
 
-    const fresh = take(source, 150, startTableFragmentCursor(), {
-      freshPageHeightPt: 150,
-    });
-    expect(fresh.fragment?.rows).toHaveLength(1);
-    expect(fresh.nextCursor).toBeNull();
-
-    const preceding = row(0, 20);
-    const following = { ...base, logicalRowIndex: 1, cells: source.input.rows[0]!.cells };
-    const withPrecedingRow = acquisition([preceding, following]);
-    const cut = take(withPrecedingRow, 80, startTableFragmentCursor(), {
-      freshPageHeightPt: 150,
-    });
-    expect(cut.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0]);
-    expect(cut.nextCursor?.rowIndex).toBe(1);
-    expect(cut.nextCursor?.rowFragmentIndex).toBe(0);
+    // Only the atLeast minimum moves the row.
+    const minimum = take(withPrecedingRow, 60, startTableFragmentCursor(), { freshPageHeightPt: 150 });
+    expect(minimum.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0]);
+    expect(minimum.nextCursor).toMatchObject({ rowIndex: 1, rowFragmentIndex: 0 });
   });
 
   it('keeps a table-cell paragraph widow off the next page', () => {
@@ -1280,6 +1607,34 @@ describe('retained table pagination', () => {
       { kind: 'paragraph', blockIndex: 0, lineStart: 0, lineEnd: 2 },
     ]);
     expect(result.nextCursor).toMatchObject({ rowIndex: 0, rowFragmentIndex: 1 });
+  });
+
+  it('cuts a producer row that overflows only by the appended bottom rule', () => {
+    const rule = { widthPt: 12, color: '000000', authoredStyle: 'single' };
+    const ruled = (index: number, cutsInPlace: boolean) => {
+      const base = row(index, 40, { paragraph: paragraph(`ruled-${index}`, [10, 10, 10, 10]) });
+      return {
+        ...base,
+        ...(cutsInPlace ? { cutsInPlace: true as const } : {}),
+        cells: base.cells.map((cell) => ({
+          ...cell,
+          borders: { ...noBorders, top: index > 0 ? rule : null, bottom: rule },
+        })),
+      };
+    };
+    // 40 + (12 + 40) of rows fit 97 pt, but not with the 12 pt rule a page
+    // slice appends below its last row (the table's own last row, row 2,
+    // counts it in its height).
+    const deferred = take(acquisition([ruled(0, false), ruled(1, false), ruled(2, false)]), 97);
+    expect(deferred.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0]);
+    const cut = take(acquisition([ruled(0, true), ruled(1, true), ruled(2, true)]), 97);
+    expect(cut.fragment?.rows.map((item) => [item.logicalRowIndex, item.fragmentIndex]))
+      .toEqual([[0, 0], [1, 0]]);
+    expect(cut.fragment?.rows[1]?.cells[0]?.contentRanges).toEqual([
+      { kind: 'paragraph', blockIndex: 0, lineStart: 0, lineEnd: 3 },
+    ]);
+    expect(cut.fragment!.advancePt).toBeLessThanOrEqual(97);
+    expect(cut.nextCursor).toMatchObject({ rowIndex: 1, rowFragmentIndex: 1 });
   });
 
   it('clips an over-page cantSplit row to the fresh Word page band without continuation', () => {
@@ -1546,6 +1901,31 @@ describe('retained table pagination', () => {
     expect(second.nextCursor).toMatchObject({ rowIndex: 1, rowFragmentIndex: 1 });
   });
 
+  // #2495: header rows whose authored exact or atLeast heights exceed every
+  // band of the section (the margin band, which a header or footer only
+  // narrows) can be repeated on no page, at any width. They are left out of
+  // an ordinary body table, below content as well. Header rows that some
+  // page may hold (the bound allows them, or only their content exceeds it:
+  // an auto row, whose lines may lay out shorter at another width) ask for a
+  // fresh page while it offers a taller band (90pt left of 100pt) and are
+  // left out of a band no fresh page enlarges (#2501), in any table context.
+  it.each([
+    ['exact header rows no page holds', 'exact', 100, 90, [1, 2]],
+    ['atLeast header rows no page holds', 'atLeast', 100, 90, [1, 2]],
+    ['exact header rows a page may hold, below content', 'exact', 130, 90, null],
+    ['auto header rows whose content exceeds every band, below content', 'auto', 100, 90, null],
+    ['exact header rows a page may hold, on a fresh band', 'exact', 130, 100, [1, 2]],
+    ['auto header rows whose content exceeds every band, on a fresh band', 'auto', 100, 100, [1, 2]],
+    ['auto header rows of a table outside the body, on a fresh band', 'auto', undefined, 100, [1, 2]],
+  ] as const)('repeats %s accordingly', (_name, heightRule, pageBandBoundPt, availablePt, rows) => {
+    const source = acquisition([row(0, 120, { repeatedHeader: true, heightRule }), row(1, 20), row(2, 20)]);
+    const next = take(source, availablePt, Object.freeze({ rowIndex: 1, rowFragmentIndex: 0, cells: Object.freeze([]) }), {
+      ...(pageBandBoundPt === undefined ? {} : { pageBandBoundPt }),
+    });
+    expect(next.requiresFreshPage).toBe(rows === null);
+    expect(next.fragment?.rows.map((item) => item.logicalRowIndex) ?? null).toEqual(rows);
+  });
+
   it('continues a nested retained table with its own immutable cursor', () => {
     const nested = acquisition([row(0, 30), row(1, 30)]);
     const outerRow = row(0, 60);
@@ -1750,4 +2130,506 @@ describe('retained table pagination', () => {
     expect(second.floatingTableRegistryDelta?.entries).toHaveLength(1);
   });
 
+});
+
+
+describe('oversized note table source work', () => {
+  it.each([80, 160, 320])('bounds source row visits linearly for %i continued rows', count => {
+    const original = acquisition(Array.from({ length: count }, (_, i) => row(i, 10)));
+    let visits = 0;
+    const counted = <T,>(rows: readonly T[]): readonly T[] => new Proxy(rows, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) visits++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const source: RetainedTableAcquisition = { ...original,
+      input: { ...original.input, rows: counted(original.input.rows) },
+      layout: { ...original.layout, rows: counted(original.layout.rows) },
+    };
+    registerFootnoteTable(source.layout, source, {} as LayoutServices,
+      { physicalPageIndex: 0, displayPageNumber: 1, occurrenceId: 'note' });
+    let cursor: import('./table-pagination.js').TableFragmentCursor | undefined;
+    const retained: number[] = [];
+    let pages = 0;
+    do {
+      const part = partitionFootnoteTable(source.layout, cursor, 74, false)!;
+      expect(part).not.toBeNull();
+      retained.push(...part.fragment.rows.map(row => row.source.path[1]!));
+      cursor = part.nextCursor ?? undefined;
+      expect(++pages).toBeLessThanOrEqual(count);
+    } while (cursor);
+    expect(retained).toEqual(Array.from({ length: count }, (_, i) => i));
+    // Includes registration, the nested-origin scan, suffix-height indexing
+    // and actual row selection. A full-source scan per band exceeds this
+    // source-sized budget at all three sizes; no wall-clock assertion.
+    expect(visits).toBeLessThanOrEqual(20 * count);
+  });
+});
+
+// The materialized fragment at every nesting depth is the selection admission
+// accepted: nothing selected, cut, clipped or recovered is replaced by its
+// source layout on the way out.
+describe('table fragment selection conservation', () => {
+  const BAND_TOP_PT = 20;
+  const BAND_PT = 100;
+  const NESTED_ORIGIN = { xPt: 0, yPt: 0 };
+  /** Line length a rotated sibling cell requires of its row. */
+  const ROTATED_PT = 30;
+  type Leaf = 'flow' | 'recovery' | 'recoveryCut' | 'cantSplit';
+  type Wrap = 'bare' | 'mixed' | 'blocked' | 'rotated';
+  type Case = Readonly<{
+    depth: number; leaf: Leaf; wrap: Wrap; floating: boolean; compatibility: 'word' | 'standard';
+  }>;
+  const lines = (count: number) => Array.from({ length: count }, () => 10);
+
+  /** `depth` tables nested in one another, the leaf innermost. Returns every
+   * source line as `paragraph:line` and the lines Word's over-page cantSplit
+   * clip hides by rule. */
+  const build = (item: Case) => {
+    const expected: string[] = [];
+    const text = (id: string, count: number): ParagraphLayout => {
+      for (let line = 0; line < count; line += 1) expected.push(`${id}:${line}`);
+      return paragraph(id, lines(count));
+    };
+    const origin = (level: number) => level === 1 ? undefined : NESTED_ORIGIN;
+    const leafRow = (): TableRowLayoutInput => {
+      switch (item.leaf) {
+        // Ordinary continuation across pages, no recovery.
+        case 'flow': return bottomAlignedSecondCell(
+          cellsRow(0, [[text('flow', 25)], [text('leaf-side', 1)]]),
+        );
+        // A containment from -20pt to +120pt of its paragraph: no band holds
+        // it. The recovered text fits one band (40pt), or is cut (120pt).
+        case 'recovery':
+        case 'recoveryCut': return bottomAlignedSecondCell(cellsRow(0, [
+          [withContainedDrawing(
+            text('raised', item.leaf === 'recovery' ? 4 : 12),
+            { xPt: 0, yPt: -20, widthPt: 20, heightPt: 140 },
+          )],
+          [text('leaf-side', 1)],
+        ]));
+        // 120pt that may not split: Word clips it, the standard continues it.
+        case 'cantSplit': return {
+          ...cellsRow(0, [[text('cant', 12)], [text('leaf-side', 1)]]),
+          cantSplit: true,
+        };
+      }
+    };
+    const floating = item.floating
+      ? acquisition([row(0, 10, { paragraph: paragraph('floating', [10]) })], 'floating-table', NESTED_ORIGIN)
+      : null;
+    let table = acquisition([leafRow()], `table-${item.depth}`, origin(item.depth));
+    if (floating) table = withNestedFloatingTable(table, floating);
+    // `bare`: each enclosing cell holds only the nested table, beside a
+    // bottom-aligned sibling, so every level can complete in one fragment.
+    // `mixed`: paragraphs around the nested table, cell margins, a following
+    // row and a repeated header on the outermost table, so levels are cut,
+    // continued, and narrower than the page band.
+    // `blocked`: the sibling is itself a unit no band holds, so every
+    // enclosing row recovers around the nested table.
+    // `rotated`: the sibling is a rotated cell (ECMA-376 §17.4.72), whose
+    // content is never sliced: its row's first fragment owns it.
+    const mixed = item.wrap === 'mixed';
+    const INSET_PT = 7;
+    const HEADER_PT = 20;
+    for (let level = item.depth - 1; level >= 1; level -= 1) {
+      const nested = table;
+      const sibling = item.wrap === 'blocked'
+        ? withContainedDrawing(text(`blocked-${level}`, 4), { xPt: 0, yPt: -20, widthPt: 20, heightPt: 140 })
+        : text(`side-${level}`, 1);
+      const body = bottomAlignedSecondCell(cellsRow(mixed && level === 1 ? 1 : 0, [
+        [
+          ...(mixed && level % 2 === 0 ? [text(`lead-${level}`, 1)] : []),
+          nested.layout as unknown as ParagraphLayout,
+          ...(mixed && level % 2 === 1 ? [text(`trail-${level}`, 2)] : []),
+        ],
+        [sibling],
+      ]));
+      const inset: TableRowLayoutInput = mixed ? {
+        ...body,
+        cells: body.cells.map((cell) => ({
+          ...cell, margins: { topPt: 3, rightPt: 0, bottomPt: INSET_PT - 3, leftPt: 0 },
+        })),
+      } : item.wrap === 'rotated' ? {
+        ...body,
+        cells: body.cells.map((cell, index) => index === 1 ? {
+          ...cell,
+          vAlign: 'top' as const,
+          verticalText: { mode: 'vert' as const, lineLengthPt: ROTATED_PT, requiredLineLengthPt: ROTATED_PT },
+        } : cell),
+      } : body;
+      if (mixed && level === 1) expected.push('header:0');
+      const rows = mixed && level === 1 ? [
+        // A source row on the table's first page; its repetitions on later
+        // pages are not source lines.
+        cellsRow(0, [[paragraph('header', [HEADER_PT])]], { repeatedHeader: true }),
+        inset,
+        cellsRow(2, [[text('below', 1)]]),
+      ] : [inset];
+      table = Object.freeze({
+        ...acquisition(rows, `table-${level}`, origin(level)),
+        nestedById: Object.freeze({ [nested.layout.id]: nested }),
+      });
+    }
+    // Word clips an over-page cantSplit row at its own fresh band and paints
+    // nothing below it (word-over-page-cant-split-clip): the page band less
+    // every enclosing inset.
+    const cantSplitBandPt = BAND_PT
+      - (mixed && item.depth > 1 ? HEADER_PT + INSET_PT * (item.depth - 1) : 0);
+    const hidden = item.leaf === 'cantSplit' && item.compatibility === 'word'
+      ? expected.filter((line) => {
+        const [id, index] = line.split(':');
+        return id === 'cant' && (Number(index) + 1) * 10 > cantSplitBandPt;
+      }) : [];
+    return { source: table, expected, hidden };
+  };
+
+  type Painted = Readonly<{
+    kind: 'table';
+    id: string;
+    flowBounds: { yPt: number; heightPt: number };
+    clipBounds?: { yPt: number; heightPt: number };
+    resolvedFloatingTables?: readonly Readonly<{
+      source: { tableId: string; anchorBounds: { yPt: number } };
+    }>[];
+    rows: readonly Readonly<{ ownership?: 'source' | 'repeated-header'; cells: readonly Readonly<{
+      flowBounds: { yPt: number };
+      verticalText?: object;
+      blocks: readonly Readonly<{ offsetPt: number; layout: ParagraphLayout | Painted }>[];
+    }>[] }>[];
+  }>;
+  type Seen = {
+    materialized: string[];
+    visible: string[];
+    tables: { id: string; topPt: number; bottomPt: number }[];
+    paragraphTops: Map<string, number>;
+    floats: { tableId: string; anchorTopPt: number }[];
+  };
+  /** Walk a painted fragment in page coordinates. `originPt` is the page
+   * position of the table's local y = 0; `clip` the intersection of every
+   * enclosing clip and the page band. */
+  const walk = (
+    table: Painted,
+    originPt: number,
+    clip: Readonly<{ topPt: number; bottomPt: number }>,
+    seen: Seen,
+  ): void => {
+    const topPt = originPt + table.flowBounds.yPt;
+    seen.tables.push({ id: table.id, topPt, bottomPt: topPt + table.flowBounds.heightPt });
+    const own = table.clipBounds ? {
+      topPt: Math.max(clip.topPt, originPt + table.clipBounds.yPt),
+      bottomPt: Math.min(clip.bottomPt, originPt + table.clipBounds.yPt + table.clipBounds.heightPt),
+    } : clip;
+    for (const placement of table.resolvedFloatingTables ?? []) {
+      seen.floats.push({ tableId: placement.source.tableId, anchorTopPt: placement.source.anchorBounds.yPt });
+    }
+    for (const item of table.rows) for (const cell of item.cells) for (const block of cell.blocks) {
+      if (item.ownership === 'repeated-header') continue;
+      const blockTopPt = originPt + cell.flowBounds.yPt + block.offsetPt;
+      const layout = block.layout;
+      if (layout.kind === 'table') {
+        walk(layout, blockTopPt, own, seen);
+        continue;
+      }
+      // Slices extend the source paragraph id.
+      const id = layout.id.split(':')[0]!;
+      if (layout.lines[0]?.range.start === 0) seen.paragraphTops.set(id, blockTopPt);
+      for (const line of layout.lines) {
+        // A rotated cell's lines run along its row from the cell top; the
+        // others stack down from their block.
+        const lineTopPt = cell.verticalText
+          ? originPt + cell.flowBounds.yPt
+          : blockTopPt + line.bounds.yPt - layout.flowBounds.yPt;
+        const lineExtentPt = cell.verticalText ? ROTATED_PT : line.advancePt;
+        seen.materialized.push(`${id}:${line.range.start}`);
+        if (lineTopPt >= own.topPt - 1e-6 && lineTopPt + lineExtentPt <= own.bottomPt + 1e-6) {
+          seen.visible.push(`${id}:${line.range.start}`);
+        }
+      }
+    }
+  };
+
+  it('fragments a chain of recovering nested tables in work linear in its depth', () => {
+    // Single-row tables nested in one another, each holding its child beside
+    // a paragraph no band holds, so every level re-selects (recovers) its
+    // row. A level that fragments its child once per selection of its row,
+    // and selects its row once, costs the same at every depth; one that
+    // repeats either doubles the work per level. Source scans are counted,
+    // not time.
+    const scansAt = (depth: number): number => {
+      const blocked = (id: string) => withContainedDrawing(
+        paragraph(id, lines(4)), { xPt: 0, yPt: -20, widthPt: 20, heightPt: 140 },
+      );
+      let table = acquisition([cellsRow(0, [[blocked('leaf')]])], `chain-${depth}`, NESTED_ORIGIN);
+      for (let level = depth - 1; level >= 1; level -= 1) {
+        const nested = table;
+        table = Object.freeze({
+          ...acquisition([cellsRow(0, [
+            [nested.layout as unknown as ParagraphLayout], [blocked(`blocked-${level}`)],
+          ])], `chain-${level}`, level === 1 ? undefined : NESTED_ORIGIN),
+          nestedById: Object.freeze({ [nested.layout.id]: nested }),
+        });
+      }
+      let scans = 0;
+      const result = take(table, BAND_PT, startTableFragmentCursor(), {
+        chargeSourceScan: (units) => { scans += units; },
+      });
+      expect(result.nextCursor).toBeNull();
+      expect(result.fragment?.advancePt).toBe(BAND_PT);
+      return scans;
+    };
+    const [at4, at8, at16] = [4, 8, 16].map(scansAt) as [number, number, number];
+    // Equal steps cost equal work: the per-level cost from 8 to 16 is that
+    // from 4 to 8, not its sixteenfold.
+    expect(at16 - at8).toBe(2 * (at8 - at4));
+  });
+
+  const cases: Case[] = [];
+  for (const depth of [1, 2, 3, 4]) for (const leaf of ['flow', 'recovery', 'recoveryCut', 'cantSplit'] as const) {
+    for (const wrap of (depth === 1 ? ['bare'] : ['bare', 'mixed', 'blocked', 'rotated']) as Wrap[]) {
+      for (const floating of [false, true]) for (const compatibility of ['word', 'standard'] as const) {
+        cases.push({ depth, leaf, wrap, floating, compatibility });
+      }
+    }
+  }
+
+  it.each(cases)(
+    'paints every line once inside its band: depth $depth, $leaf, $wrap, floating $floating, $compatibility',
+    (item) => {
+      const { source, expected, hidden } = build(item);
+      const anchorParagraph = item.leaf === 'flow' ? 'flow' : item.leaf === 'cantSplit' ? 'cant' : 'raised';
+      const frames = {
+        page: { xPt: 0, yPt: 0, widthPt: 200, heightPt: 140 },
+        margin: { xPt: 10, yPt: BAND_TOP_PT, widthPt: 100, heightPt: BAND_PT },
+      };
+      const acquired = (request: { acquired: ParagraphLayout }) => request.acquired;
+      const materialized: string[] = [];
+      const visible: string[] = [];
+      const floats: string[] = [];
+      const advances: number[] = [];
+      let cursor: ReturnType<typeof take>['nextCursor'] = startTableFragmentCursor();
+      let pages = 0;
+      while (cursor) {
+        expect(pages += 1).toBeLessThanOrEqual(12);
+        const result = take(source, BAND_PT, cursor, {
+          compatibility: item.compatibility,
+          page: { physicalPageIndex: pages, displayPageNumber: pages + 1, occurrenceId: `page-${pages}` },
+          ...(item.floating ? {
+            floatingTableFrames: { ...frames, column: frames.margin },
+            floatingTableRegistry: {
+              coordinateSpace: 'logical-page-points', flowDomainId: 'logical-page:1',
+              entries: Object.freeze([]), nextParagraphId: 0,
+            },
+            finalPlacementTranslationPt: { xPt: 0, yPt: 0 },
+            reacquirePageDependentBlock: acquired,
+            pagePlacement: { frames, translationPt: { xPt: 0, yPt: 0 }, reacquireParagraph: acquired },
+          } : {}),
+        } as unknown as Partial<TableFragmentContext>);
+        // A fresh band always makes progress.
+        expect(result.requiresFreshPage).toBe(false);
+        const fragment = result.fragment as unknown as Painted;
+        const seen: Seen = { materialized: [], visible: [], tables: [], paragraphTops: new Map(), floats: [] };
+        const band = { topPt: BAND_TOP_PT, bottomPt: BAND_TOP_PT + BAND_PT };
+        walk(fragment, 0, band, seen);
+        // No fragment at any depth exceeds its band: an over-band selection
+        // is clipped, never left at (or restored to) its source extent.
+        for (const table of seen.tables) {
+          expect(table.topPt, `${table.id} top on page ${pages}`).toBeGreaterThanOrEqual(band.topPt - 1e-6);
+          expect(table.bottomPt, `${table.id} bottom on page ${pages}`).toBeLessThanOrEqual(band.bottomPt + 1e-6);
+        }
+        // A positioned table is anchored where its paragraph is painted.
+        for (const float of seen.floats) {
+          expect(float.anchorTopPt).toBe(seen.paragraphTops.get(anchorParagraph));
+          floats.push(float.tableId);
+        }
+        materialized.push(...seen.materialized);
+        visible.push(...seen.visible);
+        advances.push(result.fragment!.advancePt);
+        cursor = result.nextCursor;
+      }
+      // Every source line is selected exactly once across the pages...
+      expect([...materialized].sort()).toEqual([...expected].sort());
+      // ...and painted inside every enclosing clip, except what Word's
+      // over-page cantSplit clip hides by rule.
+      expect([...visible].sort()).toEqual(expected.filter((line) => !hidden.includes(line)).sort());
+      expect(floats).toEqual(item.floating ? ['floating-table'] : []);
+      if (item.wrap === 'bare' && item.compatibility === 'word') {
+        // Every level completes in its first fragment, so each enclosing
+        // table keeps what the leaf selected: the recovered row grown to the
+        // band by its over-band layoutInCell drawing (docx-085), or the
+        // cantSplit row's 100pt clip. Neither returns to its source
+        // extent (140pt, 120pt) under any number of enclosing tables.
+        if (item.leaf === 'recovery') expect(advances).toEqual([BAND_PT]);
+        if (item.leaf === 'cantSplit') expect(advances).toEqual([BAND_PT]);
+      }
+    },
+  );
+});
+
+it('records the first page of each header row in an empty body band with bounded work per fragment', () => {
+  // WORD_REPEATED_HEADER_ROW_FIELD_COPY: an empty body band places one row
+  // per page and repeats no header rows. Each fragment appends the first page
+  // of its own header row to a shared history: the continuation cursor holds
+  // one record, whatever the number of pages before it, and nothing reads
+  // the history until a repeated header row is prepared.
+  const cursorSizes = (size: number) => {
+    const source = acquisition(Array.from({ length: size }, (_, index) => row(index, 10, { repeatedHeader: true })));
+    const sizes: number[] = [];
+    let cursor = startTableFragmentCursor();
+    for (let page = 0; page + 1 < size; page += 1) {
+      const result = take(source, 0, cursor, {
+        emptyBodyBand: true,
+        repeatedHeaderRowFields: 'first-occurrence',
+        page: { physicalPageIndex: page, displayPageNumber: page + 1, occurrenceId: String(page) },
+      });
+      expect(result.fragment?.rows.map((laidOut) => laidOut.logicalRowIndex)).toEqual([page]);
+      cursor = result.nextCursor!;
+      // The values the cursor carries, not their digits.
+      sizes.push(JSON.stringify(cursor).match(/-?\d+(?:\.\d+)?/g)?.length ?? 0);
+    }
+    return sizes;
+  };
+  const small = cursorSizes(32);
+  const large = cursorSizes(128);
+  expect(Math.max(...large)).toBe(Math.max(...small));
+});
+
+describe('word-over-band-cell-unit work', () => {
+  // Mode 15: a row whose cell holds a page-dependent paragraph is acquired
+  // again for every page (rowForOccurrence), a new cell object each time.
+  // The unit minimum of its other paragraphs is read once per immutable
+  // layout, so line reads grow linearly with the lines.
+  it('reads the unit minimum of a re-acquired cell once per paragraph layout', () => {
+    const readsFor = (count: number) => {
+      let reads = 0;
+      const tall = paragraph('tall', Array.from({ length: count }, () => 150));
+      const advances = tall.lines.map((line) => line.advancePt);
+      const lines = tall.lines.map((line, index) => Object.defineProperty({ ...line }, 'advancePt', {
+        // Only the unit-minimum scan is counted (other reads, a plain-data
+        // copy of the layout among them, are not this rule's).
+        enumerable: true, get: () => {
+          if ((new Error().stack ?? '').includes('UnitMinimumPt')) reads += 1;
+          return advances[index]!;
+        },
+      }));
+      const template = cellsRow(0, [[paragraph('field', [10]), { ...tall, lines } as ParagraphLayout]]);
+      const body = {
+        ...template,
+        cells: template.cells.map((cell) => ({
+          ...cell,
+          blocks: cell.blocks.map((block, index) => (index === 0 ? { ...block, pageDependent: true } : block)),
+        })),
+      } as TableRowLayoutInput;
+      const source = acquisition([body]);
+      let cursor = startTableFragmentCursor();
+      for (let page = 0; page <= count + 2; page += 1) {
+        const result = take(source, 100, cursor, {
+          overBandCellUnit: 'unclipped',
+          reacquirePageDependentBlock: (request) => request.acquired,
+        } as Partial<TableFragmentContext>);
+        if (result.nextCursor === null) break;
+        cursor = result.nextCursor;
+      }
+      return reads;
+    };
+    const [at32, at128] = [32, 128].map(readsFor) as [number, number];
+    expect(at128).toBeLessThan(6 * at32);
+    expect(at128).toBeLessThanOrEqual(2 * 128);
+  });
+});
+
+describe('table fragment plain-data sealing', () => {
+  it('brands fragments from processed sources and preserves inner freezes without mutating unsealed sources', () => {
+    const sealedSource = acquisition([row(0, 20)]);
+    const sealedResult = take(sealedSource, 100, startTableFragmentCursor());
+    expect(sealedResult.fragment).not.toBeNull();
+    expect(isProcessedPlainDataRoot(sealedResult.fragment!)).toBe(true);
+    expect(sealedResult.fragment!.columnWidthsPt).toBe(sealedSource.layout.columnWidthsPt);
+
+    // Caller-supplied unsealed source with a mutable columnWidthsPt vector:
+    // materializeFragment must leave caller inputs mutable, withhold the
+    // processed root brand, and keep all fragment row/cell freezes intact.
+    const mutableWidths = [100];
+    const unsealedSource: RetainedTableAcquisition = {
+      ...sealedSource,
+      layout: { ...sealedSource.layout, columnWidthsPt: mutableWidths },
+    };
+    const unsealedResult = take(unsealedSource, 100, startTableFragmentCursor());
+    const unsealed = unsealedResult.fragment!;
+    expect(unsealed).not.toBeNull();
+    expect(isProcessedPlainDataRoot(unsealed)).toBe(false);
+    expect(Object.isFrozen(mutableWidths)).toBe(false);
+    expect(Object.isFrozen(unsealed)).toBe(true);
+    expect(Object.isFrozen(unsealed.rows)).toBe(true);
+    expect(Object.isFrozen(unsealed.rows[0])).toBe(true);
+    expect(Object.isFrozen(unsealed.rows[0]!.cells)).toBe(true);
+    expect(Object.isFrozen(unsealed.rows[0]!.cells[0])).toBe(true);
+    expect(Object.isFrozen(unsealed.rows[0]!.cells[0]!.contentRanges)).toBe(true);
+  });
+
+  it('withholds processed sealing on floating-table fragments so caller registry rectangles are never frozen or trusted', () => {
+    const nested = acquisition([row(0, 10)], 'nested-float', { xPt: 0, yPt: 0 });
+    const source = withNestedFloatingTable(acquisition([row(0, 30)]), nested);
+    const hostCellId = source.input.rows[0]!.cells[0]!.id;
+    const occurrenceId = `page-0:${hostCellId}:0:${nested.layout.id}`;
+    const frames = {
+      page: { xPt: 0, yPt: 0, widthPt: 300, heightPt: 100 },
+      margin: { xPt: 10, yPt: 10, widthPt: 280, heightPt: 80 },
+      column: { xPt: 10, yPt: 10, widthPt: 100, heightPt: 80 },
+    };
+
+    const runWithRegistryBounds = (
+      bounds: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+      exclusionBounds: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+    ) => take(source, 100, startTableFragmentCursor(), {
+      floatingTableFrames: frames,
+      floatingTableRegistry: Object.freeze({
+        coordinateSpace: 'logical-page-points' as const,
+        flowDomainId: 'logical-page:0',
+        entries: Object.freeze([Object.freeze({
+          kind: 'table' as const,
+          overlap: 'never' as const,
+          occurrenceId,
+          paragraphId: 1,
+          bounds,
+          exclusionBounds,
+        })]),
+        nextParagraphId: 2,
+      }),
+      reacquirePageDependentBlock: (request) => request.acquired,
+    });
+
+    // Caller-owned mutable registry rectangles must stay mutable and keep identity.
+    const mutableBounds = { xPt: 10, yPt: 10, widthPt: 100, heightPt: 10 };
+    const mutableExclusion = { ...mutableBounds };
+    const mutableResult = runWithRegistryBounds(mutableBounds, mutableExclusion);
+    expect(mutableResult.fragment).not.toBeNull();
+    expect(isProcessedPlainDataRoot(mutableResult.fragment!)).toBe(false);
+    expect(Object.isFrozen(mutableBounds)).toBe(false);
+    expect(Object.isFrozen(mutableExclusion)).toBe(false);
+    expect(mutableResult.floatingTablePlacements?.[0]?.bounds).toBe(mutableBounds);
+    expect(mutableResult.floatingTablePlacements?.[0]?.exclusionBounds).toBe(mutableExclusion);
+
+    // Shallow-frozen caller registry rectangles holding live getters or nested
+    // mutable metadata must neither be trusted as processed roots nor have
+    // their nested metadata frozen in place.
+    let currentX = 10;
+    const nestedMetadata = { tag: 'caller' };
+    const shallowFrozenBounds = Object.freeze({
+      get xPt() { return currentX; },
+      yPt: 10,
+      widthPt: 100,
+      heightPt: 10,
+      meta: nestedMetadata,
+    });
+    const shallowFrozenExclusion = Object.freeze({ xPt: 10, yPt: 10, widthPt: 100, heightPt: 10 });
+    const shallowResult = runWithRegistryBounds(shallowFrozenBounds, shallowFrozenExclusion);
+    expect(shallowResult.fragment).not.toBeNull();
+    expect(isProcessedPlainDataRoot(shallowResult.fragment!)).toBe(false);
+    expect(Object.isFrozen(nestedMetadata)).toBe(false);
+    expect(shallowResult.floatingTablePlacements?.[0]?.bounds).toBe(shallowFrozenBounds);
+    currentX = Number.POSITIVE_INFINITY;
+    expect(isProcessedPlainDataRoot(shallowResult.fragment!)).toBe(false);
+  });
 });

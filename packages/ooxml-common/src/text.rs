@@ -15,12 +15,14 @@ use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
 use crate::units::coordinate32_to_emu;
+use crate::xml_node::attr;
 
 /// Paragraph line spacing (`<a:lnSpc>`, ECMA-376 §21.1.2.2.5): a percentage of
 /// the natural single line, or an absolute per-line height in points. The serde
 /// shape (`{"type":"pct","val":..}` / `{"type":"pts","val":..}`) mirrors core's
 /// TS `SpaceLine`, so the pptx and xlsx JSON stays byte-identical.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SpaceLine {
     /// `<a:spcPct@val>` (e.g. 100000 = 100%, 150000 = 150%).
@@ -55,7 +57,8 @@ pub fn parse_lnspc(ln_spc: Node<'_, '_>) -> Option<SpaceLine> {
 
 /// Parse a located `<a:bodyPr>` node's autofit child (ECMA-376 §21.1.2.1.1-.4).
 /// Returns `None` when the `<a:bodyPr>` has *no* autofit child, so the caller
-/// applies its own default (pptx defers to the theme txDef; xlsx uses `none`).
+/// applies its own default (pptx: the inherited placeholder value; both formats
+/// then fall back to `none`).
 /// Otherwise returns `Some((auto_fit, font_scale, ln_spc_reduction))`:
 ///
 /// - `<a:spAutoFit>` → `("sp", None, None)`
@@ -104,7 +107,7 @@ pub const DEFAULT_INS_TB_EMU: i64 = 45_720;
 ///
 /// Every field is already defaulted — [`parse_body_pr`] layers the bodyPr's own
 /// attributes over a caller-supplied [`BodyPrDefaults`] (which carries each
-/// host's inheritance + theme-objectDefaults resolution). No serde: each parser
+/// host's inheritance resolution). No serde: each parser
 /// maps these onto its own model type (pptx `TextBody`, xlsx `ShapeText`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BodyPr {
@@ -134,8 +137,8 @@ pub struct BodyPr {
 
 /// Defaults for each `<a:bodyPr>` field, applied by [`parse_body_pr`] when the
 /// attribute (or autofit child) is absent. The caller pre-resolves these from
-/// its own inheritance chain (e.g. pptx: inherited placeholder anchor → theme
-/// `objectDefaults` → spec default; xlsx: just the spec default). Use
+/// its own inheritance chain (e.g. pptx: inherited placeholder anchor → spec
+/// default; xlsx: just the spec default). Use
 /// [`BodyPrDefaults::spec`] for the bare ECMA-376 defaults.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BodyPrDefaults {
@@ -176,13 +179,6 @@ fn attr_coordinate32(node: Node<'_, '_>, local: &str) -> Option<i64> {
         .and_then(|a| coordinate32_to_emu(a.value()))
 }
 
-/// Unqualified (no-namespace) string attribute on `<a:bodyPr>`.
-fn attr_str(node: Node<'_, '_>, local: &str) -> Option<String> {
-    node.attributes()
-        .find(|a| a.name() == local && a.namespace().is_none())
-        .map(|a| a.value().to_owned())
-}
-
 /// Parse a located `<a:bodyPr>` node's shared attributes over `defaults`
 /// (ECMA-376 §21.1.2.1.1). Each attribute uses the bodyPr's own value when
 /// present, else the corresponding `defaults` field; the autofit mode comes
@@ -195,9 +191,9 @@ pub fn parse_body_pr(body_pr: Node<'_, '_>, defaults: &BodyPrDefaults) -> BodyPr
     let (auto_fit, font_scale, ln_spc_reduction) =
         parse_autofit(body_pr).unwrap_or_else(|| (defaults.auto_fit.clone(), None, None));
     BodyPr {
-        anchor: attr_str(body_pr, "anchor").unwrap_or_else(|| defaults.anchor.clone()),
-        wrap: attr_str(body_pr, "wrap").unwrap_or_else(|| defaults.wrap.clone()),
-        vert: attr_str(body_pr, "vert").unwrap_or_else(|| defaults.vert.clone()),
+        anchor: attr(&body_pr, "anchor").unwrap_or_else(|| defaults.anchor.clone()),
+        wrap: attr(&body_pr, "wrap").unwrap_or_else(|| defaults.wrap.clone()),
+        vert: attr(&body_pr, "vert").unwrap_or_else(|| defaults.vert.clone()),
         l_ins: attr_coordinate32(body_pr, "lIns").unwrap_or(defaults.l_ins),
         t_ins: attr_coordinate32(body_pr, "tIns").unwrap_or(defaults.t_ins),
         r_ins: attr_coordinate32(body_pr, "rIns").unwrap_or(defaults.r_ins),
@@ -308,7 +304,7 @@ mod tests {
     }
 
     /// A `<a:bodyPr>` with NO autofit child → None, so the caller applies its own
-    /// default (pptx: theme txDef; xlsx: "none").
+    /// default (pptx: inherited placeholder value; xlsx: "none").
     #[test]
     fn parse_autofit_none_when_no_child() {
         let xml = format!(r#"<a:bodyPr xmlns:a="{A_NS}" anchor="ctr" wrap="square"/>"#);

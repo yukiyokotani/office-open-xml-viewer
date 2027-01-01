@@ -1,0 +1,102 @@
+// Local-only legacy PPT survey against Office-exported PDFs, run from the
+// legacy Office reader package (see playwright.config.ts). The page is the
+// PPTX package's own VRT fixture on its dev server; this package supplies
+// the direct PPT source, so no OOXML package test imports the reader.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { test } from '@playwright/test';
+import pixelmatch from 'pixelmatch';
+import { PNG } from 'pngjs';
+import {
+  corpusFiles,
+  packagesDir,
+  padded,
+  pdfPages,
+  referencePdf,
+  sideBySide,
+  surveyOutput,
+  viewerOrigin,
+  type Rendered,
+} from './survey.js';
+
+const enabled = process.env.LEGACY_CORPUS === '1';
+const corpus = resolve(packagesDir, 'legacy-office/public/private/ppt');
+const filter = process.env.LEGACY_CORPUS_FILTER;
+const names = enabled ? corpusFiles(corpus, 'ppt', filter) : [];
+
+test.describe('legacy PPT corpus survey', () => {
+  test.skip(!enabled, 'Set LEGACY_CORPUS=1 and LEGACY_CORPUS_OUT to run');
+  test.describe.configure({ mode: 'serial' });
+
+  for (const name of names) {
+    test(name, async ({ page }) => {
+      test.setTimeout(600_000);
+      const out = surveyOutput(resolve(process.env.LEGACY_CORPUS_OUT!, 'ppt'), name);
+      mkdirSync(out, { recursive: true });
+      const pdf = referencePdf(corpus, name);
+      const reference = pdf ? pdfPages(pdf, resolve(out, 'office')) : [];
+      const width = reference[0]?.width ?? 960;
+      const directPpt = resolve(packagesDir, 'legacy-office/src/legacy-ppt.ts');
+      await page.goto(`${viewerOrigin('ppt')}/tests/visual/fixture.html`);
+      const rendered = await page.evaluate(async ({ file, width: requested, module, corpusUrl }) => {
+        const pages: string[] = [];
+        try {
+          const { PptxPresentation } = await import('/src/presentation.ts');
+          const { legacyPpt } = await import(/* @vite-ignore */ module);
+          // The dev server decodes paths with decodeURI, which keeps reserved
+          // escapes such as %2B; encodeURI leaves those characters literal.
+          const response = await fetch(`${corpusUrl}/${encodeURI(file)}`);
+          if (!response.ok) throw new Error(`fetch failed: ${response.status}`);
+          const bytes = await response.arrayBuffer();
+          const presentation = await PptxPresentation.load(bytes, {
+            legacyPpt,
+          });
+          try {
+            for (let index = 0; index < presentation.slideCount; index += 1) {
+              const canvas = window.document.createElement('canvas');
+              await presentation.renderSlide(canvas, index, { width: requested, dpr: 1 });
+              pages.push(canvas.toDataURL('image/png'));
+            }
+          } finally {
+            presentation.destroy();
+          }
+          return { pages };
+        } catch (error) {
+          return { pages, error: String(error instanceof Error ? error.message : error) };
+        }
+      }, { file: name, width, module: `/@fs${directPpt}`, corpusUrl: `/@fs${corpus}` }) as Rendered;
+
+      const pagesReport = [];
+      const count = Math.max(reference.length, rendered.pages.length);
+      for (let index = 0; index < count; index += 1) {
+        const actual = rendered.pages[index]
+          ? PNG.sync.read(Buffer.from(rendered.pages[index]!.split(',')[1]!, 'base64'))
+          : undefined;
+        const expected = reference[index];
+        const label = String(index + 1).padStart(3, '0');
+        if (actual) writeFileSync(resolve(out, `actual-${label}.png`), PNG.sync.write(actual));
+        if (!actual || !expected) {
+          pagesReport.push({ page: index + 1, missing: actual ? 'reference' : 'actual' });
+          continue;
+        }
+        const w = Math.max(actual.width, expected.width);
+        const h = Math.max(actual.height, expected.height);
+        const a = padded(actual, w, h);
+        const e = padded(expected, w, h);
+        const diff = new PNG({ width: w, height: h });
+        const different = pixelmatch(e.data, a.data, diff.data, w, h, { threshold: 0.2, includeAA: false });
+        writeFileSync(resolve(out, `pair-${label}.png`), PNG.sync.write(sideBySide(e, a)));
+        pagesReport.push({ page: index + 1, matchPct: Number((100 - different / (w * h) * 100).toFixed(3)) });
+      }
+      const summary = {
+        name,
+        error: rendered.error ?? null,
+        referencePages: reference.length,
+        renderedPages: rendered.pages.length,
+        pages: pagesReport,
+      };
+      writeFileSync(resolve(out, 'summary.json'), JSON.stringify(summary, null, 1));
+      console.log(`${name}: ${rendered.error ? `ERROR ${rendered.error}` : `${rendered.pages.length}/${reference.length} pages`}`);
+    });
+  }
+});

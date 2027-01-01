@@ -1,4 +1,4 @@
-import { resolveCjkFallback, type CjkFallback } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type MathRenderer, type RegionalFormat, type CjkFallback } from '@silurus/ooxml-core';
 /**
  * Server-side rendering helpers. These adapt the browser-bound canvas
  * renderers in `@silurus/ooxml-{pptx,docx,xlsx}` to a user-supplied
@@ -6,17 +6,18 @@ import { resolveCjkFallback, type CjkFallback } from '@silurus/ooxml-core';
  *
  * The original renderers reach for a few browser-only globals:
  *   - `createImageBitmap` — used to paint embedded raster pictures
- *   - `document.fonts.add(new FontFace(...))` — used by the Google-Fonts loader
+ *   - `document.fonts.add(new FontFace(...))` — used by the font-source loaders
  *
  * We provide minimal Node shims for bitmap decode and auxiliary canvases. The
  * shared SVG loader detects the absence of `Image` and uses this same bitmap
  * decoder. Font loading stays opt-in
- * via `useGoogleFonts: false`. The user passes in a canvas factory so the
+ * (no `fonts` sources are configured here). The user passes in a canvas factory so the
  * package itself does not pin a particular Node canvas implementation;
  * `skia-canvas` is recommended in the README.
  */
 
 import type { Presentation } from '@silurus/ooxml-pptx';
+import { isParsedPptxSlide } from './pptx-parsed-slides.ts';
 
 let nodeCanvasRuntimeTail: Promise<void> = Promise.resolve();
 
@@ -178,6 +179,93 @@ export function installImageBitmapShim(factory: NodeCanvasFactory): () => void {
   return () => { g.createImageBitmap = prev as typeof globalThis.createImageBitmap; };
 }
 
+interface BlurCalibration { prototype: object; filter: PropertyDescriptor; ratio: number }
+const blurCalibrations = new WeakMap<NodeCanvasFactory, BlurCalibration | null>();
+
+/** Compare the blur of the factory's canvas with the CSS one, once per factory.
+ * An edge blurred with deviation s leaves s / sqrt(2 pi) of its height beyond it. */
+function calibrateBlur(factory: NodeCanvasFactory): BlurCalibration | null {
+  const deviation = 8;
+  try {
+    const size = deviation * 8;
+    const ctx = factory.createCanvas(size, size).getContext('2d') as unknown as CanvasRenderingContext2D;
+    const prototype = Object.getPrototypeOf(ctx) as object;
+    const filter = Object.getOwnPropertyDescriptor(prototype, 'filter');
+    if (!filter?.set || !filter.configurable) return null;
+    ctx.filter = `blur(${deviation}px)`;
+    ctx.fillRect(size / 2, 0, size / 2, size);
+    const row = ctx.getImageData(0, size / 2, size / 2, 1).data;
+    let beyond = 0;
+    for (let i = 3; i < row.length; i += 4) beyond += row[i] / 255;
+    const ratio = deviation / (beyond * Math.sqrt(2 * Math.PI));
+    return Number.isFinite(ratio) && Math.abs(ratio - 1) > 0.1 ? { prototype, filter, ratio } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * CSS `blur()` takes the standard deviation of its Gaussian (Filter Effects
+ * §7.1); skia-canvas takes twice that, which halves every blurred effect. Scale
+ * the lengths by what the canvas itself was measured to do.
+ */
+function installBlurDeviationShim(factory: NodeCanvasFactory): () => void {
+  let calibration = blurCalibrations.get(factory);
+  if (calibration === undefined) blurCalibrations.set(factory, calibration = calibrateBlur(factory));
+  if (!calibration) return () => undefined;
+  const { prototype, filter, ratio } = calibration;
+  Object.defineProperty(prototype, 'filter', {
+    ...filter,
+    set(this: unknown, value: unknown) {
+      filter.set!.call(this, typeof value === 'string'
+        ? value.replace(/blur\(([\d.eE+-]+)px\)/g, (_, px: string) => `blur(${+px * ratio}px)`)
+        : value);
+    },
+  });
+  return () => { Object.defineProperty(prototype, 'filter', filter); };
+}
+
+interface SpacingCalibration { prototype: object; measureText: PropertyDescriptor }
+const spacingCalibrations = new WeakMap<NodeCanvasFactory, SpacingCalibration | null>();
+
+/** Whether the factory's canvas gives an empty text a unit of letter spacing. */
+function calibrateLetterSpacing(factory: NodeCanvasFactory): SpacingCalibration | null {
+  try {
+    const ctx = factory.createCanvas(1, 1).getContext('2d') as unknown as CanvasRenderingContext2D;
+    const prototype = Object.getPrototypeOf(ctx) as object;
+    const measureText = Object.getOwnPropertyDescriptor(prototype, 'measureText');
+    if (typeof measureText?.value !== 'function' || !measureText.configurable) return null;
+    ctx.letterSpacing = '8px';
+    return Math.abs(ctx.measureText('').width - 8) < 0.01 ? { prototype, measureText } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A browser measures one unit of `letterSpacing` per character. skia-canvas
+ * measures a zero-width character after the text and with it one unit more,
+ * which its paint does not have. Take that unit off.
+ */
+function installLetterSpacingShim(factory: NodeCanvasFactory): () => void {
+  let calibration = spacingCalibrations.get(factory);
+  if (calibration === undefined) spacingCalibrations.set(factory, calibration = calibrateLetterSpacing(factory));
+  if (!calibration) return () => undefined;
+  const { prototype, measureText } = calibration;
+  Object.defineProperty(prototype, 'measureText', {
+    ...measureText,
+    value(this: CanvasRenderingContext2D, text: string, ...rest: unknown[]) {
+      const metrics = measureText.value.call(this, text, ...rest) as TextMetrics;
+      const unit = parseFloat(this.letterSpacing);
+      return unit ? Object.create(metrics, {
+        width: { value: text ? metrics.width - unit : 0 },
+        actualBoundingBoxRight: { value: metrics.actualBoundingBoxRight - unit },
+      }) as TextMetrics : metrics;
+    },
+  });
+  return () => { Object.defineProperty(prototype, 'measureText', measureText); };
+}
+
 /**
  * Run one renderer while this process owns the browser-canvas compatibility
  * globals. Node globals are process-wide, so DOCX and PPTX operations share one
@@ -194,9 +282,13 @@ export function withNodeCanvasRuntime<T>(
       ? () => undefined
       : installImageBitmapShim(factory);
     const restoreOffscreen = installOffscreenCanvasShim(factory);
+    const restoreBlur = installBlurDeviationShim(factory);
+    const restoreSpacing = installLetterSpacingShim(factory);
     try {
       return await operation();
     } finally {
+      restoreSpacing();
+      restoreBlur();
       restoreOffscreen();
       restoreImageBitmap();
     }
@@ -237,7 +329,16 @@ export async function renderSlideNode(
     width?: number;
     dpr?: number;
     cjkFallback?: CjkFallback;
+    regionalFormat?: RegionalFormat;
     factory?: NodeCanvasFactory;
+    /**
+     * Opt-in OMML equation engine: `math` of the separate `@silurus/ooxml/math`
+     * entry. It needs `factory` and a global `Path2D` of the same canvas
+     * package. Without the option, equations are left out; an equation that
+     * cannot be converted, for example without `Path2D`, shows its authored
+     * preview or a placeholder.
+     */
+    math?: MathRenderer;
     /**
      * Lazily resolve an embedded image (by zip path + MIME) to a Blob. Pictures
      * and blip fills carry only zip paths now (no inlined base64). Supplying
@@ -250,11 +351,14 @@ export async function renderSlideNode(
   } = {},
 ): Promise<void> {
   const cjkFallback = resolveCjkFallback(opts.cjkFallback);
+  const regionalFormat = resolveRegionalFormat(opts.regionalFormat);
   // Direct import of the pure renderer module — avoids `presentation.ts`
   // and `viewer.ts`, both of which pull Vite-specific worker / asset
   // imports that don't resolve under Node.
-  const { renderSlide } = (await import('@silurus/ooxml-pptx/internal/session')) as unknown as {
-    renderSlide: (
+  const { renderSlideWithEmbeddedFonts: renderSlide } = (
+    await import('@silurus/ooxml-pptx/internal/session')
+  ) as unknown as {
+    renderSlideWithEmbeddedFonts: (
       canvas: HTMLCanvasElement,
       slide: Presentation['slides'][number],
       slideWidth: number,
@@ -280,6 +384,7 @@ export async function renderSlideNode(
         width,
         dpr,
         cjkFallback,
+        regionalFormat,
         defaultTextColor: presentation.defaultTextColor,
         majorFont: presentation.majorFont,
         minorFont: presentation.minorFont,
@@ -291,6 +396,12 @@ export async function renderSlideNode(
         // inject another source; text/shape-only rendering uses an empty Blob.
         fetchImage,
         skipMediaControls: true,
+        ...(opts.math ? { math: opts.math } : {}),
+        // Symbol colour probes draw on the caller's own canvas backend.
+        ...(opts.factory ? { createCanvas: (w: number, h: number) => opts.factory!.createCanvas(w, h) } : {}),
+        // Parsed PPTX slides: the parser's colour chain and PowerPoint's
+        // one-column table cells and lone-tab wrap; a model source keeps the authored columns.
+        ...(isParsedPptxSlide(slide) ? { parsedTextChain: true, tableCellTextColumns: 'single' as const, loneTabAtLeftStop: true } : {}),
       },
     );
   };

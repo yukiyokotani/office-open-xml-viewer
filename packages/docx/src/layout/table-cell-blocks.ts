@@ -1,7 +1,7 @@
-import type { CellElement } from '../types.js';
+import type { ParagraphBoxSplit } from './compat-profile.js';
 import type { FlowFragment } from './flow-fragment.js';
 import type { ParagraphLayout } from './types.js';
-import { paragraphGapPt } from './paragraph-spacing.js';
+import { authoredParagraphSpacing, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import { paragraphFragmentAdvancePt } from './flow-fragment.js';
 import {
   resolveParagraphBorderEdges,
@@ -9,6 +9,8 @@ import {
 } from './paragraph-border-adjacency.js';
 import type { ParagraphLayoutSource } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
+import { isSwallowedHiddenParagraph } from './paragraph-visibility.js';
+import { WORD_HIDDEN_CELL_PARAGRAPH_JOINS_NEXT } from './table-compatibility.js';
 
 type TableCellLayoutSource = TableLayoutSource['rows'][number]['cells'][number];
 
@@ -39,6 +41,10 @@ export interface TableCellBlockAcquisitionDependencies<State> {
     acquireNestedCellBlocks: AcquireNestedCellBlocks<State>,
   ): FlowFragment;
   advanceState(state: State, advancePt: number): void;
+  /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
+  splitsChangedBorderBox(state: State): ParagraphBoxSplit;
+  /** The document's paragraph gap fold. Absent: `maximum`. */
+  paragraphGapFold?(state: State): ParagraphGapFold;
 }
 
 export interface AcquireTableCellBlocksInput<State> {
@@ -55,16 +61,66 @@ export interface RetainedCellBlockPlacement {
   readonly inkBlock: Readonly<{ topPt: number; heightPt: number }>;
 }
 
+/**
+ * Whether a cell's final empty paragraph owns no row height. That holds for
+ * the required paragraph after a nested table, and, in a cell with
+ * `hideMark` (ECMA-376 §17.4.21: the end-of-cell mark is ignored for the
+ * row height), for a final paragraph that holds only that mark, including
+ * the sole paragraph of an empty cell. The rule applies to each hideMark
+ * cell independently of the other cells in the row.
+ * `word-trailing-structural-cell-marker`
+ */
 export function isStructuralTrailingParagraph(
   content: TableCellLayoutSource['content'],
   index: number,
+  hideMark = false,
 ): boolean {
-  if (index !== content.length - 1 || index === 0) return false;
+  if (index !== content.length - 1) return false;
   const current = content[index];
-  const previous = content[index - 1];
-  return current?.type === 'paragraph'
-    && previous?.type === 'table'
-    && current.runs.length === 0;
+  if (current?.type !== 'paragraph') return false;
+  if (!hideMark && previousFlowElement(content, index)?.type !== 'table') return false;
+  return current.runs.length === 0;
+}
+
+/** The nearest element before `index` that a cell lays out: swallowed hidden
+ * paragraphs (isSwallowedHiddenCellParagraph) are no neighbour. */
+function previousFlowElement(
+  content: TableCellLayoutSource['content'],
+  index: number,
+): TableCellLayoutSource['content'][number] | undefined {
+  let previous = index - 1;
+  while (previous >= 0 && isSwallowedHiddenCellParagraph(content, previous)) previous -= 1;
+  return previous >= 0 ? content[previous] : undefined;
+}
+
+/**
+ * Whether a cell paragraph is joined into the next block by its vanished mark
+ * (WORD_HIDDEN_CELL_PARAGRAPH_JOINS_NEXT): a vanished inkless paragraph other
+ * than the cell's last, which carries the end-of-cell mark.
+ */
+export function isSwallowedHiddenCellParagraph(
+  content: TableCellLayoutSource['content'],
+  index: number,
+): boolean {
+  void WORD_HIDDEN_CELL_PARAGRAPH_JOINS_NEXT;
+  const current = content[index];
+  return index < content.length - 1 && current?.type === 'paragraph'
+    && isSwallowedHiddenParagraph(current);
+}
+
+/**
+ * Whether a cell paragraph owns no cell flow: it adds no row height, no
+ * spacing, and is no paragraph neighbour of the blocks around it. That holds
+ * for a structural trailing paragraph (isStructuralTrailingParagraph) and for
+ * a swallowed hidden paragraph (isSwallowedHiddenCellParagraph).
+ */
+export function cellParagraphOwnsNoFlow(
+  content: TableCellLayoutSource['content'],
+  index: number,
+  hideMark = false,
+): boolean {
+  return isStructuralTrailingParagraph(content, index, hideMark)
+    || isSwallowedHiddenCellParagraph(content, index);
 }
 
 /**
@@ -89,19 +145,23 @@ export function resolveRetainedCellBlockPlacement(
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index]!;
     const element = cell.content[index];
-    const structural = isStructuralTrailingParagraph(cell.content, index);
+    const structural = isStructuralTrailingParagraph(
+      cell.content,
+      index,
+      cell.hideMark === true,
+    );
     if (block.kind === 'paragraph' && element?.type === 'paragraph') {
       const paragraph: ParagraphLayoutSource = element;
-      const blockBeforePt = block.spacing?.beforePt ?? 0;
-      const blockAfterPt = block.spacing?.afterPt ?? 0;
+      const { beforePt: blockBeforePt, afterPt: blockAfterPt } = authoredParagraphSpacing(block.spacing);
       const gapPt = previousParagraph
         ? paragraphGapPt(
             previousParagraph,
             paragraph,
             previousAfterPt,
             blockBeforePt,
+            paragraphGapFoldOf(block),
           )
-        : index === 0 || cell.content[index - 1]?.type === 'table'
+        : index === 0 || previousFlowElement(cell.content, index)?.type === 'table'
           ? blockBeforePt
           : 0;
       const lineBlockPt = Math.max(
@@ -186,6 +246,9 @@ export function acquireTableCellBlocks<State>(
           paragraph,
           nextElement?.type === 'paragraph'
             ? nextElement : null,
+          false,
+          dependencies.splitsChangedBorderBox(cellState),
+          dependencies.paragraphGapFold?.(cellState),
         ),
       );
       blocks.push(block);

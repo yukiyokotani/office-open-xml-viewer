@@ -257,13 +257,15 @@ describe('floating table geometry (§17.4.57) — page/margin-anchored Office cl
     expect(b.y).toBe(0); // clamped to the page top, not −100
   });
 
-  it('vertAnchor="margin": a box overflowing the bottom margin is clamped to (pageH − marginBottom) − boxH', () => {
-    // margin band [72, 728]: tblpY=700 ⇒ y=772, bottom 872 > 728 ⇒ clamp to
-    // 728 − 100 = 628 (the container end is the bottom text margin, ASSUMED — no
-    // fixture pins where Word clamps a margin-anchored overflow; symmetric with page).
-    const st = makeState(); // margin band [72, 728]
-    const b = box(tblp({ vertAnchor: 'margin', tblpY: 700 }), st, 300, 150, 100);
-    expect(b.y).toBe(728 - 100); // 628 — clamped to the margin band bottom
+  it('vertAnchor="margin": a box overflowing the page bottom is clamped to the page, not the margin band', () => {
+    // Windows Word 16.0.20430 #1902 controls clamp a margin-anchored table up
+    // to the page bottom edge only: past the bottom margin it keeps its
+    // authored y (pagination then moves it to the next page).
+    const st = makeState(); // margin band [72, 728], page 800
+    // tblpY=700 ⇒ y=772, bottom 872 > 800 ⇒ clamp to 800 − 100.
+    expect(box(tblp({ vertAnchor: 'margin', tblpY: 700 }), st, 300, 150, 100).y).toBe(700);
+    // tblpY=620 ⇒ y=692, bottom 792: past the margin band, inside the page.
+    expect(box(tblp({ vertAnchor: 'margin', tblpY: 620 }), st, 300, 150, 100).y).toBe(692);
   });
 
   it('vertAnchor="text": an overflowing box is NOT clamped (paginator row-split handles it)', () => {
@@ -409,7 +411,9 @@ describe('floating table float registration (§17.4.57 / §17.4.56)', () => {
   // §17.4.56 scope: a floating table with <w:tblOverlap w:val="never"/> must
   // only avoid OTHER FLOATING TABLES. DrawingML anchors (§20.4.2.3) and text
   // frames keep their own placement — a never-overlap table does NOT re-seat off
-  // them. These pin that scoping via FloatRect.kind.
+  // them in this registration. These pin that scoping via FloatRect.kind. (A
+  // body table avoids frames and drawings in its own measurement, as Word does:
+  // `word-never-table-page-displacement`, never-table-displacement.test.ts.)
   describe('overlap="never" scopes to other floating tables only (§17.4.56)', () => {
     // A blocker occupying [0,200]×[300,360], anchored in another paragraph,
     // parameterized by kind so we can assert table-vs-non-table behavior.
@@ -827,6 +831,12 @@ describe('retained floating table placement (§17.4.57)', () => {
 
     expect(resolved.xPt).toBe(260);
     expect(resolved.yPt).toBe(688);
+  });
+
+  it('refuses a cell-owned alignment frame without an acquired host content band', () => {
+    const placement = retainedFloatingPlacement({ widthBasis: 'host-cell-content', textAnchor: 'cell-start' });
+    expect(() => resolveFloatingTablePlacement(placement, retainedReferenceFrames))
+      .toThrow('Cell-owned grid frame lacks its content band');
   });
 
   it('uses the text frame when horizontal positioning was omitted', () => {

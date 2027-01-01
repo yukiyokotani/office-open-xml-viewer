@@ -94,10 +94,6 @@ export interface PolygonInterval {
   r: number;
 }
 
-function edgeXAt(edge: CompiledEdge, yPt: number): number {
-  return edge.from.xPt + edge.slopeXPerY * (yPt - edge.from.yPt);
-}
-
 interface ExactPoint {
   readonly x: bigint;
   readonly y: bigint;
@@ -414,6 +410,17 @@ function buildExactContourSpanIndex(
       || compareExactRational(left.yBottom, right.yBottom)));
 }
 
+// Contour work done by the queries of this module since it was loaded
+// (`contourReadCount`).
+let contourReads = 0;
+
+/** How much contour work the queries of this module have done so far: one
+ * per span-index node a band projection visits, per span it reads or
+ * inspects there. Structural index reads count as schedule operations. */
+export function contourReadCount(): number {
+  return contourReads;
+}
+
 function queryExactContourSpans(
   node: ExactContourSpanIndex | null,
   queryTop: ExactRational,
@@ -421,8 +428,10 @@ function queryExactContourSpans(
   result: ExactContourSpan[],
 ): void {
   if (!node || compareExactRational(queryBottom, queryTop) <= 0) return;
+  contourReads += 1;
   if (compareExactRational(queryBottom, node.centerY) <= 0) {
     for (const span of node.crossingByTop) {
+      contourReads += 1;
       if (compareExactRational(span.yTop, queryBottom) >= 0) break;
       result.push(span);
     }
@@ -431,12 +440,14 @@ function queryExactContourSpans(
   }
   if (compareExactRational(queryTop, node.centerY) >= 0) {
     for (const span of node.crossingByBottom) {
+      contourReads += 1;
       if (compareExactRational(span.yBottom, queryTop) <= 0) break;
       result.push(span);
     }
     queryExactContourSpans(node.above, queryTop, queryBottom, result);
     return;
   }
+  contourReads += node.crossingByTop.length;
   result.push(...node.crossingByTop);
   queryExactContourSpans(node.below, queryTop, queryBottom, result);
   queryExactContourSpans(node.above, queryTop, queryBottom, result);
@@ -1025,17 +1036,20 @@ export function projectPolygonIntervals(
 export function polygonLineTopEventYPts(
   polygon: CompiledPolygonWrap,
   probeHeightPt: number,
+  work: { scheduleOperationCount: number; scheduleEventReadCount: number },
 ): readonly number[] {
   const exact = exactCompiledPolygons.get(polygon);
   if (!exact) throw new Error('Compiled polygon omitted its exact geometry authority');
   const probeHeight = exactLatticeValue(probeHeightPt, exact.scaleExponent);
-  const events = new Set<number>();
+  const events: number[] = [];
+  work.scheduleOperationCount += 2 * exact.eventYs.length;
+  work.scheduleEventReadCount += 2 * exact.eventYs.length;
   for (const eventY of exact.eventYs) {
-    events.add(exactLatticeToNumberUp(
+    events.push(exactLatticeToNumberUp(
       addUnreducedExactRational(eventY, exact.padBottom),
       exact.scaleExponent,
     ));
-    events.add(exactLatticeToNumberUp(
+    events.push(exactLatticeToNumberUp(
       subtractUnreducedExactRational(
         subtractUnreducedExactRational(eventY, probeHeight),
         exact.padTop,
@@ -1043,7 +1057,7 @@ export function polygonLineTopEventYPts(
       exact.scaleExponent,
     ));
   }
-  return Object.freeze([...events].filter(Number.isFinite).sort((left, right) => left - right));
+  return events;
 }
 
 /**
@@ -1195,30 +1209,4 @@ export function polygonBandExactIntervalFunctions(
     intervals.push(exactInterval);
   }
   return Object.freeze(intervals);
-}
-
-/** Number adapter for diagnostics; the line-window solver consumes the exact authority above. */
-export function polygonBandIntervalFunctions(
-  polygon: CompiledPolygonWrap,
-  probeHeightPt: number,
-  intervalTopY: number,
-  intervalBottomY: number,
-): readonly PolygonAffineInterval[] {
-  return Object.freeze(
-    polygonBandExactIntervalFunctions(
-      polygon,
-      probeHeightPt,
-      intervalTopY,
-      intervalBottomY,
-    ).map((interval) => Object.freeze({
-      left: Object.freeze({
-        slope: exactRationalToNumber(interval.left.slope),
-        intercept: exactRationalToNumber(interval.left.intercept),
-      }),
-      right: Object.freeze({
-        slope: exactRationalToNumber(interval.right.slope),
-        intercept: exactRationalToNumber(interval.right.intercept),
-      }),
-    })),
-  );
 }

@@ -33,7 +33,7 @@ function expectDiagnostic(root, diagnostic, message, ...args) {
 }
 
 const canonicalBodyPaginator =
-  "import { assertAndDeepFreezeDocumentLayout } from './invariants.js';\n"
+  "import { assertAndDeepFreezeDocumentLayoutSteps } from './invariants.js';\n"
   + 'export type PaginationSteps<T> = Generator<number, T, void>;\n'
   + 'export function drainPagination(steps) {\n'
   + '  let step = steps.next();\n'
@@ -43,7 +43,7 @@ const canonicalBodyPaginator =
   + 'export function* paginateBodySteps(input, services, options) {\n'
   + '  const layout = { pages: [], diagnostics: [], input, services, options };\n'
   + '  yield 0;\n'
-  + '  return assertAndDeepFreezeDocumentLayout(layout);\n'
+  + '  return (yield* assertAndDeepFreezeDocumentLayoutSteps(layout));\n'
   + '}\n'
   + 'export function paginateBody(input, services, options) {\n'
   + '  return drainPagination(paginateBodySteps(input, services, options));\n'
@@ -154,12 +154,15 @@ function production(state, table, para, group) {
   resolveFrameBox(para, group, state, 12, undefined);
 }
 `);
+  write(root, 'packages/docx/src/layout/body-table-measurement.ts', 'export {};\n');
   write(root, 'packages/docx/src/layout/acquisition-input-projections.ts',
     'export interface BodyAcquisitionInputProjections {\n'
       + '  numberingMarkerShapeInput(): unknown;\n'
       + '  paragraphMarkShapeInput(): unknown;\n'
       + '  tableFormatInput(): unknown;\n'
+      + '  tableSourceAcquisitionInput(): unknown;\n'
       + '  tableColumnLayoutInput(): unknown;\n'
+      + '  effectiveTablePreferredWidthPt(): unknown;\n'
       + '  tableParticipatesInOrdinaryFlow(): unknown;\n'
       + '  paragraphAcquisitionInput(): unknown;\n'
       + '}\n');
@@ -177,15 +180,19 @@ function production(state, table, para, group) {
     'export function canonicalParagraphTextScaleEligible() {}\n'
       + 'export function docDefaultFontSizePt() {}\n'
       + 'export function paragraphMeasurementEnvironment() {}\n'
-      + 'export function segmentEnvironmentOf() {}\n'
       + 'export function snapParaLineToGrid() {}\n'
       + 'export function gridForParagraphContext() {}\n');
   write(root, 'packages/docx/src/layout/measurement-capabilities.ts',
     'export interface MeasurementTextContext {\n'
+      + '  direction?: unknown;\n'
+      + '  textAlign?: unknown;\n'
       + '  font: string;\n'
       + '  letterSpacing: string;\n'
       + '  fontKerning: unknown;\n'
+      + '  lang?: string;\n'
       + '  measureText(text: string): unknown;\n'
+      + '  saveFont?(): unknown;\n'
+      + '  restoreFont?(state: unknown): void;\n'
       + '}\n'
       + 'export interface VerticalGlyphMeasurementService {\n'
       + '  fingerprint: string;\n'
@@ -212,7 +219,7 @@ function production(state, table, para, group) {
       + 'export const pageFactory = [coordinate, PAGE_LAYER_IDS] satisfies unknown;\n'
       + 'export type Destination = BodyOccurrenceDestination;\n');
   write(root, 'packages/docx/src/layout/invariants.ts',
-    'export function assertAndDeepFreezeDocumentLayout(value) { return Object.freeze(value); }\n');
+    'export function assertAndDeepFreezeDocumentLayoutSteps(value) { return Object.freeze(value); }\n');
   write(root, 'packages/docx/src/layout/body-paginator.ts', canonicalBodyPaginator);
   write(root, 'packages/docx/src/layout/document.ts',
     "import { paginateBody } from './body-paginator.js';\n"
@@ -307,49 +314,28 @@ function production(state, table, para, group) {
   return root;
 }
 
-const canonicalBodyLayoutAdapter =
-  "import { bodyLayoutAcquisitionInput } from './parser-model.js';\n"
-  + "import type { DocxDocumentModel } from './types.js';\n"
-  + "import { projectBodyLayoutInput, type BodyLayoutInput } from './layout/body-layout-input.js';\n"
-  + 'export function createBodyLayoutInput(document: DocxDocumentModel): BodyLayoutInput {\n'
-  + '  return projectBodyLayoutInput(bodyLayoutAcquisitionInput(document));\n'
-  + '}\n';
-
-function initializeBodyLayoutAdapterFixture(prefix = 'docx-layout-boundary-input-adapter-') {
-  const root = initializeCanonicalFixture(prefix);
-  write(root, 'packages/docx/src/parser-model.ts',
-    'export function bodyLayoutAcquisitionInput(document) { return document; }\n');
-  write(root, 'packages/docx/src/types.ts', 'export interface DocxDocumentModel {}\n');
-  write(root, 'packages/docx/src/layout/body-layout-input.ts',
-    'export interface BodyLayoutInput {}\n'
-      + 'export function projectBodyLayoutInput(value) { return value; }\n');
-  write(root, 'packages/docx/src/body-layout-input.ts', canonicalBodyLayoutAdapter);
-  return root;
-}
-
-const canonicalParagraphAnchorFrameAdapter =
-  "import type { AnchorReferenceFramesInput } from './layout/anchor-frame.js';\n"
-  + 'export interface ParagraphAnchorReferenceFrameSnapshot { readonly scale: number }\n'
-  + 'export function paragraphAnchorReferenceFrames(snapshot: ParagraphAnchorReferenceFrameSnapshot): '
-  + "Readonly<Pick<AnchorReferenceFramesInput, 'page'>> {\n"
-  + '  return { page: { xPt: 0, yPt: 0, widthPt: snapshot.scale, heightPt: 1 } };\n'
-  + '}\n';
-
-function installParagraphAnchorFrameAdapter(root) {
-  write(root, 'packages/docx/src/layout/anchor-frame.ts',
-    'export interface AnchorReferenceFramesInput { page: unknown }\n');
-  write(root, 'packages/docx/src/paragraph-anchor-frame-adapter.ts',
-    canonicalParagraphAnchorFrameAdapter);
-  const rendererPath = join(root, 'packages/docx/src/renderer.ts');
-  write(root, 'packages/docx/src/renderer.ts',
-    "import { paragraphAnchorReferenceFrames } from './paragraph-anchor-frame-adapter.js';\n"
-      + readFileSync(rendererPath, 'utf8')
-        .replace('return { doc, ctx, localMetrics };',
-          'paragraphAnchorReferenceFrames({ scale: 1 });\n  return { doc, ctx, localMetrics };'));
-}
-
 test('accepts the final canonical producer, retained model, selected variant, and worker route', () => {
   const root = initializeCanonicalFixture();
+  const result = runChecker(root, '--final');
+  assert.equal(result.status, 0, result.output);
+});
+
+test('retained shape ranges cannot replace text without projecting run context', () => {
+  for (const [spread, textMember] of [[true, 'text: request.text.slice(1)'], [true, 'text: fragment'], [true, 'text'], [false, 'text: request.text.substring(1)']]) {
+    const root = initializeCanonicalFixture();
+    write(root, 'packages/docx/src/layout/fragment.ts',
+      `export function measure(service, request, fragment, text) {
+        return service.shape({ ${spread ? '...request,' : 'fonts: request.fonts,'} ${textMember}, measure: true });
+      }`);
+    const result = runChecker(root, '--final');
+    assert.notEqual(result.status, 0);
+    assert.match(result.output, /TEXT_SHAPE_RANGE_CONTEXT/u);
+  }
+  const root = initializeCanonicalFixture();
+  write(root, 'packages/docx/src/layout/fragment.ts',
+    `export function measure(service, request) {
+      return service.shape({ ...sliceTextShapeRequest(request, 1, 2), measure: true });
+    }`);
   const result = runChecker(root, '--final');
   assert.equal(result.status, 0, result.output);
 });
@@ -389,51 +375,7 @@ test('requires one private concrete body-kernel owner with exact loud attachment
   }
 });
 
-test('rejects every deleted body producer, raw page route, and test adapter symbol', () => {
-  const deleted = [
-    'computePages',
-    'paginateDocument',
-    'paginateWithHeaderFooterReserve',
-    'physicalPageSizeForPage',
-    'PaginatedBodyElement',
-    'prebuiltPages',
-    'retainedLayout',
-    'bodyFragmentFor',
-    'sectionBreakSpacer',
-    'collapsedSpacer',
-    'leadsCollapsedRun',
-    'hiddenCollapsed',
-  ];
-  for (const name of deleted) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-deleted-${name}-`);
-    write(root, 'packages/docx/src/layout/deleted-path.ts', `export const ${name} = true;\n`);
-    expectDiagnostic(root, 'FORBIDDEN_PAGE_PRODUCER_IDENTIFIER', name, '--final');
-  }
-});
-
-test('rejects migration flags and silent alternate layout fallbacks', () => {
-  for (const [name, diagnostic] of [
-    ['useOldLayoutEngine', 'FINAL_LEGACY_BOUNDARY'],
-    ['preferAlternateLayoutPath', 'FINAL_LEGACY_BOUNDARY'],
-    ['bodyLayoutFallback', 'FORBIDDEN_PAGE_PRODUCER_IDENTIFIER'],
-  ]) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-migration-${name}-`);
-    write(root, 'packages/docx/src/layout/path.ts', `export const ${name} = true;\n`);
-    expectDiagnostic(root, diagnostic, name, '--final');
-  }
-});
-
-test('rejects renderer-owned acquisition state from the final architecture', () => {
-  const root = initializeCanonicalFixture('docx-layout-boundary-render-state-');
-  write(
-    root,
-    'packages/docx/src/layout/obsolete-state.ts',
-    'export interface RenderState { readonly dryRun: boolean }\n',
-  );
-  expectDiagnostic(root, 'FINAL_LEGACY_BOUNDARY', 'RenderState', '--final');
-});
-
-test('layout acquisition contexts reject paint capabilities and renderer back-edges', () => {
+test('layout acquisition contexts reject paint capabilities', () => {
   const scaleRoot = initializeCanonicalFixture('docx-layout-boundary-acquisition-scale-');
   write(
     scaleRoot,
@@ -508,19 +450,19 @@ test('layout acquisition contexts reject paint capabilities and renderer back-ed
   for (const [label, source, detail] of [
     [
       'unlisted member',
-      'export interface MeasurementTextContext { font: string; letterSpacing: string; fontKerning: unknown; measureText(text: string): unknown; fillRect(): void }\n'
+      'export interface MeasurementTextContext { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; lang?: string; measureText(text: string): unknown; saveFont?(): unknown; restoreFont?(state: unknown): void; fillRect(): void }\n'
         + 'export interface VerticalGlyphMeasurementService { fingerprint: string; measureRunInkExtra(text: string): number; planRun(input: unknown): unknown }\n',
       'fillRect',
     ],
     [
       'heritage clause',
-      'export interface MeasurementTextContext extends CanvasRenderingContext2D { font: string; letterSpacing: string; fontKerning: unknown; measureText(text: string): unknown }\n'
+      'export interface MeasurementTextContext extends CanvasRenderingContext2D { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; lang?: string; measureText(text: string): unknown; saveFont?(): unknown; restoreFont?(state: unknown): void }\n'
         + 'export interface VerticalGlyphMeasurementService { fingerprint: string; measureRunInkExtra(text: string): number; planRun(input: unknown): unknown }\n',
       'heritage',
     ],
     [
       'extra declaration',
-      'export interface MeasurementTextContext { font: string; letterSpacing: string; fontKerning: unknown; measureText(text: string): unknown }\n'
+      'export interface MeasurementTextContext { direction?: unknown; textAlign?: unknown; font: string; letterSpacing: string; fontKerning: unknown; lang?: string; measureText(text: string): unknown; saveFont?(): unknown; restoreFont?(state: unknown): void }\n'
         + 'export interface VerticalGlyphMeasurementService { fingerprint: string; measureRunInkExtra(text: string): number; planRun(input: unknown): unknown }\n'
         + 'export interface PaintEscape { fillRect(): void }\n',
       'PaintEscape',
@@ -535,26 +477,6 @@ test('layout acquisition contexts reject paint capabilities and renderer back-ed
       '--final',
     );
   }
-
-  const edgeRoot = initializeCanonicalFixture('docx-layout-boundary-acquisition-edge-');
-  write(
-    edgeRoot,
-    'packages/docx/src/layout/acquisition-context.ts',
-    "import type { Hidden } from '../renderer.js';\n"
-      + 'export interface AnchorFloatRegistrationState {}\n'
-      + 'export interface AnchorGeometryContext {}\n'
-      + 'export interface BodyAcquisitionState { hidden?: Hidden; retainedTableAcquisition: unknown; retainedTablesBySourceIndex: Map<number, unknown> }\n'
-      + 'export type BodyMeasurementContext = Readonly<BodyAcquisitionState>;\n'
-      + 'export interface FloatRegistrationState {}\n'
-      + 'export interface PhysicalAnchorFrame {}\n'
-      + 'export interface RetainedTableRecord {}\n',
-  );
-  expectDiagnostic(
-    edgeRoot,
-    'ACQUISITION_RENDERER_DEPENDENCY',
-    'renderer.ts',
-    '--final',
-  );
 });
 
 test('layout acquisition ownership cannot be bypassed by removing a required module', () => {
@@ -633,6 +555,61 @@ test('production table and frame acquisition cannot regain local fallback measur
     write(root, 'packages/docx/src/layout/production-body-layout.ts', mutate(readFileSync(path, 'utf8')));
     expectDiagnostic(root, 'PRODUCTION_ACQUISITION_AUTHORITY', name, '--final');
   }
+});
+
+test('logical-table preparation retains source ownership and complete column contexts', () => {
+  const root = initializeCanonicalFixture('docx-layout-boundary-logical-table-');
+  const path = 'packages/docx/src/layout/production-body-layout.ts';
+  const canonical = readFileSync(join(root, path), 'utf8')
+    .replace('function resolveColumnWidths(state, paragraph) {',
+      'function resolveColumnWidths(state, paragraph) { return acquireTableColumnInput(state, paragraph); }\n'
+      + 'function acquireTableColumnInput(state, paragraph) {')
+    .replace('sourceIndex: number)',
+      'sourceIndex: number, preparedColumns?: () => Readonly<{ columns: readonly number[]; decision: LogicalTableDecision; member: TableMemberDecision }>, preparedPassKey?: string)')
+    .replace('computeTablePtLayout(state, table, 100, 0)',
+      'computeTablePtLayout(state, table, 100, 0, () => ({ columns: [], decision: {}, member: {} }), undefined)');
+  write(root, path, canonical);
+  assert.equal(runChecker(root, '--final').status, 0);
+  for (const [label, source] of [
+    ['reduced extracted context', canonical.replace(
+      'const baseContext = resolveParagraphLayoutContext(',
+      'const baseContext = state.layoutSettings ? resolveParagraphLayoutContext(',
+    ).replace('    paragraph,\n  );\n  return baseContext;', '    paragraph,\n  ) : {};\n  return baseContext;')],
+    ['unowned source', canonical.replace('sourceIndex: number', 'sourceIndex?: number')],
+    ['untyped preparation', canonical.replace(
+      'preparedColumns?: () => Readonly<{ columns: readonly number[]; decision: LogicalTableDecision; member: TableMemberDecision }>',
+      'preparedColumns?: unknown')],
+    ['eager preparation', canonical.replace(
+      'preparedColumns?: () => Readonly<',
+      'preparedColumns?: Readonly<')],
+    ['untyped memo key', canonical.replace('preparedPassKey?: string', 'preparedPassKey?: unknown')],
+    ['preparation without memo key', canonical
+      .replace(', preparedPassKey?: string)', ')')
+      .replace(', () => ({ columns: [], decision: {}, member: {} }), undefined)',
+        ', () => ({ columns: [], decision: {}, member: {} }))')],
+    ['unwired column authority', canonical.replace(
+      'return acquireTableColumnInput(state, paragraph);', 'return [];')],
+  ]) {
+    write(root, path, source);
+    expectDiagnostic(root, 'PRODUCTION_ACQUISITION_AUTHORITY', label, '--final');
+  }
+});
+
+test('member table acquisition cannot recompute logical compatibility eligibility', () => {
+  for (const helper of ['wordMeasuredTableOriginMode', 'wordFixedOccupiedGridInput', 'wordTableEffectiveIndentPt', 'wordTableOriginTranslationPt']) {
+    const root = initializeCanonicalFixture('docx-layout-boundary-table-decision-');
+    const path = 'packages/docx/src/layout/production-body-layout.ts';
+    write(root, path, `import { ${helper} as memberGate } from './table-compatibility.js';\n`
+      + readFileSync(join(root, path), 'utf8'));
+    expectDiagnostic(root, 'TABLE_LOGICAL_DECISION_AUTHORITY', helper, '--final');
+  }
+});
+
+test('extracted table measurement cannot import a local line-layout fallback', () => {
+  const root = initializeCanonicalFixture('docx-layout-boundary-table-measurement-fallback-');
+  write(root, 'packages/docx/src/layout/body-table-measurement.ts',
+    "import { layoutLines } from '../line-layout.js';\nexport const fallback = layoutLines;\n");
+  expectDiagnostic(root, 'PRODUCTION_ACQUISITION_AUTHORITY', undefined, '--final');
 });
 
 test('renderer body acquisition cannot bypass its injected parser projections', () => {
@@ -830,133 +807,102 @@ test('keeps layout display-independent and paint measurement-free', () => {
   }
 });
 
-test('paint imports only retained layout contracts and reviewed atomic core painters', () => {
-  const allowed = initializeCanonicalFixture('docx-layout-boundary-paint-allowed-');
-  write(allowed, 'packages/docx/src/paint/helper.ts',
-    "import type { PointPt } from '../layout/types.js';\n"
-      + "import { crispOffset } from '@silurus/ooxml-core';\n"
-      + 'export const helper = [crispOffset] satisfies unknown as PointPt[];\n');
-  assert.equal(runChecker(allowed, '--final').status, 0);
-
+test('paint module edges must name a real module', () => {
   for (const [name, source] of [
-    ['layout implementation', "import { paginateBody } from '../layout/body-paginator.js';\nexport const helper = paginateBody;\n"],
-    ['measurement module', "import { measure } from '../paragraph-measure.js';\nexport const helper = measure;\n"],
-    ['forbidden core API', "import { measureText } from '@silurus/ooxml-core';\nexport const helper = measureText;\n"],
-    ['aliased core API', "import { crispOffset as crisp } from '@silurus/ooxml-core';\nexport const helper = crisp;\n"],
+    ['static', "import { helper } from './missing.js';\nexport const paint = helper;\n"],
+    ['dynamic', "export const load = () => import('./missing.js');\n"],
+    ['re-export', "export * from './missing.js';\n"],
   ]) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-paint-${name}-`);
-    write(root, 'packages/docx/src/paint/helper.ts', source);
-    expectDiagnostic(root, 'FORBIDDEN_PAINT_EDGE', name, '--final');
+    const root = initializeCanonicalFixture(`docx-layout-boundary-paint-unresolved-${name}-`);
+    write(root, 'packages/docx/src/paint/graph.ts', source);
+    expectDiagnostic(root, 'PAINT_EDGE_TARGET', name, '--final');
   }
 });
 
-test('paint reaches layout affine algebra only through the exact reviewed facade', () => {
-  const names = [
-    'composeAffine',
-    'inverseMapAffinePoint',
-    'inverseMapAffineVector',
-    'mapAffinePoint',
-    'quarterTurnAffine',
-    'scaleAffine',
-    'translationAffine',
-  ];
-  const allowed = initializeCanonicalFixture('docx-layout-boundary-paint-affine-allowed-');
-  write(allowed, 'packages/docx/src/paint/affine.ts',
-    `export { ${names.join(', ')} } from '../layout/affine.js';\n`);
-  assert.equal(runChecker(allowed, '--final').status, 0);
-
-  const incomplete = initializeCanonicalFixture('docx-layout-boundary-paint-affine-incomplete-');
-  write(incomplete, 'packages/docx/src/paint/affine.ts',
-    `export { ${names.slice(0, -1).join(', ')} } from '../layout/affine.js';\n`);
-  expectDiagnostic(incomplete, 'FORBIDDEN_PAINT_EDGE', 'incomplete affine facade', '--final');
-
-  const aliased = initializeCanonicalFixture('docx-layout-boundary-paint-affine-aliased-');
-  write(aliased, 'packages/docx/src/paint/affine.ts',
-    "export { composeAffine,\n"
-      + '  inverseMapAffinePoint as inverseMapAffineVector,\n'
-      + '  inverseMapAffineVector as inverseMapAffinePoint,\n'
-      + "  mapAffinePoint, quarterTurnAffine, scaleAffine, translationAffine } from '../layout/affine.js';\n");
-  expectDiagnostic(aliased, 'FORBIDDEN_PAINT_EDGE', 'aliased affine facade', '--final');
-
-  const direct = initializeCanonicalFixture('docx-layout-boundary-paint-affine-direct-');
-  write(direct, 'packages/docx/src/paint/helper.ts',
-    "import { composeAffine } from '../layout/affine.js';\nvoid composeAffine;\n");
-  expectDiagnostic(direct, 'FORBIDDEN_PAINT_EDGE', 'direct affine edge', '--final');
+test('the paint contracts outside paint are the TypeScript modules themselves', () => {
+  const root = initializeCanonicalFixture('docx-layout-boundary-paint-shadowed-affine-');
+  write(root, 'packages/docx/src/layout/affine.ts', 'export const composeAffine = 1;\n');
+  write(root, 'packages/docx/src/paint/affine.ts', "export { composeAffine } from '../layout/affine.js';\n");
+  assert.equal(runChecker(root, '--final').status, 0);
+  write(root, 'packages/docx/src/layout/affine.js', 'export const composeAffine = 2;\n');
+  expectDiagnostic(root, 'PAINT_EDGE_TARGET', 'shadowing JavaScript module', '--final');
 });
 
-test('every reviewed atomic core paint binding remains explicitly allowed', () => {
-  const valueBindings = [
-    'autoContrastColor',
-    'canvasFontString',
-    'captureDecodedBitmapCacheEpoch',
-    'crispOffset',
-    'deferBitmapCloseWhileLeased',
-    'drawImageCropped',
-    'doubleRailGeometry',
-    'fillDoubleBorder',
-    'isTiffDecodeError',
-    'paintDrawingMLShape',
-    'resolveFill',
-    'renderChart',
-  ];
-  for (const name of valueBindings) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-core-${name}-`);
-    write(root, 'packages/docx/src/paint/core-binding.ts',
-      `import { ${name} } from '@silurus/ooxml-core';\nvoid ${name};\n`);
-    const result = runChecker(root, '--final');
-    assert.equal(result.status, 0, `${name}: ${result.output}`);
+test('only ASCII white space may separate tokens in DOCX source', () => {
+  for (const [name, source] of [
+    ['next line', "import\u0085* as core from '@silurus/ooxml-core';\n"],
+    ['zero width no-break space', "import\uFEFFtype { crispOffset } from '@silurus/ooxml-core';\n"],
+    ['byte order mark', "\uFEFFexport const paint = 1;\n"],
+    ['no-break space', "export\u00a0const paint = 1;\n"],
+    ['ideographic space', "export const paint =\u30001;\n"],
+    ['line separator', "export const paint = 1;\u2028"],
+    ['form feed', "export const paint = 1;\f"],
+  ]) {
+    const root = initializeCanonicalFixture(`docx-layout-boundary-separator-${name}-`);
+    write(root, 'packages/docx/src/paint/graph.ts', source);
+    expectDiagnostic(root, 'IMPORT_ZONE_TOKEN_SEPARATOR', name, '--final');
   }
-  const typeRoot = initializeCanonicalFixture('docx-layout-boundary-core-hyperlink-');
-  write(typeRoot, 'packages/docx/src/paint/core-binding.ts',
-    "import type { HyperlinkTarget } from '@silurus/ooxml-core';\nexport type Target = HyperlinkTarget;\n");
-  const result = runChecker(typeRoot, '--final');
+  const text = initializeCanonicalFixture('docx-layout-boundary-separator-text-');
+  write(text, 'packages/docx/src/paint/graph.ts',
+    "// no\u00a0break\nexport const space = '\u3000';\nexport const joined = `a\u00a0${space}\u2003b`;\n");
+  const result = runChecker(text, '--final');
   assert.equal(result.status, 0, result.output);
 });
 
-test('paint boundary follows transitive edges and rejects sibling or public package imports', () => {
-  const cases = [
-    ['transitive local', (root) => {
-      write(root, 'packages/docx/src/paint/helper.ts',
-        "import { measure } from '../paragraph-measure.js';\nexport const helper = measure;\n");
-      write(root, 'packages/docx/src/paragraph-measure.ts', 'export const measure = 1;\n');
-      return "import { helper } from './helper.js';\nexport const paint = helper;\n";
-    }],
-    ['sibling package', () => "import { render } from '@silurus/ooxml-pptx';\nexport const paint = render;\n"],
-    ['public package', () => "import { render } from '@silurus/ooxml';\nexport const paint = render;\n"],
-    ['bare side effect', () => "import '@silurus/ooxml-core';\nexport const paint = true;\n"],
-  ];
-  for (const [name, source] of cases) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-paint-graph-${name}-`);
-    write(root, 'packages/docx/src/paint/graph.ts', source(root));
-    expectDiagnostic(root, 'FORBIDDEN_PAINT_EDGE', name, '--final');
-  }
-});
-
-test('paint cannot import the retained page graph implementation', () => {
-  const rejected = initializeCanonicalFixture('docx-layout-boundary-page-graph-');
-  write(rejected, 'packages/docx/src/paint/graph.ts',
-    "import { PAGE_LAYER_IDS } from '../layout/page-graph.js';\nexport const paint = PAGE_LAYER_IDS;\n");
-  expectDiagnostic(rejected, 'FORBIDDEN_PAINT_EDGE', 'page graph edge', '--final');
-});
-
-test('layout-only treatment stays outside paint while layout resource implementations stay forbidden', () => {
-  const isolated = initializeCanonicalFixture('docx-layout-boundary-layout-only-treatment-');
-  write(isolated, 'packages/docx/src/layout/border-treatment.ts',
-    "import { docxBorderDashArray } from '@silurus/ooxml-core';\n"
-      + "export const treatment = docxBorderDashArray('dotDash', 1);\n");
-  const isolatedResult = runChecker(isolated, '--final');
-  assert.equal(isolatedResult.status, 0, isolatedResult.output);
-
+test('paint import() and require() calls stay inside paint as the compiler reads them', () => {
   for (const [name, source] of [
-    ['value', "import { createRegistry } from '../layout/paint-resources.js';\nexport const paint = createRegistry();\n"],
-    ['type', "import type { Registry } from '../layout/paint-resources.js';\nexport type PaintRegistry = Registry;\n"],
+    ['package', "export const core = await import('@silurus/ooxml-core');\n"],
+    ['capitalized member', "export const core = await import('@silurus/ooxml-core').Module;\n"],
+    ['layout types', "export const types = import('../layout/types.js');\n"],
+    ['heritage', 'export interface X extends import("@silurus/ooxml-core").X {}\n'],
+    ['generic require', 'declare const require: <T>(name: string) => T;\nexport const core = require<number>("@silurus/ooxml-core");\n'],
+    ['non-literal', "const name = './canvas-page.js';\nexport const load = () => import(name);\n"],
   ]) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-layout-resource-${name}-`);
-    write(root, 'packages/docx/src/layout/paint-resources.ts',
-      'export interface Registry {}\nexport function createRegistry() { return {}; }\n');
-    write(root, 'packages/docx/src/paint/resource.ts', source);
-    expectDiagnostic(root, 'FORBIDDEN_PAINT_EDGE', name, '--final');
+    const root = initializeCanonicalFixture(`docx-layout-boundary-paint-call-${name}-`);
+    write(root, 'packages/docx/src/paint/graph.ts', source);
+    expectDiagnostic(root, 'PAINT_EDGE_TARGET', name, '--final');
   }
+  const typed = initializeCanonicalFixture('docx-layout-boundary-paint-call-type-');
+  write(typed, 'packages/docx/src/paint/graph.ts',
+    "export function paint(model: import('@silurus/ooxml-core').ChartModel, at: import('../layout/types.js').PointPt): void {}\n"
+      + "export const load = () => import('./canvas-page.js');\n");
+  const result = runChecker(typed, '--final');
+  assert.equal(result.status, 0, result.output);
+});
+
+test('DOCX source must parse without syntax errors', () => {
+  const root = initializeCanonicalFixture('docx-layout-boundary-syntax-');
+  write(root, 'packages/docx/src/paint/graph.ts', 'type X = any = import("@silurus/ooxml-core").X;\n');
+  expectDiagnostic(root, 'IMPORT_ZONE_SYNTAX', 'syntax error', '--final');
+});
+
+test('DOCX source must be valid UTF-8', () => {
+  const root = initializeCanonicalFixture('docx-layout-boundary-encoding-');
+  write(root, 'packages/docx/src/paint/graph.ts', Buffer.concat([
+    Buffer.from('// '), Buffer.from([0xff]), Buffer.from("\nimport { readFile } from 'node:fs';\n"),
+  ]));
+  expectDiagnostic(root, 'IMPORT_ZONE_ENCODING', 'invalid byte', '--final');
+});
+
+test('ast-grep suppressions cannot silence the import-zone rules', () => {
+  const edge = "import { paginateBody } from '../layout/body-paginator.js';\nexport const paint = paginateBody;\n";
+  for (const [name, comment] of [
+    ['blanket', '// ast-grep-ignore'],
+    ['blanket with reason', '// ast-grep-ignore -- reviewed'],
+    ['zone rule', '// ast-grep-ignore: docx-paint-import-zone'],
+    ['zone rule in a list', '// ast-grep-ignore: no-plain-object-string-map, docx-paint-import-zone -- reviewed'],
+    ['block comment', '/* ast-grep-ignore */'],
+    ['unparsed list', '// ast-grep-ignore:docx-paint-import-zone'],
+  ]) {
+    const root = initializeCanonicalFixture(`docx-layout-boundary-suppression-${name}-`);
+    write(root, 'packages/docx/src/paint/graph.ts', `${comment}\n${edge}`);
+    expectDiagnostic(root, 'IMPORT_ZONE_SUPPRESSION', name, '--final');
+  }
+  const named = initializeCanonicalFixture('docx-layout-boundary-suppression-named-');
+  write(named, 'packages/docx/src/layout/keys.ts',
+    '// ast-grep-ignore: no-plain-object-string-map -- library-generated keys.\nexport const keys = {};\n');
+  const result = runChecker(named, '--final');
+  assert.equal(result.status, 0, result.output);
 });
 
 test('computed paint measurement and TSX layout display inputs are audited', () => {
@@ -969,37 +915,6 @@ test('computed paint measurement and TSX layout display inputs are audited', () 
   write(layout, 'packages/docx/src/layout/display.tsx',
     'export const Layout = ({ dpr }: { dpr: number }) => dpr;\n');
   expectDiagnostic(layout, 'LAYOUT_DISPLAY_CAPABILITY', 'TSX dpr', '--final');
-});
-
-test('paint CommonJS edges cannot bypass the dependency graph', () => {
-  const root = initializeCanonicalFixture('docx-layout-boundary-paint-require-');
-  write(root, 'packages/docx/src/paint/require-edge.ts',
-    "const helper = require('./require-helper.js');\nexport { helper };\n");
-  write(root, 'packages/docx/src/paint/require-helper.ts',
-    "const measured = require('../paragraph-measure.js');\nexport { measured };\n");
-  write(root, 'packages/docx/src/paragraph-measure.ts', 'export const measured = true;\n');
-  expectDiagnostic(root, 'FORBIDDEN_PAINT_EDGE', 'CommonJS paint edge', '--final');
-});
-
-test('allows only the exact parser normalization gateway and erased contracts', () => {
-  const root = initializeCanonicalFixture('docx-layout-boundary-parser-gateway-');
-  write(root, 'packages/docx/src/parser-model.ts',
-    'export function normalizeInternalDocumentModel(document) { return { document, mathOccurrences: [] }; }\n');
-  write(root, 'packages/docx/src/layout/resources.ts',
-    "import { normalizeInternalDocumentModel } from '../parser-model.js';\n"
-      + 'export function documentMathOccurrences(doc) {\n'
-      + '  return [...normalizeInternalDocumentModel(doc).mathOccurrences];\n'
-      + '}\n'
-      + 'export function productionDocumentInput(doc) {\n'
-      + '  return normalizeInternalDocumentModel(doc);\n'
-      + '}\n');
-  const allowed = runChecker(root, '--final');
-  assert.equal(allowed.status, 0, allowed.output);
-
-  write(root, 'packages/docx/src/layout/resources.ts',
-    "import { normalizeInternalDocumentModel as normalize } from '../parser-model.js';\n"
-      + 'export function documentMathOccurrences(doc) { return [...normalize(doc).mathOccurrences]; }\n');
-  expectDiagnostic(root, 'LAYOUT_PARSER_MODEL_DEPENDENCY', 'aliased gateway', '--final');
 });
 
 test('layout rejects direct and transitive parser-model runtime dependencies', () => {
@@ -1024,13 +939,17 @@ test('layout rejects direct and transitive parser-model runtime dependencies', (
   }
 });
 
-test('parser normalization gateway rejects aliases, re-exports, leaks, and extra bindings', () => {
+test('layout resources cannot import parser normalization in any form', () => {
   const exact =
     "import { normalizeInternalDocumentModel } from '../parser-model.js';\n"
     + 'export function documentMathOccurrences(doc) {\n'
     + '  return [...normalizeInternalDocumentModel(doc).mathOccurrences];\n'
     + '}\n';
   const sources = [
+    exact,
+    `${exact}export function productionDocumentInput(doc) {\n  return normalizeInternalDocumentModel(doc);\n}\n`,
+    "import { normalizeInternalDocumentModel as normalize } from '../parser-model.js';\n"
+      + 'export function documentMathOccurrences(doc) { return [...normalize(doc).mathOccurrences]; }\n',
     "import { normalizeInternalDocumentModel, parserFact } from '../parser-model.js';\n"
       + 'export const leaked = [normalizeInternalDocumentModel, parserFact];\n',
     "import * as parserModel from '../parser-model.js';\nexport const leaked = parserModel;\n",
@@ -1043,12 +962,12 @@ test('parser normalization gateway rejects aliases, re-exports, leaks, and extra
       + 'export function documentMathOccurrences(doc) { return [...normalize(doc).mathOccurrences]; }\n',
   ];
   for (const [index, source] of sources.entries()) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-parser-gateway-${index}-`);
+    const root = initializeCanonicalFixture(`docx-layout-boundary-parser-resources-${index}-`);
     write(root, 'packages/docx/src/parser-model.ts',
       'export const parserFact = true;\n'
         + 'export function normalizeInternalDocumentModel(document) { return { document, mathOccurrences: [] }; }\n');
     write(root, 'packages/docx/src/layout/resources.ts', source);
-    expectDiagnostic(root, 'LAYOUT_PARSER_MODEL_DEPENDENCY', `gateway case ${index}`, '--final');
+    expectDiagnostic(root, 'LAYOUT_PARSER_MODEL_DEPENDENCY', `resources case ${index}`, '--final');
   }
 });
 
@@ -1064,123 +983,6 @@ test('layout may share parser-independent values and erased parser-adjacent cont
       + 'export type Contract = ParserContract;\nexport const stop = nextTabStop;\n');
   const result = runChecker(root, '--final');
   assert.equal(result.status, 0, result.output);
-});
-
-test('body-layout input adapter has one exact parser acquisition projection', () => {
-  const root = initializeBodyLayoutAdapterFixture();
-  assert.equal(runChecker(root, '--final').status, 0);
-});
-
-test('body-layout input adapter rejects non-exact import sets', () => {
-  const root = initializeBodyLayoutAdapterFixture('docx-layout-boundary-input-import-');
-  write(root, 'packages/docx/src/body-layout-input.ts', canonicalBodyLayoutAdapter.replace(
-    "import type { DocxDocumentModel } from './types.js';\n",
-    '',
-  ));
-  expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_IMPORT', 'incomplete import set', '--final');
-});
-
-test('body-layout input adapter rejects incomplete bindings within a reviewed module', () => {
-  const root = initializeBodyLayoutAdapterFixture('docx-layout-boundary-input-incomplete-binding-');
-  write(root, 'packages/docx/src/body-layout-input.ts', canonicalBodyLayoutAdapter.replace(
-    'import { projectBodyLayoutInput, type BodyLayoutInput }',
-    'import { projectBodyLayoutInput }',
-  ));
-  expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_IMPORT', 'incomplete reviewed binding', '--final');
-});
-
-test('body-layout input adapter rejects duplicate, default, and unreviewed imports', () => {
-  for (const [name, source] of [
-    ['duplicate', canonicalBodyLayoutAdapter.replace(
-      "import type { DocxDocumentModel } from './types.js';\n",
-      "import type { DocxDocumentModel } from './types.js';\n"
-        + "import type { DocxDocumentModel as DuplicateModel } from './types.js';\n",
-    )],
-    ['default', canonicalBodyLayoutAdapter.replace(
-      "import type { DocxDocumentModel } from './types.js';",
-      "import DocxDocumentModel from './types.js';",
-    )],
-    ['unreviewed', `${canonicalBodyLayoutAdapter}import { extra } from './extra.js';\nvoid extra;\n`],
-  ]) {
-    const root = initializeBodyLayoutAdapterFixture(`docx-layout-boundary-input-import-${name}-`);
-    write(root, 'packages/docx/src/extra.ts', 'export const extra = true;\n');
-    write(root, 'packages/docx/src/body-layout-input.ts', source);
-    expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_IMPORT', name, '--final');
-  }
-});
-
-test('body-layout input adapter rejects a non-literal import specifier', () => {
-  const root = initializeBodyLayoutAdapterFixture('docx-layout-boundary-input-dynamic-specifier-');
-  write(root, 'packages/docx/src/body-layout-input.ts', canonicalBodyLayoutAdapter.replace(
-    "import { bodyLayoutAcquisitionInput } from './parser-model.js';",
-    'import { bodyLayoutAcquisitionInput } from parserModule;',
-  ));
-  expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_IMPORT', 'non-literal import', '--final');
-});
-
-test('body-layout input adapter rejects aliased or incorrectly typed bindings', () => {
-  for (const [name, source] of [
-    ['alias', canonicalBodyLayoutAdapter.replace(
-      '{ bodyLayoutAcquisitionInput }',
-      '{ bodyLayoutAcquisitionInput as acquireBodyLayoutInput }',
-    )],
-    ['value-as-type', canonicalBodyLayoutAdapter.replace(
-      'import type { DocxDocumentModel }',
-      'import { DocxDocumentModel }',
-    )],
-  ]) {
-    const root = initializeBodyLayoutAdapterFixture(`docx-layout-boundary-input-binding-${name}-`);
-    write(root, 'packages/docx/src/body-layout-input.ts', source);
-    expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_BINDING', name, '--final');
-  }
-});
-
-test('body-layout input adapter rejects additional declarations', () => {
-  const root = initializeBodyLayoutAdapterFixture('docx-layout-boundary-input-declaration-');
-  write(root, 'packages/docx/src/body-layout-input.ts',
-    `${canonicalBodyLayoutAdapter}\nfunction hiddenProjection() {}\n`);
-  expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_DECLARATION', 'additional declaration', '--final');
-});
-
-test('body-layout input adapter requires exactly one declaration', () => {
-  const root = initializeBodyLayoutAdapterFixture('docx-layout-boundary-input-missing-declaration-');
-  write(root, 'packages/docx/src/body-layout-input.ts', canonicalBodyLayoutAdapter.replace(
-    /export function createBodyLayoutInput[\s\S]*?\n}\n/,
-    '',
-  ));
-  expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_DECLARATION', 'missing declaration', '--final');
-});
-
-test('body-layout input adapter rejects alternate export forms', () => {
-  const root = initializeBodyLayoutAdapterFixture('docx-layout-boundary-input-export-');
-  write(root, 'packages/docx/src/body-layout-input.ts',
-    `${canonicalBodyLayoutAdapter}\nexport { createBodyLayoutInput as default };\n`);
-  expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_EXPORT', 'export declaration', '--final');
-});
-
-test('body-layout input adapter rejects a default declaration export', () => {
-  const root = initializeBodyLayoutAdapterFixture('docx-layout-boundary-input-default-export-');
-  write(root, 'packages/docx/src/body-layout-input.ts', canonicalBodyLayoutAdapter.replace(
-    'export function createBodyLayoutInput',
-    'export default function createBodyLayoutInput',
-  ));
-  expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_EXPORT', 'default declaration', '--final');
-});
-
-test('body-layout input adapter rejects any body other than the exact projection', () => {
-  const root = initializeBodyLayoutAdapterFixture('docx-layout-boundary-input-body-');
-  write(root, 'packages/docx/src/body-layout-input.ts', canonicalBodyLayoutAdapter.replace(
-    'return projectBodyLayoutInput(bodyLayoutAcquisitionInput(document));',
-    'return projectBodyLayoutInput(document);',
-  ));
-  expectDiagnostic(root, 'BODY_LAYOUT_ADAPTER_BODY', 'non-acquisition body', '--final');
-});
-
-test('paragraph anchor frame adapter is rejected from the final architecture', () => {
-  const root = initializeCanonicalFixture('docx-layout-boundary-final-paragraph-anchor-adapter-');
-  installParagraphAnchorFrameAdapter(root);
-
-  expectDiagnostic(root, 'FINAL_PARAGRAPH_ANCHOR_ADAPTER', 'final adapter', '--final');
 });
 
 test('retained body paint cannot reacquire layout', () => {
@@ -1388,7 +1190,6 @@ test('retained body paint follows the else branch of a negated paragraph dispatc
 
 test('final renderer rejects transitional exports, hidden algorithms, and non-layout imports', () => {
   for (const [name, source, diagnostic] of [
-    ['deleted pagination export', canonicalRenderer + '\nexport function paginateDocument() {}\n', 'FORBIDDEN_PAGE_PRODUCER_IDENTIFIER'],
     ['star export', canonicalRenderer + "\nexport * from './layout/document.js';\n", 'FINAL_ADAPTER_EXPORT'],
     ['hidden algorithm', canonicalRenderer + '\nexport function accidentalAlgorithm() {}\n', 'FINAL_ADAPTER_DECLARATION'],
     ['source layout loop', canonicalRenderer.replace(
@@ -1433,7 +1234,8 @@ test('text-run projection has an exact root-adapter declaration surface', () => 
   write(root, 'packages/docx/src/paint/affine.ts',
     'export function cssTransformFor() {}\n');
   const adapter = `
-import { canvasFontString, PT_TO_PX } from '@silurus/ooxml-core';
+import { canvasFontString, PT_TO_PX, referenceTextFont } from '@silurus/ooxml-core';
+import type { TextAdvanceLookup } from '@silurus/ooxml-core';
 import type { DocxTextRunInfo } from './renderer.js';
 import { composeAffine, mapAffinePoint, scaleAffine } from './layout/affine.js';
 import { selectDocumentLayoutPage } from './layout/document-layout-variants.js';
@@ -1443,9 +1245,9 @@ import type { DocumentLayout, LayoutServices, Matrix2DData } from './layout/type
 import { cssTransformFor } from './paint/affine.js';
 export interface SelectedTextRunsForPageOptions {}
 export interface TextRunsForPageOptions {}
-function projectTextRun() { return [canvasFontString, composeAffine, mapAffinePoint, scaleAffine,
-  textRunGeometryForPage, cssTransformFor] satisfies unknown; }
-export function textRunsForPage(): DocxTextRunInfo[] { return projectTextRun() as DocxTextRunInfo[]; }
+function projectTextRun() { return [canvasFontString, referenceTextFont, composeAffine, mapAffinePoint,
+  scaleAffine, textRunGeometryForPage, cssTransformFor] satisfies unknown; }
+export function textRunsForPage(_advances?: TextAdvanceLookup): DocxTextRunInfo[] { return projectTextRun() as DocxTextRunInfo[]; }
 export function textRunsForSelectedPage(
   _services?: LayoutServices,
   _layout?: DocumentLayout,
@@ -1524,7 +1326,7 @@ test('canonical producer must validate and deeply freeze its retained document l
     ['eager route bypasses the generator',
       canonicalBodyPaginator.replace(
         'return drainPagination(paginateBodySteps(input, services, options));',
-        'return assertAndDeepFreezeDocumentLayout({ pages: [], diagnostics: [] });',
+        'return assertAndDeepFreezeDocumentLayoutSteps({ pages: [], diagnostics: [] });',
       ),
       'CANONICAL_LAYOUT_PRODUCER'],
     ['eager route drains an impostor generator',
@@ -1543,14 +1345,14 @@ test('canonical producer must validate and deeply freeze its retained document l
       'CANONICAL_LAYOUT_PRODUCER'],
     ['missing validation',
       canonicalBodyPaginator.replace(
-        'return assertAndDeepFreezeDocumentLayout(layout);',
-        'return deepFreezeDocumentLayout(layout);',
+        'return (yield* assertAndDeepFreezeDocumentLayoutSteps(layout));',
+        'return (yield* deepFreezeDocumentLayoutSteps(layout));',
       ),
       'RETAINED_LAYOUT_IMMUTABILITY'],
     ['mutable return',
       canonicalBodyPaginator.replace(
-        'return assertAndDeepFreezeDocumentLayout(layout);',
-        'assertAndDeepFreezeDocumentLayout(layout);\n  return layout;',
+        'return (yield* assertAndDeepFreezeDocumentLayoutSteps(layout));',
+        '(yield* assertAndDeepFreezeDocumentLayoutSteps(layout));\n  return layout;',
       ),
       'RETAINED_LAYOUT_IMMUTABILITY'],
   ]) {
@@ -1599,12 +1401,6 @@ test('worker retains keyed parity and never duplicates selected-page validation'
   }
 });
 
-test('a transitional baseline is forbidden by the default CI invocation', () => {
-  const root = initializeCanonicalFixture('docx-layout-boundary-default-final-');
-  write(root, 'scripts/docx-layout-boundary-baseline.json', '{}\n');
-  expectDiagnostic(root, 'FINAL_BASELINE_PRESENT', 'final baseline');
-});
-
 test('reports an unknown CLI argument exactly', () => {
   const root = initializeCanonicalFixture('docx-layout-boundary-cli-');
   expectDiagnostic(root, 'UNKNOWN_ARGUMENT', 'unknown argument', '--definitely-unknown');
@@ -1614,20 +1410,6 @@ test('reports a missing final renderer exactly', () => {
   const root = initializeCanonicalFixture('docx-layout-boundary-missing-renderer-');
   rmSync(join(root, 'packages/docx/src/renderer.ts'));
   expectDiagnostic(root, 'FINAL_ADAPTER_MISSING', 'missing renderer', '--final');
-});
-
-test('reports final legacy inventory without accepting an alternate diagnostic', () => {
-  const root = initializeCanonicalFixture('docx-layout-boundary-final-legacy-');
-  write(root, 'packages/docx/src/layout/legacy-route.ts',
-    'export const useOldLayoutEngine = true;\n');
-  expectDiagnostic(root, 'FINAL_LEGACY_BOUNDARY', 'legacy migration flag', '--final');
-});
-
-test('reports non-literal module edges from paint exactly', () => {
-  const root = initializeCanonicalFixture('docx-layout-boundary-nonliteral-paint-');
-  write(root, 'packages/docx/src/paint/dynamic.ts',
-    "const moduleName = './canvas-page.js';\nexport const load = () => import(moduleName);\n");
-  expectDiagnostic(root, 'NON_LITERAL_MODULE_EDGE', 'paint dynamic import', '--final');
 });
 
 test('reports non-literal module edges from layout exactly', () => {
@@ -1659,52 +1441,6 @@ test('production rejects both test and test-support module imports', () => {
   }
 });
 
-test('every deleted final producer and legacy stamp identifier is rejected exactly', () => {
-  const deletedProducers = [
-    'bodyFragmentFor',
-    'bodyLayoutFallback',
-    'computePages',
-    'paginateDocument',
-    'paginateWithHeaderFooterReserve',
-    'PaginatedBodyElement',
-    'physicalPageSizeForPage',
-    'prebuiltPages',
-    'retainedLayout',
-    'sectionBreakSpacer',
-    'collapsedSpacer',
-    'leadsCollapsedRun',
-    'hiddenCollapsed',
-    'computeTableRowHeights',
-    'estimateTableHeight',
-    'measureRetainedCellContentHeightPt',
-    'measureCellParagraphWindow',
-    'measureCellElementHeight',
-    'trimTrailingStructuralMarker',
-    'rescaleLayoutLines',
-    'paragraphSegsStateSensitive',
-  ];
-  const deletedStampProperties = [
-    'colIndex',
-    'colGeom',
-    'colTopPt',
-    'sectionHF',
-    'sectionGeom',
-    'sectionPageNumType',
-    'sectionTextDirection',
-  ];
-  for (const name of deletedProducers) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-deleted-exact-${name}-`);
-    write(root, 'packages/docx/src/deleted-path.ts', `export const ${name} = true;\n`);
-    expectDiagnostic(root, 'FORBIDDEN_PAGE_PRODUCER_IDENTIFIER', name, '--final');
-  }
-  for (const name of deletedStampProperties) {
-    const root = initializeCanonicalFixture(`docx-layout-boundary-deleted-property-${name}-`);
-    write(root, 'packages/docx/src/deleted-path.ts',
-      `export const legacyStamp = { ${name}: true };\n`);
-    expectDiagnostic(root, 'FORBIDDEN_PAGE_PRODUCER_IDENTIFIER', name, '--final');
-  }
-});
-
 test('FloatRect transport cannot regain the deleted drawn state', () => {
   const root = initializeCanonicalFixture('docx-layout-boundary-float-drawn-state-');
   write(root, 'packages/docx/src/layout/float-wrap.ts', `
@@ -1714,14 +1450,6 @@ interface FloatRectCore {
 export type FloatRect = FloatRectCore & { kind: 'shape' };
 `);
   expectDiagnostic(root, 'FLOAT_RECT_TRANSITIONAL_STATE', 'FloatRect.drawn', '--final');
-});
-
-test('legacy stamp property guards do not ban unrelated local variable names', () => {
-  const root = initializeCanonicalFixture('docx-layout-boundary-local-column-index-');
-  write(root, 'packages/docx/src/layout/local-index.ts',
-    'export function localIndex() { const colIndex = 0; return colIndex + 1; }\n');
-  const result = runChecker(root, '--final');
-  assert.equal(result.status, 0, result.output);
 });
 
 test('the concrete body kernel is private even though its declaration is allowed', () => {
@@ -1771,9 +1499,9 @@ test('retained layout validation and freezing must wrap the returned value', () 
   const root = initializeCanonicalFixture('docx-layout-boundary-immutability-identity-');
   write(root, 'packages/docx/src/layout/body-paginator.ts',
     canonicalBodyPaginator.replace(
-      '  return assertAndDeepFreezeDocumentLayout(layout);\n',
+      '  return (yield* assertAndDeepFreezeDocumentLayoutSteps(layout));\n',
       '  const returned = { pages: [], diagnostics: [] };\n'
-        + '  assertAndDeepFreezeDocumentLayout(layout);\n'
+        + '  (yield* assertAndDeepFreezeDocumentLayoutSteps(layout));\n'
         + '  return returned;\n',
     ));
   expectDiagnostic(root, 'RETAINED_LAYOUT_IMMUTABILITY', 'unvalidated returned value', '--final');
@@ -1783,10 +1511,28 @@ test('retained layout validation uses the reviewed invariants import', () => {
   const root = initializeCanonicalFixture('docx-layout-boundary-immutability-impostor-');
   write(root, 'packages/docx/src/layout/body-paginator.ts',
     canonicalBodyPaginator.replace(
-      "import { assertAndDeepFreezeDocumentLayout } from './invariants.js';\n",
-      'function assertAndDeepFreezeDocumentLayout(value) { return Object.freeze(value); }\n',
+      "import { assertAndDeepFreezeDocumentLayoutSteps } from './invariants.js';\n",
+      'function assertAndDeepFreezeDocumentLayoutSteps(value) { return Object.freeze(value); }\n',
     ));
   expectDiagnostic(root, 'RETAINED_LAYOUT_IMMUTABILITY', 'local impostor invariants', '--final');
+});
+
+test('retained layout validation allows only a throw-only recovery catch', () => {
+  const root = initializeCanonicalFixture('docx-layout-boundary-recovery-catch-');
+  const path = 'packages/docx/src/layout/body-paginator.ts';
+  const withCatch = (handler) => canonicalBodyPaginator.replace(
+    '  return (yield* assertAndDeepFreezeDocumentLayoutSteps(layout));\n',
+    '  try {\n    return (yield* assertAndDeepFreezeDocumentLayoutSteps(layout));\n'
+      + `  } catch (error) { ${handler} }\n`,
+  );
+  write(root, path, withCatch('throw error;'));
+  const accepted = runChecker(root, '--final');
+  assert.equal(accepted.status, 0, accepted.output);
+  write(root, path, withCatch('throw error;').replace(
+    '  try {\n', '  try {\n    if (input.raw) return layout;\n'));
+  expectDiagnostic(root, 'RETAINED_LAYOUT_IMMUTABILITY', 'early raw return bypasses validation', '--final');
+  write(root, path, withCatch('return layout;'));
+  expectDiagnostic(root, 'RETAINED_LAYOUT_IMMUTABILITY', 'recovery cannot return an unvalidated layout', '--final');
 });
 
 test('the selected-layout variant module is mandatory', () => {

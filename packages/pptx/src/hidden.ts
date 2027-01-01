@@ -1,17 +1,20 @@
-import type { Slide } from './types';
-
-/**
- * Pure core of {@link PptxPresentation.isHidden}: whether the slide at
- * `slideIndex` (0-based, absolute) is marked hidden. Like `selectNotes`, the
- * index is NOT clamped — out-of-range / non-integer ⇒ `false` ("no slide here,
- * so not hidden") rather than the nearest slide's flag.
- */
-export function selectHidden(slides: readonly Slide[], slideIndex: number): boolean {
-  if (!Number.isInteger(slideIndex) || slideIndex < 0 || slideIndex >= slides.length) {
-    return false;
-  }
-  return slides[slideIndex].hidden ?? false;
-}
+import type { DimOptions } from './types';
 
 // Generic index-navigation helpers live in core (shared with xlsx hidden sheets).
 export { nextVisibleIndex, resolveVisibleIndex, countVisible } from '@silurus/ooxml-core';
+
+/** How `PptxViewer` and `PptxScrollViewer` present hidden slides
+ *  (`<p:sld show="0">`). */
+export type HiddenSlideMode = 'show' | 'skip' | 'dim';
+
+/** Default `'dim'` overlay: 60% white (hidden content shows at 40%). */
+const DEFAULT_HIDDEN_DIM: DimOptions = { color: '#ffffff', opacity: 0.6 };
+
+/** The `'dim'` overlay with a viewer's `hiddenSlideDim` overrides merged over
+ *  the default, so both viewers dim a hidden slide identically. */
+export function resolveHiddenSlideDim(overrides: Partial<DimOptions> | undefined): DimOptions {
+  return {
+    color: overrides?.color ?? DEFAULT_HIDDEN_DIM.color,
+    opacity: overrides?.opacity ?? DEFAULT_HIDDEN_DIM.opacity,
+  };
+}

@@ -1,8 +1,14 @@
+import { restoreCanvasLanguage, selectCanvasLanguage } from '../internal/canvas-language.js';
+import { enterVertFeatureScope, exitVertFeatureScope, vertAliasSessionOf } from '../fonts/vert-alias-binding.js';
+
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 interface ProbeState {
   canvas: HTMLCanvasElement;
   cache: Map<string, boolean>;
+  /** Results probed in a caller's Canvas language, apart from {@link cache}
+   * and bounded by {@link VERT_PROBE_LANGUAGE_CACHE_LIMIT}. */
+  languageCache?: Map<string, boolean>;
   epoch: number;
 }
 
@@ -175,6 +181,7 @@ function probeState(doc: Document): ProbeState {
   const invalidate = () => {
     state.epoch += 1;
     state.cache.clear();
+    state.languageCache?.clear();
   };
   doc.fonts?.addEventListener?.('loadingdone', invalidate);
   doc.fonts?.addEventListener?.('loadingerror', invalidate);
@@ -228,10 +235,11 @@ function rasterizeProbe(
   ctx: CanvasRenderingContext2D,
   cp: number,
   featureSettings: string,
+  font: string = ctx.font,
 ): RasterSnapshot | null {
   const canvas = ctx.canvas;
   canvas.style.fontFeatureSettings = featureSettings;
-  ctx.font = ctx.font;
+  ctx.font = font;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const text = String.fromCodePoint(cp);
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -274,21 +282,37 @@ function rasterChanged(
     || changed(offFirst.metrics, offSecond.metrics, onFirst.metrics, onSecond.metrics);
 }
 
+const VERT_PROBE_LANGUAGE_CACHE_LIMIT = 4096;
+
 /**
  * Whether this main-thread canvas/font demonstrably paints a different glyph or
  * placement for `cp` after composing the OpenType `vert` feature. Results are
  * cached by code point, feature settings, and family/weight/style shorthand, and
  * invalidated whenever the document FontFaceSet completes or fails a load.
  */
-export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number): boolean {
+export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number, lang?: string): boolean {
   const target = canvasElementFor(ctx);
   if (target === null || typeof document === 'undefined') return false;
 
   const doc = target.ownerDocument ?? document;
   const state = probeState(doc);
   const sourceFeature = sourceFeatureSettings(target);
-  const key = `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}`;
-  const cached = state.cache.get(key);
+  // `lang` is the Canvas language the caller draws this text in (HTML canvas
+  // text styles): it selects forms (locl) the probe must judge too. It is
+  // passed, never read from `ctx`, so callers without languages (XLSX, PPTX,
+  // untagged DOCX) probe and key exactly as before.
+  const key = lang === undefined
+    ? `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}`
+    : `${state.epoch}:${replaceFontSize(ctx.font, '<size>')}:${sourceFeature}:${cp}:lang:${lang}`;
+  // Where `vert` needs aliases (fonts/vert-feature-aliases.ts), the session
+  // bound to this canvas offers the twins of the document's embedded faces.
+  // Such an answer belongs to that session and to the faces the FontFaceSet
+  // has for it now, so the session keeps it.
+  const twins = vertAliasSessionOf(target)?.probeFonts(ctx.font) ?? null;
+  const cache = twins !== null
+    ? twins.results
+    : lang === undefined ? state.cache : (state.languageCache ??= new Map());
+  const cached = cache.get(key);
   if (cached !== undefined) return cached;
 
   let supported = false;
@@ -299,40 +323,97 @@ export function verticalVertGlyphReachable(ctx: Ctx2D, cp: number): boolean {
   const probe = state.canvas.getContext('2d', { willReadFrequently: true });
   if (probe !== null) {
     const previousFeature = state.canvas.style.fontFeatureSettings;
+    const previousLang = lang === undefined ? undefined : selectCanvasLanguage(probe, lang);
     try {
       probe.font = replaceFontSize(ctx.font, `${PROBE_FONT_PX}px`);
       probe.fillStyle = '#000';
       probe.textAlign = 'center';
       probe.textBaseline = 'middle';
-      const vertOff = composeVertFeature(sourceFeature, false);
-      const vertOn = composeVertFeature(sourceFeature, true);
-      const offFirst = rasterizeProbe(probe, cp, vertOff);
-      const offSecond = rasterizeProbe(probe, cp, vertOff);
-      const onFirst = rasterizeProbe(probe, cp, vertOn);
-      const onSecond = rasterizeProbe(probe, cp, vertOn);
-      supported =
-        offFirst !== null &&
-        offSecond !== null &&
-        onFirst !== null &&
-        onSecond !== null &&
-        rasterChanged(offFirst, offSecond, onFirst, onSecond);
+      if (twins !== null) {
+        // The realm takes the alias route. Under the caller's own element
+        // features, the `off` twins must paint what the authored shorthand
+        // paints (they stand for the face this text uses), and the `on`
+        // twins something else (the feature, switched on the same bytes).
+        const authored = probe.font;
+        const paints = (font: string): RasterSnapshot | null =>
+          rasterizeProbe(probe, cp, sourceFeature, replaceFontSize(font, `${PROBE_FONT_PX}px`));
+        const authoredFirst = paints(authored);
+        const authoredSecond = paints(authored);
+        const offFirst = paints(twins.off);
+        const offSecond = paints(twins.off);
+        const onFirst = paints(twins.on);
+        const onSecond = paints(twins.on);
+        probe.font = authored;
+        supported =
+          authoredFirst !== null && authoredSecond !== null
+          && offFirst !== null && offSecond !== null
+          && onFirst !== null && onSecond !== null
+          && !rasterChanged(authoredFirst, authoredSecond, offFirst, offSecond)
+          && rasterChanged(offFirst, offSecond, onFirst, onSecond);
+      } else {
+        const vertOff = composeVertFeature(sourceFeature, false);
+        const vertOn = composeVertFeature(sourceFeature, true);
+        const offFirst = rasterizeProbe(probe, cp, vertOff);
+        const offSecond = rasterizeProbe(probe, cp, vertOff);
+        const onFirst = rasterizeProbe(probe, cp, vertOn);
+        const onSecond = rasterizeProbe(probe, cp, vertOn);
+        supported =
+          offFirst !== null &&
+          offSecond !== null &&
+          onFirst !== null &&
+          onSecond !== null &&
+          rasterChanged(offFirst, offSecond, onFirst, onSecond);
+      }
     } catch {
       supported = false;
     } finally {
       state.canvas.style.fontFeatureSettings = previousFeature;
+      if (previousLang !== undefined) restoreCanvasLanguage(probe, previousLang);
       probe.font = probe.font;
       probe.clearRect(0, 0, state.canvas.width, state.canvas.height);
       if (!wasAttached) state.canvas.remove();
     }
   }
-  state.cache.set(key, supported);
+  // Language-bearing results are bounded: their keys add the authored
+  // language to the font shorthand, and the cache outlives a viewer session.
+  // Results without a language keep the cache they always had.
+  if (lang !== undefined && cache.size >= VERT_PROBE_LANGUAGE_CACHE_LIMIT) {
+    cache.delete(cache.keys().next().value!);
+  }
+  cache.set(key, supported);
   return supported;
 }
 
-/** Compose `vert` onto the element features, refont, draw, then restore exactly. */
+/**
+ * Compose `vert` onto the element features, refont, draw, then restore exactly.
+ * Where the realm takes the alias route (fonts/vert-feature-aliases.ts;
+ * Firefox), the session bound to the canvas selects its `on` twins as well,
+ * also for a shorthand the draw assigns itself (reference-em paint). WebKit
+ * applies neither route and keeps the fallbacks the probe selects.
+ */
 export function withVertFeature<T>(ctx: Ctx2D, draw: () => T): T {
   const canvas = ctx.canvas as HTMLCanvasElement;
   if (!canvas?.style) return draw();
+
+  const session = vertAliasSessionOf(canvas);
+  const aliasFont = session?.paintFont(ctx.font);
+  if (session && aliasFont !== ctx.font) {
+    return withVertFeatureCanvasScope(ctx, () => {
+      const style = canvas.style;
+      const previous = style.fontFeatureSettings;
+      const previousFont = ctx.font;
+      style.fontFeatureSettings = composeVertFeature(sourceFeatureSettings(canvas));
+      ctx.font = aliasFont!;
+      const outer = enterVertFeatureScope(ctx, session);
+      try {
+        return draw();
+      } finally {
+        exitVertFeatureScope(ctx, outer);
+        style.fontFeatureSettings = previous;
+        ctx.font = previousFont;
+      }
+    });
+  }
 
   const applyFeature = () => {
     const style = canvas.style;

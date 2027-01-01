@@ -185,6 +185,22 @@ describe('WasmParserHost', () => {
     expect(reinit).toHaveBeenCalledTimes(1);
   });
 
+  it('drops the trapped memory and stays marked trapped when recovery fails', async () => {
+    const memory = { buffer: new ArrayBuffer(4096) };
+    const init = vi.fn().mockResolvedValue({ memory });
+    const reinit = vi.fn().mockRejectedValue(new Error('recovery fetch failed'));
+    const host = new WasmParserHost(init, { reinit });
+    host.setWasmUrl('wasm://x');
+    await host.ensureReady();
+    expect(host.wasmMemoryBytes).toBe(4096);
+    expect(host.everTrapped).toBe(false);
+    expect(() => host.run(() => { throw makeTrap(); })).toThrow(WasmTrapError);
+    // A failed re-instantiation must not leave the discarded memory reachable.
+    await expect(host.ensureReady()).rejects.toThrow();
+    expect(host.wasmMemoryBytes).toBeUndefined();
+    expect(host.everTrapped).toBe(true);
+  });
+
   it('does not call a destructor from either the discarded or replacement generation after a trap', async () => {
     const init = vi.fn().mockResolvedValue(undefined);
     const reinit = vi.fn().mockResolvedValue(undefined);

@@ -4,7 +4,7 @@ import Nav from '../../components/Nav.astro';
 import SiteFooter from '../../components/SiteFooter.astro';
 import { Code } from 'astro:components';
 import { codeThemes } from '../../lib/code-theme';
-import { announcements, formatAnnouncementDate, type Announcement } from '../../lib/announcements';
+import { announcements, formatAnnouncementDate, inlineSegments, type Announcement } from '../../lib/announcements';
 
 export function getStaticPaths() {
   return announcements.map((announcement) => ({
@@ -73,14 +73,15 @@ const sectionId = (title: string): string => title
                 {section.rationale && <><dt>Why</dt><dd>{section.rationale}</dd></>}
               </dl>
             )}
-            {section.paragraphs.map((paragraph) => <p>{paragraph}</p>)}
-            {section.bullets && <ul>{section.bullets.map((bullet) => <li>{bullet}</li>)}</ul>}
+            {section.paragraphs.map((paragraph) => <p>{inlineSegments(paragraph).map(({ text, code }) => code ? <code>{text}</code> : text)}</p>)}
+            {section.bullets && <ul>{section.bullets.map((bullet) => <li>{inlineSegments(bullet).map(({ text, code }) => code ? <code>{text}</code> : text)}</li>)}</ul>}
             {section.examples?.map((example) => (
               <div class="article-example">
                 <h3>{example.title}</h3>
                 <Code code={example.code} lang="ts" themes={codeThemes} defaultColor={false} />
               </div>
             ))}
+            {section.links && <p class="article-links">{section.links.map((link, index) => <>{index > 0 && ' · '}<a href={link.href}>{link.label} →</a></>)}</p>}
           </section>
         ))}
         <div class="article-next">
@@ -114,6 +115,7 @@ const sectionId = (title: string): string => title
   .article-toc a { color: var(--text-dim); font-size: 13px; line-height: 1.4; }
   .article-toc a:hover { color: var(--accent); }
   .article-body section + section { margin-top: 64px; }
+  .article-links a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
   .article-body h2 { font-size: 28px; letter-spacing: -.035em; }
   .article-body h3 { margin-top: 0; font: 600 12px var(--mono); letter-spacing: .02em; color: var(--text-dim); }
   .article-section-meta { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px 18px; margin: 20px 0 26px; padding: 18px 20px; border-left: 3px solid var(--border); background: var(--bg-elev); }
@@ -122,6 +124,7 @@ const sectionId = (title: string): string => title
   .article-module-list { display: flex; flex-wrap: wrap; gap: 5px 0; }
   .article-module + .article-module { margin-left: .65ch; }
   .article-module-list code { color: var(--text); font: 12px var(--mono); }
+  .article-body p code, .article-body li code { padding: .08em .34em; border: 1px solid var(--border); border-radius: 4px; background: var(--code-bg); color: var(--code-keyword); font: 500 .9em/1.45 var(--mono); overflow-wrap: anywhere; }
   .article-body p, .article-body li { color: var(--text-dim); font-size: 17px; line-height: 1.75; }
   .article-body ul { padding-left: 20px; }
   .article-body li { padding-left: 8px; margin: 10px 0; }

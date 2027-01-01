@@ -6,12 +6,26 @@ import {
   type PullSessionIdentity,
   type PullSessionResponse,
   type WorkerBridgeTransport,
+  scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { ParsedWorkbook, Row, Worksheet } from './types.js';
 import { XLSX_WORKSHEET_PULL_BYTES } from './worksheet-pull-worker.js';
-import { decodeWorksheetPullChunk } from './worksheet-pull-codec.js';
+import { decodeWorksheetPullChunk, type WorksheetPreviewBlocker } from './worksheet-pull-codec.js';
+import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
+
+const ABORT_MESSAGE = 'XLSX workbook session was aborted';
 
 export type XlsxWorksheetPullUnit =
+  | {
+      readonly kind: 'preview';
+      readonly worksheet: Worksheet | null;
+      readonly reason: WorksheetPreviewBlocker | null;
+      readonly maxRow: number;
+      readonly maxCol: number;
+      readonly sequence: number;
+      readonly wireBytes: number;
+      readonly usage?: OoxmlResourceUsageSnapshot;
+    }
   | {
       readonly kind: 'rows';
       readonly rows: Row[];
@@ -28,6 +42,7 @@ export type XlsxWorksheetPullUnit =
     };
 
 export interface XlsxWorksheetPullClientOptions {
+  readonly internalLimitScale?: number;
   readonly generation?: number;
   readonly transport: WorkerBridgeTransport<PullSessionResponse<ArrayBuffer, number>>;
   readonly sharedStrings: ParsedWorkbook['sharedStrings'];
@@ -71,7 +86,7 @@ export class XlsxWorksheetPullClient {
       throw new RangeError('sheetIndex must be a non-negative safe integer');
     }
     if (!sheetName) throw new TypeError('sheetName must be non-empty');
-    throwIfAborted(signal);
+    throwIfAborted(signal, ABORT_MESSAGE);
 
     const sessionId = this.nextSessionId++;
     const identity = {
@@ -79,9 +94,10 @@ export class XlsxWorksheetPullClient {
       operationId: sessionId,
       generation: this.options.generation ?? 1,
     };
+    const maxByteCredit = scaleWasmByteCredit(XLSX_WORKSHEET_PULL_BYTES, this.options.internalLimitScale);
     const session = new BoundedPullSession(this.options.transport, {
       ...identity,
-      maxByteCredit: XLSX_WORKSHEET_PULL_BYTES,
+      maxByteCredit,
       timeoutMs: this.options.timeoutMs,
       disposeTransferred: this.options.disposeTransferred,
     });
@@ -91,8 +107,8 @@ export class XlsxWorksheetPullClient {
     try {
       await this.options.open(sheetIndex, sheetName, identity, this.options.timeoutMs);
       for (;;) {
-        throwIfAborted(signal);
-        const chunk = await session.pull(XLSX_WORKSHEET_PULL_BYTES, { signal });
+        throwIfAborted(signal, ABORT_MESSAGE);
+        const chunk = await session.pull(maxByteCredit, { signal });
         try {
           const usage = chunk.usage ?? session.usageCheckpoint;
           if (usage) this.options.onUsage?.(usage);
@@ -101,7 +117,9 @@ export class XlsxWorksheetPullClient {
             chunk.done,
             this.options.sharedStrings,
           );
-          const unit: XlsxWorksheetPullUnit = decoded.kind === 'rows'
+          const unit: XlsxWorksheetPullUnit = decoded.kind === 'preview'
+            ? { ...decoded, sequence: chunk.sequence, wireBytes: chunk.byteLength, usage }
+            : decoded.kind === 'rows'
             ? {
                 kind: 'rows',
                 rows: decoded.rows,
@@ -174,11 +192,4 @@ function cancelReason(error: unknown): PullCancelReason {
     return 'abort';
   }
   return error === undefined ? 'closed' : 'request-error';
-}
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (!signal?.aborted) return;
-  const error = new Error('XLSX workbook session was aborted');
-  error.name = 'AbortError';
-  throw error;
 }

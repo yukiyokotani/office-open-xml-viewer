@@ -15,6 +15,8 @@ export {
   type PresentSlideOptions,
   type RenderSlideToBitmapOptions,
 } from './presentation';
+// Cancellation for the engine `load()` factories (not the Viewers).
+export type { LoadSignalOptions } from '@silurus/ooxml-core';
 export {
   renderSlide,
   type RenderOptions,
@@ -89,6 +91,11 @@ export type {
   ChartexValueColorStop,
   DrawingMLCustomDashSegment,
   Duotone,
+  BlendMode,
+  BlipEffect,
+  BlipEffectContainer,
+  BlipEffectFill,
+  BlipEffectImageFill,
   EquationRun,
   LegendManualLayout,
   MathAccent,
@@ -138,6 +145,24 @@ export { autoResize, type AutoResizeOptions } from '@silurus/ooxml-core';
 // onHyperlinkClick`, `PptxTextRunInfo.hyperlink`, and the 5th arg of
 // `buildPptxTextLayer`, plus the default "open in a new tab, sanitised" helper.
 export { type HyperlinkTarget, openExternalHyperlink } from '@silurus/ooxml-core';
+// Application-supplied model sources (LoadOptions.legacyPpt or odp): the
+// format-generic contract for opening input that is not an OOXML package.
+export type {
+  ModelSource,
+  ModelSourceConfig,
+  ModelSourceConfigValue,
+  ModelSourceLoad,
+  ModelSourceModule,
+  ModelSourceModuleDescriptor,
+  ModelSourceOpenContext,
+  ModelSourceResourcePolicy,
+  ModelSourceTarget,
+  ModelSourceWorksheetLimits,
+  OpenedModelSource,
+} from '@silurus/ooxml-core';
+// #1974 — failed package parts and the placeholder text option.
+export type { ErrorPlaceholderOption, ErrorPlaceholderText } from '@silurus/ooxml-core';
+export type { PptxPartFailure } from './part-failures';
 // Typed load-time error surfaced by PptxPresentation.load (e.g. a
 // password-protected or legacy-binary .ppt file). Re-exported so
 // `@silurus/ooxml/pptx` consumers can narrow on `err.code`.
@@ -156,7 +181,11 @@ export {
   type OoxmlFormat,
   type OoxmlResourceLimit,
   type OoxmlResourceLimitErrorDetails,
+  type OoxmlUnsupportedContentDetails,
+  type OoxmlFontSourceQuota,
+  type OoxmlFontSourceViolation,
   type OoxmlResourceLimits,
+  type XlsxWorksheetLimits,
   type CjkFallback,
   type OoxmlResourceMetric,
   type OoxmlResourceMetrics,
@@ -178,11 +207,13 @@ export type {
   PptxCommentReply,
   SlideElement,
   ShapeElement,
+  EquationBranchFallback,
   PictureElement,
   // SlideElement union members — reachable via Slide.elements; exported so a
   // consumer that narrows on `el.type` has a name for every variant.
   TableElement,
   TableRow,
+  TableRowHeightRule,
   TableCell,
   ChartElement,
   MediaElement,
@@ -231,3 +262,26 @@ export type {
   // RenderSlideToBitmapOptions.dim) — the translucent overlay mechanism.
   DimOptions,
 } from './types';
+// Font sources for `LoadOptions.fonts` (structured-clone-safe descriptors).
+export {
+  fontCssApi,
+  fontCss,
+  fontFiles,
+  fontResolver,
+  googleFonts,
+  GOOGLE_FONTS_SUBSTITUTIONS as googleFontsSubstitutions,
+  OFFICE_FONT_SUBSTITUTIONS as officeFontSubstitutions,
+  type FontCssApiOptions,
+  type FontCssOptions,
+  type FontDemand,
+  type FontFaceDeclaration,
+  type FontFilesOptions,
+  type FontResolverContext,
+  type FontResolver,
+  type FontResolverOptions,
+  type FontSource,
+  type FontSourceCredentials,
+  type FontSubstitution,
+  type GoogleFontsOptions,
+} from '@silurus/ooxml-core/internal/font-sources';
+export type { FontSubstituteScript } from '@silurus/ooxml-core';

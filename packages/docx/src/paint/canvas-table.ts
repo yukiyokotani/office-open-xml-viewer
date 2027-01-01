@@ -16,7 +16,7 @@ import {
   paintCompoundBorderFrame,
   paintStrokeSegment,
 } from './canvas-border.js';
-import { paintParagraphLayout } from './canvas-text.js';
+import { paintParagraphLayout, paragraphEscapesCellClip } from './canvas-text.js';
 import { canvasPaintFrame } from './deferred-paint-frame.js';
 import type { CanvasPaintContext } from './types.js';
 
@@ -66,6 +66,7 @@ function paintPlacedChild(
   placement: Readonly<{ xPt: number; yPt: number }>,
   context: CanvasPaintContext,
   paintOwnTableBorders = true,
+  cellContentClip?: LayoutRect,
 ): void {
   const dxPt = placement.xPt - layout.flowBounds.xPt;
   const dyPt = placement.yPt - layout.flowBounds.yPt;
@@ -77,14 +78,37 @@ function paintPlacedChild(
     context.pointToCss ?? scaleAffine(context.scale),
     translationAffine(dxPt, dyPt),
   );
-  const frame = canvasPaintFrame(context.ctx, () => context.ctx.translate(dxPt, dyPt));
-  const childContext = {
+  // WORD_CELL_CONTENT_CLIP: a cell paragraph paints under the cell content
+  // clip, widened to whole device pixels so content flush with the cell edge
+  // keeps a single anti-aliased edge instead of being faded by a second,
+  // fractional clip edge. A paragraph without escaping content is clipped
+  // whole in this frame; otherwise the clip is handed to the paragraph.
+  // An empty clip stays empty: widening it would open a one-pixel strip.
+  // A nested table is clipped whole (WORD_NESTED_TABLE_CELL_CLIP).
+  const clip = cellContentClip
+    ? cellContentClip.widthPt <= 0 || cellContentClip.heightPt <= 0
+      ? cellContentClip : outwardRasterClipBounds(cellContentClip, context)
+    : undefined;
+  const clipWhole = clip !== undefined
+    && (layout.kind === 'table' || !paragraphEscapesCellClip(layout, context.omitAnchoredDrawings));
+  const frame = canvasPaintFrame(context.ctx, () => {
+    if (clipWhole) {
+      context.ctx.beginPath();
+      context.ctx.rect(clip.xPt, clip.yPt, clip.widthPt, clip.heightPt);
+      context.ctx.clip();
+    }
+    context.ctx.translate(dxPt, dyPt);
+  });
+  const childContext: CanvasPaintContext = {
     ...context,
     pointToCss,
     layoutTranslationPt: {
       xPt: parentLayoutTranslation.xPt + dxPt,
       yPt: parentLayoutTranslation.yPt + dyPt,
     },
+    ...(clip && !clipWhole
+      ? { cellContentClip: { ...clip, xPt: clip.xPt - dxPt, yPt: clip.yPt - dyPt } }
+      : {}),
   };
   frame(() => {
     if (layout.kind === 'paragraph') paintParagraphLayout(layout, childContext);
@@ -118,6 +142,7 @@ function paintPlacedTableBorders(
   node: TableLayout,
   placement: Readonly<{ xPt: number; yPt: number }>,
   context: CanvasPaintContext,
+  cellClip?: LayoutRect,
 ): void {
   const dxPt = placement.xPt - node.flowBounds.xPt;
   const dyPt = placement.yPt - node.flowBounds.yPt;
@@ -126,7 +151,15 @@ function paintPlacedTableBorders(
     context.pointToCss ?? scaleAffine(context.scale),
     translationAffine(dxPt, dyPt),
   );
-  const frame = canvasPaintFrame(context.ctx, () => context.ctx.translate(dxPt, dyPt));
+  const frame = canvasPaintFrame(context.ctx, () => {
+    if (cellClip) {
+      const clip = outwardRasterClipBounds(cellClip, context);
+      context.ctx.beginPath();
+      context.ctx.rect(clip.xPt, clip.yPt, clip.widthPt, clip.heightPt);
+      context.ctx.clip();
+    }
+    context.ctx.translate(dxPt, dyPt);
+  });
   const borderContext: CanvasPaintContext = {
     ...context,
     pointToCss,
@@ -136,22 +169,8 @@ function paintPlacedTableBorders(
     },
   };
   frame(() => {
-    const paint = (): void => paintTableBorders(node, borderContext);
-    if (!node.clipBounds) {
-      paint();
-      return;
-    }
-    const clipFrame = canvasPaintFrame(context.ctx, () => {
-      context.ctx.beginPath();
-      context.ctx.rect(
-        node.clipBounds!.xPt,
-        node.clipBounds!.yPt,
-        node.clipBounds!.widthPt,
-        node.clipBounds!.heightPt,
-      );
-      context.ctx.clip();
-    });
-    clipFrame(paint)();
+    paintClipped(context, node.borderClipBounds ?? node.clipBounds,
+      () => paintTableBorders(node, borderContext));
   })();
 }
 
@@ -163,8 +182,7 @@ function paintTableContents(
 ): void {
   for (const row of node.rows) {
     for (const cell of row.cells) {
-      const ownsContinuationPaint = 'visualMergeOwnership' in cell
-        && cell.visualMergeOwnership === 'continuation';
+      const ownsContinuationPaint = cell.visualMergeOwnership === 'continuation';
       if (cell.verticalMerge === 'continue' && !ownsContinuationPaint) continue;
       if (cell.background) {
         context.ctx.fillStyle = cell.background.color;
@@ -175,23 +193,64 @@ function paintTableContents(
           cell.flowBounds.heightPt,
         );
       }
+      const placeBlock = (block: (typeof cell.blocks)[number]) => ({
+        // Paragraphs are normalized to the cell content origin. A nested
+        // table's own flowBounds additionally retain jc/tblInd placement
+        // within that band, so translate its coordinate space by the outer
+        // content origin without erasing that local offset.
+        xPt: cell.contentBounds.xPt
+          + (block.layout.kind === 'table' ? block.layout.flowBounds.xPt : 0),
+        yPt: cell.flowBounds.yPt + block.offsetPt
+          + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
+      });
+      // WORD_CELL_CONTENT_CLIP: paragraphs paint under the cell content clip;
+      // a nested table has its own (WORD_NESTED_TABLE_CELL_CLIP).
+      const contentClip = cell.contentClipBounds;
+      const nestedClip = ({ cellClipBounds: clip }: (typeof cell.blocks)[number]) => clip && {
+        ...clip,
+        xPt: cell.flowBounds.xPt + clip.xPt,
+        yPt: cell.flowBounds.yPt + clip.yPt,
+      };
       const paintBlocks = (
         blockContext: CanvasPaintContext,
         paintDirectNestedTableBorders = true,
       ): void => {
         for (const block of cell.blocks) {
-          paintPlacedChild(block.layout, {
-            // Paragraphs are normalized to the cell content origin. A nested
-            // table's own flowBounds additionally retain jc/tblInd placement
-            // within that band, so translate its coordinate space by the outer
-            // content origin without erasing that local offset.
-            xPt: cell.contentBounds.xPt
-              + (block.layout.kind === 'table' ? block.layout.flowBounds.xPt : 0),
-            yPt: cell.flowBounds.yPt + block.offsetPt
-              + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
-          }, blockContext, block.layout.kind !== 'table' || paintDirectNestedTableBorders);
+          paintPlacedChild(block.layout, placeBlock(block), blockContext,
+            block.layout.kind !== 'table' || paintDirectNestedTableBorders,
+            block.layout.kind === 'paragraph' ? contentClip : nestedClip(block));
         }
       };
+      if (cell.verticalText) {
+        // ECMA-376 §17.4.72: blocks are in the rotated local frame. Clip to
+        // the physical cell, then map the local frame into the table.
+        const verticalText = cell.verticalText;
+        const clip = cell.clipBounds ?? cell.flowBounds;
+        const rotatedFrame = canvasPaintFrame(context.ctx, () => {
+          context.ctx.beginPath();
+          context.ctx.rect(clip.xPt, clip.yPt, clip.widthPt, clip.heightPt);
+          context.ctx.clip();
+          const m = verticalText.transform;
+          context.ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+        });
+        const rotatedContext: CanvasPaintContext = {
+          ...context,
+          pointToCss: composeAffine(
+            context.pointToCss ?? scaleAffine(context.scale),
+            verticalText.transform,
+          ),
+          textBoxVerticalMode: verticalText.mode,
+        };
+        rotatedFrame(() => {
+          for (const block of cell.blocks) {
+            paintPlacedChild(block.layout, {
+              xPt: cell.contentBounds.xPt,
+              yPt: block.offsetPt,
+            }, rotatedContext, true);
+          }
+        })();
+        continue;
+      }
       if (!cell.clipBounds) {
         paintBlocks(context);
         continue;
@@ -232,7 +291,7 @@ function paintTableContents(
             paintPlacedTableBorders(block.layout, {
               xPt: cell.contentBounds.xPt + block.layout.flowBounds.xPt,
               yPt: cell.flowBounds.yPt + block.offsetPt + block.layout.flowBounds.yPt,
-            }, context);
+            }, context, nestedClip(block));
           }
         })();
       }
@@ -249,22 +308,30 @@ function paintTableLayoutInternal(
   placements: readonly ResolvedFloatingTablePlacementLayout[],
   paintOwnBorders: boolean,
 ): void {
-  if (!node.clipBounds) {
-    paintTableContents(node, context, placements, paintOwnBorders);
+  // The border pass may own a wider clip than the content (borderClipBounds):
+  // contents, fills and floats stay under clipBounds.
+  paintClipped(context, node.clipBounds,
+    () => paintTableContents(node, context, placements, false));
+  if (paintOwnBorders) {
+    paintClipped(context, node.borderClipBounds ?? node.clipBounds,
+      () => paintTableBorders(node, context));
+  }
+}
+
+function paintClipped(
+  context: CanvasPaintContext,
+  clip: LayoutRect | undefined,
+  paint: () => void,
+): void {
+  if (!clip) {
+    paint();
     return;
   }
-  const clipBounds = node.clipBounds;
-  const frame = canvasPaintFrame(context.ctx, () => {
+  canvasPaintFrame(context.ctx, () => {
     context.ctx.beginPath();
-    context.ctx.rect(
-      clipBounds.xPt,
-      clipBounds.yPt,
-      clipBounds.widthPt,
-      clipBounds.heightPt,
-    );
+    context.ctx.rect(clip.xPt, clip.yPt, clip.widthPt, clip.heightPt);
     context.ctx.clip();
-  });
-  frame(() => paintTableContents(node, context, placements, paintOwnBorders))();
+  })(paint)();
 }
 
 /** Paint stored table geometry. No inheritance, sizing, shaping, or conflict resolution occurs here. */
@@ -282,7 +349,7 @@ export function paintTableLayout(
 }
 
 /** Paint only point-space placements already resolved by the layout adapter. */
-export function paintResolvedFloatingTablePlacements(
+function paintResolvedFloatingTablePlacements(
   placements: readonly ResolvedFloatingTablePlacementLayout[],
   context: CanvasPaintContext,
 ): void {

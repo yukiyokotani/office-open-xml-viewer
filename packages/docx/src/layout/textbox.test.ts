@@ -357,10 +357,95 @@ describe('rich text-box story acquisition', () => {
       kind: 'textbox',
       story: retainedStory,
       flowBounds: { xPt: 5, yPt: 8, widthPt: 86, heightPt: 52 },
-      clipBounds: { xPt: 7, yPt: 11, widthPt: 80, heightPt: 44 },
+      // word-text-box-content-clip: the whole shape width, inside the
+      // top and bottom insets.
+      clipBounds: { xPt: 5, yPt: 11, widthPt: 86, heightPt: 44 },
       transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
     });
     expect(layout).not.toHaveProperty('paragraphs');
+  });
+
+  it.each([
+    // WORD_TEXT_BOX_PHYSICAL_INSETS: lIns/tIns/rIns/bIns stay on the physical
+    // edges of a quarter-turned story. Lines (logical x) run from tIns to bIns
+    // for vert/eaVert and from bIns up to tIns for vert270; the first column
+    // sits rIns inside the right edge (vert/eaVert) or lIns inside the left.
+    ['vert', { xPt: -23, yPt: -39, widthPt: 44, heightPt: 80 }, [87, 11]],
+    ['eaVert', { xPt: -23, yPt: -39, widthPt: 44, heightPt: 80 }, [87, 11]],
+    ['vert270', { xPt: -21, yPt: -41, widthPt: 44, heightPt: 80 }, [7, 55]],
+  ] as const)('keeps %s text-box insets on their physical edges', (textVert, bounds, [startX, startY]) => {
+    const story: StoryLayout = {
+      story: 'textbox', flowBounds: bounds, inkBounds: bounds, clipBounds: bounds,
+      blocks: [], advancePt: 0, diagnostics: [],
+    };
+    const acquireCompleteStory = vi.fn(() => story);
+    const shape = {
+      type: 'shape', textInsetL: 2, textInsetT: 3, textInsetR: 4, textInsetB: 5,
+      textAutofit: 'none', textVert,
+    } as unknown as ShapeRun;
+    const layout = acquireShapeTextBoxLayout(
+      shape,
+      { xPt: 5, yPt: 8, widthPt: 86, heightPt: 52 },
+      {
+        id: 'shape:v',
+        source: { story: 'textbox', storyInstance: 'shape:v', path: [] },
+        flowDomainId: 'shape-owner',
+        context: paragraphContext,
+        measurer: { context: canvas(), fontFamilyClasses: {} },
+        environment: {
+          pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb', documentHasEastAsianText: false,
+        },
+        input: { kind: 'complete', source: { story: 'textbox', storyInstance: 'shape:v', path: [] }, blockCount: 1 },
+        acquireCompleteStory,
+      },
+    );
+    expect(acquireCompleteStory).toHaveBeenCalledWith(expect.objectContaining({
+      container: expect.objectContaining({ bounds }),
+    }));
+    if (!layout) throw new Error('expected a text-box layout');
+    const t = layout.transform;
+    // The logical line start of the first column, mapped to the page.
+    expect([t.a * bounds.xPt + t.c * bounds.yPt + t.e, t.b * bounds.xPt + t.d * bounds.yPt + t.f])
+      .toEqual([startX, startY]);
+  });
+
+  it.each([
+    // WORD_TEXT_BOX_PHYSICAL_INSETS (#2069): the insets start at the inner edge
+    // of the outline, painted or not, so every edge moves in by half its width.
+    ['a 2pt outline', { stroke: '000000', strokeWidth: 2 }, { xPt: 8, yPt: 12, widthPt: 78, heightPt: 42 }],
+    ['an unpainted 2pt outline', { stroke: null, strokeWidth: 2 }, { xPt: 8, yPt: 12, widthPt: 78, heightPt: 42 }],
+    ['no outline', { stroke: null }, { xPt: 7, yPt: 11, widthPt: 80, heightPt: 44 }],
+    ['a zero-width outline', { stroke: '000000', strokeWidth: 0 }, { xPt: 7, yPt: 11, widthPt: 80, heightPt: 44 }],
+    ['a VML v:textbox outline', { stroke: '000000', strokeWidth: 2, vmlTextBox: true }, { xPt: 7, yPt: 11, widthPt: 80, heightPt: 44 }],
+  ] as const)('starts text-box insets inside %s', (_label, outline, bounds) => {
+    const story: StoryLayout = {
+      story: 'textbox', flowBounds: bounds, inkBounds: bounds, clipBounds: bounds,
+      blocks: [], advancePt: 0, diagnostics: [],
+    };
+    const acquireCompleteStory = vi.fn(() => story);
+    const shape = {
+      type: 'shape', textInsetL: 2, textInsetT: 3, textInsetR: 4, textInsetB: 5,
+      textAutofit: 'none', ...outline,
+    } as unknown as ShapeRun;
+    acquireShapeTextBoxLayout(
+      shape,
+      { xPt: 5, yPt: 8, widthPt: 86, heightPt: 52 },
+      {
+        id: 'shape:o',
+        source: { story: 'textbox', storyInstance: 'shape:o', path: [] },
+        flowDomainId: 'shape-owner',
+        context: paragraphContext,
+        measurer: { context: canvas(), fontFamilyClasses: {} },
+        environment: {
+          pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb', documentHasEastAsianText: false,
+        },
+        input: { kind: 'complete', source: { story: 'textbox', storyInstance: 'shape:o', path: [] }, blockCount: 1 },
+        acquireCompleteStory,
+      },
+    );
+    expect(acquireCompleteStory).toHaveBeenCalledWith(expect.objectContaining({
+      container: expect.objectContaining({ bounds }),
+    }));
   });
 
   it('keeps vertical spAutoFit floating-table geometry in the shifted local story frame', () => {

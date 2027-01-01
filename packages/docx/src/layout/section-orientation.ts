@@ -1,12 +1,16 @@
 import type { DocxDocumentModel, SectionProps } from '../types.js';
+import type { SectionFlow } from './types.js';
 import {
   isVerticalSectionDirection,
   logicalSectionGeometry,
   physicalSectionGeometry,
 } from './context.js';
+import { sectionWritingMode } from './coordinate-space.js';
 
 /** True when a section flows vertically. The Transitional ST_TextDirection
- * values `tbRl`, `tbRlV`, `tbLrV`, and `btLr` share the rotated page frame. */
+ * values `tbRl`, `tbRlV`, `tbLrV`, and `btLr` share the rotated page frame (a
+ * bottomToTop section flow is nominally `btLr`; its own frame is selected by its
+ * canonical `sectionFlow`). */
 export function isVerticalSection(section: SectionProps): boolean {
   return isVerticalTextDirection(section.textDirection);
 }
@@ -26,12 +30,24 @@ export function isAllRotatedVerticalTextDirection(
   return textDirection === 'btLr';
 }
 
+/** Writing mode of a vertical section's own frame (its text direction, or
+ * the canonical frame its section flow selects). */
+function verticalSectionWritingMode(section: SectionProps, sectionFlow?: SectionFlow) {
+  if (!isVerticalSection(section)) {
+    throw new RangeError(`Section text direction ${JSON.stringify(section.textDirection)} is not vertical`);
+  }
+  return sectionWritingMode({ textDirection: section.textDirection as string, sectionFlow });
+}
+
 /** Map physical vertical-section geometry into the logical horizontal frame
  * used by retained acquisition. ECMA-376 §17.6.11 defines the page margins. */
-export function verticalLayoutSection(physical: SectionProps): SectionProps {
+export function verticalLayoutSection(
+  physical: SectionProps,
+  sectionFlow?: SectionFlow,
+): SectionProps {
   return {
     ...physical,
-    ...logicalSectionGeometry(physical),
+    ...logicalSectionGeometry(physical, verticalSectionWritingMode(physical, sectionFlow)),
   };
 }
 
@@ -44,9 +60,12 @@ export function verticalLayoutDoc(document: DocxDocumentModel): DocxDocumentMode
 }
 
 /** Map a logical vertical frame back to physical page geometry. */
-export function physicalLayoutSection(logical: SectionProps): SectionProps {
+export function physicalLayoutSection(
+  logical: SectionProps,
+  sectionFlow?: SectionFlow,
+): SectionProps {
   return {
     ...logical,
-    ...physicalSectionGeometry(logical),
+    ...physicalSectionGeometry(logical, verticalSectionWritingMode(logical, sectionFlow)),
   };
 }

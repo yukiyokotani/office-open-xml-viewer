@@ -93,14 +93,21 @@ export function layoutFlowBlocks(
     cursor = result.nextCursor;
   }
 
+  // A block a page/margin frame places in a header/footer story (a story-root
+  // cell-owner host with page-owned axes, or a page-placed frame paragraph)
+  // and a positioned table of such a story
+  // is not story flow, so it neither extends nor positions the flow's extent.
+  const flowOwned = blocks.filter((block) => (block.kind === 'table'
+    ? !block.ownerHostPageAxes && !block.storyPositioned
+    : block.pagePlacedStoryFrame !== true));
   return {
     source: input.source,
     container: input.container,
     blocks,
     nextCursor: cursor,
     flowDomainId: input.container.id,
-    flowBounds: unionBounds(blocks.map((block) => block.flowBounds), input.container.bounds),
-    inkBounds: unionBounds(blocks.map((block) => block.inkBounds), input.container.bounds),
+    flowBounds: unionBounds(flowOwned.map((block) => block.flowBounds), input.container.bounds),
+    inkBounds: unionBounds(flowOwned.map((block) => block.inkBounds), input.container.bounds),
     ...(input.container.capacity === 'unbounded'
       ? {}
       : { clipBounds: input.container.bounds }),

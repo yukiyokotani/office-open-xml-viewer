@@ -33,9 +33,13 @@ export function previewErrorMessage(error: unknown): string {
     switch (error.code) {
       case 'encrypted': return 'Enter the password to preview this file.';
       case 'invalid-password': return 'The password is incorrect.';
-      case 'unsupported-encryption': return 'This encryption method is not supported.';
-      case 'legacy-binary-format': return 'Convert this file to .docx, .xlsx or .pptx first.';
+      case 'unsupported-encryption': return 'This file cannot be decrypted here.';
+      case 'unsupported-image-effect': return 'A picture has malformed effect data or its pixel surface is unavailable.';
+      case 'invalid-numbering': return 'This Word document has list numbering that Word itself cannot open.';
+      case 'unsupported-content': return 'This file uses content outside the enabled reader’s supported subset. Convert it to DOCX, XLSX or PPTX.';
+      case 'legacy-binary-format': return 'This .doc, .xls or .ppt file has no matching legacy source. Enable @silurus/ooxml-legacy-office or convert it to .docx, .xlsx or .pptx.';
       case 'not-ooxml': return 'This is not a supported Office Open XML file.';
+      case 'font-source-limit': return 'The font configuration of this app exceeds a safety limit.';
     }
   }
   if (error instanceof OoxmlResourceLimitError) {
@@ -78,7 +82,7 @@ try {
     <div class="wrap">
       <a class="back" href="/">← Documentation</a>
       <p class="eyebrow">API reference</p>
-      <h1>Handle failures without guessing.</h1>
+      <h1>Error handling.</h1>
       <p class="lead">Await each operation, use the callback only for background work, and always keep a safe fallback for errors that are not typed.</p>
     </div>
   </header>
@@ -87,7 +91,7 @@ try {
     <section id="start" class="error-section start-section">
       <div class="section-heading">
         <p class="section-index">01</p>
-        <div><h2>Start with Promise rejection</h2><p>Catch the rejected <code>load()</code> whether or not the Viewer also has an <code>onError</code> callback. Success and failure follow normal Promise semantics.</p></div>
+        <div><h2>Promise rejection</h2><p>Catch the rejected <code>load()</code> whether or not the Viewer also has an <code>onError</code> callback. Success and failure follow normal Promise semantics.</p></div>
       </div>
       <div class="code-card"><Code code={simpleExample} lang="ts" themes={codeThemes} defaultColor={false} /></div>
       <div class="principles">
@@ -100,7 +104,7 @@ try {
     <section id="delivery" class="error-section">
       <div class="section-heading">
         <p class="section-index">02</p>
-        <div><h2>Match the channel to the work</h2><p>Awaitable methods reject their Promise. The callback covers only Viewer-managed work that has no Promise for the application to await; the same failure is never delivered twice.</p></div>
+        <div><h2>Delivery channels</h2><p>Awaitable methods reject their Promise. The callback covers only Viewer-managed work that has no Promise for the application to await; the same failure is never delivered twice.</p></div>
       </div>
       <div class="delivery-grid">
         <article class="recommended">
@@ -128,15 +132,16 @@ try {
     <section id="decision-table" class="error-section">
       <div class="section-heading">
         <p class="section-index">03</p>
-        <div><h2>Decide what the user should see</h2><p>Handle the narrow, actionable cases first and finish with one generic fallback.</p></div>
+        <div><h2>Error types and recommended responses</h2><p>Handle the narrow, actionable cases first and finish with one generic fallback.</p></div>
       </div>
       <div class="error-table-wrap">
         <table class="error-table action-table">
           <thead><tr><th>Check</th><th>What it means</th><th>Recommended application response</th></tr></thead>
           <tbody>
-            <tr><td><a href="#ooxml-error"><code>OoxmlError</code></a></td><td>The container is encrypted, legacy or not OOXML.</td><td>Ask for a password, request conversion, or reject the file according to <code>error.code</code>.</td></tr>
-            <tr><td><a href="#ooxml-resource-limit-error"><code>OoxmlResourceLimitError</code></a></td><td>A measured package or format resource crossed a limit.</td><td>Show “too large or complex to preview.” Only suggest changing configuration when <code>configurable</code> is <code>true</code>.</td></tr>
-            <tr><td><a href="#decoded-image-limit-error"><code>OoxmlDecodedImageLimitError</code></a></td><td>Decoded raster demand crossed the configured aggregate budget or a hard decode safety ceiling.</td><td>For an aggregate crossing, lower the display scale or adjust <code>imageResources</code>; for a hard source crossing, explain that the image is too large to preview.</td></tr>
+            <tr><td><a href="#ooxml-error"><code>OoxmlError</code></a></td><td>A typed input failure, including encryption, container admission or unsupported source content.</td><td>Ask for a password, enable the experimental legacy add-on or request conversion, or reject the file according to <code>error.code</code>.</td></tr>
+            <tr><td><a href="#unsupported-content"><code>code === 'unsupported-content'</code></a></td><td>A configured source cannot represent this input.</td><td>Offer conversion; inspect <code>error.details</code> for its format and stable reason.</td></tr>
+            <tr><td><a href="#ooxml-resource-limit-error"><code>OoxmlResourceLimitError</code></a></td><td>A measured package or format resource crossed a limit.</td><td>Show “too large or complex to preview.” Use <code>configurable</code> and <code>scalable</code> to identify which setting applies.</td></tr>
+            <tr><td><a href="#decoded-image-limit-error"><code>OoxmlDecodedImageLimitError</code></a></td><td>Decoded raster demand crossed the configured aggregate budget or a hard ceiling on decoding work.</td><td>For an aggregate crossing, lower the display scale or adjust <code>imageResources</code>; for a work ceiling, explain that an image is too complex to preview.</td></tr>
             <tr><td><a href="#tiff-decode-error"><code>TiffDecodeError</code></a></td><td>A configured TIFF codec received malformed input, an unsupported class, or failed during bitmap handoff.</td><td>Explain that the document contains a TIFF image that cannot be previewed.</td></tr>
             <tr><td><a href="#parser-crashed"><code>code === 'parser-crashed'</code></a></td><td>The WebAssembly parser trapped; the exact underlying cause is unavailable.</td><td>Show a generic processing failure, retain diagnostics, and do not label it as OOM.</td></tr>
             <tr><td><a href="#untyped-errors">Fallback</a></td><td>A network, browser, configuration, rendering, worker or media failure without a stable typed code.</td><td>Show a generic failure and report the original error. Do not parse its message.</td></tr>
@@ -148,22 +153,26 @@ try {
     <section class="error-section example-section">
       <div class="section-heading">
         <p class="section-index">04</p>
-        <div><h2>Use one translation function</h2><p>Keep library diagnostics separate from the short, stable messages your product shows to its users.</p></div>
+        <div><h2>Example error handler</h2><p>Keep library diagnostics separate from the short, stable messages your product shows to its users.</p></div>
       </div>
       <div class="code-card"><Code code={handlerExample} lang="ts" themes={codeThemes} defaultColor={false} /></div>
       <p class="format-note">The same error classes are re-exported from the DOCX, XLSX and PPTX entry points. Replace the Viewer and constructor target for the selected format.</p>
     </section>
 
     <section id="ooxml-error" class="error-section error-detail">
-      <p class="error-kicker">Container failure</p>
+      <p class="error-kicker">Input or rendering failure</p>
       <h2><code>OoxmlError</code></h2>
-      <p>This is the actionable container-level error. Use <code>error.code</code>; the human-readable <code>message</code> is diagnostic text and may change.</p>
+      <p>This reports actionable input and rendering failures. Use <code>error.code</code>; the human-readable <code>message</code> is diagnostic text and may change.</p>
       <div class="code-actions">
         <div><code>encrypted</code><span>No password was supplied.</span><strong>Ask for a password and retry.</strong></div>
         <div><code>invalid-password</code><span>The supplied password did not decrypt the file.</span><strong>Ask the user to check it and retry.</strong></div>
-        <div><code>unsupported-encryption</code><span>The file uses an encryption scheme the library cannot decrypt.</span><strong>Request an unencrypted or supported copy.</strong></div>
-        <div><code>legacy-binary-format</code><span>The input is <code>.doc</code>, <code>.xls</code> or <code>.ppt</code>, not OOXML.</span><strong>Request conversion to the corresponding modern format.</strong></div>
-        <div><code>not-ooxml</code><span>The bytes are not a recognized OOXML package.</span><strong>Reject the file as unsupported or invalid.</strong></div>
+        <div><code>unsupported-encryption</code><span>The file uses an encryption scheme the library cannot decrypt, or the page is neither on HTTPS nor on localhost, where browsers provide no WebCrypto.</span><strong>Request an unencrypted or supported copy, or serve the page over HTTPS.</strong></div>
+        <div><code>legacy-binary-format</code><span>The input is <code>.doc</code>, <code>.xls</code> or <code>.ppt</code> and no matching legacy source claimed it.</span><strong>Enable <code>@silurus/ooxml-legacy-office</code> for that format or request conversion to DOCX, XLSX or PPTX.</strong></div>
+        <div><code>unsupported-image-effect</code><span>A picture has malformed DrawingML effect data, or its pixel-effect surface is unavailable. Authored picture effects are applied in document order.</span><strong>Check the picture data and the available Canvas image-processing support.</strong></div>
+        <div><code>invalid-numbering</code><span>A DOCX paragraph uses an invalid numbering level, or a level definition is out of range, so Word cannot open the document normally.</span><strong>Repair the numbering in Word or request a corrected file.</strong></div>
+        <div><code>unsupported-content</code><span>A configured model source rejected input outside its supported subset.</span><strong>Offer conversion to a supported format.</strong></div>
+        <div><code>font-source-limit</code><span>A font source factory (<code>googleFonts()</code>, <code>fontCssApi()</code>, <code>fontCss()</code>, <code>fontFiles()</code>) received a value beyond a fixed limit: declarations, face bytes or URL length. <code>error.violation</code> names the <code>quota</code>, <code>metric</code>, <code>limit</code> and <code>observed</code> value. A limit reached while a document loads never throws: it fails only the families concerned, with a <code>console.warn</code>.</span><strong>Fix the font source configuration; the document itself is not at fault. See <a href="/fonts#limits">font source limits</a>.</strong></div>
+        <div><code>not-ooxml</code><span>The bytes are not a recognized OOXML package: not a readable ZIP (including empty input), a ZIP without <code>[Content_Types].xml</code>, or a package without the main document part.</span><strong>Reject the file as unsupported or invalid.</strong></div>
       </div>
     </section>
 
@@ -178,9 +187,10 @@ try {
         <div><code>operation</code><span>The library operation that was stopped.</span></div>
         <div><code>resource</code><span>The measured resource family, such as an archive entry, XML tree or worksheet row.</span></div>
         <div><code>metric</code><span>How the resource was measured: bytes, count, depth or another documented axis.</span></div>
-        <div><code>limit</code><span>The ceiling for this metric.</span></div>
+        <div><code>limit</code><span>The effective ceiling for this metric.</span></div>
         <div><code>observed</code><span>The value seen when the operation was rejected; it is not necessarily a complete-file total.</span></div>
-        <div><code>configurable</code><span><code>true</code> means a public resource setting can change it. <code>false</code> means the hard ceiling cannot be disabled.</span></div>
+        <div><code>configurable</code><span><code>true</code> means a dedicated public option controls this limit.</span></div>
+        <div><code>scalable</code><span><code>true</code> means <code>resourceLimits.internalLimitScale</code> applies to this ceiling.</span></div>
         <div><code>usage</code><span>A content-free archive usage snapshot captured at failure time.</span></div>
         <div><code>part?</code><span>An optional package-part identifier when one is available.</span></div>
       </div>
@@ -190,7 +200,8 @@ try {
       </div>
       <div class="decision-callout">
         <p><strong>If <code>configurable</code> is true</strong><span>Review the measured metric and your application’s expected files before raising the corresponding <code>resourceLimits</code> value. Do not retry automatically with no limit.</span></p>
-        <p><strong>If <code>configurable</code> is false</strong><span>The current library version will not process this resource. Ask for a smaller or simplified file instead of suggesting a configuration change.</span></p>
+        <p><strong>If <code>scalable</code> is true</strong><span>Isolated backends with their own timeouts and process recycling can raise <code>resourceLimits.internalLimitScale</code> from its default of 1 up to 1024. Higher values accept additional CPU, memory and out-of-memory risk.</span></p>
+        <p><strong>If both flags are false</strong><span>Ask for a smaller or simplified file. Recursion and nesting depth ceilings are fixed.</span></p>
       </div>
       <p class="note"><strong>The compressed upload size cannot predict the inflated size.</strong> Limits are enforced while package parts are inspected and decompressed. These counters reduce predictable memory risk, but do not measure or guarantee peak JavaScript, Canvas, image-decoder or WebAssembly memory. Worker mode can improve failure containment, but it is not a separate process or strict memory sandbox.</p>
     </section>
@@ -198,8 +209,8 @@ try {
     <section id="decoded-image-limit-error" class="error-section error-detail">
       <p class="error-kicker">Raster image safety</p>
       <h2><code>OoxmlDecodedImageLimitError</code></h2>
-      <p><code>error.code</code> is <code>ooxml-decoded-image-limit</code>. Inspect <code>metric</code>, <code>limit</code> and <code>observed</code>. The metric is <code>image-dimension</code>, <code>image-pixels</code> or <code>active-decoded-bytes</code>. By default, DOCX, XLSX and PPTX assign ordinary browser rasters a geometry-weighted share of the decoded budget before source extraction. Each source keeps native resolution when it fits its share or uses up to a 2x canvas/DPR grid when that share has headroom, so extraction and decode remain progressive without forcing small placed images through a visibly soft 1x intermediate. If the complete set of display grids exceeds the budget, adaptive mode reduces them by one uniform quality ratio. Set <code>resolution: 'display'</code> to minimize retained pixels, or <code>strategy: 'strict'</code> to preserve requested targets and report an aggregate crossing. Natural-size consumers, pixel effects that require the authored grid, and non-resizable formats remain on their guarded source-specific paths.</p>
-      <p class="note"><strong>Only the aggregate decoded budget is configurable.</strong> Set <code>imageResources.decodedByteBudget</code> between 4 bytes and 512 MiB. Encoded-source, per-axis and per-surface hard ceilings remain non-disableable. A browser or device may still impose a lower image or Canvas limit, so ordinary decode failures can occur below these boundaries.</p>
+      <p><code>error.code</code> is <code>ooxml-decoded-image-limit</code>. Inspect <code>metric</code>, <code>limit</code> and <code>observed</code>. The metric is <code>image-dimension</code>, <code>image-pixels</code>, <code>active-decoded-bytes</code>, <code>tiff-lzw-work</code> (LZW code reads + expanded bytes beyond the work allowance derived from the declared raster), <code>tiff-packbits-work</code> (PackBits run headers beyond the work allowance derived from the declared raster), <code>metafile-path-commands</code> or <code>metafile-record-points</code>, <code>-polygons</code>, <code>-rectangles</code> or <code>-text-units</code> (EMF drawing work; for WMF only <code>metafile-path-commands</code>), or, for DrawingML picture effects, <code>image-effect-count</code> (more than 16 evaluated effect steps, including recursive containers) or <code>image-effect-work</code> (bounded effect work above 2<sup>27</sup>, including pixel samples, convolution taps and referenced-container lookup). By default, DOCX, XLSX and PPTX assign ordinary browser rasters a geometry-weighted share of the decoded budget before source extraction. Each source keeps native resolution when it fits its share or uses up to a 2x canvas/DPR grid when that share has headroom, so extraction and decode remain progressive without forcing small placed images through a visibly soft 1x intermediate. If the complete set of display grids exceeds the budget, adaptive mode reduces them by one uniform quality ratio. Set <code>resolution: 'display'</code> to minimize retained pixels, or <code>strategy: 'strict'</code> to preserve requested targets and report an aggregate crossing. Natural-size consumers, pixel effects that require the authored grid, and non-resizable formats remain on their guarded source-specific paths.</p>
+      <p class="note"><strong>Only the aggregate decoded budget is configurable.</strong> Set <code>imageResources.decodedByteBudget</code> between 4 bytes and 512 MiB. Encoded-source, per-axis and per-surface hard ceilings remain non-disableable. A browser or device may still impose a lower image or Canvas limit, so ordinary decode failures can occur below these boundaries. A picture that fails to decode in this way is left out, and the rest of the page, slide or sheet is drawn. The same holds for a picture that by itself is over the pixel or axis ceiling (<code>image-pixels</code>, <code>image-dimension</code>), such as a photo of more than 2<sup>27</sup> pixels: it is not decoded and its box stays empty. Rendering a stand-alone TIFF, EMF or WMF picture still reports these metrics.</p>
     </section>
 
     <section id="tiff-decode-error" class="error-section error-detail">
@@ -215,6 +226,30 @@ try {
       <p>This code means the library recognized a WebAssembly trap and discarded the affected parser instance. It does not mean “out of memory.”</p>
       <p>At the current WebAssembly boundary, Rust panic, allocation failure, stack overflow and explicit <code>unreachable</code> can all reach JavaScript as the same <code>WebAssembly.RuntimeError</code>. The runtime exposes the trap only after the original Rust cause has been erased, so the library cannot reliably reconstruct which event occurred.</p>
       <p class="note">Show a generic “could not process this file” result. Preserve the original error for diagnostics, do not repeatedly retry the same file automatically, and do not report the failure as OOM without independent evidence from the host environment.</p>
+    </section>
+
+    <section id="legacy-source-errors" class="error-section error-detail">
+      <p class="error-kicker">Experimental legacy input</p>
+      <h2>When a legacy source is configured</h2>
+      <h3 id="unsupported-content"><code>unsupported-content</code></h3>
+      <p>After a source claims a file, content it cannot represent is mostly left out or approximated.
+        Damaged input and some structures it cannot map reject the whole file with
+        <code>OoxmlError.code === 'unsupported-content'</code>. Offer conversion to DOCX, XLSX or PPTX.
+        The frozen <code>details</code> record contains <code>format</code> (the source identifier:
+        <code>doc</code>, <code>xls</code> or <code>ppt</code> for this add-on) and
+        <code>reason: 'source-subset'</code>. It contains no document text, filenames, paths or native diagnostics.</p>
+      <p>This can include malformed or unknown structures; it does not certify file validity.
+        The same typed rejection reaches awaited operations and background error callbacks,
+        in either browser rendering mode and in Node. Lazy sheet, slide or image reads can also reject.
+        There is no retry through another source or the OOXML parser.</p>
+      <p>Resource limits, <code>parser-crashed</code>, <code>unsupported-encryption</code>,
+        network and worker failures remain separate. Native reader budgets that lack a measured
+        resource record remain ordinary errors; do not label every failure as unsupported content.</p>
+      <p>A source that does not claim the input leaves it on the ordinary OOXML path, including
+        its typed container and encryption errors. The source input-size guard throws a
+        <code>RangeError</code>. A stale viewer/add-on runtime fails before input loading with
+        <code>companion-runtime-mismatch</code>; install exactly matching package versions.</p>
+      <p><a href="/legacy-office">Configure the experimental legacy Office add-on →</a></p>
     </section>
 
     <section id="untyped-errors" class="error-section error-detail">

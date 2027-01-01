@@ -11,8 +11,9 @@ export {
   resolveLineFloatWindow,
   computePreparedLineFloatWindow,
   computePreparedLineFloatWindowWithDiagnostics,
+  classifyClearBreak,
+  clearSidesFree,
   skipPastTopAndBottom,
-  widestFreeGap,
 } from './layout/float-wrap.js';
 
 export {
@@ -20,17 +21,16 @@ export {
   FLOAT_PAGE_RIGHT_SLACK,
 } from './layout/floats.js';
 
-export {
-  LINE_START_GAP_EPS_PT,
-  WORD_MIN_LINE_START_PT,
-  wordMinLineStartPx,
-} from './layout/compatibility.js';
 
 export type {
+  ClearBreakQuery,
+  ClearBreakAction,
   FloatRect,
   Gap,
   LineFloatReference,
   LineFloatSweepDiagnostics,
+  LineSweepHints,
+  LineWindowAdmission,
   PreparedFloatWrap,
   WrapSide,
 } from './layout/float-wrap.js';

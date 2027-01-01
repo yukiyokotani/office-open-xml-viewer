@@ -106,3 +106,35 @@ describe('PptxPresentation.getElementBoundsByIds', () => {
     )).resolves.toEqual(bounds);
   });
 });
+
+describe('PptxPresentation.collectSlideElements', () => {
+  it('reads the bounded slide repository in main mode', async () => {
+    const instance = presentation('main');
+    instance._slides = { withSlide: vi.fn(async (_index, consume) => consume(slide())) };
+
+    await expect((instance as unknown as PptxPresentation).collectSlideElements(0)).resolves.toEqual([
+      expect.objectContaining({ kind: 'element', elementIndex: 0, shapeId: '7', point: { x: 50, y: 25 } }),
+    ]);
+  });
+
+  it('posts only the explicit option fields in worker mode', async () => {
+    const instance = presentation('worker');
+    const request = vi.fn(async (build: (id: number) => unknown) => {
+      const message = build(3);
+      expect(message).toEqual({ kind: 'collectElements', id: 3, slideIndex: 0, options: { maxTextCharacters: 8 } });
+      expect(() => structuredClone(message)).not.toThrow();
+      return { kind: 'elementsCollected', id: 3, contexts: [] };
+    });
+    instance._bridge = { request };
+
+    await expect((instance as unknown as PptxPresentation).collectSlideElements(
+      0, { maxTextCharacters: 8, tolerance: 4, onTextRun: () => undefined } as never,
+    )).resolves.toEqual([]);
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('rejects an out-of-range slide index', async () => {
+    const instance = presentation('main');
+    await expect((instance as unknown as PptxPresentation).collectSlideElements(1)).rejects.toThrow(/out of range/);
+  });
+});

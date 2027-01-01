@@ -9,7 +9,6 @@ import type { ChartModel } from '../types/chart';
 import {
   computeChartFrame,
   chartTitleBand,
-  cartesianTitleBand,
   chartLegendReserve,
   chartLegendBands,
   chartAxisTitleBands,
@@ -124,9 +123,9 @@ describe('chartTitleFontPx', () => {
     expect(chartTitleFontPx(model({ titleFontSizeHpt: 100 }), H, PTPX)).toBe(PTPX);
     expect(chartTitleFontPx(model({ titleFontSizeHpt: 400_000 }), H, 1)).toBe(4000);
   });
-  it('shares the fallback across classic and ChartEx chart families', () => {
+  it('falls back to 14 pt in classic charts and to DrawingML 18 pt in ChartEx charts', () => {
     expect(chartTitleFontPx(model({ chartType: 'line' }), H, PTPX)).toBe(14 * PTPX);
-    expect(chartTitleFontPx(model({ chartType: 'boxWhisker' }), H, PTPX)).toBe(14 * PTPX);
+    expect(chartTitleFontPx(model({ chartType: 'boxWhisker' }), H, PTPX)).toBe(18 * PTPX);
   });
 });
 
@@ -141,20 +140,9 @@ describe('chartTitleBand', () => {
   });
   it('reserves the title band for an authored empty title placeholder', () => {
     expect(chartTitleBand(model({ titlePresent: true }), H, PTPX, 0.02, 0.025).bandH).toBeGreaterThan(0);
-    expect(cartesianTitleBand(model({ titlePresent: true }), H, PTPX).bandH).toBeGreaterThan(0);
   });
-  it('uses the bounded Word classic-column auto-layout profile', () => {
-    const defaultChart = model({ title: 'T', titleFontSizeHpt: 1400 });
-    const wordChart = model({
-      title: 'T',
-      titleFontSizeHpt: 1400,
-      cartesianAutoLayoutProfile: 'wordClassicColumn',
-    });
-
-    expect(cartesianTitleBand(defaultChart, H, 1).bandH).toBeCloseTo(31.5);
-    expect(cartesianTitleBand(wordChart, H, 1).bandH).toBeCloseTo(30.1);
+  it('reserves the category label band proportional to the font', () => {
     expect(catAxisLabelBandH(10, 100)).toBeCloseTo(27.5);
-    expect(catAxisLabelBandH(10, 100, 'wordClassicColumn')).toBeCloseTo(30.5);
   });
   it('keeps the bar family bandH but uses a font-proportional top pad', () => {
     const f = chartTitleFontPx(model({ title: 'T' }), H, PTPX);
@@ -184,15 +172,23 @@ describe('chartTitleBand', () => {
   });
 });
 
+const LEGEND_METRICS = {
+  itemWidths: [100],
+  rowHeight: 16,
+  itemGap: 12,
+  horizontalPadding: 8,
+  verticalPadding: 4,
+};
+
 describe('chartLegendReserve + bands', () => {
   it('returns null when the legend is hidden', () => {
-    expect(chartLegendReserve(model({ showLegend: false }), W, H, 0.22)).toBeNull();
+    expect(chartLegendReserve(model({ showLegend: false }), W, H, LEGEND_METRICS)).toBeNull();
   });
   it('reserves a right band by default (legendPos null)', () => {
-    const leg = chartLegendReserve(model({ showLegend: true }), W, H, 0.22);
-    expect(leg).toEqual({ side: 'r', reserveW: Math.max(80, W * 0.22), reserveH: 0 });
+    const leg = chartLegendReserve(model({ showLegend: true }), W, H, LEGEND_METRICS);
+    expect(leg).toEqual({ side: 'r', reserveW: 108, reserveH: 0, sideFitsWidest: true });
     expect(chartLegendBands(leg)).toEqual({
-      legRightW: Math.max(80, W * 0.22),
+      legRightW: 108,
       legLeftW: 0,
       legTopH: 0,
       legBottomH: 0,
@@ -200,7 +196,7 @@ describe('chartLegendReserve + bands', () => {
   });
   it('keeps the legend paint rectangle but removes every reserved band for overlay', () => {
     for (const legendPos of ['r', 'l', 't', 'b', 'tr'] as const) {
-      const leg = chartLegendReserve(model({ showLegend: true, legendPos }), W, H, 0.22);
+      const leg = chartLegendReserve(model({ showLegend: true, legendPos }), W, H, LEGEND_METRICS);
       expect(leg, legendPos).not.toBeNull();
       expect(chartLegendBands(leg, true), legendPos).toEqual({
         legRightW: 0,
@@ -210,21 +206,11 @@ describe('chartLegendReserve + bands', () => {
       });
     }
   });
-  it('honors the wider pie side fraction (0.28)', () => {
-    const leg = chartLegendReserve(model({ showLegend: true, legendPos: 'l' }), W, H, 0.28);
-    expect(leg).toEqual({ side: 'l', reserveW: Math.max(80, W * 0.28), reserveH: 0 });
-  });
-  it('reserves a bottom strip for top/bottom placement', () => {
-    const leg = chartLegendReserve(model({ showLegend: true, legendPos: 'b' }), W, H, 0.22);
-    expect(leg).toEqual({ side: 'b', reserveW: 0, reserveH: Math.max(18, H * 0.08) });
-    expect(chartLegendBands(leg).legBottomH).toBe(Math.max(18, H * 0.08));
-  });
   it('derives a bounded top band from measured greedy row packing', () => {
     const leg = chartLegendReserve(
       model({ showLegend: true, legendPos: 't' }),
       W,
       H,
-      0.22,
       {
         itemWidths: Array(12).fill(120),
         rowHeight: 16,
@@ -233,14 +219,13 @@ describe('chartLegendReserve + bands', () => {
         verticalPadding: 4,
       },
     );
-    expect(leg).toEqual({ side: 't', reserveW: 0, reserveH: 52 });
+    expect(leg).toEqual({ side: 't', reserveW: 0, reserveH: 52, rowCount: 3 });
   });
   it('packs top entries against the exact content width after horizontal padding', () => {
     const leg = chartLegendReserve(
       model({ showLegend: true, legendPos: 't' }),
       W,
       H,
-      0.22,
       {
         itemWidths: [300, 322],
         rowHeight: 16,
@@ -250,14 +235,13 @@ describe('chartLegendReserve + bands', () => {
       },
     );
     // 300 + 12 + 322 = 634: it fits W - 4 but not the painted W - 8.
-    expect(leg).toEqual({ side: 't', reserveW: 0, reserveH: 36 });
+    expect(leg).toEqual({ side: 't', reserveW: 0, reserveH: 36, rowCount: 2 });
   });
   it('lets a measured side reserve grow to the 30% plot-safety bound', () => {
     const leg = chartLegendReserve(
       model({ showLegend: true, legendPos: 'r' }),
       W,
       H,
-      0.22,
       {
         itemWidths: [240],
         rowHeight: 16,
@@ -266,14 +250,13 @@ describe('chartLegendReserve + bands', () => {
         verticalPadding: 4,
       },
     );
-    expect(leg).toEqual({ side: 'r', reserveW: W * 0.3, reserveH: 0 });
+    expect(leg).toEqual({ side: 'r', reserveW: W * 0.3, reserveH: 0, sideFitsWidest: false });
   });
   it('keeps a short measured side reserve at the 80px compatibility minimum', () => {
     const leg = chartLegendReserve(
       model({ showLegend: true, legendPos: 'r' }),
       W,
       H,
-      0.22,
       {
         itemWidths: [40],
         rowHeight: 16,
@@ -282,7 +265,7 @@ describe('chartLegendReserve + bands', () => {
         verticalPadding: 4,
       },
     );
-    expect(leg).toEqual({ side: 'r', reserveW: 80, reserveH: 0 });
+    expect(leg).toEqual({ side: 'r', reserveW: 80, reserveH: 0, sideFitsWidest: true });
   });
 });
 
@@ -322,7 +305,8 @@ describe('computeChartFrame — cartesian', () => {
     const chart = model({ title: 'T', showLegend: true, legendPos: 'r' });
     // Reproduce the bar column pad prefix by hand.
     const title = chartTitleBand(chart, H, PTPX, 0.02, 0.025);
-    const bands = chartLegendBands(chartLegendReserve(chart, W, H, 0.22));
+    const legendReserve = chartLegendReserve(chart, W, H, LEGEND_METRICS);
+    const bands = chartLegendBands(legendReserve);
     const at = chartAxisTitleBands(chart, W, H, PTPX);
     const pad = {
       t: title.bandH + bands.legTopH + H * 0.02,
@@ -333,7 +317,7 @@ describe('computeChartFrame — cartesian', () => {
     const params: FrameParams = {
       titleTopPadFrac: 0.02,
       titleBottomPadFrac: 0.025,
-      legendSideReserveFrac: 0.22,
+      legendReserve,
       pad,
       honorPlotAreaManualLayout: true,
     };
@@ -350,14 +334,14 @@ describe('computeChartFrame — cartesian', () => {
   });
 
   it('an explicit titleBand overrides the frac params in frame.title', () => {
-    // The cartesian families fold `cartesianTitleBand` into pad.t and pass the
+    // The cartesian families fold their title band into pad.t and pass the
     // SAME band as `titleBand`, so `frame.title` matches the reserved band
     // (MINOR-1) rather than a frac-derived one that would disagree with the plot.
     const chart = model({ title: 'T' });
-    const band = cartesianTitleBand(chart, H, PTPX);
+    const band = { fontPx: 14, topPad: 7, bottomPad: 2, bandH: 23 };
     const frame = computeChartFrame(chart, X, Y, W, H, PTPX, {
       titleBand: band,
-      legendSideReserveFrac: 0.22,
+      legendReserve: null,
       pad: { t: band.bandH, r: 10, b: 20, l: 30 },
     });
     // frame.title is exactly the passed band, NOT a frac-derived chartTitleBand.
@@ -373,7 +357,7 @@ describe('computeChartFrame — cartesian', () => {
     const frame = computeChartFrame(chart, X, Y, W, H, PTPX, {
       titleTopPadFrac: 0.02,
       titleBottomPadFrac: 0.025,
-      legendSideReserveFrac: 0.22,
+      legendReserve: null,
       pad: { t: 1, r: 2, b: 3, l: 4 },
       honorPlotAreaManualLayout: true,
     });
@@ -400,7 +384,7 @@ describe('computeChartFrame — cartesian', () => {
     const frame = computeChartFrame(chart, X, Y, W, H, PTPX, {
       titleTopPadFrac: 0.02,
       titleBottomPadFrac: 0.025,
-      legendSideReserveFrac: 0.22,
+      legendReserve: null,
       pad: { t: 20, r: 10, b: 30, l: 40 },
       honorPlotAreaManualLayout: true,
     });
@@ -429,7 +413,7 @@ describe('computeChartFrame — cartesian', () => {
     const frame = computeChartFrame(chart, X, Y, W, H, PTPX, {
       titleTopPadFrac: 0.02,
       titleBottomPadFrac: 0.025,
-      legendSideReserveFrac: 0.22,
+      legendReserve: null,
       pad: { t: 20, r: 10, b: 30, l: 40 },
       honorPlotAreaManualLayout: true,
       manualOuterInsets: { t: 6, r: 8, b: 18, l: 28 },
@@ -449,7 +433,7 @@ describe('computeChartFrame — cartesian', () => {
     const frame = computeChartFrame(chart, X, Y, W, H, PTPX, {
       titleTopPadFrac: 0.035,
       titleBottomPadFrac: 0.035,
-      legendSideReserveFrac: 0.22,
+      legendReserve: null,
       pad: { t: 1, r: 2, b: 3, l: 4 },
     });
     expect(frame.plotRect).toEqual({ px0: X + 4, py0: Y + 1, pw: W - 4 - 2, ph: H - 1 - 3 });
@@ -460,14 +444,15 @@ describe('computeChartFrame — radial', () => {
   it('centres the plot below the title/legend bands', () => {
     const chart = model({ title: 'Share', showLegend: true, legendPos: 'r' });
     const title = chartTitleBand(chart, H, PTPX, 0.035, 0.035);
-    const bands = chartLegendBands(chartLegendReserve(chart, W, H, 0.28));
+    const legendReserve = chartLegendReserve(chart, W, H, LEGEND_METRICS);
+    const bands = chartLegendBands(legendReserve);
     const gap = H * 0.02;
     const pw = W - bands.legRightW - bands.legLeftW;
     const ph = H - title.bandH - bands.legTopH - bands.legBottomH - gap;
     const frame = computeChartFrame(chart, X, Y, W, H, PTPX, {
       titleTopPadFrac: 0.035,
       titleBottomPadFrac: 0.035,
-      legendSideReserveFrac: 0.28,
+      legendReserve,
       radialGapFrac: 0.02,
     });
     expect(frame.plotRect).toEqual({ px0: X + bands.legLeftW, py0: Y + title.bandH + bands.legTopH + gap, pw, ph });

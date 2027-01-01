@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { vrtWebServer } from '../../tests/visual/private-corpus.mjs';
 
 const vrtPort = Number(process.env.VRT_PORT ?? 5180);
 if (!Number.isInteger(vrtPort) || vrtPort < 1 || vrtPort > 65_535) {
@@ -22,6 +23,11 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${vrtPort}`,
     actionTimeout: 30_000,
+    // Number separators and built-in Excel date formats follow
+    // navigator.language (charts included). Pin the previous-renderer and
+    // candidate contexts to the same locale so a host-language change cannot
+    // masquerade as a regression.
+    locale: process.env.VRT_LOCALE || 'en-US',
   },
   projects: [
     {
@@ -39,7 +45,7 @@ export default defineConfig({
     },
     {
       name: 'firefox',
-      testMatch: '**/conformance.spec.ts',
+      testMatch: ['**/conformance.spec.ts', '**/vertical-vert-aliases.spec.ts'],
       use: {
         ...devices['Desktop Firefox'],
         deviceScaleFactor: 1,
@@ -48,7 +54,7 @@ export default defineConfig({
     },
     {
       name: 'webkit',
-      testMatch: '**/conformance.spec.ts',
+      testMatch: ['**/conformance.spec.ts', '**/vertical-vert-aliases.spec.ts'],
       use: {
         ...devices['Desktop Safari'],
         deviceScaleFactor: 1,
@@ -56,12 +62,5 @@ export default defineConfig({
       },
     },
   ],
-  // Start the Vite dev server separately before running tests:
-  //   pnpm exec vite --port 5180
-  webServer: {
-    command: `pnpm exec vite --host 127.0.0.1 --port ${vrtPort} --strictPort`,
-    url: `http://127.0.0.1:${vrtPort}/tests/visual/fixture.html`,
-    reuseExistingServer: privateCorpus ? false : !process.env.CI,
-    timeout: 120_000,
-  },
+  webServer: vrtWebServer(vrtPort, 120_000),
 });

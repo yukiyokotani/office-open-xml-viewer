@@ -90,6 +90,7 @@ describe.skipIf(!skia || !docxMod || !rendererMod || !findMod || !highlightMod |
       h: number;
       font: string;
       fontSize: number;
+      highlightBounds?: { x: number; y: number; width: number; height: number };
     };
 
     // Render every page and collect its runs, exactly as DocxViewer does. Keep
@@ -232,8 +233,8 @@ describe.skipIf(!skia || !docxMod || !rendererMod || !findMod || !highlightMod |
 
       expect(layer.children.length).toBeGreaterThanOrEqual(1);
       // Every box must sit within its matched run's drawn extent: left ≥ run.x,
-      // right ≤ run.x + run.w (+1px slack for sub-pixel rounding), top == run.y,
-      // and a positive width. This is the pixel-level "highlight lands on the
+      // right ≤ run.x + run.w (+1px slack for sub-pixel rounding), top and
+      // height those of the run's font box, and a positive width. This is the pixel-level "highlight lands on the
       // glyphs" assertion.
       //
       // buildDocxHighlightLayer positions each box as a PERCENTAGE of the
@@ -252,9 +253,52 @@ describe.skipIf(!skia || !docxMod || !rendererMod || !findMod || !highlightMod |
       expect(width).toBeGreaterThan(0);
       expect(left).toBeGreaterThanOrEqual(run.x - 0.5);
       expect(left + width).toBeLessThanOrEqual(run.x + run.w + 1);
-      expect(top).toBeCloseTo(run.y, 1);
+      // Across the run the box is the run's font box (`highlightBounds`),
+      // where its glyphs are painted, not the line box (`y`/`h`): a line
+      // taller than its text (line spacing above the font box) is not
+      // marked over the leading. The font box lies inside the line box.
+      const fontBox = run.highlightBounds ?? { y: run.y, height: run.h };
+      const height = (parseFloat(box.style.height) / 100) * CSS_H;
+      expect(top).toBeCloseTo(fontBox.y, 1);
+      expect(height).toBeCloseTo(fontBox.height, 1);
+      expect(top).toBeGreaterThanOrEqual(run.y - 0.5);
+      expect(top + height).toBeLessThanOrEqual(run.y + run.h + 0.5);
       // The box background is the (translucent) highlight fill, not empty.
       expect(box.style.background).toMatch(/rgba/);
+    });
+
+    it('finds several terms at once and keeps whole words at run seams', async () => {
+      const pages = collectedPages!;
+      const { DocxFindController } = findMod as {
+        DocxFindController: new (count: () => number, collect: (u: number) => Promise<Run[]>) => {
+          find: (q: unknown, o?: unknown) => Promise<
+            { text: string; term: number; color?: string; location: { page: number } }[]
+          >;
+        };
+      };
+      const controller = () =>
+        new DocxFindController(
+          () => pages.length,
+          (u) => Promise.resolve(pages[u] ?? []),
+        );
+      // Words that fill a run to its last letter; the next run of the page is
+      // usually another paragraph, cell or line.
+      const words = new Set(
+        pages.flat().flatMap((r) => /(?:^|[^\p{L}\p{N}_])(\p{L}{4,})$/u.exec(r.text)?.[1] ?? []),
+      );
+      expect(words.size).toBeGreaterThan(0);
+      const [first, second] = [...words];
+      const alone = await controller().find(first, { caseSensitive: true, wholeWord: true });
+      expect(alone.length).toBeGreaterThanOrEqual(1);
+
+      const both = await controller().find(
+        [{ text: 'zzzz-not-there' }, { text: first, color: 'teal' }, ...(second ? [second] : [])],
+        { caseSensitive: true, wholeWord: true },
+      );
+      const own = both.filter((m) => m.term === 1);
+      expect(own.map((m) => m.location)).toEqual(alone.map((m) => m.location));
+      expect(own.every((m) => m.color === 'teal' && m.text === first)).toBe(true);
+      expect(both.some((m) => m.term === 0)).toBe(false);
     });
   },
 );

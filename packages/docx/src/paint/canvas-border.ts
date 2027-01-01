@@ -3,7 +3,7 @@ import {
   docxBorderDashArray,
   doubleRailGeometry,
 } from '@silurus/ooxml-core';
-import type { BorderSegment, TextDecorationLayout } from '../layout/types.js';
+import type { BorderSegment, Matrix2DData, TextDecorationLayout } from '../layout/types.js';
 import {
   inverseMapAffinePoint,
   inverseMapAffineVector,
@@ -159,6 +159,254 @@ export function oneDevicePixelCssWidth(
   return 1 / context.dpr;
 }
 
+/** Device-space interval of one rail across its edge, low < high. */
+type RailSpan = Readonly<{ lowDev: number; highDev: number }>;
+
+const paragraphEdgeIsHorizontal = (edge: BorderSegment['edge']): boolean =>
+  edge === 'top' || edge === 'bottom' || edge === 'between';
+
+/** A flow top/between/bottom paragraph border paints its double or compound
+ * pattern across the whole band its layout reserves. */
+function paragraphBandSegment(border: BorderSegment): BorderSegment {
+  return border.paragraphBandPt !== undefined && border.paragraphBandPt > border.widthPt
+    ? { ...border, widthPt: border.paragraphBandPt }
+    : border;
+}
+
+/** The rails of an axis-aligned paragraph border in device space, ascending
+ * across the edge. Double and compound rails use exactly the snapped geometry
+ * of `paintStrokeSegment` (`doubleRailGeometry` / `compoundBorderBands`, each
+ * band at least one device pixel). A continuous single rule is one stroke of
+ * at least one device pixel, crisp-snapped as `paintStrokeSegment` strokes it. */
+function paragraphBorderRails(
+  border: BorderSegment,
+  acrossCss: number,
+  scale: number,
+  context: CanvasPaintContext,
+): readonly RailSpan[] | null {
+  const { dpr } = context;
+  const thicknessCss = border.widthPt * scale;
+  if (border.style === 'double') {
+    const { railDev, gapDev, spanDev } = doubleRailGeometry(thicknessCss, dpr);
+    const startDev = Math.round(acrossCss * dpr - spanDev / 2);
+    return [
+      { lowDev: startDev, highDev: startDev + railDev },
+      { lowDev: startDev + railDev + gapDev, highDev: startDev + spanDev },
+    ];
+  }
+  if (border.style === 'compound') {
+    const compound = compoundBorderBands(border.authoredStyle, thicknessCss, dpr);
+    if (!compound) return null;
+    const startDev = Math.round(acrossCss * dpr - compound.spanDev / 2);
+    return compound.bands.map((band) => ({
+      lowDev: startDev + band.offsetDev,
+      highDev: startDev + band.offsetDev + band.widthDev,
+    }));
+  }
+  if (border.style === 'solid' && !border.wave) {
+    // The same minimum as paintStrokeSegment: one device pixel in context CSS.
+    const widthCss = Math.max(border.widthPt, oneDevicePixelCssWidth(context) / context.scale) * scale;
+    const centreDev = (acrossCss + crispOffset(acrossCss, widthCss, dpr)) * dpr;
+    return [{ lowDev: centreDev - widthCss * dpr / 2, highDev: centreDev + widthCss * dpr / 2 }];
+  }
+  return null;
+}
+
+/** Paint the borders of one paragraph box. Without a double or compound edge,
+ * or under a transform that is not an axis-aligned scale, each edge paints on
+ * its own (a flow double/compound edge still fills its reserved band).
+ * Otherwise double and compound edges paint as rails joined at the corners:
+ * counting rails from the outside of the box, a rail ends at the outer edge of
+ * the corresponding rail of the adjacent side (or that side's outermost rail
+ * when the rail counts differ), so outer rails meet outer rails and every gap
+ * stays open, as in a closed table frame. A between rule ends at the inner
+ * edge of the side rails. Single edges keep their stroke and only give their
+ * extent to the join. */
+export function paintParagraphBorders(
+  borders: readonly BorderSegment[],
+  context: CanvasPaintContext,
+): void {
+  const minimumCssWidthPx = oneDevicePixelCssWidth(context);
+  const pointToCss = context.pointToCss ?? scaleAffine(context.scale);
+  const axisAligned = pointToCss.b === 0 && pointToCss.c === 0 && pointToCss.a > 0 && pointToCss.d > 0;
+  const joined = axisAligned && borders.some((border) => border.edge !== undefined
+    && (border.style === 'double' || border.style === 'compound'));
+  if (!joined) {
+    // Layout already ends the horizontal rules at the outer edge of the sides.
+    for (const border of borders) paintStrokeSegment(paragraphBandSegment(border), context, minimumCssWidthPx);
+    return;
+  }
+  type Edge = Readonly<{
+    border: BorderSegment;
+    horizontal: boolean;
+    rails: readonly RailSpan[] | null;
+    fromCss: Readonly<{ xPt: number; yPt: number }>;
+    toCss: Readonly<{ xPt: number; yPt: number }>;
+  }>;
+  const edges = borders.map((retained): Edge => {
+    const border = paragraphBandSegment(retained);
+    const horizontal = paragraphEdgeIsHorizontal(border.edge);
+    const fromCss = mapAffinePoint(pointToCss, border.from);
+    const toCss = mapAffinePoint(pointToCss, border.to);
+    const straight = horizontal ? border.from.yPt === border.to.yPt : border.from.xPt === border.to.xPt;
+    const rails = straight && border.edge !== undefined
+      ? paragraphBorderRails(
+          border,
+          horizontal ? fromCss.yPt : fromCss.xPt,
+          horizontal ? pointToCss.d : pointToCss.a,
+          context,
+        )
+      : null;
+    return { border, horizontal, rails, fromCss, toCss };
+  });
+  const railsOf = (edge: BorderSegment['edge']): readonly RailSpan[] | undefined =>
+    edges.find((candidate) => candidate.border.edge === edge)?.rails ?? undefined;
+  const left = railsOf('left');
+  const right = railsOf('right');
+  const top = railsOf('top');
+  const bottom = railsOf('bottom');
+  const { dpr } = context;
+  for (const edge of edges) {
+    const { border, horizontal, rails } = edge;
+    if (!rails || (border.style !== 'double' && border.style !== 'compound')) {
+      paintStrokeSegment(border, context, minimumCssWidthPx);
+      continue;
+    }
+    // Start/end adjacent sides; the far side's rails count from the high end.
+    const before = horizontal ? (border.edge === 'between' ? undefined : left) : top;
+    const after = horizontal ? (border.edge === 'between' ? undefined : right) : bottom;
+    const startCss = horizontal ? Math.min(edge.fromCss.xPt, edge.toCss.xPt) : Math.min(edge.fromCss.yPt, edge.toCss.yPt);
+    const endCss = horizontal ? Math.max(edge.fromCss.xPt, edge.toCss.xPt) : Math.max(edge.fromCss.yPt, edge.toCss.yPt);
+    const outsideAtHigh = border.edge === 'bottom' || border.edge === 'right';
+    context.ctx.fillStyle = border.color;
+    rails.forEach((rail, index) => {
+      const fromOutside = outsideAtHigh ? rails.length - 1 - index : index;
+      const corresponding = (adjacent: readonly RailSpan[]): number =>
+        adjacent.length === rails.length ? fromOutside : 0;
+      let startDev = startCss * dpr;
+      let endDev = endCss * dpr;
+      if (border.edge === 'between') {
+        if (left) startDev = left[left.length - 1]!.highDev;
+        if (right) endDev = right[0]!.lowDev;
+      } else {
+        if (before) startDev = before[corresponding(before)]!.lowDev;
+        if (after) endDev = after[after.length - 1 - corresponding(after)]!.highDev;
+      }
+      if (!(endDev > startDev)) return;
+      if (horizontal) {
+        fillFinalCssRect(context, pointToCss, startDev / dpr, rail.lowDev / dpr,
+          (endDev - startDev) / dpr, (rail.highDev - rail.lowDev) / dpr);
+      } else {
+        fillFinalCssRect(context, pointToCss, rail.lowDev / dpr, startDev / dpr,
+          (rail.highDev - rail.lowDev) / dpr, (endDev - startDev) / dpr);
+      }
+    });
+    context.ctx.setLineDash([]);
+  }
+}
+
+/** Fill a rectangle given in final CSS space through the current local transform. */
+function fillFinalCssRect(
+  context: CanvasPaintContext,
+  pointToCss: Matrix2DData,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  const corners = [
+    { xPt: x, yPt: y }, { xPt: x + width, yPt: y },
+    { xPt: x, yPt: y + height }, { xPt: x + width, yPt: y + height },
+  ].map((point) => inverseMapAffinePoint(pointToCss, point));
+  if (corners.some((point) => point === null)) return;
+  const local = corners.filter((point): point is { xPt: number; yPt: number } => point !== null);
+  const xs = local.map((point) => point.xPt);
+  const ys = local.map((point) => point.yPt);
+  context.ctx.fillRect(Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+}
+
+const MAX_PARAGRAPH_WAVE_VERTICES = 4096;
+
+function canvasWaveExtent(context: CanvasPaintContext, horizontal: boolean): readonly [number, number] {
+  const { ctx } = context;
+  const transform = ctx.getTransform?.();
+  if (!ctx.canvas || !transform) return [-Infinity, Infinity];
+  const { width, height } = ctx.canvas;
+  // Inverse-transform the backing-store rectangle. Its local bounding box
+  // is conservative under rotation and shear, and Canvas still clips ink.
+  const corners = [
+    { xPt: 0, yPt: 0 }, { xPt: width, yPt: 0 },
+    { xPt: 0, yPt: height }, { xPt: width, yPt: height },
+  ].map((point) => inverseMapAffinePoint(transform, point));
+  const axis = corners.map((point) => horizontal ? point?.xPt : point?.yPt);
+  if (!axis.every((pt): pt is number => pt !== undefined && Number.isFinite(pt))) return [-Infinity, Infinity];
+  return [Math.min(...axis), Math.max(...axis)];
+}
+
+/** A paragraph wave border (`BorderSegment.wave`): `rows` zigzags stacked
+ * across a band centred on the axis-aligned segment, each filling its row
+ * with a hairline that crosses the row once per row height along the
+ * segment, starting from the band's outer (top or left) side. */
+function paintParagraphWave(
+  from: Readonly<{ xPt: number; yPt: number }>,
+  to: Readonly<{ xPt: number; yPt: number }>,
+  wave: NonNullable<BorderSegment['wave']>,
+  hairlinePt: number,
+  context: CanvasPaintContext,
+): void {
+  const { ctx } = context;
+  const horizontal = from.yPt === to.yPt;
+  const startPt = horizontal ? Math.min(from.xPt, to.xPt) : Math.min(from.yPt, to.yPt);
+  const endPt = horizontal ? Math.max(from.xPt, to.xPt) : Math.max(from.yPt, to.yPt);
+  const centrePt = horizontal ? from.yPt : from.xPt;
+  const rowPt = wave.bandPt / wave.rows;
+  if (!(rowPt > 0) || endPt <= startPt) return;
+  const [visibleStartPt, visibleEndPt] = canvasWaveExtent(context, horizontal);
+  // Leave the last turn outside the surface so a generated endpoint cannot
+  // change the join of a visible vertex.
+  const overscanPt = rowPt + hairlinePt;
+  const clippedStartPt = Math.max(startPt, visibleStartPt - overscanPt);
+  const clippedEndPt = Math.min(endPt, visibleEndPt + overscanPt);
+  if (!(clippedEndPt > clippedStartPt)) return;
+  const lengthPt = clippedEndPt - clippedStartPt;
+  const amplitudePt = Math.max(0, rowPt - hairlinePt) / 2;
+  ctx.lineWidth = hairlinePt;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (!(wave.rows * (Math.ceil(lengthPt / rowPt) + 2) <= MAX_PARAGRAPH_WAVE_VERTICES)) {
+    // A huge surface or a zoomed-out transform can still show too many
+    // periods. Keep the rule visible with one stroke at the band centre.
+    ctx.moveTo(horizontal ? clippedStartPt : centrePt, horizontal ? centrePt : clippedStartPt);
+    ctx.lineTo(horizontal ? clippedEndPt : centrePt, horizontal ? centrePt : clippedEndPt);
+    ctx.stroke();
+    return;
+  }
+  const periodPt = 2 * rowPt;
+  // Reduce both coordinates first so subtracting a huge origin cannot erase
+  // the fractional phase at the visible edge.
+  const phaseDeltaPt = (clippedStartPt % periodPt - startPt % periodPt) % periodPt;
+  const startPhasePt = phaseDeltaPt < 0 ? phaseDeltaPt + periodPt : phaseDeltaPt;
+  const firstTurnPt = rowPt - startPhasePt % rowPt;
+  const steps = Math.max(0, Math.ceil((lengthPt - firstTurnPt) / rowPt)) + 1;
+  for (let row = 0; row < wave.rows; row++) {
+    const rowCentrePt = centrePt - wave.bandPt / 2 + rowPt * (row + 0.5);
+    for (let step = 0; step <= steps; step++) {
+      const offsetPt = step === 0 ? 0 : Math.min(lengthPt, firstTurnPt + (step - 1) * rowPt);
+      const alongPt = step === steps ? clippedEndPt : clippedStartPt + offsetPt;
+      const phase = ((startPhasePt + offsetPt) / rowPt) % 2;
+      const acrossPt = rowCentrePt - amplitudePt + 2 * amplitudePt * Math.min(phase, 2 - phase);
+      const x = horizontal ? alongPt : acrossPt;
+      const y = horizontal ? acrossPt : alongPt;
+      if (step === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+  }
+  ctx.save();
+  (ctx as unknown as { lineJoin: CanvasLineJoin }).lineJoin = 'bevel';
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** Paint one already-resolved point-space rule; layout owns every conflict and path. */
 export function paintStrokeSegment(
   retainedSegment: BorderSegment | TextDecorationLayout,
@@ -200,6 +448,11 @@ export function paintStrokeSegment(
   const normalScale = horizontal
     ? Math.hypot(pointToCss.c, pointToCss.d)
     : vertical ? Math.hypot(pointToCss.a, pointToCss.b) : 0;
+  const wave = 'wave' in segment ? segment.wave : undefined;
+  if (wave && axisAligned) {
+    paintParagraphWave(path[0]!, path[1]!, wave, Math.max(wave.hairlinePt, minimumWidthPt), context);
+    return;
+  }
   const compound = segment.style === 'compound' && axisAligned && normalScale > 0
     ? compoundBorderBands(segment.authoredStyle, segment.widthPt * normalScale, context.dpr)
     : null;
@@ -309,6 +562,35 @@ export function paintStrokeSegment(
     }
     ctx.setLineDash([]);
     return;
+  }
+  if (segment.style === 'double' && !axisAligned && path.length === 2) {
+    // A diagonal double border (ECMA-376 §17.4.73/§17.4.79 cell diagonals)
+    // keeps the same rail/gap geometry as an axis-aligned double rail, offset
+    // along the segment normal; there is no device row/column to snap to.
+    const dx = path[1]!.xPt - path[0]!.xPt;
+    const dy = path[1]!.yPt - path[0]!.yPt;
+    const length = Math.hypot(dx, dy);
+    const normal = length > 0 ? { xPt: -dy / length, yPt: dx / length } : null;
+    const scale = normal
+      ? Math.hypot(
+        pointToCss.a * normal.xPt + pointToCss.c * normal.yPt,
+        pointToCss.b * normal.xPt + pointToCss.d * normal.yPt,
+      )
+      : 0;
+    if (normal && scale > 0) {
+      const { railDev, gapDev } = doubleRailGeometry(segment.widthPt * scale, context.dpr);
+      const railPt = railDev / context.dpr / scale;
+      const offsetPt = (railDev + gapDev) / context.dpr / scale / 2;
+      ctx.lineWidth = railPt;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(path[0]!.xPt + normal.xPt * offsetPt * side, path[0]!.yPt + normal.yPt * offsetPt * side);
+        ctx.lineTo(path[1]!.xPt + normal.xPt * offsetPt * side, path[1]!.yPt + normal.yPt * offsetPt * side);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      return;
+    }
   }
   const cssOffset = finalVertical && normalScale > 0
     ? { xPt: crispOffset(finalPath[0]!.xPt, segment.widthPt * normalScale, context.dpr), yPt: 0 }

@@ -1,11 +1,17 @@
+import { assertChartImageWork, rejectChartImageGeometry } from './image-fill-errors.js';
+import { OoxmlError } from '../errors/ooxml-error.js';
 import type { ImageFill } from '../types/common.js';
 import type {
   ChartDataPointOverride, ChartExElementStyle, ChartModel, ChartSeries, ChartStockBarPaint,
 } from '../types/chart.js';
-import { drawImageCropped, imageNaturalSize, srcRectHasVisibleArea } from '../image/crop.js';
+import { drawImageCropped, imageNaturalSize, srcRectHasVisibleArea, stretchedSourceFrame } from '../image/crop.js';
+import { blipResolution } from '../image/raster-resolution.js';
+import { imageEffectFrame, imageEffectOutsetPeriods } from '../image/image-effect-frame.js';
+import type { BlipPixelEffects } from '../image/blip-effects.js';
+import type { Duotone } from '../image/duotone.js';
 import { fillCanProduceVisiblePixels } from '../shape/paint.js';
-import { EMU_PER_PT, PT_TO_PX } from '../units.js';
-import { computeBoxWhiskerStats } from './box-whisker.js';
+import { EMU_PER_INCH, EMU_PER_PT, PT_TO_PX } from '../units.js';
+import { boxWhiskerDotCandidateCount, computeBoxWhiskerStats } from './box-whisker.js';
 import {
   classicDataLabelPointIsPainted,
   classicMarkerPointIsPainted,
@@ -40,9 +46,11 @@ import {
   chartStockBarFillDecision,
   chartStyleFillDecision,
   chartThreeDSurfacePaint,
+  chartExPointFillDecision,
 } from './style-paint.js';
 import {
   chartDataPointStyleRole,
+  chartModelIsChartEx,
   chartSeriesVariesByPoint,
   rawLinkedChartStyleRole,
   withChartStyleIndexCache,
@@ -60,11 +68,17 @@ import {
 import { effectiveLegendFrameFill } from './legend-frame.js';
 import { applyPlotVisibleOnly } from './source-visibility.js';
 import { withActiveChartImageFillPainter } from './image-fill-context.js';
+import { chartImageTilePhase } from './image-fill-geometry.js';
 import {
   visitChartExHierarchyBodySites,
   visitChartExHierarchyLabelSites,
 } from './chart-ex-hierarchy-labels.js';
 import { planWaterfallPaintSites } from './waterfall-plan.js';
+import {
+  planChartExColumnPaint,
+  visitChartExColumnLegendSites,
+  visitChartExColumnPaintSites,
+} from './chart-ex-column-plan.js';
 
 const SURFACE_PICTURE_FAMILIES = new Set([
   'line', 'stackedLine', 'stackedLinePct',
@@ -74,7 +88,20 @@ const SURFACE_PICTURE_FAMILIES = new Set([
   'surface', 'surface3D',
 ]);
 
-export type ChartImageLookup = (fill: ImageFill) => CanvasImageSource | null | undefined;
+/** Full source frame (points) of one rendered occurrence of a stretched
+ * chart picture fill whose CT_Blip chain is measured in physical units. */
+export interface ChartFillRenderedSize {
+  readonly widthPt: number;
+  readonly heightPt: number;
+}
+
+/** Synchronous decoded-source lookup. `occurrence` is present when the fill's
+ * effect output depends on the rendered size (see chartImageFillOccurrence);
+ * work estimators omit it and accept any prepared occurrence. */
+export type ChartImageLookup = (
+  fill: ImageFill,
+  occurrence?: ChartFillRenderedSize,
+) => CanvasImageSource | null | undefined;
 
 /** Stable document-cache key for one decoded chart picture source. */
 export function chartImageFillKey(fill: ImageFill): string {
@@ -83,7 +110,185 @@ export function chartImageFillKey(fill: ImageFill): string {
     fill.svgImagePath ?? null,
     fill.duotone?.clr1 ?? null,
     fill.duotone?.clr2 ?? null,
+    // The ordered CT_Blip chain and its source sampling (fill DPI, see
+    // chartImageFillPixelTransform) are part of the decoded identity
+    // (structural, so no delimiter can alias two recipes).
+    fill.blipEffects?.length ? [fill.blipEffects, chartImageFillDpi(fill) ?? null] : null,
   ]);
+}
+
+// Effect kinds whose output depends on the physical frame: EMU radii,
+// distances and offsets (§20.1.8.15/.32/.49/.50/.52/.53/.61) and nested
+// image fills mapped onto the frame. Pointwise effects are size-independent.
+const FRAME_DEPENDENT_EFFECTS = new Set([
+  'blur', 'softEdge', 'glow', 'shadow', 'presetShadow', 'reflection', 'transform', 'alphaOutset',
+]);
+
+function chainDependsOnFrame(effects: readonly unknown[], depth = 0): boolean {
+  // The parser bounds recipe depth with the shared effect-step ledger.
+  if (depth > 64) return true;
+  for (const effect of effects as readonly Record<string, unknown>[]) {
+    const type = effect?.type;
+    if (typeof type !== 'string') continue;
+    if (FRAME_DEPENDENT_EFFECTS.has(type)) return true;
+    if ((type === 'fill' || type === 'fillOverlay')
+      && (effect.fill as { fillType?: string } | undefined)?.fillType === 'image') return true;
+    const container = effect.container as { effects?: unknown[] } | undefined;
+    if (container?.effects && chainDependsOnFrame(container.effects, depth + 1)) return true;
+    const containers = effect.containers as Array<{ effects?: unknown[] }> | undefined;
+    if (containers?.some(c => c?.effects && chainDependsOnFrame(c.effects, depth + 1))) return true;
+  }
+  return false;
+}
+
+/** Whether a fill's effect output depends on each rendered size. A stretched
+ * fill maps its source onto every destination, so an EMU-measured chain
+ * (blur/shadow radius, offset) must be evaluated per occurrence, as Office
+ * applies it at the rendered size. A tiled fill samples at its DPI instead. */
+export function chartImageFillNeedsRenderedSize(fill: ImageFill): boolean {
+  return !fill.tile && !!fill.blipEffects?.length && chainDependsOnFrame(fill.blipEffects);
+}
+
+/** The occurrence a destination box of `widthPt`×`heightPt` represents: the
+ * full source frame after fillRect insets and the srcRect window
+ * (stretchedSourceFrame), quantized to six significant digits so identical
+ * layouts in the preparation and paint passes agree. Undefined for
+ * size-independent fills. */
+export function chartFillRenderedSize(
+  fill: ImageFill, widthPt: number, heightPt: number,
+): ChartFillRenderedSize | undefined {
+  if (!chartImageFillNeedsRenderedSize(fill)) return undefined;
+  const frame = stretchedSourceFrame(widthPt, heightPt, fill.srcRect, fill.fillRect);
+  // Six significant digits: stable across identical layouts in the
+  // preparation and paint passes, and never collapses a positive authored
+  // size to the loader's "unspecified" zero.
+  const quantize = (value: number) => Number(value.toPrecision(6));
+  if (![frame.width, frame.height].every(Number.isFinite)) rejectChartImageGeometry();
+  return { widthPt: quantize(frame.width), heightPt: quantize(frame.height) };
+}
+
+/** Decoded identity of one fill occurrence inside a host frame. */
+export function chartFillRenderedSizeKey(
+  fill: ImageFill, host?: ChartImageFillHost, occurrence?: ChartFillRenderedSize,
+): string {
+  const base = chartImageFillHostKey(fill, host);
+  return occurrence ? JSON.stringify([base, occurrence.widthPt, occurrence.heightPt]) : base;
+}
+
+/** A recorded occurrence request from a preparation pass. */
+export interface ChartFillRenderedSizeRequest {
+  readonly fill: ImageFill;
+  readonly occurrence: ChartFillRenderedSize;
+}
+
+/** Host store for prepared chart sources: an occurrence-keyed entry for each
+ * rendered size of a size-dependent fill, a plain entry otherwise. A lookup
+ * without an occurrence (work estimation) accepts any prepared occurrence. */
+export function chartImageFillStoreLookup(
+  store: ReadonlyMap<string, CanvasImageSource | null>,
+  host?: ChartImageFillHost,
+  /** Paint lookups (the default) reject an occurrence of a prepared fill
+   * that the preparation pass did not record; a further preparation round
+   * passes false to learn which occurrences are still missing. */
+  strict = true,
+): ChartImageLookup {
+  return (fill, occurrence) => {
+    if (!chartImageFillNeedsRenderedSize(fill)) return store.get(chartFillRenderedSizeKey(fill, host));
+    if (occurrence) {
+      const exact = store.get(chartFillRenderedSizeKey(fill, host, occurrence));
+      if (exact !== undefined) return exact;
+      // A preparation round resolves exact canonical sizes only, so a
+      // near-equal size is decoded on its own physical frame.
+      if (!strict) return undefined;
+    }
+    // Work estimation (no occurrence) accepts any prepared size. A paint
+    // occurrence whose host frame arithmetic differs from the preparation
+    // pass by rounding selects the prepared size within 1% on both axes.
+    const prefix = `[${JSON.stringify(chartImageFillHostKey(fill, host))},`;
+    let prepared = false;
+    for (const [key, image] of store) {
+      if (!key.startsWith(prefix)) continue;
+      prepared = true;
+      if (!occurrence) { if (image) return image; continue; }
+      const [, w, h] = JSON.parse(key) as [string, number, number];
+      const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.01, 0.01 * Math.max(a, b));
+      if (near(w, occurrence.widthPt) && near(h, occurrence.heightPt)) return image;
+    }
+    // A prepared fill painted at a size the preparation pass never recorded
+    // means the passes diverged; that is a typed failure, never an omission.
+    if (strict && prepared && occurrence) {
+      throw new OoxmlError('unsupported-image-effect', 'Chart picture occurrence was not prepared');
+    }
+    return undefined;
+  };
+}
+
+const preparationSources = new WeakSet<object>();
+
+/** Mark a placeholder returned by a preparation pass in place of a source
+ * whose decoded pixels (and so its frame metrics) are not known yet. */
+export function markChartFillPreparationSource(source: object): void {
+  preparationSources.add(source);
+}
+
+/** Whether `source` is a preparation placeholder without real frame metrics. */
+export function isChartFillPreparationSource(source: object): boolean {
+  return preparationSources.has(source);
+}
+
+/** The authored tile DPI; an absent or zero one is the picture's own
+ * (§20.1.8.14), known once it is decoded. */
+function chartImageFillDpi(fill: ImageFill): number | undefined {
+  return fill.dpi ? fill.dpi : undefined;
+}
+
+/** Orientation of the frame hosting a chart (e.g. a rotated/flipped PPTX
+ * graphic frame), against which page-fixed CT_Blip effects such as a
+ * `rotWithShape="0"` shadow are evaluated (§20.1.8.45/.49). */
+export interface ChartImageFillHost {
+  readonly rotation?: number;
+  readonly flipH?: boolean;
+  readonly flipV?: boolean;
+}
+
+/** Decode-time pixel transform of a chart picture fill: its ordered CT_Blip
+ * chain, or a lone duotone. A stretched fill whose chain is measured in
+ * physical units is evaluated per rendered occurrence (Office applies blur
+ * and shadow lengths at the rendered size): hosts pass the occurrence from
+ * the preparation pass and its frame as the loader's physical extent. Other
+ * chains (tiled fills, pointwise effects) are size-independent and sampled
+ * on the source grid at the fill DPI (blipFill@dpi, else the picture's own; §20.1.8.14).
+ * The DPI is part of {@link chartImageFillKey}, the host orientation of
+ * {@link chartImageFillHostKey} and the occurrence of
+ * {@link chartFillRenderedSizeKey}. Hosts decode at native size. */
+export function chartImageFillPixelTransform(
+  fill: ImageFill,
+  host?: ChartImageFillHost,
+  occurrence?: ChartFillRenderedSize,
+): Duotone | BlipPixelEffects | null {
+  if (!fill.blipEffects?.length) return fill.duotone ?? null;
+  const orientation = {
+    hostRotation: fill.rotWithShape === false ? 0 : host?.rotation ?? 0,
+    hostFlipH: host?.flipH ?? false, hostFlipV: host?.flipV ?? false,
+  };
+  // A per-occurrence chain is sampled from the occurrence's physical frame,
+  // which hosts pass as widthPt/heightPt to the shared loader.
+  if (occurrence) return { effects: fill.blipEffects, duotone: fill.duotone ?? null, ...orientation };
+  const dpi = chartImageFillDpi(fill);
+  const emuPerPixel = dpi === undefined ? undefined : EMU_PER_INCH / dpi;
+  return {
+    effects: fill.blipEffects, duotone: fill.duotone ?? null, emuPerPixelX: emuPerPixel, emuPerPixelY: emuPerPixel,
+    ...orientation,
+  };
+}
+
+/** Decoded identity of a chart fill as painted inside a host frame. Plain and
+ * duotone fills are orientation-independent and keep {@link chartImageFillKey};
+ * an effect chain adds the effective host orientation as a tuple. */
+export function chartImageFillHostKey(fill: ImageFill, host?: ChartImageFillHost): string {
+  if (!fill.blipEffects?.length) return chartImageFillKey(fill);
+  return JSON.stringify([chartImageFillKey(fill),
+    fill.rotWithShape === false ? 0 : host?.rotation ?? 0, host?.flipH ?? false, host?.flipV ?? false]);
 }
 
 let activeLookup: ChartImageLookup | undefined;
@@ -143,6 +348,9 @@ interface TileGeometry extends ChartImageTileMetrics {
   columns: number;
   rows: number;
   repetitions: number;
+  /** Extra neighbour periods per side reached by an effect outset. */
+  padX: number;
+  padY: number;
 }
 
 interface ChartImageTileStaticMetrics {
@@ -151,7 +359,6 @@ interface ChartImageTileStaticMetrics {
   ty: number;
   sx: number;
   sy: number;
-  dpi: number;
   flipX: boolean;
   flipY: boolean;
 }
@@ -159,6 +366,9 @@ interface ChartImageTileStaticMetrics {
 /** EG_FillModeProperties is a choice with no schema default. Exactly one
  * authored mode must be present; omitting it must not invent stretch. */
 function imageFillModeIsPaintable(fill: ImageFill): boolean {
+  for (const rect of [fill.srcRect, fill.fillRect]) {
+    if (rect && ![rect.l ?? 0, rect.t ?? 0, rect.r ?? 0, rect.b ?? 0].every(Number.isFinite)) rejectChartImageGeometry();
+  }
   return (fill.tile != null) !== (fill.stretch === true)
     && srcRectHasVisibleArea(fill.srcRect);
 }
@@ -171,19 +381,16 @@ function chartImageTileStaticMetrics(fill: ImageFill): ChartImageTileStaticMetri
   if (!tile) return null;
   const { algn, tx, ty, sx, sy } = tile;
   const flip = tile.flip ?? 'none';
-  const dpi = fill.dpi;
   if (!algn || !TILE_ALIGNMENTS.has(algn) || !TILE_FLIPS.has(flip)
     || !Number.isFinite(tx) || !Number.isFinite(ty)
-    || !(dpi != null && Number.isFinite(dpi) && dpi > 0)
     || !(Number.isFinite(sx) && (sx as number) > 0)
-    || !(Number.isFinite(sy) && (sy as number) > 0)) return null;
+    || !(Number.isFinite(sy) && (sy as number) > 0)) rejectChartImageGeometry();
   return {
     alignment: algn,
     tx: tx as number,
     ty: ty as number,
     sx: sx as number,
     sy: sy as number,
-    dpi,
     flipX: flip === 'x' || flip === 'xy',
     flipY: flip === 'y' || flip === 'xy',
   };
@@ -191,9 +398,11 @@ function chartImageTileStaticMetrics(fill: ImageFill): ChartImageTileStaticMetri
 
 /** Return the synchronously preloaded source for a validated chart image fill.
  * Kept internal to chart modules; hosts still own all fetch/decode work. */
-export function chartImageFillSource(fill: ImageFill): CanvasImageSource | null {
-  if (!fillCanProduceVisiblePixels(fill) || !imageFillModeIsPaintable(fill)) return null;
-  return activeLookup?.(fill) ?? null;
+export function chartImageFillSource(
+  fill: ImageFill, occurrence?: ChartFillRenderedSize,
+): CanvasImageSource | null {
+  if (!imageFillModeIsPaintable(fill) || !fillCanProduceVisiblePixels(fill)) return null;
+  return activeLookup?.(fill, occurrence) ?? null;
 }
 
 /** Resolve the shared DrawingML tile size, offset, alignment and mirroring.
@@ -204,19 +413,22 @@ export function chartImageTileMetrics(
   ptToPx = PT_TO_PX,
 ): ChartImageTileMetrics | null {
   // CT_TileInfoProperties@flip defaults to none. Its remaining placement
-  // attributes and CT_BlipFillProperties@dpi have no usable schema default.
-  // Do not invent Office compatibility semantics when those facts are absent.
-  // A zero dpi requests embedded image metadata, which Canvas image sources do
-  // not expose, so that case also remains fail-closed.
+  // attributes have no usable schema default. Do not invent Office
+  // compatibility semantics when those facts are absent.
   const authored = chartImageTileStaticMetrics(fill);
   if (!authored) return null;
-  const natural = imageNaturalSize(image);
+  // §20.1.8.58 repeats the authored picture frame. A spatial CT_Blip effect
+  // (blur grow, glow, shadow) enlarges the decoded grid around that frame;
+  // the outset overlaps neighbouring tiles but never changes the period.
+  const effectFrame = imageEffectFrame(image);
+  const natural = effectFrame ? { w: effectFrame.width, h: effectFrame.height } : imageNaturalSize(image);
   if (!(Number.isFinite(natural.w) && natural.w > 0)
-    || !(Number.isFinite(natural.h) && natural.h > 0)) return null;
-  const cssPixelsPerImagePixel = 96 / authored.dpi * (ptToPx / PT_TO_PX);
-  const tileW = natural.w * authored.sx * cssPixelsPerImagePixel;
-  const tileH = natural.h * authored.sy * cssPixelsPerImagePixel;
-  if (!(tileW > 0) || !(tileH > 0)) return null;
+    || !(Number.isFinite(natural.h) && natural.h > 0)) rejectChartImageGeometry();
+  const embedded = blipResolution(image);
+  const dpi = chartImageFillDpi(fill);
+  const tileW = natural.w * authored.sx * 72 / (dpi ?? embedded.dpiX) * ptToPx;
+  const tileH = natural.h * authored.sy * 72 / (dpi ?? embedded.dpiY) * ptToPx;
+  if (![tileW, tileH].every(v => Number.isFinite(v) && v > 0)) rejectChartImageGeometry();
   return {
     alignment: authored.alignment,
     tileW,
@@ -241,7 +453,10 @@ export function chartImageTileOrigin(
     metrics.tileW,
     metrics.tileH,
   );
-  return { x: anchor.x + metrics.offsetX, y: anchor.y + metrics.offsetY };
+  return {
+    x: chartImageTilePhase(anchor.x + metrics.offsetX, metrics.tileW, width, metrics.flipX),
+    y: chartImageTilePhase(anchor.y + metrics.offsetY, metrics.tileH, height, metrics.flipY),
+  };
 }
 
 function imageTileGeometry(
@@ -254,15 +469,19 @@ function imageTileGeometry(
   const metrics = chartImageTileMetrics(fill, image, ptToPx);
   if (!metrics) return null;
   const { tileW, tileH } = metrics;
-  const columns = Math.ceil(w / tileW) + 2;
-  const rows = Math.ceil(h / tileH) + 2;
+  // Neighbouring tiles whose effect outset reaches into the box are drawn and
+  // charged too; the authored period is unchanged.
+  const pad = imageEffectOutsetPeriods(image, fill.srcRect != null);
+  const columns = Math.ceil(w / tileW) + 2 + 2 * pad.x;
+  const rows = Math.ceil(h / tileH) + 2 + 2 * pad.y;
   const repetitions = columns * rows;
-  if (!Number.isSafeInteger(repetitions)) return null;
-  return { ...metrics, columns, rows, repetitions };
+  if (!Number.isSafeInteger(repetitions)) rejectChartImageGeometry();
+  return { ...metrics, columns, rows, repetitions, padX: pad.x, padY: pad.y };
 }
 
 /** Exact Canvas image-draw work for one picture fill at the destination size.
- * A missing/unsupported authored recipe paints nothing and therefore costs 0. */
+ * Absent/invisible sources cost 0. Malformed geometry and quota crossings
+ * reject the render rather than omitting authored content. */
 export function chartImageFillPaintWork(
   fill: ImageFill,
   lookup: ChartImageLookup | undefined,
@@ -270,15 +489,16 @@ export function chartImageFillPaintWork(
   h: number,
   ptToPx = PT_TO_PX,
 ): number {
+  if (![w, h, ptToPx].every(Number.isFinite) || w < 0 || h < 0) rejectChartImageGeometry();
   if (!(w > 0) || !(h > 0)) return 0;
-  if (!fillCanProduceVisiblePixels(fill) || !imageFillModeIsPaintable(fill)) return 0;
+  if (!imageFillModeIsPaintable(fill) || !fillCanProduceVisiblePixels(fill)) return 0;
   const image = (lookup ?? activeLookup)?.(fill);
   if (!image) return 0;
   if (!fill.tile) return 1;
   const geometry = imageTileGeometry(fill, image, w, h, ptToPx);
-  return geometry && geometry.repetitions <= MAX_CHART_IMAGE_FILL_TILES
-    ? geometry.repetitions
-    : 0;
+  if (!geometry) rejectChartImageGeometry();
+  assertChartImageWork(geometry.repetitions, MAX_CHART_IMAGE_FILL_TILES);
+  return geometry.repetitions;
 }
 
 /** Monotonic work upper bound for a consumer whose destination rectangle is
@@ -291,8 +511,9 @@ export function chartImageFillPaintWorkUpperBound(
   h: number,
   ptToPx = PT_TO_PX,
 ): number {
+  if (![w, h, ptToPx].every(Number.isFinite) || w < 0 || h < 0) rejectChartImageGeometry();
   if (!(w > 0) || !(h > 0)) return 0;
-  if (!fillCanProduceVisiblePixels(fill) || !imageFillModeIsPaintable(fill)) return 0;
+  if (!imageFillModeIsPaintable(fill) || !fillCanProduceVisiblePixels(fill)) return 0;
   const image = (lookup ?? activeLookup)?.(fill);
   if (!image) return 0;
   if (!fill.tile) return 1;
@@ -348,43 +569,43 @@ export function chartImageFillUsageSize(
     || !isPositiveFiniteFactor(usage.metafileWidthFactor)
     || !isPositiveFiniteFactor(usage.metafileHeightFactor)
     || !Number.isFinite(usage.targetWidthFactor) || usage.targetWidthFactor < 0
-    || !Number.isFinite(usage.targetHeightFactor) || usage.targetHeightFactor < 0) return null;
+    || !Number.isFinite(usage.targetHeightFactor) || usage.targetHeightFactor < 0) rejectChartImageGeometry();
   const widthPt = frame.widthPt * usage.metafileWidthFactor;
   const heightPt = frame.heightPt * usage.metafileHeightFactor;
-  if (!isPositiveFiniteFactor(widthPt) || !isPositiveFiniteFactor(heightPt)) return null;
+  if (!isPositiveFiniteFactor(widthPt) || !isPositiveFiniteFactor(heightPt)) rejectChartImageGeometry();
   const targetFrameWidthPx = frame.targetWidthPx;
   const targetFrameHeightPx = frame.targetHeightPx;
   const hasTargetWidth = targetFrameWidthPx != null;
   const hasTargetHeight = targetFrameHeightPx != null;
-  if (hasTargetWidth !== hasTargetHeight) return null;
+  if (hasTargetWidth !== hasTargetHeight) rejectChartImageGeometry();
   if (targetFrameWidthPx == null || targetFrameHeightPx == null) return { widthPt, heightPt };
   if (!isPositiveFiniteFactor(targetFrameWidthPx)
-    || !isPositiveFiniteFactor(targetFrameHeightPx)) return null;
+    || !isPositiveFiniteFactor(targetFrameHeightPx)) rejectChartImageGeometry();
   const rawTargetWidthPx = targetFrameWidthPx * usage.targetWidthFactor;
   const rawTargetHeightPx = targetFrameHeightPx * usage.targetHeightFactor;
   if (!Number.isFinite(rawTargetWidthPx) || rawTargetWidthPx < 0
     || (usage.targetWidthFactor > 0 && rawTargetWidthPx === 0)
     || !Number.isFinite(rawTargetHeightPx) || rawTargetHeightPx < 0
-    || (usage.targetHeightFactor > 0 && rawTargetHeightPx === 0)) return null;
+    || (usage.targetHeightFactor > 0 && rawTargetHeightPx === 0)) rejectChartImageGeometry();
   const targetWidthPx = Math.ceil(rawTargetWidthPx);
   const targetHeightPx = Math.ceil(rawTargetHeightPx);
-  if (!Number.isFinite(targetWidthPx) || !Number.isFinite(targetHeightPx)) return null;
+  if (!Number.isFinite(targetWidthPx) || !Number.isFinite(targetHeightPx)) rejectChartImageGeometry();
   return { widthPt, heightPt, targetWidthPx, targetHeightPx };
 }
 
 function chartImageFillOccurrence(fill: ImageFill): ChartImageFillOccurrence | null {
-  if (!fillCanProduceVisiblePixels(fill) || !imageFillModeIsPaintable(fill)) return null;
+  if (!imageFillModeIsPaintable(fill) || !fillCanProduceVisiblePixels(fill)) return null;
   const logicalWidth = fill.srcRect ? 1 - fill.srcRect.l - fill.srcRect.r : 1;
   const logicalHeight = fill.srcRect ? 1 - fill.srcRect.t - fill.srcRect.b : 1;
   if (!(Number.isFinite(logicalWidth) && logicalWidth > 0)
-    || !(Number.isFinite(logicalHeight) && logicalHeight > 0)) return null;
+    || !(Number.isFinite(logicalHeight) && logicalHeight > 0)) rejectChartImageGeometry();
   const hasSourceCrop = fill.srcRect != null;
   if (fill.tile) {
-    if (!chartImageTileStaticMetrics(fill)) return null;
+    if (!chartImageTileStaticMetrics(fill)) rejectChartImageGeometry();
     const metafileWidthFactor = 1 / logicalWidth;
     const metafileHeightFactor = 1 / logicalHeight;
     if (!isPositiveFiniteFactor(metafileWidthFactor)
-      || !isPositiveFiniteFactor(metafileHeightFactor)) return null;
+      || !isPositiveFiniteFactor(metafileHeightFactor)) rejectChartImageGeometry();
     return {
       preserveNaturalSize: true,
       hasSourceCrop,
@@ -399,15 +620,15 @@ function chartImageFillOccurrence(fill: ImageFill): ChartImageFillOccurrence | n
   const top = rect?.t ?? 0;
   const right = rect?.r ?? 0;
   const bottom = rect?.b ?? 0;
-  if (![left, top, right, bottom].every(Number.isFinite)) return null;
+  if (![left, top, right, bottom].every(Number.isFinite)) rejectChartImageGeometry();
   const destinationWidth = 1 - left - right;
   const destinationHeight = 1 - top - bottom;
   if (!isPositiveFiniteFactor(destinationWidth)
-    || !isPositiveFiniteFactor(destinationHeight)) return null;
+    || !isPositiveFiniteFactor(destinationHeight)) rejectChartImageGeometry();
   const widthFactor = destinationWidth / logicalWidth;
   const heightFactor = destinationHeight / logicalHeight;
   if (!isPositiveFiniteFactor(widthFactor)
-    || !isPositiveFiniteFactor(heightFactor)) return null;
+    || !isPositiveFiniteFactor(heightFactor)) rejectChartImageGeometry();
   return {
     preserveNaturalSize: false,
     hasSourceCrop,
@@ -438,7 +659,6 @@ function mergeChartImageFillUsages(
  * images for markers that cannot be drawn. */
 interface ChartMarkerImageFillResult {
   usages: ChartImageFillUsage[];
-  sourceLimitExceeded: boolean;
   usageRejected: boolean;
 }
 
@@ -446,9 +666,11 @@ function collectChartMarkerImageFillResult(
   chart: ChartModel,
   acceptUsage?: (usage: ChartImageFillUsage) => boolean,
 ): ChartMarkerImageFillResult {
-  const sourceCount = sourceChartStructureCount(chart);
-  if (sourceCount > MAX_CANVAS_CHART_POINTS) {
-    return { usages: [], sourceLimitExceeded: false, usageRejected: false };
+  // The renderer paints a note in the frame of a chart over this ceiling and
+  // none of its fills (rejectOversizedCanvasChart), so no picture is needed.
+  // An error here would leave the whole page, sheet or slide blank.
+  if (sourceChartStructureCount(chart) > MAX_CANVAS_CHART_POINTS) {
+    return { usages: [], usageRejected: false };
   }
   // Match the renderer's first semantic projection. Hidden source points must
   // not consume the decoded-image source ceiling or suppress a visible peer.
@@ -458,7 +680,6 @@ function collectChartMarkerImageFillResult(
   // warmed is exactly the one the renderer can select.
   chart = withEffectiveChartStyleRoles(chart);
   const usages = new Map<string, ChartImageFillUsage>();
-  let sourceLimitExceeded = false;
   let usageRejected = false;
   const add = (fill: unknown) => {
     if (usageRejected) return;
@@ -478,8 +699,7 @@ function collectChartMarkerImageFillResult(
       return;
     }
     if (usages.size >= MAX_CHART_MARKER_IMAGE_SOURCES) {
-      sourceLimitExceeded = true;
-      return;
+      assertChartImageWork(usages.size + 1, MAX_CHART_MARKER_IMAGE_SOURCES);
     }
     usages.set(key, usage);
   };
@@ -498,58 +718,28 @@ function collectChartMarkerImageFillResult(
     const fill = chartStyleDirectFillDecision(style, rawLinked, index);
     return fill?.fillType === 'image' ? fill : fill == null ? fill : null;
   };
+  // ChartEx data points: direct point/series `spPr` owns each fill atom,
+  // including `a:noFill`, before the linked dataPoint role. This mirrors
+  // resolveChartExPointFill so preflight fetches exactly the painted sources.
   const dataPointImageDecision = (
     local: ChartExElementStyle | null | undefined,
     legacyColor: string | null | undefined,
     linked: ChartExElementStyle | null | undefined,
-    rawLinked: ChartExElementStyle | null | undefined,
     index: number,
   ): ImageFill | null | undefined => {
-    const fill = local?.fillHidden
-      ? chartStyleDirectNoFillDecision(rawLinked)
-      : chartStyleDirectFillDecision(local, rawLinked, index);
+    const fill = chartStyleFillDecision(local, index);
     if (fill !== undefined) return fill?.fillType === 'image' ? fill : null;
     if (legacyColor) return null;
     const fallback = chartStyleFillDecision(linked, index);
     return fallback?.fillType === 'image' ? fallback : fallback == null ? fallback : null;
   };
-  const waterfallBodyImageDecision = (
+  const chartExPointImageDecision = (
     point: ChartDataPointOverride | undefined,
-    series: ChartSeries | undefined,
-    semanticIndex: number,
+    series: Pick<ChartSeries, 'chartexStyle' | 'color'> | undefined,
+    index: number,
   ): ImageFill | null | undefined => {
-    const pointAuthors = point?.fillHidden === true || point?.color != null
-      || point?.chartexStyle?.fillPaintAuthored === true
-      || point?.chartexStyle?.fillHidden != null
-      || point?.chartexStyle?.fillColors?.some(color => color != null) === true
-      || point?.chartexStyle?.fillPaints?.some(paint => paint != null) === true;
-    if (pointAuthors) {
-      const pointStyle = point?.fillHidden === true
-        ? { ...point.chartexStyle, fillHidden: true, fillPaintAuthored: true }
-        : point?.chartexStyle;
-      return dataPointImageDecision(
-        pointStyle,
-        point?.color,
-        chart.chartexDataPointStyle,
-        rawLinkedChartStyleRole(chart, 'dataPoint')
-          ?? (chart.classicChartStyleRoles == null ? chart.chartexDataPointStyle : undefined),
-        semanticIndex,
-      );
-    }
-    if (series?.chartexStyle?.fillPaintAuthored === true) {
-      return dataPointImageDecision(
-        series.chartexStyle,
-        series.color,
-        chart.chartexDataPointStyle,
-        rawLinkedChartStyleRole(chart, 'dataPoint')
-          ?? (chart.classicChartStyleRoles == null ? chart.chartexDataPointStyle : undefined),
-        semanticIndex,
-      );
-    }
-    return dataPointImageDecision(
-      series?.chartexStyle, series?.color, chart.chartexDataPointStyle,
-      rawLinkedChartStyleRole(chart, 'dataPoint'), semanticIndex,
-    );
+    const fill = chartExPointFillDecision(chart, series, point, index);
+    return fill?.fillType === 'image' ? fill : fill == null ? fill : null;
   };
   const frameImageDecision = (
     directFill: ChartModel['chartFill'] | ChartModel['plotAreaFill'],
@@ -746,7 +936,7 @@ function collectChartMarkerImageFillResult(
     );
   });
   const deletedLegendEntries = deletedLegendEntryIndices(chart);
-  const legendRanges = legendEntryRanges(chart, true);
+  const legendRanges = legendEntryRanges(chart);
   const chartHasCategories = chart.categories.length > 0
     || (chart.series[0]?.categories?.length ?? 0) > 0
     || chart.series.some(series => series.values.length > 0);
@@ -803,7 +993,7 @@ function collectChartMarkerImageFillResult(
         || (label?.showLegendKey ?? series.seriesDataLabels?.showLegendKey)
       );
       if (!hasContent || !classicDataLabelPointIsPainted(
-        chart, series, family, index, scatterHasNumericX, seriesIndex,
+        chart, series, family, index, scatterHasNumericX,
       )) continue;
       const direct = mergeChartLabelBoxes(label?.labelBox, series.seriesDataLabels?.labelBox);
       const usesCalloutRole = chartLabelBoxHasVisiblePaint(direct);
@@ -830,7 +1020,7 @@ function collectChartMarkerImageFillResult(
       }
     }
     const labelKeyVisible = dataLabelLegendKeyCount(
-      chart, series, family, pointCount, scatterHasNumericX, markerContext, seriesIndex,
+      chart, series, family, pointCount, scatterHasNumericX, markerContext,
     ) > 0;
     const labelOverrides = new Map(
       (series.dataLabelOverrides ?? []).map(label => [label.idx, label]),
@@ -840,7 +1030,7 @@ function collectChartMarkerImageFillResult(
       return !dataLabelIsDeleted(series.seriesDataLabels, label)
         && (label?.showLegendKey ?? series.seriesDataLabels?.showLegendKey ?? false) === true
         && classicDataLabelPointIsPainted(
-          chart, series, family, pointIndex, scatterHasNumericX, seriesIndex,
+          chart, series, family, pointIndex, scatterHasNumericX,
         );
     };
     const pointDrivenLegend = legendRanges[seriesIndex]?.pointDriven === true;
@@ -854,6 +1044,13 @@ function collectChartMarkerImageFillResult(
     const classicThreeDGroup = group?.kind === 'bar3D' || group?.kind === 'pie3D'
       || group?.kind === 'area3D' || group?.kind === 'line3D'
       || group?.kind === 'surface3D';
+    const chartExColumnSeries = chartModelIsChartEx(chart)
+      && (chart.chartType === 'clusteredColumn'
+        || chart.chartType === 'histogram' || chart.chartType === 'pareto')
+      && (group?.kind === 'bar' || family === 'bar'
+        || family === 'clusteredBar' || family === 'clusteredBarH'
+        || family === 'stackedBar' || family === 'stackedBarH'
+        || family === 'stackedBarPct' || family === 'stackedBarHPct');
     // Parsed classic bar series retain the canonical `seriesType: "bar"`;
     // group.kind owns the 2-D/3-D distinction. Preflight only the flat body
     // painters that can actually consume these pictures.
@@ -878,7 +1075,9 @@ function collectChartMarkerImageFillResult(
           : family === 'pie' || family === 'pie3D' || family === 'doughnut' || family === 'ofPie'
             ? series.values.some(value => value != null && Number.isFinite(value) && value !== 0)
             : series.values.some(value => value != null && Number.isFinite(value) && value !== 0);
-      const keyCanPaint = (chart.showLegend && seriesLegendVisible)
+      // ChartEx column legend keys are enumerated from the delegate series below;
+      // table and label keys still use this generic series representation.
+      const keyCanPaint = (!chartExColumnSeries && chart.showLegend && seriesLegendVisible)
         || (chart.dataTable?.showKeys === true && chartDataTableFamilyIsPainted(chart.chartType)
           && chartHasCategories)
         || labelKeyVisible;
@@ -905,10 +1104,10 @@ function collectChartMarkerImageFillResult(
           }
           for (let pointIndex = 0; pointIndex < pointCount; pointIndex++) {
             const value = series.values[pointIndex];
-            const bodyPointCanPaint = value != null
+            const bodyPointCanPaint = !chartExColumnSeries && value != null
               && Number.isFinite(value) && value !== 0;
             const pointKeyCanPaint = pointDrivenKeys && (
-              (chart.showLegend && legendEntryIsVisible(
+              (!chartExColumnSeries && chart.showLegend && legendEntryIsVisible(
                 legendRanges, deletedLegendEntries, seriesIndex, pointIndex,
               ))
               || (chart.dataTable?.showKeys === true
@@ -921,6 +1120,15 @@ function collectChartMarkerImageFillResult(
             const styleIndex = variesByPoint ? pointIndex : sourceSeriesIndex;
             const decision = classicDataPointFillDecision(
               chart, series, point, styleIndex, pointIndex,
+            );
+            if (decision?.fillType === 'image') add(decision);
+          }
+          if (chart.chartType === 'ofPie') {
+            // The aggregate slice is painted as the point after the last one.
+            const aggregate = series.values.length;
+            const decision = classicDataPointFillDecision(
+              chart, series, pointOverrides.get(aggregate),
+              variesByPoint ? aggregate : sourceSeriesIndex, aggregate,
             );
             if (decision?.fillType === 'image') add(decision);
           }
@@ -1045,8 +1253,9 @@ function collectChartMarkerImageFillResult(
     for (const values of series.valuesByCategory) {
       const stats = computeBoxWhiskerStats(values, series.quartileMethod);
       if (!stats) continue;
-      if (series.showNonoutliers) markerCount += stats.inner.length;
-      if (series.showOutliers) markerCount += stats.outliers.length;
+      markerCount += boxWhiskerDotCandidateCount(
+        stats, series.showNonoutliers, series.showOutliers,
+      );
     }
     if (markerCount === 0) continue;
     const styleIndex = series.chartexFormatIdx ?? seriesIndex;
@@ -1064,6 +1273,23 @@ function collectChartMarkerImageFillResult(
     const linked = styleImageDecision(linkedStyle, styleIndex);
     if (linked) add(linked);
   }
+  const columnPlan = planChartExColumnPaint(chart, (series, index) => {
+    // Same fill atom as chartExOutlinedOwner: the first outline-only owner
+    // suppresses its series body fill, while explicit dataPt paint can win.
+    if (index !== 0 || !chart.chartexParetoOutlineOwner) return series;
+    return {
+      ...series,
+      chartexStyle: { ...series.chartexStyle, fillHidden: true, fillPaintAuthored: true },
+    };
+  });
+  if (columnPlan?.kind === 'columns') {
+    visitChartExColumnPaintSites(columnPlan, (series, point, styleIndex) => {
+      add(chartExPointImageDecision(point, series, styleIndex));
+    });
+    visitChartExColumnLegendSites(columnPlan, (series, point, styleIndex) => {
+      add(chartExPointImageDecision(point, series, styleIndex));
+    });
+  }
   if (chart.chartType === 'waterfall') {
     const series = chart.series[0];
     const overrides = new Map((series?.dataPointOverrides ?? []).map(point => [point.idx, point]));
@@ -1074,16 +1300,19 @@ function collectChartMarkerImageFillResult(
       for (let index = 0; index < plan.bars.length; index++) {
         const bar = plan.bars[index]!;
         if (!bar.paintSlot) continue;
-        add(waterfallBodyImageDecision(overrides.get(index), series, bar.semanticIndex));
+        add(chartExPointImageDecision(overrides.get(index), series, bar.semanticIndex));
       }
     }
   } else if (chart.chartType === 'funnel') {
     const series = chart.series[0];
-    if ((series?.values ?? []).some(value => value != null && value > 0)) {
-      add(dataPointImageDecision(
-        series?.chartexStyle, series?.color, chart.chartexDataPointStyle,
-        rawLinkedChartStyleRole(chart, 'dataPoint'), 0,
-      ));
+    const values = series?.values ?? [];
+    if (values.some(value => value != null && value > 0)) {
+      const overrides = new Map((series?.dataPointOverrides ?? []).map(point => [point.idx, point]));
+      const count = Math.max(values.length, chart.categories.length);
+      for (let index = 0; index < count; index++) {
+        if (!((values[index] ?? 0) > 0)) continue;
+        add(chartExPointImageDecision(overrides.get(index), series, 0));
+      }
     }
   }
   for (let seriesIndex = 0; seriesIndex < (chart.chartexBox?.series.length ?? 0); seriesIndex++) {
@@ -1092,17 +1321,17 @@ function collectChartMarkerImageFillResult(
       computeBoxWhiskerStats(values, series.quartileMethod) != null)) continue;
     add(dataPointImageDecision(
       series.chartexStyle, series.color, chart.chartexDataPointStyle,
-      rawLinkedChartStyleRole(chart, 'dataPoint'),
       series.chartexFormatIdx ?? seriesIndex,
     ));
   }
   const hierarchySeries = chart.series[0];
+  const hierarchyOverrides = new Map(
+    (hierarchySeries?.dataPointOverrides ?? []).map(point => [point.idx, point]),
+  );
   visitChartExHierarchyBodySites(chart, ({ node, paintsBody }) => {
     if (!paintsBody) return;
-    add(dataPointImageDecision(
-      hierarchySeries?.chartexStyle, hierarchySeries?.color,
-      chart.chartexDataPointStyle, rawLinkedChartStyleRole(chart, 'dataPoint'),
-      node.branchIndex,
+    add(chartExPointImageDecision(
+      hierarchyOverrides.get(node.labelIndex), hierarchySeries, node.branchIndex,
     ));
   });
   visitChartExHierarchyLabelSites(chart, ({ label, linkedStyleIndex }) => {
@@ -1121,8 +1350,7 @@ function collectChartMarkerImageFillResult(
     if (effective?.fillPaint?.fillType === 'image') add(effective.fillPaint);
   });
   return {
-    usages: sourceLimitExceeded || usageRejected ? [] : [...usages.values()],
-    sourceLimitExceeded,
+    usages: usageRejected ? [] : [...usages.values()],
     usageRejected,
   };
 }
@@ -1155,7 +1383,6 @@ export function collectChartImageFillUsagesForCharts(
       // Host frame validation rejects the whole owning chart before either its
       // per-chart source ceiling or the aggregate ceiling can suppress peers.
       if (result.usageRejected) continue;
-      if (result.sourceLimitExceeded) return [];
       for (const usage of result.usages) {
         const key = chartImageFillKey(usage.fill);
         const prior = usages.get(key);
@@ -1163,7 +1390,7 @@ export function collectChartImageFillUsagesForCharts(
           usages.set(key, mergeChartImageFillUsages(prior, usage));
           continue;
         }
-        if (usages.size >= MAX_CHART_MARKER_IMAGE_SOURCES) return [];
+        if (usages.size >= MAX_CHART_MARKER_IMAGE_SOURCES) assertChartImageWork(usages.size + 1, MAX_CHART_MARKER_IMAGE_SOURCES);
         usages.set(key, usage);
       }
     }
@@ -1187,58 +1414,64 @@ export function paintChartImageFill(
   ptToPx = PT_TO_PX,
   shapeRotationDeg = 0,
 ): boolean {
-  if (!fillCanProduceVisiblePixels(fill) || !(w > 0) || !(h > 0)) return false;
-  if (!imageFillModeIsPaintable(fill)) return false;
-  const image = activeLookup?.(fill);
+  if (![x, y, w, h, ptToPx, shapeRotationDeg].every(Number.isFinite) || w < 0 || h < 0) rejectChartImageGeometry();
+  if (!imageFillModeIsPaintable(fill) || !fillCanProduceVisiblePixels(fill) || !(w > 0) || !(h > 0)) return false;
+  const image = activeLookup?.(fill, chartFillRenderedSize(fill, w / ptToPx, h / ptToPx));
   if (!image) return false;
   if (shapeRotationDeg !== 0 && fill.rotWithShape == null) return false;
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-  if (fill.rotWithShape === false && shapeRotationDeg !== 0) {
-    ctx.translate(x + w / 2, y + h / 2);
-    ctx.rotate(-shapeRotationDeg * Math.PI / 180);
-    ctx.translate(-(x + w / 2), -(y + h / 2));
-  }
-  if (fill.alpha != null) ctx.globalAlpha *= Math.max(0, Math.min(1, fill.alpha));
-  if (!fill.tile) {
-    const rect = fill.fillRect;
-    const dx = x + (rect?.l ?? 0) * w;
-    const dy = y + (rect?.t ?? 0) * h;
-    const dw = (1 - (rect?.l ?? 0) - (rect?.r ?? 0)) * w;
-    const dh = (1 - (rect?.t ?? 0) - (rect?.b ?? 0)) * h;
-    if (dw > 0 && dh > 0) drawImageCropped(ctx, image, fill.srcRect, dx, dy, dw, dh);
-    ctx.restore();
-    return dw > 0 && dh > 0;
-  }
-
-  const geometry = imageTileGeometry(fill, image, w, h, ptToPx);
-  if (!geometry || geometry.repetitions > MAX_CHART_IMAGE_FILL_TILES) {
-    ctx.restore();
-    return false;
-  }
-  const {
-    tileW, tileH, flipX, flipY, columns, rows,
-  } = geometry;
-  const origin = chartImageTileOrigin(geometry, w, h);
-  const originX = x + origin.x;
-  const originY = y + origin.y;
-  const firstColumn = Math.floor((x - originX) / tileW) - 1;
-  const firstRow = Math.floor((y - originY) / tileH) - 1;
-  for (let row = firstRow; row < firstRow + rows; row++) {
-    for (let column = firstColumn; column < firstColumn + columns; column++) {
-      const dx = originX + column * tileW;
-      const dy = originY + row * tileH;
-      const mirrorX = flipX && Math.abs(column) % 2 === 1;
-      const mirrorY = flipY && Math.abs(row) % 2 === 1;
-      ctx.save();
-      ctx.translate(dx + (mirrorX ? tileW : 0), dy + (mirrorY ? tileH : 0));
-      ctx.scale(mirrorX ? -1 : 1, mirrorY ? -1 : 1);
-      drawImageCropped(ctx, image, fill.srcRect, 0, 0, tileW, tileH);
-      ctx.restore();
+  try {
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    if (fill.rotWithShape === false && shapeRotationDeg !== 0) {
+      ctx.translate(x + w / 2, y + h / 2);
+      ctx.rotate(-shapeRotationDeg * Math.PI / 180);
+      ctx.translate(-(x + w / 2), -(y + h / 2));
     }
-  }
-  ctx.restore();
-  return true;
+    if (fill.alpha != null) ctx.globalAlpha *= Math.max(0, Math.min(1, fill.alpha));
+    if (!fill.tile) {
+      const rect = fill.fillRect;
+      const dx = x + (rect?.l ?? 0) * w;
+      const dy = y + (rect?.t ?? 0) * h;
+      const dw = (1 - (rect?.l ?? 0) - (rect?.r ?? 0)) * w;
+      const dh = (1 - (rect?.t ?? 0) - (rect?.b ?? 0)) * h;
+      if (![dx, dy, dw, dh].every(Number.isFinite)) rejectChartImageGeometry();
+      if (dw > 0 && dh > 0) drawImageCropped(ctx, image, fill.srcRect, dx, dy, dw, dh);
+      return dw > 0 && dh > 0;
+    }
+
+    const geometry = imageTileGeometry(fill, image, w, h, ptToPx);
+    if (!geometry) rejectChartImageGeometry();
+    assertChartImageWork(geometry.repetitions, MAX_CHART_IMAGE_FILL_TILES);
+    const {
+      tileW, tileH, flipX, flipY, columns, rows,
+    } = geometry;
+    const origin = chartImageTileOrigin(geometry, w, h);
+    const originX = x + origin.x;
+    const originY = y + origin.y;
+    const firstColumn = Math.floor((x - originX) / tileW) - 1 - geometry.padX;
+    const firstRow = Math.floor((y - originY) / tileH) - 1 - geometry.padY;
+    // A bounded repetition count does not make a huge starting index iterable.
+    // Resource policy: reject grids whose integer parity cannot be represented.
+    if (![firstColumn, firstRow, firstColumn + columns, firstRow + rows].every(Number.isSafeInteger)) {
+      assertChartImageWork(Number.MAX_SAFE_INTEGER, MAX_CHART_IMAGE_FILL_TILES);
+    }
+    for (let ri = 0; ri < rows; ri++) {
+      const row = firstRow + ri;
+      for (let ci = 0; ci < columns; ci++) {
+        const column = firstColumn + ci;
+        const dx = originX + column * tileW;
+        const dy = originY + row * tileH;
+        const mirrorX = flipX && Math.abs(column) % 2 === 1;
+        const mirrorY = flipY && Math.abs(row) % 2 === 1;
+        ctx.save();
+        ctx.translate(dx + (mirrorX ? tileW : 0), dy + (mirrorY ? tileH : 0));
+        ctx.scale(mirrorX ? -1 : 1, mirrorY ? -1 : 1);
+        drawImageCropped(ctx, image, fill.srcRect, 0, 0, tileW, tileH);
+        ctx.restore();
+      }
+    }
+    return true;
+  } finally { ctx.restore(); }
 }

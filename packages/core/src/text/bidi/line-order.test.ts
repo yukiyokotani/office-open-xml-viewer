@@ -6,6 +6,35 @@ import {
   buildVisualOrder,
 } from './line-order.js';
 import { getDefaultBidiEngine } from './engine.js';
+import { certifyNativeSegmentLineOrder, computeSegmentLineVisualOrder, type SegmentLineBidiOptions } from './segment-line.js';
+
+describe('native anchor certificate', () => {
+  it('retains exact tab, mixed and space-only slice directions', () => {
+    const segments = [{ isTab: true }, { text: 'ה12.', rtl: true },
+      { text: ' ' }, { text: 'אבגד ', rtl: true }];
+    const options = {
+      isTab: (segment: unknown) => 'isTab' in (segment as object),
+      isRtlMarked: (segment: unknown) => (segment as { rtl?: boolean }).rtl === true,
+      directionFromAnyOdd: true,
+    };
+    expect(certifyNativeSegmentLineOrder(segments, true, options))
+      .toEqual({ order: [3, 2, 1, 0], rtl: [true, true, false, true] });
+    expect(computeSegmentLineVisualOrder(segments, true, options))
+      .toEqual({ order: [3, 2, 1, 0], rtl: [true, true, false, true] });
+    const prefixed = [{ text: 'AB' }, { text: 'CD' }, segments[0], segments[1],
+      { text: ' ', rtl: true }, segments[3]];
+    const wordOptions = {
+      ...options,
+      isolateDirection: (segment: unknown): 'ltr' | 'rtl' | undefined => {
+        const s = segment as { text?: string; rtl?: boolean };
+        return s.text === undefined ? undefined : s.rtl ? 'rtl' : 'ltr';
+      },
+    };
+    const expected = { order: [5, 4, 3, 2, 0, 1], rtl: [false, false, true, true, false, true] };
+    expect(certifyNativeSegmentLineOrder(prefixed, true, wordOptions)).toEqual(expected);
+    expect(computeSegmentLineVisualOrder(prefixed, true, wordOptions)).toEqual(expected);
+  });
+});
 
 describe('hasStrongRtl / RTL_GATE', () => {
   it('detects Arabic, Hebrew and RTL controls; ignores Latin/digits/neutrals', () => {

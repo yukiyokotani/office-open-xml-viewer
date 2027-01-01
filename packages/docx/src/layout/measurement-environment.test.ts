@@ -1,3 +1,6 @@
+import { compatProfile } from '../test-support/compat-environment.test-support.js';
+import { MAIN_BODY_STORY_CONTEXT, BODY_STORY_CONTEXT } from './acquisition-state.js';
+import { enterTableCellStoryContext, withoutClosingMarkHangAdmission } from '../layout-context.js';
 import { describe, expect, it } from 'vitest';
 import type { DocxDocumentModel } from '../types.js';
 import type { ParagraphLayoutContext, SectionLayoutContext } from '../layout-context.js';
@@ -8,7 +11,6 @@ import {
   docDefaultFontSizePt,
   gridForParagraphContext,
   paragraphMeasurementEnvironment,
-  segmentEnvironmentOf,
   snapParaLineToGrid,
 } from './measurement-environment.js';
 
@@ -80,7 +82,23 @@ describe('layout measurement environment', () => {
     expect(docDefaultFontSizePt(document({ runs: [] }))).toBe(10);
   });
 
+  it('keeps inline-leading story admission independent of punctuation hanging', () => {
+    const state = { sectionLayout: { textDirection: 'lrTb' },
+      layoutSettings: { compat: {} }, storyContext: MAIN_BODY_STORY_CONTEXT,
+    } as unknown as BodyMeasurementContext;
+    expect(paragraphMeasurementEnvironment(state).inlineObjectRunLeadingAdmitted).toBe(true);
+    expect(paragraphMeasurementEnvironment({ ...state,
+      storyContext: withoutClosingMarkHangAdmission(MAIN_BODY_STORY_CONTEXT),
+    }).inlineObjectRunLeadingAdmitted).toBe(true);
+    for (const storyContext of [BODY_STORY_CONTEXT,
+      enterTableCellStoryContext(MAIN_BODY_STORY_CONTEXT, true)]) {
+      expect(paragraphMeasurementEnvironment({ ...state, storyContext })
+        .inlineObjectRunLeadingAdmitted).toBeUndefined();
+    }
+  });
+
   it('clears upright-vertical grouping only for the all-rotated btLr path', () => {
+    const compat = compatProfile({ useFeLayout: true, balanceSingleByteDoubleByteWidth: true, lineWrapLikeWord6: true });
     const state = {
       pageIndex: 2,
       totalPages: 4,
@@ -94,11 +112,7 @@ describe('layout measurement environment', () => {
       docEastAsian: true,
       layoutSettings: {
         characterSpacingControl: 'compressPunctuation',
-        compat: {
-          useFeLayout: true,
-          balanceSingleByteDoubleByteWidth: true,
-          lineWrapLikeWord6: true,
-        },
+        compat: compat,
       },
       resolvedLocalFonts: {},
       layoutServices: { text: {}, images: {}, math: {} },
@@ -114,22 +128,30 @@ describe('layout measurement environment', () => {
       verticalCJK: false,
       pageWritingMode: 'vertical-rl',
       documentHasEastAsianText: true,
-      useFeLayout: true,
-      balanceSingleByteDoubleByteWidth: true,
-      lineWrapLikeWord6: true,
+      characterSpacingControl: 'compressPunctuation',
     });
-    const segments = segmentEnvironmentOf(state);
-    expect(segments).not.toBe(state);
-    expect(segments.verticalCJK).toBe(false);
+    // The document profile is carried by reference, not copied per paragraph.
+    expect(paragraphMeasurementEnvironment(state).compat).toBe(compat);
 
     const upright = { ...state, verticalAllRotated: false } as BodyMeasurementContext;
-    expect(segmentEnvironmentOf(upright)).toMatchObject({
-      verticalCJK: true,
-      characterSpacingControl: 'compressPunctuation',
-      balanceSingleByteDoubleByteWidth: true,
-      lineWrapLikeWord6: true,
-    });
     expect(paragraphMeasurementEnvironment(upright).verticalCJK).toBe(true);
+  });
+
+  it('carries a rotated host to the box nested in it and admits horizontal lines only outside one', () => {
+    const state = (storyContext: object) => ({
+      pageIndex: 0, totalPages: 1, noteNumbers: new Map(), verticalCJK: false,
+      sectionLayout: { textDirection: 'lrTb' }, docEastAsian: false,
+      layoutSettings: { characterSpacingControl: undefined, compat: compatProfile({}) },
+      resolvedLocalFonts: {}, layoutServices: { text: {}, images: {}, math: {} },
+      verticalGlyphMeasurement: { fingerprint: 'vertical:test', measureRunInkExtra: () => 0 },
+      storyContext,
+    }) as unknown as BodyMeasurementContext;
+    const plain = { story: 'textbox', containers: [], lineNumberingEligible: false } as const;
+    expect(paragraphMeasurementEnvironment(state(plain)).horizontalLineFlow).toBe(true);
+    const rotated = paragraphMeasurementEnvironment(state({ ...plain, withinRotatedFrame: true }));
+    expect(rotated.horizontalLineFlow).toBeUndefined();
+    expect(rotated.withinRotatedFrame).toBe(true);
+    expect(paragraphMeasurementEnvironment(state(plain)).withinRotatedFrame).toBeUndefined();
   });
 
   it('projects active grid axes and snaps only a positive line pitch', () => {

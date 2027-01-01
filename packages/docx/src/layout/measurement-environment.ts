@@ -1,19 +1,22 @@
 import type { DocParagraph, DocxDocumentModel } from '../types.js';
 import { segmentsHaveRtl } from '../bidi-line.js';
+import { wholeGridExtent } from './line-compatibility.js';
 import type { KashidaLevel } from '../kashida-justify.js';
 import {
   isGridLineRule,
   type DocGridCtx,
   type LayoutSeg,
-  type LineLayoutEnvironment,
 } from '../line-layout.js';
 import {
   paragraphCharacterGrid,
   type ParagraphMeasurementEnvironment,
 } from '../paragraph-measure.js';
-import type { ParagraphLayoutContext, StoryContext } from '../layout-context.js';
+import type { ParagraphLayoutContext, SectionLayoutContext, StoryContext } from '../layout-context.js';
 import type { BodyMeasurementContext } from './acquisition-context.js';
-import { writingModeFromTextDirection } from './coordinate-space.js';
+import { sectionWritingMode } from './coordinate-space.js';
+import type { LayoutSourceStore } from './layout-source-store.js';
+import { ENGINE_ISSUED_ACQUISITION } from './plain-data.js';
+import type { ParagraphLayoutSource } from './text.js';
 
 function kashidaLevelOf(alignment: string | null | undefined): KashidaLevel | null {
   if (alignment === 'lowKashida') return 'low';
@@ -66,10 +69,25 @@ export function docDefaultFontSizePt(document: DocxDocumentModel): number {
   return 10;
 }
 
+/** Whether no frame of the story turns its lines: not a quarter-turned or
+ * rotated text box, a vertical cell, nor a horizontal box inside one. */
+export function storyHoldsHorizontalLines(story: StoryContext | undefined): boolean {
+  return !story?.verticalCell && !story?.verticalFrameLines && !story?.quarterTurned
+    && !story?.withinRotatedFrame
+    && !story?.containers.some((container) => container.nonHorizontalFlow);
+}
+
 export function paragraphMeasurementEnvironment(
   state: BodyMeasurementContext,
+  // Intrinsic cell measurement retains its parent's page environment. Only
+  // the line flow comes from the actual entered story; every other policy
+  // below continues to use the original state.
+  lineFlowStory: StoryContext | undefined = state.storyContext,
 ): ParagraphMeasurementEnvironment {
-  return {
+  // Optional flags are assigned after the literal rather than spread into it:
+  // this runs once per measured paragraph, and conditional spreads cost an
+  // extra object allocation and copy each.
+  const environment: { -readonly [K in keyof ParagraphMeasurementEnvironment]: ParagraphMeasurementEnvironment[K] } = {
     pageIndex: state.pageIndex,
     totalPages: state.totalPages,
     displayPageNumber: state.displayPageNumber,
@@ -78,43 +96,45 @@ export function paragraphMeasurementEnvironment(
     showTrackedChanges: state.showTrackedChanges,
     revisionAuthorColor: state.revisionAuthorColor,
     noteNumbers: state.noteNumbers,
+    noteNumbering: state.noteNumbering,
     noteReferenceNumber: state.noteReferenceNumber,
-    pageWritingMode: writingModeFromTextDirection(state.sectionLayout.textDirection),
+    pageWritingMode: sectionWritingMode(state.sectionLayout),
     // §17.6.20 btLr uses the horizontal line model rotated wholesale.
     verticalCJK: state.verticalCJK && !state.verticalAllRotated,
     verticalPageFrame: state.verticalCJK === true,
     documentHasEastAsianText: state.docEastAsian,
-    useFeLayout: state.layoutSettings.compat.useFeLayout,
-    balanceSingleByteDoubleByteWidth:
-      state.layoutSettings.compat.balanceSingleByteDoubleByteWidth,
+    compat: state.layoutSettings.compat,
     characterSpacingControl: state.layoutSettings.characterSpacingControl,
-    lineWrapLikeWord6: state.layoutSettings.compat.lineWrapLikeWord6,
-    enableOpenTypeFeatures: state.layoutSettings.compat.enableOpenTypeFeatures,
     resolvedLocalFonts: state.resolvedLocalFonts,
     layoutServices: state.layoutServices,
     verticalGlyphMeasurement: state.verticalGlyphMeasurement,
+    engineIssued: ENGINE_ISSUED_ACQUISITION,
   };
-}
-
-/** Build-segment environment for direct acquisition measurement. `btLr` clears
- * upright-vertical grouping because its complete horizontal layout is rotated. */
-export function segmentEnvironmentOf(
-  state: BodyMeasurementContext,
-): LineLayoutEnvironment {
-  if (!state.verticalAllRotated
-    && state.layoutSettings.characterSpacingControl === undefined
-    && !state.layoutSettings.compat.lineWrapLikeWord6
-    && !state.layoutSettings.compat.enableOpenTypeFeatures
-    && !state.layoutSettings.compat.balanceSingleByteDoubleByteWidth) return state;
-  return {
-    ...state,
-    ...(state.verticalAllRotated ? { verticalCJK: false } : {}),
-    characterSpacingControl: state.layoutSettings.characterSpacingControl,
-    lineWrapLikeWord6: state.layoutSettings.compat.lineWrapLikeWord6,
-    enableOpenTypeFeatures: state.layoutSettings.compat.enableOpenTypeFeatures,
-    balanceSingleByteDoubleByteWidth:
-      state.layoutSettings.compat.balanceSingleByteDoubleByteWidth,
-  };
+  const verticalFrameLines = state.storyContext?.verticalCell ?? state.storyContext?.verticalFrameLines;
+  if (verticalFrameLines) environment.verticalFrameLines = verticalFrameLines;
+  if (state.storyContext?.verticalCellPictureTurn) environment.verticalCellPictureTurn = state.storyContext.verticalCellPictureTurn;
+  // The flow of the story actually entered: an intrinsic cell measurement
+  // enters a rotated cell its parent's environment does not show.
+  if (environment.pageWritingMode === 'horizontal-tb' && !environment.verticalCJK && !state.verticalCJK) {
+    if (storyHoldsHorizontalLines(lineFlowStory)) environment.horizontalLineFlow = true;
+    else if (lineFlowStory?.verticalCell && !lineFlowStory.verticalFrameLines
+      && !lineFlowStory.quarterTurned && !lineFlowStory.withinRotatedFrame) {
+      environment.rotatedCellFlow = true;
+    }
+  }
+  if (state.storyContext?.quarterTurned
+    || state.storyContext?.containers.some((container) => container.nonHorizontalFlow)) {
+    environment.nonHorizontalContainerFlow = true;
+  }
+  // A box nested in a turned box keeps its lines turned too (the ruby column
+  // is not admitted there); no other layout reads this.
+  if (state.storyContext?.withinRotatedFrame) environment.withinRotatedFrame = true;
+  if (state.storyContext?.story === 'body'
+    && state.storyContext.containers.length === 0
+    && state.storyContext.inlineObjectRunLeadingAdmitted === true) {
+    environment.inlineObjectRunLeadingAdmitted = true;
+  }
+  return environment;
 }
 
 /** Snap a uniform paragraph line advance to an integer docGrid pitch. */
@@ -126,8 +146,7 @@ export function snapParaLineToGrid(
   if (!isGridLineRule(grid)) return heightPx;
   const pitchPx = grid!.linePitchPt! * scale;
   if (pitchPx <= 0) return heightPx;
-  if (heightPx <= pitchPx) return pitchPx;
-  return Math.ceil(heightPx / pitchPx) * pitchPx;
+  return wholeGridExtent(heightPx, pitchPx);
 }
 
 /** Project normalized section/paragraph grid participation into line-layout's
@@ -142,7 +161,39 @@ export function gridForParagraphContext(
       ? characterGrid.type
       : context.lineGrid.active ? state.sectionLayout.grid.kind : null,
     linePitchPt: context.lineGrid.active ? context.lineGrid.pitchPt : null,
+    ...(context.lineGrid.countsLineBoxes ? { countsLineBoxes: true as const } : {}),
     characterPitchPt: characterGrid?.characterPitchPt ?? null,
     charSpacePt: characterGrid?.charSpacePt ?? null,
   };
+}
+
+/** Conservative library admission for Unicode 17 / UAX #9 rev.51 §3.5
+ * source-level shaping units. This is not an Office fit rule. A fixed section
+ * band and the ORIGINAL first-line indent are retained across continuations;
+ * current-page empty exclusions alone cannot exclude a later anchor. Frame /
+ * AutoFit intrinsic search ceilings never enter this owner. */
+export function nativeUnitMinimumBodyBand(
+  source: LayoutSourceStore,
+  section: SectionLayoutContext,
+  story: StoryContext,
+  paragraph: ParagraphLayoutSource,
+  context: ParagraphLayoutContext,
+  availableWidthPt: number,
+  hasExclusions: boolean,
+): number | undefined {
+  const column = section.columns[0];
+  if (source.nativeUnitBodyBandHasFloatingSource || hasExclusions
+    || story.story !== 'body' || story.containers.length !== 0
+    || section.columns.length !== 1 || !column || column.wPt !== availableWidthPt
+    || section.textDirection !== 'lrTb' || section.sectionFlow !== undefined
+    || context.runDirectionUnauthored || !context.baseRtl || context.isJustified
+    || context.hasRuby || context.lineGrid.active || context.characterGrid.active
+    || (context.rightIndentGrid.paragraphAllowsAdjustment && context.rightIndentGrid.pitchPt != null)
+    || context.wordWrap === false
+    || context.tabStops.length !== 0 || paragraph.framePr !== undefined
+    || paragraph.numbering != null || (paragraph.alignment !== 'left' && paragraph.alignment !== 'start')
+    || paragraph.runs.length !== 1 || paragraph.runs[0]?.type !== 'text') return undefined;
+  const width = Math.max(1, availableWidthPt - context.physicalIndentLeftPt - context.physicalIndentRightPt);
+  const band = width - Math.max(0, context.firstIndentPt);
+  return Number.isFinite(band) && band > 0 ? band : undefined;
 }

@@ -13,6 +13,9 @@ describe('docx public API export completeness', () => {
   it('exports every in-package type reachable from index.ts', { timeout: 30000 }, () => {
     const missing = findMissingExportsFromUrl(import.meta.url, './index.ts', {
       srcDirRelativeToMeta: '../../',
+      // Reached only through the private constructor, which takes a worker
+      // from core's internal recycling pool.
+      allowlist: ['WorkerLease'],
     });
     expect(missing, formatMissing(missing)).toEqual([]);
   });

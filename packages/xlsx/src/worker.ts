@@ -1,9 +1,21 @@
+import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity,
+} from '@silurus/ooxml-core/internal/worker-recycling';
+import {
+  normalizeXlsxWorksheetPolicy,
+  xlsxWorksheetPolicyForWasm,
+  DEFAULT_XLSX_WORKSHEET_POLICY,
+  type NormalizedXlsxWorksheetPolicy,
+} from './internal/worksheet-policy.js';
 import init, { XlsxArchive, reinit } from './wasm/xlsx_parser.js';
 import {
   decodeDataUrl,
   WasmParserHost,
 } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   resourcePolicyForWasm,
   serializeWorkerError,
@@ -35,6 +47,10 @@ const host = new WasmParserHost<XlsxArchive>(init, {
   // wasm-bindgen singleton). `reinit` forces fresh linear memory after a trap.
   reinit,
 });
+// Per-document worksheet policy, captured when a parse adopts a new archive.
+let worksheetPolicy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY;
+let worksheetLimitScale = 1;
+
 const worksheetPull = new WorksheetPullWorker(
   () => host.archive,
   undefined,
@@ -43,9 +59,12 @@ const worksheetPull = new WorksheetPullWorker(
     if (!archive) throw new Error('Workbook not loaded');
     return host.run(() => operation(archive));
   },
+  undefined,
+  undefined,
+  () => worksheetPolicy,
 );
 
-self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<number>>) => {
+const handleMessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<number>>) => {
   const req = e.data;
 
   if (isWorksheetPullCommand(req)) {
@@ -65,10 +84,15 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
   const id = req.id;
   if (req.type === 'openSheetSession') worksheetPull.reserveOpen(req);
   try {
+    // Validate the request policy before any reset / instance work. Older
+    // requests without a policy resolve to the defaults.
+    const parsePolicy = req.type === 'parse'
+      ? normalizeXlsxWorksheetPolicy({ xlsxWorksheetLimits: req.worksheetPolicy?.worksheet })
+      : undefined;
     if (req.type === 'openSheetSession') {
       await host.ensureReady();
       if (host.archive) host.run(() => host.archive?.assert_healthy());
-      await worksheetPull.open(req.sheetIndex, req.sheetName, req);
+      await worksheetPull.open(req.sheetIndex, req.sheetName, req, worksheetLimitScale);
       await worksheetPull.postOpenedSafely(
         req,
         () => self.postMessage({
@@ -87,15 +111,18 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       return;
     }
     if (req.type === 'parse') await worksheetPull.reset();
-    await worksheetPull.run(async () => {
+    await (req.type === 'extractImage' ? worksheetPull.runDuringPull : worksheetPull.run).call(worksheetPull, async () => {
     await host.ensureReady();
     if (req.type !== 'parse' && host.archive) {
       const retained = host.archive;
       host.run(() => retained.assert_healthy());
     }
     if (req.type === 'parse') {
-      const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(req.resourcePolicy);
+        worksheetLimitScale = req.resourcePolicy.internalLimitScale;
+      const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(req.resourcePolicy);
       const bytes = new Uint8Array(req.data);
+      worksheetPolicy = parsePolicy ?? DEFAULT_XLSX_WORKSHEET_POLICY;
+      const wasmLimits = xlsxWorksheetPolicyForWasm(worksheetPolicy);
       // Both the construction and `parse()` run under `host.run` so a trap in
       // EITHER poisons + recycles the instance (and frees the archive). Adopting
       // via `setArchive` frees any prior handle first — the re-parse dispose.
@@ -105,8 +132,10 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       // here. The single decode + JSON.parse happens on main.
       const { workbook: json, usage } = readXlsxArchiveBootstrap(
         () => host.run(() => {
-          const archive = new XlsxArchive(bytes, maxEntry, maxTotal, maxEntries);
+          const archive = new XlsxArchive(bytes, maxEntry, maxTotal, maxEntries, internalLimitScale);
+          // Adopt first so the host owns cleanup if the setter throws/traps.
           host.setArchive(archive);
+          archive.set_worksheet_limits(...wasmLimits);
           return archive.parse();
         }),
         () => host.run(() => host.archive!.resource_usage()),
@@ -122,7 +151,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
     const archive = host.archive;
 
     if (req.type === 'extractImage') {
-      if (!archive) throw new Error('No xlsx loaded');
+      if (!archive) throw archiveUnavailableError('No xlsx loaded');
       // wasm-bindgen already hands back a fresh, standalone Uint8Array here (its
       // glue does `getArrayU8FromWasm0(ptr,len).slice()` then frees the Rust Vec),
       // so `.buffer` is a full-span, non-WASM-backed ArrayBuffer we own outright —
@@ -162,4 +191,28 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       // channel itself is unavailable. Never reject the async event handler.
     }
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next workbook of the
+// same kind (core recycling-pool.ts). The reset drops the workbook as a new
+// worker would have none, keeping only the instantiated module.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        await worksheetPull.reset();
+        worksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY;
+        worksheetLimitScale = 1;
+        host.disposeArchive();
+      },
+      post: (response) => (self.postMessage as (message: unknown) => void)(response),
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

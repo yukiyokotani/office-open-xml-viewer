@@ -2,6 +2,29 @@ import { describe, expect, it } from 'vitest';
 import { solveExactColumnBalance } from './column-balancing.js';
 
 describe('solveExactColumnBalance', () => {
+  it('keeps a terminal column break inside the balanced region when a column is left', () => {
+    const result = solveExactColumnBalance({
+      columnCount: 2,
+      fragments: [
+        { extentPt: 10, breakAfter: 'allowed' },
+        { extentPt: 10, breakAfter: 'forced' },
+      ],
+    });
+    // Both paragraphs stay in the first column; the break takes the second.
+    expect(result.cutIndexes).toEqual([2]);
+  });
+
+  it('lets a terminal break in the last column follow it to the next page (control C5)', () => {
+    const result = solveExactColumnBalance({
+      columnCount: 2,
+      fragments: [
+        { extentPt: 10, breakAfter: 'forced' },
+        { extentPt: 10, breakAfter: 'forced' },
+      ],
+    });
+    expect(result.cutIndexes).toEqual([1, 2]);
+  });
+
   it('minimizes the largest exact legal partition without probing numeric caps', () => {
     const result = solveExactColumnBalance({
       columnCount: 2,
@@ -55,6 +78,7 @@ describe('solveExactColumnBalance', () => {
       extents: readonly number[],
       breakKinds: readonly ('allowed' | 'forbidden' | 'forced')[],
       columnCount: number,
+      closingPt: number,
     ) => {
       const optional = breakKinds.flatMap((kind, index) => (
         index + 1 < extents.length && kind === 'allowed' ? [index + 1] : []
@@ -75,7 +99,8 @@ describe('solveExactColumnBalance', () => {
         for (const end of cuts) {
           maximum = Math.max(
             maximum,
-            extents.slice(start, end).reduce((sum, value) => sum + value, 0),
+            extents.slice(start, end).reduce((sum, value) => sum + value, 0)
+              + (end < extents.length ? closingPt : 0),
           );
           start = end;
         }
@@ -94,14 +119,16 @@ describe('solveExactColumnBalance', () => {
         extents.map((_value, index) => index === 0 ? 'forbidden' as const : 'allowed' as const),
         extents.map((_value, index) => index === 1 ? 'forced' as const : 'allowed' as const),
       ]) {
-        for (const columnCount of [1, 2, 3, 4]) {
-          const expected = bruteForce(extents, breakKinds, columnCount);
+        // A cut table's closing rule: every column but the last ends with it.
+        for (const [columnCount, closingPt] of [1, 2, 3, 4].flatMap((count) => [[count, 0], [count, 0.5]] as const)) {
+          const expected = bruteForce(extents, breakKinds, columnCount, closingPt);
           if (!Number.isFinite(expected)) {
             expect(() => solveExactColumnBalance({
               columnCount,
               fragments: extents.map((extentPt, index) => ({
                 extentPt,
                 breakAfter: breakKinds[index]!,
+                ...(index + 1 < extents.length ? { closingPt } : {}),
               })),
             })).toThrow();
             continue;
@@ -111,6 +138,7 @@ describe('solveExactColumnBalance', () => {
             fragments: extents.map((extentPt, index) => ({
               extentPt,
               breakAfter: breakKinds[index]!,
+              ...(index + 1 < extents.length ? { closingPt } : {}),
             })),
           }).targetPt).toBe(expected);
         }

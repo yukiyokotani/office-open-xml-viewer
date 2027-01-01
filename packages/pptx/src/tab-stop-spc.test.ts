@@ -194,10 +194,11 @@ describe('pptx @spc tab-stop — 約物半角 brackets are drawn contiguously, n
     const boxW = ctxMeasure(EA_SPC, FONT_PX) + (len - 1) * LS;
     expect(segEA.w).toBeCloseTo(boxW, 6);
 
-    // The next tab segment is drawn at the EA segment's box edge → abuts exactly.
+    // The next tab segment is drawn at the EA segment's box edge, after the
+    // spacing of its last glyph.
     const latCall = texts.find((c) => c.text === 'A')!;
-    expect(latCall.x).toBeCloseTo(eaCalls[0].x + boxW, 6);
-    expect(segLat.inShapeX).toBeCloseTo(segEA.inShapeX + boxW, 6);
+    expect(latCall.x).toBeCloseTo(eaCalls[0].x + boxW + LS, 6);
+    expect(segLat.inShapeX).toBeCloseTo(segEA.inShapeX + boxW + LS, 6);
 
     // The buggy per-glyph isolated sum would have overrun boxW by FONT_PX/2; the
     // EA draw must never cross into the next segment's box.

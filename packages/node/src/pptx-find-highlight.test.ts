@@ -222,5 +222,39 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
       expect(top).toBeCloseTo(run.inShapeY, 1);
       expect(box.style.background).toMatch(/rgba/);
     });
+
+    it('finds several terms at once and keeps whole words at run seams', async () => {
+      const slides = await collectSlides();
+      const { PptxFindController } = findMod as {
+        PptxFindController: new (count: () => number, collect: (u: number) => Promise<Run[]>) => {
+          find: (q: unknown, o?: unknown) => Promise<
+            { text: string; term: number; color?: string; location: { slide: number } }[]
+          >;
+        };
+      };
+      const controller = () =>
+        new PptxFindController(
+          () => slides.length,
+          (u) => Promise.resolve(slides[u] ?? []),
+        );
+      // Words that fill a run to its last letter; the next run of the page is
+      // usually another paragraph, cell or line.
+      const words = new Set(
+        slides.flat().flatMap((r) => /(?:^|[^\p{L}\p{N}_])(\p{L}{4,})$/u.exec(r.text)?.[1] ?? []),
+      );
+      expect(words.size).toBeGreaterThan(0);
+      const [first, second] = [...words];
+      const alone = await controller().find(first, { caseSensitive: true, wholeWord: true });
+      expect(alone.length).toBeGreaterThanOrEqual(1);
+
+      const both = await controller().find(
+        [{ text: 'zzzz-not-there' }, { text: first, color: 'teal' }, ...(second ? [second] : [])],
+        { caseSensitive: true, wholeWord: true },
+      );
+      const own = both.filter((m) => m.term === 1);
+      expect(own.map((m) => m.location)).toEqual(alone.map((m) => m.location));
+      expect(own.every((m) => m.color === 'teal' && m.text === first)).toBe(true);
+      expect(both.some((m) => m.term === 0)).toBe(false);
+    });
   },
 );

@@ -34,7 +34,7 @@ function resourceLimitError(): OoxmlResourceLimitError {
       metric: 'bytes',
       limit: 10,
       observed: 11,
-      configurable: false,
+      configurable: false, scalable: true,
       usage: {
         archiveEntryCount: 1,
         declaredInflatedBytes: 2,

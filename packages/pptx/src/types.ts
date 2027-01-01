@@ -19,7 +19,7 @@ export type {
 // All positions and sizes are in EMUs (English Metric Units).
 // 914400 EMU = 1 inch, 12700 EMU = 1 pt
 
-import type { Bullet as CoreBullet, Fill, Stroke, TextBody as CoreTextBody, Paragraph as CoreParagraph, Shadow, Glow, SoftEdge, Reflection, PathCmd, ChartModel, Duotone } from '@silurus/ooxml-core';
+import type { Bullet as CoreBullet, Fill, Stroke, TextBody as CoreTextBody, Paragraph as CoreParagraph, Shadow, Glow, SoftEdge, Reflection, PathCmd, ChartModel, Duotone, BlipEffect } from '@silurus/ooxml-core';
 
 /**
  * Picture bullet — ECMA-376 §21.1.2.4.2 `<a:buBlip><a:blip r:embed>`. The
@@ -73,6 +73,11 @@ export type Bullet = CoreBullet | BlipBullet;
  * variant narrow `bullet` with {@link asBullet} / a `type === 'blip'` check.
  */
 export interface Paragraph extends CoreParagraph {
+  /** Inline MCE alternatives for complete selected run ranges [start, end).
+   * Part 3 §§9.3–9.4 selects a whole branch. Library recovery substitutes its
+   * authored plain-text preview once if any equation in that range fails.
+   * Nested alternatives are ordered inner first, including equal ranges. */
+  mathFallbacks?: { start: number; end: number; text: string }[];
   /**
    * `<a:pPr eaLnBrk>` (ECMA-376 §21.1.2.2.7, xsd:boolean, default true). When
    * true, East Asian text may break at character boundaries (kinsoku rules);
@@ -82,11 +87,16 @@ export interface Paragraph extends CoreParagraph {
    */
   eaLnBrk: boolean;
   /**
-   * `<a:pPr defTabSz>` (ECMA-376 §21.1.2.2.7) — the default tab-stop interval in
-   * EMU. When a `\t` has no reachable explicit `a:tabLst` stop, it advances to
-   * the next multiple of this grid (issue #1006). Absent ⇒ the renderer uses the
-   * PowerPoint universal default of 914400 EMU (1 inch). Omitted from JSON when
-   * the parser found no explicit value.
+   * Effective `<a:pPr fontAlgn>` (ECMA-376 §21.1.2.2.7) after the paragraph →
+   * list-style → layout/master cascade. Only `t`, `ctr` and `b` are emitted:
+   * PowerPoint lays out an omitted value, `auto` and `base` identically, so an
+   * absent field means baseline alignment.
+   */
+  fontAlgn?: 't' | 'ctr' | 'b';
+  /**
+   * Resolved defTabSz (ECMA-376 §21.1.2.2.7), in EMU. Zero gives tabs without
+   * a reachable explicit stop zero advance. If the field is omitted, the
+   * renderer uses PowerPoint's 1-inch default.
    */
   defTabSz?: number;
 }
@@ -114,6 +124,26 @@ export interface TextBody extends CoreTextBody {
    * omitted from JSON when false. Only meaningful when `numCol > 1`.
    */
   rtlCol?: boolean;
+  /**
+   * `<a:bodyPr spcFirstLastPara>` (ECMA-376 §21.1.2.1.1) — when true the first
+   * paragraph's space before and the last paragraph's space after are applied.
+   * Defaults to false (both suppressed); omitted from JSON when false.
+   */
+  spcFirstLastPara?: boolean;
+  /**
+   * `<a:bodyPr anchorCtr>` (ECMA-376 §21.1.2.1.1) — centre the text block
+   * within the bounding box perpendicular to the anchor. Defaults to false;
+   * omitted from JSON when false. Only stacked vertical text
+   * (`wordArtVert` / `wordArtVertRtl`) applies it so far.
+   */
+  anchorCtr?: boolean;
+  /**
+   * Effective `<a:bodyPr compatLnSpc>` (ECMA-376 §21.1.2.1.1) after the
+   * slide → layout → master placeholder cascade; omitted when no level
+   * authors it. Only `false` changes layout: PowerPoint renders an omitted
+   * value and `true` identically.
+   */
+  compatLnSpc?: boolean;
   /**
    * `<a:bodyPr><a:prstTxWarp>` (ECMA-376 §20.1.9.19) — WordArt text warp. When
    * present the renderer maps each glyph through the named envelope
@@ -152,6 +182,9 @@ export interface Presentation {
 }
 
 export interface Slide {
+  /** Effective part-local defaults after layout/slide theme overrides. */
+  theme?: { defaultTextColor: string | null; majorFont: string | null;
+    minorFont: string | null; hlinkColor: string | null };
   index: number;
   /** 1-based slide number (index + 1); used to render slidenum fields */
   slideNumber: number;
@@ -194,6 +227,7 @@ export interface Slide {
    * (`elements` empty) whose `parseError` names the offending part (e.g.
    * `"ppt/slides/slide3.xml: <detail>"`). Absent (`undefined`) for every healthy
    * slide. The renderer paints a visible error box instead of slide content.
+   * Also listed by `PptxPresentation.partFailures` (#1974).
    */
   parseError?: string;
 }
@@ -301,8 +335,23 @@ export interface MediaElement {
   mimeType: string;
 }
 
+/** Parsed MCE alternative and complete selected-branch range for equation recovery.
+ * Counts are relative to the shape or table anchor in the flattened element stream. */
+export interface EquationBranchFallback {
+  elements: SlideElement[];
+  before: number;
+  after: number;
+}
+
 export interface ShapeElement {
+  /** Equation Choice preview retained for runtime conversion failures (MCE §9.3). */
+  mathFallback?: EquationBranchFallback;
   type: 'shape';
+  /** `<p:ph @type>` (ECMA-376 §19.7.10 ST_PlaceholderType), e.g. "title",
+   *  "body", "sldNum"; absent for non-placeholder shapes. */
+  placeholderType?: string;
+  /** `<p:ph @idx>`: the placeholder index the layout chain matches on. */
+  placeholderIdx?: number;
   x: number;
   y: number;
   width: number;
@@ -320,9 +369,23 @@ export interface ShapeElement {
   textBody: TextBody | null;
   /** Default text color from p:style > fontRef (hex). Used when run/para has no explicit color. */
   defaultTextColor: string | null;
-  /** Custom geometry sub-paths (set only when geometry === "custGeom").
+  /** Custom geometry sub-paths. They are the outline also beside a preset
+   *  name in `geometry`, which then only gives the text rectangle.
    *  Outer array: one entry per <a:path>; inner: path commands with coords in [0,1]. */
   custGeom: PathCmd[][] | null;
+  /**
+   * Per-path paint of `custGeom` (ECMA-376 §20.1.9.15 `a:path@fill` /
+   * `@stroke`), one entry per path. Absent when every path is filled
+   * normally and stroked. `fill` is `none`, `lighten`, `lightenLess`,
+   * `darken` or `darkenLess`; `null` means `norm`.
+   */
+  custGeomPaint?: { fill: string | null; stroke: boolean; fillRule?: 'nonzero' | 'evenodd' }[];
+  /**
+   * Text rectangle of `custGeom` (ECMA-376 §20.1.9.22 `a:rect`) as
+   * `[left, top, right, bottom]` fractions of the shape frame. Absent when
+   * the rect is the whole frame.
+   */
+  custGeomTextRect?: [number, number, number, number];
   /** First adjustment value from prstGeom avLst (e.g. trapezoid inset). Range 0–100000. */
   adj: number | null;
   /** Second adjustment value from prstGeom avLst (e.g. arrow head width). Range 0–100000. */
@@ -483,6 +546,12 @@ export interface Sp3d {
 }
 
 export interface TableElement {
+  /** Whole MCE branch recovery, including equations in table cells (Part 3 §9.3). */
+  mathFallback?: EquationBranchFallback;
+  /** Optional `a:tblBg` fill across the entire table beneath cell fills.
+   * Resolved from the active theme matrix; omitted means no background paint.
+   * Existing model producers may omit it. */
+  background?: Fill;
   type: 'table';
   /** `<p:nvGraphicFramePr><p:cNvPr @id>` for the table frame. */
   id?: string;
@@ -498,7 +567,54 @@ export interface TableElement {
   rows: TableRow[];
   /** `<a:tblPr rtl="1">` (ECMA-376 §21.1.3.13): right-to-left table — column 0 at the right edge. */
   rtl?: boolean;
+  /** How the rows are sized (TableRowHeightRule); omitted means
+   *  `contentGrows`. A rule set by the source option that claimed the input
+   *  wins over this field (see TableRowHeightRule). */
+  rowHeightRule?: TableRowHeightRule;
 }
+
+/**
+ * Row sizing of a table.
+ *
+ * `contentGrows` (the default): each row is max(its `a:tr@h`, the height its
+ * cells' text needs), PowerPoint's rule; the graphic-frame height takes no
+ * part. A merged cell's deficit goes to the last row it spans.
+ *
+ * `fixedUnlessSlack`, for producers whose row heights are fixed or minimum
+ * heights of their own model: a positive row grows to its cells' text only
+ * when the graphic frame is taller than the sum of the row heights; a
+ * zero-height row always takes its content height. A merged cell is sized
+ * when the frame has that slack or when any row it spans has zero height,
+ * and its deficit is then spread evenly over all the rows it spans,
+ * positive rows included, so a merge over a zero-height row can grow
+ * positive rows without frame slack. The rows are then stretched, in
+ * proportion to their heights, to a frame taller than they are.
+ * In a cell whose rows are all positive,
+ * when its text is measured as flat text (the supported rotated and
+ * stacked `vert` tokens are measured by their box width instead) and shape
+ * autofit (spAutoFit) is off, a line without explicit line spacing is
+ * measured by its text size rather than its line box; with spAutoFit the
+ * line keeps its line box and may take the resolved font's design box.
+ *
+ * Cells whose text is not effectively horizontal (rotated, stacked or
+ * unknown `vert`) or warped (`prstTxWarp` other than textNoShape) follow
+ * `fixedUnlessSlack` in every table, and shrink-to-fit cells never grow a
+ * row. An equation counts with the height of its line, as in a text body. PowerPoint ignores
+ * `numCol` in a table cell: a cell set in several columns is sized and
+ * painted as one column at its full width (public corpus pptx-021
+ * slide 8 and a PowerPoint for Mac control). That column layout follows
+ * source admission, not the row rule: it applies to this package's PPTX
+ * parser input, `fixedUnlessSlack` tables included, while a model from
+ * any other source keeps its cells' columns under either rule, and a cell
+ * that keeps more than one column follows `fixedUnlessSlack` for row
+ * sizing in every table.
+ *
+ * Precedence: a model source option may set a rule for every table of its
+ * slides (the `odp` option sets `fixedUnlessSlack`). That rule wins over the
+ * table's own `rowHeightRule`, an explicit `contentGrows` included; the Node
+ * session writes the winning rule into each table of the model it returns.
+ */
+export type TableRowHeightRule = 'contentGrows' | 'fixedUnlessSlack';
 
 export interface TableRow {
   /** Row height in EMU */
@@ -508,6 +624,8 @@ export interface TableRow {
 
 export interface TableCell {
   textBody: TextBody | null;
+  /** ECMA-376 §21.1.3.17: cell-owned horizontal overflow; omitted means clip. */
+  horzOverflow?: 'clip' | 'overflow';
   fill: Fill | null;
   /** Default run text colour inherited from the table style (`<a:tcTxStyle>`); hex, no `#`. */
   textColor?: string;
@@ -515,10 +633,10 @@ export interface TableCell {
   borderR: Stroke | null;
   borderT: Stroke | null;
   borderB: Stroke | null;
-  /** Diagonal from top-left to bottom-right */
-  diagonalTL?: Stroke | null;
-  /** Diagonal from top-right to bottom-left */
-  diagonalTR?: Stroke | null;
+  /** Diagonal from top-left to bottom-right (`a:lnTlToBr`). */
+  diagonalTl?: Stroke | null;
+  /** Diagonal from top-right to bottom-left (`a:lnBlToTr`). */
+  diagonalTr?: Stroke | null;
   /** Column span */
   gridSpan: number;
   /** Row span */
@@ -599,11 +717,19 @@ export interface PictureElement {
   /**
    * Border line from `<p:pic><p:spPr><a:ln>` (ECMA-376 §20.1.2.2.24). A
    * `p:pic`'s spPr is `CT_ShapeProperties` (§19.3.1.37), so a picture carries
-   * the same line model as a shape. `null` when there is no `<a:ln>` or it
+   * the same line model as a shape. Absent when there is no `<a:ln>` or it
    * resolves to `<a:noFill/>` (border explicitly suppressed). The border is
-   * stroked along the picture's clip silhouette (roundRect / custGeom / rect).
+   * stroked along the picture's clip silhouette (roundRect / custGeom / rect):
+   * outside it for a flat `p:pic`, centred on it (`alignment: 'ctr'`) for a
+   * `p:sp` with a picture fill.
    */
-  stroke: Stroke | null;
+  stroke?: Stroke | null;
+  /**
+   * `<p:spPr>` fill (a `p:pic`'s spPr is CT_ShapeProperties, §19.3.1.37),
+   * painted inside the picture silhouette BEHIND the blip so it shows through
+   * transparent pixels. Omitted when the spPr has no fill element.
+   */
+  fill?: Fill;
   /**
    * `<p:spPr><a:prstGeom prst="…">` preset name (e.g. `"roundRect"`,
    * `"ellipse"`). ECMA-376 §20.1.9.18: a picture's preset geometry is its clip
@@ -626,7 +752,7 @@ export interface PictureElement {
    * default to 0), so the renderer reads them without a fallback.
    */
   srcRect?: { l: number; t: number; r: number; b: number };
-  /** a:blip > a:alphaModFix@amt as 0..1. Undefined = fully opaque. */
+  /** Legacy model-source opacity. Parsed alphaModFix is baked once by blipEffects. */
   alpha?: number;
   /**
    * ECMA-376 §20.1.8.23 `<a:duotone>` recolour, resolved to its two endpoint
@@ -635,6 +761,12 @@ export interface PictureElement {
    * luminance ramp, and caches the recoloured bitmap under a colour-suffixed key.
    */
   duotone?: Duotone;
+  /**
+   * Ordered CT_Blip effects (§20.1.8.13), including alpha modulation and
+   * independent duotone endpoints. Unsupported entries reject the chain.
+   * Absent for plain pictures and the legacy single-duotone fast path.
+   */
+  blipEffects?: BlipEffect[];
   /**
    * `<p:spPr><a:custGeom>` clipping path. Same `PathCmd` model as
    * `ShapeElement.custGeom` (one entry per `<a:path>`; coords normalized
@@ -664,4 +796,10 @@ export interface PictureElement {
   /** `<a:sp3d>` 3D shape properties (ECMA-376 §20.1.5.12). Parsed but not
    *  rendered in Phase A. */
   sp3d?: Sp3d;
+  /**
+   * Text of a `p:sp` whose fill is `a:blipFill` (ECMA-376 §20.1.8.14). The
+   * picture paints the image; this shape, with no fill, outline or effects,
+   * paints the element's text in the text frame a `p:sp` defines, on top.
+   */
+  textShape?: ShapeElement;
 }

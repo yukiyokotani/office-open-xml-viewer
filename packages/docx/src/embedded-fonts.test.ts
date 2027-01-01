@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { deobfuscateOdttf, unregisterEmbeddedFonts } from '@silurus/ooxml-core';
+import { OoxmlDecodedImageLimitError, deobfuscateOdttf, unregisterEmbeddedFonts } from '@silurus/ooxml-core';
 import { loadEmbeddedFonts } from './embedded-fonts.js';
 import { buildSegments, paragraphMarkLineMetrics, type LayoutTextSeg } from './line-layout.js';
 import { snapshotFontMetrics } from './layout/text.js';
@@ -105,6 +105,8 @@ function metricSfnt(codePageRange1 = 1 << 17): Uint8Array {
   view.setInt16(hheaOffset + 4, 1802);
   view.setInt16(hheaOffset + 6, -455);
   view.setUint16(os2Offset, 1);
+  view.setUint16(os2Offset + 74, 2017);
+  view.setUint16(os2Offset + 76, 619);
   view.setUint32(os2Offset + 78, codePageRange1);
   view.setUint16(cmapOffset + 2, 1);
   view.setUint16(cmapOffset + 4, 3);
@@ -192,12 +194,12 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
       style: 'normal',
     });
     expect(loaded.metrics['unlisted cjk face'].lineHeightRatio)
-      .toBeCloseTo(((1802 + 455) * 1.3) / 2048, 12);
+      .toBeCloseTo(((2017 + 619) * 1.3) / 2048, 12);
     expect(loaded.metrics['unlisted cjk face'].eastAsianLineHeightRatio)
-      .toBeCloseTo(((1802 + 455) * 1.3) / 2048, 12);
+      .toBeCloseTo(((2017 + 619) * 1.3) / 2048, 12);
     const retained = snapshotFontMetrics(loaded.metrics)['unlisted cjk face'];
-    expect(retained.designAscentRatio).toBeCloseTo((1802 + (2257 * 0.3) / 2) / 2048, 12);
-    expect(retained.designDescentRatio).toBeCloseTo((455 + (2257 * 0.3) / 2) / 2048, 12);
+    expect(retained.designAscentRatio).toBeCloseTo((2017 + (2636 * 0.3) / 2) / 2048, 12);
+    expect(retained.designDescentRatio).toBeCloseTo((619 + (2636 * 0.3) / 2) / 2048, 12);
   });
 
   it('keeps code-page line allocation but withholds East-Asian coverage when cmap lacks glyphs', async () => {
@@ -214,7 +216,7 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
 
     expect(loaded.faces).toHaveLength(1);
     expect(loaded.metrics['latin embedded face'].lineHeightRatio)
-      .toBeCloseTo(((1802 + 455) * 1.3) / 2048, 12);
+      .toBeCloseTo(((2017 + 619) * 1.3) / 2048, 12);
     expect(loaded.metrics['latin embedded face'].eastAsianLineHeightRatio).toBeUndefined();
   });
 
@@ -228,6 +230,51 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
       lineHeightRatio: (1802 + 455) / 2048,
       eastAsianLineHeightRatio: (1802 + 455) / 2048,
     });
+  });
+
+  it('keeps the line gap that a face\'s line holds beside the line', async () => {
+    installFontFaceSet();
+    const bytes = metricSfnt(1);
+    new DataView(bytes.buffer).setInt16(12 + 4 * 16 + 54 + 8, 87);
+    const loaded = await loadEmbeddedFonts(modelWith([{
+      fontName: 'Gap Face', style: 'regular', partPath: 'word/fonts/font1.ttf', fontKey: '',
+    }]), async () => bytes);
+    expect(loaded.metrics['gap face']).toMatchObject({
+      designAscentRatio: (1802 + 87) / 2048, lineGapRatio: 87 / 2048,
+    });
+  });
+
+  it.each([
+    ['a Far East', 1 << 17, true],
+    ['an ordinary', 1, false],
+  ] as const)('carries the parsed class of %s face to grid allocation', async (_name, codePages, farEast) => {
+    installFontFaceSet();
+    const loaded = await loadEmbeddedFonts(modelWith([{
+      fontName: 'Classed Face', style: 'regular',
+      partPath: 'word/fonts/font1.ttf', fontKey: '',
+    }]), async () => metricSfnt(codePages));
+    expect(loaded.metrics['classed face']?.farEastCodePage).toBe(farEast);
+    const textService = createTextLayoutService({
+      fonts: createFontResolver([{ ...loaded.routes[0], source: 'embedded' }]),
+      measurer: {
+        fingerprint: 'classed-embedded-face',
+        measure: (request) => ({ advancePt: [...request.text].length * 5, ascentPt: 8, descentPt: 2 }),
+      },
+      fontMetrics: snapshotFontMetrics(loaded.metrics),
+    });
+    const [segment] = buildSegments([{
+      // The fixture's cmap maps CJK ideographs only.
+      type: 'text', text: '国', fontFamily: 'Classed Face', fontFamilyEastAsia: 'Classed Face',
+      fontSize: 10, bold: false, italic: false, underline: false, strikethrough: false,
+    } as DocRun], {
+      pageIndex: 0, totalPages: 1,
+      layoutServices: { text: textService } as unknown as
+        NonNullable<Parameters<typeof buildSegments>[1]['layoutServices']>,
+    }) as LayoutTextSeg[];
+    // Latin whole-cell grid allocation needs a known class of either kind
+    // (segment-builder.ts resolvedLatinGridCellAllocation).
+    expect(segment!.resolvedLatinGridCellAllocation).toBe(true);
+    expect(segment!.resolvedFarEastLineClass).toBe(farEast ? true : undefined);
   });
 
   it('does not lend a subset face line height to an uncovered fallback glyph', async () => {
@@ -257,7 +304,7 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
       layoutServices: { text: textService } as unknown as
         NonNullable<Parameters<typeof buildSegments>[1]['layoutServices']>,
     })[0] as LayoutTextSeg;
-    expect(segment('国').resolvedLineHeightRatio).toBeCloseTo(1.3 * 2257 / 2048, 12);
+    expect(segment('国').resolvedLineHeightRatio).toBeCloseTo(1.3 * 2636 / 2048, 12);
     expect(segment('日').resolvedLineHeightRatio).toBeUndefined();
     expect(segment('日').resolvedEastAsianLineHeightRatio).toBeUndefined();
 
@@ -302,7 +349,7 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
     expect(added).toHaveLength(1);
     expect(loaded.faces).toHaveLength(1);
     expect(loaded.metrics['duplicate face'].lineHeightRatio)
-      .toBeCloseTo(((1802 + 455) * 1.3) / 2048, 12);
+      .toBeCloseTo(((2017 + 619) * 1.3) / 2048, 12);
     expect(loaded.metrics['duplicate face'].eastAsianLineHeightRatio).toBeUndefined();
   });
 
@@ -316,7 +363,6 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
       activeLoads--;
       return face;
     });
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const refs = Array.from({ length: 80 }, (_, index): EmbeddedFontRef => ({
       fontName: `Face ${index}`, style: 'regular',
       partPath: `word/fonts/font${index}.ttf`, fontKey: '',
@@ -338,12 +384,11 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
     expect(activeLoads).toBe(0);
     expect(added).toHaveLength(64);
     expect(loaded.faces).toHaveLength(64);
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('skipped 16 embedded font face(s)'));
+    expect(loaded.diagnostics).toEqual([expect.objectContaining({ code: 'MISSING_RESOURCE', message: expect.stringContaining('Skipped 16 embedded font face(s)') })]);
   });
 
   it('admits faces in document order under the aggregate decoded-byte ceiling', async () => {
     const added = installFontFaceSet();
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const refs = Array.from({ length: 5 }, (_, index): EmbeddedFontRef => ({
       fontName: `Large Face ${index}`, style: 'regular',
       partPath: `word/fonts/large${index}.ttf`, fontKey: '',
@@ -361,7 +406,7 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
     expect(fetchFontBytes).toHaveBeenCalledTimes(5);
     expect(added.map((face) => face.family)).toEqual(loaded.routes.map((route) => route.resolvedFamily));
     expect(loaded.faces).toHaveLength(4);
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('skipped 1 embedded font face(s)'));
+    expect(loaded.diagnostics).toEqual([expect.objectContaining({ code: 'MISSING_RESOURCE', message: expect.stringContaining('Skipped 1 embedded font face(s)') })]);
   });
 
   it('maps a 4-slot font to 4 faces with the correct weight/style descriptors', async () => {
@@ -418,6 +463,24 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
     ]);
   });
 
+  it('registers no face when the load is cancelled while the vert alias session opens', async () => {
+    const added = installFontFaceSet();
+    const refs: EmbeddedFontRef[] = [
+      { fontName: 'Roboto', style: 'regular', partPath: 'word/fonts/font1.ttf', fontKey: '' },
+    ];
+    let cancelled = false;
+    const release = vi.fn();
+    // The opener's own checks pass; destroy() lands after it settles.
+    const opener = async () => {
+      cancelled = true;
+      return { release } as unknown as import('@silurus/ooxml-core').VertAliasSession;
+    };
+    await expect(loadEmbeddedFonts(modelWith(refs), async () => validHeader(), 1, opener, () => cancelled))
+      .rejects.toMatchObject({ name: 'PaginationAbortError' });
+    expect(added).toHaveLength(0);
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it('skips a face whose fetch rejects, keeping the rest', async () => {
     const added = installFontFaceSet();
     const refs: EmbeddedFontRef[] = [
@@ -441,4 +504,12 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
     await loadEmbeddedFonts(modelWith(undefined), fetchSpy);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+});
+
+it('preserves other typed resource-limit errors instead of treating them as malformed fonts', async () => {
+  const error = new OoxmlDecodedImageLimitError('active-decoded-bytes', 1, 2);
+  const model = { embeddedFonts: [{
+    fontName: 'Limited', style: 'regular', partPath: 'font.ttf', fontKey: '',
+  }] } as DocxDocumentModel;
+  await expect(loadEmbeddedFonts(model, async () => { throw error; })).rejects.toBe(error);
 });

@@ -1,22 +1,35 @@
-import { EMU_PER_PX, zoomStepScale, anchoredZoomOffset, nextZoomStep, prevZoomStep, fitScale, type FindHighlightColors, type FindMatch, type FindMatchesOptions, type FindQuery, type HyperlinkTarget, type OoxmlResourceMetrics, type ViewerContextMenuEvent, type ZoomableViewer, openExternalHyperlink, normalizeFindQuery } from '@silurus/ooxml-core';
+import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type FindQuery, normalizeFindQuery, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
+import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
+import { isBackwardSlideJump } from './slide-nav';
 import {
   computeUniformVisibleWindow,
-  resolveItemStartScrollTop,
   type VisibleWindow,
 } from '@silurus/ooxml-core/internal/virtual-scroll';
 import {
   createCanvasElementOutlineLayer,
   CanvasViewerErrorRouter,
-  renderCanvasElementOutline,
   resolveCanvasViewerMode,
   StaticCanvasRenderDispatcher,
   TerminalResourceOwner,
 } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
-import { eventTargetsDataAttributeWithin } from '@silurus/ooxml-core/internal/dom-interaction-boundary';
-import type { ReadOnlyCommentMarginGeometry } from '@silurus/ooxml-core/internal/read-only-comment-decoration';
-import { PptxPresentation, type LoadOptions, type RenderSlideOptions } from './presentation';
-import type { PresentationHandle } from './presentation-handle';
-import type { PptxTextRunInfo } from './renderer';
+import { ScrollViewerShell } from '@silurus/ooxml-core/internal/scroll-viewer-shell';
+import { HighlightLayerController } from '@silurus/ooxml-core/internal/highlight-layer-controller';
+import { BitmapSlotRenderer, type BitmapSlotHooks } from '@silurus/ooxml-core/internal/bitmap-slot-renderer';
+import { MainSlotRenderer } from '@silurus/ooxml-core/internal/main-slot-renderer';
+import { SlotLayerController } from '@silurus/ooxml-core/internal/slot-layer-controller';
+import { ScrollNavigationController } from '@silurus/ooxml-core/internal/scroll-navigation-controller';
+import { DEFAULT_SCROLL_PAGE_SHADOW, ScrollViewportPolicy } from '@silurus/ooxml-core/internal/scroll-viewport-policy';
+import { VisibleUnitEvents } from '@silurus/ooxml-core/internal/visible-unit-events';
+import { ScrollLoadController } from '@silurus/ooxml-core/internal/scroll-load-controller';
+import { DEFAULT_ZOOM_SETTLE_MS, SlotScroller, clearTextLayerPreview, createSlotHost, createCommentSlotLayers } from '@silurus/ooxml-core/internal/slot-scroller';
+import { CommentMarginController } from '@silurus/ooxml-core/internal/comment-margin-controller';
+import { ScrollZoomController } from '@silurus/ooxml-core/internal/scroll-zoom-controller';
+import { SelectionContextController } from '@silurus/ooxml-core/internal/selection-context-controller';
+import { CommentOverlayController } from '@silurus/ooxml-core/internal/comment-overlay-controller';
+import { elementContextAtRender, PptxPresentation, type LoadOptions } from './presentation';
+import { renderExtentsOf } from './table-hit-extents';
+import type { PptxScrollSlot as SlideSlot } from './scroll-slot';
+import { invalidatePptxRenderTarget, type PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
 import { PptxFindController, type PptxMatchLocation } from './find';
 import { buildPptxHighlightLayer } from './find-highlight-layer';
@@ -25,7 +38,6 @@ import {
   readPptxTextSelectionContext,
 } from './selection-context';
 import type {
-  PptxElementBounds,
   PptxElementContext,
   PptxSelectionContext,
   PptxSelectionContextOptions,
@@ -35,37 +47,18 @@ import {
   MAX_ELEMENT_TEXT_CHARACTERS,
 } from './element-selection';
 import type { PptxCommentsOptions } from './comment-margin';
+import type { PptxScrollViewerOptions } from './scroll-viewer-options';
 import { pptxCommentOccurrenceKey } from './comment-occurrence';
-import type { PptxComment } from './types';
 import { renderPptxFocusedSlide } from './focused-view-runtime';
-import {
-  subscribePptxLayout,
-  type PptxLayoutPublication,
-} from './presentation-layout-events';
-import { createPptxLoadingLayer } from './loading-indicator';
+import { PartFailureDelivery, prepareErrorPlaceholder } from '@silurus/ooxml-core/internal/part-failures';
+import { pptxPartFailureLog, type PptxPartFailure } from './part-failures';
+import { PptxScrollLayoutController } from './scroll-layout-controller';
+import { createPptxLoadingIndicator } from './loading-indicator';
+import { PptxScrollMediaController } from './scroll-media-controller';
+import { PptxScrollCommentNavigation } from './scroll-comment-navigation';
+import { countVisible, resolveHiddenSlideDim, type HiddenSlideMode } from './hidden';
+import type { DimOptions } from './types';
 
-/**
- * Debounce window (ms) after the last `setScale` in a zoom burst before the
- * full-resolution settle re-render is dispatched (design §7 "Flicker-free zoom").
- *
- * This is a UI-INTERACTION-FEEL policy constant, NOT an ECMA-376 / ISO-29500
- * value: it exists only so a rapid wheel/pinch gesture (which fires dozens of
- * `setScale` calls) coalesces into a single high-res render at the end instead of
- * re-rendering per tick. Each `setScale` shows an immediate CSS preview (the
- * existing bitmap stretched) and resets this timer; the settle fires once the
- * gesture pauses for `ZOOM_SETTLE_MS`. Lower = snappier but more redundant renders
- * mid-gesture; higher = fewer renders but a longer soft-preview tail. Deliberately
- * duplicated per viewer (a one-line timing constant, not shared logic).
- */
-const ZOOM_SETTLE_MS = 150;
-
-/**
- * Default CSS `box-shadow` painted on every slide canvas — the soft drop shadow a
- * presentation viewer casts under each slide (matches the Examples/recipe look,
- * which the scroll viewer now reproduces with zero config). See
- * {@link PptxScrollViewerOptions.pageShadow}.
- */
-const DEFAULT_PAGE_SHADOW = '0 1px 3px rgba(0,0,0,0.2)';
 const COMMENT_MARGIN_GAP_PX = 12;
 type PptxCommentUiRuntime = typeof import('./comment-ui-runtime.js');
 let pptxCommentUiRuntimePromise: Promise<PptxCommentUiRuntime> | undefined;
@@ -83,198 +76,7 @@ type InternalPptxScrollViewerOptions = PptxScrollViewerOptions & {
   [borrowedPresentationOption]?: PptxPresentation;
 };
 
-/**
- * Options for {@link PptxScrollViewer}. Only the `width` and `dpr` per-slide
- * render knobs apply to this virtualized Viewer; it owns text-run collection,
- * media controls, and hidden-slide dimming itself.
- */
-export interface PptxScrollViewerOptions extends Pick<RenderSlideOptions, 'width' | 'dpr' | 'imageResources'>, LoadOptions {
-  /** Base fit width in CSS px → base zoom scale. Default: the container's width
-   *  at first non-zero layout (design §7/§11 zero-width deferral). */
-  width?: number;
-  /** Vertical gap (px) between consecutive slides. Default 16. */
-  gap?: number;
-  /** Desk padding (px) ABOVE the FIRST slide — the margin a presentation viewer
-   *  leaves between the top of the scroll surface and the first slide. Default:
-   *  `gap` (uniform desk rhythm — the first slide sits the same distance from the
-   *  top as slides sit from each other). Pass `0` for a flush-top layout. */
-  paddingTop?: number;
-  /** Desk padding (px) BELOW the LAST slide — the margin below the final slide.
-   *  Default: `gap`. Pass `0` for a flush-bottom layout. */
-  paddingBottom?: number;
-  /** Desk gutter (px) to the LEFT of the slides — the horizontal margin between
-   *  the left edge of the scroll surface and a slide sitting flush-left (i.e. once
-   *  zoomed wide enough that centering no longer applies). Default: `gap` (uniform
-   *  desk rhythm — the horizontal gutters match the vertical ones). It also shrinks
-   *  the container-derived FIT width so a slide sits inside the gutters at 100%
-   *  (an EXPLICIT `opts.width` is the slide's CSS-width contract and is NOT reduced;
-   *  the gutters still apply around placement). Pass `0` for a flush-left layout. */
-  paddingLeft?: number;
-  /** Desk gutter (px) to the RIGHT of the slides. Default: `gap`. Shrinks the
-   *  container-derived fit width symmetrically with `paddingLeft`. Pass `0` for a
-   *  flush-right layout. */
-  paddingRight?: number;
-  /** Slides kept mounted beyond the viewport on each side. Default 1. */
-  overscan?: number;
-  /** Per-slide transparent text-selection overlay. IX6 — works in BOTH render
-   *  modes: in worker mode the per-run geometry is collected off-thread and
-   *  shipped back beside the slide bitmap, so the overlay is populated identically
-   *  to main mode (no more empty overlay / one-time warning). */
-  enableTextSelection?: boolean;
-  /** Show the built-in read-only comments. Pass options to configure them. Default false. */
-  comments?: boolean | PptxCommentsOptions;
-  /** Enable read-only slide-element selection with a non-editable outline. Default false. */
-  enableElementSelection?: boolean;
-  /** Straight-line hit tolerance in CSS pixels. Default 6. */
-  elementHitTolerance?: number;
-  /** Emits bounded, detached text or element context for read-only AI/MCP use. */
-  onSelectionContextChange?: (context: PptxSelectionContext | null) => void;
-  /**
-   * Called synchronously for a browser `contextmenu` event. The original event
-   * can suppress the native menu; `getContext()` resolves the text or element
-   * context established at the event target.
-   */
-  onContextMenu?: (event: ViewerContextMenuEvent<PptxSelectionContext>) => void;
-  /** CSS backgrounds for ordinary and active in-document search matches. */
-  findHighlightColors?: FindHighlightColors;
-  /**
-   * Enable interactive audio/video playback. When true, mounted slides render
-   * through {@link PptxPresentation.presentSlide} only while they are inside the
-   * real viewport plus {@link mediaOverscan}. Other mounted slides retain static
-   * canvases and selectable text without allocating media blobs or RAF loops.
-   * Default false.
-   */
-  enableMediaPlayback?: boolean;
-  /**
-   * Slides beyond the real viewport that may keep interactive media handles.
-   * Independent from {@link overscan}, so an integration may mount every text
-   * overlay for browser-native Find while media resources stay bounded. Default 1.
-   */
-  mediaOverscan?: number;
-  /** Minimum zoom scale — a DIMENSIONLESS multiplier over the 96-dpi natural
-   *  slide size (10% = 0.1), matching `DocxScrollViewer`. A smaller width-fit
-   *  base remains reachable as the effective minimum. Default 0.1. */
-  zoomMin?: number;
-  /** Maximum zoom scale (dimensionless multiplier, 400% = 4). Default 4. */
-  zoomMax?: number;
-  /** Enable `Ctrl`/`Cmd`+wheel zoom. Default true. */
-  enableZoom?: boolean;
-  /**
-   * Re-fit the presentation to the container width when the container is
-   * resized. Default true. Set false to preserve the current absolute scale,
-   * including an explicit pre-load `setScale(1)`, independently of the viewport
-   * width. Explicit `fitWidth()` and `fitPage()` calls remain available.
-   */
-  refitOnResize?: boolean;
-  /**
-   * CSS `background` shorthand for the scroll surface (the "desk") visible
-   * behind and between slides — the gray a presentation viewer paints around the
-   * slide. Applied to the viewer-owned scroll host. The slides themselves are
-   * always drawn on their own white canvas and are unaffected. Default
-   * `undefined`: the scroll surface stays transparent so the host container's
-   * background shows through (non-breaking).
-   */
-  background?: string;
-  /**
-   * CSS `box-shadow` painted on every slide CANVAS (not the wrapper — the
-   * text-selection overlay must not cast its own shadow). The soft drop shadow a
-   * presentation viewer leaves under each slide.
-   *
-   * - Default (`undefined`): `'0 1px 3px rgba(0,0,0,0.2)'` — the recipe look, so
-   *   the scroll viewer reproduces the Examples appearance with zero config.
-   * - `false`: NO shadow (flat slides).
-   * - A custom string is applied verbatim. A spread-only ring such as
-   *   `'0 0 0 1px #c8ccd0'` gives a crisp 1px BORDER look — and because
-   *   `box-shadow` never affects layout (unlike `border`, which would grow the
-   *   box and shift every offset), a border and a drop shadow are the SAME knob
-   *   here rather than two competing options.
-   */
-  pageShadow?: string | false;
-  /** Fires when the top-most visible slide changes. `topIndex` from
-   *  `computeVisibleRange` (the first slide intersecting the viewport top,
-   *  EXCLUDING overscan). */
-  onVisibleSlideChange?: (topIndex: number, total: number, layoutComplete: boolean) => void;
-  /** IX9 — fires whenever the zoom factor actually changes (`1` = 100% = a slide
-   *  at its natural EMU→px size): from {@link PptxScrollViewer.setScale},
-   *  `zoomIn`/`zoomOut`, `fitWidth`/`fitPage`, a Ctrl/⌘+wheel gesture, or a
-   *  container-resize re-fit (when `refitOnResize` is enabled). Named
-   *  `onScaleChange` to match the single-canvas viewers so all five share one
-   *  notification shape. */
-  onScaleChange?: (scale: number) => void;
-  /** Receives asynchronous Viewer-managed failures that cannot be observed by
-   *  awaiting the method that started them. `load()` failures always reject and
-   *  are not also delivered here. Virtualized per-slot render failures (both
-   *  main `renderSlide` and worker `renderSlideToBitmap` rejections) and
-   *  embedded-media fetch/decode/playback failures invoke it. A failed slide is
-   *  left blank rather than crashing the loop.
-   *  Without an `onError`, failures are logged via `console.error` so they are
-   *  never fully silent. Stable cases can be narrowed with `OoxmlError`,
-   *  `OoxmlResourceLimitError`, or `OoxmlDecodedImageLimitError` re-exported by
-   *  this package. Other failures remain `Error` values; a `code` of
-   *  `parser-crashed` identifies a recognized WASM trap, not a reliably
-   *  classified OOM. */
-  onError?: (err: Error) => void;
-  /**
-   * IX1 (design decision — NOT user-confirmed, integrator may veto). Fires on a
-   * hyperlink click in any mounted slide's text overlay (requires
-   * {@link enableTextSelection}). Default when omitted: external →
-   * {@link openExternalHyperlink} (new tab, sanitised, noopener); internal
-   * slide-jump → {@link scrollToSlide} once the action resolves to a slide index
-   * via {@link PptxPresentation.resolveInternalTarget} (a jump that resolves to
-   * no reachable slide is a safe no-op). When provided, the viewer calls this
-   * instead and takes NO default action.
-   */
-  onHyperlinkClick?: (target: HyperlinkTarget) => void;
-  /** IX1 — master switch for hyperlink interactivity. Default `true`. When
-   *  `false`, the hyperlink machinery is not wired at all: the overlay's link
-   *  spans are non-interactive, so there is no pointer cursor, no title tooltip,
-   *  no default navigation (external new-tab / internal slide jump), and
-   *  `onHyperlinkClick` is never called. Links still render exactly as authored
-   *  but are inert, like plain text. */
-  enableHyperlinks?: boolean;
-}
-
-/** One mounted slide. `canvas` is the drawn slide; `textLayer` the optional
- *  per-slide selection overlay (both render modes — IX6 ships the worker's run
- *  geometry back beside the bitmap). `renderedSlide` guards against
- *  re-rendering a recycled slot for a slide whose render is still in flight. */
-interface SlideSlot {
-  wrapper: HTMLDivElement;
-  canvas: HTMLCanvasElement;
-  textLayer: HTMLDivElement | null;
-  highlightLayer: HTMLDivElement;
-  elementLayer: HTMLDivElement | null;
-  loadingLayer: HTMLSpanElement;
-  commentMarkerLayer: HTMLDivElement | null;
-  commentMargin: HTMLDivElement | null;
-  commentDecorationLayer: HTMLDivElement | null;
-  commentElementBounds: readonly PptxElementBounds[];
-  commentGeometry: ReadOnlyCommentMarginGeometry | null;
-  commentAnchorSlide: number;
-  commentAnchorGeneration: number;
-  /** slide index this slot is currently rendering / has rendered, or -1 when free. */
-  renderedSlide: number;
-  /** The `_scale` at which this slot's on-screen canvas bitmap (and text overlay)
-   *  were last rendered, or -1 when unrendered. The flicker-free CSS preview
-   *  (design §7) stretches that bitmap to the new layout size on `setScale` and
-   *  scales the text overlay by `newScale / renderedScale`; the debounced settle
-   *  re-render then repaints at the new scale and updates this to match. */
-  renderedScale: number;
-  /** Shared single-canvas generation and worker-bitmap ownership primitive. */
-  dispatcher: StaticCanvasRenderDispatcher;
-  /** Interactive media handle for the canvas currently mounted in this slot. */
-  presentationHandle: PresentationHandle | null;
-  /** Whether this slot currently owns or awaits an interactive media handle. */
-  mediaInteractive: boolean;
-  /** Per-slot paint generation across static and interactive canvas ownership. */
-  renderGeneration: number;
-  /**
-   * Per-slot async generation. Unlike the viewer render epoch, this also changes
-   * when a pooled slot is recycled and immediately reused for the same slide
-   * index, so a late presentSlide() result can never attach to the new owner.
-   */
-  presentationGeneration: number;
-}
+export type { PptxScrollViewerOptions } from './scroll-viewer-options';
 
 export class PptxScrollViewer implements ZoomableViewer {
   private readonly _presentationOwner: TerminalResourceOwner<PptxPresentation>;
@@ -283,146 +85,441 @@ export class PptxScrollViewer implements ZoomableViewer {
   private readonly _opts: PptxScrollViewerOptions;
   private readonly _errorRouter: CanvasViewerErrorRouter;
   private readonly _container: HTMLElement;
-  private readonly _wrapper: HTMLDivElement;
-  private readonly _scrollHost: HTMLDivElement;
-  private readonly _spacer: HTMLDivElement;
+  private readonly _shell: ScrollViewerShell;
+  private get _wrapper(): HTMLDivElement { return this._shell.wrapper; }
+  private get _scrollHost(): HTMLDivElement { return this._shell.scrollHost; }
+  private get _spacer(): HTMLDivElement { return this._shell.spacer; }
   /** Resolved render mode. When an engine is borrowed the engine's own `mode`
    *  is authoritative (design §11 — no silent mis-pathing / no probing); an
    *  explicitly conflicting `opts.mode` is rejected at construction. When self-
    *  loading, `opts.mode` decides and `load()` passes it to `PptxPresentation.load`. */
   private _mode: 'main' | 'worker';
 
-  /** Dimensionless zoom multiplier over the 96-dpi natural slide size (mirrors
-   *  `DocxScrollViewer`, whose `_scale` multiplies `widthPt × PT_TO_PX`). The
-   *  natural (1×) slide width in CSS px is `slideEmu / EMU_PER_PX`; the base fit
-   *  sets `_scale` so that natural width maps to the container width, and zoom
-   *  multiplies it further (design §7). */
-  private _scale = 1;
-  /** Whether the base fit scale has been established. Set true the first time
-   *  `relayout()` resolves a positive base scale. We use an explicit flag rather
-   *  than a `_scale === 1` sentinel because a fit scale of exactly 1 is a valid
-   *  established state (a 1× fit would otherwise be re-fit forever). */
-  private _scaleEstablished = false;
-  /**
-   * IX9 F1 — a `setScale` factor requested BEFORE the base fit is established
-   * (pre-load, or a zero-width container), already clamped to
-   * `[zoomMin, zoomMax]`, or `null` when none is pending. The single-canvas
-   * viewers latch a pre-load `setScale` and honour it on the first render; the
-   * scroll viewers used to silently DROP it — the family-unified semantics are
-   * "latch and apply once the layout establishes". `relayout()` applies (and
-   * clears) this right after establishing the base, firing `onScaleChange` at
-   * application time; `getScale()` reports it while pending so the caller sees
-   * the same value a single-canvas viewer would show.
-   */
-  private _pendingScale: number | null = null;
-  /** Live slots keyed by slide index. */
-  private readonly _slots = new Map<number, SlideSlot>();
-  /** Recyclable detached slots (canvas + textLayer reused across slides). */
-  private readonly _free: SlideSlot[] = [];
+  private readonly _viewport = new ScrollViewportPolicy({
+    options: () => this._opts,
+    container: () => this._container,
+    scrollHost: () => this._scrollHost,
+  });
+  private readonly _zoom = new ScrollZoomController({
+    scrollHost: () => this._scrollHost,
+    spacer: () => this._spacer,
+    count: () => this._layoutCount(),
+    zoomMin: () => this._opts.zoomMin ?? 0.1,
+    zoomMax: () => this._opts.zoomMax ?? 4,
+    baseScale: () => this._baseScale(),
+    fitWidthPx: () => this._viewport.fitWidth(),
+    fitContentSize: () => this._pres ? {
+      width: this._pres.slideWidth / EMU_PER_PX,
+      height: this._pres.slideHeight / EMU_PER_PX,
+    } : null,
+    indexAt: (y) => this._positionAtOffset(y),
+    offset: (position) => this._positionOffset(position),
+    height: () => this._uniformSlideHeight,
+    totalHeight: () => this._rangeAt(0, this._viewport.overscan()).totalHeight,
+    recomputeHeights: () => this._recomputeHeights(),
+    syncSpacerWidth: () => this._syncSpacerWidth(),
+    padLeft: () => this._viewport.horizontalPadding().left,
+    invalidateRender: () => { this._renderEpoch++; },
+    preview: () => this._previewVisible(),
+    scheduleSettle: () => this._scheduleSettle(),
+    onScaleChange: (scale) => this._opts.onScaleChange?.(scale),
+    relayout: () => this.relayout(),
+    mountVisible: () => this._mountVisible(),
+    refitOnResize: () => this._opts.refitOnResize !== false,
+  });
+  private get _scale(): number { return this._zoom.scale; }
+  private get _scaleEstablished(): boolean { return this._zoom.established; }
+  private readonly _scroller = new SlotScroller<SlideSlot, VisibleWindow>({
+    spacer: () => this._spacer,
+    count: () => this._layoutCount(),
+    range: () => this._range(),
+    // The window is in layout positions; slots stay keyed by deck slide index.
+    unitAt: (position) => this._slideAt(position),
+    createSlot: () => this._createSlot(),
+    attachSlot: (slot) => this._scrollHost.appendChild(slot.wrapper),
+    resetSlot: (index, slot) => this._resetSlot(index, slot),
+    positionSlot: (index, slot, range) => this._positionSlot(slot, index, range),
+    renderSlot: (index, slot, reportErrors) => this._renderSlot(
+      index, slot,
+      this._opts.enableMediaPlayback === true && this._rangeContains(this._mediaRange(), index),
+      reportErrors,
+    ),
+    previewSlot: (index, slot, range) => this._previewSlot(slot, index, range),
+    settleSlot: (index, slot) => this._settleSlot(index, slot),
+    renderedScale: (slot) => slot.renderedScale,
+    scale: () => this._scale,
+    syncSpacerWidth: () => this._syncSpacerWidth(),
+    onRange: (range) => this._emitVisibleSlideChange(range),
+    // PPTX keeps media handles only near the viewport. Mounted static slides
+    // retain their canvas and can upgrade when the media window reaches them.
+    onNewSlot: (index, slot) => this._redrawSlotComments(index, slot),
+    afterMount: () => { if (this._opts.enableMediaPlayback) this._media.sync(); },
+    awaitInitialRender: (index) => index < this.availableSlideCount,
+    shouldSettle: (index) => !this._opts.enableMediaPlayback || this._rangeContains(this._mediaRange(), index),
+  });
+  private readonly _slots = this._scroller.slots;
+  private readonly _layout = new PptxScrollLayoutController({
+    current: () => this._pres,
+    destroyed: () => this._destroyed,
+    report: (error) => this._reportRenderError(error),
+    reportBackground: (error) => this._errorRouter.reportBackground(
+      error, this._opts.onLayoutComplete !== undefined),
+    wakeComments: () => this._commentNavigation.wake(),
+    resetComments: () => this._commentNavigation.resetLayout(),
+    failComments: () => this._commentNavigation.failLayout(),
+    scanComments: (pres) => this._scanAvailableComments(pres, true),
+    renderAvailable: (pres) => {
+      // Newly published metadata can reveal hidden slides to leave out.
+      this._refreshShownSlides();
+      const mediaRange = this._opts.enableMediaPlayback ? this._mediaRange() : null;
+      for (const [slideIndex, slot] of this._slots) {
+        if (slideIndex >= pres.availableSlideCount || slot.renderedSlide === slideIndex) continue;
+        void this._renderSlot(slideIndex, slot,
+          !!mediaRange && this._rangeContains(mediaRange, slideIndex));
+      }
+    },
+    emitVisible: () => {
+      if (this._scroller.lastRange) this._emitVisibleSlideChange(this._scroller.lastRange);
+    },
+  });
+
+  private readonly _renderHooks = {
+    slots: () => this._slots,
+    epoch: () => this._renderEpoch,
+    scale: () => this._scale,
+    slotIndex: (slot) => slot.renderedSlide,
+    token: (slot) => slot.renderGeneration,
+    nextToken: (slot) => ++slot.renderGeneration,
+    wantRuns: (slot) => !!(this._opts.enableTextSelection && slot.textLayer) || this._findActive,
+    reportError: (error) => this._reportRenderError(error),
+  } satisfies Pick<BitmapSlotHooks<SlideSlot, PptxTextRunInfo>,
+    'slots' | 'epoch' | 'scale' | 'slotIndex' | 'token' | 'nextToken' | 'wantRuns' | 'reportError'>;
+  private readonly _bitmap = new BitmapSlotRenderer<SlideSlot, PptxTextRunInfo>({
+    ...this._renderHooks,
+    inFlight: () => this._scroller.inFlight,
+    destroyed: () => this._destroyed,
+    width: () => this._slideWidthPx(),
+    dpr: () => this._viewport.dpr(),
+    canRetry: (slot) => !(this._opts.enableMediaPlayback && slot.mediaInteractive),
+    render: (slide, canvas, width, dpr, onTextRun) =>
+      renderPptxFocusedSlide(this._pres!, canvas, slide, 'worker', {
+        width, dpr, imageResources: this._opts.imageResources, onTextRun,
+        ...this._dimOption(slide),
+        ...(this._opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this._opts.errorPlaceholder }),
+      }),
+    commitBitmap: (slide, slot, dispatcher, generation, bitmap, width) => {
+      const size = { cssWidth: Math.round(width), cssHeight: Math.round(this._slideHeightPx()) };
+      // Read before the commit, which may consume the bitmap; kept only when
+      // the slot accepts it.
+      const extents = renderExtentsOf(bitmap);
+      const committed = this._opts.enableMediaPlayback
+        ? dispatcher.commitBitmapTo2d(generation, bitmap, size)
+        : dispatcher.commitBitmap(generation, bitmap, size);
+      if (committed) slot.tableExtents = { slide, extents };
+      return committed;
+    },
+    commitRuns: (slide, slot, runs, width, wantedRuns) =>
+      this._commitRenderedRuns(slide, slot, runs, width, wantedRuns, true),
+  });
+  private readonly _main = new MainSlotRenderer<SlideSlot, PptxTextRunInfo>({
+    ...this._renderHooks,
+    render: (slide, canvas, width, dpr, onTextRun, settled) =>
+      renderPptxFocusedSlide(this._pres!, canvas, slide, 'main', {
+        width, dpr,
+        ...(settled ? {} : { imageResources: this._opts.imageResources }),
+        onTextRun,
+        ...this._dimOption(slide),
+        ...(this._opts.errorPlaceholder === undefined ? {} : { errorPlaceholder: this._opts.errorPlaceholder }),
+      }),
+    commitRuns: (slide, slot, runs, canvas, width, wantedRuns, settled) => {
+      // The accepted paint's canvas carries its table extents.
+      slot.tableExtents = { slide, extents: renderExtentsOf(canvas) };
+      this._commitRenderedRuns(slide, slot, runs, width, wantedRuns, settled);
+    },
+    shadow: () => this._pageShadow,
+  });
+  private readonly _media = new PptxScrollMediaController<SlideSlot>({
+    presentation: () => this._pres,
+    slots: () => this._slots,
+    epoch: () => this._renderEpoch,
+    scale: () => this._scale,
+    dpr: () => this._viewport.dpr(),
+    width: () => this._slideWidthPx(),
+    height: () => this._slideHeightPx(),
+    imageResources: () => this._opts.imageResources,
+    errorPlaceholder: () => this._opts.errorPlaceholder,
+    textSelection: () => this._opts.enableTextSelection === true,
+    findActive: () => this._findActive,
+    mediaEnabled: () => this._opts.enableMediaPlayback === true,
+    renderStatic: (slide, slot) => {
+      slot.renderedSlide = -1;
+      void this._renderSlot(slide, slot);
+    },
+    mediaRange: () => this._mediaRange(),
+    rangeContains: (range, slide) => this._rangeContains(range, slide),
+    dim: (slide) => this._dimFor(slide),
+    shadow: () => this._pageShadow,
+    hyperlinkHandler: () => this._hyperlinkHandler(),
+    refreshFindRuns: (slide, runs) => this._highlights.refreshRuns(slide, runs),
+    redrawHighlights: (slide, slot) => this._highlights.redrawSlot(slide, slot),
+    commitComments: (slide, slot) => this._commitSlotComments(slide, slot),
+    clearTextPreview: (layer) => this._clearTextLayerPreview(layer),
+    reportError: (error) => this._reportRenderError(error),
+  });
+  private readonly _commentNavigation = new PptxScrollCommentNavigation<SlideSlot>({
+    presentation: () => this._pres,
+    destroyed: () => this._destroyed,
+    slots: () => this._slots,
+    scale: () => this._scale,
+    scrollPoint: (slide, x, y, options) => {
+      const position = this._positionOf(slide);
+      if (position >= 0) this._navigation.scrollToPoint(position, x, y, options);
+    },
+    reachable: (slide) => {
+      this._refreshShownSlides();
+      return this._positionOf(slide) >= 0;
+    },
+    scrollToSlide: (slide, options) => this.scrollToSlide(slide, options),
+    select: (commentId, slide) => {
+      this._activeCommentId = commentId;
+      this._activeCommentSlide = slide;
+      this._selection.clearElementContext();
+      for (const [mountedSlide, slot] of this._slots) this._redrawSlotComments(mountedSlide, slot);
+      this._selection.emitChange();
+    },
+    ownBackground: (operation) => this._errorRouter.ownBackgroundLifecycle(operation),
+  });
+  private readonly _navigation = new ScrollNavigationController({
+    host: () => this._scrollHost,
+    spacer: () => this._spacer,
+    count: () => this._layoutCount(),
+    established: () => this._scaleEstablished,
+    offset: (position) => this._positionOffset(position),
+    height: () => this._uniformSlideHeight,
+    indexAt: (y) => this._positionAtOffset(y),
+    totalHeight: () => this._rangeAt(0, this._viewport.overscan()).totalHeight,
+    width: () => this._slideWidthPx(),
+    padLeft: () => this._viewport.horizontalPadding().left,
+    padRight: () => this._viewport.horizontalPadding().right,
+    rightRail: () => this._commentMargin.side() === 'right' ? this._commentMargin.extent() : 0,
+    marginOrigin: () => this._commentMargin.originPx,
+    mount: () => this._mountVisible(),
+  });
+  private readonly _selection = new SelectionContextController<PptxSelectionContext, PptxElementContext, PptxPresentation, SlideSlot>({
+    wrapper: () => this._wrapper,
+    scrollHost: () => this._scrollHost,
+    slots: () => this._slots,
+    resource: () => this._pres,
+    destroyed: () => this._destroyed,
+    textSelectionEnabled: () => this._opts.enableTextSelection === true,
+    elementSelectionEnabled: () => this._opts.enableElementSelection === true,
+    textSelected: () => readPptxTextSelectionContext(
+      this._wrapper, this._wrapper.ownerDocument?.getSelection?.() ?? null,
+    ) !== null,
+    getContext: () => this.getSelectionContext(),
+    hitTest: (presentation, slideIndex, xRatio, yRatio, canvasWidth) => {
+      // Grown tables are hit by the render the slide's slot shows.
+      const slot = this._slots.get(slideIndex);
+      return elementContextAtRender(presentation, slideIndex, {
+        x: xRatio * presentation.slideWidth,
+        y: yRatio * presentation.slideHeight,
+      }, {
+        tolerance: this._elementHitTolerance / canvasWidth * presentation.slideWidth,
+        maxTextCharacters: MAX_ELEMENT_TEXT_CHARACTERS,
+      }, slot?.tableExtents?.slide === slideIndex ? slot.tableExtents.extents : undefined);
+    },
+    outline: (presentation, slideIndex, context) => {
+      if (context.slideIndex !== slideIndex) return null;
+      return {
+        x: context.bounds.x / presentation.slideWidth,
+        y: context.bounds.y / presentation.slideHeight,
+        width: context.bounds.width / presentation.slideWidth,
+        height: context.bounds.height / presentation.slideHeight,
+        rotation: context.bounds.rotation,
+      };
+    },
+    onChange: (context) => this._opts.onSelectionContextChange?.(context),
+    onContextMenu: (event, getContext) => this._opts.onContextMenu?.({ originalEvent: event, getContext }),
+    reportError: (error) => this._reportRenderError(error),
+  });
   /** Uniform slide height at the current scale. Keeping the scalar avoids both
    * the document-length height and offset arrays in every scroll query. */
   private _uniformSlideHeight = 0;
-  private _lastRange: VisibleWindow | null = null;
-  private _lastTopIndex = -1;
-  private _lastReportedTotal = -1;
-  private _lastReportedLayoutComplete: boolean | null = null;
-  private _layoutUnsubscribe: (() => void) | null = null;
-  private _scrollListener: (() => void) | null = null;
-  private _selectionChangeListener: (() => void) | null = null;
-  private _selectionContextKey = 'null';
-  private _elementClickListener: ((event: MouseEvent) => void) | null = null;
-  private _contextMenuListener: ((event: MouseEvent) => void) | null = null;
-  private _commentOutsidePointerListener: ((event: PointerEvent) => void) | null = null;
-  private _elementContext: PptxElementContext | null = null;
+  private readonly _visibleEvents = new VisibleUnitEvents(
+    (index, total, complete) => this._opts.onVisibleSlideChange?.(index, total, complete),
+  );
+  private readonly _loader = new ScrollLoadController<PptxPresentation>({
+    name: () => 'PptxScrollViewer',
+    borrowed: () => this._borrowed,
+    borrowedMessage: () => 'PptxScrollViewer.load() is unsupported on a Viewer created by fromPresentation(); ' +
+      'the borrowed presentation is already loaded.',
+    destroyed: () => this._destroyed,
+    owner: () => this._presentationOwner,
+    acquire: (source) => PptxPresentation.load(source, {
+      password: this._opts.password,
+      ...removedUseGoogleFonts(this._opts),
+      fonts: this._opts.fonts,
+      cjkFallback: this._opts.cjkFallback,
+      regionalFormat: this._opts.regionalFormat,
+      maxZipEntryBytes: this._opts.maxZipEntryBytes,
+      resourceLimits: this._opts.resourceLimits,
+      debug: this._opts.debug,
+      onResourceMetrics: this._opts.onResourceMetrics,
+      workerTimeoutMs: this._opts.workerTimeoutMs,
+      wasmUrl: this._opts.wasmUrl,
+      math: this._opts.math,
+      threeD: this._opts.threeD,
+      regionMap: this._opts.regionMap,
+      chartEx: this._opts.chartEx,
+      tiff: this._opts.tiff,
+      mode: this._mode,
+      ...(this._opts.legacyPpt === undefined ? undefined : { legacyPpt: this._opts.legacyPpt }),
+      ...(this._opts.odp === undefined ? undefined : { odp: this._opts.odp }),
+      progressiveLayout: this._opts.progressiveLayout,
+      onLayoutProgress: this._opts.onLayoutProgress,
+      onLayoutPartial: this._opts.onLayoutPartial,
+      onLayoutComplete: this._opts.onLayoutComplete,
+    }),
+    beforeReplace: (previous) => {
+      this._selection.invalidateElementContext(false);
+      this._invalidateFind();
+      this._findActive = false;
+      this._activeCommentId = null;
+      this._activeCommentSlide = null;
+      this._hasComments = false;
+      this._commentScanFrontier = 0;
+      this._commentNavigation.begin();
+      this._partFailureDelivery.attach(null);
+      this._layout.unbind();
+      this._hiddenKnown = [];
+      this._hiddenFrontier = 0;
+      this._skipActive = false;
+      if (previous) {
+        for (const [index, slot] of [...this._slots]) this._recycleSlot(index, slot);
+        this._visibleEvents.resetIndex();
+      }
+    },
+    afterReplace: (pres) => {
+      this._invalidateFind();
+      this._findActive = false;
+      this._activeCommentId = null;
+      this._activeCommentSlide = null;
+      this._hasComments = false;
+      this._commentScanFrontier = 0;
+      this._scanAvailableComments(pres, false);
+      this._layout.bind(pres);
+      this._partFailureDelivery.attach(pptxPartFailureLog(pres));
+    },
+    mountOpeningWindow: async () => {
+      const initialRenders: Promise<void>[] = [];
+      this._relayout(initialRenders);
+      await Promise.all(initialRenders);
+    },
+    selectionChanged: () => this._selection.emitChange(),
+  });
   private _activeCommentId: string | null = null;
   private _activeCommentSlide: number | null = null;
-  private _commentNavigationGeneration = 0;
   private _commentUi: PptxCommentUiRuntime | null = null;
-  private _commentGeometryScheduled = false;
-  private _commentGeometryFrame: number | null = null;
-  private readonly _pendingCommentGeometry = new Map<number, {
-    readonly slot: SlideSlot;
-    readonly connectorsOnly: boolean;
-  }>();
   private _hasComments = false;
-  /** Horizontal origin used only for a reachable left-hand review rail. */
-  private _reviewOriginPx = 0;
+  private readonly _commentMargin = new CommentMarginController({
+    container: () => this._container,
+    scrollHost: () => this._scrollHost,
+    spacer: () => this._spacer,
+    enabled: () => this._commentsEnabled(),
+    cards: () => this._commentsOptions()?.cards !== false,
+    hasDisplayableComments: () => this._hasComments,
+    requestedSide: () => this._commentsOptions()?.side,
+    zoom: () => this._scaleEstablished ? this._scale : 1,
+    gapPx: COMMENT_MARGIN_GAP_PX,
+    widthPx: COMMENT_MARGIN_WIDTH_PX,
+    fontSizePx: COMMENT_MARGIN_FONT_SIZE_PX,
+  });
+  private readonly _layers = new SlotLayerController<SlideSlot>({
+    markerLayer: (slot) => slot.commentMarkerLayer,
+    syncMargin: (margin) => this._commentMargin.syncMargin(margin),
+    marginSide: () => this._commentMargin.side(),
+    marginExtent: () => this._commentMargin.extent(),
+    commentsEnabled: () => this._commentsEnabled(),
+    previewMargin: (margin, ratio) => this._commentUi?.previewReadOnlyCommentMargin(margin, ratio),
+    disposeMargin: (margin) => {
+      this._commentUi?.disposeReadOnlyCommentMargin(margin);
+      if (!this._commentUi) margin.replaceChildren();
+    },
+    disposeDecoration: (layer) => {
+      this._commentUi?.disposeReadOnlyCommentDecoration(layer);
+      if (!this._commentUi) layer.replaceChildren();
+    },
+    redrawOutline: (unit, slot) => this._selection.redrawOutlineForSlot(unit, slot),
+    markerRatio: (ratio) => Math.round(ratio * 1_000_000) / 1_000_000,
+    resetMarkerTransform: () => false,
+    resetDecorationVisibility: () => true,
+  });
+  private readonly _commentOverlay = new CommentOverlayController<SlideSlot>({
+    slots: () => this._slots,
+    scale: () => this._scale,
+    destroyed: () => this._destroyed,
+    ownerWindow: () => this._wrapper.ownerDocument.defaultView,
+    width: () => this._slideWidthPx(),
+    height: () => this._slideHeightPx(),
+    side: () => this._commentMargin.side(),
+    marginExtent: () => this._commentMargin.extent(),
+    connectorOptions: () => this._commentsOptions()?.connectors,
+    runtime: () => this._commentUi,
+    redrawComments: (slide, slot) => this._redrawSlotComments(slide, slot),
+  });
   /** Opening prefix already inspected for authored comments. Progressive
    * presentations make metadata authoritative one slide at a time, so a
    * negative scan is provisional until this frontier reaches slideCount. */
   private _commentScanFrontier = 0;
-  private readonly _layoutWaiters = new Set<() => void>();
-  private _layoutFailed = false;
-  private _elementHitGeneration = 0;
   private readonly _elementHitTolerance: number;
   /** Set by `destroy()`. Async render callbacks (main + worker) check it before
    *  reporting an error so a rejection that lands after teardown is swallowed
    *  rather than surfaced to a `onError` on a dead viewer. */
   private _destroyed = false;
-  /** Worker mode: slide indices whose bitmap render is currently dispatched to the
-   *  engine. Coalesces a scroll storm — we never dispatch a second render for a
-   *  slide whose first is still in flight — and lets us drop slides that scrolled
-   *  out of the window before dispatch (design §11 worker coalescing).
-   *
-   *  T4 ZOOM HAZARD (RESOLVED by the render epoch below): coalescing keys on slide
-   *  INDEX only, with no notion of the scale a dispatch was made at. Once
-   *  `setScale` can change the zoom mid-flight, an in-flight bitmap dispatched at
-   *  the OLD scale can still pass the on-resolution identity check if the SAME
-   *  slot object is re-mounted for slide `i` (the pool reuses slot objects, so
-   *  `_slots.get(i) === slot && slot.renderedSlide === i` can hold for an old
-   *  dispatch), and get painted at the WRONG resolution. We fix this with a render
-   *  epoch (`_renderEpoch`): each dispatch captures the epoch, and on resolution a
-   *  moved epoch ⇒ STALE (close + re-dispatch the live slot). See
-   *  `_renderSlotBitmap`. */
-  private readonly _slideInFlight = new Set<number>();
+  private readonly _partFailureDelivery: PartFailureDelivery<PptxPartFailure>;
   /** Render generation, bumped on every effective `setScale` (and the resize
-   *  re-fit in `_onResize`, which routes through `setScale`). Stamped into each async render
+   *  re-fit in the zoom controller, which routes through `setScale`). Stamped into each async render
    *  dispatch; a resolution whose captured epoch ≠ this value is STALE — its
    *  pixels/geometry are at a superseded scale. Worker path: close the orphan
    *  bitmap + re-dispatch the live slot. Main path: skip the (stale) text-layer
    *  build; the engine's per-canvas token already discards the stale pixels. */
-  private _renderEpoch = 0;
-  /** Pending settle-render timer handle (design §7 mechanism 2). Set by
-   *  `_scheduleSettle` after each `setScale`, reset on the next one so a burst
-   *  dispatches ONE settle at the end, and cleared in `destroy()`. `ReturnType`
-   *  of `setTimeout` (a number in the DOM, a Timeout object in node) so the type
-   *  is host-agnostic. */
-  private _settleTimer: ReturnType<typeof setTimeout> | null = null;
-  private _wheelListener: ((e: WheelEvent) => void) | null = null;
-  /** Gesture-only pointer anchor for the NEXT `setScale`, in scrollHost-viewport
-   *  px (`{ x, y }` from the wheel event, relative to the scroll host's top-left).
-   *  Set by the Ctrl/⌘+wheel handler right before it calls `setScale` so the zoom
-   *  pivots on the cursor ("zoom toward the pointer") in BOTH axes; consumed and
-   *  cleared by `setScale`. `null` for every non-gesture source (the public
-   *  `setScale`, the +/- steppers, `fitWidth`/`fitPage`, the resize re-fit), which
-   *  keep the historical viewport-TOP re-anchor so their behaviour is unchanged. */
-  private _pendingZoomAnchor: { x: number; y: number } | null = null;
-  /** Observes the container so a width change re-fits the base scale. Disconnected
-   *  in `destroy()`. */
-  private _resizeObserver: ResizeObserver | null = null;
-  /** The base fit scale at the last established/re-fit layout. `_onResize` divides
-   *  `_scale` by this to recover the current zoom multiplier so a width change
-   *  re-fits the base while preserving the user's zoom (design §11). */
-  private _prevBase = 0;
-  /** The fit width (px) the base scale was last established at. Lets `_onResize`
-   *  skip the re-fit when only the height changed (a ResizeObserver fires on ANY
-   *  box change, but only a WIDTH change alters the fit-to-width base scale). */
-  private _lastFitWidth = 0;
-  /** Resolved slide-canvas `box-shadow` (design: the recipe drop shadow by
-   *  default). Resolved ONCE with `??` — NOT `||` — so `pageShadow: false`
-   *  survives as the "no shadow" sentinel (a `||` would treat `false` as absent
-   *  and wrongly re-apply the default). Applied by `_applyPageShadow` at EVERY
-   *  canvas-creation site (`_acquireSlot` and the double-buffer spare in
-   *  `_settleSlot`) so a recycled/re-mounted slot and a settle-swapped spare all
-   *  carry it. */
+  private get _renderEpoch(): number { return this._scroller.renderEpoch; }
+  private set _renderEpoch(value: number) { this._scroller.renderEpoch = value; }
+  /** Resolved once so explicit `false` disables the shared slot/spare shadow. */
   private readonly _pageShadow: string | false;
   private readonly _find = new PptxFindController(
     () => this.slideCount,
     (slide) => this._collectSlideRuns(slide),
+    // Find matches exactly the laid-out slides ('skip' leaves hidden ones out).
+    (slide) => this._positionOf(slide) >= 0,
   );
+  private _hiddenMode: HiddenSlideMode = 'show';
+  /** Known hidden deck slides, ascending: every hidden slide below
+   *  {@link _hiddenFrontier}. Grows only as slide metadata is published, so a
+   *  deck without hidden slides never allocates. Tracked only in `'skip'`. */
+  private _hiddenKnown: number[] = [];
+  /** Slides `[0, _hiddenFrontier)` have been inspected for the hidden flag. */
+  private _hiddenFrontier = 0;
+  /** Whether the `'skip'` layout leaves slides out: `'skip'` with at least one
+   *  known hidden slide and at least one shown slide. Otherwise layout
+   *  positions equal deck indices (`'show'`, `'dim'`, no hidden slide, or every
+   *  slide hidden). */
+  private _skipActive = false;
   private _findGeneration = 0;
   private _findActive = false;
-  private _findMeasureCtx: CanvasRenderingContext2D | null | undefined;
+  private readonly _highlights = new HighlightLayerController<SlideSlot, PptxTextRunInfo, PptxMatchLocation>({
+    slots: () => this._slots,
+    active: () => this._findActive,
+    runs: (unit) => this._find.slideRuns(unit),
+    setRuns: (unit, runs) => this._find.setSlideRuns(unit, runs),
+    paint: (unit, slot, runs, measure) => buildPptxHighlightLayer(
+      slot.highlightLayer, runs, this._find.slideHighlights(unit),
+      this._slideWidthPx(), this._slideHeightPx(),
+      measure, this._opts.findHighlightColors,
+    ),
+    reveal: (unit) => this.scrollToSlide(unit),
+    unitOf: (location) => location.slide,
+  });
 
   /**
    * Create a Scroll Viewer that borrows an already-loaded presentation.
@@ -458,14 +555,17 @@ export class PptxScrollViewer implements ZoomableViewer {
     this._container = container;
     this._opts = opts;
     this._errorRouter = new CanvasViewerErrorRouter('PptxScrollViewer', opts.onError);
+    prepareErrorPlaceholder(opts.errorPlaceholder);
+    this._partFailureDelivery = new PartFailureDelivery('PptxScrollViewer', opts.onPartFailure, (failure) => failure.slideIndex);
     const elementHitTolerance = opts.elementHitTolerance ?? 6;
     if (!Number.isFinite(elementHitTolerance) || elementHitTolerance < 0) {
       throw new RangeError('elementHitTolerance must be a finite non-negative number.');
     }
     this._elementHitTolerance = elementHitTolerance;
+    this._hiddenMode = opts.hiddenSlideMode ?? 'show';
     // `??` (not `||`): a caller's explicit `false` must disable the shadow, not
     // fall through to the default.
-    this._pageShadow = opts.pageShadow ?? DEFAULT_PAGE_SHADOW;
+    this._pageShadow = opts.pageShadow ?? DEFAULT_SCROLL_PAGE_SHADOW;
     const borrowedPresentation = (opts as InternalPptxScrollViewerOptions)[borrowedPresentationOption];
     this._borrowed = borrowedPresentation !== undefined;
     if (borrowedPresentation) {
@@ -477,24 +577,18 @@ export class PptxScrollViewer implements ZoomableViewer {
       this._mode = resolveCanvasViewerMode('PptxScrollViewer', opts.mode, undefined);
     }
 
-    // container → wrapper → scrollHost → spacer  (design §6)
-    this._wrapper = document.createElement('div');
-    this._wrapper.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden;';
-    this._scrollHost = document.createElement('div');
-    // Reserve the classic vertical scrollbar gutter before content overflows.
-    // Together with `_fitWidthPx` reading this scrollport's clientWidth, this
-    // prevents a vertical scrollbar from stealing width after the initial fit
-    // and creating a small, unintended horizontal overflow.
-    this._scrollHost.style.cssText = 'position:absolute;inset:0;overflow:auto;';
-    this._scrollHost.style.scrollbarGutter = 'stable';
-    // The "desk" behind/between slides. Undefined ⇒ transparent (container shows
-    // through); slides keep their own white canvas regardless.
-    if (opts.background) this._scrollHost.style.background = opts.background;
-    this._spacer = document.createElement('div');
-    this._spacer.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:0;pointer-events:none;';
-    this._scrollHost.appendChild(this._spacer);
-    this._wrapper.appendChild(this._scrollHost);
-    this._container.appendChild(this._wrapper);
+    this._shell = new ScrollViewerShell(container, {
+      background: opts.background,
+      comments: !!opts.comments,
+      onScroll: () => this._onScroll(),
+      onOutsideComment: () => {
+        if (this._activeCommentId === null) return;
+        this._activeCommentId = null;
+        this._activeCommentSlide = null;
+        for (const [index, slot] of this._slots) this._redrawSlotComments(index, slot);
+        this._selection.emitChange();
+      },
+    });
 
     if (this._commentsEnabled()) {
       void loadPptxCommentUiRuntime().then((commentUi) => {
@@ -504,73 +598,13 @@ export class PptxScrollViewer implements ZoomableViewer {
       }).catch((error) => this._reportRenderError(error));
     }
 
-    if (opts.enableTextSelection && (opts.onSelectionContextChange || opts.enableElementSelection)) {
-      this._selectionChangeListener = () => this._emitSelectionContextChange();
-      this._wrapper.ownerDocument.addEventListener('selectionchange', this._selectionChangeListener);
-    }
-    if (opts.enableElementSelection) {
-      this._elementClickListener = (event) => {
-        void this._onElementClick(event).catch((error) => this._reportRenderError(error));
-      };
-      this._scrollHost.addEventListener('click', this._elementClickListener);
-    }
-    if (opts.onContextMenu) {
-      this._contextMenuListener = (event) => this._onContextMenu(event);
-      this._scrollHost.addEventListener('contextmenu', this._contextMenuListener);
-    }
+    this._selection.bind(!!opts.onSelectionContextChange, !!opts.onContextMenu);
 
-    this._scrollListener = () => this._onScroll();
-    this._scrollHost.addEventListener('scroll', this._scrollListener);
-
-    if (opts.comments) {
-      this._commentOutsidePointerListener = (event) => {
-        if (eventTargetsDataAttributeWithin(event, this._wrapper, 'ooxmlCommentId')) return;
-        if (this._activeCommentId === null) return;
-        this._activeCommentId = null;
-        this._activeCommentSlide = null;
-        for (const [slide, slot] of this._slots) this._redrawSlotComments(slide, slot);
-        this._emitSelectionContextChange();
-      };
-      this._wrapper.ownerDocument.addEventListener('pointerdown', this._commentOutsidePointerListener);
-    }
-
-    // Ctrl/Cmd+wheel zoom (design §7). Bare wheel is left untouched so the
-    // scrollHost scrolls natively. `enableZoom:false` installs no handler at all.
-    // `{ passive: false }` is required because we call preventDefault() to stop
-    // the browser's own ctrl+wheel page zoom.
-    if (this._opts.enableZoom !== false) {
-      this._wheelListener = (e: WheelEvent) => {
-        if (!(e.ctrlKey || e.metaKey)) return; // bare wheel scrolls natively
-        e.preventDefault();
-        if (e.deltaY === 0) return;
-        // Pointer-anchored zoom: pivot on the cursor, not the viewport top. Record
-        // the pointer in scrollHost-viewport px (subtract the host's on-screen
-        // origin) so `setScale` can keep the content point under the cursor fixed.
-        // A malformed event (no clientX/Y) yields a non-finite anchor; drop it so
-        // `setScale` falls back to the historical viewport-top re-anchor.
-        const rect = this._scrollHost.getBoundingClientRect();
-        const ax = e.clientX - rect.left;
-        const ay = e.clientY - rect.top;
-        this._pendingZoomAnchor =
-          Number.isFinite(ax) && Number.isFinite(ay) ? { x: ax, y: ay } : null;
-        this.setScale(zoomStepScale(this._scale, e.deltaY, e.deltaMode));
-      };
-      this._scrollHost.addEventListener('wheel', this._wheelListener as EventListener, {
-        passive: false,
-      });
-    }
-
-    // Re-fit the base scale on a container resize (design §11). A container that
-    // is 0-wide at construction (a common flexbox/tab layout) establishes its
-    // scale on the first non-zero resize — the zero-width deferral is completed
-    // here. `ResizeObserver` may be absent in a non-DOM host; guard for it.
-    if (typeof ResizeObserver !== 'undefined') {
-      this._resizeObserver = new ResizeObserver(() => this._onResize());
-      this._resizeObserver.observe(this._container);
-    }
+    this._zoom.bind(this._container, this._scrollHost, this._opts.enableZoom !== false);
 
     if (this._borrowed) {
-      this._bindLayoutPresentation(borrowedPresentation!);
+      this._layout.bind(borrowedPresentation!);
+      this._partFailureDelivery.attach(pptxPartFailureLog(borrowedPresentation!));
       // A borrowed engine is already loaded, so lay out + mount the first
       // window immediately. relayout() is idempotent and defers under a
       // zero-width container (the resize path re-runs it once width appears).
@@ -578,95 +612,26 @@ export class PptxScrollViewer implements ZoomableViewer {
     }
   }
 
-  /**
-   * Load a PPTX from URL or ArrayBuffer and render the first window.
-   * Unsupported on a Viewer created by {@link fromPresentation}; the caller
-   * already owns the parsed engine.
-   */
   async load(source: string | ArrayBuffer): Promise<void> {
-    if (this._destroyed) throw new Error('PptxScrollViewer is destroyed');
-    if (this._borrowed) {
-      throw new Error(
-        'PptxScrollViewer.load() is unsupported on a Viewer created by fromPresentation(); ' +
-          'the borrowed presentation is already loaded.',
-      );
-    }
-    // SC20 atomic swap: a self-loaded viewer OWNS its engine, so a re-load must
-    // not orphan the previous one.
-    // Retain it locally and free it only after the new engine loads — a FAILED
-    // re-load then keeps the current deck rendered rather than going blank. (The
-    // borrowed path returned above can never reach here, so this only ever frees
-    // an engine we created.)
-    let selectionInvalidated = false;
+    // #1974: a reload stops delivering the committed engine's part failures at
+    // once; the engine committed when it settles is delivered again.
+    const failureLoad = this._partFailureDelivery.beginLoad();
     try {
-      const pres = await this._presentationOwner.replace(() => PptxPresentation.load(source, {
-        password: this._opts.password,
-        useGoogleFonts: this._opts.useGoogleFonts,
-        cjkFallback: this._opts.cjkFallback,
-        maxZipEntryBytes: this._opts.maxZipEntryBytes,
-        resourceLimits: this._opts.resourceLimits,
-        debug: this._opts.debug,
-        onResourceMetrics: this._opts.onResourceMetrics,
-        workerTimeoutMs: this._opts.workerTimeoutMs,
-        wasmUrl: this._opts.wasmUrl,
-        math: this._opts.math,
-        threeD: this._opts.threeD,
-        regionMap: this._opts.regionMap,
-        chartEx: this._opts.chartEx,
-        tiff: this._opts.tiff,
-        mode: this._mode,
-        progressiveLayout: this._opts.progressiveLayout,
-        onLayoutProgress: this._opts.onLayoutProgress,
-        onLayoutPartial: this._opts.onLayoutPartial,
-        onLayoutComplete: this._opts.onLayoutComplete,
-      }), (ownedPresentation) => {
-        // Invalidate before TerminalResourceOwner installs the candidate and
-        // destroys the prior worker, whose pending hit requests reject on close.
-        this._invalidateElementSelection(false);
-        selectionInvalidated = true;
-        this._invalidateFind();
-        this._findActive = false;
-        this._activeCommentId = null;
-        this._activeCommentSlide = null;
-        this._hasComments = false;
-        this._commentScanFrontier = 0;
-        this._beginCommentNavigation();
-        this._unbindLayoutPresentation();
-        if (ownedPresentation) {
-          for (const [idx, slot] of [...this._slots]) this._recycleSlot(idx, slot);
-          this._lastTopIndex = -1;
-        }
-      });
-      if (!pres) return;
-      if (this._destroyed) throw new Error('PptxScrollViewer is destroyed');
-      // A successful reload replaces the selection surface. Retire hit tests
-      // issued against the old engine and notify that its element focus ended.
-      this._invalidateFind();
-      this._findActive = false;
-      this._activeCommentId = null;
-      this._activeCommentSlide = null;
-      this._hasComments = false;
-      this._commentScanFrontier = 0;
-      this._scanAvailableComments(pres, false);
-      this._bindLayoutPresentation(pres);
-      // Lay out + mount the first window now that the engine exists (mirrors the
-      // borrowed-engine path in the constructor). relayout() is idempotent and
-      // defers under a zero-width container — `_onResize` re-runs it once width
-      // appears.
-      const initialRenders: Promise<void>[] = [];
-      this._relayout(initialRenders);
-      await Promise.all(initialRenders);
-    } catch (err) {
-      if (this._destroyed) throw new Error('PptxScrollViewer is destroyed');
-      throw err instanceof Error ? err : new Error(String(err));
+      await this._loader.load(source);
+    } finally {
+      const committed = this._destroyed ? null : this._pres;
+      this._partFailureDelivery.endLoad(failureLoad, committed ? pptxPartFailureLog(committed) : null);
     }
-    // Notify only after the replacement has committed and relayout completed;
-    // consumer callback failures are not presentation/render failures.
-    if (selectionInvalidated && !this._destroyed) this._emitSelectionContextChange();
   }
 
   get slideCount(): number {
     return this._pres?.slideCount ?? 0;
+  }
+
+  /** Slides of the loaded presentation whose part failed to parse (#1974);
+   *  `[]` before load and after destroy. */
+  get partFailures(): readonly PptxPartFailure[] {
+    return this._destroyed ? [] : this._pres?.partFailures ?? [];
   }
 
   /** Number of opening slides currently paintable under progressive layout. */
@@ -698,46 +663,6 @@ export class PptxScrollViewer implements ZoomableViewer {
     return (this._pres!.slideHeight / EMU_PER_PX) * this._scale;
   }
 
-  /** The fit width (px), deferring when the container is unlaid-out. An EXPLICIT
-   *  `opts.width` is the slide's CSS-width contract and is returned UNCHANGED (the
-   *  gutters still apply around placement, not to the width). The container-derived
-   *  default instead targets `containerWidth − padL − padR` so a slide sits INSIDE
-   *  the horizontal gutters at 100%. A non-positive result (gutters wider than the
-   *  container) is treated as unlaid-out — the same deferral as a zero-width box. */
-  private _fitWidthPx(): number {
-    if (this._opts.width && this._opts.width > 0) return this._opts.width;
-    // Fit to the real scrollport, not its outer container: a non-overlay vertical
-    // scrollbar reduces scrollHost.clientWidth but leaves container.clientWidth
-    // unchanged. The container is only a fallback for synthetic / not-yet-laid-
-    // out hosts where the absolutely positioned scrollport still reports zero.
-    const cw = this._scrollHost.clientWidth || this._container.clientWidth;
-    if (cw <= 0) return 0; // 0 ⇒ defer (design §11 zero-width deferral)
-    const { left, right } = this._padH();
-    const available = cw - left - right;
-    if (available <= 0) return 0;
-    // Fit the authored slide itself. Review cards are an adjacent horizontal
-    // surface and may extend the horizontal scroll range, but must never change
-    // slide scale or vertical scroll geometry when progressive metadata reveals
-    // a later comment.
-    return available;
-  }
-
-  private _commentMarginExtent(): number {
-    return this._hasCommentMargin()
-      ? (COMMENT_MARGIN_GAP_PX + COMMENT_MARGIN_WIDTH_PX) * this._commentZoom()
-      : 0;
-  }
-
-  private _hasCommentMargin(): boolean {
-    return this._commentsEnabled() && this._hasComments &&
-      this._commentsOptions()?.cards !== false;
-  }
-
-  /** Comment chrome uses the same absolute zoom as the rendered presentation. */
-  private _commentZoom(): number {
-    return this._scaleEstablished ? this._scale : 1;
-  }
-
   private _commentsEnabled(): boolean {
     return this._opts.comments === true || typeof this._opts.comments === 'object';
   }
@@ -746,30 +671,6 @@ export class PptxScrollViewer implements ZoomableViewer {
     return typeof this._opts.comments === 'object' ? this._opts.comments : undefined;
   }
 
-  private _commentSide(): 'left' | 'right' {
-    const requested = this._commentsOptions()?.side;
-    if (requested === 'left' || requested === 'right') return requested;
-    const computedDirection = this._container.ownerDocument.defaultView?.getComputedStyle?.(
-      this._container,
-    ).direction;
-    const direction = computedDirection || this._container.dir || this._container.style.direction;
-    return direction === 'rtl' ? 'left' : 'right';
-  }
-
-  private _syncCommentMarginGeometry(margin: HTMLDivElement | null): void {
-    if (!margin) return;
-    // An absolutely positioned margin still contributes to native overflow even
-    // when it contains no cards. Keep it out of layout until an authoritative
-    // comment scan says the review surface exists.
-    margin.style.display = this._hasCommentMargin() ? '' : 'none';
-    const zoom = this._commentZoom();
-    const offset = `calc(100% + ${COMMENT_MARGIN_GAP_PX * zoom}px)`;
-    margin.style.left = this._commentSide() === 'right' ? offset : '';
-    margin.style.right = this._commentSide() === 'left' ? offset : '';
-    margin.style.width = `${COMMENT_MARGIN_WIDTH_PX * zoom}px`;
-    margin.style.fontSize = `${COMMENT_MARGIN_FONT_SIZE_PX}px`;
-    margin.dataset.ooxmlCommentZoom = String(zoom);
-  }
 
   /** Inspect only the prefix whose slide metadata is authoritative. When a
    * later publication reveals the first comment, enable the already-present
@@ -797,8 +698,13 @@ export class PptxScrollViewer implements ZoomableViewer {
     // Comment-enabled slots own empty review layers from birth. Revealing later
     // metadata therefore updates only those layers: the painted canvas,
     // dispatcher, slide scale, stride, scrollTop, and spacer height stay intact.
+    // A slide moves only when the rail would not fit beside it.
     this._syncSpacerWidth();
-    for (const [slide, slot] of this._slots) this._redrawSlotComments(slide, slot);
+    const range = this._range();
+    for (const [slide, slot] of this._slots) {
+      this._positionSlot(slot, slide, range);
+      this._redrawSlotComments(slide, slot);
+    }
   }
 
   /** Base scale: the DIMENSIONLESS multiplier that fits the (uniform) slide
@@ -807,7 +713,7 @@ export class PptxScrollViewer implements ZoomableViewer {
    *  PT_TO_PX)`). Returns 0 when the container has no width yet (deferral). */
   private _baseScale(): number {
     if (!this._pres || this._pres.slideCount === 0) return 0;
-    const w = this._fitWidthPx();
+    const w = this._viewport.fitWidth();
     const naturalW = this._pres.slideWidth / EMU_PER_PX;
     if (w <= 0 || naturalW <= 0) return 0;
     return w / naturalW; // dimensionless multiplier over the natural width
@@ -834,36 +740,9 @@ export class PptxScrollViewer implements ZoomableViewer {
    * instead of being routed through the background onError channel. */
   private _relayout(initialRenders?: Promise<void>[]): void {
     if (!this._pres) return;
-    // Establish the base fit scale on the first layout that has a positive
-    // width. Zoom (T4) layers its own multiplier on top of this; here we only
-    // set the base. An explicit `_scaleEstablished` flag (NOT a `_scale === 1`
-    // sentinel) so a legitimate 1× fit is not re-fit on every relayout.
+    this._updateShownSlides();
     if (!this._scaleEstablished) {
-      const base = this._baseScale();
-      if (base > 0) {
-        this._scale = base;
-        this._prevBase = base;
-        this._lastFitWidth = this._fitWidthPx();
-        this._scaleEstablished = true;
-        // IX9 F1: apply a setScale latched BEFORE establishment (pre-load / a
-        // zero-width container), now that the base exists. Applied here — before
-        // heights/spacer/mount below — so the first window renders directly at
-        // the requested factor (no intermediate base-scale frame). `_prevBase`
-        // stays the true base so a later resize re-fit preserves the implied
-        // zoom multiplier. onScaleChange fires at application time (the latch
-        // itself was silent), and only when the pending factor actually moved
-        // the scale off the base fit.
-        if (this._pendingScale !== null) {
-          const pending = this._pendingScale;
-          this._pendingScale = null;
-          if (pending !== this._scale) {
-            this._scale = pending;
-            this._opts.onScaleChange?.(pending);
-          }
-        }
-      } else {
-        return; // container has no width yet — retry on the next resize
-      }
+      if (!this._zoom.establishBase()) return;
     }
     this._recomputeHeights();
     this._syncSpacer();
@@ -875,86 +754,204 @@ export class PptxScrollViewer implements ZoomableViewer {
     this._uniformSlideHeight = this._slideHeightPx();
   }
 
-  private _gap(): number {
-    return this._opts.gap ?? 16;
-  }
-
-  private _overscan(): number {
-    return this._opts.overscan ?? 1;
-  }
-
   /** Media lifecycle window, deliberately independent from text/canvas overscan. */
   private _mediaOverscan(): number {
     return this._opts.mediaOverscan ?? 1;
   }
 
-  /** Desk padding fed to `computeVisibleRange`: `paddingTop`/`paddingBottom`,
-   *  each defaulting to `gap` (uniform rhythm). Resolved here (not stored) to
-   *  mirror `_gap()`/`_overscan()`, and consumed at EVERY `computeVisibleRange`
-   *  call site so the padded offsets are the single source of geometry. */
-  private _pad(): { leading: number; trailing: number } {
-    const gap = this._gap();
-    return { leading: this._opts.paddingTop ?? gap, trailing: this._opts.paddingBottom ?? gap };
+  /** Content offset of a layout position (a deck index unless `'skip'` leaves
+   *  slides out; see {@link _skipActive}). */
+  private _positionOffset(position: number): number {
+    return this._viewport.verticalPadding().leading + position * (this._uniformSlideHeight + this._viewport.gap());
   }
 
-  /** Horizontal desk gutters: `paddingLeft`/`paddingRight`, each defaulting to
-   *  `gap` (uniform rhythm — the horizontal gutters match the vertical padding).
-   *  Consumed by `_fitWidthPx` (to shrink the container-derived fit), by
-   *  `_positionSlot` (the flush-left floor), and by `_syncSpacerWidth` (the spacer
-   *  width). Resolved here (not stored) to mirror `_gap()`/`_pad()`. */
-  private _padH(): { left: number; right: number } {
-    const gap = this._gap();
-    return { left: this._opts.paddingLeft ?? gap, right: this._opts.paddingRight ?? gap };
-  }
-
-  private _slideOffset(index: number): number {
-    return this._pad().leading + index * (this._uniformSlideHeight + this._gap());
-  }
-
-  /** Index of the slide spanning content-offset `y`, preserving the historical
+  /** Layout position spanning content-offset `y`, preserving the historical
    * convention that an inter-slide gap belongs to the preceding slide. */
-  private _slideIndexAtOffset(y: number): number {
+  private _positionAtOffset(y: number): number {
     return computeUniformVisibleWindow(
-      this._pres?.slideCount ?? 0,
+      this._layoutCount(),
       this._uniformSlideHeight,
-      this._gap(),
+      this._viewport.gap(),
       y,
       0,
       0,
-      this._pad(),
+      this._viewport.verticalPadding(),
     ).topIndex;
   }
 
   private _rangeAt(scrollTop: number, overscan: number): VisibleWindow {
     return computeUniformVisibleWindow(
-      this._pres?.slideCount ?? 0,
+      this._layoutCount(),
       this._uniformSlideHeight,
-      this._gap(),
+      this._viewport.gap(),
       scrollTop,
       this._scrollHost.clientHeight,
       overscan,
-      this._pad(),
+      this._viewport.verticalPadding(),
     );
   }
 
   private _range(): VisibleWindow {
-    return this._rangeAt(this._scrollHost.scrollTop, this._overscan());
+    return this._rangeAt(this._scrollHost.scrollTop, this._viewport.overscan());
   }
 
   private _mediaRange(): VisibleWindow {
     return this._rangeAt(this._scrollHost.scrollTop, this._mediaOverscan());
   }
 
+  /** Whether deck slide `index` is laid out inside window `r` (positions). */
   private _rangeContains(r: VisibleWindow, index: number): boolean {
-    return index >= r.start && index <= r.end;
+    const position = this._positionOf(index);
+    return position >= 0 && position >= r.start && position <= r.end;
   }
 
-  private _syncSpacer(): void {
-    const r = this._range();
-    this._lastRange = r;
-    this._spacer.style.height = `${r.totalHeight}px`;
-    this._syncSpacerWidth();
+  /** Number of laid-out slides. */
+  private _layoutCount(): number {
+    const count = this._pres?.slideCount ?? 0;
+    return this._skipActive ? count - this._hiddenKnown.length : count;
   }
+
+  /** Number of known hidden slides below deck index `slide`. */
+  private _hiddenBelow(slide: number): number {
+    const hidden = this._hiddenKnown;
+    let lo = 0;
+    let hi = hidden.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((hidden[mid] as number) < slide) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  /** Deck slide index at a layout position. */
+  private _slideAt(position: number): number {
+    if (!this._skipActive) return position;
+    // The shown slide at `position` is `position + j`, where j counts hidden
+    // slides h_i with h_i - i <= position (h_i - i is non-decreasing).
+    const hidden = this._hiddenKnown;
+    let lo = 0;
+    let hi = hidden.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((hidden[mid] as number) - mid <= position) lo = mid + 1;
+      else hi = mid;
+    }
+    return position + lo;
+  }
+
+  /** Layout position of a deck slide index, `-1` when it is left out. */
+  private _positionOf(slide: number): number {
+    if (!this._skipActive) return slide;
+    const below = this._hiddenBelow(slide);
+    return this._hiddenKnown[below] === slide ? -1 : slide - below;
+  }
+
+  /** `'skip'` target position for deck slide `slide`: the slide itself when
+   *  shown, else the next shown slide after it, else the nearest one before it
+   *  (the `PptxViewer.goToSlide` rule). The shown slides before `slide` are
+   *  exactly the position of the next shown slide at or after it. */
+  private _shownPositionFor(slide: number, backward = false): number {
+    const shownBefore = slide - this._hiddenBelow(slide);
+    // A `previousslide` jump to a hidden slide lands on the nearest shown
+    // slide before it (as `PptxViewer.prevSlide()` does), else the next one.
+    if (backward && this._positionOf(slide) === -1 && shownBefore > 0) return shownBefore - 1;
+    return Math.min(shownBefore, this._layoutCount() - 1);
+  }
+
+  /** Bring the `'skip'` layout up to date with the published slide metadata;
+   *  returns whether the layout changed. Inspects only slides published since
+   *  the last call, so a progressive load costs Θ(slides) in all. A slide whose
+   *  metadata is not published yet counts as shown. */
+  private _updateShownSlides(): boolean {
+    const pres = this._pres;
+    const wasActive = this._skipActive;
+    const hiddenBefore = this._hiddenKnown.length;
+    if (this._hiddenMode === 'skip' && pres) {
+      const known = Math.min(pres.availableSlideCount, pres.slideCount);
+      for (let i = this._hiddenFrontier; i < known; i++) {
+        if (pres.isHidden(i)) this._hiddenKnown.push(i);
+      }
+      this._hiddenFrontier = Math.max(this._hiddenFrontier, known);
+      const hidden = this._hiddenKnown.length;
+      // Every slide hidden: nothing to skip to, so lay out as in 'show'.
+      this._skipActive = hidden > 0 && hidden < pres.slideCount;
+    } else {
+      this._skipActive = false;
+    }
+    return this._skipActive !== wasActive ||
+      (this._skipActive && this._hiddenKnown.length !== hiddenBefore);
+  }
+
+  /** The deck slide at the viewport top and the viewport top's signed offset
+   *  from that slide's top edge (negative in the leading padding, beyond the
+   *  slide height in the following gap). */
+  private _topAnchor(): { slide: number; offset: number } | null {
+    if (!this._pres || !this._scaleEstablished || this._layoutCount() === 0) return null;
+    const top = this._scrollHost.scrollTop;
+    const position = this._positionAtOffset(top);
+    return { slide: this._slideAt(position), offset: top - this._positionOffset(position) };
+  }
+
+  /** Re-lay out after the `'skip'` layout changed, keeping `anchor` (the slide
+   *  that was at the viewport top) in place; a slide that left the layout is
+   *  replaced by the `'skip'` target for it, keeping a leading offset. New
+   *  slots' first renders are collected into `initialRenders` when given. */
+  private _relayoutKeeping(
+    anchor: { slide: number; offset: number } | null,
+    initialRenders?: Promise<void>[],
+  ): void {
+    if (!this._pres) return;
+    if (!anchor || !this._scaleEstablished) {
+      this._relayout(initialRenders);
+      return;
+    }
+    this._recomputeHeights();
+    this._syncSpacer();
+    const position = this._skipActive
+      ? this._shownPositionFor(anchor.slide)
+      : Math.min(anchor.slide, this._layoutCount() - 1);
+    const offset = this._slideAt(position) === anchor.slide ? anchor.offset : Math.min(anchor.offset, 0);
+    const host = this._scrollHost;
+    const maxTop = Math.max(0, this._rangeAt(0, 0).totalHeight - host.clientHeight);
+    host.scrollTop = Math.min(maxTop, Math.max(0, this._positionOffset(position) + offset));
+    this._mountVisible(initialRenders);
+    this._restoreZoomPreview();
+  }
+
+  /** A zoom burst stretches mounted slots until the debounced settle; a mount
+   *  repositions them at the new scale, so re-apply the stretch preview to
+   *  slots still painted at an older scale. Slots mounted fresh paint at the
+   *  current scale and are left alone. */
+  private _restoreZoomPreview(): void {
+    for (const slot of this._slots.values()) {
+      if (slot.renderedScale > 0 && slot.renderedScale !== this._scale) {
+        this._previewVisible();
+        return;
+      }
+    }
+  }
+
+  /** Apply newly known hidden-slide facts (progressive publication, find). */
+  private _refreshShownSlides(): void {
+    if (this._hiddenMode !== 'skip') return;
+    const anchor = this._topAnchor();
+    if (this._updateShownSlides()) this._relayoutKeeping(anchor);
+  }
+
+  /** `'dim'` overlay for a hidden slide, else `undefined`. */
+  private _dimFor(slide: number): DimOptions | undefined {
+    return this._hiddenMode === 'dim' && this._pres?.isHidden(slide)
+      ? resolveHiddenSlideDim(this._opts.hiddenSlideDim)
+      : undefined;
+  }
+
+  private _dimOption(slide: number): { dim?: DimOptions } {
+    const dim = this._dimFor(slide);
+    return dim ? { dim } : {};
+  }
+
+  private _syncSpacer(): void { this._scroller.syncSpacer(); }
 
   /** Horizontal scroll extent: the (uniform deck-wide) slide width plus both
    *  gutters. A spacer NARROWER than the container never creates a scrollbar
@@ -964,20 +961,8 @@ export class PptxScrollViewer implements ZoomableViewer {
    *  and after every scale change (zoom / resize re-fit) so the extent tracks the
    *  current slide px width. */
   private _syncSpacerWidth(): void {
-    const { left, right } = this._padH();
-    const marginExtent = this._commentMarginExtent();
-    const next = this._commentSide() === 'left' ? marginExtent : 0;
-    const delta = next - this._reviewOriginPx;
-    const targetScrollLeft = Math.max(0, this._scrollHost.scrollLeft + delta);
-    // Establish the new native scroll range before applying compensation.
-    // Browsers clamp scrollLeft to the current range at assignment time.
-    this._spacer.style.width = `${this._slideWidthPx() + marginExtent + left + right}px`;
-    if (delta === 0) return;
-    this._reviewOriginPx = next;
-    (this._scrollHost.style as CSSStyleDeclaration & Record<string, string>)[
-      '--ooxml-review-origin-x'
-    ] = `${next}px`;
-    this._scrollHost.scrollLeft = targetScrollLeft;
+    const { left, right } = this._viewport.horizontalPadding();
+    this._commentMargin.syncSpacerWidth(this._slideWidthPx(), left, right);
   }
 
   private _onScroll(): void {
@@ -986,115 +971,24 @@ export class PptxScrollViewer implements ZoomableViewer {
   }
 
   /** Mount/recycle slots for the current visible window. */
-  private _mountVisible(
-    initialRenders?: Promise<void>[],
-    repositionExisting = true,
-  ): void {
-    if (!this._pres || this._pres.slideCount === 0) return;
-    const r = this._range();
-    const mediaRange = this._opts.enableMediaPlayback ? this._mediaRange() : null;
-    this._lastRange = r;
-
-    // Detach slots that left [start, end] into the free pool.
-    for (const [idx, slot] of [...this._slots]) {
-      if (idx < r.start || idx > r.end) {
-        this._recycleSlot(idx, slot);
-      }
-    }
-    // Mount any missing index in the window.
-    for (let i = r.start; i <= r.end; i++) {
-      if (!this._slots.has(i)) {
-        const slot = this._acquireSlot();
-        this._positionSlot(slot, i, r);
-        this._slots.set(i, slot);
-        this._redrawSlotComments(i, slot);
-        const render = this._renderSlot(
-          i,
-          slot,
-          !!mediaRange && this._rangeContains(mediaRange, i),
-          initialRenders === undefined,
-        );
-        // Progressive load resolves once the opening paintable prefix is on
-        // screen. Later mounted slots keep their loading UI and finish from the
-        // presentation's availability wait; they must not hold `load()` open.
-        if (initialRenders && render && i < this.availableSlideCount) initialRenders.push(render);
-      } else if (repositionExisting) {
-        // Re-position (offsets shift after a spacer/height change).
-        this._positionSlot(this._slots.get(i)!, i, r);
-      }
-    }
-    if (mediaRange) this._syncMediaPlayback(mediaRange);
-    // onVisibleSlideChange fires ONLY when the top visible slide actually changes
-    // (change-only latch; `_lastTopIndex` starts at -1 so the first layout fires
-    // once for slide 0). Every mount path — scroll, zoom, resize re-fit, and
-    // scrollToSlide — funnels through here, so navigation never double-fires.
-    this._emitVisibleSlideChange(r);
+  private _mountVisible(initialRenders?: Promise<void>[], repositionExisting = true): void {
+    this._scroller.mount(initialRenders, repositionExisting);
   }
 
-  /** Apply the resolved slide-canvas shadow (design: recipe drop shadow by
-   *  default, `false` ⇒ none). Single source so `_acquireSlot` and the
-   *  double-buffer spare in `_settleSlot` stay in lock-step — a spare that missed
-   *  this would lose the shadow on the settle swap. `box-shadow` never affects
-   *  layout, so this is safe to (re)set on a live/pooled canvas without shifting
-   *  any offset. */
-  private _applyPageShadow(canvas: HTMLCanvasElement): void {
-    if (this._pageShadow !== false) canvas.style.boxShadow = this._pageShadow;
-  }
-
-  private _acquireSlot(): SlideSlot {
-    const reused = this._free.pop();
-    if (reused) {
-      // _recycleSlot already reset renderedSlide to -1 before pooling this slot.
-      this._scrollHost.appendChild(reused.wrapper);
-      return reused;
-    }
-    // `left` is set explicitly per mount by `_positionSlot` (JS centering with a
-    // left-gutter floor), so no CSS auto-centering (`left:0;right:0;margin:0 auto`)
-    // here — it would fight the explicit `left`.
-    const wrapper = document.createElement('div');
-    wrapper.style.cssText = 'position:absolute;';
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'display:block;background:#fff;';
-    this._applyPageShadow(canvas);
-    wrapper.appendChild(canvas);
-    let textLayer: HTMLDivElement | null = null;
-    if (this._opts.enableTextSelection) {
-      textLayer = document.createElement('div');
-      textLayer.style.cssText =
-        'position:absolute;top:0;left:0;width:100%;height:100%;' +
-        'overflow:hidden;pointer-events:none;user-select:text;-webkit-user-select:text;';
-      wrapper.appendChild(textLayer);
-    }
-    const highlightLayer = document.createElement('div');
-    highlightLayer.style.cssText =
-      'position:absolute;top:0;left:0;width:100%;height:100%;' +
-      'overflow:hidden;pointer-events:none;';
-    wrapper.appendChild(highlightLayer);
-    const loadingLayer = createPptxLoadingLayer(document);
-    wrapper.appendChild(loadingLayer);
-    let commentMarkerLayer: HTMLDivElement | null = null;
-    let commentMargin: HTMLDivElement | null = null;
-    let commentDecorationLayer: HTMLDivElement | null = null;
-    if (this._commentsEnabled()) {
-      commentMarkerLayer = document.createElement('div');
-      commentMarkerLayer.style.cssText =
-        'position:absolute;inset:0;overflow:hidden;pointer-events:none;';
-      wrapper.appendChild(commentMarkerLayer);
-      if (this._commentsOptions()?.cards !== false) {
-        commentMargin = document.createElement('div');
-        commentMargin.style.cssText =
-          'position:absolute;top:0;height:100%;box-sizing:border-box;' +
-          'overflow-x:hidden;overflow-y:auto;pointer-events:auto;';
-        this._syncCommentMarginGeometry(commentMargin);
-        if (this._commentsOptions()?.connectors !== undefined) {
-          commentDecorationLayer = document.createElement('div');
-          commentDecorationLayer.style.cssText =
-            'position:absolute;top:0;left:0;overflow:visible;pointer-events:none;';
-          wrapper.appendChild(commentDecorationLayer);
-        }
-        wrapper.appendChild(commentMargin);
-      }
-    }
+  private _createSlot(): SlideSlot {
+    // The common canvas, selection and highlight stack is owned by core.
+    const { wrapper, canvas, textLayer, highlightLayer } = createSlotHost(
+      this._scrollHost, this._opts.enableTextSelection === true, this._pageShadow,
+    );
+    const loadingIndicator = createPptxLoadingIndicator(wrapper);
+    const { markerLayer: commentMarkerLayer, margin: commentMargin, decorationLayer: commentDecorationLayer } =
+      createCommentSlotLayers(
+        wrapper,
+        this._commentsEnabled(),
+        this._commentsOptions()?.cards !== false,
+        this._commentsOptions()?.connectors !== undefined,
+        (margin) => this._commentMargin.syncMargin(margin),
+      );
     const elementLayer = createCanvasElementOutlineLayer(
       wrapper,
       this._opts.enableElementSelection === true,
@@ -1106,7 +1000,7 @@ export class PptxScrollViewer implements ZoomableViewer {
       textLayer,
       highlightLayer,
       elementLayer,
-      loadingLayer,
+      loadingIndicator,
       commentMarkerLayer,
       commentMargin,
       commentDecorationLayer,
@@ -1121,6 +1015,7 @@ export class PptxScrollViewer implements ZoomableViewer {
         this._mode === 'worker' && !this._opts.enableMediaPlayback,
       ),
       presentationHandle: null,
+      tableExtents: undefined,
       mediaInteractive: false,
       renderGeneration: 0,
       presentationGeneration: 0,
@@ -1129,8 +1024,12 @@ export class PptxScrollViewer implements ZoomableViewer {
   }
 
   private _recycleSlot(idx: number, slot: SlideSlot): void {
-    this._slots.delete(idx);
+    this._scroller.recycleSlot(idx, slot);
+  }
+
+  private _resetSlot(_idx: number, slot: SlideSlot): void {
     slot.renderGeneration++;
+    invalidatePptxRenderTarget(slot.canvas);
     // Invalidate pending presentSlide() calls before releasing the current
     // handle. A pending handle destroys itself when it resolves and observes the
     // changed generation.
@@ -1145,39 +1044,12 @@ export class PptxScrollViewer implements ZoomableViewer {
         this._mode === 'worker' && !this._opts.enableMediaPlayback,
       );
     }
-    // Clear the per-slot text overlay so a slot sitting in the free pool holds no
-    // stale spans. buildPptxTextLayer also clears on its next build, but an
-    // unrendered pooled slot never gets that build, and the detached spans would
-    // otherwise linger; drop them here.
-    if (slot.textLayer) {
-      slot.textLayer.innerHTML = '';
-      // Drop any preview transform so a pooled slot re-used for another slide does
-      // not inherit a stale scale() before its overlay is rebuilt.
-      this._clearTextLayerPreview(slot.textLayer);
-    }
-    slot.highlightLayer.innerHTML = '';
-    slot.highlightLayer.style.transform = '';
-    slot.highlightLayer.style.transformOrigin = '';
-    slot.loadingLayer.style.display = 'none';
-    if (slot.commentMarkerLayer) {
-      slot.commentMarkerLayer.replaceChildren();
-      slot.commentMarkerLayer.style.visibility = '';
-    }
-    if (slot.commentMargin) {
-      this._commentUi?.disposeReadOnlyCommentMargin(slot.commentMargin);
-      if (!this._commentUi) slot.commentMargin.replaceChildren();
-      slot.commentMargin.style.visibility = '';
-    }
-    if (slot.commentDecorationLayer) {
-      this._commentUi?.disposeReadOnlyCommentDecoration(slot.commentDecorationLayer);
-      if (!this._commentUi) slot.commentDecorationLayer.replaceChildren();
-      slot.commentDecorationLayer.style.visibility = '';
-    }
+    this._layers.reset(slot);
+    slot.loadingIndicator.setLoading(false);
     slot.commentElementBounds = Object.freeze([]);
     slot.commentGeometry = null;
     slot.commentAnchorSlide = -1;
     slot.commentAnchorGeneration++;
-    renderCanvasElementOutline(slot.elementLayer, null);
     // `_previewSlot` pins an explicit CSS height while stretching the current
     // bitmap during a zoom burst. A slot can leave the visible range before the
     // debounced settle replaces that canvas, so do not carry the old-scale height
@@ -1186,67 +1058,18 @@ export class PptxScrollViewer implements ZoomableViewer {
     slot.canvas.style.height = '';
     slot.renderedSlide = -1;
     slot.renderedScale = -1;
+    slot.tableExtents = undefined;
     slot.wrapper.remove();
-    this._free.push(slot);
   }
 
   private _positionSlot(slot: SlideSlot, i: number, _r: VisibleWindow): void {
     slot.wrapper.dataset.slideIndex = String(i);
-    slot.wrapper.style.top = `${this._slideOffset(i)}px`;
-    const wpx = this._slideWidthPx();
-    slot.wrapper.style.width = `${wpx}px`;
-    slot.wrapper.style.height = `${this._slideHeightPx()}px`;
-    this._syncCommentMarginGeometry(slot.commentMargin);
-    if (slot.commentDecorationLayer) {
-      const marginExtent = this._commentMarginExtent();
-      slot.commentDecorationLayer.style.left = this._commentSide() === 'left'
-        ? `${-marginExtent}px`
-        : '0px';
-      slot.commentDecorationLayer.style.width = `${wpx + marginExtent}px`;
-      slot.commentDecorationLayer.style.height = `${this._slideHeightPx()}px`;
-    }
-    this._redrawElementOutlineForSlot(i, slot);
-    // Horizontal placement (replaces the old CSS `left:0;right:0;margin:0 auto`
-    // auto-centering, which cannot honour a left gutter). Centre the slide in the
-    // scroll viewport, but never let its left edge cross the left gutter: when the
-    // slide is narrower than the viewport it is centred (`(cw − sw)/2 > padL`); once
-    // zoomed wider than the viewport the centre would go negative, so the floor
-    // pins it at `padL` and the overflow scrolls right. Formula deliberately
-    // duplicated per viewer (one line; not hoisted to core).
-    const { left: padL } = this._padH();
-    const authoredLeft = Math.max(padL, (this._scrollHost.clientWidth - wpx) / 2);
-    slot.wrapper.style.left = this._commentSide() === 'left' && this._commentsEnabled()
-      ? `calc(${authoredLeft}px + var(--ooxml-review-origin-x, 0px))`
-      : `${authoredLeft}px`;
+    const { left, right } = this._viewport.horizontalPadding();
+    this._layers.position(i, slot, this._positionOffset(this._positionOf(i)), this._slideWidthPx(), this._slideHeightPx(),
+      this._scrollHost.clientWidth, left, right);
   }
 
-  /** Device-pixel ratio for a render (opts override → window → 1). */
-  private _dpr(): number {
-    return this._opts.dpr ?? (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-  }
-
-  /**
-   * Render slide `i` into `slot`. Routes strictly on the constructor-resolved
-   * `_mode` (design §11 — no probing, no silent mis-pathing): `main` ⇒ paint the
-   * slot's canvas directly via `renderSlide`; `worker` ⇒ transfer an ImageBitmap
-   * from `renderSlideToBitmap`.
-   *
-   * Slot-identity guard: a slot recycled to a DIFFERENT slide while a previous
-   * render is in flight must not repaint the stale slide. `slot.renderedSlide`
-   * tracks the slide this slot is committed to; we stamp it up-front and bail on
-   * resolution if it changed (the engine's own token guard is per-canvas; this is
-   * the viewer's per-slot slide-identity check).
-   *
-   * Render epoch (main path): pixel staleness after a mid-flight `setScale` is
-   * already handled by the engine's per-canvas token (the newer renderSlide on the
-   * same canvas wins) — `setScale` recycles + re-mounts, and the re-mount always
-   * re-dispatches `renderSlide` (renderedSlide reset to -1), so a fresh render is
-   * always issued. But the viewer-side side effects of a STALE resolution — the
-   * text-layer build (its run geometry is at the OLD scale) and the renderedSlide
-   * bookkeeping — must NOT run, or a superseded render would rebuild the overlay
-   * with stale x/y/w/h (the pool reuses slot objects, so the identity check alone
-   * can pass for an old-epoch resolution). We gate them on the captured epoch.
-   */
+  /** Static slot dispatch is owned by core; media remains a PPTX hook. */
   private _renderSlot(
     i: number,
     slot: SlideSlot,
@@ -1264,15 +1087,14 @@ export class PptxScrollViewer implements ZoomableViewer {
       // dispatches only the placeholders that are still mounted.
       slot.renderedSlide = -1;
       slot.mediaInteractive = false;
-      slot.loadingLayer.style.display = 'flex';
+      slot.loadingIndicator.setLoading(true);
       return null;
     }
     slot.renderedSlide = i;
     const renderGeneration = ++slot.renderGeneration;
-    slot.loadingLayer.style.display =
-      i >= this.availableSlideCount && !this.layoutComplete ? 'flex' : 'none';
+    slot.loadingIndicator.setLoading(i >= this.availableSlideCount && !this.layoutComplete);
 
-    const dpr = this._dpr();
+    const dpr = this._viewport.dpr();
     const widthPx = this._slideWidthPx();
     const epoch = this._renderEpoch;
     const scale = this._scale;
@@ -1285,7 +1107,7 @@ export class PptxScrollViewer implements ZoomableViewer {
         i,
         slot,
         renderGeneration,
-        this._renderInteractiveSlot(i, slot, widthPx, dpr, scale, epoch, reportErrors),
+        this._media.renderInteractive(i, slot, widthPx, dpr, scale, epoch, reportErrors),
       );
     }
     slot.mediaInteractive = false;
@@ -1309,60 +1131,8 @@ export class PptxScrollViewer implements ZoomableViewer {
       );
     }
 
-    // Main mode: render straight onto the slot's canvas.
-    const runs: PptxTextRunInfo[] = [];
-    const wantOverlay = !!this._opts.enableTextSelection && !!slot.textLayer;
-    const wantRuns = wantOverlay || this._findActive;
-    const onTextRun = wantRuns ? (r: PptxTextRunInfo) => runs.push(r) : undefined;
-    const canvas = slot.canvas;
-    return this._trackSlotLoading(i, slot, renderGeneration, renderPptxFocusedSlide(this._pres, canvas, i, 'main', {
-      width: widthPx, // this slide's own px width → uniform px-per-EMU scale (§7)
-      dpr,
-      imageResources: this._opts.imageResources,
-      onTextRun,
-    })
-      .then(() => {
-        // Stale if the epoch moved (a setScale rescaled mid-flight — the run
-        // geometry is at the old scale), or a recycle re-purposed this slot for a
-        // different slide / freed it. Either way: skip the (stale) overlay build.
-        // The engine's per-canvas token already discards the superseded pixels.
-        if (
-          renderGeneration !== slot.renderGeneration ||
-          !dispatcher.isCurrent(generation) ||
-          canvas !== slot.canvas ||
-          epoch !== this._renderEpoch ||
-          this._slots.get(i) !== slot ||
-          slot.renderedSlide !== i
-        ) return;
-        // This fresh render defines the scale the on-screen bitmap now lives at,
-        // so a subsequent zoom preview stretches from HERE.
-        slot.renderedScale = scale;
-        if (wantOverlay && slot.textLayer) {
-          // buildPptxTextLayer takes NUMBERS (not strings) for width/height. The
-          // overlay must match the slot's CSS box, NOT the canvas backing store:
-          // renderSlide sets `canvas.width = cssWidth × dpr`, so on a retina (dpr 2)
-          // display the backing store is 2× the CSS box. Passing it would size the
-          // overlay 2× too large (overflowing the wrapper + inflating the scroll
-          // area). Pass the CSS px directly — the uniform slide width/height at the
-          // current scale (rounded).
-          buildPptxTextLayer(slot.textLayer, runs, Math.round(widthPx), Math.round(this._slideHeightPx()), this._hyperlinkHandler(), i);
-        }
-        if (wantRuns) this._refreshFindRuns(i, runs);
-        this._commitSlotComments(i, slot);
-        this._redrawSlotHighlights(i, slot);
-      })
-      .catch((err: unknown) => {
-        const isCurrent =
-          renderGeneration === slot.renderGeneration &&
-          dispatcher.isCurrent(generation) &&
-          canvas === slot.canvas &&
-          epoch === this._renderEpoch &&
-          this._slots.get(i) === slot &&
-          slot.renderedSlide === i;
-        if (!isCurrent) return;
-        if (reportErrors) this._reportRenderError(err);
-        else throw err;
-      }));
+    return this._trackSlotLoading(i, slot, renderGeneration,
+      this._main.render(i, slot, widthPx, dpr, renderGeneration, dispatcher, generation, reportErrors));
   }
 
   private async _trackSlotLoading(
@@ -1379,221 +1149,16 @@ export class PptxScrollViewer implements ZoomableViewer {
         this._slots.get(slideIndex) === slot &&
         slot.renderedSlide === slideIndex
       ) {
-        slot.loadingLayer.style.display = 'none';
+        slot.loadingIndicator.setLoading(false);
       }
     }
-  }
-
-  private _bindLayoutPresentation(presentation: PptxPresentation): void {
-    this._unbindLayoutPresentation();
-    let initial = true;
-    this._layoutUnsubscribe = subscribePptxLayout(
-      presentation,
-      () => ({
-        availableSlides: presentation.availableSlideCount,
-        slideCount: presentation.slideCount,
-        exact: presentation.layoutComplete,
-        complete: presentation.layoutComplete,
-      }),
-      (publication) => {
-        if (initial) {
-          initial = false;
-          return;
-        }
-        this._onLayoutPublication(presentation, publication);
-      },
-      (error) => this._reportRenderError(error),
-    );
-  }
-
-  private _unbindLayoutPresentation(): void {
-    this._layoutUnsubscribe?.();
-    this._layoutUnsubscribe = null;
-    this._layoutFailed = false;
-    this._wakeLayoutWaiters();
-  }
-
-  private _onLayoutPublication(
-    presentation: PptxPresentation,
-    publication: PptxLayoutPublication,
-  ): void {
-    if (this._destroyed || presentation !== this._pres) return;
-    this._wakeLayoutWaiters();
-    if (publication.error !== undefined) {
-      this._layoutFailed = true;
-      this._errorRouter.reportBackground(
-        publication.error,
-        this._opts.onLayoutComplete !== undefined,
-      );
-      return;
-    }
-    this._scanAvailableComments(presentation, true);
-    const mediaRange = this._opts.enableMediaPlayback ? this._mediaRange() : null;
-    for (const [slideIndex, slot] of this._slots) {
-      if (slideIndex >= presentation.availableSlideCount || slot.renderedSlide === slideIndex) continue;
-      void this._renderSlot(
-        slideIndex,
-        slot,
-        !!mediaRange && this._rangeContains(mediaRange, slideIndex),
-      );
-    }
-    if (this._lastRange) this._emitVisibleSlideChange(this._lastRange);
-  }
-
-  private _wakeLayoutWaiters(): void {
-    for (const resolve of this._layoutWaiters) resolve();
-    this._layoutWaiters.clear();
-  }
-
-  /** Supersede pending comment navigation and release availability waits now. */
-  private _beginCommentNavigation(): number {
-    const generation = ++this._commentNavigationGeneration;
-    this._wakeLayoutWaiters();
-    return generation;
-  }
-
-  private async _waitForSlideMetadata(
-    presentation: PptxPresentation,
-    slideIndex: number,
-    generation: number,
-  ): Promise<boolean> {
-    return await this._errorRouter.ownBackgroundLifecycle(async () => {
-      while (
-        !this._destroyed &&
-        generation === this._commentNavigationGeneration &&
-        presentation === this._pres &&
-        slideIndex >= presentation.availableSlideCount &&
-        !presentation.layoutComplete &&
-        !this._layoutFailed
-      ) {
-        await new Promise<void>((resolve) => this._layoutWaiters.add(resolve));
-      }
-      if (this._destroyed || presentation !== this._pres) return false;
-      if (presentation.layoutComplete || this._layoutFailed) {
-        await presentation.waitUntilLayoutComplete?.();
-      }
-      if (generation !== this._commentNavigationGeneration) return false;
-      return slideIndex < presentation.availableSlideCount;
-    });
   }
 
   private _emitVisibleSlideChange(range: VisibleWindow): void {
-    if (!this._pres) return;
-    const total = this._pres.slideCount;
-    const complete = this.layoutComplete;
-    if (
-      range.topIndex === this._lastTopIndex &&
-      total === this._lastReportedTotal &&
-      complete === this._lastReportedLayoutComplete
-    ) return;
-    this._lastTopIndex = range.topIndex;
-    this._lastReportedTotal = total;
-    this._lastReportedLayoutComplete = complete;
-    this._opts.onVisibleSlideChange?.(range.topIndex, total, complete);
-  }
-
-  /**
-   * Render one mounted slot through the stateful media presentation API.
-   *
-   * This path intentionally bypasses bitmaprenderer even for worker-backed
-   * presentations: presentSlide() renders the base off-thread and composites
-   * interactive video on a main-thread 2D canvas. The slot generation closes the
-   * same-index recycle/reload hole that a viewer-wide render epoch cannot detect.
-   */
-  private _renderInteractiveSlot(
-    i: number,
-    slot: SlideSlot,
-    widthPx: number,
-    dpr: number,
-    scale: number,
-    epoch: number,
-    reportErrors = true,
-  ): Promise<void> {
-    if (!this._pres) return Promise.resolve();
-    const generation = ++slot.presentationGeneration;
-    slot.presentationHandle?.destroy();
-    slot.presentationHandle = null;
-    const runs: PptxTextRunInfo[] = [];
-    const wantOverlay = !!this._opts.enableTextSelection && !!slot.textLayer;
-    const wantRuns = wantOverlay || this._findActive;
-    const onTextRun = wantRuns ? (r: PptxTextRunInfo) => runs.push(r) : undefined;
-
-    return this._pres
-      .presentSlide(slot.canvas, i, {
-        width: widthPx,
-        dpr,
-        imageResources: this._opts.imageResources,
-        onTextRun,
-        onError: (error) => {
-          if (generation === slot.presentationGeneration) this._reportRenderError(error);
-        },
-      })
-      .then((handle) => {
-        if (
-          generation !== slot.presentationGeneration ||
-          !slot.mediaInteractive ||
-          epoch !== this._renderEpoch ||
-          this._slots.get(i) !== slot ||
-          slot.renderedSlide !== i
-        ) {
-          handle.destroy();
-          return;
-        }
-        slot.presentationHandle = handle;
-        slot.renderedScale = scale;
-        if (wantOverlay && slot.textLayer) {
-          buildPptxTextLayer(
-            slot.textLayer,
-            runs,
-            Math.round(widthPx),
-            Math.round(this._slideHeightPx()),
-            this._hyperlinkHandler(),
-            i,
-          );
-        }
-        if (wantRuns) this._refreshFindRuns(i, runs);
-        this._commitSlotComments(i, slot);
-        this._redrawSlotHighlights(i, slot);
-      })
-      .catch((err: unknown) => {
-        if (generation !== slot.presentationGeneration) return;
-        if (reportErrors) this._reportRenderError(err);
-        else throw err;
-      });
-  }
-
-  /**
-   * Reconcile stateful media handles against the small media lifecycle range,
-   * independently from the (potentially whole-deck) mounted text range.
-   */
-  private _syncMediaPlayback(mediaRange = this._mediaRange()): void {
-    if (!this._opts.enableMediaPlayback) return;
-    for (const [i, slot] of this._slots) {
-      const shouldBeInteractive = this._rangeContains(mediaRange, i);
-      if (shouldBeInteractive === slot.mediaInteractive) continue;
-      if (shouldBeInteractive) {
-        slot.mediaInteractive = true;
-        // Render onto a spare canvas. A statically-rendered worker slot already
-        // owns a bitmaprenderer context, which cannot be changed to the 2D
-        // context presentSlide() needs.
-        this._settleInteractiveSlot(
-          i,
-          slot,
-          this._slideWidthPx(),
-          this._dpr(),
-          this._scale,
-          this._renderEpoch,
-        );
-      } else {
-        // Stop playback/RAF and invalidate a pending presentSlide immediately.
-        // Keep the last painted canvas and text overlay as the static offscreen
-        // representation; if it becomes active again, the spare-canvas upgrade
-        // redraws it at the current scale.
-        slot.mediaInteractive = false;
-        slot.presentationGeneration++;
-        slot.presentationHandle?.destroy();
-        slot.presentationHandle = null;
-      }
+    // Reported indices stay absolute deck indices in every hidden-slide mode.
+    if (this._pres) {
+      this._visibleEvents.publish(
+        { topIndex: this._slideAt(range.topIndex) }, this._pres.slideCount, this.layoutComplete);
     }
   }
 
@@ -1603,560 +1168,63 @@ export class PptxScrollViewer implements ZoomableViewer {
     this._errorRouter.report(err);
   }
 
-  /**
-   * Worker-mode slot render: dispatch `renderSlideToBitmap`, transfer the result
-   * via a per-slot `bitmaprenderer` context, and manage the ImageBitmap lifecycle.
-   *
-   * Coalescing / drop-stale (design §11):
-   *  - Skip if slide `i` is already in flight (a scroll storm won't double-dispatch).
-   *  - Skip if slide `i` already left the mounted window before dispatch.
-   *  - On resolution, if `slot` is no longer THIS slide's live slot (it recycled to
-   *    another slide, or slide `i` re-mounted onto a DIFFERENT slot while this render
-   *    was in flight), close the orphan bitmap and skip the paint. In that
-   *    re-mount case a live slot for `i` still awaits a render, so once we clear
-   *    the in-flight guard we re-dispatch it — a slide that recycled and re-mounted
-   *    mid-flight must never stay blank.
-   *  - RENDER EPOCH: the dispatch captures `this._renderEpoch`. `setScale` bumps
-   *    the epoch, so a resolution whose captured epoch ≠ the live epoch is STALE
-   *    even when the SAME slot object is still mounted for slide `i` (the pool
-   *    reuses slot objects, so the identity check alone can't catch a zoom that
-   *    happened mid-flight). A moved epoch ⇒ close the orphan + re-dispatch the
-   *    live slot at the new scale, never paint the old-scale bitmap.
-   *
-   * Do NOT pass `dim` or `skipMediaControls` to `renderSlideToBitmap`. The scroll
-   * viewer never dims slides (design §8.2 / Delta 6); passing neither means the
-   * static play-badge renders on media slides (matching `PptxViewer`'s
-   * non-media-playback path) — acceptable for v1.
-   */
-  private async _renderSlotBitmap(
-    i: number,
-    slot: SlideSlot,
-    widthPx: number,
-    dpr: number,
-    scale: number,
+  private _commitRenderedRuns(
+    slide: number, slot: SlideSlot, runs: PptxTextRunInfo[], width: number,
+    wantedRuns: boolean, clearPreview: boolean,
+  ): void {
+    if (slot.textLayer) {
+      if (clearPreview) this._clearTextLayerPreview(slot.textLayer);
+      if (this._opts.enableTextSelection) {
+        buildPptxTextLayer(slot.textLayer, runs,
+          Math.round(width), Math.round(this._slideHeightPx()),
+          this._hyperlinkHandler(), slide);
+      }
+    }
+    if (wantedRuns) this._highlights.refreshRuns(slide, runs);
+    this._commitSlotComments(slide, slot);
+    this._highlights.redrawSlot(slide, slot);
+  }
+
+  private _renderSlotBitmap(
+    i: number, slot: SlideSlot, widthPx: number, dpr: number, scale: number,
     renderGeneration = ++slot.renderGeneration,
-    dispatcher = slot.dispatcher,
-    generation = dispatcher.begin(),
-    reportErrors = true,
+    dispatcher = slot.dispatcher, generation = dispatcher.begin(), reportErrors = true,
   ): Promise<void> {
-    if (this._slideInFlight.has(i)) return; // coalesce: already dispatched
-    // Drop-stale before dispatch: if this slide already scrolled out of the
-    // mounted window, don't dispatch at all.
-    if (this._slots.get(i) !== slot) return;
-    const epoch = this._renderEpoch;
-    this._slideInFlight.add(i);
-    // Capture the actual canvas/context pair at dispatch. A media promotion swaps
-    // slot.canvas to a 2D canvas while this worker bitmap is in flight; reading
-    // the mutable slot fields after await would clear that new interactive canvas.
-    const canvas = slot.canvas;
-    // Whether this invocation actually painted its slot. When it did NOT (stale
-    // epoch or moved identity), the `finally` may need to re-dispatch a live slot.
-    let painted = false;
-    // IX6 — harvest the slide's run geometry alongside the bitmap so the
-    // worker-mode selection overlay is built from the SAME data main mode uses.
-    // The runs ride back beside the bitmap (one round-trip), collected only when
-    // an overlay is actually wanted.
-    const wantOverlay = !!this._opts.enableTextSelection && !!slot.textLayer;
-    const wantRuns = wantOverlay || this._findActive;
-    const runs: PptxTextRunInfo[] = [];
-    try {
-      const bmp = await renderPptxFocusedSlide(this._pres!, canvas, i, 'worker', {
-        width: widthPx,
-        dpr,
-        imageResources: this._opts.imageResources,
-        onTextRun: wantRuns ? (r) => runs.push(r) : undefined,
-      });
-      // Stale if EITHER (a) the epoch moved (a setScale rescaled mid-flight, so
-      // this bitmap is at a superseded resolution — this catches the case where
-      // the SAME slot object is re-mounted for slide `i`, which the identity check
-      // below cannot), or (b) the slot recycled to a different slide / slide `i`
-      // re-mounted onto a DIFFERENT slot. Either way: close + skip the paint.
-      if (
-        renderGeneration !== slot.renderGeneration ||
-        !dispatcher.isCurrent(generation) ||
-        canvas !== slot.canvas ||
-        epoch !== this._renderEpoch ||
-        this._slots.get(i) !== slot ||
-        slot.renderedSlide !== i
-      ) {
-        bmp.close();
-        return;
-      }
-      const size = {
-        // The worker bitmap may be physically downscaled by the shared canvas
-        // area guard. Preserve the requested logical slide box instead of
-        // deriving CSS geometry from that reduced backing store.
-        cssWidth: Math.round(widthPx),
-        cssHeight: Math.round(this._slideHeightPx()),
-      };
-      // Interactive media later paints through `presentSlide()` on the same
-      // pooled canvas, so that canvas must remain a 2D canvas. A browser canvas
-      // cannot switch back from `bitmaprenderer` after the first acquisition.
-      const committed = this._opts.enableMediaPlayback
-        ? dispatcher.commitBitmapTo2d(generation, bmp, size)
-        : dispatcher.commitBitmap(generation, bmp, size);
-      if (!committed) return;
-      // This bitmap now defines the scale the on-screen canvas lives at, so a
-      // later zoom preview stretches from HERE (design §7 renderedScale).
-      slot.renderedScale = scale;
-      // IX6 — build the selection overlay from the runs the worker just shipped.
-      // Reached only past the staleness gate, so the geometry matches THIS paint.
-      // Clear any preview transform first (a settle lands at the current scale, so
-      // the `scale()` from `_previewSlot` is stale) — mirrors the main path. The
-      // overlay is sized to the slot's CSS box (Math.round of the uniform slide
-      // width/height at the current scale), NOT the dpr-scaled backing store.
-      if (slot.textLayer) {
-        this._clearTextLayerPreview(slot.textLayer);
-        if (wantOverlay) {
-          buildPptxTextLayer(
-            slot.textLayer,
-            runs,
-            Math.round(widthPx),
-            Math.round(this._slideHeightPx()),
-            this._hyperlinkHandler(),
-            i,
-          );
-        }
-      }
-      if (wantRuns) this._refreshFindRuns(i, runs);
-      this._commitSlotComments(i, slot);
-      this._redrawSlotHighlights(i, slot);
-      painted = true;
-    } catch (err) {
-      const isCurrent =
-        renderGeneration === slot.renderGeneration &&
-        dispatcher.isCurrent(generation) &&
-        canvas === slot.canvas &&
-        epoch === this._renderEpoch &&
-        this._slots.get(i) === slot &&
-        slot.renderedSlide === i;
-      if (isCurrent) {
-        if (reportErrors) this._reportRenderError(err);
-        else throw err;
-      }
-    } finally {
-      this._slideInFlight.delete(i);
-      // Re-dispatch ONLY when this invocation went stale — a LIVE slot for slide
-      // `i` still awaits a correct render and the reason we didn't paint was
-      // staleness, not a render failure. The two staleness cases:
-      //  - IDENTITY MOVED (`live !== slot`): slide `i` re-mounted onto a DIFFERENT
-      //    slot while we ran (the re-mount's own dispatch was coalesced away by
-      //    the in-flight guard), so the live slot has no render in flight.
-      //  - EPOCH MOVED (`epoch !== this._renderEpoch`): a `setScale` bumped the
-      //    epoch mid-flight, so this bitmap was at a superseded scale. The live
-      //    slot may be the SAME object reused from the pool, which the identity
-      //    test alone would miss — the epoch test catches the same-slot case.
-      // NO RETRY ON PLAIN REJECTION: when the slot is still live at the same epoch
-      // and we simply failed (`renderSlideToBitmap` rejected or the transfer threw),
-      // `!painted` holds but BOTH staleness tests are false, so we do NOT
-      // re-dispatch. Retrying a plain failure would loop unbounded (reject →
-      // re-dispatch → reject → …); the onError contract is that "a failed slide is
-      // left blank" (see PptxScrollViewerOptions.onError), so we leave it blank.
-      // Bounded epoch-then-reject: an epoch-moved re-dispatch captures the NEW
-      // epoch, so if that fresh render then rejects at the still-current epoch,
-      // both tests are false and it stops — no unbounded retry.
-      const live = this._slots.get(i);
-      if (
-        !painted &&
-        live &&
-        (
-          live !== slot ||
-          epoch !== this._renderEpoch ||
-          renderGeneration !== live.renderGeneration ||
-          !dispatcher.isCurrent(generation)
-        ) &&
-        !this._slideInFlight.has(i) &&
-        !this._destroyed &&
-        !(this._opts.enableMediaPlayback && live.mediaInteractive)
-      ) {
-        // live.renderedSlide === i already (set by _renderSlot on mount); the fresh
-        // dispatch runs at the CURRENT epoch/scale via _slideWidthPx(). Keep the
-        // replacement in this Promise chain so load() cannot resolve after a
-        // superseded opening render but before the bitmap that can actually
-        // commit. Fire-and-forget callers retain that behavior at their outer
-        // call site.
-        const nextDispatcher = live.dispatcher;
-        await this._renderSlotBitmap(
-          i,
-          live,
-          this._slideWidthPx(),
-          this._dpr(),
-          this._scale,
-          ++live.renderGeneration,
-          nextDispatcher,
-          nextDispatcher.begin(),
-          reportErrors,
-        );
-      }
-    }
-  }
-
-  /**
-   * Set the absolute (dimensionless) zoom scale — a multiplier over the 96-dpi
-   * natural slide size, matching `DocxScrollViewer` — clamped inline to
-   * `[zoomMin ?? 0.1, zoomMax ?? 4]` (absolute bounds, XlsxViewer convention — NOT
-   * multiples of the base fit; design §3 keeps the clamp in the viewer, not core),
-   * then re-anchor VERTICALLY so the slide currently under the viewport top stays
-   * fixed. A no-op when the clamped scale is unchanged. Called BEFORE the deck is
-   * loaded / the base fit is established, the clamped factor is LATCHED (IX9 F1,
-   * family-unified with the single-canvas viewers) and applied by `relayout()`
-   * once the layout establishes — `onScaleChange` fires then.
-   *
-   * FLICKER-FREE (design §7): this does NOT re-render the visible slides inline.
-   * It shows an immediate CSS preview (stretch the existing bitmaps, scale the
-   * overlays) and DEBOUNCES a full-resolution settle re-render for ZOOM_SETTLE_MS,
-   * so a wheel/pinch burst never blanks a slide and coalesces into one crisp render.
-   *
-   * Re-anchor (written from scratch — XlsxViewer only re-anchors horizontally):
-   * capture `top = topIndex` and the intra-slide fraction `intraFrac` from the
-   * CURRENT range BEFORE rescale; after recomputing heights at the new scale,
-   * `newScrollTop = offsets'[top] + intraFrac × heights'[top]`, clamped to
-   * `[0, totalHeight' − viewportHeight]`. Because a slide's height scales linearly
-   * with `_scale`, the same fractional position maps exactly to the new geometry.
-   *
-   * When the width-fit base is below `zoomMin` (for example a poster-sized slide
-   * in a narrow container), that fit becomes the effective floor. The opening
-   * view already permits the smaller scale, so keeping it reachable avoids a
-   * one-way zoom ratchet after the user zooms in.
-   */
-  setScale(scale: number): void {
-    const zoomMin = this._effectiveZoomMin();
-    const zoomMax = this._opts.zoomMax ?? 4;
-    const next = Math.min(zoomMax, Math.max(zoomMin, scale));
-    // Consume the gesture-only pointer anchor (Ctrl/⌘+wheel set it just above)
-    // FIRST — before every early return — so a gesture whose setScale ends up a
-    // NO-OP (already pinned at zoomMin/zoomMax) or latches pre-establishment can
-    // never leak a stale anchor into a later non-gesture setScale (slider,
-    // steppers, fitWidth/fitPage, resize re-fit, public API), which must keep
-    // the historical viewport-TOP anchoring. `null` for every non-gesture source.
-    const gestureAnchor = this._pendingZoomAnchor;
-    this._pendingZoomAnchor = null;
-    if (!this._pres || this._pres.slideCount === 0 || !this._scaleEstablished) {
-      // IX9 F1 (family-unified pre-load semantics): a setScale before the deck is
-      // loaded / before the base fit is established is LATCHED, not dropped —
-      // matching the single-canvas viewers, which honour a pre-load setScale on
-      // their first render. relayout() applies it right after establishing the
-      // base and fires onScaleChange there (at application time).
-      this._pendingScale = next;
-      return;
-    }
-    if (next === this._scale) return;
-    const prevScale = this._scale;
-    const anchorY = gestureAnchor ? gestureAnchor.y : 0;
-
-    // Capture the VERTICAL anchor from the CURRENT layout, before rescale, as a
-    // (slide index, intra-slide fraction) pair. Anchoring on a slide — not on the
-    // raw scrollTop — is what keeps the re-anchor exact despite the scale-INVARIANT
-    // desk padding and inter-slide gaps (only the slide heights scale, so a whole-
-    // scroll linear rescale would drift by the padding). The point we pin is the
-    // content under the pointer: content-y = scrollTop + anchorY (anchorY 0 ⇒ the
-    // viewport top, the historical behaviour).
-    const scrollTop0 = this._scrollHost.scrollTop;
-    const anchorContentY = scrollTop0 + anchorY;
-    // Which slide does that content-y fall in? `computeVisibleRange` attributes a
-    // point in the trailing gap to the slide ABOVE it, so clamp the fraction to
-    // [0,1] to pin the slide rather than drift into the gap.
-    const top = this._slideIndexAtOffset(anchorContentY);
-    const h0 = this._uniformSlideHeight;
-    let intraFrac = h0 > 0 ? (anchorContentY - this._slideOffset(top)) / h0 : 0;
-    intraFrac = Math.min(1, Math.max(0, intraFrac));
-
-    // HORIZONTAL anchor (gesture only — a non-gesture setScale leaves scrollLeft
-    // untouched, matching the historical behaviour). The slide's left edge sits at
-    // the scale-INVARIANT left gutter `padL` when it overflows the viewport (see
-    // `_positionSlot`): screen-x of content pixel c is `padL + c − scrollLeft`,
-    // so the pointer's offset INTO the scaling region is `x − padL` and the
-    // scroll offset itself already lives in the region's own px.
-    const padL = this._padH().left;
-    const scrollLeft0 = this._scrollHost.scrollLeft || 0;
-
-    // Bump the render epoch BEFORE recycling/re-dispatching so any in-flight
-    // render dispatched at the old scale is recognised as stale on resolution.
-    this._renderEpoch++;
-
-    // Rescale, recompute heights, resize the spacer to the new total height.
-    this._scale = next;
-    this._recomputeHeights();
-    const r1 = this._rangeAt(0, this._overscan());
-    this._spacer.style.height = `${r1.totalHeight}px`;
-    // The slide px width changed with the scale, so the horizontal extent moves too.
-    this._syncSpacerWidth();
-
-    // Pin the same fractional position of the same slide under the pointer (or the
-    // viewport top for a non-gesture zoom): the on-screen y of that content point
-    // must stay at `anchorY`, so newScrollTop = newContentY − anchorY.
-    const maxTop = Math.max(0, r1.totalHeight - this._scrollHost.clientHeight);
-    const newContentY = this._slideOffset(top) + intraFrac * this._uniformSlideHeight;
-    // The leading desk padding is fixed viewport space: none of it scales. If the
-    // anchor is still inside that padding, keep the native scroll offset instead
-    // of snapping to slide 0's offset and hiding the margin after a programmatic
-    // zoom at scrollTop 0.
-    const reanchoredTop = anchorContentY < this._slideOffset(0)
-      ? scrollTop0
-      : newContentY - anchorY;
-    this._scrollHost.scrollTop = Math.min(maxTop, Math.max(0, reanchoredTop));
-
-    // Re-anchor horizontally for a gesture zoom. `padL` is a FIXED (non-scaling)
-    // gutter, so it is subtracted from the ANCHOR only — the scroll offset stays
-    // in NATIVE space with the browser's own [0, maxLeft] clamp. (Shifting the
-    // scroll by ±padL as well would run the fixed gutter through the zoom ratio
-    // and over-compensate by padL·(ratio−1) per step: with `screen = padL + c −
-    // scrollLeft`, pinning c·ratio under the pointer x gives exactly
-    // `scrollLeft' = ratio·(scrollLeft + (x−padL)) − (x−padL)`.) Skipped entirely
-    // for a non-gesture setScale so slider/stepper/API/resize is unchanged.
-    if (gestureAnchor) {
-      const maxLeft = Math.max(0, (this._spacer.offsetWidth || 0) - this._scrollHost.clientWidth);
-      this._scrollHost.scrollLeft = anchoredZoomOffset(
-        scrollLeft0,
-        gestureAnchor.x - padL,
-        prevScale,
-        next,
-        { maxScroll: maxLeft },
-      );
-    }
-
-    // FLICKER-FREE ZOOM (design §7). Do NOT recycle + re-render in-window slots
-    // (that blanks each visible slide to white every tick). Instead:
-    //  1. CSS-PREVIEW the currently-mounted slots at the new geometry — reposition
-    //     the wrapper, stretch the existing canvas bitmap via style.width/height
-    //     (soft but never blank), and scale the text overlay by the ratio between
-    //     the new scale and the scale the overlay was built at.
-    //  2. DEBOUNCE a full-resolution settle re-render: schedule it ZOOM_SETTLE_MS
-    //     after the LAST setScale so a wheel/pinch burst coalesces into one render.
-    this._previewVisible();
-    this._scheduleSettle();
-    // IX9 change notification. Only reached when `next` differs from the prior
-    // scale (early-returned above), so every source — the public setScale, the
-    // ladder steppers, fitWidth/fitPage, Ctrl-wheel, and the _onResize re-fit
-    // (which routes through here) — notifies through this one hook.
-    this._opts.onScaleChange?.(next);
-  }
-
-  // ─── IX9 zoom contract (ZoomableViewer) ───────────────────────────────────
-
-  /** IX9 {@link ZoomableViewer} — the current zoom factor, where `1` = 100% (a
-   *  slide at its natural EMU→px size). This is the viewer's absolute `_scale`
-   *  (`slideWidth/EMU_PER_PX × _scale` is the drawn width), so it reads `1` at
-   *  true 100% and, after the initial fit-to-width, the base fit factor. Before
-   *  the fit is established it reports a latched pre-load `setScale` (IX9 F1) if
-   *  one is pending — matching what a single-canvas viewer would show — else `1`. */
-  getScale(): number {
-    if (this._scaleEstablished) return this._scale;
-    return this._pendingScale ?? 1;
-  }
-
-  /** IX9 {@link ZoomableViewer} — step up to the next rung of the shared zoom
-   *  ladder above the current factor (clamped to `zoomMax` by {@link setScale}). */
-  zoomIn(): void {
-    this.setScale(nextZoomStep(this.getScale()));
-  }
-
-  /** IX9 {@link ZoomableViewer} — step down to the next lower ladder rung. */
-  zoomOut(): void {
-    this.setScale(prevZoomStep(this.getScale(), this._effectiveZoomMin()));
-  }
-
-  /** The configured floor, extended down to the current width fit when needed.
-   * Before layout establishes there is no fit exception, so pre-load requests
-   * retain the documented `[zoomMin, zoomMax]` clamp. */
-  private _effectiveZoomMin(): number {
-    const configured = this._opts.zoomMin ?? 0.1;
-    return this._scaleEstablished && this._prevBase > 0
-      ? Math.min(configured, this._prevBase)
-      : configured;
-  }
-
-  /**
-   * IX9 {@link ZoomableViewer} — fit a slide's WIDTH to the container (the classic
-   * continuous-scroll "fit width"). Sets the scale to the width-fit base for the
-   * current container, then re-anchors + re-renders via {@link setScale}. Defers
-   * (no-op) while the container is unlaid-out. A width fit below `zoomMin`
-   * becomes the effective floor so it remains reachable after later zooms.
-   */
-  fitWidth(): void {
-    this._fit('width');
-  }
-
-  /**
-   * IX9 {@link ZoomableViewer} — fit a WHOLE slide (width and height) inside the
-   * container so one slide is visible without scrolling; takes the tighter of the
-   * width/height fit. Uses the deck-wide (uniform) slide size. Defers while
-   * unlaid-out.
-   */
-  fitPage(): void {
-    this._fit('page');
-  }
-
-  /** Shared fit for {@link fitWidth}/{@link fitPage}: the width-fit factor is the
-   *  established base (`_baseScale`); the page-fit additionally bounds by the
-   *  container height against the (uniform) slide height. Applies via
-   *  {@link setScale} so the flicker-free re-anchor / settle path and
-   *  `onScaleChange` all run. */
-  private _fit(mode: 'width' | 'page'): void {
-    if (!this._pres || this._pres.slideCount === 0) return;
-    const scale = fitScale(
-      {
-        contentWidth: this._pres.slideWidth / EMU_PER_PX,
-        contentHeight: this._pres.slideHeight / EMU_PER_PX,
-        containerWidth: this._fitWidthPx(),
-        containerHeight: this._scrollHost.clientHeight,
-      },
-      mode,
+    return this._bitmap.render(
+      i, slot, widthPx, dpr, scale, renderGeneration, dispatcher, generation, reportErrors,
     );
-    if (scale <= 0) return; // unlaid-out — defer
-    this.setScale(scale);
   }
 
-  /**
-   * CSS preview of the visible window at the current `_scale` (design §7
-   * mechanism 1), WITHOUT re-rendering. Slots leaving the window recycle normally;
-   * slots ENTERING the window mount fresh (rendered at the current scale directly,
-   * so they never need a preview); slots that STAY are repositioned and their
-   * canvas + text overlay are CSS-transformed to the new size (the device buffer
-   * is untouched — that is the whole point: no synchronous clear, no blank frame).
-   */
-  private _previewVisible(): void {
-    if (!this._pres || this._pres.slideCount === 0) return;
-    const r = this._range();
-    const mediaRange = this._opts.enableMediaPlayback ? this._mediaRange() : null;
-    this._lastRange = r;
+  /** Keep the public zoom facade while core owns scale, fit and anchoring. */
+  setScale(scale: number): void { this._zoom.setScale(scale); }
+  getScale(): number { return this._zoom.getScale(); }
+  zoomIn(): void { this._zoom.zoomIn(); }
+  zoomOut(): void { this._zoom.zoomOut(); }
+  fitWidth(): void { this._zoom.fit('width'); }
+  fitPage(): void { this._zoom.fit('page'); }
 
-    // Recycle slots that left [start, end].
-    for (const [idx, slot] of [...this._slots]) {
-      if (idx < r.start || idx > r.end) this._recycleSlot(idx, slot);
-    }
-    // For every index in the window: mount fresh if missing (renders at the current
-    // scale), or CSS-preview if already mounted (no re-render, no device resize).
-    for (let i = r.start; i <= r.end; i++) {
-      const existing = this._slots.get(i);
-      if (!existing) {
-        const slot = this._acquireSlot();
-        this._positionSlot(slot, i, r);
-        this._slots.set(i, slot);
-        this._redrawSlotComments(i, slot);
-        this._renderSlot(i, slot, !!mediaRange && this._rangeContains(mediaRange, i));
-      } else {
-        this._previewSlot(existing, i, r);
-      }
-    }
-    if (mediaRange) this._syncMediaPlayback(mediaRange);
-    // Fire onVisibleSlideChange only when the top slide actually changed.
-    this._emitVisibleSlideChange(r);
-  }
+  private _previewVisible(): void { this._scroller.preview(); }
 
-  /**
-   * CSS-preview a single already-mounted slot at the new geometry (design §7): the
-   * wrapper is repositioned + sized (via `_positionSlot`), the canvas bitmap is
-   * STRETCHED to the new CSS size (no `canvas.width` — the device buffer, and thus
-   * the drawn pixels, are left intact, just scaled by the browser), and the text
-   * overlay is scaled by `newScale / renderedScale` so it tracks the stretched
-   * slide. `renderedScale <= 0` means the slot's first render hasn't resolved yet
-   * (nothing to stretch); the pending render captured the current scale, so it
-   * lands correct and no preview is needed.
-   */
   private _previewSlot(slot: SlideSlot, i: number, r: VisibleWindow): void {
     this._positionSlot(slot, i, r);
-    // Stretch the existing bitmap to the new CSS box (device buffer untouched).
-    slot.canvas.style.width = `${this._slideWidthPx()}px`;
-    slot.canvas.style.height = `${this._slideHeightPx()}px`;
-    if (slot.textLayer && slot.renderedScale > 0) {
-      const ratio = this._scale / slot.renderedScale;
-      slot.textLayer.style.transformOrigin = '0 0';
-      // `_positionSlot` has already grown the wrapper to the new scale. Keep the
-      // overlay's layout box at the dimensions of the bitmap it was built for,
-      // then transform that committed box to the preview size. Leaving it at
-      // 100% here would scale the new wrapper-sized box a second time, briefly
-      // inflating the scroll extent until the crisp render settles.
-      slot.textLayer.style.width = `${this._slideWidthPx() / ratio}px`;
-      slot.textLayer.style.height = `${this._slideHeightPx() / ratio}px`;
-      slot.textLayer.style.transform = `scale(${ratio})`;
-    }
-    if (slot.renderedScale > 0) {
-      const ratio = this._scale / slot.renderedScale;
-      const previewScale = Math.round(ratio * 1_000_000) / 1_000_000;
-      if (slot.commentMargin) this._commentUi?.previewReadOnlyCommentMargin(slot.commentMargin, ratio);
-      for (const marker of slot.commentMarkerLayer?.children ?? []) {
-        if ((marker as HTMLElement).dataset.ooxmlCommentMarker === undefined) continue;
-        (marker as HTMLElement).style.transform = `translate(-50%,-50%) scale(${previewScale})`;
-      }
-      if (slot.commentMarkerLayer) slot.commentMarkerLayer.style.visibility = '';
-      if (slot.commentMargin) slot.commentMargin.style.visibility = '';
-      if (slot.commentDecorationLayer) slot.commentDecorationLayer.style.visibility = '';
-      return;
-    }
-    // No committed geometry exists during the first render, so there is nothing
-    // trustworthy to preview yet.
-    if (slot.commentMarkerLayer) slot.commentMarkerLayer.style.visibility = 'hidden';
-    if (slot.commentMargin) slot.commentMargin.style.visibility = 'hidden';
-    if (slot.commentDecorationLayer) slot.commentDecorationLayer.style.visibility = 'hidden';
+    this._layers.preview(slot, this._slideWidthPx(), this._slideHeightPx(), this._scale);
   }
 
   private _clearTextLayerPreview(layer: HTMLDivElement): void {
-    layer.style.transform = '';
-    layer.style.transformOrigin = '';
-    layer.style.width = '100%';
-    layer.style.height = '100%';
+    clearTextLayerPreview(layer);
   }
 
-  /** (Re)schedule the debounced settle re-render (design §7 mechanism 2). Resets
-   *  the timer on every call so a burst of `setScale` dispatches ONE settle
-   *  ZOOM_SETTLE_MS after the LAST call. Cleared in `destroy()`. */
-  private _scheduleSettle(): void {
-    if (this._settleTimer !== null) clearTimeout(this._settleTimer);
-    this._settleTimer = setTimeout(() => {
-      this._settleTimer = null;
-      this._settleRender();
-    }, ZOOM_SETTLE_MS);
-  }
+  private _scheduleSettle(): void { this._scroller.scheduleSettle(DEFAULT_ZOOM_SETTLE_MS); }
 
-  /** Full-resolution settle re-render of the visible window (design §7 mechanisms
-   *  2+3). Re-renders each mounted slot at the current scale via the double-buffer
-   *  swap (main) / same-canvas transfer (worker). Both modes rebuild the text
-   *  overlay from the fresh render's run geometry (IX6 — worker mode collects the
-   *  runs off-thread via `_renderSlotBitmap`) and clear the preview transform.
-   *  Dispatched at the CURRENT epoch; the existing epoch gate discards it if a
-   *  later `setScale` supersedes it mid-render. */
-  private _settleRender(): void {
-    if (this._destroyed || !this._pres || this._pres.slideCount === 0) return;
-    const mediaRange = this._opts.enableMediaPlayback ? this._mediaRange() : null;
-    for (const [i, slot] of [...this._slots]) {
-      // Whole-deck text mounting must not turn a zoom settle into a whole-deck
-      // media rebuild. Offscreen static canvases keep their CSS preview and are
-      // redrawn through presentSlide only when they enter the bounded media range.
-      if (mediaRange && !this._rangeContains(mediaRange, i)) continue;
-      // Skip slots already at the current scale (a slot that entered the window
-      // during the burst mounted fresh at the current scale — nothing to settle).
-      if (slot.renderedScale === this._scale) continue;
-      this._settleSlot(i, slot);
-    }
-  }
-
-  /**
-   * Settle-render one slot at the current scale (design §7 mechanism 3).
-   *
-   * WORKER: re-dispatch the bitmap render into the SAME canvas. The worker path
-   * sizes the device buffer and `transferFromImageBitmap`s it in ONE synchronous
-   * step (no await between `canvas.width = …` and the transfer), so the browser
-   * never composites an intermediate blank frame — no spare canvas is needed. The
-   * `renderedScale === _scale` gate in `_settleRender` plus the epoch gate inside
-   * `_renderSlotBitmap` keep this correct and idempotent.
-   *
-   * MAIN: `renderSlide` synchronously sets `canvas.width = …` (which CLEARS the
-   * backing store to blank) BEFORE its first await and paints AFTER — so rendering
-   * into the on-screen canvas would flash it white. Render into a SPARE off-DOM
-   * canvas instead; only once it resolves at the current epoch do we swap it into
-   * the wrapper (replacing the old canvas). The old canvas keeps showing the
-   * stretched preview until the instant of the swap — blank-free.
-   */
   private _settleSlot(i: number, slot: SlideSlot): void {
     if (!this._pres) return;
-    const dpr = this._dpr();
+    const dpr = this._viewport.dpr();
     const widthPx = this._slideWidthPx();
     const scale = this._scale;
     const epoch = this._renderEpoch;
 
     if (this._opts.enableMediaPlayback && slot.mediaInteractive) {
-      this._settleInteractiveSlot(i, slot, widthPx, dpr, scale, epoch);
+      this._media.settleInteractive(i, slot, widthPx, dpr, scale, epoch);
       return;
     }
     if (this._opts.enableMediaPlayback) return;
@@ -2166,332 +1234,91 @@ export class PptxScrollViewer implements ZoomableViewer {
       return;
     }
 
-    // Main mode: double-buffer. Render into a spare canvas kept off-DOM. The
-    // spare REPLACES the on-screen canvas on swap, so it must carry the slide
-    // shadow too — otherwise a settle would silently drop it.
-    const spare = document.createElement('canvas');
-    const renderGeneration = ++slot.renderGeneration;
-    spare.style.cssText = 'display:block;background:#fff;';
-    this._applyPageShadow(spare);
-    const spareDispatcher = new StaticCanvasRenderDispatcher(spare, false);
-    const generation = spareDispatcher.begin();
-    const runs: PptxTextRunInfo[] = [];
-    const wantOverlay = !!this._opts.enableTextSelection && !!slot.textLayer;
-    const wantRuns = wantOverlay || this._findActive;
-    const onTextRun = wantRuns ? (r: PptxTextRunInfo) => runs.push(r) : undefined;
-    renderPptxFocusedSlide(this._pres, spare, i, 'main', {
-      width: widthPx,
-      dpr,
-      onTextRun,
-    })
-      .then(() => {
-        // Discard if superseded: a later setScale bumped the epoch (this spare is
-        // at a stale scale), or the slot recycled / moved to another slide. Drop
-        // the spare (it is off-DOM, so GC reclaims it) and do NOT swap.
-        if (
-          renderGeneration !== slot.renderGeneration ||
-          !spareDispatcher.isCurrent(generation) ||
-          epoch !== this._renderEpoch ||
-          this._slots.get(i) !== slot ||
-          slot.renderedSlide !== i
-        ) {
-          spareDispatcher.destroy();
-          return;
-        }
-        // Swap the freshly-painted spare in for the old (stretched-preview) canvas.
-        // The old canvas was the only child that showed content; replacing it in
-        // one DOM op means the screen goes from preview → crisp with no blank tick.
-        const old = slot.canvas;
-        slot.dispatcher.destroy();
-        slot.wrapper.insertBefore(spare, old);
-        old.remove();
-        slot.canvas = spare;
-        slot.dispatcher = spareDispatcher;
-        slot.renderedScale = scale;
-        // Rebuild the overlay at the full resolution and CLEAR the preview
-        // transform (the crisp render no longer needs the scale()).
-        if (slot.textLayer) {
-          this._clearTextLayerPreview(slot.textLayer);
-          if (wantOverlay) {
-            // buildPptxTextLayer takes NUMBERS: pass the CSS box (uniform slide
-            // width/height at the current scale), NOT the retina backing store.
-            buildPptxTextLayer(slot.textLayer, runs, Math.round(widthPx), Math.round(this._slideHeightPx()), this._hyperlinkHandler(), i);
-          }
-        }
-        if (wantRuns) this._refreshFindRuns(i, runs);
-        this._commitSlotComments(i, slot);
-        this._redrawSlotHighlights(i, slot);
-      })
-      .catch((err: unknown) => {
-        if (
-          renderGeneration === slot.renderGeneration &&
-          spareDispatcher.isCurrent(generation) &&
-          epoch === this._renderEpoch &&
-          this._slots.get(i) === slot &&
-          slot.renderedSlide === i
-        ) this._reportRenderError(err);
-        spareDispatcher.destroy();
-      });
+    this._main.settle(i, slot, widthPx, dpr);
   }
 
   /**
-   * Settle an interactive slide onto a spare 2D canvas, then atomically swap it
-   * in and destroy the handle tied to the retired canvas. Pending handles from a
-   * superseded zoom/recycle are destroyed as soon as they resolve.
-   */
-  private _settleInteractiveSlot(
-    i: number,
-    slot: SlideSlot,
-    widthPx: number,
-    dpr: number,
-    scale: number,
-    epoch: number,
-  ): void {
-    if (!this._pres) return;
-    const generation = ++slot.presentationGeneration;
-    const spare = document.createElement('canvas');
-    spare.style.cssText = 'display:block;background:#fff;';
-    this._applyPageShadow(spare);
-    const runs: PptxTextRunInfo[] = [];
-    const wantOverlay = !!this._opts.enableTextSelection && !!slot.textLayer;
-    const wantRuns = wantOverlay || this._findActive;
-    const onTextRun = wantRuns ? (r: PptxTextRunInfo) => runs.push(r) : undefined;
-
-    this._pres
-      .presentSlide(spare, i, {
-        width: widthPx,
-        dpr,
-        onTextRun,
-        onError: (error) => {
-          if (generation === slot.presentationGeneration) this._reportRenderError(error);
-        },
-      })
-      .then((handle) => {
-        if (
-          generation !== slot.presentationGeneration ||
-          !slot.mediaInteractive ||
-          epoch !== this._renderEpoch ||
-          this._slots.get(i) !== slot ||
-          slot.renderedSlide !== i
-        ) {
-          handle.destroy();
-          return;
-        }
-
-        const oldCanvas = slot.canvas;
-        const oldHandle = slot.presentationHandle;
-        slot.dispatcher.destroy();
-        slot.wrapper.insertBefore(spare, oldCanvas);
-        oldCanvas.remove();
-        slot.canvas = spare;
-        slot.dispatcher = new StaticCanvasRenderDispatcher(spare, false);
-        slot.presentationHandle = handle;
-        slot.renderedScale = scale;
-        oldHandle?.destroy();
-
-        if (slot.textLayer) {
-          this._clearTextLayerPreview(slot.textLayer);
-          if (wantOverlay) {
-            buildPptxTextLayer(
-              slot.textLayer,
-              runs,
-              Math.round(widthPx),
-              Math.round(this._slideHeightPx()),
-              this._hyperlinkHandler(),
-              i,
-            );
-          }
-        }
-        if (wantRuns) this._refreshFindRuns(i, runs);
-        this._commitSlotComments(i, slot);
-        this._redrawSlotHighlights(i, slot);
-      })
-      .catch((err: unknown) => {
-        if (generation === slot.presentationGeneration) this._reportRenderError(err);
-      });
-  }
-
-  /**
-   * Scroll so slide `index`'s top edge sits at the viewport top. Clamps `index` to
-   * `[0, slideCount-1]` (the pager convention) and the resulting scrollTop to
-   * `[0, totalHeight − viewportHeight]` so the last slides don't scroll past the
-   * end. Fractional item-start targets are rounded forward to a whole CSS pixel
-   * so an integer-quantizing scroll surface cannot land on the preceding slide.
-   * A no-op when nothing is loaded or the deck is empty.
-   *
-   * `opts.behavior` ('auto' | 'smooth', default 'auto') is honoured via
-   * `scrollHost.scrollTo({ top, behavior })` when the host supports it (a real
-   * browser); the stub-DOM has no `scrollTo`, so the fallback sets `scrollTop`
-   * directly (which is what the tests assert). We then call `_mountVisible` once.
-   *
-   * MOUNTING CAVEAT: synchronous mounting of the target slide is guaranteed only on
-   * the DEFAULT/'auto' path — there `scrollTop` has already jumped to `top`, so the
-   * `_mountVisible` call reads the final scroll position and the target slide's slots
-   * exist immediately. With `behavior: 'smooth'` the scroll animates ASYNCHRONOUSLY:
-   * `scrollTop` is still near the old position when `_mountVisible` runs, so the
-   * target slide mounts lazily via the animation's subsequent `scroll` events, not
-   * from this call.
+   * Scroll slide `index` (0-based deck index; out-of-range indices clamp) to the
+   * top. With `hiddenSlideMode: 'skip'` a hidden target is replaced by the next
+   * shown slide after it, else the nearest shown slide before it (see
+   * {@link PptxScrollViewerOptions.hiddenSlideMode}).
    */
   scrollToSlide(index: number, opts?: { behavior?: 'auto' | 'smooth' }): void {
-    if (!this._pres || this._pres.slideCount === 0 || !this._scaleEstablished) return;
-    const clamped = Math.max(0, Math.min(index, this._pres.slideCount - 1));
-    const r = this._rangeAt(0, this._overscan());
-    const target = this._slideOffset(clamped);
-    const maxTop = Math.max(0, r.totalHeight - this._scrollHost.clientHeight);
-    const top = resolveItemStartScrollTop(target, maxTop);
-    const host = this._scrollHost as HTMLDivElement & {
-      scrollTo?: (opts: { top: number; behavior?: 'auto' | 'smooth' }) => void;
-    };
-    if (typeof host.scrollTo === 'function') {
-      host.scrollTo({ top, behavior: opts?.behavior ?? 'auto' });
-    } else {
-      this._scrollHost.scrollTop = top;
-    }
-    this._mountVisible();
+    this._scrollToSlide(index, opts, false);
   }
 
-  private _scrollToSlideCommentTarget(
-    slide: number,
-    comment: Readonly<PptxComment>,
-    opts?: { behavior?: 'auto' | 'smooth' },
-    resolvedBounds?: Readonly<{ x: number; y: number; width: number; height: number }>,
-  ): boolean {
-    if (!this._pres) return false;
-    const slot = this._slots.get(slide);
-    const boundsById = new Map(
-      (slot?.commentElementBounds ?? []).map((entry) => [entry.elementId, entry.bounds]),
-    );
-    const anchored = resolvedBounds ?? (comment.anchors ?? []).flatMap((anchor) => {
-      if ((anchor.type !== 'drawingElement' && anchor.type !== 'textRange') || !anchor.elementId) {
-        return [];
-      }
-      const bounds = boundsById.get(anchor.elementId);
-      return bounds ? [bounds] : [];
-    })[0];
-    const anchors = comment.anchors ?? [];
-    const hasPosition = Number.isFinite(comment.x) && Number.isFinite(comment.y) && (
-      anchors.length === 0 || anchors.some((anchor) => anchor.type === 'slide')
-    );
-    if (!anchored && !hasPosition) return false;
-    const x = anchored
-      ? anchored.x + (hasPosition ? comment.x as number : anchored.width)
-      : comment.x as number;
-    const y = anchored
-      ? anchored.y + (hasPosition ? comment.y as number : 0)
-      : comment.y as number;
-    const width = this._slideWidthPx();
-    const { left: paddingLeft } = this._padH();
-    const slideLeft = Math.max(
-      paddingLeft,
-      (this._scrollHost.clientWidth - width) / 2,
-    ) + this._reviewOriginPx;
-    const range = this._rangeAt(0, this._overscan());
-    const maxTop = Math.max(0, range.totalHeight - this._scrollHost.clientHeight);
-    const spacerWidth = this._spacer.offsetWidth || Number.parseFloat(this._spacer.style.width) || 0;
-    const maxLeft = Math.max(0, spacerWidth - this._scrollHost.clientWidth);
-    const targetX = x / EMU_PER_PX * this._scale;
-    const targetY = y / EMU_PER_PX * this._scale;
-    const top = Math.min(maxTop, Math.max(
-      0,
-      this._slideOffset(slide) + targetY - this._scrollHost.clientHeight / 2,
-    ));
-    const left = Math.min(maxLeft, Math.max(
-      0,
-      slideLeft + targetX - this._scrollHost.clientWidth / 2,
-    ));
-    const host = this._scrollHost as HTMLDivElement & {
-      scrollTo?: (options: {
-        top: number;
-        left: number;
-        behavior?: 'auto' | 'smooth';
-      }) => void;
-    };
-    if (typeof host.scrollTo === 'function') {
-      host.scrollTo({ top, left, behavior: opts?.behavior ?? 'auto' });
-    } else {
-      this._scrollHost.scrollTop = top;
-      this._scrollHost.scrollLeft = left;
+  private _scrollToSlide(index: number, opts: { behavior?: 'auto' | 'smooth' } | undefined, backward: boolean): void {
+    if (!this._skipActive) {
+      this._navigation.scrollToUnit(index, opts);
+      return;
     }
-    this._mountVisible();
-    return true;
-  }
-
-  private async _resolveSlideCommentElementBounds(
-    slide: number,
-    comment: Readonly<PptxComment>,
-  ): Promise<Readonly<{ x: number; y: number; width: number; height: number }> | undefined> {
-    const presentation = this._pres;
-    if (!presentation) return undefined;
-    const elementIds = (comment.anchors ?? []).flatMap((anchor) =>
-      (anchor.type === 'drawingElement' || anchor.type === 'textRange') && anchor.elementId
-        ? [anchor.elementId]
-        : []);
-    if (elementIds.length === 0) return undefined;
-    const cached = new Map(
-      (this._slots.get(slide)?.commentElementBounds ?? [])
-        .map((entry) => [entry.elementId, entry.bounds]),
-    );
-    const cachedTarget = elementIds.flatMap((elementId) => {
-      const bounds = cached.get(elementId);
-      return bounds ? [bounds] : [];
-    })[0];
-    if (cachedTarget) return cachedTarget;
-    const bounds = await presentation.getElementBoundsByIds(slide, elementIds);
-    return elementIds.flatMap((elementId) => {
-      const entry = bounds.find((candidate) => candidate.elementId === elementId);
-      return entry ? [entry.bounds] : [];
-    })[0];
+    const slide = Math.max(0, Math.min(index, this.slideCount - 1));
+    this._navigation.scrollToUnit(this._shownPositionFor(slide, backward), opts);
   }
 
   /**
-   * Reveal one authored comment occurrence from an application-owned list and
-   * scroll its anchored element or authored slide point into view.
-   * `commentIndex` is its index in `presentation.getComments(slideIndex)`.
-   * Returns `false` when either index does not identify a comment.
+   * Switch the hidden-slide mode at runtime. The scroll is laid out again with
+   * the slide at the viewport top kept in place (in `'skip'`, a hidden top slide
+   * gives way to the next shown slide, else the previous one), and slides whose
+   * look changes are redrawn; the promise resolves once every affected mounted
+   * slide has painted. A pending `goToComment` is cancelled (resolves `false`).
+   * Entering or leaving `'skip'` changes which slides
+   * find may match, so it clears the current search (matches, active match and
+   * highlights); call {@link findText} again.
    */
+  async setHiddenSlideMode(mode: HiddenSlideMode): Promise<void> {
+    if (this._destroyed) throw new Error('PptxScrollViewer is destroyed');
+    const previous = this._hiddenMode;
+    if (mode === previous) return;
+    const anchor = this._topAnchor();
+    this._hiddenMode = mode;
+    // A comment navigation in flight may target a slide this mode leaves out.
+    this._commentNavigation.begin();
+    if ((previous === 'skip') !== (mode === 'skip')) this.clearFind();
+    const pres = this._pres;
+    if (!pres) return;
+    const layoutChanged = this._updateShownSlides();
+    let restyled = false;
+    if ((previous === 'dim') !== (mode === 'dim')) {
+      // A mounted hidden slide changes look: recycle its slot so the remount
+      // below repaints it at the current scale through the normal mount path
+      // (no stale zoom-preview stretch, settle bookkeeping intact).
+      for (const [slide, slot] of [...this._slots]) {
+        if (slide >= pres.availableSlideCount || !pres.isHidden(slide)) continue;
+        this._recycleSlot(slide, slot);
+        restyled = true;
+      }
+    }
+    if (!layoutChanged && !restyled) return;
+    // Resolve once every affected mounted slide has painted, as PptxViewer's
+    // setHiddenSlideMode resolves after its re-render.
+    const renders: Promise<void>[] = [];
+    if (layoutChanged) {
+      this._relayoutKeeping(anchor, renders);
+    } else if (this._scaleEstablished) {
+      this._mountVisible(renders);
+      this._restoreZoomPreview();
+    }
+    await Promise.all(renders);
+  }
+
+  /** The current hidden-slide mode. */
+  get hiddenSlideMode(): HiddenSlideMode { return this._hiddenMode; }
+
+  /** Number of non-hidden slides (absolute `slideCount` is unchanged). During
+   * progressive loading this is provisional until {@link layoutComplete}. */
+  get visibleSlideCount(): number {
+    const pres = this._pres;
+    if (!pres) return 0;
+    return countVisible((i) => pres.isHidden(i), pres.slideCount);
+  }
+
+  /** Reveal an authored occurrence through the PPTX comment navigation adapter. */
   async goToComment(
-    slideIndex: number,
-    commentIndex: number,
+    slideIndex: number, commentIndex: number,
     opts?: { behavior?: 'auto' | 'smooth' },
   ): Promise<boolean> {
-    if (this._destroyed) throw new Error('PptxScrollViewer is destroyed');
-    const presentation = this._pres;
-    if (!presentation || !Number.isInteger(slideIndex) || !Number.isInteger(commentIndex)) {
-      return false;
-    }
-    if (slideIndex < 0 || slideIndex >= presentation.slideCount || commentIndex < 0) return false;
-    const generation = this._beginCommentNavigation();
-    if (slideIndex >= presentation.availableSlideCount && !presentation.layoutComplete) {
-      const available = await this._waitForSlideMetadata(presentation, slideIndex, generation);
-      if (!available) return false;
-    }
-    if (this._destroyed) throw new Error('PptxScrollViewer is destroyed');
-    if (generation !== this._commentNavigationGeneration || presentation !== this._pres) {
-      return false;
-    }
-    const comment = presentation.getComments(slideIndex)[commentIndex];
-    if (!comment) return false;
-
-    const bounds = await this._resolveSlideCommentElementBounds(slideIndex, comment);
-    if (this._destroyed) throw new Error('PptxScrollViewer is destroyed');
-    if (generation !== this._commentNavigationGeneration || presentation !== this._pres) {
-      return false;
-    }
-    const anchors = comment.anchors ?? [];
-    const hasSlidePoint = Number.isFinite(comment.x) && Number.isFinite(comment.y) && (
-      anchors.length === 0 || anchors.some((anchor) => anchor.type === 'slide')
-    );
-    if (!bounds && !hasSlidePoint) return false;
-    this.scrollToSlide(slideIndex, opts);
-    if (!this._scrollToSlideCommentTarget(slideIndex, comment, opts, bounds)) return false;
-    this._activeCommentId = pptxCommentOccurrenceKey(comment, commentIndex, slideIndex);
-    this._activeCommentSlide = slideIndex;
-    this._elementContext = null;
-    for (const [mountedSlide, slot] of this._slots) {
-      this._redrawSlotComments(mountedSlide, slot);
-    }
-    this._emitSelectionContextChange();
-    return true;
+    return this._commentNavigation.goToComment(slideIndex, commentIndex, opts);
   }
 
   /** Search the complete presentation, including slides outside the
@@ -2500,14 +1327,15 @@ export class PptxScrollViewer implements ZoomableViewer {
     query: FindQuery,
     opts: FindMatchesOptions = {},
   ): Promise<FindMatch<PptxMatchLocation>[]> {
-    const terms = normalizeFindQuery(query);
     const presentation = this._pres;
     if (!presentation) return [];
     const generation = ++this._findGeneration;
-    this._findActive = terms.length > 0;
-    if (terms.length === 0) {
+    this._findActive = normalizeFindQuery(query).length > 0;
+    if (!this._findActive) {
+      // A progressive deck must clear existing highlights without waiting for
+      // slides that have not finished preparing. DOCX retains its layout wait.
       this._find.invalidate();
-      this._redrawHighlights();
+      this._highlights.redrawAll();
       return [];
     }
     if (!presentation.layoutComplete) {
@@ -2516,27 +1344,29 @@ export class PptxScrollViewer implements ZoomableViewer {
       );
     }
     if (this._destroyed || generation !== this._findGeneration || presentation !== this._pres) return [];
+    // The complete deck's hidden flags decide which slides find may match.
+    this._refreshShownSlides();
     const matches = await this._errorRouter.ownAwaitable(() => this._find.find(query, opts));
     if (this._destroyed || generation !== this._findGeneration || presentation !== this._pres) return [];
-    this._redrawHighlights();
+    this._highlights.redrawAll();
     return matches;
   }
 
   /** Activate and reveal the next match, wrapping at the end. */
   async findNext(): Promise<FindMatch<PptxMatchLocation> | null> {
-    return this._activateMatch(this._find.next());
+    return this._highlights.activate(this._find.next());
   }
 
   /** Activate and reveal the previous match, wrapping at the beginning. */
   async findPrev(): Promise<FindMatch<PptxMatchLocation> | null> {
-    return this._activateMatch(this._find.prev());
+    return this._highlights.activate(this._find.prev());
   }
 
   /** Clear the current query and every mounted highlight. */
   clearFind(): void {
     this._findActive = false;
     this._invalidateFind();
-    this._redrawHighlights();
+    this._highlights.redrawAll();
   }
 
   private _invalidateFind(): void {
@@ -2544,30 +1374,14 @@ export class PptxScrollViewer implements ZoomableViewer {
     this._find.invalidate();
   }
 
-  private async _activateMatch(
-    match: FindMatch<PptxMatchLocation> | null,
-  ): Promise<FindMatch<PptxMatchLocation> | null> {
-    if (match) this.scrollToSlide(match.location.slide);
-    this._redrawHighlights();
-    return match;
-  }
-
   private async _collectSlideRuns(slide: number): Promise<PptxTextRunInfo[]> {
     if (!this._pres) return [];
     return this._pres.collectSlideRuns(slide, this._slideWidthPx());
   }
 
-  private _redrawHighlights(): void {
-    for (const [slide, slot] of this._slots) this._redrawSlotHighlights(slide, slot);
-  }
-
-  private _refreshFindRuns(slide: number, runs: PptxTextRunInfo[]): void {
-    if (this._findActive) this._find.setSlideRuns(slide, runs);
-  }
-
   private _redrawSlotComments(slide: number, slot: SlideSlot): void {
     if (!this._pres || !slot.commentMarkerLayer) return;
-    this._syncCommentMarginGeometry(slot.commentMargin);
+    this._commentMargin.syncMargin(slot.commentMargin);
     const commentUi = this._commentUi;
     if (!commentUi) {
       slot.commentMarkerLayer.replaceChildren();
@@ -2590,59 +1404,26 @@ export class PptxScrollViewer implements ZoomableViewer {
         if (next === this._activeCommentId) return;
         this._activeCommentId = next;
         this._activeCommentSlide = next ? slide : null;
-        this._elementContext = null;
+        this._selection.clearElementContext();
         for (const [mountedSlide, mountedSlot] of this._slots) {
           this._redrawSlotComments(mountedSlide, mountedSlot);
         }
-        this._emitSelectionContextChange();
+        this._selection.emitChange();
       },
-      this._commentZoom(),
+      this._commentMargin.zoom(),
       COMMENT_MARGIN_WIDTH_PX,
       this._commentsOptions()?.markers !== false,
       this._commentsOptions()?.includeResolved === true,
       slot.commentDecorationLayer
-        ? () => this._scheduleCommentGeometry(slide, slot, false)
+        ? () => this._commentOverlay.schedule(slide, slot, false)
         : undefined,
       slot.commentDecorationLayer
-        ? () => this._scheduleCommentGeometry(slide, slot, true)
+        ? () => this._commentOverlay.schedule(slide, slot, true)
         : undefined,
     );
-    this._redrawSlotCommentConnectors(slide, slot);
+    this._commentOverlay.drawConnectors(slide, slot);
   }
 
-  private _redrawSlotCommentConnectors(slide: number, slot: SlideSlot): void {
-    const layer = slot.commentDecorationLayer;
-    const margin = slot.commentMargin;
-    const geometry = slot.commentGeometry;
-    const connectorOptions = this._commentsOptions()?.connectors;
-    if (!layer || !margin || !geometry || !connectorOptions) return;
-    const width = this._slideWidthPx();
-    const height = this._slideHeightPx();
-    const side = this._commentSide();
-    const marginExtent = this._commentMarginExtent();
-    const commentUi = this._commentUi;
-    if (!commentUi) return;
-    commentUi.buildReadOnlyCommentDecoration(
-      layer,
-      Object.freeze({
-        surfaceBounds: Object.freeze({
-          x: side === 'left' ? -marginExtent : 0,
-          y: 0,
-          width: width + marginExtent,
-          height,
-        }),
-        contentBounds: Object.freeze({ x: 0, y: 0, width, height }),
-        side,
-        threads: commentUi.projectReadOnlyCommentMarginScroll(geometry, margin.scrollTop),
-      }),
-      {
-        route: connectorOptions.route ?? 'bezier',
-        stroke: connectorOptions.stroke ?? 'solid',
-        color: connectorOptions.color,
-        activeColor: connectorOptions.activeColor,
-      },
-    );
-  }
 
   /** Commit comment geometry and reveal every comment layer in one settled frame. */
   private _commitSlotComments(slide: number, slot: SlideSlot): void {
@@ -2673,7 +1454,7 @@ export class PptxScrollViewer implements ZoomableViewer {
       this._redrawSlotComments(slide, slot);
       const active = presentation.getComments(slide).find((comment, index) =>
         pptxCommentOccurrenceKey(comment, index, slide) === this._activeCommentId);
-      if (active) this._scrollToSlideCommentTarget(slide, active);
+      if (active) this._commentNavigation.scrollToTarget(slide, active);
     }).catch((error: unknown) => {
       if (!this._destroyed && generation === slot.commentAnchorGeneration) {
         this._reportRenderError(error);
@@ -2681,81 +1462,6 @@ export class PptxScrollViewer implements ZoomableViewer {
     });
   }
 
-  /** Coalesce card measurement and scroll-only connector projection into one
-   * geometry refresh per animation frame. A full refresh dominates a pending
-   * connector-only refresh for the same slot. */
-  private _scheduleCommentGeometry(
-    slide: number,
-    slot: SlideSlot,
-    connectorsOnly = false,
-  ): void {
-    const current = this._pendingCommentGeometry.get(slide);
-    this._pendingCommentGeometry.set(slide, {
-      slot,
-      connectorsOnly: current?.slot === slot
-        ? current.connectorsOnly && connectorsOnly
-        : connectorsOnly,
-    });
-    if (this._commentGeometryScheduled) return;
-    this._commentGeometryScheduled = true;
-    const flush = (): void => {
-      this._commentGeometryScheduled = false;
-      this._commentGeometryFrame = null;
-      const pending = [...this._pendingCommentGeometry];
-      this._pendingCommentGeometry.clear();
-      if (this._destroyed) return;
-      for (const [pendingSlide, entry] of pending) {
-        const { slot: pendingSlot, connectorsOnly: pendingConnectorsOnly } = entry;
-        if (
-          this._slots.get(pendingSlide) === pendingSlot &&
-          pendingSlot.renderedScale === this._scale
-        ) {
-          if (pendingConnectorsOnly) {
-            this._redrawSlotCommentConnectors(pendingSlide, pendingSlot);
-          } else {
-            this._redrawSlotComments(pendingSlide, pendingSlot);
-          }
-        }
-      }
-    };
-    const ownerWindow = this._wrapper.ownerDocument.defaultView;
-    if (ownerWindow?.requestAnimationFrame) {
-      this._commentGeometryFrame = ownerWindow.requestAnimationFrame(flush);
-    }
-    else queueMicrotask(flush);
-  }
-
-  private _redrawSlotHighlights(slide: number, slot: SlideSlot): void {
-    if (!this._findActive) {
-      slot.highlightLayer.innerHTML = '';
-      return;
-    }
-    const runs = this._find.slideRuns(slide);
-    if (!runs) {
-      slot.highlightLayer.innerHTML = '';
-      return;
-    }
-    buildPptxHighlightLayer(
-      slot.highlightLayer,
-      runs,
-      this._find.slideHighlights(slide),
-      this._slideWidthPx(),
-      this._slideHeightPx(),
-      (font) => this._measureForFind(font),
-      this._opts.findHighlightColors,
-    );
-  }
-
-  private _measureForFind(font: string): (text: string) => number {
-    if (this._findMeasureCtx === undefined) {
-      const canvas = document.createElement('canvas');
-      this._findMeasureCtx = canvas.getContext('2d');
-    }
-    const ctx = this._findMeasureCtx;
-    if (!ctx || typeof ctx.measureText !== 'function') return (text) => text.length;
-    ctx.font = font;
-    return (text) => ctx.measureText(text).width;
-  }
 
   /**
    * IX1 hyperlink click dispatch (mirrors {@link PptxViewer._onHyperlinkClick}).
@@ -2788,7 +1494,9 @@ export class PptxScrollViewer implements ZoomableViewer {
       openExternalHyperlink(enriched.url);
       return;
     }
-    if (enriched.slideIndex !== undefined) this.scrollToSlide(enriched.slideIndex);
+    if (enriched.slideIndex !== undefined) {
+      this._scrollToSlide(enriched.slideIndex, undefined, isBackwardSlideJump(enriched.ref));
+    }
   }
 
   /** Populate an internal {@link HyperlinkTarget}'s `slideIndex` from its `ref`
@@ -2799,140 +1507,14 @@ export class PptxScrollViewer implements ZoomableViewer {
    *  unresolvable ref all pass through unchanged (safe no-op). */
   private _resolveInternalSlideIndex(target: HyperlinkTarget): HyperlinkTarget {
     if (target.kind !== 'internal' || target.slideIndex !== undefined) return target;
-    const idx = this._pres?.resolveInternalTarget(target.ref, this._range().topIndex);
+    const idx = this._pres?.resolveInternalTarget(target.ref, this._slideAt(this._range().topIndex));
     return idx === undefined ? target : { ...target, slideIndex: idx };
   }
 
-  /**
-   * Re-fit the base scale on a container resize while PRESERVING the current zoom
-   * multiplier (design §11), then re-anchor + re-render. A `ResizeObserver` fires
-   * on any box change, but only a WIDTH change alters the fit-to-width base scale;
-   * a height-only change skips the re-fit yet STILL re-mounts the visible window
-   * (via `_mountVisible`), because a taller viewport reveals rows that were below
-   * the fold and would otherwise stay blank until the next scroll. Empty/unloaded
-   * ⇒ no-op; a still-zero width ⇒ defer.
-   *
-   * Zero-width recovery: a container that was 0-wide at construction never
-   * established a scale (`_scaleEstablished` is false), so the first non-zero
-   * resize establishes it here via `relayout()` — completing the T2 deferral.
-   *
-   * Re-fit math (zoom multiplier preserved):
-   *   mult      = _scale / _prevBase            (the user's zoom over the old base)
-   *   newScale  = newBase × mult
-   * Routing through `setScale(newScale)` bumps `_renderEpoch` (resize IS an epoch
-   * event — T4 banner) and re-anchors + CSS-previews + debounces a settle re-render
-   * of every slot at the new geometry, exactly like a zoom (design §7 flicker-free
-   * path — a rapid ResizeObserver burst therefore also coalesces into one settle).
-   * `setScale`'s clamp/no-op guards apply: an unchanged newScale (identical width)
-   * is a no-op there — so we short-circuit BEFORE it when the fit-width is
-   * unchanged (mounting the revealed window without a needless re-render), and
-   * after it we call `_mountVisible` again to cover the case where the clamp made
-   * `setScale` no-op yet the viewport still grew.
-   */
-  private _onResize(): void {
-    if (!this._pres || this._pres.slideCount === 0) return;
-    // Zero-width recovery: first non-zero layout establishes the base scale.
-    if (!this._scaleEstablished) {
-      this.relayout();
-      return;
-    }
-    if (this._opts.refitOnResize === false) {
-      // Fixed-scale hosts (for example VS Code previews) must not turn a pane
-      // resize into an implicit zoom. Recompute the visible window and horizontal
-      // centering only; slide geometry and rendered bitmaps remain valid.
-      this._lastFitWidth = this._fitWidthPx();
-      this._mountVisible();
-      return;
-    }
-    const newBase = this._baseScale();
-    if (newBase <= 0) return; // still unlaid-out — wait for the next resize
-    const newFitWidth = this._fitWidthPx();
-    if (newFitWidth === this._lastFitWidth) {
-      // Height-only change (or any resize that leaves the fit-width identical):
-      // the base scale is unchanged, so there is no re-fit to do — but a taller
-      // viewport now exposes rows that were below the fold. `_mountVisible`
-      // recomputes the visible range from the CURRENT clientHeight and mounts the
-      // newly-revealed slides; without it those rows stay blank until the user
-      // scrolls (which recomputes the range). No epoch bump — the geometry
-      // (and every mounted slot's px size) is unchanged, so cached canvases are
-      // still valid; we only add the missing slots.
-      this._mountVisible();
-      return;
-    }
-    this._lastFitWidth = newFitWidth;
-    // Preserve the zoom multiplier across the re-fit: newScale = newBase × mult.
-    const mult = this._prevBase > 0 ? this._scale / this._prevBase : 1;
-    this._prevBase = newBase;
-    // Route through setScale so the epoch bumps and the re-anchor/force-re-render
-    // path runs identically to a zoom.
-    //
-    // `_prevBase` is updated before `setScale`, so a newly smaller width fit also
-    // becomes the effective floor for this resize. That preserves the multiplier
-    // without ratcheting an initially fitted poster up to the configured zoomMin.
-    this.setScale(newBase * mult);
-    // `setScale` no-ops when the clamped scale is unchanged (e.g. already pinned at
-    // a clamp boundary), which would skip its preview + settle. A width+height
-    // growth that ends up clamped to the same scale must still reveal the taller
-    // viewport's rows, so mount here too. Idempotent when `setScale` ran: the
-    // window is already mounted and every present slot is a re-position no-op.
-    this._mountVisible();
-  }
-
+  /** Absolute deck index of the top visible slide. */
   get topVisibleSlide(): number {
-    return this._lastRange?.topIndex ?? 0;
-  }
-
-  /** @internal test hook: slide indices currently mounted. */
-  mountedSlideIndicesForTest(): number[] {
-    return [...this._slots.keys()];
-  }
-
-  /** @internal test hook: slots currently owning or awaiting media handles. */
-  interactiveSlideIndicesForTest(): number[] {
-    return [...this._slots]
-      .filter(([, slot]) => slot.mediaInteractive)
-      .map(([index]) => index);
-  }
-
-  /** @internal test hook: the current absolute (dimensionless) zoom scale. */
-  scaleForTest(): number {
-    return this._scale;
-  }
-
-  /** @internal test hook: the base fit scale (pre-zoom) at the current width. */
-  baseScaleForTest(): number {
-    return this._baseScale();
-  }
-
-  /** @internal test hook: the current render epoch (bumped on setScale + resize). */
-  renderEpochForTest(): number {
-    return this._renderEpoch;
-  }
-
-  /** @internal test hook: fire the observed resize path (a real host drives this
-   *  via the constructor's ResizeObserver). */
-  resizeForTest(): void {
-    this._onResize();
-  }
-
-  /** @internal test hook: the content point (slide index + intra-slide fraction)
-   *  currently under viewport-y `y` (px from the scroll host top). Lets a test
-   *  capture "what is under the cursor" before a zoom and re-query its on-screen
-   *  y afterwards to assert the pointer-anchored invariant. */
-  contentAtViewportYForTest(y: number): { slide: number; frac: number } {
-    const contentY = this._scrollHost.scrollTop + y;
-    const slide = this._slideIndexAtOffset(contentY);
-    const h = this._uniformSlideHeight;
-    const frac = h > 0 ? Math.min(1, Math.max(0, (contentY - this._slideOffset(slide)) / h)) : 0;
-    return { slide, frac };
-  }
-
-  /** @internal test hook: inverse of {@link contentAtViewportYForTest} — the
-   *  current viewport-y (px from the scroll host top) of the content point at
-   *  (`slide`, intra-slide `frac`). */
-  viewportYOfForTest(slide: number, frac: number): number {
-    const contentY = this._slideOffset(slide) + frac * this._uniformSlideHeight;
-    return contentY - this._scrollHost.scrollTop;
+    const range = this._scroller.lastRange;
+    return range ? Math.max(0, this._slideAt(range.topIndex)) : 0;
   }
 
   /** Return the owning engine's latest content-free package-usage snapshot. */
@@ -2967,121 +1549,12 @@ export class PptxScrollViewer implements ZoomableViewer {
           options,
         )
       : null;
-    return text ?? (this._elementContext
+    return text ?? (this._selection.elementContext
       ? limitPptxElementContext(
-          this._elementContext,
+          this._selection.elementContext,
           options.maxTextCharacters,
         )
       : null);
-  }
-
-  private _emitSelectionContextChange(): void {
-    const context = this.getSelectionContext();
-    if (context?.kind === 'text') {
-      this._elementHitGeneration++;
-      this._elementContext = null;
-      this._redrawElementOutlines();
-    }
-    const key = JSON.stringify(context);
-    if (key === this._selectionContextKey) return;
-    this._selectionContextKey = key;
-    this._opts.onSelectionContextChange?.(context ? structuredClone(context) : null);
-  }
-
-  private _setElementContext(context: PptxElementContext | null): void {
-    this._elementContext = context ? structuredClone(context) : null;
-    this._redrawElementOutlines();
-    this._emitSelectionContextChange();
-  }
-
-  private _invalidateElementSelection(notify = true): void {
-    this._elementHitGeneration++;
-    this._elementContext = null;
-    this._redrawElementOutlines();
-    if (notify) this._emitSelectionContextChange();
-  }
-
-  private _redrawElementOutlines(): void {
-    for (const [slide, slot] of this._slots) this._redrawElementOutlineForSlot(slide, slot);
-  }
-
-  private _redrawElementOutlineForSlot(slideIndex: number, slot: SlideSlot): void {
-    const context = this._elementContext;
-    const presentation = this._pres;
-    if (!context || !presentation || context.slideIndex !== slideIndex) {
-      renderCanvasElementOutline(slot.elementLayer, null);
-      return;
-    }
-    renderCanvasElementOutline(slot.elementLayer, {
-      x: context.bounds.x / presentation.slideWidth,
-      y: context.bounds.y / presentation.slideHeight,
-      width: context.bounds.width / presentation.slideWidth,
-      height: context.bounds.height / presentation.slideHeight,
-      rotation: context.bounds.rotation,
-    });
-  }
-
-  private async _onElementClick(event: MouseEvent): Promise<void> {
-    if (this._destroyed || event.defaultPrevented || event.button !== 0) return;
-    await this._resolveContextAt(event);
-  }
-
-  private _onContextMenu(event: MouseEvent): void {
-    let context: Promise<PptxSelectionContext | null> | undefined;
-    this._opts.onContextMenu?.({
-      originalEvent: event,
-      getContext: () => context ??= this._resolveContextAt(event),
-    });
-  }
-
-  private async _resolveContextAt(event: MouseEvent): Promise<PptxSelectionContext | null> {
-    const presentation = this._pres;
-    if (this._destroyed || !presentation) return null;
-    if (this._opts.enableTextSelection && readPptxTextSelectionContext(
-      this._wrapper,
-      this._wrapper.ownerDocument?.getSelection?.() ?? null,
-    )) {
-      this._emitSelectionContextChange();
-      return this._destroyed ? null : this.getSelectionContext();
-    }
-    if (!this._opts.enableElementSelection) return this.getSelectionContext();
-    const target = event.target as Node | null;
-    const entry = [...this._slots].find(([, slot]) => target !== null && slot.wrapper.contains(target));
-    if (!entry) {
-      this._invalidateElementSelection();
-      return null;
-    }
-    const [slideIndex, slot] = entry;
-    const rect = slot.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) {
-      this._invalidateElementSelection();
-      return null;
-    }
-    const localX = event.clientX - rect.left;
-    const localY = event.clientY - rect.top;
-    if (localX < 0 || localY < 0 || localX > rect.width || localY > rect.height) {
-      this._invalidateElementSelection();
-      return null;
-    }
-    const generation = ++this._elementHitGeneration;
-    const point = {
-      x: localX / rect.width * presentation.slideWidth,
-      y: localY / rect.height * presentation.slideHeight,
-    };
-    let context: PptxElementContext | null;
-    try {
-      context = await presentation.getElementContextAt(slideIndex, point, {
-        tolerance: this._elementHitTolerance / rect.width * presentation.slideWidth,
-        maxTextCharacters: MAX_ELEMENT_TEXT_CHARACTERS,
-      });
-    } catch (error) {
-      if (this._destroyed || generation !== this._elementHitGeneration ||
-        presentation !== this._pres) return null;
-      throw error;
-    }
-    if (this._destroyed || generation !== this._elementHitGeneration || presentation !== this._pres) return null;
-    this._setElementContext(context);
-    return this._destroyed ? null : this.getSelectionContext();
   }
 
   /**
@@ -3092,59 +1565,25 @@ export class PptxScrollViewer implements ZoomableViewer {
   destroy(): void {
     if (this._destroyed) return;
     this._destroyed = true;
-    this._beginCommentNavigation();
+    this._commentNavigation.begin();
     this._errorRouter.close();
+    this._partFailureDelivery.close();
     this._invalidateFind();
     this._findActive = false;
-    this._unbindLayoutPresentation();
-    if (this._selectionChangeListener) {
-      this._wrapper.ownerDocument.removeEventListener('selectionchange', this._selectionChangeListener);
-      this._selectionChangeListener = null;
-    }
-    this._elementHitGeneration++;
-    if (this._elementClickListener) {
-      this._scrollHost.removeEventListener('click', this._elementClickListener);
-      this._elementClickListener = null;
-    }
-    if (this._contextMenuListener) {
-      this._scrollHost.removeEventListener('contextmenu', this._contextMenuListener);
-      this._contextMenuListener = null;
-    }
-    if (this._commentOutsidePointerListener) {
-      this._wrapper.ownerDocument.removeEventListener(
-        'pointerdown',
-        this._commentOutsidePointerListener,
-      );
-      this._commentOutsidePointerListener = null;
-    }
-    if (this._commentGeometryFrame !== null) {
-      this._wrapper.ownerDocument.defaultView?.cancelAnimationFrame?.(this._commentGeometryFrame);
-      this._commentGeometryFrame = null;
-    }
-    this._commentGeometryScheduled = false;
-    this._pendingCommentGeometry.clear();
-    this._elementContext = null;
-    if (this._scrollListener) {
-      this._scrollHost.removeEventListener('scroll', this._scrollListener);
-      this._scrollListener = null;
-    }
-    if (this._wheelListener) {
-      this._scrollHost.removeEventListener('wheel', this._wheelListener as EventListener);
-      this._wheelListener = null;
-    }
-    this._resizeObserver?.disconnect();
-    this._resizeObserver = null;
+    this._layout.unbind();
+    this._selection.destroy();
+    this._media.destroy();
+    this._commentNavigation.destroy();
+    this._highlights.destroy();
+    this._commentOverlay.destroy();
+    this._selection.clearElementContext();
     // Cancel a pending settle so no re-render is dispatched after teardown
-    // (design §7 mechanism 2). `_destroyed` also guards `_settleRender`, but
-    // clearing the timer avoids the wasted wake-up and keeps fake-timer tests
-    // deterministic.
-    if (this._settleTimer !== null) {
-      clearTimeout(this._settleTimer);
-      this._settleTimer = null;
-    }
-    for (const [idx, slot] of [...this._slots]) this._recycleSlot(idx, slot);
-    this._free.length = 0;
+    // (design §7 mechanism 2). Clearing the timer avoids a wasted wake-up and
+    // keeps fake-timer tests deterministic.
+    this._scroller.destroy();
+    this._zoom.destroy();
+    this._commentMargin.destroy();
     this._presentationOwner.close();
-    this._wrapper.remove();
+    this._shell.destroy();
   }
 }

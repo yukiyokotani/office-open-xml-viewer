@@ -185,10 +185,10 @@ describe('pptx @spc CJK — 約物半角 brackets are drawn contiguously, never 
     expect(segEA.w).toBeCloseTo(boxW, 6);
 
     // The drawn EA glyphs start at the segment left and span exactly boxW, so the
-    // next run abuts (no overlap, no gap).
+    // next run follows after the spacing of the last glyph (no overlap).
     const latCall = texts.find((c) => c.text === 'A')!;
-    expect(latCall.x).toBeCloseTo(eaCalls[0].x + boxW, 6);
-    expect(segLat.inShapeX).toBeCloseTo(segEA.inShapeX + boxW, 6);
+    expect(latCall.x).toBeCloseTo(eaCalls[0].x + boxW + LS, 6);
+    expect(segLat.inShapeX).toBeCloseTo(segEA.inShapeX + boxW + LS, 6);
 
     // The buggy per-glyph isolated sum would have overrun boxW by
     // (full − half)·bracket = FONT_PX/2; assert the EA draw never crosses the box.
@@ -218,7 +218,7 @@ describe('pptx @spc CJK — 約物半角 brackets are drawn contiguously, never 
 
     expect(trackedCall.letterSpacing).toBe(`${negativeSpacing}px`);
     expect(trackedRun.w).toBeCloseTo(expectedWidth, 6);
-    expect(followingCall.x).toBeCloseTo(trackedCall.x + expectedWidth, 6);
+    expect(followingCall.x).toBeCloseTo(trackedCall.x + expectedWidth + negativeSpacing, 6);
   });
 
   // (4a) No-regression — @spc justify multi-glyph piece: a `dist` line whose CJK

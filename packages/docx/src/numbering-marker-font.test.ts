@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { sourceFontLayoutOptions } from './testing/font-sources.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { renderDocumentToCanvas, type DocxTextRunInfo } from './renderer.js';
 import {
@@ -150,7 +151,7 @@ const headFamily = (font: string) => /"([^"]+)"/.exec(font)?.[1] ?? font;
 
 describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)', () => {
   it('moves a following paragraph by the selected marker and body line-box union', async () => {
-    const renderedSuccessorTop = async (markerSizePt: number | null): Promise<number> => {
+    const renderedSuccessorTop = async (markerSizePt: number | null, compatibilityMode = 15): Promise<number> => {
       const { canvas } = makeRecordingCanvas();
       const first = {
         ...(headingDoc(null).body[0] as DocParagraph),
@@ -168,7 +169,8 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
         lineSpacing: null,
         runs: [{ type: 'text', ...run('Next', 'Text Face', 'Text Face'), fontSize: 10 }],
       };
-      const model = { ...headingDoc(null), body: [
+      const base = headingDoc(null);
+      const model = { ...base, settings: { ...base.settings, compatibilityMode }, body: [
         { type: 'paragraph' as const, ...first },
         { type: 'paragraph' as const, ...successor },
       ] } as DocxDocumentModel;
@@ -184,7 +186,13 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
     const smallMarker = await renderedSuccessorTop(8);
     const tallMarker = await renderedSuccessorTop(20);
     expect(smallMarker).toBeCloseTo(plain);
-    expect(tallMarker - plain).toBeCloseTo(10);
+    // Windows Word 16.0 (#1884): the 20pt marker raises the line by its 16pt
+    // ascent over the 8pt text ascent; its descent does not join the union.
+    expect(tallMarker - plain).toBeCloseTo(8);
+    // Windows mode-14 controls have the same first-line union as mode 15.
+    expect(await renderedSuccessorTop(20, 14) - await renderedSuccessorTop(null, 14)).toBeCloseTo(8);
+    // Unmeasured older modes retain the previous union, descent included.
+    expect(await renderedSuccessorTop(20, 10) - await renderedSuccessorTop(null, 10)).toBeCloseTo(10);
   });
   it('routes the CJK title to the eastAsia (MS Gothic / sans) face', async () => {
     const { runs } = await render(numbering());
@@ -193,7 +201,7 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
     // The whole title is one CJK segment → drawn with the eastAsia family.
     expect(headFamily(title!.font)).toBe('ＭＳ ゴシック');
     // …and that family resolves to a SANS tail (fontTable 'swiss').
-    expect(title!.font.endsWith('sans-serif')).toBe(true);
+    expect(title!.font).toContain(', sans-serif');
   });
 
   it('draws the auto-number "1" with the ascii (Times / serif) face, not sans', async () => {
@@ -203,8 +211,8 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
     // The marker is a Latin digit → ascii axis → Times (serif), NOT the old
     // hardcoded "sans-serif".
     expect(headFamily(marker!.font)).toBe('Times New Roman');
-    expect(marker!.font.endsWith('serif')).toBe(true); // serif tail
-    expect(marker!.font.endsWith('sans-serif')).toBe(false); // NOT the old sans hardcode
+    expect(marker!.font).toMatch(/, serif(,|$)/); // serif tail
+    expect(marker!.font).not.toContain('sans-serif'); // NOT the old sans hardcode
   });
 
   it('keeps the title and marker on DIFFERENT faces (the bug was the inverse)', async () => {
@@ -286,15 +294,15 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
       dpr: 1,
       width: 400,
       layoutServices: createLayoutServices(model, {
-        useGoogleFonts: true,
-        googleFaces: [carlito],
+        ...sourceFontLayoutOptions(model, [carlito]),
         measureContext: canvas.getContext('2d'),
       }),
     });
 
     const marker = fillTextCalls.find((call) => call.text === '•');
     expect(marker).toBeDefined();
-    expect(headFamily(marker!.font)).toBe('Carlito');
+    // The served substitute paints through the document's private family.
+    expect(marker!.font).toContain('"ooxml-font-source-test-0", "Carlito"');
   });
 
   it('no-regression: a CJK run with NO eastAsia axis falls back to the ascii face', async () => {
@@ -437,10 +445,9 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
     } as unknown as NumberingInfo;
     const doc = { ...headingDoc(num), majorFont: 'Calibri' };
     const services = createLayoutServices(doc, {
-      useGoogleFonts: true,
-      googleFaces: [{
+      ...sourceFontLayoutOptions(doc, [{
         family: 'Carlito', weight: '400', style: 'normal', status: 'loaded',
-      } as FontFace],
+      }]),
       measureContext: ctx,
     });
     const state = shapeAcquisitionState(ctx, {});
@@ -450,6 +457,7 @@ describe('numbering marker + body eastAsia font routing (§17.3.2.26 / §17.9.6)
 
     const marker = fillTextCalls.find((call) => call.text === '•');
     expect(marker).toBeDefined();
-    expect(headFamily(marker!.font)).toBe('Carlito');
+    // The served substitute paints through the document's private family.
+    expect(marker!.font).toContain('"ooxml-font-source-test-0", "Carlito"');
   });
 });

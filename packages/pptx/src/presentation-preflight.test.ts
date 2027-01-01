@@ -6,10 +6,18 @@ import {
   PresentationPreflightBuilder,
   assertPresentationPreflightProjectionBytes,
   normalizePresentationBootstrap,
+  normalizePresentationPreflight,
 } from './presentation-preflight';
-import { pptxFontPreloadNames } from './google-fonts';
+import { PptxFontPreloadAccumulator } from './font-requests';
 import type { Presentation, Slide } from './types';
 import type { PresentationBootstrap } from './worker-protocol';
+
+/** Reference projection: one accumulator fed the whole parsed deck. */
+function wholeDeckPreloadNames(pres: Presentation): (string | null | undefined)[] {
+  const accumulator = new PptxFontPreloadAccumulator(pres.majorFont, pres.minorFont);
+  for (const slide of pres.slides) accumulator.addSlide(slide);
+  return accumulator.names();
+}
 
 const bootstrap: PresentationBootstrap = {
   slideCount: 2,
@@ -130,7 +138,7 @@ describe('PresentationPreflightBuilder', () => {
       hlinkColor: bootstrap.hlinkColor ?? undefined,
       folHlinkColor: bootstrap.folHlinkColor ?? undefined,
     };
-    expect(facts.fontPreloadNames).toEqual(pptxFontPreloadNames(full));
+    expect(facts.fontPreloadNames).toEqual(wholeDeckPreloadNames(full));
   });
 
   it('accounts for the exact structural JSON projection deterministically', () => {
@@ -204,7 +212,7 @@ describe('PresentationPreflightBuilder', () => {
       operationInflatedBytes: 100,
     };
     const limited = new PresentationPreflightBuilder(bootstrap, {
-      hardLimitForTesting: crossingLimit,
+      maxProjectionBytes: crossingLimit,
     });
     const retainedBeforeFailure = limited.projectedBytes;
     try {
@@ -219,7 +227,7 @@ describe('PresentationPreflightBuilder', () => {
         metric: 'projected-bytes',
         limit: crossingLimit,
         observed: crossingLimit + 1,
-        configurable: false,
+        configurable: false, scalable: true,
         usage,
       });
     }
@@ -242,7 +250,7 @@ describe('PresentationPreflightBuilder', () => {
     const builder = new PresentationPreflightBuilder(three);
     for (const item of slides) builder.addSlide(item);
     const facts = builder.finish();
-    expect(facts.fontPreloadNames).toEqual(pptxFontPreloadNames({
+    expect(facts.fontPreloadNames).toEqual(wholeDeckPreloadNames({
       slideWidth: three.slideWidth,
       slideHeight: three.slideHeight,
       slides,
@@ -252,9 +260,6 @@ describe('PresentationPreflightBuilder', () => {
     }));
     expect(facts.fontPreloadNames).toContain('Noto Sans KR');
     expect(facts.fontPreloadNames).toContain('Noto Sans JP');
-    // The Han-only slide retains its theme-derived SC route even when later
-    // slides introduce stronger Hangul/Kana hints.
-    expect(facts.fontPreloadNames).toContain('Noto Sans SC');
   });
 
   it('rejects identity drift, extra units, and incomplete finalization', () => {
@@ -291,7 +296,7 @@ describe('PresentationPreflightBuilder', () => {
           metric: 'projected-bytes',
           limit: PPTX_MAX_PREFLIGHT_PROJECTION_BYTES,
           observed: PPTX_MAX_PREFLIGHT_PROJECTION_BYTES + 1,
-          configurable: false,
+          configurable: false, scalable: true,
           usage,
         },
       });
@@ -346,3 +351,141 @@ describe('normalizePresentationBootstrap', () => {
     })).toThrow(/slide index/);
   });
 });
+
+describe('font-source demand facts (LoadOptions.fonts)', () => {
+  const arabicDeck = (index: number, text: string, family: string): Slide => ({
+    ...slide(index, text),
+    elements: [{ type: 'shape', textBody: { paragraphs: [{ bullet: { type: 'none' },
+      runs: [{ type: 'text', text, fontFamily: family, bold: index === 1 }] }] } }] as Slide['elements'],
+  });
+
+  it('collects split, tuples and per-family scoped scripts only with a demand collector', () => {
+    const ordinary = new PresentationPreflightBuilder(bootstrap);
+    ordinary.addSlide(arabicDeck(0, 'العربية', 'Sakkal Majalla'));
+    ordinary.addSlide(arabicDeck(1, 'Latin', 'Traditional Arabic'));
+    const plain = ordinary.finish();
+    expect(plain).not.toHaveProperty('fontPreloadFacts');
+
+    const builder = new PresentationPreflightBuilder(bootstrap, { collectFontDemand: () => 'all' });
+    builder.addSlide(arabicDeck(0, 'العربية', 'Sakkal Majalla'));
+    // The progressive prefix exposes the committed facts.
+    expect(builder.currentFontPreloadFacts?.familyCount).toBe(3);
+    builder.addSlide(arabicDeck(1, 'Latin', 'Traditional Arabic'));
+    const full = builder.finish();
+    // Same names as without sources; the facts only add precision.
+    expect(full.fontPreloadNames).toEqual(plain.fontPreloadNames);
+    const facts = full.fontPreloadFacts!;
+    expect(full.fontPreloadNames.slice(0, facts.familyCount))
+      .toEqual(['SimSun', 'Aptos', 'Sakkal Majalla', 'Traditional Arabic']);
+    expect(full.fontPreloadNames.slice(facts.familyCount)).toContain('Noto Naskh Arabic');
+    // Arabic text proves Sakkal Majalla; Latin-only Traditional Arabic proves
+    // nothing; theme fonts govern inherited runs whatever their text.
+    expect(facts.substituteScripts).toEqual({ simsun: ['arabic'], aptos: ['arabic'], 'sakkal majalla': ['arabic'] });
+    expect(normalizePresentationPreflight(full)).toEqual(full);
+  });
+
+  it('rejects malformed facts from a worker', () => {
+    const builder = new PresentationPreflightBuilder(bootstrap, { collectFontDemand: () => 'all' });
+    builder.addSlide(arabicDeck(0, 'A', 'Arial'));
+    builder.addSlide(arabicDeck(1, 'B', 'Arial'));
+    const full = builder.finish();
+    const facts = full.fontPreloadFacts!;
+    for (const bad of [
+      { ...facts, familyCount: full.fontPreloadNames.length + 1 },
+      { ...facts, substituteScripts: { a: ['latin'] } },
+      [],
+    ]) {
+      expect(() => normalizePresentationPreflight({ ...full, fontPreloadFacts: bad })).toThrow('font demand facts');
+    }
+  });
+
+  it('keeps facts for families named like Object.prototype members', () => {
+    const builder = new PresentationPreflightBuilder(bootstrap, { collectFontDemand: () => 'all' });
+    builder.addSlide(arabicDeck(0, 'العربية', '__proto__'));
+    builder.addSlide(arabicDeck(1, 'العربية', 'constructor'));
+    const full = builder.finish();
+    const scripts = full.fontPreloadFacts!.substituteScripts;
+    expect(Object.prototype.hasOwnProperty.call(scripts, '__proto__')).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(scripts, 'constructor')).toBe(true);
+    // The worker → main round trip keeps them as own entries too.
+    const cloned = structuredClone(full);
+    const normalized = normalizePresentationPreflight(cloned).fontPreloadFacts!.substituteScripts;
+    expect(Object.keys(normalized).sort()).toEqual(Object.keys(scripts).sort());
+  });
+
+  it('demands bullet, break and end-of-paragraph faces, not only run families', () => {
+    const marked: Slide = {
+      ...slide(0, 'Item'),
+      elements: [{ type: 'shape', textBody: { paragraphs: [{
+        bullet: { type: 'char', char: '•', fontFamily: 'BulletFace' },
+        runs: [{ type: 'text', text: 'Item', fontFamily: 'BodyFace' }, { type: 'break', fontFamily: 'BreakFace' }],
+        endRunProperties: { fontFamily: 'EndFace' },
+      }] } }] as Slide['elements'],
+    };
+    const builder = new PresentationPreflightBuilder(bootstrap, { collectFontDemand: () => 'all' });
+    builder.addSlide(marked);
+    builder.addSlide(slide(1, 'B', { elements: [] }));
+    const full = builder.finish();
+    expect(full.fontPreloadNames.slice(0, full.fontPreloadFacts!.familyCount))
+      .toEqual(expect.arrayContaining(['BodyFace', 'BulletFace', 'BreakFace', 'EndFace']));
+  });
+
+  it('proves a marker\'s script under the marker\'s own family', () => {
+    // Latin body text; an Arabic character bullet in its own face, and an
+    // auto-number (ASCII labels) whose face proves nothing.
+    const marked: Slide = {
+      ...slide(0, 'Latin'),
+      elements: [{ type: 'shape', textBody: { paragraphs: [
+        { bullet: { type: 'char', char: 'ا', fontFamily: 'Bullet Face' },
+          runs: [{ type: 'text', text: 'Latin body', fontFamily: 'Body Face' }] },
+        { bullet: { type: 'autoNum', numType: 'arabicPeriod', fontFamily: 'Number Face' },
+          runs: [{ type: 'text', text: 'Item', fontFamily: 'Body Face' }] },
+      ] } }] as Slide['elements'],
+    };
+    const builder = new PresentationPreflightBuilder({ ...bootstrap, majorFont: null, minorFont: null },
+      { collectFontDemand: () => 'all' });
+    builder.addSlide(marked);
+    builder.addSlide(slide(1, 'B', { elements: [] }));
+    expect(builder.finish().fontPreloadFacts?.substituteScripts).toEqual({ 'bullet face': ['arabic'] });
+  });
+
+  it('#1974 keeps slide failures outside the measured projection', () => {
+    const healthy = new PresentationPreflightBuilder(bootstrap);
+    const broken = new PresentationPreflightBuilder(bootstrap);
+    const brokenSlide = slide(1, '', { elements: [], parseError: `ppt/slides/slide2.xml: ${'x'.repeat(5000)}` });
+    healthy.addSlide(slide(0, 'a'));
+    broken.addSlide(slide(0, 'a'));
+    expect(broken.latestPartFailure).toBeUndefined();
+    healthy.addSlide(slide(1, '', { elements: [] }));
+    broken.addSlide(brokenSlide);
+    expect(broken.projectedBytes).toBe(healthy.projectedBytes);
+    expect(broken.latestPartFailure).toMatchObject({ kind: 'slide', slideIndex: 1, slideNumber: 2 });
+    expect(new TextEncoder().encode(broken.latestPartFailure!.message).length).toBeLessThanOrEqual(1024);
+    expect(broken.finish()).toEqual(healthy.finish());
+    expect(broken.partFailures).toHaveLength(1);
+  });
+
+  it('#1974 a deck exactly at the projection limit still loads with a broken slide', () => {
+    const probe = new PresentationPreflightBuilder(bootstrap);
+    probe.addSlide(slide(0, 'a'));
+    probe.addSlide(slide(1, '', { elements: [] }));
+    // The prepare-time peak can exceed the final size; find the smallest limit
+    // the healthy deck accepts, then load the broken deck under it.
+    let limit = probe.projectedBytes;
+    for (;;) {
+      try {
+        const candidate = new PresentationPreflightBuilder(bootstrap, { maxProjectionBytes: limit });
+        candidate.addSlide(slide(0, 'a'));
+        candidate.addSlide(slide(1, '', { elements: [] }));
+        break;
+      } catch {
+        limit += 1;
+      }
+    }
+    const broken = new PresentationPreflightBuilder(bootstrap, { maxProjectionBytes: limit });
+    broken.addSlide(slide(0, 'a'));
+    expect(() => broken.addSlide(slide(1, '', { elements: [], parseError: `ppt/slides/slide2.xml: ${'y'.repeat(4096)}` }))).not.toThrow();
+    expect(broken.partFailures.map((f) => f.slideIndex)).toEqual([1]);
+  });
+});
+

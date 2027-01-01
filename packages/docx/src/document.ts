@@ -1,12 +1,21 @@
-import { resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
+import { measureServedFaceLines, prepareServedFaceLines } from './served-face-lines.js';
+import { documentFontFaceFamilies } from './layout/production-services.js';
+import { recordResourceDiagnostics, resourceDiagnosticsOf } from './resource-diagnostics.js';
+import type { DocxDiagnostic } from './types.js';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkLang } from '@silurus/ooxml-core';
 import InlineWorker from './worker.ts?worker&inline';
 import wasmAssetUrl from './wasm/docx_parser_bg.wasm?url';
+import { realmBaseUrl } from '@silurus/ooxml-core/internal/bundled-asset-url';
+import { renderWorkerPoolKey, workerRecyclingPool, type WorkerLease } from '@silurus/ooxml-core/internal/worker-recycling';
+import { documentVertAliasOpener } from './vert-feature-alias-load.js';
 import {
-  preloadGoogleFonts,
-  loadOfficeFontFallbacks,
-  unloadOfficeFontFallbacks,
+  bindMetafileFontDemand,
+  bindMetafileFontFamilies,
+  activeFontSet,
+  probeFontFamilyPresence,
+  releaseFontFaces,
+  type VertAliasSession,
   releaseOwnedBitmap,
-  unloadGoogleFonts,
   unregisterEmbeddedFonts,
   WorkerBridge,
   defaultDpr,
@@ -15,6 +24,8 @@ import {
   resolveOoxmlContainer,
   toArrayBuffer,
   type LoadOptions as CoreLoadOptions,
+  type LoadSignalOptions,
+  type ModelSource,
   type ProgressiveLayoutPartial,
   type ProgressiveLayoutProgress,
   type MathRenderer,
@@ -27,8 +38,6 @@ import {
 import {
   deserializeWorkerError,
   disposeRejectedLoad,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   normalizeLoadResourceOptions,
   OOXML_RESOURCE_METRICS_PROBE_TIMEOUT_MS,
   OoxmlResourceMetricsSession,
@@ -41,22 +50,28 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
-import type { DocxDocumentModel, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
+import type { DocxDocumentModel, DocxOutlineEntry, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
 import { renderLayoutSourceToCanvas, documentHasMath, prepareMathRuns, type DocxTextRunInfo } from './renderer';
-import { createLayoutServices } from './layout-runtime.js';
+import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
+import { mainThreadFallbackWarning } from './main-thread-fallback.js';
+import { admitDocxNativeRouteLines, measureDocxNativeRouteLines } from './native-route-line-metrics.js';
 import { buildBookmarkPageMap } from './bookmark-nav';
-import { DOCX_GOOGLE_FONTS, docxFontPreloadNames, docxOfficeFontFallbackRequests } from './google-fonts';
+import { declaredFontSubstitutions, docxFontPresence, docxFontPresenceFamilies, type DocxFontPresence } from './font-plan.js';
+import { chartFontSubstitutions, FontResolverBridge, normalizeFontOptions, optionFontSources, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
 import { loadEmbeddedFonts } from './embedded-fonts';
 import {
   attachDocumentLayoutRuntime,
   documentLayoutRuntimeOf,
   layoutVariantStoreOf,
+  textAdvanceLookupOf,
 } from './layout/runtime-state.js';
+import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
+import { documentOutlineForView } from './outline.js';
 import {
   type LayoutSourceStore,
 } from './layout/layout-source-store.js';
 import type { DeepReadonly, DocumentLayout } from './layout/types.js';
-import { snapshotPlainData } from './layout/plain-data.js';
+import { deepFreezePlainData, snapshotPlainData } from './layout/plain-data.js';
 import type {
   DocumentLayoutPartial,
   DocumentMeta,
@@ -65,19 +80,23 @@ import type {
   WireRenderPageOptions,
 } from './worker-protocol';
 import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
-import { textRunsForSelectedPage } from './text-run-projection.js';
+import { textRunsForPage, textRunsForSelectedPage } from './text-run-projection.js';
 import {
   reviewProjectionIndexForDocument,
   type ReviewProjectionIndex,
 } from './layout/text-index.js';
 import {
+  collectSelectedDocxElementContexts,
   hitTestSelectedDocxElementContext,
   type DocxElementContextOptions,
 } from './element-context.js';
 import type { DocxElementContext, DocxPagePoint } from './selection-context.js';
 import {
+  adoptCommentAnchorPlacements,
   collectLayoutSourceCommentRangesIfPresent,
-  resolveDocxCommentThreads,
+  noteCollectedRuns,
+  collectedRunsOrigin,
+  resolveDocxCommentThreadsOnPage,
   type CommentAnchorRange,
   type ResolvedDocxCommentThread,
   type ResolveDocxCommentThreadsOptions,
@@ -91,23 +110,75 @@ import {
   materializeDocumentPullAdapterSession,
 } from './document-pull-client.js';
 import { layoutDocumentInputAsync } from './layout/document.js';
+import { isProvisionalLayout, markProvisionalLayout } from './review-projection.js';
 import { layoutDocumentProgressively } from './layout/progressive.js';
-import { PaginationAbortError } from './layout/pagination-scheduler.js';
+import { PaginationAbortError, PaginationSuspension } from './layout/pagination-scheduler.js';
+import { disposeOnAbort, engineLoad, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { normalizeLayoutOptions, type LayoutOptions } from './layout/options.js';
 import type { LayoutVariantStore } from './layout/variant-store.js';
 import { publishDocxLayout } from './document-layout-events.js';
+import { unchangedLeadingPageCount } from './layout/unchanged-pages.js';
 import {
   docxLayoutViewRequester,
   publishDocxLayoutView,
 } from './document-layout-view.js';
+import { deferred, type Deferred } from '@silurus/ooxml-core/internal/deferred';
+import {
+  prepareErrorPlaceholder,
+  resolveErrorPlaceholderFor,
+  wireErrorPlaceholder,
+  type PartFailureLog,
+  type WireErrorPlaceholder,
+} from '@silurus/ooxml-core/internal/part-failures';
+import { docxPartFailureLog, type DocxPartFailure } from './part-failures.js';
 
 /** Options for {@link DocxDocument.load}. Extends the shared load-options type
- *  from `@silurus/ooxml-core` (`useGoogleFonts`, `resourceLimits`, and the
- *  deprecated `maxZipEntryBytes` alias) with the opt-in math engine.
+ *  from `@silurus/ooxml-core` (`fonts`, `resourceLimits`, and the deprecated
+ *  `maxZipEntryBytes` alias) with the opt-in math engine.
  *  Font acquisition stays inside the document/browser paths: ordinary loading
  *  must not require an application font catalog or device-font permission.
- *  Embedded fonts and the existing optional web-font preload remain supported. */
+ *  Embedded fonts and the optional application font sources remain supported. */
+/** Whether a load configures any model source (`legacyDoc` or `odt`).
+ *  Only configured loads import the model-source path; an empty list still
+ *  counts, so the caller's view-default precedence does not depend on input. */
+export function docxModelSourcesConfigured(
+  opts: Pick<LoadOptions, 'legacyDoc' | 'odt'>,
+): boolean {
+  return opts.legacyDoc !== undefined || opts.odt !== undefined;
+}
+
 export interface LoadOptions extends CoreLoadOptions {
+  /** Let footnotes continue across physical pages. Omitted means true: the
+   * library's default display policy, chosen to follow Word's page allocation
+   * in tested Word controls rather than as a normative ECMA-376 rule.
+   * Pass `false` to select whole-note pagination for ordinary note admission;
+   * a note too large to place whole can still be fragmented by oversized-note
+   * recovery. Omitting the option can therefore change line placement and page
+   * counts compared with `false`. The same option and default apply to
+   * `DocxViewer`, `DocxScrollViewer`, the Node `openDocxDocument` session and
+   * documents opened through `legacyDoc`. With continuation, tables in notes
+   * can continue across pages, but a table whose layout depends on its page
+   * (for example through a PAGE field) is not split by continuation; a field
+   * reflow that changes a note's source cut can reject layout, and full-note
+   * acquisition is subject to library source/page budgets. */
+  allowFootnoteContinuation?: boolean;
+  /**
+   * Opt-in model source for document input that is not an OOXML package (a
+   * `ModelSource<'docx'>`). When its `claim()` accepts the raw bytes, it
+   * opens them in the parser realm through its own module; otherwise the
+   * ordinary OOXML path runs unchanged. A source for another format is a
+   * `TypeError`. Omitting this option imports and runs nothing extra.
+   */
+  legacyDoc?: ModelSource<'docx'>;
+  /**
+   * Opt-in model source for OpenDocument text input (a `ModelSource<'docx'>`, such as the
+   * one an OpenDocument companion package exports). It is asked after
+   * `legacyDoc`; when its `claim()` accepts the raw bytes it opens them through its
+   * own module, otherwise the ordinary OOXML path runs unchanged. A source for
+   * another format is a `TypeError`. Omitting this option imports and runs
+   * nothing extra.
+   */
+  odt?: ModelSource<'docx'>;
   /**
    * Opt-in OMML equation engine. Import it from the separate `@silurus/ooxml/math`
    * entry and pass it in: `import { math } from '@silurus/ooxml/math'`. When
@@ -136,8 +207,7 @@ export interface LoadOptions extends CoreLoadOptions {
    * has no additional effect unless progressive layout is enabled. `load()`
    * still resolves only once layout is complete.
    *
-   * Off by default: for small documents the slicing is pure overhead, and
-   * existing callers should not silently change scheduling behaviour.
+   * On by default in main mode. Pass `false` to run the same layout synchronously.
    */
   sliceLayout?: boolean;
   /**
@@ -181,6 +251,14 @@ export interface LoadOptions extends CoreLoadOptions {
    * metadata for whichever one the load chose. In worker mode the pagination
    * stays in the render worker, so the opening pages arrive without a blank
    * wait AND the remaining layout never competes for main-thread frames.
+   *
+   * Pages shown before layout completes are provisional and can differ from the
+   * final layout: page breaks may move, and content can occasionally overlap
+   * (for example body text running into a footer taller than the bottom
+   * margin). `DocxViewer` and `DocxScrollViewer` redraw every page when layout
+   * completes; callers of {@link DocxDocument.renderPage} own their canvases
+   * and must render again after {@link onLayoutComplete} or
+   * {@link DocxDocument.waitUntilLayoutComplete}.
    *
    * Off by default: `load()` resolving before the document is fully laid out is
    * a behaviour change existing callers should opt into.
@@ -228,6 +306,58 @@ export interface LoadOptions extends CoreLoadOptions {
   currentDate?: Date | number;
 }
 
+/** Internal viewer ownership signal: a viewer's load control (abort plus view
+ * toggles). Kept outside LoadOptions; the public `LoadSignalOptions.signal` of
+ * {@link DocxDocument.load} is mapped onto the same control. */
+export const docxViewerLoadSignal = Symbol('docxViewerLoadSignal');
+/** The message of the AbortError a caller's `signal` rejects `load()` with. */
+const DOCX_LOAD_ABORTED = 'DOCX document load was aborted';
+export interface DocxViewerLoadControl {
+  readonly signal: AbortSignal;
+  /** Defined only after an explicit view toggle during this load. */
+  readonly requestedView: () => boolean | undefined;
+  readonly subscribeViewChange: (listener: () => void) => () => void;
+  /** Set only by {@link DocxDocument.load} for a caller's signal (#2674): the
+   * document holds onLayoutComplete until settleLoad returns it and binds its
+   * metrics session here. A viewer's control never sets it. */
+  readonly cancellation?: LoadCancellation;
+}
+
+/**
+ * Hold `doc`'s main-thread background pagination while a viewer loads its
+ * replacement (#2544); the returned release resumes it. Internal to the viewers,
+ * not part of the public document contract. Worker-mode pagination runs on its
+ * own thread and is not held.
+ */
+export function suspendDocxBackgroundLayout(doc: DocxDocument): () => void {
+  // Optional only for the viewers' test doubles, which have no layout to hold.
+  const suspension = (doc as unknown as { _layoutSuspension?: PaginationSuspension })._layoutSuspension;
+  return suspension ? suspension.suspend() : () => {};
+}
+
+/**
+ * Hold `outgoing`'s background layout for one viewer load (#2544). The hold
+ * ends on whichever comes first: the load's abort (a newer load superseded it,
+ * or the viewer was destroyed) or the returned cleanup, which the viewer calls
+ * when the load settles. Releasing on abort matters: a superseded acquisition
+ * can stay pending (for example on a caller renderer that takes no signal)
+ * after the newest load has failed, and the rollback document must then resume.
+ * The cleanup is idempotent.
+ */
+export function holdOutgoingLayoutUntilAbort(
+  outgoing: DocxDocument | null,
+  signal: AbortSignal,
+): () => void {
+  if (!outgoing || signal.aborted) return () => {};
+  const release = suspendDocxBackgroundLayout(outgoing);
+  const cleanup = () => {
+    signal.removeEventListener('abort', cleanup);
+    release();
+  };
+  signal.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
+
 /** Options for {@link DocxDocument.collectPageRuns}. */
 export type CollectPageRunsOptions = Pick<
   RenderPageOptions,
@@ -273,12 +403,6 @@ interface WorkerProgressiveLoad {
   settled: boolean;
 }
 
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T) => void;
-  readonly reject: (error: unknown) => void;
-}
-
 /** LayoutOptions are already normalized; absent and explicit false select the
  * same retained variant. */
 function sameLayoutView(
@@ -290,11 +414,24 @@ function sameLayoutView(
     && (left.showTrackedChanges === true) === (right.showTrackedChanges === true);
 }
 
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
+/** The comment anchors collected from a complete layout other than the
+ * active view's (DocxDocument._commentAnchorRangesForView). */
+const COMMENT_ANCHOR_RANGES_BY_LAYOUT = new WeakMap<object, readonly CommentAnchorRange[]>();
+
+
+/** The parser WASM URL a DOCX worker is initialized with. Default: the asset
+ *  emitted next to this bundle; `wasmUrl` overrides it (CDN / self-hosted
+ *  copy). A relative URL resolves against the page's base URL, `<base href>`
+ *  included, because the worker's own location is not that base. */
+/** Module-scope parse-worker factory. A recycling pool keeps its factory for
+ *  as long as the pool lives; a closure created inside load() would keep that
+ *  first load's scope (and the document it built) reachable. */
+function createParseWorker(): Worker {
+  return new InlineWorker();
+}
+
+function docxWasmUrl(override: string | URL | undefined): string {
+  return new URL(override ?? wasmAssetUrl, realmBaseUrl()).href;
 }
 
 /** Identity-stable empties for the two anchor projections.
@@ -320,8 +457,49 @@ function snapshotReviewData(
 }
 
 export class DocxDocument {
+  /** Parser/layout limitations and resource acquisition failures. Updated after
+   * load/layout and page rendering; fallback content may still be displayed. */
+  get diagnostics(): readonly DocxDiagnostic[] {
+    return snapshotPlainData([
+      ...(this._mode === 'worker' ? this._meta?.diagnostics ?? [] : this._getLayout()?.diagnostics ?? []),
+      ...(this._meta?.resourceDiagnostics ?? []),
+      ...resourceDiagnosticsOf(this),
+    ], 'DOCX diagnostics') as readonly DocxDiagnostic[];
+  }
+
+  /**
+   * Package parts that failed to parse (#1974): one `document` entry when the
+   * main part could not be read and the placeholder page is shown instead.
+   * Known before `load()` resolves, in both render modes. Never routed to
+   * `onError`; `load()` still resolves.
+   */
+  get partFailures(): readonly DocxPartFailure[] {
+    return this._partFailureLog.list;
+  }
+
+  /** The failure is part of the loaded state, so the log is filled on read. */
+  private get _partFailureLog(): PartFailureLog<DocxPartFailure> {
+    const log = docxPartFailureLog(this);
+    const message = this._source?.fatalParse?.message ?? this._meta?.partFailure?.message;
+    if (message !== undefined && log.size === 0) log.add({ kind: 'document', message });
+    return log;
+  }
+
+  /** Resolve `errorPlaceholder` on the main thread. `undefined` = built-in text
+   * (absent option, healthy document, or a resolver returning nothing). */
+  private _errorPlaceholderText(option: RenderPageOptions['errorPlaceholder']): WireErrorPlaceholder | undefined {
+    const prepared = prepareErrorPlaceholder<DocxPartFailure>(option);
+    if (prepared.kind === 'none') return undefined;
+    const failure = this._partFailureLog.get('document');
+    if (!failure) return undefined;
+    const resolved = resolveErrorPlaceholderFor(prepared, failure);
+    return resolved === null ? undefined : wireErrorPlaceholder(resolved);
+  }
+
   private _metrics: OoxmlResourceMetricsSession | null = null;
+  private _regionalFormat = 'en-US';
   private _cjkFallback: CjkLang = 'jp';
+  private _allowFootnoteContinuation = false;
   private _document: DocxDocumentModel | null = null;
   private _source: LayoutSourceStore | null = null;
   private _meta: DocumentMeta | null = null;
@@ -336,6 +514,9 @@ export class DocxDocument {
   private _layoutCompletion: Promise<void> | null = null;
   /** Cancels background layout when the document is destroyed or replaced. */
   private _layoutAbort: AbortController | null = null;
+  /** Holds main-thread background layout while a viewer loads a replacement
+   *  ({@link suspendDocxBackgroundLayout}). */
+  private readonly _layoutSuspension = new PaginationSuspension();
   /** Lazily-built `bookmarkName → 0-based page index` map for internal hyperlink
    *  anchors (IX-nav). Built on first {@link getBookmarkPage} from the paginated
    *  pages (main) or the worker meta's `bookmarkPages` (worker). Nulled by
@@ -370,11 +551,12 @@ export class DocxDocument {
   private _chartEx: ChartExRenderer | undefined;
   private _tiff: import('@silurus/ooxml-core').TiffRenderer | undefined;
   private _worker: Worker;
+  /** Set when the worker came from a recycling pool; destroy() returns it. */
+  private _workerLease: WorkerLease<Worker> | undefined;
+  /** Set by destroy(): the worker may already serve another document. */
+  private _workerReleased = false;
   private _bridge: WorkerBridge<WorkerResponse | RenderWorkerResponse>;
-  private readonly _rawParts = new BoundedRawPartCache({
-    maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-    maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-  });
+  private readonly _rawParts: BoundedRawPartCache;
   /** Embedded `FontFace` objects this document registered into `document.fonts`
    *  (main mode only — in worker mode the worker owns them and terminates with
    *  its own FontFaceSet). Released in {@link destroy} so they do not leak into
@@ -382,13 +564,31 @@ export class DocxDocument {
    *  core, so a font shared with another open document survives until both go). */
   private _embeddedFontFaces: FontFace[] = [];
   /** Library-owned exact-local or pinned substitute faces in main mode. */
-  private _officeFontFaces: FontFace[] = [];
-  /** Google-Fonts `FontFace` objects this document preloaded into `document.fonts`
-   *  (main mode only — in worker mode the worker owns them and terminates with its
-   *  own FontFaceSet). Released in {@link destroy} so they do not leak into the
-   *  shared FontFaceSet for the lifetime of the SPA (deduped + refcounted in core,
-   *  so a web font shared with another open document survives until both go). */
-  private _googleFontFaces: FontFace[] = [];
+  /** Why a worker-mode load continued on the main thread. */
+  private _mainThreadFallbackReason: 'vertical' | 'nativeRouteSentinels' = 'vertical';
+  /** Native route sentinels (native-route-line-metrics.ts) and served-face
+   * probes (served-face-lines.ts), main mode, one entry per acquisition. Two
+   * acquisitions may retain the same shared face, and one release call
+   * decrements a face once, so destroy() releases each acquisition on its own. */
+  private _nativeRouteFaces: FontFace[][] = [];
+  /** `vert` alias session (core vert-feature-aliases.ts): main mode, where
+   * vertical text of embedded faces needs aliases. Released by destroy(). */
+  private _vertFeatureAliases: VertAliasSession | null = null;
+  private _nativeRouteFacesReleased = false;
+  /** This document's font-source session (`LoadOptions.fonts`) in
+   *  `document.fonts` (main mode only — in worker mode the worker owns its own
+   *  session and terminates with its FontFaceSet). Released in {@link destroy}
+   *  so its faces do not leak into the shared FontFaceSet for the lifetime of
+   *  the SPA (refcounted in core, so a face shared with another open document
+   *  survives until both go). */
+  private _fontSourceSession: { release(): void } | null = null;
+  /** Worker mode: runs this document's `fontResolver` functions for the
+   *  worker's font-source session (core `resolver-bridge-host.ts`); disposed
+   *  in {@link destroy}, which aborts every in-flight resolver call. */
+  private _fontResolverBridge: FontResolverBridge | null = null;
+  /** The unscoped substitutions this document's font sources loaded,
+   *  painted by chart text (ChartModel.fontSubstitutions). */
+  private _chartFontSubstitutions: Readonly<Record<string, string>> | undefined;
   /** One stable closure per instance: core's path-keyed SVG cache namespaces on
    *  this identity, so two open documents never swap a shared zip path (e.g.
    *  word/media/image1.svg). Reusing one reference also lets the SVG cache hit
@@ -397,15 +597,20 @@ export class DocxDocument {
     this.getImage(path, mime);
 
   private constructor(
-    worker: Worker,
+    worker: Worker | WorkerLease<Worker>,
     mode: 'main' | 'worker',
     defaultCurrentDateMs: number,
     wasmUrlOverride?: string | URL,
+    internalLimitScale = 1,
   ) {
-    this._worker = worker;
+    this._rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
+    const lease = 'release' in worker ? worker : undefined;
+    this._workerLease = lease;
+    this._worker = lease ? lease.worker : worker as Worker;
     this._mode = mode;
     attachDocumentLayoutRuntime(this, defaultCurrentDateMs);
     this._bridge = new WorkerBridge<WorkerResponse | RenderWorkerResponse>(this._worker, {
+      ...(lease ? { firstRequestId: lease.firstRequestId } : {}),
       correlate: (res) =>
         'protocol' in res && res.protocol === PULL_SESSION_PROTOCOL
           ? res.requestId
@@ -435,18 +640,64 @@ export class DocxDocument {
         });
       },
     });
-    // Default: the parser WASM emitted next to this bundle, resolved relative to
-    // the document URL. `wasmUrl` overrides it (CDN / self-hosted copy); a
-    // relative override is still resolved against `location.href`.
-    const wasmUrl = new URL(wasmUrlOverride ?? wasmAssetUrl, location.href).href;
-    this._bridge.post({ type: 'init', wasmUrl } satisfies WorkerRequest);
+    // A recycled worker was initialized with this same URL (it is part of the
+    // pool key) and keeps its instantiated module.
+    if (lease && !lease.fresh) return;
+    this._bridge.post({ type: 'init', wasmUrl: docxWasmUrl(wasmUrlOverride) } satisfies WorkerRequest);
   }
 
-  static async load(source: string | ArrayBuffer, opts: LoadOptions = {}): Promise<DocxDocument> {
+  static load(
+    source: string | ArrayBuffer,
+    opts: LoadOptions & LoadSignalOptions = {},
+  ): Promise<DocxDocument> {
+    // Core engineLoad: without a signal this is the acquisition itself. The
+    // caller's signal travels as the viewer's internal load control (with no
+    // view toggles) and never in the options object. A viewer load keeps its
+    // own control and ignores a `signal` its options carry.
+    return engineLoad(opts, DOCX_LOAD_ABORTED, (options, signal, cancellation) => DocxDocument._acquire(
+      source,
+      signal
+        ? {
+            ...options,
+            [docxViewerLoadSignal]: {
+              signal, requestedView: () => undefined, subscribeViewChange: () => () => {}, cancellation,
+            } satisfies DocxViewerLoadControl,
+          } as LoadOptions
+        : options,
+    ), (doc) => doc._layoutObservers.releaseTerminal(), (o) => {
+      return (o as { [docxViewerLoadSignal]?: unknown })?.[docxViewerLoadSignal] ? undefined : o?.signal;
+    });
+  }
+
+  private static async _acquire(source: string | ArrayBuffer, opts: LoadOptions): Promise<DocxDocument> {
+    const control = (opts as LoadOptions & { [docxViewerLoadSignal]?: DocxViewerLoadControl })[docxViewerLoadSignal];
+    // Before anything else reads the options: the removed `useGoogleFonts` is
+    // dropped (warned once per realm) and `fonts` is validated. Nothing below
+    // reads `useGoogleFonts`.
+    opts = Object.assign(normalizeFontOptions(opts), control ? { [docxViewerLoadSignal]: control } : {}, {
+      regionalFormat: resolveRegionalFormat(opts.regionalFormat),
+    });
+    const signal = control?.signal;
+    const checkAbort = () => {
+      if (signal?.aborted) throw new PaginationAbortError();
+    };
+    checkAbort();
+    if (__OOXML_MODEL_SOURCES__ && (opts.legacyDoc !== undefined || opts.odt !== undefined)) {
+      const { loadDocxModelSource } = await import('./internal/document-model-source.js');
+      const modelDocument = await loadDocxModelSource(source, opts, control);
+      if (signal?.aborted) {
+        modelDocument.destroy();
+        throw new PaginationAbortError();
+      }
+      return modelDocument;
+    }
     const cjkFallback = resolveCjkFallback(opts.cjkFallback);
     const resourceOptions = normalizeLoadResourceOptions(opts);
     const defaultCurrentDateMs = Date.now();
     const mode = opts.mode ?? 'main';
+    // Main mode loads the font-source module once the document is parsed:
+    // import it now, while the container resolves and the worker parses.
+    if (mode === 'main' && opts.fonts) void import('./font-source-load.js').catch(() => undefined);
     const metrics = new OoxmlResourceMetricsSession({
       enabled: true,
       format: 'docx',
@@ -455,37 +706,64 @@ export class DocxDocument {
       onMetrics: resourceOptions.onResourceMetrics,
       emitToConsole: resourceOptions.debug,
     });
+    control?.cancellation?.bind(metrics);
     try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");
     }
     let buffer: ArrayBuffer;
     if (typeof source === 'string') {
-      const res = await fetch(source);
+      const res = await fetch(source, { signal });
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status} ${res.statusText}`);
       buffer = await res.arrayBuffer();
     } else {
       buffer = source;
     }
+    checkAbort();
     // Resolve the container on the main thread before spinning up the worker.
     // Container errors remain typed OoxmlError instances here; `instanceof`
     // would not survive the worker boundary.
     buffer = toArrayBuffer(await resolveOoxmlContainer(buffer, opts.password));
+    checkAbort();
     metrics.setSourceBytes(buffer.byteLength);
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so
     // main-mode bundles never pull in its (renderer-bearing) chunk.
-    const worker =
-      mode === 'worker'
-        ? (await import('./render-worker-host')).createRenderWorker()
-        : new InlineWorker();
+    // A destroyed document's worker of the same kind is reused when one waits
+    // idle (core recycling-pool.ts); otherwise a worker is started. The pool
+    // key carries the WASM URL the worker is initialized with.
+    // Resolved once: the pool key and the URL a fresh worker is initialized
+    // with must be the same string, even if the document base URL changes
+    // while the worker module loads.
+    const wasmUrl = docxWasmUrl(opts.wasmUrl);
     const rendererDescriptors = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
+    const workerPool = mode === 'worker'
+      ? workerRecyclingPool(
+        renderWorkerPoolKey('docx', wasmUrl, rendererDescriptors),
+        (await import('./render-worker-host')).createRenderWorker,
+      )
+      : workerRecyclingPool(`docx:parse:${wasmUrl}`, createParseWorker);
+    const worker = await workerPool.acquire(checkAbort);
     const workerProgressive = mode === 'worker' && !!opts.progressiveLayout;
     let doc: DocxDocument | undefined;
+    let disposed = false;
+    const abortDocument = () => {
+      if (disposed || !doc) return;
+      disposed = true;
+      doc.destroy();
+    };
+    const releaseAbort = disposeOnAbort(signal, abortDocument);
     try {
-      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, opts.wasmUrl);
+      doc = new DocxDocument(worker, mode, defaultCurrentDateMs, wasmUrl, resourceOptions.policy.internalLimitScale);
+      if (control?.cancellation) doc._layoutObservers.holdTerminal();
+      checkAbort();
       doc._metrics = metrics;
       doc._cjkFallback = cjkFallback;
+      doc._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
+      // Library default: continuation unless the caller passes exactly false
+      // (LoadOptions.allowFootnoteContinuation). The normalized boolean then
+      // reaches main, sliced and worker layout explicitly.
+      doc._allowFootnoteContinuation = opts.allowFootnoteContinuation !== false;
       // The variant the caller will actually render, recorded for BOTH render
       // modes and recorded BEFORE the parse: geometry accessors and the
       // per-call option fill-in (`_withActiveView`) read it, the wire options
@@ -506,7 +784,7 @@ export class DocxDocument {
       await doc._parse(
         buffer,
         resourceOptions.policy,
-        mode === 'worker' ? !!opts.useGoogleFonts : false,
+        mode === 'worker' ? optionFontSources(opts.fonts) : undefined,
         opts.workerTimeoutMs,
         (usage) => metrics.observeUsage(usage),
         rendererDescriptors,
@@ -523,11 +801,10 @@ export class DocxDocument {
             }
           : undefined,
       );
+      checkAbort();
       if (mode === 'worker' && doc._mode === 'main') {
         metrics.setMode('main');
-        console.warn(
-          "[ooxml] mode: 'worker' fell back to main-thread rendering because this document requires DOM OpenType vertical glyph selection.",
-        );
+        console.warn(mainThreadFallbackWarning(doc._mainThreadFallbackReason));
       }
       if (opts.math && doc._mode === 'worker' && !rendererDescriptors?.math) {
         console.warn(
@@ -564,49 +841,122 @@ export class DocxDocument {
       // inside the worker (before it paginates); here it runs on the main thread.
       let embeddedMetrics: Awaited<ReturnType<typeof loadEmbeddedFonts>>['metrics'] | undefined;
       let embeddedRoutes: Awaited<ReturnType<typeof loadEmbeddedFonts>>['routes'] | undefined;
+      // Absent authored faces (native-route-line-metrics.ts): native family
+      // lists do not depend on which resources load, so the document-realm
+      // measurement starts here and overlaps the font loading below; admission
+      // waits for every font. The sentinels stay with this document (they
+      // judge glyph ownership during layout) and are released by destroy().
+      const measuringDocument = doc;
+      const nativeRoutesPending = doc._mode === 'main' && doc._document && doc._source
+        ? measureDocxNativeRouteLines(nativeRouteLineRequests(doc._source, doc._document, {
+            fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)), cjkFallback,
+          }), true).then((measured) => {
+            if (measuringDocument._nativeRouteFacesReleased) {
+              releaseFontFaces(measured.faces);
+              return null;
+            }
+            measuringDocument._nativeRouteFaces.push(measured.faces);
+            return measured;
+          }, () => null)
+        : null;
       if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
         const loadingDocument = doc;
+        const openingSource = doc._source;
+        // Captured now: destroy() clears the field while fonts are prepared.
+        const loadingModel = doc._document;
         const loadedEmbedded = await loadEmbeddedFonts(
-          doc._document,
+          loadingModel,
           (p) => loadingDocument.getFontBytes(p),
+          resourceOptions.policy.internalLimitScale,
+          // Opened inside this load, which also waits for its faces. The
+          // document holds the session from then on, so destroy() releases
+          // it while registration is still pending
+          // (vert-feature-alias-load.ts).
+          openingSource
+            ? documentVertAliasOpener(openingSource, loadingModel, {
+                cancelled: () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
+                hold: (session) => { loadingDocument._vertFeatureAliases = session; },
+              })
+            : undefined,
+          () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
         );
+        // destroy() may have run while FontFace.load() was pending. A late
+        // acquisition is not in the document's arrays that destroy() drained.
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          doc._vertFeatureAliases?.release();
+          doc._vertFeatureAliases = null;
+          unregisterEmbeddedFonts(loadedEmbedded.faces);
+          throw new PaginationAbortError();
+        }
+        recordResourceDiagnostics(doc, loadedEmbedded.diagnostics);
         doc._embeddedFontFaces = loadedEmbedded.faces;
         embeddedMetrics = loadedEmbedded.metrics;
         embeddedRoutes = loadedEmbedded.routes;
       }
-      const officeFonts = doc._mode === 'main' && doc._document
-        ? await loadOfficeFontFallbacks(docxOfficeFontFallbackRequests(doc._document).filter((request) =>
-            !embeddedRoutes?.some((route) => route.requestedFamily.toLowerCase() === request.family.toLowerCase()
-              && route.weight === (request.weight ?? 400) && route.style === (request.style ?? 'normal'))))
-        : { faces: [], routes: {} };
-      doc._officeFontFaces = officeFonts.faces;
-      if (doc._mode === 'main' && opts.useGoogleFonts && doc._document) {
-        // A proven local Calibri face already resolves this authored family;
-        // avoid the optional Google Fonts substitution for the same request.
-        const names = docxFontPreloadNames(doc._document, cjkFallback).filter((name) =>
-          name?.toLowerCase() !== 'calibri' || !('calibri' in officeFonts.routes));
-        doc._googleFontFaces = await preloadGoogleFonts(names, DOCX_GOOGLE_FONTS);
-      }
+      // Which authored families the host has installed (they paint as
+      // themselves and are never demanded from a font source).
+      const presence: DocxFontPresence = doc._mode === 'main' && doc._document
+        ? docxFontPresence(await probeFontFamilyPresence(docxFontPresenceFamilies(doc._document, { fontDemand: !!opts.fonts })))
+        : {};
+      if (signal?.aborted) throw new PaginationAbortError();
+      const { installedSubstituteFamilies, sourceFonts } = await doc._loadFontSources(optionFontSources(opts.fonts), cjkFallback, presence, signal);
       // Equations are converted + rasterized before pagination (which reads their
       // extents synchronously). Requires the opt-in `math` engine; without it,
       // equations are skipped (and the engine asset is never bundled). Worker
       // mode performs the same preparation with the renderer's imported engine.
       let preparedMath;
       if (doc._mode === 'main' && opts.math && doc._document && documentHasMath(doc._document)) {
-        preparedMath = await prepareMathRuns(doc._document, opts.math);
+        preparedMath = await prepareMathRuns(doc._document, opts.math, control?.cancellation && signal);
       }
+      checkAbort();
       if (doc._mode === 'main' && doc._document && doc._source) {
         const layoutDocument = doc;
         const runtime = documentLayoutRuntimeOf(doc);
-        runtime.services = createLayoutServices(doc._source, {
+        const serviceOptions = {
+          internalLimitScale: resourceOptions.policy.internalLimitScale,
+          allowFootnoteContinuation: doc._allowFootnoteContinuation,
           fontMetrics: embeddedMetrics,
-          useGoogleFonts: !!opts.useGoogleFonts,
+          fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),
           cjkFallback,
           embeddedRoutes,
-          officeRoutes: Object.values(officeFonts.routes),
-          googleFaces: doc._googleFontFaces,
+          sourceFonts,
+          installedSubstituteFamilies,
+          installedFamilies: presence.installed,
           mathResources: preparedMath?.records,
           mathDrawables: preparedMath?.drawables,
+        };
+        const nativeRoutes = await nativeRoutesPending;
+        checkAbort();
+        // Served faces without readable tables, and application FontFaces of
+        // authored families, are measured here (served-face-lines.ts).
+        // Bounded and abortable: destroy() or the load's signal ends the wait
+        // and releases every probe registration.
+        const probe = new AbortController();
+        const onLoadAbort = () => probe.abort();
+        signal?.addEventListener('abort', onLoadAbort, { once: true });
+        doc._servedFaceProbe = probe;
+        let servedFaceLines: Awaited<ReturnType<typeof prepareServedFaceLines>>;
+        try {
+          servedFaceLines = await prepareServedFaceLines(
+            sourceFonts?.loaded, activeFontSet(), documentFontFaceFamilies(doc._source), undefined, probe.signal,
+          );
+        } finally {
+          signal?.removeEventListener('abort', onLoadAbort);
+          if (doc._servedFaceProbe === probe) doc._servedFaceProbe = null;
+        }
+        if (signal?.aborted || doc._nativeRouteFacesReleased) {
+          releaseFontFaces(servedFaceLines.faces);
+          throw new PaginationAbortError();
+        }
+        doc._nativeRouteFaces.push(servedFaceLines.faces);
+        runtime.services = createLayoutServices(doc._source, {
+          ...serviceOptions,
+          vertAliases: doc._vertFeatureAliases ?? undefined,
+          servedFaceLines,
+          reuseParagraphsAcrossLoads: true,
+          nativeRouteMetrics: nativeRoutes && nativeRoutes.faces.length > 0
+            ? admitDocxNativeRouteLines(nativeRoutes.lines, activeFontSet())
+            : undefined,
         });
         const services = runtime.services;
         const retained = retainRenderWorkerDocumentLayout(
@@ -617,7 +967,7 @@ export class DocxDocument {
         // Worker mode must build this layout to return parsedMeta. Main mode does
         // the same work here so layout failures reject load() in both modes.
         //
-        // Sliced when asked: the same pagination generator, drained across
+        // Sliced by default in main mode: the same pagination generator, drained across
         // event-loop turns instead of in one blocking call, then deposited in
         // the variant store so every later synchronous render selects it
         // normally. The layout is identical either way.
@@ -631,11 +981,20 @@ export class DocxDocument {
         // render, and every geometry accessor all agree on one key.
         const layoutOptions = runtime.activeLayoutOptions;
         if (!layoutOptions) throw new Error('Active layout view was not recorded at load');
+        // A caller-signal load (#2674) whose document was destroyed (its
+        // abort, or destroy()) publishes and notifies nothing more. Other
+        // loads keep the previous behaviour.
+        const dropped = () => !!control?.cancellation && layoutDocument._lifetimeSignal().aborted;
         const scheduler = {
+          suspension: layoutDocument._layoutSuspension,
           onProgress: opts.onLayoutProgress
-            ? (committedPages: number) => layoutDocument._layoutObservers.notify(
-              'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
-            )
+            ? (committedPages: number) => {
+              if (!dropped()) {
+                layoutDocument._layoutObservers.notify(
+                  'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
+                );
+              }
+            }
             : undefined,
         };
         if (deferrable && opts.progressiveLayout) {
@@ -657,13 +1016,15 @@ export class DocxDocument {
             {
               scheduler: { ...scheduler, signal: abort.signal },
               onPreview: (preview) => {
-                if (!ownsPublication) return;
+                if (!ownsPublication || dropped()) return;
                 const first = publishedLayout === null;
+                const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
                 const retainedPreview = progressiveDocument._replaceMainLayoutPublication(
                   store,
                   layoutOptions,
                   publishedLayout,
                   preview.layout,
+                  true,
                 );
                 if (retainedPreview === null) {
                   // A view change may evict this variant and a later geometry
@@ -684,6 +1045,7 @@ export class DocxDocument {
                     pageCount: preview.layout.pages.length,
                     exact: preview.exact,
                     complete: false,
+                    unchangedPages,
                   });
                   progressiveDocument._layoutObservers.notify('onLayoutPartial', opts.onLayoutPartial, {
                     availableUnits: preview.layout.pages.length,
@@ -701,14 +1063,24 @@ export class DocxDocument {
               },
             },
           ).then((layout) => {
+            // A load() still waiting on a dropped drain rejects; one already
+            // resolved ignores this.
+            if (dropped()) {
+              progressiveDocument._layoutLifecycle.succeed();
+              firstPublication.reject(new PaginationAbortError());
+              return;
+            }
             // Replace only the exact prefix this drain last published. A newer
             // synchronous rebuild of the same variant owns the key otherwise.
+            let unchangedPages: number | undefined;
             if (ownsPublication) {
+              unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, layout.pages);
               const authoritative = progressiveDocument._replaceMainLayoutPublication(
                 store,
                 layoutOptions,
                 publishedLayout,
                 layout,
+                false,
               );
               if (authoritative === null) ownsPublication = false;
             }
@@ -720,11 +1092,14 @@ export class DocxDocument {
               pageCount: progressiveDocument.pageCount,
               exact: true,
               complete: true,
+              // Only this session's own publications were on screen.
+              ...(ownsPublication && progressiveDocument._isLayoutViewActive(layoutOptions)
+                && unchangedPages !== undefined ? { unchangedPages } : {}),
             });
             // The terminal success callback fires exactly once per load,
             // whether or not any partial was published — consumers must not
             // have to infer completion from document speed.
-            progressiveDocument._layoutObservers.notify(
+            progressiveDocument._layoutObservers.notifyTerminal(
               'onLayoutComplete', opts.onLayoutComplete,
             );
             // Nothing was published: there was nothing to show early, so
@@ -757,19 +1132,59 @@ export class DocxDocument {
               complete: false,
               error: layoutError,
             });
-            progressiveDocument._layoutObservers.notify(
+            progressiveDocument._layoutObservers.notifyTerminal(
               'onLayoutComplete', opts.onLayoutComplete, layoutError,
             );
           });
           await firstPublication.promise;
-        } else if (deferrable && (opts.sliceLayout || opts.onLayoutProgress)) {
-          const layout = await layoutDocumentInputAsync(
-            doc._source.bodyLayoutInput,
-            services,
-            layoutOptions,
-            scheduler,
-          );
-          retained.layoutVariants.prime(layoutOptions, layout);
+        } else if (deferrable && (opts.sliceLayout !== false || opts.onLayoutProgress)) {
+          // Vertical OpenType glyph selection can force worker mode back to
+          // main-thread measurement, but it does not require one-shot layout:
+          // the canonical paginator's suspension points retain identical
+          // geometry for vertical and horizontal page frames.
+          // An in-flight viewer toggle invalidates this variant. Cancel at the
+          // next paginator suspension point and restart against the same parsed
+          // source; the original load promise still resolves only for the
+          // authoritative requested view.
+          for (;;) {
+            checkAbort();
+            const requestedView = control?.requestedView();
+            const currentOptions = requestedView === undefined
+              ? layoutOptions
+              : normalizeLayoutOptions(opts.currentDate, runtime.defaultCurrentDateMs, requestedView);
+            runtime.activeLayoutOptions = currentOptions;
+            const abort = new AbortController();
+            let viewChanged = false;
+            const unsubscribe = control?.subscribeViewChange(() => {
+              // Viewer callbacks may re-apply their setting on every progress
+              // update. Only a different view invalidates this in-flight
+              // pagination; repeated notifications must not restart it.
+              const requested = control.requestedView();
+              if (viewChanged || requested === undefined
+                || (requested === true) === (currentOptions.showTrackedChanges === true)) return;
+              viewChanged = true;
+              abort.abort();
+            });
+            doc._layoutAbort = abort;
+            try {
+              const layout = await layoutDocumentInputAsync(
+                doc._source.bodyLayoutInput,
+                services,
+                currentOptions,
+                { ...scheduler, signal: abort.signal },
+              );
+              checkAbort();
+              if (viewChanged) continue;
+              retained.layoutVariants.prime(currentOptions, layout);
+              break;
+            } catch (error) {
+              if (error instanceof PaginationAbortError && viewChanged && !signal?.aborted) continue;
+              throw error;
+            } finally {
+              unsubscribe?.();
+              doc._layoutAbort = null;
+            }
+          }
         } else {
           // Build the variant that will be rendered, not the default one.
           retained.layoutVariants.layoutFor(layoutOptions);
@@ -779,6 +1194,7 @@ export class DocxDocument {
       // after the parse response. Telemetry is strictly best-effort: a worker
       // failure or a silent worker may omit the newest counters, but must not
       // turn an otherwise successful load into a rejection or an endless wait.
+      checkAbort();
       await doc._resourceUsage(
         opts.workerTimeoutMs ?? OOXML_RESOURCE_METRICS_PROBE_TIMEOUT_MS,
       ).then(
@@ -786,12 +1202,20 @@ export class DocxDocument {
         () => undefined,
       );
       metrics.checkpoint('model and layout ready');
+      checkAbort();
+      // Only a completed load's worker may serve the next document.
+      worker.markLoaded();
       metrics.succeed({ pages: doc.pageCount });
       return doc;
     } catch (error) {
-      const rejectedDocument = doc;
-      disposeRejectedLoad(worker, rejectedDocument ? () => rejectedDocument.destroy() : undefined);
+      // A load that failed or was aborted does not offer its worker for reuse
+      // (the lease was never marked loaded): whatever state it left ends with
+      // the worker.
+      worker.release(undefined);
+      disposeRejectedLoad(worker.worker, doc ? abortDocument : undefined);
       throw error;
+    } finally {
+      releaseAbort();
     }
     } catch (error) {
       metrics.fail(error);
@@ -799,20 +1223,102 @@ export class DocxDocument {
     }
   }
 
+  /** Pending main-mode font-source load, aborted by {@link destroy}. */
+  private _fontSourceLoad: AbortController | null = null;
+  /** The pending served-face probe wait (served-face-lines.ts). */
+  private _servedFaceProbe: AbortController | null = null;
+  /** Aborted by destroy(): ends worker-mode probe measurements. */
+  private _probeLifetime: AbortController | null = null;
+  /** The signal destroy() aborts (already aborted after it), for a wait that
+   * ending the worker cannot settle: the error page's code of a document that
+   * failed to parse (#2248). Only such a document reads it. */
+  private _lifetimeSignal(): AbortSignal {
+    return (this._probeLifetime ??= new AbortController()).signal;
+  }
+
+  /**
+   * Main mode: resolve, register and load this document's font sources into
+   * `document.fonts` before pagination measures text (the worker runs the
+   * same plan and session in its own realm). The session and its CSS
+   * adapters load only when sources are configured.
+   */
+  private async _loadFontSources(
+    fonts: readonly FontSourceDescriptor[] | undefined,
+    cjkFallback: CjkLang | undefined,
+    hostPresence: DocxFontPresence,
+    signal: AbortSignal | undefined,
+  ): Promise<{
+    installedSubstituteFamilies: readonly string[];
+    sourceFonts?: import('./source-font-metrics.js').DocxSourceFonts;
+  }> {
+    if (this._mode !== 'main' || !fonts?.length || !this._document) return { installedSubstituteFamilies: [] };
+    const { completeDocxFontPresence, docxFontDemandCandidates, docxFontFamilyPlan, loadDocxFontSources, metafileFontDemand } = await import('./font-source-load.js');
+    if (signal?.aborted || !this._document) throw new PaginationAbortError();
+    // An installed authored face is never displaced by a source face
+    // (docxFontFamilyPlan): every demanded authored family is probed first
+    // (completeDocxFontPresence).
+    const candidates = docxFontDemandCandidates(this._document, declaredFontSubstitutions(fonts), cjkFallback);
+    const presence = await completeDocxFontPresence(this._document, fonts, cjkFallback, hostPresence, undefined, candidates);
+    if (signal?.aborted || !this._document) throw new PaginationAbortError();
+    const plan = docxFontFamilyPlan(this._document, fonts, cjkFallback, presence, candidates);
+    const controller = new AbortController();
+    this._fontSourceLoad = controller;
+    let loaded: Awaited<ReturnType<typeof loadDocxFontSources>>;
+    try {
+      loaded = await loadDocxFontSources(this._document, plan, fonts, { signal: controller.signal });
+    } catch (error) {
+      if (controller.signal.aborted || signal?.aborted) throw new PaginationAbortError();
+      throw error;
+    } finally {
+      if (this._fontSourceLoad === controller) this._fontSourceLoad = null;
+    }
+    // destroy() may have run while faces loaded: the session released itself
+    // through the aborted signal, so release (idempotent) and stop.
+    if (controller.signal.aborted || signal?.aborted) {
+      loaded.session.release();
+      throw new PaginationAbortError();
+    }
+    this._fontSourceSession = loaded.session;
+    this._chartFontSubstitutions = chartFontSubstitutions(loaded.loaded);
+    // Metafile pictures paint their text with the served faces too, and
+    // load the scalars it paints before they play.
+    bindMetafileFontFamilies(this._fetchImage, loaded.loaded);
+    bindMetafileFontDemand(this._fetchImage, metafileFontDemand(loaded.session));
+    return {
+      installedSubstituteFamilies: plan.installedSubstituteFamilies,
+      sourceFonts: { names: loaded.names, loaded: loaded.loaded, lineMetrics: loaded.lineMetrics },
+    };
+  }
+
+  /** Worker mode: answer the render worker's `fontResolver` calls for the
+   *  document about to be parsed (core `resolver-bridge-gate.ts`, which loads
+   *  the host only for a document with a resolver): resolved through this
+   *  realm's resolution cache and held until destroy. */
+  private _attachFontResolverBridge(fonts: readonly FontSourceDescriptor[] | undefined): void {
+    this._fontResolverBridge?.dispose();
+    this._fontResolverBridge = new FontResolverBridge({
+      post: (message, transfer) => (this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer),
+      sources: fonts,
+    });
+  }
+
   private async _parse(
     buffer: ArrayBuffer,
     resourcePolicy: NormalizedOoxmlResourcePolicy,
-    useGoogleFonts = false,
+    fonts: readonly FontSourceDescriptor[] | undefined = undefined,
     timeoutMs?: number,
     onUsage?: (usage: import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot) => void,
     renderers?: WorkerRendererDescriptors,
     progressive?: WorkerProgressiveLoad,
   ): Promise<void> {
+    // Every load path (ordinary and model-source loaders alike) parses here,
+    // so the worker's `fontResolver` calls always find their main-side bridge.
+    if (this._mode === 'worker') this._attachFontResolverBridge(fonts);
     if (progressive) {
       await this._parseProgressively(
         buffer,
         resourcePolicy,
-        useGoogleFonts,
+        fonts,
         timeoutMs,
         onUsage,
         renderers,
@@ -821,13 +1327,16 @@ export class DocxDocument {
       return;
     }
     const res = await this._bridge.request(
-      (id) =>
-        this._mode === 'worker'
-          ? ({ type: 'parse', id, data: buffer, resourcePolicy, useGoogleFonts, cjkFallback: this._cjkFallback, defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs, ...this._parseViewFields(), renderers } satisfies RenderWorkerRequest)
-          : ({ type: 'parse', id, data: buffer, resourcePolicy } satisfies WorkerRequest),
+      (id) => {
+        this._parseRequestId = id;
+        return this._mode === 'worker'
+          ? ({ type: 'parse', id, data: buffer, resourcePolicy, ...(fonts ? { fonts } : {}), allowFootnoteContinuation: this._allowFootnoteContinuation, cjkFallback: this._cjkFallback, regionalFormat: this._regionalFormat, defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs, ...this._parseViewFields(), renderers } satisfies RenderWorkerRequest)
+          : ({ type: 'parse', id, data: buffer, resourcePolicy, regionalFormat: this._regionalFormat } satisfies WorkerRequest);
+      },
       [buffer],
       { timeoutMs },
     );
+    this._parseRequestId = null;
     if ('protocol' in res) {
       throw new Error('DOCX parse open returned a pull-protocol response');
     }
@@ -837,12 +1346,13 @@ export class DocxDocument {
         const adapted = await materializeDocumentPullAdapterSession(
           this._bridge.transport(isDocumentPullResponse),
           res,
-          { timeoutMs, onUsage },
+          { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
         );
         this._source = adapted.source;
         this._document = adapted.document;
         this._meta = null;
         this._mode = 'main';
+        this._mainThreadFallbackReason = res.reason ?? 'vertical';
       } else {
         this._meta = (res as Extract<RenderWorkerResponse, { type: 'parsedMeta' }>).meta;
       }
@@ -851,7 +1361,7 @@ export class DocxDocument {
       const adapted = await materializeDocumentPullAdapterSession(
         this._bridge.transport(isDocumentPullResponse),
         identity,
-        { timeoutMs, onUsage },
+        { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
       );
       this._source = adapted.source;
       this._document = adapted.document;
@@ -870,16 +1380,37 @@ export class DocxDocument {
    * load this document has already moved past.
    */
   private _onWorkerLayoutPush(res: WorkerResponse | RenderWorkerResponse): void {
+    if (this._fontResolverBridge?.accept(res)) return;
     if (respondToWorkerSvgDecodeRequest(
-      (message, transfer) => (
-        this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void
-      )(message, transfer),
+      (message, transfer) => {
+        // A decode that finishes after destroy() must not reach the worker's
+        // next owner; throwing makes the responder close the bitmap locally.
+        if (this._workerReleased) throw new Error('Worker released');
+        (this._worker.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
+      },
       res,
     )) return;
     if (!('forId' in res) || res.forId !== this._parseRequestId) return;
     // Any push proves the worker is alive and working, which is the only thing
     // the watchdog is asking about.
     this._rearmParseWatchdog();
+    if (res.type === 'measureServedFaceLines') {
+      void measureServedFaceLines(res.requests, (this._probeLifetime ??= new AbortController()).signal).catch(() => []).then(measurements => {
+        if (res.forId !== this._parseRequestId) return;
+        this._worker.postMessage({ type: 'servedFaceLinesMeasured', forId: res.forId, measurements } satisfies RenderWorkerRequest);
+      });
+      return;
+    }
+    if (res.type === 'measureNativeRouteLines') {
+      // Measured and released here: this realm does not lay out in worker mode.
+      void measureDocxNativeRouteLines(res.requests, false)
+        .then(measured => measured.lines, () => res.requests.map(() => null))
+        .then(lines => {
+          if (res.forId !== this._parseRequestId) return;
+          this._worker.postMessage({ type: 'nativeRouteLinesMeasured', forId: res.forId, lines } satisfies RenderWorkerRequest);
+        });
+      return;
+    }
     const progressive = this._progressive;
     if (progressive?.settled) return;
     if (res.type === 'layoutProgress') {
@@ -901,6 +1432,7 @@ export class DocxDocument {
         pageCount: res.partial.pageCount,
         exact: res.partial.exact,
         complete: false,
+        ...(res.partial.unchangedPages === undefined ? {} : { unchangedPages: res.partial.unchangedPages }),
       });
       this._layoutObservers.notify('onLayoutPartial', progressive.onPartial, {
         availableUnits: res.partial.pageCount,
@@ -941,7 +1473,10 @@ export class DocxDocument {
       comments: review?.comments ?? [],
       footnotes: review?.footnotes ?? [],
       endnotes: review?.endnotes ?? [],
+      diagnostics: partial.diagnostics,
+      resourceDiagnostics: partial.review?.resourceDiagnostics ?? this._meta?.resourceDiagnostics,
       commentAnchorRanges: partial.commentAnchorRanges,
+      commentAnchorPlacements: partial.commentAnchorPlacements,
       revisionAnchorRanges: partial.revisionAnchorRanges,
     };
     if (partial.review) {
@@ -951,10 +1486,14 @@ export class DocxDocument {
   }
 
   /** Install the authoritative metadata and close the progressive window. */
-  private _onAuthoritativeMeta(meta: DocumentMeta): void {
+  private _onAuthoritativeMeta(meta: DocumentMeta, unchangedPages?: number): void {
     this._clearParseWatchdog();
     const progressive = this._progressive;
     if (progressive?.settled) return;
+    // The worker compares against its own last publication, which is what
+    // the host shows only while the load's view is still the active one.
+    const viewedPublication = progressive !== null && this._meta !== null
+      && this._isLayoutViewActive(progressive.layoutOptions);
     if (!progressive || this._isLayoutViewActive(progressive.layoutOptions) || !this._meta) {
       this._meta = meta;
     } else {
@@ -964,10 +1503,12 @@ export class DocxDocument {
       const selected = this._meta;
       this._meta = {
         ...meta,
+        diagnostics: selected.diagnostics,
         pageCount: selected.pageCount,
         pageSizes: selected.pageSizes,
         bookmarkPages: selected.bookmarkPages,
         commentAnchorRanges: selected.commentAnchorRanges,
+        commentAnchorPlacements: selected.commentAnchorPlacements,
         revisionAnchorRanges: selected.revisionAnchorRanges,
       };
     }
@@ -980,6 +1521,7 @@ export class DocxDocument {
       pageCount: this.pageCount,
       exact: true,
       complete: true,
+      ...(viewedPublication && unchangedPages !== undefined ? { unchangedPages } : {}),
     });
     // A load whose worker published nothing resolves here instead — there was
     // never anything to show early, so `load()` waited for the real document.
@@ -987,7 +1529,7 @@ export class DocxDocument {
     // The terminal success callback fires exactly once per load, published
     // partials or not; `settled` above keeps the failure path from ever
     // adding a second notification.
-    this._layoutObservers.notify('onLayoutComplete', progressive.onComplete);
+    this._layoutObservers.notifyTerminal('onLayoutComplete', progressive.onComplete);
   }
 
   /** Bookmark pages and the review anchor projections are derived from the
@@ -1009,8 +1551,13 @@ export class DocxDocument {
     options: LayoutOptions,
     expected: DeepReadonly<DocumentLayout> | null,
     next: DeepReadonly<DocumentLayout>,
+    /** `next` is a prefix of a layout still being paginated. */
+    provisional: boolean,
   ): DeepReadonly<DocumentLayout> | null {
     const retained = store.replaceIfCurrent(options, expected, next);
+    // The projections read the layout's own mark, so it is set before any
+    // of them can be asked for.
+    if (retained !== null && provisional) markProvisionalLayout(retained);
     if (retained !== null && this._isLayoutViewActive(options)) {
       this._invalidateLayoutDerivedCaches();
     }
@@ -1070,7 +1617,30 @@ export class DocxDocument {
       complete: false,
       error: layoutError,
     });
-    this._layoutObservers.notify('onLayoutComplete', progressive.onComplete, layoutError);
+    this._layoutObservers.notifyTerminal('onLayoutComplete', progressive.onComplete, layoutError);
+  }
+
+  /** Settle a worker progressive load on teardown or failure from either the
+   * parse rejection or the fulfillment handler (such as pull materialization
+   * during main-thread fallback). Deliberate teardown settles quietly; any
+   * other failure routes to `_failWorkerProgressive` so `firstPublication`
+   * never hangs and `_layoutCompletion` never leaks an unhandled rejection. */
+  private _settleWorkerProgressive(
+    progressive: WorkerProgressiveLoad,
+    error: unknown,
+  ): void {
+    this._clearParseWatchdog();
+    if (progressive.settled) return;
+    // Destroyed or replaced mid-layout: the worker was terminated on
+    // purpose, there is nobody left to tell, and waitUntilLayoutComplete() must
+    // not reject for it. Exactly how main mode treats PaginationAbortError.
+    if (progressive.abort.signal.aborted) {
+      progressive.settled = true;
+      this._layoutLifecycle.succeed();
+      progressive.firstPublication.resolve();
+      return;
+    }
+    this._failWorkerProgressive(progressive, error);
   }
 
   /** The variant fields the worker `parse` carries, derived from the SAME
@@ -1107,7 +1677,7 @@ export class DocxDocument {
   private async _parseProgressively(
     buffer: ArrayBuffer,
     resourcePolicy: NormalizedOoxmlResourcePolicy,
-    useGoogleFonts: boolean,
+    fonts: readonly FontSourceDescriptor[] | undefined,
     timeoutMs: number | undefined,
     onUsage: ((usage: import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot) => void) | undefined,
     renderers: WorkerRendererDescriptors | undefined,
@@ -1124,8 +1694,10 @@ export class DocxDocument {
           id,
           data: buffer,
           resourcePolicy,
-          useGoogleFonts,
+          ...(fonts ? { fonts } : {}),
+          allowFootnoteContinuation: this._allowFootnoteContinuation,
           cjkFallback: this._cjkFallback,
+          regionalFormat: this._regionalFormat,
           defaultCurrentDateMs: documentLayoutRuntimeOf(this).defaultCurrentDateMs,
           ...this._parseViewFields(),
           renderers,
@@ -1140,54 +1712,60 @@ export class DocxDocument {
     // waitUntilLayoutComplete() instead of as an unhandled rejection.
     this._layoutCompletion = parsed.then(
       async (res) => {
-        this._parseRequestId = null;
-        if ('protocol' in res) {
-          throw new Error('DOCX parse open returned a pull-protocol response');
+        try {
+          this._parseRequestId = null;
+          if (progressive.settled) return;
+          if (progressive.abort.signal.aborted) {
+            this._settleWorkerProgressive(progressive, undefined);
+            return;
+          }
+          if ('protocol' in res) {
+            throw new Error('DOCX parse open returned a pull-protocol response');
+          }
+          if ('usage' in res && res.usage) onUsage?.(res.usage);
+          if (res.type === 'mainThreadVerticalFallback') {
+            // This document needs DOM OpenType vertical glyph selection, so the
+            // worker never paginated it and never published anything. Demote to
+            // main mode exactly as the ordinary parse does; load()'s main-mode
+            // block then lays it out — progressively — on this thread.
+            // Keep `progressive.settled` false and `_layoutAbort` live until
+            // pull materialization completes so a failure rejects
+            // `firstPublication` and destroy() aborts cleanly instead of hanging.
+            this._clearParseWatchdog();
+            const adapted = await materializeDocumentPullAdapterSession(
+              this._bridge.transport(isDocumentPullResponse),
+              res,
+              { timeoutMs, onUsage, internalLimitScale: resourcePolicy.internalLimitScale, lifetime: () => this._lifetimeSignal() },
+            );
+            if (progressive.abort.signal.aborted) {
+              this._settleWorkerProgressive(progressive, undefined);
+              return;
+            }
+            const review = snapshotReviewData(
+              adapted.document.comments ?? [],
+              adapted.document.revisions ?? [],
+            );
+            progressive.settled = true;
+            this._progressive = null;
+            this._layoutAbort = null;
+            this._source = adapted.source;
+            this._document = adapted.document;
+            this._meta = null;
+            this._mode = 'main';
+            this._mainThreadFallbackReason = res.reason ?? 'vertical';
+            this._review = review;
+            progressive.firstPublication.resolve();
+            return;
+          }
+          const parsed = res as Extract<RenderWorkerResponse, { type: 'parsedMeta' }>;
+          this._onAuthoritativeMeta(parsed.meta, parsed.unchangedPages);
+        } catch (error) {
+          this._settleWorkerProgressive(progressive, error);
         }
-        if ('usage' in res && res.usage) onUsage?.(res.usage);
-        if (res.type === 'mainThreadVerticalFallback') {
-          // This document needs DOM OpenType vertical glyph selection, so the
-          // worker never paginated it and never published anything. Demote to
-          // main mode exactly as the ordinary parse does; load()'s main-mode
-          // block then lays it out — progressively — on this thread.
-          this._clearParseWatchdog();
-          progressive.settled = true;
-          this._progressive = null;
-          this._layoutAbort = null;
-          const adapted = await materializeDocumentPullAdapterSession(
-            this._bridge.transport(isDocumentPullResponse),
-            res,
-            { timeoutMs, onUsage },
-          );
-          this._source = adapted.source;
-          this._document = adapted.document;
-          this._meta = null;
-          this._mode = 'main';
-          this._review = snapshotReviewData(
-            adapted.document.comments ?? [],
-            adapted.document.revisions ?? [],
-          );
-          progressive.firstPublication.resolve();
-          return;
-        }
-        this._onAuthoritativeMeta(
-          (res as Extract<RenderWorkerResponse, { type: 'parsedMeta' }>).meta,
-        );
       },
       (error: unknown) => {
         this._parseRequestId = null;
-        this._clearParseWatchdog();
-        if (progressive.settled) return;
-        // Destroyed or replaced mid-layout: the worker was terminated on
-        // purpose, there is nobody left to tell, and waitUntilLayoutComplete() must
-        // not reject for it. Exactly how main mode treats PaginationAbortError.
-        if (progressive.abort.signal.aborted) {
-          progressive.settled = true;
-          this._layoutLifecycle.succeed();
-          progressive.firstPublication.resolve();
-          return;
-        }
-        this._failWorkerProgressive(progressive, error);
+        this._settleWorkerProgressive(progressive, error);
       },
     );
     this._rearmParseWatchdog();
@@ -1208,12 +1786,28 @@ export class DocxDocument {
     this._parseRequestId = null;
     this._progressive = null;
     this._layoutViewGeneration++;
-    this._bridge.terminate();
+    // Rejects every pending request as terminate() does; the worker itself is
+    // handed back (or terminated) once the rest of the teardown has posted
+    // what it posts to it.
+    // Released through a local: a destroyed handle the caller keeps must not
+    // keep the lease, and through it the worker, reachable.
+    const workerLease = this._workerLease;
+    this._workerLease = undefined;
+    // A second destroy() finds no lease and must not terminate the worker,
+    // which the pool may have handed to another document meanwhile.
+    const workerAlreadyReleased = this._workerReleased;
+    this._workerReleased = true;
+    const nextRequestId = workerLease
+      ? this._bridge.release()
+      : (workerAlreadyReleased || this._bridge.terminate(), undefined);
     this._document = null;
     this._source = null;
     this._meta = null;
+    docxPartFailureLog(this).close();
     this._review = EMPTY_REVIEW_SNAPSHOT;
-    documentLayoutRuntimeOf(this).services = null;
+    const layoutRuntime = documentLayoutRuntimeOf(this);
+    reloadParagraphSessionOf(layoutRuntime.services?.text)?.release();
+    layoutRuntime.services = null;
     this._bookmarkPages = null;
     this._commentAnchorRanges = null;
     this._revisionAnchorRanges = null;
@@ -1223,29 +1817,43 @@ export class DocxDocument {
     // (main mode). Refcounted in core: a font also used by another open document
     // stays until that one is destroyed too. Without this, every opened document
     // left its FontFace objects in `document.fonts` forever (SPA memory leak).
+    this._vertFeatureAliases?.release();
+    this._vertFeatureAliases = null;
     if (this._embeddedFontFaces.length > 0) {
       unregisterEmbeddedFonts(this._embeddedFontFaces);
       this._embeddedFontFaces = [];
     }
-    if (this._officeFontFaces.length > 0) {
-      unloadOfficeFontFallbacks(this._officeFontFaces);
-      this._officeFontFaces = [];
+    this._nativeRouteFacesReleased = true;
+    if (this._nativeRouteFaces?.length > 0) {
+      for (const faces of this._nativeRouteFaces) releaseFontFaces(faces);
+      this._nativeRouteFaces = [];
     }
-    // Release the Google-Fonts substitutes this document preloaded into the
-    // shared FontFaceSet (main mode). Same refcount contract as the embedded
-    // fonts: a web font also used by another open document stays until that one
-    // is destroyed too. Without this, every opened document left its Google
-    // FontFace objects in `document.fonts` forever (SPA memory leak).
-    if (this._googleFontFaces.length > 0) {
-      unloadGoogleFonts(this._googleFontFaces);
-      this._googleFontFaces = [];
-    }
+    // Release the font-source faces this document registered into the shared
+    // FontFaceSet (main mode). Same refcount contract as the embedded fonts: a
+    // face also used by another open document stays until that one is
+    // destroyed too, and nothing leaks into `document.fonts` (SPA memory).
+    this._fontSourceLoad?.abort();
+    this._fontSourceLoad = null;
+    this._servedFaceProbe?.abort();
+    this._servedFaceProbe = null;
+    // Created here if nothing asked for it yet, so a wait that begins after
+    // destroy() still finds it aborted.
+    (this._probeLifetime ??= new AbortController()).abort();
+    this._fontResolverBridge?.dispose();
+    this._fontResolverBridge = null;
+    const fontSourceSession = this._fontSourceSession;
+    this._fontSourceSession = null;
+    this._chartFontSubstitutions = undefined;
+    fontSourceSession?.release();
     // Release both image owners keyed by this document's stable loader: the
     // shared decoded owner (base + derived colour surfaces) and the SVG lookup
     // owner. SVG object URLs are revoked immediately after decode; dropping its
     // lookup releases retained decoded elements and prevents stale reuse.
     dropDecodedBitmapCache(this._fetchImage);
+    bindMetafileFontFamilies(this._fetchImage, undefined);
+    bindMetafileFontDemand(this._fetchImage, undefined);
     dropSvgImageCache(this._fetchImage);
+    workerLease?.release(nextRequestId);
   }
 
   /**
@@ -1283,7 +1891,7 @@ export class DocxDocument {
 
   private async _resourceUsage(
     timeoutMs: number,
-  ): Promise<import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot> {
+  ): Promise<import('@silurus/ooxml-core').OoxmlResourceUsageSnapshot | undefined> {
     const res = await this._bridge.request(
       (id) => ({ type: 'resourceUsage', id }) satisfies WorkerRequest,
       undefined,
@@ -1412,7 +2020,13 @@ export class DocxDocument {
    * before treating an empty or partial result as whole-document authority.
    */
   commentAnchorRanges(): readonly CommentAnchorRange[] {
-    if (this._meta) return this._meta.commentAnchorRanges ?? NO_COMMENT_ANCHOR_RANGES;
+    if (this._meta) {
+      const ranges = this._meta.commentAnchorRanges ?? NO_COMMENT_ANCHOR_RANGES;
+      // Where the worker's layout places each range travels beside the
+      // ranges; join the two once.
+      adoptCommentAnchorPlacements(ranges, this._meta.commentAnchorPlacements);
+      return ranges;
+    }
     if (!this._document || !this._source) return [];
     const comments = this._reviewSnapshot().comments;
     if (comments.length === 0) return NO_COMMENT_ANCHOR_RANGES;
@@ -1428,18 +2042,77 @@ export class DocxDocument {
     const active = runtime.activeLayoutOptions;
     const layout = active ? store.layoutFor(active) : store.defaultLayout;
     this._reviewProjectionIndex ??= reviewProjectionIndexForDocument(layout);
-    const projectionOptions = (this._layoutLifecycle?.complete ?? true)
-      ? undefined
-      : {
-          completedSourceKeys: this._reviewProjectionIndex.completedSourceKeys,
-        };
+    // Provisional by the layout's own mark, not by the document's loading
+    // state: this layout may be complete while another view still loads.
+    const projectionOptions = isProvisionalLayout(layout)
+      ? { completedSourceKeys: this._reviewProjectionIndex.completedSourceKeys }
+      : undefined;
     this._commentAnchorRanges ??= collectLayoutSourceCommentRangesIfPresent(
       comments,
       this._source,
       this._reviewProjectionIndex.renderedRunIndex,
-      projectionOptions,
+      {
+        ...projectionOptions,
+        // Each comment's card owner is decided once against this layout.
+        cardOwners: {
+          sourcePages: this._reviewProjectionIndex.sourcePages,
+          runsForPage: (pageIndex) => textRunsForPage(layout, pageIndex, { scale: 1 }),
+        },
+        splitRuns: this._reviewProjectionIndex.splitRuns,
+        textRunIndex: this._reviewProjectionIndex.textRunIndex,
+      },
     );
     return this._commentAnchorRanges;
+  }
+
+  private _layoutOptionsOfView(
+    view: Readonly<{ currentDate?: Date | number; showTrackedChanges?: boolean }>,
+  ): LayoutOptions {
+    return normalizeLayoutOptions(
+      view.currentDate,
+      documentLayoutRuntimeOf(this).defaultCurrentDateMs,
+      view.showTrackedChanges === true,
+    );
+  }
+
+  /** Whether `requested` (the normalized options of a view)
+   * selects the layout the document's own anchors were collected against. */
+  private _isActiveView(requested: LayoutOptions): boolean {
+    const runtime = documentLayoutRuntimeOf(this);
+    return sameLayoutView(
+      runtime.activeLayoutOptions ?? normalizeLayoutOptions(undefined, runtime.defaultCurrentDateMs),
+      requested,
+    );
+  }
+
+  /** Main mode: the anchors of the layout `view` selects, kept with it. */
+  private _mainCommentAnchorRangesFor(requested: LayoutOptions): readonly CommentAnchorRange[] {
+    const runtime = documentLayoutRuntimeOf(this);
+    if (!this._document || !this._source) return [];
+    const comments = this._reviewSnapshot().comments;
+    if (comments.length === 0) return NO_COMMENT_ANCHOR_RANGES;
+    const services = runtime.services;
+    if (!services) throw new Error('Document layout services are not initialized');
+    const store = layoutVariantStoreOf(services);
+    if (!store) throw new Error('Document layout variant store is not initialized');
+    const layout = store.layoutFor(requested);
+    let ranges = COMMENT_ANCHOR_RANGES_BY_LAYOUT.get(layout);
+    if (!ranges) {
+      const index = reviewProjectionIndexForDocument(layout);
+      ranges = collectLayoutSourceCommentRangesIfPresent(
+        comments, this._source, index.renderedRunIndex, {
+        ...(isProvisionalLayout(layout) ? { completedSourceKeys: index.completedSourceKeys } : {}),
+        cardOwners: {
+          sourcePages: index.sourcePages,
+          runsForPage: (pageIndex) => textRunsForPage(layout, pageIndex, { scale: 1 }),
+        },
+        splitRuns: index.splitRuns,
+        textRunIndex: index.textRunIndex,
+      });
+      // Each publication of a layout still being paginated is its own layout.
+      COMMENT_ANCHOR_RANGES_BY_LAYOUT.set(layout, ranges);
+    }
+    return ranges;
   }
 
   /** ECMA-376 §17.13.5 revision containers resolved to normalized source-run
@@ -1463,16 +2136,17 @@ export class DocxDocument {
     const active = runtime.activeLayoutOptions;
     const layout = active ? store.layoutFor(active) : store.defaultLayout;
     this._reviewProjectionIndex ??= reviewProjectionIndexForDocument(layout);
-    const projectionOptions = (this._layoutLifecycle?.complete ?? true)
-      ? undefined
-      : {
-          completedSourceKeys: this._reviewProjectionIndex.completedSourceKeys,
-        };
+    // Provisional by the layout's own mark, not by the document's loading
+    // state: this layout may be complete while another view still loads.
+    const projectionOptions = isProvisionalLayout(layout)
+      ? { completedSourceKeys: this._reviewProjectionIndex.completedSourceKeys }
+      : undefined;
     this._revisionAnchorRanges ??= collectLayoutSourceRevisionRangesIfPresent(
       revisions,
       this._source,
       this._reviewProjectionIndex.renderedRunIndex,
-      projectionOptions,
+      // A deletion's stand-in is text, as in the worker's projection.
+      { ...projectionOptions, textRunIndex: this._reviewProjectionIndex.textRunIndex },
     );
     return this._revisionAnchorRanges;
   }
@@ -1615,6 +2289,50 @@ export class DocxDocument {
   }
 
   /**
+   * The document's heading outline: every body paragraph (tables included,
+   * text boxes, headers, footers and notes excluded) whose resolved
+   * ECMA-376 §17.3.1.20 `w:outlineLvl` — set directly or through its style
+   * chain, as the built-in Heading 1–9 styles do — is 0–8, in document order,
+   * with the page each heading begins on in the active layout view (the
+   * pagination {@link pageCount} and {@link renderPage} use). Headings with
+   * no text are left out, as Word's navigation pane leaves them out.
+   *
+   * Works the same in BOTH `main` and `worker` mode; worker mode ships only
+   * the plain-data entries. During progressive loading a heading whose page
+   * is not laid out yet has no `pageIndex`; await
+   * {@link waitUntilLayoutComplete} for every page.
+   *
+   * @example
+   * const outline = await doc.getOutline();
+   * const hit = outline.find((h) => h.text === 'Results');
+   * if (hit?.pageIndex !== undefined) viewer.goToPage(hit.pageIndex);
+   */
+  async getOutline(): Promise<readonly DocxOutlineEntry[]> {
+    if (this._mode === 'worker') {
+      if (!this._meta) throw new Error('Document not loaded');
+      const view = this._layoutOptionsOfView(this._withActiveView({}));
+      const res = await this._bridge.request(
+        (id) => ({
+          type: 'outline',
+          id,
+          currentDateMs: view.currentDateMs,
+          showTrackedChanges: view.showTrackedChanges === true,
+        }) satisfies RenderWorkerRequest,
+      );
+      // Structured clone drops the freeze that main mode returns entries with.
+      return deepFreezePlainData((res as Extract<RenderWorkerResponse, { type: 'outlineCollected' }>).outline);
+    }
+    const runtime = documentLayoutRuntimeOf(this);
+    if (!this._document || !runtime.services) throw new Error('Document not loaded');
+    const view = this._withActiveView<{ currentDate?: Date | number; showTrackedChanges?: boolean }>({});
+    return documentOutlineForView(runtime.services, {
+      currentDate: view.currentDate,
+      defaultCurrentDateMs: runtime.defaultCurrentDateMs,
+      showTrackedChanges: view.showTrackedChanges,
+    });
+  }
+
+  /**
    * ECMA-376 §17.6.13 / §17.6.11 — the page size (pt) of page `pageIndex`, per
    * section (a mixed portrait/landscape document returns different sizes per page).
    * Available in BOTH modes: worker mode reads the worker-built `pageSizes` meta;
@@ -1672,14 +2390,47 @@ export class DocxDocument {
     pageIndex: number,
     opts: RenderPageOptions = {},
   ): Promise<void> {
+    if (this._mode !== 'worker' && 'errorPlaceholder' in opts) {
+      const { errorPlaceholder, ...rest } = opts;
+      let errorPlaceholderText: WireErrorPlaceholder | undefined;
+      // A throwing or invalid option rejects, like every other render failure.
+      try {
+        errorPlaceholderText = this._errorPlaceholderText(errorPlaceholder);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      return this._renderPageWithTargetOwnership(
+        target,
+        pageIndex,
+        errorPlaceholderText === undefined ? rest : { ...rest, errorPlaceholderText },
+        true,
+      );
+    }
+    return this._renderPageWithTargetOwnership(target, pageIndex, opts, true);
+  }
+
+  private _renderPageWithTargetOwnership(
+    target: HTMLCanvasElement | OffscreenCanvas,
+    pageIndex: number,
+    opts: Omit<RenderPageOptions, 'errorPlaceholder'> & { errorPlaceholderText?: WireErrorPlaceholder },
+    callerOwnedCanvasTarget: boolean,
+  ): Promise<void> {
     if (this._mode === 'worker') {
       throw new Error(
         "renderPage(canvas) is unavailable in mode: 'worker'; use renderPageToBitmap() and paint it via an ImageBitmapRenderingContext",
       );
     }
     if (!this._source) throw new Error('Document not loaded');
+    // The retained services measured in this document's realm, with the
+    // faces registered there (embedded, local, route sentinels) and the run
+    // languages admitted for them. A caller canvas owned by another document
+    // (an iframe) paints with that document's font set, which this contract
+    // has never covered for registered faces either; a canvas of this
+    // realm (or an OffscreenCanvas) paints exactly what was measured.
     return renderLayoutSourceToCanvas(this._source, target, pageIndex, {
       ...this._withActiveView(opts),
+      onDiagnostic: diagnostic => recordResourceDiagnostics(this, [diagnostic]),
+      callerOwnedCanvasTarget,
       // Lazy image bytes: the renderer fetches each embedded blip on demand by
       // zip path (decoded only when drawn) instead of reading inlined base64.
       fetchImage: this._fetchImage,
@@ -1688,7 +2439,9 @@ export class DocxDocument {
       threeD: this._threeD,
       regionMap: this._regionMap,
       chartEx: this._chartEx,
+      regionalFormat: this._regionalFormat,
       tiff: this._tiff,
+      chartFontSubstitutions: this._chartFontSubstitutions,
     });
   }
 
@@ -1711,19 +2464,28 @@ export class DocxDocument {
     pageIndex: number,
     opts: RenderPageToBitmapOptions = {},
   ): Promise<ImageBitmap> {
-    const { onTextRun, ...wire } = opts;
+    const { onTextRun, errorPlaceholder, ...wire } = opts;
+    const errorPlaceholderText = this._errorPlaceholderText(errorPlaceholder);
     const wireOpts: WireRenderPageOptions = {
       ...this._withActiveView(wire),
       dpr: wire.dpr ?? defaultDpr(),
+      ...(errorPlaceholderText === undefined ? {} : { errorPlaceholderText }),
     };
     if (this._mode === 'worker') {
       // The selected date variant may have a different page count than default
       // metadata, so the worker validates against the layout it actually paints.
+      // WHATWG HTML: an OffscreenCanvas constructed here snapshots this
+      // document's language and direction, while one constructed in the Worker
+      // has unknown language. Transferring it before any getContext() carries
+      // those inherited values, matching the main-mode surface below.
+      const canvas = new OffscreenCanvas(1, 1);
       const res = await this._bridge.request(
-        (id) => ({ type: 'renderPage', id, pageIndex, opts: wireOpts }) satisfies RenderWorkerRequest,
+        (id) => ({ type: 'renderPage', id, pageIndex, opts: wireOpts, canvas }) satisfies RenderWorkerRequest,
+        [canvas],
       );
       const rendered = res as Extract<RenderWorkerResponse, { type: 'pageRendered' }>;
       try {
+        recordResourceDiagnostics(this, rendered.diagnostics);
         if (onTextRun) for (const r of rendered.runs) onTextRun(r);
       } catch (error) {
         releaseOwnedBitmap(rendered.bitmap);
@@ -1732,7 +2494,7 @@ export class DocxDocument {
       return rendered.bitmap;
     }
     const off = new OffscreenCanvas(1, 1);
-    await this.renderPage(off, pageIndex, { ...wireOpts, onTextRun });
+    await this._renderPageWithTargetOwnership(off, pageIndex, { ...wireOpts, onTextRun }, false);
     return off.transferToImageBitmap();
   }
 
@@ -1747,23 +2509,69 @@ export class DocxDocument {
     pageIndex: number,
     opts: CollectPageRunsOptions = {},
   ): Promise<DocxTextRunInfo[]> {
-    const wireOpts: WireRenderPageOptions = { ...this._withActiveView(opts) };
+    // Explicit fields only: a caller may reuse render options, and a function
+    // such as `errorPlaceholder` must never reach postMessage (#1974).
+    const filled: WireRenderPageOptions = this._withActiveView({
+      ...(opts.width === undefined ? {} : { width: opts.width }),
+      ...(opts.currentDate === undefined ? {} : { currentDate: opts.currentDate }),
+      ...(opts.showTrackedChanges === undefined ? {} : { showTrackedChanges: opts.showTrackedChanges }),
+    });
+    // The layout is fixed here, once, by its normalized options: a Date is
+    // read now and travels as its epoch milliseconds, so one the caller
+    // changes while the request is pending selects nothing else.
+    const produced = this._layoutOptionsOfView(filled);
+    const wireOpts: WireRenderPageOptions = filled.currentDate === undefined
+      ? filled
+      : { ...filled, currentDate: produced.currentDateMs };
+    let runs: DocxTextRunInfo[];
+    let anchors: readonly CommentAnchorRange[];
     if (this._mode === 'worker') {
       // Keep collection validation on the same selected worker layout as paint.
-      const res = await this._bridge.request(
-        (id) => ({ type: 'collectRuns', id, pageIndex, opts: wireOpts }) satisfies RenderWorkerRequest,
-      );
-      return (res as Extract<RenderWorkerResponse, { type: 'runsCollected' }>).runs;
+      // The anchors of the active view, once its layout is complete, are the
+      // document's own. Another view's come with the runs, read from the
+      // same retained layout; so do the active view's while the layout is
+      // still being published (the worker may have rebuilt it since the
+      // prefix the document's metadata describes), or if the document left
+      // that view while the runs were pending.
+      const collect = async (commentAnchors: boolean) => (await this._bridge.request(
+        (id) => ({
+          type: 'collectRuns', id, pageIndex, opts: wireOpts, ...(commentAnchors ? { commentAnchors: true as const } : {}),
+        }) satisfies RenderWorkerRequest,
+      )) as Extract<RenderWorkerResponse, { type: 'runsCollected' }>;
+      const commented = this.comments.length > 0;
+      let collected = await collect(commented
+        && (!this._isActiveView(produced) || !(this._layoutLifecycle?.complete ?? true)));
+      if (commented && !collected.commentAnchorRanges && !this._isActiveView(produced)) collected = await collect(true);
+      runs = collected.runs;
+      if (collected.commentAnchorRanges) {
+        adoptCommentAnchorPlacements(collected.commentAnchorRanges, collected.commentAnchorPlacements);
+        anchors = collected.commentAnchorRanges;
+      } else {
+        anchors = this.commentAnchorRanges();
+      }
+    } else {
+      const runtime = documentLayoutRuntimeOf(this);
+      const services = runtime.services;
+      if (!services) throw new Error('Document layout services are not initialized');
+      runs = textRunsForSelectedPage(services, pageIndex, {
+        currentDate: wireOpts.currentDate,
+        defaultCurrentDateMs: runtime.defaultCurrentDateMs,
+        width: wireOpts.width,
+        showTrackedChanges: wireOpts.showTrackedChanges,
+        textAdvances: textAdvanceLookupOf(services),
+      });
+      anchors = this._isActiveView(produced)
+        ? this.commentAnchorRanges()
+        : this._mainCommentAnchorRangesFor(produced);
     }
-    const runtime = documentLayoutRuntimeOf(this);
-    const services = runtime.services;
-    if (!services) throw new Error('Document layout services are not initialized');
-    return textRunsForSelectedPage(services, pageIndex, {
-      currentDate: wireOpts.currentDate,
-      defaultCurrentDateMs: runtime.defaultCurrentDateMs,
-      width: wireOpts.width,
-      showTrackedChanges: wireOpts.showTrackedChanges,
-    });
+    // The runs carry no page or layout of their own. They are bound here to
+    // the comment projection of the layout that produced them (its anchors
+    // and their placements): a comment anchor joined to them later
+    // (resolveCommentAnchorRuns) reads that alone, whatever has since
+    // happened to the document, its view or the caller's options. A
+    // document without comments binds the shared empty projection.
+    noteCollectedRuns(runs, { pageIndex, anchors });
+    return runs;
   }
 
   /**
@@ -1778,13 +2586,74 @@ export class DocxDocument {
     options: DocxPageCommentThreadsOptions = {},
   ): Promise<readonly Readonly<ResolvedDocxCommentThread>[]> {
     const { includeResolved, ...runOptions } = options;
+    // The anchors and the runs of one layout: the layout these options
+    // select, which is the active view's only when they say nothing else.
     const runs = await this.collectPageRuns(pageIndex, runOptions);
-    return resolveDocxCommentThreads(
+    const anchors = collectedRunsOrigin(runs)?.anchors ?? this.commentAnchorRanges();
+    return resolveDocxCommentThreadsOnPage(
       this.comments,
-      this.commentAnchorRanges(),
+      anchors,
       runs,
+      pageIndex,
       { includeResolved },
     );
+  }
+
+  /**
+   * Enumerate every rendered picture, chart and shape of a page, including
+   * inline resources, in paint order (back to front), with one detached,
+   * structured-cloneable context per occurrence: overlapping and fully
+   * covered occurrences are all listed. No painting is needed. Each context
+   * is the one {@link DocxDocument.getElementContextAt} returns for that
+   * occurrence (same `elementIndex`, `bounds`, `source` and text bounding),
+   * except that `point` is the centre of `bounds` in physical page points.
+   * `bounds` is the axis-aligned extent of the drawing's ink, or of an
+   * inline picture's visible outline (turned as painted and clipped to its
+   * line); enclosing text-box or cell clips are not applied. A picture its
+   * line clips away entirely paints nothing and is not listed. An anchored
+   * DrawingML group is one drawing and so one context at the group's bounds,
+   * as getElementContextAt reports it, and its members are not listed
+   * separately. That context's `elementType` is `chart` when the group
+   * draws a chart, else `shape` when it draws shape geometry or text, else
+   * `image`. Only an `image` context carries a `mimeType` (its first
+   * picture's). The pictures of an inline group are separate `image`
+   * contexts.
+   *
+   * Options and their defaults are those of getElementContextAt: the active
+   * layout view unless `currentDate` / `showTrackedChanges` override it, and
+   * `maxTextCharacters` per context. Pass a small `maxTextCharacters` when only
+   * geometry is needed, as the text of every chart and shape is returned.
+   * Main-thread and worker modes return identical results.
+   *
+   * Naming contract across formats: `collect<Unit>Elements(unitIndex,
+   * options)` returns that format's own element context type, in paint order
+   * (here `DocxElementContext`; `PptxPresentation.collectSlideElements`
+   * returns `PptxElementContext`). `XlsxWorkbook.collectSheetElements` is a
+   * follow-up: it needs drawing bounds in sheet space.
+   */
+  async collectPageElements(
+    pageIndex: number,
+    opts: DocxElementContextOptions = {},
+  ): Promise<DocxElementContext[]> {
+    // Explicit fields only, as in getElementContextAt (#1974).
+    const viewOpts = this._withActiveView({
+      ...(opts.maxTextCharacters === undefined ? {} : { maxTextCharacters: opts.maxTextCharacters }),
+      ...(opts.currentDate === undefined ? {} : { currentDate: opts.currentDate }),
+      ...(opts.showTrackedChanges === undefined ? {} : { showTrackedChanges: opts.showTrackedChanges }),
+    });
+    if (this._mode === 'worker') {
+      const res = await this._bridge.request(
+        (id) => ({ type: 'collectElements', id, pageIndex, opts: viewOpts }) satisfies RenderWorkerRequest,
+      );
+      return (res as Extract<RenderWorkerResponse, { type: 'elementsCollected' }>).contexts;
+    }
+    const runtime = documentLayoutRuntimeOf(this);
+    const services = runtime.services;
+    if (!services) throw new Error('Document layout services are not initialized');
+    return collectSelectedDocxElementContexts(services, pageIndex, {
+      ...viewOpts,
+      defaultCurrentDateMs: runtime.defaultCurrentDateMs,
+    });
   }
 
   /**
@@ -1798,7 +2667,13 @@ export class DocxDocument {
     point: DocxPagePoint,
     opts: DocxElementContextOptions = {},
   ): Promise<DocxElementContext | null> {
-    const viewOpts = this._withActiveView(opts);
+    // Explicit fields only: a reused render-options object must not post a
+    // function such as `errorPlaceholder` (#1974).
+    const viewOpts = this._withActiveView({
+      ...(opts.maxTextCharacters === undefined ? {} : { maxTextCharacters: opts.maxTextCharacters }),
+      ...(opts.currentDate === undefined ? {} : { currentDate: opts.currentDate }),
+      ...(opts.showTrackedChanges === undefined ? {} : { showTrackedChanges: opts.showTrackedChanges }),
+    });
     if (this._mode === 'worker') {
       const res = await this._bridge.request(
         (id) => ({ type: 'hitTestElement', id, pageIndex, point, opts: viewOpts }) satisfies RenderWorkerRequest,
@@ -1814,3 +2689,4 @@ export class DocxDocument {
     });
   }
 }
+declare const __OOXML_MODEL_SOURCES__: boolean;

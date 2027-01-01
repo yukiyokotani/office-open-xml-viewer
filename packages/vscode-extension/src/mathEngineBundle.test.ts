@@ -41,6 +41,11 @@ describe('VS Code webview math engine bundle', () => {
         '@silurus/ooxml-docx': resolve(EXTENSION_ROOT, '../docx/src/index.ts'),
         '@silurus/ooxml-xlsx': resolve(EXTENSION_ROOT, '../xlsx/src/index.ts'),
         '@silurus/ooxml-pptx': resolve(EXTENSION_ROOT, '../pptx/src/index.ts'),
+        // bootstrap.ts imports the parser WASM assets by subpath; a package
+        // alias would otherwise rewrite those to paths under index.ts.
+        '@silurus/ooxml-docx/wasm-binary': resolve(EXTENSION_ROOT, '../docx/src/wasm/docx_parser_bg.wasm'),
+        '@silurus/ooxml-xlsx/wasm-binary': resolve(EXTENSION_ROOT, '../xlsx/src/wasm/xlsx_parser_bg.wasm'),
+        '@silurus/ooxml-pptx/wasm-binary': resolve(EXTENSION_ROOT, '../pptx/src/wasm/pptx_parser_bg.wasm'),
       },
       external: ['*.wasm'],
       loader: { '.wasm': 'file', '.ttf': 'file' },
@@ -48,7 +53,10 @@ describe('VS Code webview math engine bundle', () => {
       plugins: [mainThreadOnlyWorkerStubs],
     });
 
-    expect(result.warnings).toEqual([]);
+    // The optional model-source sidecars use import.meta.url only when a
+    // source is selected. This IIFE webview never selects one; esbuild still
+    // warns when it scans the source-only URL construction.
+    expect(result.warnings.filter((warning) => warning.id !== 'empty-import-meta')).toEqual([]);
     const bundle = result.outputFiles.find((file) => file.path.endsWith('/bootstrap.js'))?.text
       ?? result.outputFiles.find((file) => file.path.endsWith('.js'))?.text
       ?? '';

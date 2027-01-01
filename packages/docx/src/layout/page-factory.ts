@@ -2,9 +2,9 @@ import type { SectionLayoutContext } from '../layout-context.js';
 import {
   createSectionRegionCoordinateSpace,
   logicalPageExtent,
+  sectionWritingMode,
   transformRect,
   uprightPhysicalExtent,
-  writingModeFromTextDirection,
   type PhysicalPageExtent,
 } from './coordinate-space.js';
 import { columnSeparatorSegments } from './column-separators.js';
@@ -53,6 +53,8 @@ export interface PageSectionRegionInput {
   /** Defaults to every authored section column for ordinary full-width regions. */
   readonly columnIndexes?: readonly number[];
   readonly columns: readonly LogicalColumnInput[];
+  /** BodySectionLayoutInput.openingBookmarks, on the section's first region. */
+  readonly openingBookmarks?: readonly string[];
 }
 
 export interface LayoutPageAccumulatorInput {
@@ -65,6 +67,9 @@ export interface LayoutPageAccumulatorInput {
 
 export interface LayoutPageAccumulator extends LayoutPageAccumulatorInput {
   readonly sectionRegions: readonly PageSectionRegionInput[];
+  /** Some region of `sectionRegions` belongs to a section of more than one
+   * column; kept as regions are added, so a read is O(1). */
+  readonly holdsMultiColumnSection: boolean;
   readonly paint: readonly PageLayerNode[];
   readonly readingOrder: readonly PaintNode[];
 }
@@ -185,6 +190,7 @@ export function sectionLayoutContextsEqual(
     && equalColumns(left.columns, right.columns)
     && left.columnSeparator === right.columnSeparator
     && left.textDirection === right.textDirection
+    && (left.sectionFlow ?? null) === (right.sectionFlow ?? null)
     && (left.sectionBidi === true) === (right.sectionBidi === true)
     && left.grid.kind === right.grid.kind
     && left.grid.linePitchPt === right.grid.linePitchPt
@@ -194,7 +200,7 @@ export function sectionLayoutContextsEqual(
 }
 
 function requireRegionSectionAgreement(input: PageSectionRegionInput): void {
-  const writingMode = writingModeFromTextDirection(input.section.textDirection);
+  const writingMode = sectionWritingMode(input.section);
   if (writingMode !== input.writingMode) {
     throw new RangeError('Section region writing mode must agree with its section text direction');
   }
@@ -309,11 +315,17 @@ function buildRegions(
         heightPt: input.blockEndPt - input.blockStartPt,
       };
       const physicalBounds = transformRect(coordinateSpace.logicalToPhysical, logicalBounds);
+      // Adjacent sections share one boundary reconstructed through different
+      // arithmetic (start + extent vs the next start), so an overlap within
+      // floating-point precision is a shared edge, not an overlap.
+      const before = (endPt: number, startPt: number): boolean =>
+        startPt < endPt
+        && endPt - startPt > Number.EPSILON * Math.max(1, Math.abs(endPt), Math.abs(startPt)) * 4;
       if (occupiedPhysicalDomains.some((prior) => (
-        physicalBounds.xPt < prior.xPt + prior.widthPt
-        && prior.xPt < physicalBounds.xPt + physicalBounds.widthPt
-        && physicalBounds.yPt < prior.yPt + prior.heightPt
-        && prior.yPt < physicalBounds.yPt + physicalBounds.heightPt
+        before(prior.xPt + prior.widthPt, physicalBounds.xPt)
+        && before(physicalBounds.xPt + physicalBounds.widthPt, prior.xPt)
+        && before(prior.yPt + prior.heightPt, physicalBounds.yPt)
+        && before(physicalBounds.yPt + physicalBounds.heightPt, prior.yPt)
       ))) {
         throw new RangeError('Section flow domains on one page must be physically disjoint');
       }
@@ -338,6 +350,7 @@ function buildRegions(
       columnIndexes: Object.freeze([...columnIndexes]),
       flowDomainIds,
       section: input.section,
+      ...(input.openingBookmarks ? { openingBookmarks: input.openingBookmarks } : {}),
     });
   }
 
@@ -417,9 +430,17 @@ export function derivePageBookmarkStarts(
   paint: readonly PaintNode[],
   defaultSectionOccurrenceId: string,
   sectionByDomain: ReadonlyMap<string, string>,
+  regions: readonly PageSectionRegion[],
 ): readonly PageBookmarkStart[] {
   const starts: PageBookmarkStart[] = [];
   const seen = new Set<string>();
+  for (const region of regions) {
+    for (const name of region.openingBookmarks ?? []) {
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      starts.push({ name, nodeId: region.id, sectionOccurrenceId: region.sectionOccurrenceId });
+    }
+  }
   for (const node of paint) {
     const sectionOccurrenceId = sectionByDomain.get(node.flowDomainId)
       ?? defaultSectionOccurrenceId;
@@ -448,7 +469,8 @@ function bookmarkSectionByDomain(page: LayoutPage): ReadonlyMap<string, string> 
     }
   }
   for (const domain of page.flowDomains) {
-    if (domain.kind !== 'footnote' && domain.kind !== 'endnote') continue;
+    if (domain.kind !== 'footnote' && domain.kind !== 'endnote'
+      && domain.sectionRegionId === undefined) continue;
     const region = domain.sectionRegionId
       ? regionById.get(domain.sectionRegionId)
       : regions[0];
@@ -465,6 +487,7 @@ export function deriveRetainedPageBookmarkStarts(
     orderedPagePaintNodes(page),
     page.sectionOccurrenceId ?? '',
     sectionByDomain,
+    page.sectionRegions ?? [],
   );
 }
 
@@ -508,6 +531,7 @@ export function createLayoutPage(input: LayoutPageFactoryInput): LayoutPage {
       input.paint.map(({ node }) => node),
       input.sectionOccurrenceId,
       sectionByDomain,
+      regions,
     ),
     pageNumber: input.pageNumber,
     sectionRegions: regions,
@@ -532,6 +556,7 @@ export function createLayoutPageAccumulator(
   return Object.freeze({
     ...input,
     sectionRegions: Object.freeze([]),
+    holdsMultiColumnSection: false,
     paint: Object.freeze([]),
     readingOrder: Object.freeze([]),
   });
@@ -544,6 +569,7 @@ export function accumulatePageSectionRegion(
   return Object.freeze({
     ...accumulator,
     sectionRegions: Object.freeze([...accumulator.sectionRegions, sectionRegion]),
+    holdsMultiColumnSection: accumulator.holdsMultiColumnSection || sectionRegion.section.columns.length > 1,
   });
 }
 

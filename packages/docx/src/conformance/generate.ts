@@ -511,6 +511,18 @@ function fixtureParts(
     left < right ? -1 : left > right ? 1 : 0));
 }
 
+/** A document of `body` (block-level WordprocessingML) with the shared fixture
+ * styles and section; `extra` parts are named by `relationships`. */
+export function generateFixtureDocx(
+  body: string,
+  extra: Readonly<Record<string, string>> = {},
+  relationships = '',
+  section = FIXTURE_SECTION,
+): Uint8Array {
+  const parts = new Map(Object.entries(extra).map(([path, content]) => [path, xml(content)]));
+  return storeZip(fixtureParts(body, parts, relationships, section));
+}
+
 /**
  * A document exercising every §17.13.5 run-revision kind: an insertion and a
  * deletion by Alice, and a Bob move represented by its moveFrom/moveTo pair.

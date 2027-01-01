@@ -1,3 +1,4 @@
+import { withWasmResourceErrors } from './error-wire.js';
 import { RuntimeGeneration } from '../internal/runtime-generation.js';
 
 export type WasmTrapErrorCode = 'parser-crashed';
@@ -13,7 +14,17 @@ export class WasmTrapError extends Error {
   }
 }
 
-/** Classify by boundary error type/name, never by message substring. */
+/**
+ * Classify by boundary error type/name, never by message substring.
+ *
+ * With `panic = "abort"`, a Rust panic, an aborting allocation failure or `unreachable`
+ * ends the export in a trap without a typed `Result`, and engines may report
+ * OOM or stack exhaustion through implementation-defined errors (for example
+ * `RangeError`, `InternalError` or `OOMError`). The cause is not preserved, so
+ * `WasmTrapError` has the single code `parser-crashed` and is not relabelled
+ * as out-of-memory. A plain `Error` is not treated as a trap: it cannot be
+ * told apart from a graceful parser `Result::Err`.
+ */
 export function isWasmTrap(error: unknown): boolean {
   const RuntimeError = (globalThis as { WebAssembly?: { RuntimeError?: unknown } }).WebAssembly
     ?.RuntimeError as (new () => Error) | undefined;
@@ -87,6 +98,8 @@ export class WasmParserHost<TArchive = unknown> {
   private readonly runtime: RuntimeGeneration<WasmTrapError>;
   private wasmInput: WasmInitInput | null = null;
   private currentArchive: TArchive | null = null;
+  private memory: { readonly buffer: ArrayBufferLike } | undefined;
+  private trapped = false;
 
   constructor(
     private readonly init: WasmInit,
@@ -97,7 +110,14 @@ export class WasmParserHost<TArchive = unknown> {
       () => this.invokeConfigured(this.options.reinit ?? this.init),
       normalizeTrap,
     );
-    this.runtime.onPoison(() => this.dropPoisonedArchive());
+    this.runtime.onPoison(() => {
+      this.trapped = true;
+      // The trapped instance's memory is discarded by recovery; holding it
+      // here would keep it alive if the re-instantiation fails. The trap
+      // already rules the worker out of recycling, so its size is moot.
+      this.memory = undefined;
+      this.dropPoisonedArchive();
+    });
   }
 
   setWasmInput(input: WasmInitInput): void {
@@ -129,12 +149,25 @@ export class WasmParserHost<TArchive = unknown> {
     return this.runtime.poisoned;
   }
 
+  /** Whether a trap (or {@link poison}) ever discarded a runtime of this host.
+   *  A recycling pool (recycling-pool.ts) does not reuse such a worker. */
+  get everTrapped(): boolean {
+    return this.trapped;
+  }
+
+  /** Byte size of the current instance's linear memory, once initialized.
+   *  WASM memory never shrinks, so this is the high-water mark of every file
+   *  this instance has parsed. */
+  get wasmMemoryBytes(): number | undefined {
+    return this.memory?.buffer.byteLength;
+  }
+
   async ensureReady(): Promise<void> {
     await this.runtime.ensureReady();
   }
 
   run<TResult>(operation: () => TResult): TResult {
-    return this.runtime.run(operation);
+    return withWasmResourceErrors(() => this.runtime.run(operation));
   }
 
   poison(): void {
@@ -145,7 +178,14 @@ export class WasmParserHost<TArchive = unknown> {
     if (this.wasmInput === null) {
       return Promise.reject(new Error('WasmParserHost: setWasmInput was never called'));
     }
-    return invokeWasmInitializer(initializer, this.wasmInput);
+    return invokeWasmInitializer(initializer, this.wasmInput).then((exports) => {
+      // wasm-bindgen's init resolves to the instance exports.
+      const memory = (exports as { memory?: unknown } | null | undefined)?.memory;
+      this.memory = memory && typeof memory === 'object' && 'buffer' in memory
+        ? memory as { readonly buffer: ArrayBufferLike }
+        : undefined;
+      return exports;
+    });
   }
 
   private freeArchive(): void {

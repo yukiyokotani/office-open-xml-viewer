@@ -11,6 +11,7 @@ import type {
   Fill,
   Glow,
   GradientFill,
+  ImageFill,
   PatternFill,
   Reflection,
   Shadow,
@@ -43,7 +44,7 @@ export interface ChartSeries {
    * Kept as a shared fill recipe so solid, gradient, and pattern alternates
    * render identically in XLSX, DOCX, and PPTX chart hosts.
    */
-  invertedFill?: SolidFill | GradientFill | PatternFill | null;
+  invertedFill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
   /** Alternate negative fill explicitly authored as `<a:noFill>`. */
   invertedFillHidden?: boolean | null;
   /** Whether `c14:invertSolidFillFmt` directly authored a fill choice. */
@@ -137,6 +138,16 @@ export interface ChartSeries {
    * `ChartModel.categories` as X.
    */
   categories?: string[] | null;
+  /** Provenance of this series' own `categories`, as
+   *  `ChartModel.categoriesNumeric` is for the shared list; it never applies
+   *  to text taken from another list. Only a series with NO `categories` of
+   *  its own (it shares the shared list by formula) uses this field for the
+   *  shared list instead: `false` opts it out of the shared flag (its own
+   *  source is a hierarchy) and `true` opts it in (it is numeric, the first
+   *  series a hierarchy). */
+  categoriesNumeric?: boolean;
+  /** Outer hierarchy rows for this series' own category list. */
+  categoryOuterLevels?: string[][];
   /** Bubble-only provenance for a string-backed `<c:xVal>` source. Excel
    * exposes such a lone bubble series as one legend entry per point while a
    * numeric X source keeps the ordinary one-entry-per-series legend. */
@@ -160,7 +171,9 @@ export interface ChartSeries {
   /** Built-in worksheet number-format ID of the category source. Kept
    * separately because ID 14 is locale-sensitive, unlike a literal m/d/yy. */
   catFormatBuiltinId?: number | null;
-  /** Per-point category/X formats from `<c:pt@formatCode>`. */
+  /** Per-point category/X formats (`<c:pt@formatCode>`), present only where
+   * they differ. `General` is a format of its own; null leaves the point in
+   * the format of the whole source (`catFormatCode`, else General). */
   catFormatCodes?: (string | null)[] | null;
   /**
    * `<c:marker><c:symbol val>` (ECMA-376 §21.2.2.32) — point marker shape.
@@ -234,9 +247,9 @@ export interface ChartSeries {
   /**
    * `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series flag
    * requesting a smoothed (spline) curve through the points instead of straight
-   * segments. Only consulted for the line and area families (scatter carries its
-   * smoothing in `ChartModel.scatterStyle`). null/undefined/false = straight
-   * polyline (the default; byte-stable for series that never set it).
+   * segments. false = straight. null/undefined = straight, or for a scatter
+   * series what `ChartModel.scatterStyle` says. The OOXML parser sets true for a
+   * line or scatter series without the element, as Office draws it.
    */
   smooth?: boolean | null;
   /**
@@ -517,6 +530,16 @@ export interface ChartSeriesDataLabels {
   fontPaintAuthored?: boolean;
   fontHidden?: boolean;
   formatCode?: string;
+  /** Per numeric section of `formatCode`, the divisor a value is divided by once
+   *  its section is chosen on the undivided value (an OpenDocument
+   *  `number:display-factor`, ODF 1.3 Part 3 §19.346). Absent: no section
+   *  divides (DrawingML never sets it). */
+  formatDivisors?: number[] | null;
+  /** The format of the percentage in a label where it is not `formatCode`
+   *  (an OpenDocument `style:percentage-data-style-name`). */
+  percentFormatCode?: string | null;
+  /** Section divisors of `percentFormatCode`. */
+  percentFormatDivisors?: number[] | null;
   /** `<c:dLbls><c:separator>` (§21.2.2.170), including authored line breaks. */
   separator?: string;
   /** Series-level bold default for data labels. */
@@ -633,7 +656,7 @@ export interface ChartPlotGroup {
   barDirection?: string | null;
   scatterStyle?: string | null;
   radarStyle?: string | null;
-  /** Group-local `<c:varyColors>`; point domains must not depend on siblings. */
+  /** `<c:varyColors>` of this group; `chartSeriesVariesByPoint` says when it applies. */
   varyColors?: boolean | null;
   gapWidth?: number | null;
   overlap?: number | null;
@@ -766,7 +789,7 @@ export interface ChartSurfaceBandFormat {
   /** Direct outline geometry/paint and fill-authorship provenance. The one
    * authoritative direct fill recipe is carried by `fill`. */
   style?: ChartExElementStyle | null;
-  fill?: SolidFill | GradientFill | PatternFill | null;
+  fill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
   fillHidden?: boolean | null;
   lineColor?: string | null;
   lineWidthEmu?: number | null;
@@ -774,8 +797,7 @@ export interface ChartSurfaceBandFormat {
 }
 
 /** Numeric `c:style` dataPoint3D roles resolved in the semantic Surface-band
- * index domain. Pattern palettes are count-independent; Table 5 Fade palettes
- * retain one bounded role for each evidenced 1..48 band count. */
+ * index domain, one for each band count from 1 to 48. `fixed` serves every count. */
 export interface ChartClassicSurfaceBandStyles {
   fixed?: ChartExElementStyle | null;
   byBandCount?: Array<ChartExElementStyle | null> | null;
@@ -801,7 +823,7 @@ export interface ChartDataTable {
   fillColor?: string | null;
   /** Direct DrawingML fill recipe. Preserved even where Office's application-
    * defined data-table paint extent has not been established for that recipe. */
-  fill?: SolidFill | GradientFill | PatternFill | null;
+  fill?: SolidFill | GradientFill | PatternFill | ImageFill | null;
   /** Explicit `<a:noFill>` on the data-table shape properties. */
   fillHidden?: boolean | null;
   /** True when `spPr` authored any DrawingML fill child, including one whose
@@ -816,6 +838,8 @@ export interface ChartDataTable {
 }
 
 export interface ChartModel {
+  /** @internal Concrete regional format attached to the render-time chart view. */
+  readonly regionalFormat?: string;
   chartType: ChartType;
   title: string | null;
   /** Formatted DrawingML runs for a legacy chart title. `title` remains the
@@ -823,6 +847,13 @@ export interface ChartModel {
   titleRichRuns?: ChartTextRun[] | null;
   /** Direct chart title element exists; an empty title still reserves its band. */
   titlePresent?: boolean;
+  /**
+   * The source chart declares no series at all (every classic plot-area group
+   * is empty, or a binary chart has no Series record). Office draws such a
+   * chart as its empty chart area; the renderer does not show its "(no data)"
+   * placeholder, which it keeps for charts whose series could not be read.
+   */
+  authoredWithoutSeries?: boolean;
   categories: string[];
   /** Host-resolved visibility of the shared category source, aligned by point
    * index. Kept separate from the category strings so authored chart caches
@@ -834,6 +865,20 @@ export interface ChartModel {
    * of its category span.
    */
   categoryLevels?: string[][] | null;
+  /**
+   * Provenance of `categories`, which holds numbers and text alike as
+   * strings: `true` when every non-empty label is the invariant text of a
+   * number (a `c:numCache` / `c:numLit` point, or a numeric worksheet cell
+   * of a live `c:*Ref` / formula-only `cx:strDim type="cat"` reference) and
+   * at least one carries a decimal point. Its only use is painting that `.`
+   * as the host locale's decimal separator where the label is drawn without
+   * a number format (`localizedCategoryText`); it selects neither text nor
+   * format. Absent: text (authored strings included), a range mixing text
+   * and number cells, a hierarchy, or nothing to repaint. It also describes
+   * the structured ChartEx labels this list mirrors: `chartexBox.categories`,
+   * and the single-label row paths of a one-level sunburst or treemap.
+   */
+  categoriesNumeric?: boolean;
   series: ChartSeries[];
   /** Ordered classic chart groups. Absent keeps legacy public models on the
    * existing single-family compatibility path. */
@@ -986,6 +1031,11 @@ export interface ChartModel {
    * null = plain numeric formatting.
    */
   valAxisFormatCode?: string | null;
+  /** Per numeric section of `valAxisFormatCode`, the divisor a value is divided by once
+   *  its section is chosen on the undivided value (an OpenDocument
+   *  `number:display-factor`, ODF 1.3 Part 3 §19.346). Absent: no section
+   *  divides (DrawingML never sets it). */
+  valAxisFormatDivisors?: number[] | null;
   /** Authored axis code/linkage, retained apart from the effective tick code. */
   valAxisNumberFormat?: ChartAxisNumberFormat | null;
   /** `<c:valAx><c:dispUnits>` display-only divisor and optional label. Series
@@ -1151,6 +1201,15 @@ export interface ChartModel {
    */
   themeMajorFontLatin?: string | null;
   themeMinorFontLatin?: string | null;
+  /**
+   * Renderer-supplied, never parser output: lower-cased authored family → the
+   * document-private family under which an application font source
+   * (`LoadOptions.fonts`) registered the faces loaded for it (its own faces,
+   * or an unscoped substitute's). Chart text paints that family after the
+   * authored face (chart labels are not split by script).
+   * Absent: no font source, and chart font stacks are unchanged.
+   */
+  fontSubstitutions?: Readonly<Record<string, string>>;
   /** Explicit chart border color (hex without '#') from
    *  `<c:chartSpace><c:spPr><a:ln><a:solidFill><a:srgbClr>`. Only set when the
    *  XML explicitly declares a paintable line; null otherwise (no default
@@ -1198,6 +1257,11 @@ export interface ChartModel {
    * Effective category-axis tick format (or scatter X-axis valAx).
    */
   catAxisFormatCode?: string | null;
+  /** Per numeric section of `catAxisFormatCode`, the divisor a value is divided by once
+   *  its section is chosen on the undivided value (an OpenDocument
+   *  `number:display-factor`, ODF 1.3 Part 3 §19.346). Absent: no section
+   *  divides (DrawingML never sets it). */
+  catAxisFormatDivisors?: number[] | null;
   /** Authored axis code/linkage, retained apart from the effective tick code. */
   catAxisNumberFormat?: ChartAxisNumberFormat | null;
   /**
@@ -1207,6 +1271,9 @@ export interface ChartModel {
    */
   catAxisMin?: number | null;
   catAxisMax?: number | null;
+  /** `<c:title><c:overlay>` of the chart title (ECMA-376 §21.2.2.132): the title
+   *  is painted over the plot and takes no room of the automatic layout. */
+  titleOverlay?: boolean | null;
   /**
    * `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.27) absolute
    * placement for the chart title.
@@ -1228,7 +1295,7 @@ export interface ChartModel {
   /**
    * `<c:scatterChart><c:scatterStyle val>` (ECMA-376 §21.2.2.42). Drives
    * whether scatter charts connect points with lines and whether those
-   * lines are smoothed. Values: "marker" (markers only — Excel default
+   * lines are smoothed in a series that has no `smooth` of its own. Values: "marker" (markers only — Excel default
    * "Scatter"), "line" / "lineMarker" (straight segments), "smooth" /
    * "smoothMarker" (cubic Bézier through points), "lineNoMarker",
    * "smoothNoMarker". null = renderer default ("marker"). Only consulted
@@ -1276,6 +1343,10 @@ export interface ChartModel {
    * category labels and value-axis tick labels. Omitted/false ⇒ 1900 system.
    * Note: per §21.2.2.38 the element's `val` defaults to true when present but
    * the attribute is omitted, so `<c:date1904/>` alone means date1904=true.
+   * Word and PowerPoint read an absent element as 1904 too (measured on date
+   * axes only), except in files of Office 2007.
+   * An xlsx chart carries the date system of its workbook instead: Excel
+   * ignores the element.
    */
   date1904?: boolean;
   /**
@@ -1297,6 +1368,12 @@ export interface ChartModel {
    * historical fixed −90° (canvas up) start.
    */
   firstSliceAngle?: number | null;
+  /** The slices of a pie or ring run counter-clockwise from `firstSliceAngle`.
+   *  Only OpenDocument has this direction. */
+  counterClockwise?: boolean;
+  /** Of the areas that are not stacked, the first series is painted last. Only
+   *  OpenDocument charts have this order. */
+  firstAreaInFront?: boolean;
   /**
    * `<c:chartSpace><c:chart><c:dispBlanksAs val>` (ECMA-376 §21.2.2.42,
    * `ST_DispBlanksAs` §21.2.3.10) — how blank (null) cells are plotted on
@@ -1313,9 +1390,10 @@ export interface ChartModel {
    */
   dispBlanksAs?: string | null;
   /**
-   * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). When true,
-   * labels whose plotted value exceeds the effective value-axis maximum remain
-   * visible. A missing element or explicit false suppresses those labels.
+   * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). False
+   * hides the labels that stand beyond the range of the value axis, on either
+   * side. Absent means true, except in files of Office 2007, for which the
+   * parsers state false, and in 3-D charts.
    */
   showDataLabelsOverMax?: boolean | null;
   // ── Axis scale model (CH6) ───────────────────────────────────────────────
@@ -1403,6 +1481,10 @@ export interface ChartModel {
    * calendar slots rather than assigning every source point an ordinal slot.
    */
   catAxisIsDate?: boolean | null;
+  /** The application chooses between a category and a date axis by the data
+   * (`<c:catAx>` without `<c:auto val="0">`, §21.2.2.7): a date axis where the
+   * categories are dates. */
+  catAxisAutoType?: boolean;
   /** `<c:dateAx><c:baseTimeUnit val>` (`days` by schema default). */
   catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
   /** `<c:dateAx><c:majorTimeUnit val>` (`days` by schema default). */
@@ -1530,6 +1612,13 @@ export interface ChartModel {
   chartexRegionMap?: ChartexRegionMap | null;
   /** ChartEx histogram controls; raw observations remain in `series[0]`. */
   chartexHistogramBinning?: ChartexHistogramBinning | null;
+  chartexParetoOwnerIndex?: number | null;
+  chartexParetoSortDescending?: boolean | null;
+  chartexParetoFlatEndpoint?: boolean | null;
+  chartexSuppressGeometry?: boolean | null;
+  chartexParetoOutlineOwner?: boolean | null;
+  chartexPrimaryAxisRight?: boolean | null;
+  chartexShowUnpairedPercentageAxis?: boolean | null;
   /**
    * Theme accent palette (`accent1..6`, hex without '#') for chartEx charts
    * that color by branch/series index (boxWhisker series and
@@ -1538,9 +1627,13 @@ export interface ChartModel {
    * renderer then falls back to its own `CHART_PALETTE`.
    */
   chartexAccents?: string[] | null;
-  /** Total color set resolved from the linked Chart Colors part. */
+  /**
+   * Colors of the automatically colored objects, resolved from the linked
+   * Chart Colors part with its method already applied: an object takes the
+   * entry at its index modulo the length.
+   */
   chartexColorPalette?: Array<string | null> | null;
-  /** `<cs:colorStyle meth>`; unknown methods have `cycle` semantics. */
+  /** Authored `<cs:colorStyle meth>`, already applied to `chartexColorPalette`. */
   chartexColorStyleMethod?: string | null;
   /**
    * Bounded effective paint recipes for every paint-bearing linked Chart
@@ -1556,8 +1649,10 @@ export interface ChartModel {
   classicChartStyleRoles?: Partial<Record<ChartStyleRole, ChartExElementStyle>> | null;
   /** Surface-specific numeric style materialized in the value-band domain. */
   classicSurfaceBandStyles?: ChartClassicSurfaceBandStyles | null;
-  /** Raw linked style table retained after renderer-facing effective roles are
-   * composed, so Surface can resolve direct > linked > numeric per band. */
+  /** Linked style table retained after renderer-facing effective roles are
+   * composed. For a classic chart the linked series data roles
+   * (`dataPoint*`, `upBar`, `downBar`, `hiLoLine`) are dropped entirely: Office paints
+   * those atoms from direct formatting over the numeric style alone. */
   linkedChartStyleRoles?: Partial<Record<ChartStyleRole, ChartExElementStyle>> | null;
   /** Numeric dataPoint/dataPoint3D roles for the most common bounded point
    * domain among varyColors groups. Group slots with the same domain inherit
@@ -1709,7 +1804,7 @@ export interface ChartThreeDPictureOptions {
 
 export interface ChartThreeD {
   /** Whether `<c:view3D>` itself was authored. */
-  view3DPresent?: boolean | null;
+  view3dPresent?: boolean | null;
   rotationX?: number | null;
   rotationXAuthored?: boolean | null;
   rotationY?: number | null;
@@ -1790,6 +1885,12 @@ export interface ChartTextRun {
   language?: string | null;
   /** DrawingML baseline shift normalized to a fraction of the font size. */
   baseline?: number | null;
+  /**
+   * Inter-character spacing in points. Positive values add space; negative
+   * values tighten (`a:rPr@spc`, ECMA-376 §21.1.2.3.9). Only the runs of a
+   * chart title carry and use it.
+   */
+  letterSpacing?: number;
   /** Effective `<a:pPr algn>` for the paragraph that owns this run. */
   paragraphAlign?: 'l' | 'ctr' | 'r' | 'just' | 'dist' | string | null;
 }
@@ -1857,9 +1958,9 @@ export interface ChartexBoxSeries {
 
 /** A chartEx box-and-whisker chart: unique categories + one series per column. */
 export interface ChartexBoxWhisker {
-  /** True when the source omits a category dimension and each ChartEx series
-   * is itself one category/box. Such diagonal data must not be clustered a
-   * second time by the total series count. */
+  /** True when the source omits a category dimension: `categories` are then the
+   * series names, and each series has values only in the category of its own
+   * index. The boxes are drawn side by side in one category labelled `1`. */
   oneBoxPerSeries?: boolean;
   /** Unique category labels in first-seen order. */
   categories: string[];
@@ -1944,6 +2045,11 @@ export interface ChartexHistogramBinning {
   intervalClosed?: 'l' | 'r' | null;
   underflow?: number | null;
   overflow?: number | null;
+  /**
+   * Number format for the bin-edge category labels only (value dimension's
+   * resolved or cached format). Never applied to the bin counts.
+   */
+  edgeFormatCode?: string | null;
 }
 
 /** Authored axis format, separate from the effective tick format. */
@@ -1975,6 +2081,11 @@ export interface SecondaryValueAxis {
   hidden: boolean;
   /** Effective tick format after source linking is resolved. */
   formatCode?: string | null;
+  /** Per numeric section of `formatCode`, the divisor a value is divided by once
+   *  its section is chosen on the undivided value (an OpenDocument
+   *  `number:display-factor`, ODF 1.3 Part 3 §19.346). Absent: no section
+   *  divides (DrawingML never sets it). */
+  formatDivisors?: number[] | null;
   /** Authored axis code/linkage, retained apart from the effective tick code. */
   numberFormat?: ChartAxisNumberFormat | null;
   /** `<c:dispUnits>` for this auxiliary value axis. */
@@ -2041,6 +2152,19 @@ export interface SecondaryValueAxis {
   tickLabelSkip?: number | null;
   /** `<c:catAx><c:tickMarkSkip>` when used as `secondaryCatAxis`. */
   tickMarkSkip?: number | null;
+  /** The axis is a `<c:dateAx>` (only when used as `secondaryCatAxis`): its
+   *  categories follow its own date scale. */
+  dateAxis?: boolean | null;
+  /** As `ChartModel.catAxisAutoType`, for `secondaryCatAxis`. */
+  autoType?: boolean;
+  /** `<c:valAx><c:crossBetween>` (§21.2.2.32) of a secondary value axis. */
+  crossBetween?: 'between' | 'midCat' | string | null;
+  /** The axis shares the primary category axis's position and was
+   *  paired with it through the chart groups' axis IDs (only when used as
+   *  `secondaryCatAxis`): the form Excel writes for a secondary-axis combo.
+   *  Absent when the axis sits on another side, or is a date axis beside a
+   *  category axis or the reverse, and was resolved without them. */
+  pairedBesidePrimary?: boolean | null;
   /** `<c:crosses>` / `<c:crossesAt>` retained for axis placement. */
   crosses?: string | null;
   crossesAt?: number | null;

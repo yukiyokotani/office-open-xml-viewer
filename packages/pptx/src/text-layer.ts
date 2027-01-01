@@ -1,15 +1,9 @@
 import { overlayPercent, type HyperlinkTarget } from '@silurus/ooxml-core';
 import type { PptxTextRunInfo } from './renderer';
+import type { InternalTextRunInfo } from './render/context.js';
 import { pptxRunFrameKey, pptxRunFrameTransform } from './run-frame-transform.js';
-
-function setSelectionData(element: HTMLElement, key: string, value?: string): void {
-  if (element.dataset) {
-    if (value === undefined) delete element.dataset[key];
-    else element.dataset[key] = value;
-  } else if (value !== undefined) {
-    element.setAttribute?.(`data-${key.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)}`, value);
-  }
-}
+import { createPptxRunFrame, type PptxRunFrame } from './run-frame-dom.js';
+import { setSelectionData } from '@silurus/ooxml-core/internal/selection-data';
 
 /**
  * Build the transparent text-selection overlay for a rendered pptx slide. Unlike
@@ -60,7 +54,7 @@ export function buildPptxTextLayer(
   setSelectionData(layer, 'slideIndex', slideIndex === undefined ? undefined : String(slideIndex));
 
   // Group runs by shape (same shapeX/shapeY/rotation)
-  const shapeMap = new Map<string, { div: HTMLDivElement; w: number; h: number }>();
+  const shapeMap = new Map<string, PptxRunFrame>();
 
   const ownerDocument = layer.ownerDocument ?? document;
   for (const [runIndex, run] of runs.entries()) {
@@ -68,27 +62,10 @@ export function buildPptxTextLayer(
     const key = pptxRunFrameKey(run, transform);
     let shape = shapeMap.get(key);
     if (!shape) {
-      const div = ownerDocument.createElement('div');
-      // The shape frame is placed as a % of the slide box so it tracks the
-      // canvas's actual rendered size; its width/height are % too, so the child
-      // spans (positioned as % of THIS box) scale with it. rotate() is applied to
-      // the %-sized box unchanged — the rotation centre is within the box, so it
-      // composes with the outer scale.
-      div.style.cssText =
-        `position:absolute;` +
-        `left:${overlayPercent(run.shapeX, cssWidth)};top:${overlayPercent(run.shapeY, cssHeight)};` +
-        `width:${overlayPercent(run.shapeW, cssWidth)};height:${overlayPercent(run.shapeH, cssHeight)};` +
-        // DrawingML text may paint beyond its shape rectangle when the body does
-        // not autofit. Match the canvas renderer by keeping those runs selectable;
-        // the outer slide text layer still clips anything past the slide edge.
-        `pointer-events:all;overflow:visible;`;
-      if (transform) {
-        div.style.transformOrigin = 'center center';
-        div.style.transform = transform;
-      }
-      shape = { div, w: run.shapeW, h: run.shapeH };
+      const entry = createPptxRunFrame(ownerDocument, run, cssWidth, cssHeight, 'all');
+      shape = entry;
       shapeMap.set(key, shape);
-      layer.appendChild(div);
+      layer.appendChild(entry.div);
     }
 
     const span = ownerDocument.createElement('span');
@@ -115,10 +92,16 @@ export function buildPptxTextLayer(
     // `line-height` stay px: they set the glyph metrics of the transparent hit
     // text, which the browser lays out inside the box; the box position is what
     // must track the canvas (byte-identical to the prior overlay at 100% scale).
+    // Upright digits are turned back against the frame, about the centre of
+    // their box, in a line as high as their advance.
+    const upright = (run as InternalTextRunInfo).__upright;
+    const left = run.inShapeX + (upright ? run.w / 2 : 0);
+    const top = run.inShapeY + (upright ? run.h / 2 : 0);
     span.style.cssText =
       `position:absolute;` +
-      `left:${overlayPercent(run.inShapeX, shape.w)};top:${overlayPercent(run.inShapeY, shape.h)};` +
-      `font:${run.font};line-height:${run.h}px;letter-spacing:0;` +
+      `left:${overlayPercent(left + shape.x, shape.w)};top:${overlayPercent(top + shape.y, shape.h)};` +
+      (upright ? 'transform:translate(-50%,-50%) rotate(-90deg);' : '') +
+      `font:${run.font};line-height:${upright ? run.w : run.h}px;letter-spacing:0;` +
       `white-space:pre;color:transparent;cursor:${link ? 'pointer' : 'text'};`;
     if (link && onHyperlinkClick) {
       span.title = link.kind === 'external' ? link.url : link.ref;

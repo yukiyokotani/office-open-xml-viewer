@@ -66,6 +66,74 @@ impl ooxml_common::chart::ColorResolver for PptxColorResolver<'_> {
     }
 }
 
+// Keep the package sidecars explicit: this adapter is the shared call site for
+// classic and chartEx parts, and grouping them adds code to the WASM binary.
+#[allow(clippy::too_many_arguments)]
+fn parse_chart_with_images(
+    xml: &str,
+    style_xml: Option<&str>,
+    color_style_xml: Option<&str>,
+    user_shapes_xml: Option<&str>,
+    theme: &HashMap<String, String>,
+    theme_format_scheme: Option<&ooxml_common::theme::ThemeFormatScheme>,
+    image_resolver: &dyn ooxml_common::chart::ChartImageResolver,
+    is_chartex: bool,
+    limit_reporter: Option<&ooxml_common::package_session::PackageLimitReporter>,
+    retention_key: Option<ooxml_common::chart::ChartRetentionKey<'_>>,
+    omitted_switches: Option<bool>,
+) -> Option<ChartElement> {
+    let doc = parse_preflighted_pptx_xml(xml).ok()?;
+    let root = doc.root_element();
+    let resolver = PptxColorResolver {
+        theme,
+        theme_format_scheme,
+    };
+    let context = ooxml_common::chart::ChartParseContext {
+        host: ooxml_common::chart::ChartHost::PowerPoint,
+        limit_reporter,
+        retention_key,
+        color_resolver: Some(&resolver),
+        style_xml,
+        color_style_xml,
+        images: Some(image_resolver),
+        references: std::cell::Cell::new(None),
+        omitted_switches,
+    };
+    let mut chart = if is_chartex {
+        ooxml_common::chart::parse_chartex_part(root, &context)?
+    } else {
+        ooxml_common::chart::parse_chart_part(root, &context)?
+    };
+    if is_chartex {
+        apply_powerpoint_chartex_chart_space_frame(root, &mut chart);
+    } else {
+        apply_powerpoint_classic_chart_space_frame(&mut chart);
+        if let Some(user_shapes_xml) = user_shapes_xml {
+            if let Ok(user_shapes_doc) = parse_preflighted_pptx_xml(user_shapes_xml) {
+                let text_boxes = ooxml_common::chart::parse_chart_user_shapes_for_chart(
+                    root,
+                    user_shapes_doc.root_element(),
+                    &resolver,
+                );
+                if !text_boxes.is_empty() {
+                    chart.chart_text_boxes = Some(text_boxes);
+                }
+            }
+        }
+    }
+    Some(ChartElement {
+        id: None,
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        rotation: 0.0,
+        flip_h: false,
+        flip_v: false,
+        chart: chart.into(),
+    })
+}
+
 /// Parse a legacy OOXML chart (`c:` namespace) — barChart / lineChart etc.
 ///
 /// Thin pptx adapter over the shared
@@ -109,9 +177,11 @@ pub(crate) fn parse_legacy_chart_with_style_parts(
         theme,
         theme_format_scheme,
         &images,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_legacy_chart_with_style_parts_and_images(
     xml: &str,
     style_xml: Option<&str>,
@@ -120,44 +190,21 @@ pub(crate) fn parse_legacy_chart_with_style_parts_and_images(
     theme: &HashMap<String, String>,
     theme_format_scheme: Option<&ooxml_common::theme::ThemeFormatScheme>,
     image_resolver: &dyn ooxml_common::chart::ChartImageResolver,
+    omitted_switches: Option<bool>,
 ) -> Option<ChartElement> {
-    let doc = parse_preflighted_pptx_xml(xml).ok()?;
-    let root = doc.root_element();
-    let resolver = PptxColorResolver {
-        theme,
-        theme_format_scheme,
-    };
-    let mut chart = ooxml_common::chart::parse_chart_part_with_style_parts_and_images(
-        root,
-        &resolver,
+    parse_chart_with_images(
+        xml,
         style_xml,
         color_style_xml,
+        user_shapes_xml,
+        theme,
+        theme_format_scheme,
         image_resolver,
-    )?;
-    apply_powerpoint_classic_chart_space_frame(&mut chart);
-    if let Some(user_shapes_xml) = user_shapes_xml {
-        if let Ok(user_shapes_doc) = parse_preflighted_pptx_xml(user_shapes_xml) {
-            let text_boxes = ooxml_common::chart::parse_chart_user_shapes_for_chart(
-                root,
-                user_shapes_doc.root_element(),
-                &resolver,
-            );
-            if !text_boxes.is_empty() {
-                chart.chart_text_boxes = Some(text_boxes);
-            }
-        }
-    }
-    Some(ChartElement {
-        id: None,
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-        rotation: 0.0,
-        flip_h: false,
-        flip_v: false,
-        chart,
-    })
+        false,
+        None,
+        None,
+        omitted_switches,
+    )
 }
 
 /// Parse a modern chartEx (cx: namespace) — waterfall, treemap, etc.
@@ -184,9 +231,12 @@ pub(crate) fn parse_chartex(
         theme,
         theme_format_scheme,
         &images,
+        None,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_chartex_with_images(
     xml: &str,
     style_xml: Option<&str>,
@@ -194,37 +244,23 @@ pub(crate) fn parse_chartex_with_images(
     theme: &HashMap<String, String>,
     theme_format_scheme: Option<&ooxml_common::theme::ThemeFormatScheme>,
     image_resolver: &dyn ooxml_common::chart::ChartImageResolver,
+    limit_reporter: Option<&ooxml_common::package_session::PackageLimitReporter>,
+    retention_key: Option<ooxml_common::chart::ChartRetentionKey<'_>>,
 ) -> Option<ChartElement> {
-    let doc = parse_preflighted_pptx_xml(xml).ok()?;
-    let root = doc.root_element();
-    let resolver = PptxColorResolver {
-        theme,
-        theme_format_scheme,
-    };
-    // The shared chart grammar reparses the optional style XML. Admit it
-    // through the PPTX-local node ceiling first so the second parse only ever
-    // sees an already bounded document.
-    // chartEx (waterfall/boxWhisker/…) reads its title font size from the
-    // associated chartStyle part when the `<cx:title>` itself carries none.
-    let mut chart = ooxml_common::chart::parse_chartex_part_with_style_parts_and_images(
-        root,
-        &resolver,
+    // The shared chart grammar reparses optional style XML after this entry.
+    parse_chart_with_images(
+        xml,
         style_xml,
         color_style_xml,
+        None,
+        theme,
+        theme_format_scheme,
         image_resolver,
-    )?;
-    apply_powerpoint_chartex_chart_space_frame(root, &mut chart);
-    Some(ChartElement {
-        id: None,
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-        rotation: 0.0,
-        flip_h: false,
-        flip_v: false,
-        chart,
-    })
+        true,
+        limit_reporter,
+        retention_key,
+        None,
+    )
 }
 
 #[cfg(test)]
@@ -235,7 +271,70 @@ mod tests {
     const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
     #[test]
-    fn powerpoint_chart_host_style_scope_retains_seventh_point_fallback() {
+    fn chartex_allocation_limit_survives_full_presentation_parse() {
+        use std::io::{Cursor, Write};
+        let series =
+            r#"<cx:series layoutId="clusteredColumn"><cx:dataId val="0"/></cx:series>"#.repeat(16);
+        let xml = format!(
+            r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chartData><cx:data id="0"><cx:numDim type="val"><cx:lvl ptCount="65536"><cx:pt idx="0">7</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion>{series}</cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#
+        );
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (path, part) in [
+            (
+                "[Content_Types].xml",
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="p" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/presentation.xml",
+                r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="s"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/slides/slide1.xml",
+                r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Chart"/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chart r:id="c"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="c" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="../charts/chartEx1.xml"/></Relationships>"#,
+            ),
+            ("ppt/charts/chartEx1.xml", xml.as_str()),
+        ] {
+            writer
+                .start_file(path, zip::write::SimpleFileOptions::default())
+                .expect("ZIP part");
+            writer.write_all(part.as_bytes()).expect("part XML");
+        }
+        let data = writer.finish().expect("ZIP").into_inner();
+        let error =
+            crate::parse_pptx_native(&data).expect_err("presentation rejects chart resource limit");
+        let json: serde_json::Value = serde_json::from_str(
+            error
+                .strip_prefix("OOXML_RESOURCE_LIMIT:")
+                .expect("typed prefix"),
+        )
+        .expect("typed JSON");
+        assert_eq!(
+            json["details"]["violation"]["resource"],
+            "chartex-allocation"
+        );
+        assert_eq!(json["details"]["violation"]["format"], "pptx");
+        assert_eq!(json["details"]["violation"]["metric"], "bytes");
+        assert_eq!(
+            json["details"]["violation"]["limit"],
+            ooxml_common::resource::HARD_MAX_CHARTEX_ALLOCATION_BYTES
+        );
+        assert_eq!(json["details"]["violation"]["observed"], 12_582_913);
+    }
+
+    #[test]
+    fn powerpoint_chart_host_style_scope_varies_the_sets_of_seven_points() {
         let theme = HashMap::from([
             ("dk1".to_string(), "111111".to_string()),
             ("lt1".to_string(), "FEFEFE".to_string()),
@@ -268,12 +367,9 @@ mod tests {
             .fill_colors
             .as_ref()
             .unwrap_or_else(|| panic!("point palette: {role:?}"));
-        assert_eq!(colors[0].as_deref(), Some("808080"));
-        assert_eq!(colors[6].as_deref(), None);
-        assert_eq!(
-            role.fill_semantic_fallback_indices.as_deref(),
-            Some(&[6][..])
-        );
+        // Seven points take two sets: 24 % darker, then 23 % lighter.
+        assert_eq!(colors[0].as_deref(), Some("717171"));
+        assert_eq!(colors[6].as_deref(), Some("A9A9A9"));
         // Direct point paint stays separate from the automatic palette so
         // the renderer can preserve its precedence at either host boundary.
         assert_eq!(
@@ -494,6 +590,7 @@ mod tests {
             .expect("classic chart")
             .chart
             .classic_chart_style_roles
+            .as_ref()
             .expect("numeric roles")["title"]
                 .font_color
                 .clone()
@@ -561,7 +658,56 @@ mod tests {
         )
         .expect("chart should parse");
 
-        let boxes = element.chart.chart_text_boxes.expect("chart text boxes");
+        let boxes = element
+            .chart
+            .chart_text_boxes
+            .as_ref()
+            .expect("chart text boxes");
         assert_eq!(boxes[0].paragraphs[0].runs[0].text, "Shared title");
+    }
+
+    /// The PowerPoint adapter must pass `ChartHost::PowerPoint`: PowerPoint
+    /// retains every clustered column and the unowned Pareto line's percentage
+    /// axis, which the host-neutral and Excel policies do not.
+    #[test]
+    fn powerpoint_adapter_passes_its_chartex_host() {
+        let xml = r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+          <cx:chartData>
+            <cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="2"><cx:pt idx="0">A</cx:pt><cx:pt idx="1">B</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:lvl ptCount="2"><cx:pt idx="0">3</cx:pt><cx:pt idx="1">5</cx:pt></cx:lvl></cx:numDim></cx:data>
+            <cx:data id="1"><cx:strDim type="cat"><cx:lvl ptCount="2"><cx:pt idx="0">X</cx:pt><cx:pt idx="1">Y</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:lvl ptCount="2"><cx:pt idx="0">8</cx:pt><cx:pt idx="1">12</cx:pt></cx:lvl></cx:numDim></cx:data>
+          </cx:chartData>
+          <cx:chart><cx:plotArea><cx:plotAreaRegion>
+            <cx:series layoutId="clusteredColumn"><cx:dataId val="0"/></cx:series>
+            <cx:series layoutId="clusteredColumn"><cx:dataId val="1"/></cx:series>
+            <cx:series layoutId="paretoLine"><cx:dataId val="0"/><cx:axisId val="2"/></cx:series>
+          </cx:plotAreaRegion>
+            <cx:axis id="0"><cx:catScaling/></cx:axis>
+            <cx:axis id="1"><cx:valScaling/></cx:axis>
+            <cx:axis id="2"><cx:valScaling min="0" max="1"/><cx:units unit="percentage"/><cx:tickLabels/></cx:axis>
+          </cx:plotArea></cx:chart>
+        </cx:chartSpace>"#;
+        let element = parse_chartex(xml, None, None, &HashMap::new(), None).expect("parses");
+        let columns = element
+            .chart
+            .series
+            .iter()
+            .filter(|series| series.series_type.as_deref() != Some("line"))
+            .count();
+        assert_eq!(columns, 2);
+        assert_eq!(
+            element.chart.chartex_show_unpaired_percentage_axis,
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn powerpoint_adapter_rejects_unsupported_chartex_layouts() {
+        let xml = r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+          <cx:chartData><cx:data id="0"><cx:numDim type="val"><cx:lvl ptCount="1"><cx:pt idx="0">7</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData>
+          <cx:chart><cx:plotArea><cx:plotAreaRegion>
+            <cx:series layoutId="pie"><cx:dataId val="0"/></cx:series>
+          </cx:plotAreaRegion></cx:plotArea></cx:chart>
+        </cx:chartSpace>"#;
+        assert!(parse_chartex(xml, None, None, &HashMap::new(), None).is_none());
     }
 }

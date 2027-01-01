@@ -1,9 +1,11 @@
 import { adjustForWidowOrphan } from '../line-fit-policy.js';
+import { wordSectionMarkOutsideBalance } from './body-pagination-compatibility.js';
 import type { BodyLayoutInput } from './body-layout-input.js';
 import {
   solveExactColumnBalance,
   type ColumnBalanceFragment,
 } from './column-balancing.js';
+import { footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
 import type { BodyFlowAllocation } from './section-flow-composition.js';
 import { sourceKey } from './source-key.js';
 import type { LayoutPage, PageSectionRegion } from './types.js';
@@ -79,12 +81,18 @@ function retainedColumnBalanceFragments(
   const domains = new Set(outgoing.flowDomainIds);
   const nodes = new Map(page.layers.body.map((node) => [node.id, node]));
   const policies = balanceSourcePolicies(input);
+  const markOutside = input.compat?.sectionMarkBelowTableKeepsLine === true
+    && !input.compat.sectionEndKeepsEmptyParagraph;
   const fragments: Array<{
     extentPt: number;
+    closingPt: number | undefined;
+    openingPt: number | undefined;
     breakAfter: ColumnBalanceFragment['breakAfter'];
     sequenceIndex: number;
     sourceIdentity: string;
     paragraphLine: boolean;
+    nodeId: string;
+    keptRow: boolean;
   }> = [];
   for (const allocation of allocations) {
     if (!domains.has(allocation.flowDomainId)) continue;
@@ -93,26 +101,55 @@ function retainedColumnBalanceFragments(
     const identity = sourceKey(node.source);
     const policy = policies.get(identity);
     if (!policy) continue;
+    // A row kept with the mark takes its line along, so the balance counts it.
+    // So it does below a floating table, which has no rows to balance.
+    const above = fragments.at(-1);
+    if (markOutside && above && !above.keptRow && nodes.get(above.nodeId)?.kind === 'table'
+      && wordSectionMarkOutsideBalance(input.sequence, policy.sequenceIndex)) continue;
+    // The page admits a last line by less than its advance where its extra
+    // space may hang below the body bottom (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT,
+    // WORD_GRID_LINE_CONTENT_FIT_ADMISSION, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
+    // The allocation then ends at the bottom. A balanced column ends higher,
+    // where the line needs its whole advance again, and the text below the
+    // columns starts after the paragraph's own space.
+    const lastLine = node.kind === 'paragraph' ? node.lines.at(-1) : undefined;
+    const blockEndPt = node.kind === 'paragraph' && lastLine
+      ? Math.max(allocation.blockEndPt, lastLine.bounds.yPt + lastLine.advancePt + node.spacing.afterPt)
+      : allocation.blockEndPt;
     const retainedBoundariesPt = node.kind === 'paragraph'
       && !policy.keepLines
       && node.lines.length > 1
       ? node.lines.map((line) => line.bounds.yPt + line.advancePt)
       : node.kind === 'table' && node.rows.length > 1
         ? node.rows.map((row) => row.flowBounds.yPt + row.advancePt)
-        : [allocation.blockEndPt];
+        : [blockEndPt];
     const pieces = splitRetainedExtent(
       allocation.blockStartPt,
-      allocation.blockEndPt,
+      blockEndPt,
       retainedBoundariesPt,
     );
-    pieces.forEach((piece) => fragments.push({
+    // WORD_KEEP_NEXT_ROW, for the tables it applies to.
+    const keptRow = (index: number): boolean => node.kind === 'table'
+      && node.rows[index]?.keepNext === true
+      && outgoing.coordinateSpace.writingMode === 'horizontal-tb'
+      && footnoteIdsInRetainedSlice({ ...node, rows: [node.rows[index]!] }).length === 0;
+    // The last row of a table fragment holds its own bottom rule. A column that
+    // ends after another row draws that row's rule there and needs its width.
+    const closingPt = (index: number) => (node.kind === 'table' && index < pieces.length - 1
+      ? node.rows[index]!.closingRulePt : undefined);
+    pieces.forEach((piece, index) => fragments.push({
       extentPt: piece,
+      closingPt: closingPt(index),
+      // The first row of a table fragment holds the spacing above it already.
+      openingPt: node.kind === 'table' && index > 0 ? node.rows[index]!.openingSpacingPt : undefined,
       breakAfter: 'allowed',
       sequenceIndex: policy.sequenceIndex,
       sourceIdentity: identity,
       paragraphLine: node.kind === 'paragraph'
         && !policy.keepLines
         && node.lines.length > 0,
+      nodeId: node.id,
+      keptRow: keptRow(index),
     }));
   }
 
@@ -145,6 +182,17 @@ function retainedColumnBalanceFragments(
       fragments[indexes.at(-1)!]!.breakAfter = 'forbidden';
     }
   }
+  // Rows kept with the next one stay in a column with it. Those that were cut
+  // between columns are longer than one: they are balanced like other rows.
+  for (let start = 0; start < fragments.length;) {
+    const { sourceIdentity, nodeId } = fragments[start]!;
+    let end = start;
+    while (fragments[end]?.keptRow && fragments[end]!.sourceIdentity === sourceIdentity) end += 1;
+    const cut = fragments.slice(start, end + 1).some((row) => (
+      row.sourceIdentity === sourceIdentity && row.nodeId !== nodeId));
+    for (; start < end; start += 1) if (!cut) fragments[start]!.breakAfter = 'forbidden';
+    if (!fragments[start]?.keptRow) start += 1;
+  }
   let activeSectionOccurrenceId = input.initialSection.sectionOccurrenceId;
   input.sequence.forEach((entry, sequenceIndex) => {
     if (entry.kind === 'begin-section') {
@@ -163,17 +211,24 @@ function retainedColumnBalanceFragments(
   return Object.freeze(fragments.map((fragment) => Object.freeze(fragment)));
 }
 
+/**
+ * The shared column extent of the section's content on the page.
+ *
+ * Compatibility rule: WORD_BALANCE_BESIDE_NOTES
+ * §17.18.77 asks for balanced columns and says nothing of the page's
+ * footnotes. Word balances each section on its own content, whatever notes
+ * the page holds and whichever section refers to them: compatibility modes 14
+ * and 15, two and three columns, one or several sections on a page.
+ */
 export function exactRetainedColumnBalanceTarget(
   input: BodyLayoutInput,
   allocations: readonly BodyFlowAllocation[],
-  footnoteReserveByPage: ReadonlyMap<number, number>,
   page: LayoutPage,
   outgoing: PageSectionRegion,
 ): number {
   const fragments = retainedColumnBalanceFragments(input, allocations, page, outgoing);
-  const reservePt = footnoteReserveByPage.get(page.pageIndex) ?? 0;
   return solveExactColumnBalance({
     columnCount: outgoing.flowDomainIds.length,
     fragments,
-  }).targetPt + reservePt;
+  }).targetPt;
 }

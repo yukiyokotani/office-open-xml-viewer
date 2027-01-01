@@ -1,3 +1,5 @@
+import { localizedCategoryText } from './chart-number-format.js';
+import { rgbToHsl, hslToRgb } from '../shape/color-space.js';
 import type {
   ChartModel,
   ChartRect,
@@ -5,17 +7,19 @@ import type {
   ChartexRegionMapColors,
   ChartexValueColorStop,
 } from '../types/chart.js';
-import { chartTitleBand, resolveManualLayoutRect } from './layout.js';
+import { ownValue } from '../internal/own-key.js';
+import { chartFontSubstitute } from './shared/fonts.js';
+import { hex6ToRgb } from '../image/duotone.js';
+import { chartTitleBand, resolveManualLayoutRect, titleExtraLinesPx } from './layout.js';
 import { paintLegendFrame } from './legend-frame.js';
 import { paintPlotAreaFrame } from './plot-area-frame.js';
 import { formatChartValWithCode } from './chart-number-format.js';
+import { authoredLineCount, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
 import {
   NATURAL_EARTH_110M,
   type RegionMapFeature,
   type RegionMapPoint,
 } from './region-map-natural-earth.generated.js';
-
-export const REGION_MAP_IMPLEMENTATION_MARKER = 'ooxml-region-map-natural-earth-v1';
 
 type ProjectionType = 'mercator' | 'miller' | 'robinson' | 'albers';
 interface Point { x: number; y: number }
@@ -111,13 +115,13 @@ export function resolveRegionMapFeature(
   const identity = entityId ? lookup(normalizedKey(entityId)) : undefined;
   if (identity) return identity;
   const key = normalizedKey(label);
-  return lookup(key) ?? (ALIASES[key] ? lookup(normalizedKey(ALIASES[key])) : undefined);
+  const alias = ownValue(ALIASES, key);
+  return lookup(key) ?? (alias ? lookup(normalizedKey(alias)) : undefined);
 }
 
 function hexRgb(value: string | null | undefined, fallback: string): [number, number, number] {
   const text = (value ?? '').replace(/^#/, '').slice(0, 6);
-  if (!/^[0-9a-f]{6}$/i.test(text)) return hexRgb(fallback, '000000');
-  return [0, 2, 4].map((offset) => Number.parseInt(text.slice(offset, offset + 2), 16)) as [number, number, number];
+  return hex6ToRgb(text) ?? hexRgb(fallback, '000000');
 }
 
 function rgbHex(rgb: readonly number[]): string {
@@ -126,38 +130,6 @@ function rgbHex(rgb: readonly number[]): string {
 
 function interpolateColor(a: readonly number[], b: readonly number[], t: number): string {
   return rgbHex(a.map((value, index) => value + (b[index] - value) * Math.max(0, Math.min(1, t))));
-}
-
-function rgbToHsl([red, green, blue]: readonly number[]): [number, number, number] {
-  const r = red / 255;
-  const g = green / 255;
-  const b = blue / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const lightness = (max + min) / 2;
-  const delta = max - min;
-  if (delta === 0) return [0, 0, lightness];
-  const saturation = delta / (1 - Math.abs(2 * lightness - 1));
-  const rawHue = max === r
-    ? ((g - b) / delta) % 6
-    : max === g
-      ? (b - r) / delta + 2
-      : (r - g) / delta + 4;
-  return [((rawHue * 60) + 360) % 360, saturation, lightness];
-}
-
-function hslToRgb(hue: number, saturation: number, lightness: number): [number, number, number] {
-  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
-  const segment = ((hue % 360) + 360) % 360 / 60;
-  const secondary = chroma * (1 - Math.abs(segment % 2 - 1));
-  const [r1, g1, b1] = segment < 1 ? [chroma, secondary, 0]
-    : segment < 2 ? [secondary, chroma, 0]
-      : segment < 3 ? [0, chroma, secondary]
-        : segment < 4 ? [0, secondary, chroma]
-          : segment < 5 ? [secondary, 0, chroma]
-            : [chroma, 0, secondary];
-  const match = lightness - chroma / 2;
-  return [r1 + match, g1 + match, b1 + match].map((value) => value * 255) as [number, number, number];
 }
 
 /** Excel's omitted Region Map ramp is the first theme accent with DrawingML
@@ -280,11 +252,11 @@ function drawTitle(
 ): void {
   if (!chart.title && !chart.titlePresent) return;
   const family = chart.titleFontFace || chart.themeMajorFontLatin || 'sans-serif';
-  ctx.font = `${chart.titleFontBold ?? true ? 'bold ' : ''}${fontPx}px ${JSON.stringify(family)}`;
+  ctx.font = `${chart.titleFontBold ?? true ? 'bold ' : ''}${fontPx}px ${regionFontFamily(chart, family)}`;
   ctx.fillStyle = chart.titleFontColor ? `#${chart.titleFontColor}` : '#333333';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText(chart.title ?? '', rect.x + rect.w / 2, rect.y + topPad);
+  fillAuthoredText(ctx, chart.title ?? '', rect.x + rect.w / 2, rect.y + topPad, fontPx);
 }
 
 function drawLegend(
@@ -299,15 +271,16 @@ function drawLegend(
 ): void {
   const name = chart.series[0]?.name ?? '';
   const fontPx = Math.max(8, (chart.legendFontSizeHpt ?? 900) / 100 * ptToPx);
-  ctx.font = `${chart.legendFontBold ? 'bold ' : ''}${fontPx}px ${JSON.stringify(chart.legendFontFace || chart.themeMinorFontLatin || 'sans-serif')}`;
+  ctx.font = `${chart.legendFontBold ? 'bold ' : ''}${fontPx}px ${regionFontFamily(chart, chart.legendFontFace || chart.themeMinorFontLatin || 'sans-serif')}`;
   ctx.fillStyle = chart.legendFontColor ? `#${chart.legendFontColor}` : '#595959';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  if (name) ctx.fillText(name, x + w / 2, y);
+  // Authored breaks in the series name stack lines and lower the scale bar.
+  if (name) fillAuthoredText(ctx, name, x + w / 2, y, fontPx + 2);
   const barW = Math.min(w * .58, 240);
   const barH = Math.max(6, Math.min(12, h * .25));
   const bx = x + (w - barW) / 2;
-  const by = y + (name ? fontPx + 2 : 0);
+  const by = y + (name ? fontPx + 2 + (authoredLineCount(name) - 1) * (fontPx + 2) : 0);
   const gradient = ctx.createLinearGradient(bx, 0, bx + barW, 0);
   gradient.addColorStop(0, scale.minColor);
   if (scale.midColor) gradient.addColorStop(.5, scale.midColor);
@@ -318,9 +291,28 @@ function drawLegend(
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   const formatCode = chart.series[0]?.valFormatCode ?? null;
-  ctx.fillText(formatChartValWithCode(scale.min, formatCode, chart.date1904), bx, by + barH + 2);
+  fillAuthoredText(ctx, formatChartValWithCode(scale.min, formatCode, chart.date1904, undefined, chart.regionalFormat), bx, by + barH + 2, fontPx + 2);
   ctx.textAlign = 'right';
-  ctx.fillText(formatChartValWithCode(scale.max, formatCode, chart.date1904), bx + barW, by + barH + 2);
+  fillAuthoredText(ctx, formatChartValWithCode(scale.max, formatCode, chart.date1904, undefined, chart.regionalFormat), bx + barW, by + barH + 2, fontPx + 2);
+}
+
+/** Legend height for authored breaks in the series name (stacked above the
+ *  scale bar) or in the scale min/max values (stacked below it), sized from
+ *  the legend's final geometry: name block, the bar at its largest (12 px)
+ *  height, the 2 px gap and the value block. Without breaks the automatic
+ *  height is returned unchanged. */
+function regionMapLegendHeight(chart: ChartModel, scale: ColorScale, ptToPx: number, baseH: number): number {
+  const name = chart.series[0]?.name ?? '';
+  const fontPx = Math.max(8, (chart.legendFontSizeHpt ?? 900) / 100 * ptToPx);
+  const formatCode = chart.series[0]?.valFormatCode ?? null;
+  const nameLines = name ? authoredLineCount(name) : 0;
+  const valueLines = Math.max(
+    authoredLineCount(formatChartValWithCode(scale.min, formatCode, chart.date1904, undefined, chart.regionalFormat)),
+    authoredLineCount(formatChartValWithCode(scale.max, formatCode, chart.date1904, undefined, chart.regionalFormat)),
+  );
+  if (nameLines <= 1 && valueLines <= 1) return baseH;
+  const contentH = nameLines * (fontPx + 2) + 12 + 2 + (valueLines - 1) * (fontPx + 2) + fontPx;
+  return Math.max(baseH, contentH);
 }
 
 function drawUnavailableMessage(
@@ -379,9 +371,16 @@ export function renderRegionMapChart(
     map.colors,
     chart.chartexAccents?.[0],
   );
-  const title = chartTitleBand(chart, rect.h, ptToPx, .02, .015);
+  const baseTitle = chartTitleBand(chart, rect.h, ptToPx, .02, .015);
+  // The map title paints its text (rich runs included) as authored lines one
+  // font size apart; the shared band only reserves them for plain titles.
+  const title = chart.titleRichRuns?.length
+    ? { ...baseTitle, bandH: baseTitle.bandH + titleExtraLinesPx(chart.title, baseTitle.fontPx) }
+    : baseTitle;
   drawTitle(ctx, chart, rect, title.fontPx, title.topPad);
-  const legendH = chart.showLegend ? Math.max(32, rect.h * .16) : 0;
+  const legendH = chart.showLegend
+    ? regionMapLegendHeight(chart, colorScale, ptToPx, Math.max(32, rect.h * .16))
+    : 0;
   const defaultLegendRect = chart.showLegend ? {
     x: rect.x,
     y: rect.y + title.bandH,
@@ -462,7 +461,8 @@ export function renderRegionMapChart(
   }
 
   if (map.regionLabelLayout && map.regionLabelLayout !== 'none') {
-    ctx.font = `${Math.max(7, (chart.dataLabelFontSizeHpt ?? 800) / 100 * ptToPx)}px ${JSON.stringify(chart.dataLabelFontFace || chart.themeMinorFontLatin || 'sans-serif')}`;
+    const regionLabelFontPx = Math.max(7, (chart.dataLabelFontSizeHpt ?? 800) / 100 * ptToPx);
+    ctx.font = `${regionLabelFontPx}px ${regionFontFamily(chart, chart.dataLabelFontFace || chart.themeMinorFontLatin || 'sans-serif')}`;
     ctx.fillStyle = chart.dataLabelFontColor ? `#${chart.dataLabelFontColor}` : '#404040';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -471,16 +471,34 @@ export function renderRegionMapChart(
       const bounds = feature ? featureBounds.get(feature) : undefined;
       if (!feature || !bounds || !row.label) continue;
       const point = canvasPoint(feature.l);
-      const fits = ctx.measureText(row.label).width <= Math.max(0, bounds.maxX - bounds.minX - 4);
-      if (map.regionLabelLayout === 'showAll' || fits) ctx.fillText(row.label, point.x, point.y);
+      // The geographic lookup above keys on the label as stored; what is
+      // measured and painted follows the label list's provenance
+      // (`chart.categories` mirrors the row labels).
+      const label = localizedCategoryText(row.label, chart.categoriesNumeric, chart.regionalFormat);
+      const fits = measureAuthoredTextWidth(ctx, label) <= Math.max(0, bounds.maxX - bounds.minX - 4);
+      if (map.regionLabelLayout === 'showAll' || fits) {
+        fillAuthoredText(ctx, label, point.x, point.y, axisLabelLineHeightPx(regionLabelFontPx));
+      }
     }
   }
   if (map.geography?.attribution) {
-    ctx.font = `${Math.max(7, 7 * ptToPx)}px sans-serif`;
+    const attributionFontPx = Math.max(7, 7 * ptToPx);
+    ctx.font = `${attributionFontPx}px sans-serif`;
     ctx.fillStyle = '#777777';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(map.geography.attribution, rect.x + rect.w - 4, rect.y + rect.h - 2);
+    // Bottom baseline: extra authored lines grow upward from the corner.
+    fillAuthoredText(
+      ctx, map.geography.attribution, rect.x + rect.w - 4, rect.y + rect.h - 2,
+      axisLabelLineHeightPx(attributionFontPx),
+    );
   }
   return true;
+}
+
+/** A quoted region-map face, followed by the family a font source loaded for
+ *  it ({@link ChartModel.fontSubstitutions}); unchanged without one. */
+function regionFontFamily(chart: ChartModel, face: string): string {
+  const substitute = chartFontSubstitute(chart, face);
+  return substitute ? `${JSON.stringify(face)}, ${JSON.stringify(substitute)}` : JSON.stringify(face);
 }

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from '../document-layout.js';
 import { createLayoutServices } from '../layout-runtime.js';
+import { documentLayoutValidationEnabled } from './validation-policy.js';
 import type {
   BodyElement,
   CellElement,
@@ -23,7 +24,8 @@ import type {
   TableLayoutInput,
   TableRowLayout,
 } from './types.js';
-import { measureTableCellBlockFlowHeightPt } from './table.js';
+import { layoutTable, measureTableCellBlockFlowHeightPt } from './table.js';
+import { isProcessedPlainDataRoot, snapshotPlainData } from './plain-data.js';
 
 function measuringContext(): CanvasRenderingContext2D {
   let font = '10px serif';
@@ -192,7 +194,9 @@ function tableInput(
     source: { story: 'body', storyInstance: 'body', path: [0] },
     flowDomainId: 'body', ordinaryFlow: true,
     alignment: 'left', indentPt: 0, bidiVisual: false,
-    columnWidthsPt, borders, rows,
+    columnWidthsPt, borders,
+    // Source rows follow each other unless a test says otherwise.
+    rows: rows.map((row, index) => ({ logicalRowIndex: index, ...(row as object) })),
   } as unknown as TableLayoutInput;
 }
 
@@ -240,19 +244,24 @@ describe('retained table layout', () => {
     }), placement(), services);
     const layout = result.layout as TableLayout;
 
+    // The frame joins the rules' centre lines: the top rule lies inside the
+    // table below its edge, the bottom rule inside above the extended end.
+    // A 1.5pt rule, its 0.75pt gap and 0.75pt line make a 3pt band
+    // (WORD_TABLE_COMPOUND_BORDER_BAND).
     expect(layout.compoundBorderFrames).toEqual([{
-      bounds: { xPt: 10, yPt: 20, widthPt: 100, heightPt: 20 },
+      bounds: { xPt: 10, yPt: 21.5, widthPt: 100, heightPt: 20 },
       border: {
         authoredStyle: 'thinThickSmallGap',
         color: '#000000',
-        widthPt: 1.5,
+        widthPt: 3,
         style: 'compound',
       },
       segmentIndexes: [0, 1, 2, 3],
     }]);
   });
 
-  it('includes half of each collapsed horizontal rule in adjacent non-exact rows', async () => {
+  it('includes each collapsed horizontal rule once, in the row below it, and the bottom rule last', async () => {
+    // WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT (Windows Word #1904 controls).
     const single = { widthPt: 0.5, color: '#000000', authoredStyle: 'single' };
     const rows = Array.from({ length: 4 }, (_, rowIndex) => ({
       id: `row-${rowIndex}`,
@@ -271,12 +280,12 @@ describe('retained table layout', () => {
     const layout = result.layout as TableLayout;
 
     expect(layout.rows.map((rowLayout) => rowLayout.advancePt)).toEqual([
-      20.9, 20.9, 20.9, 20.9,
+      20.9, 20.9, 20.9, 21.4,
     ]);
-    expect(layout.advancePt).toBeCloseTo(83.6, 8);
+    expect(layout.advancePt).toBeCloseTo(84.1, 8);
   });
 
-  it('does not expand exact rows by collapsed horizontal rule footprints', async () => {
+  it('keeps an exact row, which holds its top rule, and adds only the table bottom rule', async () => {
     const single = { widthPt: 0.5, color: '#000000', authoredStyle: 'single' };
     const input = tableInput([{
       id: 'row-0',
@@ -293,7 +302,62 @@ describe('retained table layout', () => {
 
     const result = layoutTable(input, placement(), services);
 
-    expect((result.layout as TableLayout).rows[0]?.advancePt).toBe(20.4);
+    expect((result.layout as TableLayout).rows[0]?.advancePt).toBeCloseTo(20.9, 8);
+  });
+
+  it('meets each vertical rule with the adjacent top and bottom rules', async () => {
+    // Nonuniform horizontal rules: each vertical edge starts and ends at the
+    // centre line of the rule in its own column, not the table-wide widest.
+    const thin = { widthPt: 0.5, color: '#000000', authoredStyle: 'single' };
+    const thick = { widthPt: 6, color: '#000000', authoredStyle: 'single' };
+    const input = tableInput([{
+      id: 'row-0',
+      source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+      heightPt: 20,
+      heightRule: 'exact',
+      cells: [
+        cellInput('cell-0', 0, [], { borders: { ...noBorderInputs, top: thin, bottom: thin, left: thin } }),
+        cellInput('cell-1', 1, [], { borders: { ...noBorderInputs, top: thick, bottom: thick, right: thick } }),
+      ],
+    }], [40, 60]);
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const { layoutTable } = await import('./table.js');
+    const { layout } = layoutTable(input, placement(), services);
+    const edge = (name: 'left' | 'right') => layout.borders.find((border) => border.edge === name)!;
+    const topPt = layout.flowBounds.yPt;
+    const bottomPt = topPt + layout.advancePt;
+    expect([edge('left').from.yPt, edge('left').to.yPt]).toEqual([topPt + 0.25, bottomPt - 0.25]);
+    expect([edge('right').from.yPt, edge('right').to.yPt]).toEqual([topPt + 3, bottomPt - 3]);
+  });
+
+  it('insets a prefix candidate below a merge by the merge terminal rule', async () => {
+    // A vertical merge ending above the candidate ends in its 6pt bottom rule
+    // (on its last cell); the 1pt insideH is only the fallback. The prefix
+    // must resolve that boundary as the whole table does.
+    const owner = { widthPt: 6, color: '#000000', authoredStyle: 'single' };
+    const inside = { widthPt: 1, color: '#000000', authoredStyle: 'single' };
+    const rowAt = (index: number, cell: Record<string, unknown>) => ({
+      id: `row-${index}`,
+      source: { story: 'body', storyInstance: 'body', path: [0, index] },
+      logicalRowIndex: index,
+      heightPt: 20,
+      heightRule: 'atLeast',
+      cells: [cell],
+    });
+    const rows = [
+      rowAt(0, cellInput('cell-0', 0, [], { verticalMerge: 'restart' })),
+      rowAt(1, cellInput('cell-1', 0, [], { verticalMerge: 'continue', borders: { ...noBorderInputs, bottom: owner } })),
+      rowAt(2, cellInput('cell-2', 0, [])),
+    ];
+    const input = tableInput(rows, [100], { ...noBorderInputs, insideH: inside });
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const { layoutTable, tablePrefixTracks } = await import('./table.js');
+    const full = layoutTable(input, placement(), services).layout as TableLayout;
+    const prefix = tablePrefixTracks(input).row(input.rows.slice(0, 2), input.rows[2]!, placement())!;
+    const inset = (rowLayout: TableLayout['rows'][number]) =>
+      rowLayout.cells[0]!.contentBounds.yPt - rowLayout.cells[0]!.flowBounds.yPt;
+    expect(inset(full.rows[2]!)).toBeCloseTo(6, 9);
+    expect(inset(prefix)).toBeCloseTo(6, 9);
   });
 
   it('acquires each ordinary and nested cell paragraph final geometry once', () => {
@@ -492,8 +556,10 @@ describe('retained table layout', () => {
 
     const { layout } = layoutTable(input, placement(), services);
 
-    expect(layout.rows.map((row) => row.advancePt)).toEqual([9, 9, 8]);
-    expect(layout.advancePt).toBe(26);
+    // atLeast rows add their top rule; the exact row already holds its own
+    // and the table's bottom rule extends it.
+    expect(layout.rows.map((row) => row.advancePt)).toEqual([9, 9, 9]);
+    expect(layout.advancePt).toBe(27);
   });
 
   it('keeps explicit auto content-sized and adds Word bottom padding to exact heights', async () => {
@@ -586,6 +652,34 @@ describe('retained table layout', () => {
     expect(layout.rows.map((rowLayout) => rowLayout.advancePt)).toEqual([0, 8, 22]);
   });
 
+  // WORD_MERGED_CELL_PAGE_CUT
+  it('lets a merged cell stand on the rules between its rows', async () => {
+    const inside = { widthPt: 3, color: '#000000', authoredStyle: 'single' };
+    const rows = [0, 1, 2, 3].map((index) => ({
+      id: `row-${index}`, source: { story: 'body', storyInstance: 'body', path: [0, index] },
+      logicalRowIndex: index, heightPt: 20, heightRule: 'atLeast',
+      cells: [
+        cellInput(`cell-${index}`, 0, index === 0 ? [retainedParagraph('merged', [0, 0, 0], 100)] : [], {
+          verticalMerge: index === 0 ? 'restart' : index < 3 ? 'continue' : 'none',
+        }),
+        cellInput(`side-${index}`, 1, []),
+      ],
+    }));
+    // The rule between two rows stands beside the merged cell only.
+    const input = tableInput(rows, [40, 40], { ...noBorderInputs, insideH: inside });
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const { layoutTable, tablePrefixTracks } = await import('./table.js');
+
+    const { layout } = layoutTable(input, placement(), services);
+
+    // 20 + (3 + 20) + (3 + 54) hold the 100pt; the rule below them is row 3's.
+    expect(layout.rows.map((rowLayout) => rowLayout.advancePt)).toEqual([20, 23, 57, 23]);
+    const prefix = tablePrefixTracks(input);
+    const last = prefix.row(input.rows.slice(0, 2), input.rows[2]!, placement())!;
+    expect([last.flowBounds.yPt - 20, last.advancePt]).toEqual([43, 57]);
+    expect(prefix.row(input.rows.slice(0, 3), input.rows[3]!, placement())!.flowBounds.yPt - 20).toBe(100);
+  });
+
   it('clips an overflowing merged owner when every row in its span is exact', async () => {
     const input = tableInput([
       {
@@ -655,6 +749,64 @@ describe('retained table layout', () => {
       .toBe(80);
     expect(layout.rows[0]!.advancePt).toBe(80);
     expect(layout.rows[0]!.cells[0]!.flowBounds.heightPt).toBe(80);
+  });
+
+  it('floors a recovered row at the limit for a taller layoutInCell extent, not its admission', async () => {
+    // docx-085: a 66-line cell float on a 60-line page. Word fills the page
+    // band and clips there; the limit stands for the fresh band. The
+    // admission measure must stay at the flow height so a following nested
+    // table still sees the space under the text.
+    const child = {
+      ...retainedParagraph('tall-cell-anchor', [0, 0, 0], 10),
+      drawings: [{
+        kind: 'drawing', id: 'tall', source: { story: 'body', storyInstance: 'body', path: [0, 0, 0] },
+        flowDomainId: 'body', ordinaryFlow: false, flowBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 500 }, inkBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 500 },
+        advancePt: 0, commands: [],
+        anchorLayer: { occurrenceId: 'tall', behindDoc: false, relativeHeight: 1, sourceOrder: 0,
+          horizontalOwnership: 'host', verticalOwnership: 'host', layoutInCell: true, cellContainment: true },
+      }],
+      cellContainmentBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 500 },
+    } as ParagraphLayout;
+    const input = tableInput([{
+      id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+      heightPt: null, heightRule: 'auto',
+      cells: [cellInput('cell-0', 0, [child], { recoveryContainmentLimitPt: 300 })],
+    }], [40]);
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const { layoutTable } = await import('./table.js');
+
+    const { layout } = layoutTable(input, placement(), services);
+
+    const blocks = [{ layout: child, sourceBlockIndex: 0 }];
+    expect(measureTableCellBlockFlowHeightPt(blocks, 300)).toBeLessThan(300);
+    expect(measureTableCellBlockFlowHeightPt(blocks)).toBe(500);
+    expect(layout.rows[0]!.advancePt).toBe(300);
+
+    // A small drawing placed far down (docx-043 margin-aligned anchor) does
+    // not fill the band.
+    const small = {
+      ...retainedParagraph('low-cell-anchor', [0, 0, 0], 10),
+      drawings: [{
+        kind: 'drawing', id: 'low', source: { story: 'body', storyInstance: 'body', path: [0, 0, 0] },
+        flowDomainId: 'body', ordinaryFlow: false, flowBounds: { xPt: 0, yPt: 400, widthPt: 30, heightPt: 40 }, inkBounds: { xPt: 0, yPt: 400, widthPt: 30, heightPt: 40 },
+        advancePt: 0, commands: [],
+        anchorLayer: { occurrenceId: 'low', behindDoc: false, relativeHeight: 1, sourceOrder: 0,
+          horizontalOwnership: 'host', verticalOwnership: 'host', layoutInCell: true, cellContainment: true },
+      }, {
+        kind: 'drawing', id: 'top', source: { story: 'body', storyInstance: 'body', path: [0, 0, 0] },
+        flowDomainId: 'body', ordinaryFlow: false, flowBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 40 }, inkBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 40 },
+        advancePt: 0, commands: [],
+        anchorLayer: { occurrenceId: 'top', behindDoc: false, relativeHeight: 1, sourceOrder: 0,
+          horizontalOwnership: 'host', verticalOwnership: 'host', layoutInCell: true, cellContainment: true },
+      }],
+      cellContainmentBounds: { xPt: 0, yPt: 0, widthPt: 30, heightPt: 440 },
+    } as ParagraphLayout;
+    const smallInput = tableInput([{
+      id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+      heightPt: null, heightRule: 'auto',
+      cells: [cellInput('cell-0', 0, [small], { recoveryContainmentLimitPt: 300 })],
+    }], [40]);
+    expect(layoutTable(smallInput, placement(), services).layout.rows[0]!.advancePt).toBeLessThan(300);
   });
 
   it('includes retained layoutInCell geometry in bottom cell alignment', async () => {
@@ -1129,10 +1281,10 @@ describe('retained table layout', () => {
 
     expect(layout.borders.filter((border) => border.edge === 'between')).toEqual([
       expect.objectContaining({
-        color: '#0000ff', from: { xPt: 10, yPt: 28 }, to: { xPt: 40, yPt: 28 },
+        color: '#0000ff', from: { xPt: 10, yPt: 28.5 }, to: { xPt: 40, yPt: 28.5 },
       }),
       expect.objectContaining({
-        color: '#ff0000', from: { xPt: 40, yPt: 28 }, to: { xPt: 80, yPt: 28 },
+        color: '#ff0000', from: { xPt: 40, yPt: 28.5 }, to: { xPt: 80, yPt: 28.5 },
       }),
     ]);
   });
@@ -1167,11 +1319,50 @@ describe('retained table layout', () => {
 
     expect(layout.borders.filter((border) => border.edge === 'between')).toEqual([
       expect.objectContaining({
-        color: '#0000ff', from: { xPt: 10, yPt: 28 }, to: { xPt: 40, yPt: 28 },
+        color: '#0000ff', from: { xPt: 10, yPt: 28.5 }, to: { xPt: 40, yPt: 28.5 },
       }),
       expect.objectContaining({
-        color: '#ff0000', from: { xPt: 40, yPt: 28 }, to: { xPt: 80, yPt: 28 },
+        color: '#ff0000', from: { xPt: 40, yPt: 28.5 }, to: { xPt: 80, yPt: 28.5 },
       }),
     ]);
+  });
+
+  it('still rejects non-finite shallow-frozen clip bounds from exact-height rows even with validation disabled', () => {
+    expect(documentLayoutValidationEnabled()).toBe(false);
+    const input = tableInput([
+      {
+        id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+        heightPt: 12, heightRule: 'exact', cellSpacingPt: 0, exceptionBorders: null,
+        alignment: 'left', indentPt: 0,
+        cells: [cellInput('cell-0', 0, [])],
+      },
+    ], [40]);
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const basePlacement = placement();
+    const infinitePlacement = {
+      ...basePlacement,
+      availableBounds: { ...basePlacement.availableBounds, widthPt: Number.POSITIVE_INFINITY },
+    };
+
+    expect(() => layoutTable(input, infinitePlacement, services))
+      .toThrow(/TableLayoutResult\.layout must contain finite numbers/);
+  });
+
+  it('seals TableLayout as a processed root sharing processed input columnWidthsPt', () => {
+    const processedInput = snapshotPlainData(
+      tableInput([
+        {
+          id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+          heightPt: null, heightRule: 'auto', cellSpacingPt: 0, exceptionBorders: null,
+          alignment: 'left', indentPt: 0,
+          cells: [cellInput('cell-0', 0, [])],
+        },
+      ], [40]),
+      'TableLayoutInput',
+    ) as TableLayoutInput;
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const laidOut = layoutTable(processedInput, placement(), services).layout;
+    expect(isProcessedPlainDataRoot(laidOut)).toBe(true);
+    expect(laidOut.columnWidthsPt).toBe(processedInput.columnWidthsPt);
   });
 });

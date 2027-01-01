@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { wordSnapToCharsCellPt } from './layout/line-compatibility.js';
 import { renderDocumentToCanvas } from './renderer.js';
 import type {
   BodyElement,
@@ -125,6 +126,8 @@ function document(
     runs?: DocRun[];
     bidi?: boolean;
     textDirection?: string;
+    ulTrailSpace?: boolean;
+    compatibilityMode?: number;
   }> = {},
 ): DocxDocumentModel {
   const paragraph: DocParagraph = {
@@ -166,6 +169,10 @@ function document(
     headers: { default: null, first: null, even: null },
     footers: { default: null, first: null, even: null },
     fontFamilyClasses: { 'Test Mincho': 'roman' },
+    ...(options.ulTrailSpace || options.compatibilityMode ? { settings: {
+      ...(options.ulTrailSpace ? { ulTrailSpace: true } : {}),
+      ...(options.compatibilityMode ? { compatibilityMode: options.compatibilityMode } : {}),
+    } } : {}),
   } as unknown as DocxDocumentModel;
 }
 
@@ -231,15 +238,41 @@ describe('snap-to-chars-terminal-underline-boundaries', () => {
     expect(horizontal[0]!.x2).toBeCloseTo(31, 6);
   });
 
-  it('does not discard an explicitly authored terminal space', async () => {
-    const plain = recordingCanvas();
+  it('keeps the underline through trailing spaces under ulTrailSpace', async () => {
+    // §17.15.3.8: ulTrailSpace underlines trailing spaces; the terminal ink
+    // extent must not cut them.
     const spaced = recordingCanvas();
-    await renderDocumentToCanvas(document('あ'), plain.canvas, 0, { dpr: 1, width: 80 });
+    const underlined = recordingCanvas();
     await renderDocumentToCanvas(document('あ '), spaced.canvas, 0, { dpr: 1, width: 80 });
-
+    await renderDocumentToCanvas(document('あ ', { ulTrailSpace: true }), underlined.canvas, 0, { dpr: 1, width: 80 });
     const end = (lines: readonly StrokeLine[]) => lines
-      .filter((line) => Math.abs(line.y1 - line.y2) < 1e-6)[0]!.x2;
-    expect(end(spaced.strokes)).toBeGreaterThan(end(plain.strokes));
+      .filter((line) => Math.abs(line.y1 - line.y2) < 1e-6)
+      .reduce((max, line) => Math.max(max, line.x2), 0);
+    expect(end(underlined.strokes)).toBeGreaterThan(end(spaced.strokes));
+    expect(end(underlined.strokes)).toBeCloseTo(40, 6);
+    // Every trailing space character, NBSP included.
+    const nbsp = recordingCanvas();
+    await renderDocumentToCanvas(document('あ\u00a0', { ulTrailSpace: true }), nbsp.canvas, 0, { dpr: 1, width: 80 });
+    expect(end(nbsp.strokes)).toBeCloseTo(40, 6);
+  });
+
+  it.each([['あい', 3], ['あ', 1], ['あ', 140]])('underlines none of the line-end spaces after %s (%d)', async (text, spaces) => {
+    // WORD_LINE_END_SPACE_HANGS.
+    for (const underlined of [false, true]) {
+      const { canvas, strokes } = recordingCanvas();
+      const doc = document('', { runs: [textRun(text, underlined), textRun(' '.repeat(spaces))] });
+      Object.assign(doc.section, { pageWidth: 80, marginRight: 40 });
+      await renderDocumentToCanvas(doc, canvas, 0, { dpr: 1, width: 80 });
+      const ends = strokes.filter((line) => Math.abs(line.y1 - line.y2) < 1e-6).map((line) => line.x2);
+      expect(Math.max(0, ...ends)).toBeLessThanOrEqual(underlined ? text.length * 20 : 0);
+    }
+    // §17.15.3.8 ulTrailSpace: to their end or to the edge of the text.
+    const { canvas, strokes } = recordingCanvas();
+    const doc = document('', { runs: [textRun(text, false), textRun(' '.repeat(spaces))], ulTrailSpace: true });
+    Object.assign(doc.section, { pageWidth: 80, marginRight: 40 });
+    await renderDocumentToCanvas(doc, canvas, 0, { dpr: 1, width: 80 });
+    const ends = strokes.filter((line) => Math.abs(line.y1 - line.y2) < 1e-6).map((line) => line.x2);
+    expect(Math.max(0, ...ends)).toBeCloseTo(text.length === 2 ? 0 : 40, 6);
   });
 
   it('trims each authored hard-break line at its final glyph', async () => {
@@ -303,5 +336,59 @@ describe('snap-to-chars-terminal-underline-boundaries', () => {
     const maxLength = (lines: readonly StrokeLine[]) => Math.max(...lines.map(line =>
       Math.hypot(line.x2 - line.x1, line.y2 - line.y1)));
     expect(maxLength(vertical.strokes)).toBeGreaterThan(maxLength(horizontal.strokes));
+  });
+});
+
+describe('WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH', () => {
+  const starts = async (compatibilityMode: number, columnPt: number, indentPt = 0, bidi = false) => {
+    const { canvas, texts } = recordingCanvas();
+    const model = document('あいうえ', { compatibilityMode, bidi });
+    model.section.pageWidth = columnPt;
+    (model.body[0] as unknown as DocParagraph).indentRight = indentPt;
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: columnPt });
+    return texts.map(({ text, x }) => `${text}${Math.round(x * 100) / 100}`).join(' ');
+  };
+
+  it('widens the cells of a mode 15 line to fill the text width', async () => {
+    // Two cells of 20 in 50: each is 25 wide, a 10pt character in its middle.
+    expect(await starts(15, 50)).toBe('あ7.5 い32.5 う7.5 え32.5');
+    expect(await starts(15, 40)).toBe('あ5 い25 う5 え25');
+  });
+
+  it('takes the width without the paragraph indents', async () => {
+    expect(await starts(15, 70, 20)).toBe('あ6.67 い30 う6.67 え30');
+  });
+
+  it('fills a text box that wraps and keeps the nominal cells of one that does not', async () => {
+    const box = async (textWrap: string, widthPt: number, textAutofit = 'none', compatibilityMode = 15) => {
+      const { canvas, texts } = recordingCanvas();
+      const model = document('', { compatibilityMode, runs: [{
+        type: 'shape', widthPt, heightPt: 60, anchorXPt: 0, anchorYPt: 0, anchorXFromMargin: true, anchorYFromPara: true,
+        wrapMode: 'none', zOrder: 0, subpaths: [], presetGeometry: 'rect', fill: null, stroke: null, textAnchor: 't',
+        textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0, textVert: null, textWrap, textAutofit,
+        textBlocks: [], textBoxContent: document('あい').body,
+      } as unknown as DocRun] });
+      model.section.pageWidth = 400;
+      await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: 400 });
+      return texts.map(({ text, x }) => `${text}${Math.round(x * 100) / 100}`).join(' ');
+    };
+    for (const mode of [14, 15]) expect(await box('square', 50, 'none', mode), `${mode}`).toBe('あ7.5 い32.5');
+    for (const widthPt of [30, 40, 50]) {
+      for (const fit of ['none', 'sp']) expect(await box('none', widthPt, fit), `${widthPt} ${fit}`).toBe('あ5 い25');
+    }
+  });
+
+  it('counts a cell that ends a rounding error past the width', () => {
+    expect(wordSnapToCharsCellPt(0.3, 0.1)).toBeCloseTo(0.1, 12);
+    expect(wordSnapToCharsCellPt(39.9, 20)).toBe(39.9);
+  });
+
+  it('keeps the nominal cells of a right-to-left paragraph', async () => {
+    expect(await starts(15, 50, 0, true)).toBe('あ15 い35 う15 え35');
+  });
+
+  it('keeps the nominal cells before mode 15 and in a column narrower than one', async () => {
+    expect(await starts(14, 50)).toBe('あ5 い25 う5 え25');
+    expect(await starts(15, 15)).toBe('あ5 い5 う5 え5');
   });
 });

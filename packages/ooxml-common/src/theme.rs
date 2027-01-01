@@ -20,77 +20,84 @@
 
 use crate::ns::is_a_ns;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// Optional whole-scheme replacements in CT_BaseStylesOverride
+/// (ECMA-376 §20.1.6.12). Presence is distinct from an empty scheme: missing
+/// schemes inherit, present schemes replace every slot of their parent.
+#[derive(Debug, Clone, Default)]
+pub struct ThemeOverride {
+    pub colors: Option<ThemeColorScheme>,
+    pub fonts: Option<ThemeFonts>,
+    pub format: Option<ThemeFormatScheme>,
+}
+
+impl ThemeOverride {
+    pub fn parse(xml: &str) -> Self {
+        let Ok(doc) = crate::depth::parse_guarded(xml) else {
+            return Self::default();
+        };
+        let root = doc.root_element();
+        let present = |name| {
+            root.children().any(|n| {
+                n.is_element() && is_a_ns(n.tag_name().namespace()) && n.tag_name().name() == name
+            })
+        };
+        Self {
+            colors: present("clrScheme").then(|| ThemeColorScheme::parse(xml)),
+            fonts: present("fontScheme").then(|| ThemeFonts::parse(xml)),
+            format: present("fmtScheme").then(|| ThemeFormatScheme::parse(xml)),
+        }
+    }
+}
+
+type NamespaceDeclarations = Arc<[(Option<String>, Arc<str>)]>;
 
 /// One style-matrix entry retained for on-demand self-contained XML.
 ///
 /// A theme entry may use namespace prefixes declared only on `<a:theme>`
 /// (including extension namespaces such as `a14`). Keeping only the source
 /// range of `<a:ln>`/`<a:solidFill>` therefore produces an invalid fragment.
-/// This descriptor keeps the entry bytes and only the namespace prefixes the
-/// fragment actually references; namespace URIs are shared across entries.
-/// Consumers can therefore build a valid temporary wrapper without multiplying
-/// every root namespace by every style-matrix entry.
+/// This descriptor keeps the entry bytes and the parent style list's in-scope
+/// namespaces. The entry bytes contain declarations on the entry and its
+/// descendants. Prefixes can be any valid XML NCName, so scanning the bytes
+/// as ASCII would lose valid declarations. Sharing each list's parent scope
+/// keeps retained memory linear even when every entry declares a unique prefix.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StandaloneThemeStyleXml {
     fragment: String,
-    namespaces: Vec<(Option<String>, Arc<str>)>,
+    namespaces: NamespaceDeclarations,
 }
 
 impl StandaloneThemeStyleXml {
     fn from_node(
         node: roxmltree::Node<'_, '_>,
         source: &str,
-        namespace_pool: &mut HashMap<String, Arc<str>>,
+        namespaces: &NamespaceDeclarations,
     ) -> Self {
-        let fragment = source[node.range()].to_owned();
-        let mut prefixes = BTreeSet::new();
-        let bytes = fragment.as_bytes();
-        for colon in bytes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, byte)| (*byte == b':').then_some(index))
-        {
-            let mut start = colon;
-            while start > 0 && is_xml_name_byte(bytes[start - 1]) {
-                start -= 1;
-            }
-            if start < colon {
-                prefixes.insert(fragment[start..colon].to_owned());
-            }
-        }
-
-        let intern = |uri: &str, pool: &mut HashMap<String, Arc<str>>| {
-            pool.entry(uri.to_owned())
-                .or_insert_with(|| Arc::<str>::from(uri))
-                .clone()
-        };
-        let mut namespaces = Vec::with_capacity(prefixes.len() + 1);
-        if let Some(uri) = node.lookup_namespace_uri(None) {
-            namespaces.push((None, intern(uri, namespace_pool)));
-        }
-        for prefix in prefixes {
-            if prefix == "xml" {
-                continue;
-            }
-            if let Some(uri) = node.lookup_namespace_uri(Some(&prefix)) {
-                namespaces.push((Some(prefix), intern(uri, namespace_pool)));
-            }
-        }
         Self {
-            fragment,
-            namespaces,
+            fragment: source[node.range()].to_owned(),
+            namespaces: Arc::clone(namespaces),
         }
     }
 
-    /// Build a self-contained wrapper on demand. Namespace URIs are interned
-    /// across all entries and only prefixes referenced by this fragment are
-    /// retained, so parsing a theme cannot expand O(namespaces × entries) in
-    /// memory. The temporary wrapper lives only for the caller's DOM parse.
-    pub fn to_xml(&self) -> String {
+    /// Build a self-contained wrapper on demand. The temporary wrapper lives
+    /// only for the caller's DOM parse.
+    ///
+    /// Every style reference (`fillRef`/`lnRef`/`effectRef`/`bgRef`) rebuilds
+    /// and re-parses its entry, because `phClr` takes the referencing
+    /// element's colour (§20.1.4.2.10), so the parsed result cannot be shared
+    /// between references. The rebuilt bytes are charged to the operation's
+    /// [`MAX_THEME_STYLE_REPARSE_BYTES`] work budget so a large entry
+    /// referenced by many shapes fails closed with a typed resource error
+    /// instead of multiplying parse time.
+    pub fn to_xml(&self) -> Result<String, String> {
+        // A poisoned operation copies nothing; otherwise the exact wrapper
+        // size is charged before the (possibly large) fragment is copied.
+        charge_style_reparse(0)?;
         let mut xml = String::from("<themeStyleRoot");
-        for (prefix, uri) in &self.namespaces {
+        for (prefix, uri) in self.namespaces.iter() {
             match prefix {
                 Some(prefix) => {
                     xml.push_str(" xmlns:");
@@ -103,14 +110,30 @@ impl StandaloneThemeStyleXml {
             xml.push('"');
         }
         xml.push('>');
+        const CLOSE: &str = "</themeStyleRoot>";
+        charge_style_reparse(xml.len() + self.fragment.len() + CLOSE.len())?;
         xml.push_str(&self.fragment);
-        xml.push_str("</themeStyleRoot>");
-        xml
+        xml.push_str(CLOSE);
+        Ok(xml)
     }
 }
 
-fn is_xml_name_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+/// Library work budget for theme style-matrix XML rebuilt and re-parsed by
+/// style references within one parse operation. Ordinary themes keep each
+/// entry under a few kilobytes, so this admits tens of thousands of
+/// references; it exists to stop (entry size × reference count)
+/// amplification, which costs roughly a second per 64 MiB re-parsed.
+pub const MAX_THEME_STYLE_REPARSE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Charge `bytes` of theme style-matrix XML about to be re-parsed for one
+/// style reference. Hosts that keep their own fragment copies (the PPTX theme
+/// map) charge through this too, so every format shares one budget.
+pub fn charge_style_reparse(bytes: usize) -> Result<(), String> {
+    crate::resource::charge_scope_work(
+        crate::resource::HardResourceLimitKind::ThemeStyleReparseBytes,
+        MAX_THEME_STYLE_REPARSE_BYTES,
+        bytes as u64,
+    )
 }
 
 /// Result of resolving a style-matrix index. `NoStyle` is an authored sentinel
@@ -152,19 +175,31 @@ impl ThemeFormatScheme {
             return Self::default();
         };
 
-        let mut namespace_pool = HashMap::new();
-        let mut collect = |list_name: &str| -> Vec<StandaloneThemeStyleXml> {
-            format_scheme
-                .children()
-                .find(|node| {
-                    node.is_element()
-                        && node.tag_name().name() == list_name
-                        && is_a_ns(node.tag_name().namespace())
+        let collect = |list_name: &str| -> Vec<StandaloneThemeStyleXml> {
+            let Some(list) = format_scheme.children().find(|node| {
+                node.is_element()
+                    && node.tag_name().name() == list_name
+                    && is_a_ns(node.tag_name().namespace())
+            }) else {
+                return Vec::new();
+            };
+            // CT_StyleMatrix has four lists. The list's inherited scope is
+            // shared by its entries; declarations on an entry stay in its
+            // source fragment and override this wrapper scope as XML requires.
+            let namespaces: NamespaceDeclarations = list
+                .namespaces()
+                .filter(|namespace| namespace.name() != Some("xml"))
+                .map(|namespace| {
+                    (
+                        namespace.name().map(str::to_owned),
+                        Arc::<str>::from(namespace.uri()),
+                    )
                 })
-                .into_iter()
-                .flat_map(|list| list.children())
+                .collect::<Vec<_>>()
+                .into();
+            list.children()
                 .filter(|node| node.is_element() && is_a_ns(node.tag_name().namespace()))
-                .map(|node| StandaloneThemeStyleXml::from_node(node, xml, &mut namespace_pool))
+                .map(|node| StandaloneThemeStyleXml::from_node(node, xml, &namespaces))
                 .collect()
         };
 
@@ -228,6 +263,7 @@ pub const CLR_SCHEME_SLOTS: [&str; 12] = [
 /// A [`BTreeMap`] backs it so any serialized form is deterministic; lookups by
 /// slot name are the common case ([`ThemeColorScheme::get`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ThemeColorScheme {
     colors: BTreeMap<String, String>,
 }
@@ -306,6 +342,7 @@ fn color_node_hex(node: roxmltree::Node<'_, '_>) -> Option<String> {
 /// more `CT_SupplementalFont` entries keyed by script. Each host maps these
 /// authored facts onto its own font-selection policy.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeFonts {
     /// `<a:majorFont>` typefaces (latin / ea / cs).
@@ -319,6 +356,7 @@ pub struct ThemeFonts {
 /// supplemental list. Supplemental entries retain source order so malformed
 /// duplicate script mappings are not silently resolved by parse order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ThemeFontGroup {
     pub latin: Option<String>,
     pub ea: Option<String>,
@@ -329,6 +367,7 @@ pub struct ThemeFontGroup {
 
 /// ECMA-376 `CT_SupplementalFont`: an authored script-to-typeface association.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ThemeSupplementalFont {
     pub script: String,
     pub typeface: String,
@@ -914,7 +953,7 @@ mod tests {
         let StyleMatrixLookup::Entry(line) = scheme.lookup_line_ref(1) else {
             panic!("line style 1 should exist");
         };
-        let line_xml = line.to_xml();
+        let line_xml = line.to_xml().unwrap();
         let parsed =
             roxmltree::Document::parse(&line_xml).expect("standalone line style must parse");
         assert!(parsed
@@ -937,32 +976,62 @@ mod tests {
         };
         assert!(line
             .to_xml()
+            .unwrap()
             .contains("http://purl.oclc.org/ooxml/drawingml/main"));
     }
 
     #[test]
-    fn format_scheme_does_not_copy_unused_root_namespaces_into_every_entry() {
-        let unused = (0..128)
-            .map(|index| {
-                format!(
-                    r#" xmlns:u{index}="urn:unused:{index}:{}""#,
-                    "x".repeat(128)
-                )
-            })
-            .collect::<String>();
-        let xml = format!(
-            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"{unused}><a:themeElements><a:fmtScheme name="bounded"><a:lnStyleLst><a:ln/><a:ln/></a:lnStyleLst></a:fmtScheme></a:themeElements></a:theme>"#
+    fn format_scheme_keeps_unicode_and_unused_in_scope_namespaces() {
+        let xml = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+          xmlns:関係="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+          xmlns:érel="urn:extension" xmlns:unused="urn:unused">
+          <a:themeElements><a:fmtScheme name="Unicode">
+            <a:fillStyleLst><a:blipFill><a:blip 関係:embed="rId1" érel:flag="yes"/></a:blipFill></a:fillStyleLst>
+          </a:fmtScheme></a:themeElements>
+        </a:theme>"#;
+        let scheme = ThemeFormatScheme::parse(xml);
+        let StyleMatrixLookup::Entry(entry) = scheme.lookup_fill_ref(1) else {
+            panic!("fill style should exist");
+        };
+        let standalone = entry.to_xml().unwrap();
+        let parsed = roxmltree::Document::parse(&standalone).expect("all prefixes remain bound");
+        let blip = parsed
+            .descendants()
+            .find(|node| node.tag_name().name() == "blip")
+            .unwrap();
+        assert_eq!(
+            blip.attribute((
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                "embed"
+            )),
+            Some("rId1")
         );
-        let scheme = ThemeFormatScheme::parse(&xml);
-        for index in [1, 2] {
-            let StyleMatrixLookup::Entry(entry) = scheme.lookup_line_ref(index) else {
-                panic!("line style should exist");
-            };
-            let standalone = entry.to_xml();
-            assert!(standalone.contains("xmlns:a="));
-            assert!(!standalone.contains("urn:unused"));
-            roxmltree::Document::parse(&standalone).expect("bounded wrapper parses");
-        }
+        assert!(standalone.contains("xmlns:unused=\"urn:unused\""));
+    }
+
+    #[test]
+    fn format_scheme_keeps_list_scope_and_entry_local_rebinding() {
+        let xml = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+          xmlns:関係="urn:ancestor">
+          <a:themeElements><a:fmtScheme name="Bindings">
+            <a:fillStyleLst xmlns:érel="urn:list">
+              <a:solidFill xmlns:関係="urn:entry"><a:srgbClr val="123456" 関係:flag="yes" érel:mark="ok"/></a:solidFill>
+            </a:fillStyleLst>
+          </a:fmtScheme></a:themeElements>
+        </a:theme>"#;
+        let scheme = ThemeFormatScheme::parse(xml);
+        let StyleMatrixLookup::Entry(entry) = scheme.lookup_fill_ref(1) else {
+            panic!("fill style should exist");
+        };
+        let standalone = entry.to_xml().unwrap();
+        let parsed = roxmltree::Document::parse(&standalone).expect("all prefixes remain bound");
+        let color = parsed
+            .descendants()
+            .find(|node| node.tag_name().name() == "srgbClr")
+            .unwrap();
+        assert_eq!(color.attribute(("urn:entry", "flag")), Some("yes"));
+        assert_eq!(color.attribute(("urn:list", "mark")), Some("ok"));
+        assert_eq!(color.attribute(("urn:ancestor", "flag")), None);
     }
 
     #[test]
@@ -1016,5 +1085,104 @@ mod tests {
         assert!(ThemeColorScheme::parse("<not xml").is_empty());
         assert_eq!(ThemeFonts::parse(""), ThemeFonts::default());
         assert_eq!(ThemeFormatScheme::parse(""), ThemeFormatScheme::default());
+    }
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+
+    #[test]
+    fn absent_schemes_inherit_but_empty_authored_schemes_replace() {
+        let value = ThemeOverride::parse(
+            r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fontScheme name="Empty"/><a:fmtScheme name="Empty"/></a:themeOverride>"#,
+        );
+        assert!(value.colors.is_none());
+        assert_eq!(value.fonts, Some(ThemeFonts::default()));
+        assert_eq!(value.format, Some(ThemeFormatScheme::default()));
+        let foreign = ThemeOverride::parse(
+            r#"<a:themeOverride xmlns:a="http://purl.oclc.org/ooxml/drawingml/main"><clrScheme xmlns="urn:other"/></a:themeOverride>"#,
+        );
+        assert!(foreign.colors.is_none());
+    }
+}
+
+#[cfg(test)]
+mod reparse_budget_tests {
+    use super::*;
+    use crate::resource::{OoxmlFormat, ResourceGovernor};
+
+    fn violation(error: &str) -> serde_json::Value {
+        let payload: serde_json::Value = serde_json::from_str(
+            error
+                .strip_prefix("OOXML_RESOURCE_LIMIT:")
+                .expect("typed resource error"),
+        )
+        .unwrap();
+        payload["details"]["violation"].clone()
+    }
+
+    /// One fill entry inflated by an ignored extension list, as in a theme
+    /// whose single large entry is referenced by every shape.
+    fn large_entry_scheme(filler_bytes: usize) -> ThemeFormatScheme {
+        let filler = "x".repeat(filler_bytes);
+        ThemeFormatScheme::parse(&format!(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fmtScheme><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/><a:extLst><a:ext uri="u">{filler}</a:ext></a:extLst></a:solidFill></a:fillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#
+        ))
+    }
+
+    #[test]
+    fn repeated_style_references_fail_closed_at_the_operation_budget() {
+        let scheme = large_entry_scheme(4 * 1024 * 1024);
+        let StyleMatrixLookup::Entry(entry) = scheme.lookup_fill_ref(1) else {
+            panic!("fill entry");
+        };
+        let entry_len = entry.to_xml().unwrap().len() as u64;
+        let fits = MAX_THEME_STYLE_REPARSE_BYTES / entry_len;
+
+        let governor = ResourceGovernor::from_wasm(OoxmlFormat::Pptx, None, None, None);
+        {
+            let _scope = governor.scope("slide");
+            for _ in 0..fits {
+                entry.to_xml().expect("within the operation budget");
+            }
+            {
+                // A nested scope keeps charging the enclosing operation.
+                let _nested = governor.scope("entry");
+                let error = entry.to_xml().expect_err("budget crossing");
+                let violation = violation(&error);
+                assert_eq!(violation["resource"], "theme-style-reparse");
+                assert_eq!(violation["metric"], "bytes");
+                assert_eq!(violation["limit"], MAX_THEME_STYLE_REPARSE_BYTES);
+                assert_eq!(violation["configurable"], false);
+            }
+        }
+
+        // The budget belongs to one top-level operation: every later
+        // operation of a healthy session starts from zero.
+        let session = ResourceGovernor::from_wasm(OoxmlFormat::Pptx, None, None, None);
+        for _ in 0..2 {
+            let _scope = session.scope("slide");
+            for _ in 0..fits {
+                entry.to_xml().expect("each operation has its own budget");
+            }
+        }
+        assert!(session.first_error().is_none());
+
+        // A logical operation resumed over several bounded pulls keeps one
+        // ledger: its pulls cannot each spend a fresh budget.
+        let pulls = ResourceGovernor::from_wasm(OoxmlFormat::Docx, None, None, None);
+        let operation = pulls.begin_operation("document");
+        {
+            let _pull = pulls.scope_operation(operation).unwrap();
+            for _ in 0..fits {
+                entry.to_xml().expect("first pull within budget");
+            }
+        }
+        {
+            let _pull = pulls.scope_operation(operation).unwrap();
+            let error = entry.to_xml().expect_err("resumed pull shares the ledger");
+            assert_eq!(violation(&error)["resource"], "theme-style-reparse");
+        }
     }
 }

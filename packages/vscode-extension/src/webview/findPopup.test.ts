@@ -91,6 +91,28 @@ describe('VS Code find popup', () => {
     expect(event.preventDefault).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['а', 'KeyF', false], // Russian layout: Cyrillic a on the F key
+    ['φ', 'KeyF', false], // Greek layout
+    ['u', 'KeyF', true],  // Dvorak: the F key types u, not a find shortcut
+  ] as const)('handles Ctrl+%s on %s by layout', (letter, code, staysHidden) => {
+    const { elements, keyTarget } = setup();
+    keyTarget.dispatch('keydown', key(letter, { ctrlKey: true, code }));
+    expect(elements.root.hidden).toBe(staysHidden);
+  });
+
+  it('leaves a non-Latin Ctrl+Shift+F to workspace search', () => {
+    const { elements, keyTarget } = setup();
+    keyTarget.dispatch('keydown', key('А', { ctrlKey: true, shiftKey: true, code: 'KeyF' }));
+    expect(elements.root.hidden).toBe(true);
+  });
+
+  it('does not open on a non-Latin Ctrl+F during IME composition', () => {
+    const { elements, keyTarget } = setup();
+    keyTarget.dispatch('keydown', key('а', { ctrlKey: true, code: 'KeyF', isComposing: true }));
+    expect(elements.root.hidden).toBe(true);
+  });
+
   it('searches case-insensitively and Enter/Shift+Enter navigate', async () => {
     const { controller, elements, input, keyTarget, viewer } = setup();
     controller.open();

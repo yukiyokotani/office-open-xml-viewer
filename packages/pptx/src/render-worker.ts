@@ -1,32 +1,46 @@
-import type { CjkLang } from '@silurus/ooxml-core';
+import {
+  answerWorkerRecycle,
+  isWorkerRecycleRequest,
+  WorkerActivity, markRealmNotRecyclable } from '@silurus/ooxml-core/internal/worker-recycling';
+import { loadFontDemandCollector } from './font-demand-collector.js';
+import { type CjkLang } from '@silurus/ooxml-core';
 import init, { PptxArchive, reinit } from './wasm/pptx_parser.js';
-import type { PptxTextRunInfo } from './renderer';
-import { PPTX_GOOGLE_FONTS, pptxSlideOfficeFontRequests } from './google-fonts';
+import type { PptxTextRunInfo, TablePaintedExtent } from './renderer';
+import type { TableRowHeightRule } from './types';
+import { pptxSlideFaceFamilies } from './font-requests';
+import { FontSourceSession, PptxInstalledFamilies, metafileFontDemand, pptxFontDemand } from './font-source-load.js';
+import { assertFontSourceDescriptors, WorkerFontResolverClient, type FontSourceDescriptor } from '@silurus/ooxml-core/internal/font-sources';
+import { installedOfficeFamilies, type FamilyPresenceCache } from './office-family-presence.js';
 import {
   findPreflightMimeType,
   PresentationPreflightBuilder,
   type PresentationPreflight,
 } from './presentation-preflight';
 import { PptxSlideRepository } from './slide-repository';
-import { loadPptxSlideFromCursor, readPptxSlideCursorUsage } from './slide-cursor-operation';
+import { loadPptxSlideFromCursor } from './slide-cursor-operation';
 import { SlidePullWorker } from './slide-pull-worker';
 import {
-  preloadGoogleFonts,
-  loadOfficeFontFallbacks,
-  unloadOfficeFontFallbacks,
+  bindMetafileFontDemand,
+  bindMetafileFontFamilies,
+  activeFontSet,
+  createSymbolFaceOracleCache,
+  loadNativeRouteSentinels,
+  probeFontFamilyPresence,
+  releaseFontFaces,
+  unregisterEmbeddedFonts,
   decodeDataUrl,
   WasmParserHost,
   dropDecodedBitmapCache,
   dropSvgImageCache,
 } from '@silurus/ooxml-core';
-import type { LoadedOfficeFontFallbacks, OfficeFontFallbackRoute, OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
+import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   HARD_MAX_PPTX_CACHED_SLIDES,
   HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES,
-  HARD_MAX_RAW_PART_CACHE_BYTES,
-  HARD_MAX_RAW_PART_CACHE_ENTRIES,
   resourcePolicyForWasm,
+  scaleInternalLimit,
   serializeWorkerError,
   loadWorkerRenderers,
   isWorkerSvgDecodeResponse,
@@ -41,31 +55,47 @@ import type {
   RenderWorkerRequest,
   RenderWorkerResponse,
 } from './worker-protocol';
-import { findPptxElementBoundsByIds, hitTestPptxSlideContext } from './element-selection';
-import { excludeEmbeddedFontFamilies, loadEmbeddedFonts, uncoveredOfficeFontRequests } from './embedded-fonts';
+import {
+  collectPptxSlideElementContexts,
+  findPptxElementBoundsByIds,
+  hitTestPptxSlideContext,
+} from './element-selection';
+import { loadEmbeddedFonts } from './embedded-fonts';
 import { ProgressivePreflightGate } from './progressive-preflight-gate';
+import type { WorkerPresentationSourceOwner, WorkerCursorArchive } from './internal/worker-presentation-source';
 
 const host = new WasmParserHost<PptxArchive>(init, {
   freeArchive: (archive) => archive.free(),
   reinit,
 });
+let source: WorkerPresentationSourceOwner<PptxArchive> | undefined;
+/** Row sizing for every table of the open source (RenderContext.tableRowHeightRule). */
+let sourceTableRowHeightRule: TableRowHeightRule | undefined;
 
-const executeArchive = <T>(operation: (archive: PptxArchive) => T): T => {
+
+function executeArchive<T>(operation: (archive: WorkerCursorArchive) => T): T {
+  if (source) return source.execute(operation);
   const archive = host.archive;
-  if (!archive) throw new Error('Presentation not loaded');
+  if (!archive) throw archiveUnavailableError('Presentation not loaded');
   return host.run(() => operation(archive));
-};
+}
 
 const slidePull = new SlidePullWorker(
-  () => host.archive,
+  () => source?.cursor() ?? host.archive,
   undefined,
   (operation) => executeArchive(operation),
 );
 
 let preflight: PresentationPreflight | null = null;
+// The worker owns one presentation and reserves its parse before replacing it.
+let regionalFormat = 'en-US';
 let cjkFallback: CjkLang | undefined;
-let googleSubstitutes = false;
 let preflightBuilder: PresentationPreflightBuilder | null = null;
+/** #1974 — failed slides of the loaded presentation (bounded). */
+let presentationPartFailures: readonly import('./part-failures').PptxPartFailure[] = [];
+/** This presentation's font-source session (LoadOptions.fonts) in self.fonts;
+ * reset with every parse and on a failed parse, and gone with the worker. */
+let fontSources: FontSourceSession | null = null;
 let slides: PptxSlideRepository | null = null;
 let availableSlideCount = 0;
 const slideAvailabilityWaiters = new Set<() => void>();
@@ -75,45 +105,47 @@ let nextOperationId = 1;
 type PresentationLifecycleState = 'empty' | 'opening' | 'ready' | 'failed';
 let presentationState: PresentationLifecycleState = 'empty';
 let fontsLoaded: Promise<unknown> = Promise.resolve();
-const officeFontLoads = new Map<string, Promise<LoadedOfficeFontFallbacks>>();
+/** Authored-family presence in this worker realm (office-family-presence.ts). */
+let familyPresence: FamilyPresenceCache = new Map();
 
-async function officeRoutesForRequests(
-  requests: readonly import('@silurus/ooxml-core').OfficeFontFallbackRequest[],
-): Promise<Record<string, OfficeFontFallbackRoute>> {
-  const uncovered = uncoveredOfficeFontRequests(requests, embeddedFontTuples);
-  const loaded = await Promise.all(uncovered.map((request) => {
-    const key = `calibri:${request.weight}:${request.style}`;
-    let pending = officeFontLoads.get(key);
-    if (!pending) {
-      pending = loadOfficeFontFallbacks([request]);
-      officeFontLoads.set(key, pending);
-    }
-    return pending;
-  }));
-  return Object.assign({}, ...loaded.map((entry) => entry.routes)) as Record<string, OfficeFontFallbackRoute>;
+async function installedFamiliesFor(families: readonly string[]): Promise<string[]> {
+  const fontSet = activeFontSet();
+  // The symbol-font oracle of each render asks its painting context through
+  // the route sentinels (core symbol-face.ts).
+  if (fontSet) await (symbolSentinels ??= loadNativeRouteSentinels(fontSet).catch(() => null));
+  return installedOfficeFamilies(familyPresence, families, (fresh) => probeFontFamilyPresence(fresh, fontSet), fontSet);
 }
+
+let symbolSentinels: Promise<FontFace[] | null> | null = null;
+/** Symbol-code verdicts across this document's renders, kept while the
+ * worker realm's faces are unchanged (core createSymbolFaceOracleCache). */
+let symbolFaces = createSymbolFaceOracleCache();
 
 function releaseOfficeFonts(): void {
-  for (const pending of officeFontLoads.values()) {
-    void pending.then((loaded) => unloadOfficeFontFallbacks(loaded.faces));
-  }
-  officeFontLoads.clear();
+  // The released faces must not stay reachable through an oracle kept for a
+  // render context (core symbol-face-cache.ts).
+  symbolFaces.dispose();
+  symbolFaces = createSymbolFaceOracleCache();
+  void symbolSentinels?.then((faces) => { if (faces) releaseFontFaces(faces); });
+  symbolSentinels = null;
+  familyPresence = new Map();
 }
+let embeddedFontFaces: FontFace[] = [];
 let embeddedFontAliases: ReadonlyMap<string, string> = new Map();
 let embeddedFontAuthoredFamilies: ReadonlyMap<string, string> = new Map();
-let embeddedFontTuples: ReadonlySet<string> = new Set();
 let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
 let renderers: LoadedWorkerRenderers = {};
-const rawParts = new BoundedRawPartCache({
-  maxEntries: HARD_MAX_RAW_PART_CACHE_ENTRIES,
-  maxBytes: HARD_MAX_RAW_PART_CACHE_BYTES,
-});
+let rawParts = BoundedRawPartCache.forPackage();
 // Keep the renderer behind an explicit module boundary. The production worker
 // is flattened into one self-contained asset, and a static function import can
 // otherwise be hoisted past the initializers of shared DrawingML dependencies
 // that are also reached by optional renderers. Awaiting the module preserves ESM
 // initialization order before any text metrics use those shared unit constants.
 const rendererModule = import('./renderer');
+// These imports start once per worker realm and their settled promises are
+// reused by every later document, so a failed import would outlive its
+// document in a recycled worker: such a realm is not reused.
+for (const pending of [rendererModule]) pending.catch(() => markRealmNotRecyclable());
 
 function reservePresentationParse(): void {
   if (presentationState !== 'empty') {
@@ -128,6 +160,10 @@ const rawPost = (message: unknown, transfer?: Transferable[]) =>
   (self.postMessage as (value: unknown, transfer?: Transferable[]) => void)(message, transfer);
 const post = (message: RenderWorkerResponse, transfer?: Transferable[]) => rawPost(message, transfer);
 const svgDecodeClient = new WorkerSvgDecodeClient(rawPost);
+/** Runs `fontResolver` sources on main (core `resolver-bridge.ts`); reset
+ * whenever the presentation's session is reset, so a reply for a released
+ * session is dropped. */
+const fontResolverClient = new WorkerFontResolverClient(rawPost);
 
 function requirePreflight(): PresentationPreflight {
   if (preflight) return preflight;
@@ -139,6 +175,8 @@ function requireSlides(): PptxSlideRepository {
   if (!slides) throw new Error('No pptx loaded');
   return slides;
 }
+
+let slideLimitScale = 1;
 
 function loadSlide(slideIndex: number) {
   const operationId = nextOperationId++;
@@ -153,13 +191,14 @@ function loadSlide(slideIndex: number) {
         return preflightBuilder?.prepareSlide(slide, usage);
       }
       : undefined,
+    slideLimitScale,
   ));
 }
 
 function getMedia(path: string): Promise<Blob> {
   const mimeType = findPreflightMimeType(requirePreflight(), path);
   return rawParts.get(path, mimeType, () => slidePull.run(() => {
-    const bytes = executeArchive((archive) => archive.extract_media(path));
+    const bytes = source ? source.extractMedia(path) : executeArchive((archive) => (archive as PptxArchive).extract_media(path));
     return new Blob([bytes as BlobPart], { type: mimeType });
   }));
 }
@@ -173,22 +212,36 @@ function getImage(path: string, mimeType: string): Promise<Blob> {
 
 function getFontBytes(path: string): Promise<Uint8Array> {
   return slidePull.run(() => {
-    const bytes = executeArchive((archive) => archive.extract_font(path));
+    const bytes = source ? source.extractFont(path) : host.run(() => host.archive!.extract_font(path));
     return new Uint8Array(bytes as Uint8Array);
   });
 }
 
-async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'parse' }>) {
+/**
+ * Drop the current presentation: what a parse does before it opens its file,
+ * and what a recycle does (core recycling-pool.ts) before the worker waits
+ * for its next owner. It leaves the archive to the next open, and the
+ * lifecycle state to its caller.
+ */
+async function dropPresentation(): Promise<void> {
+  // Invalidate suspended preflight before teardown itself can yield.
+  generation += 1;
   releaseOfficeFonts();
+  unregisterEmbeddedFonts(embeddedFontFaces);
+  embeddedFontFaces = [];
+  fontSources?.release();
+  fontSources = null;
+  fontResolverClient.reset();
   progressivePreflightGate.reset();
   await slidePull.reset();
+  progressivePreflightGate.reset();
   slides?.clear();
   slides = null;
   preflight = null;
   preflightBuilder = null;
+  presentationPartFailures = [];
   availableSlideCount = 0;
   wakeSlideAvailabilityWaiters();
-  generation += 1;
   nextOperationId = 1;
   rawParts.clear();
   dropDecodedBitmapCache(getImage);
@@ -196,48 +249,85 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
   fontsLoaded = Promise.resolve();
   embeddedFontAliases = new Map();
   embeddedFontAuthoredFamilies = new Map();
-  embeddedFontTuples = new Set();
   resourceUsage = undefined;
-  renderers = await loadWorkerRenderers(request.renderers);
+}
 
-  const [maxEntry, maxTotal, maxEntries] = resourcePolicyForWasm(request.resourcePolicy);
+async function openPresentation(
+  request: Extract<RenderWorkerRequest, { kind: 'parse' }>,
+  assertCurrent: () => void,
+) {
+  if (!request.source) {
+    await host.ensureReady();
+    assertCurrent();
+  }
+  slideLimitScale = request.resourcePolicy.internalLimitScale;
+  rawParts = BoundedRawPartCache.forPackage(request.resourcePolicy.internalLimitScale);
+  // Descriptors crossed the realm boundary: validate them as strictly as the
+  // factories did (TypeError / font-source-limit reject the parse).
+  const sources: readonly FontSourceDescriptor[] = request.fonts === undefined ? [] : assertFontSourceDescriptors(request.fonts);
+  const loadedRenderers = await loadWorkerRenderers(request.renderers);
+  assertCurrent();
+  renderers = loadedRenderers;
+
   const bootstrap = await slidePull.run(() => executeArchiveFromNew(
-    request.buffer,
-    maxEntry,
-    maxTotal,
-    maxEntries,
+    request, assertCurrent,
   ));
-  // The retained archive exposes font reads as independent operations, so font
-  // decoding can overlap the sequential slide preflight without sharing cursor
-  // ownership. First paint still waits for `fontsLoaded` below.
-  const embeddedFontsLoaded = loadEmbeddedFonts(bootstrap.embeddedFonts, getFontBytes);
+  assertCurrent();
+  // Load-time resources belong to the parse failure channel. Complete embedded
+  // extraction before preflight/publication, including a zero-slide deck, so a
+  // rejected font read cannot outlive parse cleanup or publish a ready result.
+  // Fetch the optional collector chunk while embedded fonts load.
+  const collectorLoad = loadFontDemandCollector(sources.length > 0, request.regionalFormat);
+  void collectorLoad.catch(() => undefined);
+  const embedded = await loadEmbeddedFonts(bootstrap.embeddedFonts, getFontBytes, slideLimitScale);
+  try {
+    assertCurrent();
+  } catch (error) {
+    unregisterEmbeddedFonts(embedded.faces);
+    throw error;
+  }
+  embeddedFontFaces = embedded.faces;
+  embeddedFontAliases = embedded.aliases;
+  embeddedFontAuthoredFamilies = embedded.authoredFamilies;
   cjkFallback = request.cjkFallback;
-  googleSubstitutes = request.useGoogleFonts === true;
-  preflightBuilder = new PresentationPreflightBuilder(bootstrap, { cjkFallback });
+  regionalFormat = request.regionalFormat;
+  // Font-source subset loading is library policy keyed to the slide model
+  // alone, as in main mode. Registering an optional renderer does not widen it:
+  // math runs and region maps yield 'all', chart labels are collected from the
+  // chart model (core chart-paint-texts.ts), and TIFF decoding draws no text.
+  const collectFontDemand = await collectorLoad;
+  assertCurrent();
+  preflightBuilder = new PresentationPreflightBuilder(bootstrap, { internalLimitScale: slideLimitScale, cjkFallback, collectFontDemand });
   slides = new PptxSlideRepository({
     slideCount: bootstrap.slideCount,
-    maxCachedSlides: HARD_MAX_PPTX_CACHED_SLIDES,
-    maxCachedStructuralBytes: HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES,
+    maxCachedSlides: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDES, slideLimitScale),
+    maxCachedStructuralBytes: scaleInternalLimit(HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES, slideLimitScale),
     loadSlide,
   });
+  // Same demand and session as main mode, registered into self.fonts.
+  if (sources.length > 0) fontSources = new FontSourceSession({ sources, ...fontResolverClient.sessionOptions });
+  const session = fontSources;
+  // Installed authored faces are probed in self.fonts before any source face
+  // of a delta registers, and never demanded, exactly as in main mode.
+  const installed = new PptxInstalledFamilies();
   if (request.progressiveLayout) {
-    const loadedGoogleFonts = new Set<string>();
     const ensureFonts = async (): Promise<void> => {
-      const embedded = await embeddedFontsLoaded;
-      embeddedFontAliases = embedded.aliases;
-      embeddedFontAuthoredFamilies = embedded.authoredFamilies;
-      embeddedFontTuples = embedded.tuples;
-      if (!request.useGoogleFonts) return;
-      const requested = excludeEmbeddedFontFamilies(
+      if (!session) return;
+      const demand = await installed.exclude(pptxFontDemand(
         preflightBuilder!.currentFontPreloadNames,
+        preflightBuilder!.currentFontPreloadFacts,
+        preflightBuilder!.currentFontPreloadDemandDelta,
         embedded.aliases,
-      ).filter((name): name is string => !!name && !loadedGoogleFonts.has(name));
-      for (const name of requested) loadedGoogleFonts.add(name);
-      if (requested.length) await preloadGoogleFonts(requested, PPTX_GOOGLE_FONTS);
+      ));
+      assertCurrent();
+      await session.ensure(demand);
+      assertCurrent();
     };
     for (let index = 0; index < bootstrap.slideCount; index += 1) {
       await slides.withSlide(index, () => undefined);
+      assertCurrent();
       await ensureFonts();
+      assertCurrent();
       availableSlideCount = index + 1;
       const slide = preflightBuilder.latestSlide;
       if (!slide) throw new Error(`PPTX progressive preflight lost slide ${index}`);
@@ -252,34 +342,40 @@ async function openPresentation(request: Extract<RenderWorkerRequest, { kind: 'p
         availableSlides: availableSlideCount,
         slide,
         fontPreloadNames: preflightBuilder.currentFontPreloadNames,
+        ...(preflightBuilder.latestPartFailure ? { partFailure: preflightBuilder.latestPartFailure } : {}),
         usage: resourceUsage,
       });
       await hostAcknowledgement;
+      assertCurrent();
     }
     preflight = preflightBuilder.finish();
+    presentationPartFailures = preflightBuilder.partFailures;
     preflightBuilder = null;
     fontsLoaded = Promise.resolve();
   } else {
     for (let index = 0; index < bootstrap.slideCount; index += 1) {
       await slides.withSlide(index, () => undefined);
+      assertCurrent();
     }
     preflight = preflightBuilder.finish();
+    presentationPartFailures = preflightBuilder.partFailures;
     preflightBuilder = null;
     availableSlideCount = bootstrap.slideCount;
     wakeSlideAvailabilityWaiters();
     fontsLoaded = (async () => {
-      const embedded = await embeddedFontsLoaded;
-      embeddedFontAliases = embedded.aliases;
-      embeddedFontAuthoredFamilies = embedded.authoredFamilies;
-      embeddedFontTuples = embedded.tuples;
-      if (!request.useGoogleFonts) return embedded.faces;
-      const substitutes = await preloadGoogleFonts(
-        excludeEmbeddedFontFamilies(preflight.fontPreloadNames, embedded.aliases),
-        PPTX_GOOGLE_FONTS,
-      );
-      return [...embedded.faces, ...substitutes];
+      if (!session) return embedded.faces;
+      const demand = await installed.exclude(pptxFontDemand(
+        preflight.fontPreloadNames, preflight.fontPreloadFacts, preflight.fontPreloadDemand, embedded.aliases,
+      ));
+      assertCurrent();
+      await session.ensure(demand);
+      assertCurrent();
+      return embedded.faces;
     })();
   }
+  // Font-source subsets started by ordinary preflight must also settle before ready.
+  await fontsLoaded;
+  assertCurrent();
   return preflight;
 }
 
@@ -300,31 +396,43 @@ async function waitForSlideAvailability(slideIndex: number): Promise<void> {
 }
 
 function executeArchiveFromNew(
-  buffer: ArrayBuffer,
-  maxEntry: bigint | null | undefined,
-  maxTotal: bigint | null | undefined,
-  maxEntries: bigint | null | undefined,
-): PresentationBootstrap {
+  request: Extract<RenderWorkerRequest, { kind: 'parse' }>,
+  assertCurrent: () => void,
+): PresentationBootstrap | Promise<PresentationBootstrap> {
+  if (request.source) {
+    const descriptor = request.source;
+    return (async () => {
+      if (!request.sourceOwnerUrl) throw new TypeError('PPTX source owner URL is missing');
+      const { WorkerPresentationSourceOwner } = await import(/* @vite-ignore */ request.sourceOwnerUrl) as typeof import('./internal/worker-presentation-source.js');
+      assertCurrent();
+      source = new WorkerPresentationSourceOwner(host);
+      sourceTableRowHeightRule = request.tableRowHeightRule;
+      await source.openModelSource(new Uint8Array(request.buffer), descriptor, request.sourceTransfer, {
+        resourcePolicy: request.resourcePolicy,
+      });
+      assertCurrent();
+      return JSON.parse(new TextDecoder().decode(
+        source.execute((archive) => archive.presentation_bootstrap()),
+      )) as PresentationBootstrap;
+    })();
+  }
+  const [maxEntry, maxTotal, maxEntries, internalLimitScale] = resourcePolicyForWasm(request.resourcePolicy);
   return host.run(() => {
     const archive = new PptxArchive(
-      new Uint8Array(buffer),
-      maxEntry,
-      maxTotal,
-      maxEntries,
+      new Uint8Array(request.buffer), maxEntry, maxTotal, maxEntries, internalLimitScale,
     );
     host.setArchive(archive);
-    return JSON.parse(
-      new TextDecoder().decode(archive.presentation_bootstrap()),
-    ) as PresentationBootstrap;
+    return JSON.parse(new TextDecoder().decode(archive.presentation_bootstrap())) as PresentationBootstrap;
   });
 }
 
-self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecodeResponse>) => {
+const handleMessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecodeResponse>) => {
   const request = event.data;
   if (isWorkerSvgDecodeResponse(request)) {
     svgDecodeClient.accept(request);
     return;
   }
+  if (fontResolverClient.accept(request)) return;
   if (request.kind === 'init') {
     host.setWasmInput(decodeDataUrl(request.wasmUrl) ?? request.wasmUrl);
     return;
@@ -334,94 +442,133 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
     return;
   }
 
-  let ownsParseReservation = false;
+  let parseGeneration: number | undefined;
   try {
     if (request.kind === 'parse') {
       reservePresentationParse();
-      ownsParseReservation = true;
-    }
-    await host.ensureReady();
-
-    if (request.kind === 'parse') {
-      const compact = await openPresentation(request);
+      const dropping = dropPresentation();
+      parseGeneration = generation;
+      const assertCurrent = (): void => {
+        if (generation !== parseGeneration) throw new Error('PPTX presentation was dropped');
+      };
+      await dropping;
+      assertCurrent();
+      const compact = await openPresentation(request, assertCurrent);
+      assertCurrent();
       post({
         kind: 'presentationReady',
         id: request.id,
         preflight: compact,
+        ...(presentationPartFailures.length === 0 ? {} : { partFailures: presentationPartFailures }),
         usage: resourceUsage,
       });
       presentationState = 'ready';
       return;
     }
 
+    if (!source) await host.ensureReady();
     if ('slideIndex' in request) await waitForSlideAvailability(request.slideIndex);
 
     const compact = requirePreflight();
     await slidePull.run(() => executeArchive((archive) => archive.assert_healthy()));
 
     if (request.kind === 'renderSlide') {
-      const officeRequests = await requireSlides().withSlide(request.slideIndex, (slide) =>
-        pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
+      const officeFamilies = await requireSlides().withSlide(request.slideIndex, (slide) =>
+        pptxSlideFaceFamilies(slide, compact.majorFont, compact.minorFont));
       await fontsLoaded;
-      const officeFontRoutes = await officeRoutesForRequests(officeRequests);
+      const officeInstalledFamilies = await installedFamiliesFor(officeFamilies);
+      // A completed paint sends its table extents with its bitmap; the
+      // window side keeps them with whatever accepts the bitmap
+      // (table-hit-extents.ts). Runs collection records nothing.
+      const extents: [number, TablePaintedExtent][] = [];
+      let completed = false;
       const { bitmap, runs } = await requireSlides().withSlide(request.slideIndex, async (slide) => {
         await slidePull.run(() => executeArchive((archive) => archive.assert_healthy()));
         const { renderSlideWithEmbeddedFonts } = await rendererModule;
-        const canvas = new OffscreenCanvas(1, 1);
+        // A caller-transferred surface keeps the caller's inherited canvas
+        // language; a request without one keeps a local surface.
+        const canvas = request.canvas ?? new OffscreenCanvas(1, 1);
         const runs: PptxTextRunInfo[] = [];
+        // Metafile pictures paint their text with the served faces too, and
+        // load the scalars it paints before they play.
+        bindMetafileFontFamilies(getImage, fontSources?.loaded);
+        bindMetafileFontDemand(getImage, fontSources ? metafileFontDemand(fontSources) : undefined);
         await renderSlideWithEmbeddedFonts(canvas, slide, compact.slideWidth, compact.slideHeight, {
           width: request.width,
           dpr: request.dpr,
+          onTableExtent: (elementIndex, extent) => { extents.push([elementIndex, extent]); },
+          onPaintComplete: () => { completed = true; },
           imageResources: request.imageResources,
           defaultTextColor: compact.defaultTextColor,
+          // A model source's slides have no proven parsed colour chain.
+          parsedTextChain: source === undefined,
+          loneTabAtLeftStop: source === undefined,
+          tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
+          // One-column table cells apply to the PPTX parser input only.
+          tableCellTextColumns: source === undefined ? 'single' : undefined,
           cjkFallback,
           majorFont: compact.majorFont,
           minorFont: compact.minorFont,
           hlinkColor: compact.hlinkColor,
           embeddedFontAliases,
           embeddedFontAuthoredFamilies,
-          embeddedFontTuples,
-          officeFontRoutes,
-          googleSubstitutes,
+          officeInstalledFamilies,
+          fontSources: fontSources?.loaded,
+          symbolFaces,
           fetchMedia: getMedia,
           fetchImage: getImage,
           svgDecoder: svgDecodeClient.decode,
           skipMediaControls: request.skipMediaControls,
           dim: request.dim,
+          ...(request.errorPlaceholderText === undefined ? {} : { errorPlaceholderText: request.errorPlaceholderText }),
           math: renderers.math,
           threeD: renderers.threeD,
           regionMap: renderers.regionMap,
           chartEx: renderers.chartEx,
+          regionalFormat,
           tiff: renderers.tiff,
         }, (run) => runs.push(run));
         return { bitmap: canvas.transferToImageBitmap(), runs };
       });
-      postOwnedImageBitmap(post, { kind: 'slideRendered', id: request.id, bitmap, runs });
+      postOwnedImageBitmap(post, {
+        kind: 'slideRendered', id: request.id, bitmap, runs,
+        ...(completed ? { tableExtents: extents } : {}),
+      });
       return;
     }
 
     if (request.kind === 'collectRuns') {
-      const officeRequests = await requireSlides().withSlide(request.slideIndex, (slide) =>
-        pptxSlideOfficeFontRequests(slide, compact.majorFont, compact.minorFont));
+      const officeFamilies = await requireSlides().withSlide(request.slideIndex, (slide) =>
+        pptxSlideFaceFamilies(slide, compact.majorFont, compact.minorFont));
       await fontsLoaded;
-      const officeFontRoutes = await officeRoutesForRequests(officeRequests);
+      const officeInstalledFamilies = await installedFamiliesFor(officeFamilies);
       const runs = await requireSlides().withSlide(request.slideIndex, async (slide) => {
         await slidePull.run(() => executeArchive((archive) => archive.assert_healthy()));
         const { renderSlideWithEmbeddedFonts } = await rendererModule;
-        const canvas = new OffscreenCanvas(1, 1);
+        const canvas = request.canvas ?? new OffscreenCanvas(1, 1);
         const runs: PptxTextRunInfo[] = [];
+        // Metafile pictures paint their text with the served faces too, and
+        // load the scalars it paints before they play.
+        bindMetafileFontFamilies(getImage, fontSources?.loaded);
+        bindMetafileFontDemand(getImage, fontSources ? metafileFontDemand(fontSources) : undefined);
         await renderSlideWithEmbeddedFonts(canvas, slide, compact.slideWidth, compact.slideHeight, {
           width: request.width,
           defaultTextColor: compact.defaultTextColor,
+          // A model source's slides have no proven parsed colour chain.
+          parsedTextChain: source === undefined,
+          loneTabAtLeftStop: source === undefined,
+          tableRowHeightRule: source !== undefined ? sourceTableRowHeightRule : undefined,
+          // One-column table cells apply to the PPTX parser input only.
+          tableCellTextColumns: source === undefined ? 'single' : undefined,
           cjkFallback,
           majorFont: compact.majorFont,
           minorFont: compact.minorFont,
           hlinkColor: compact.hlinkColor,
           embeddedFontAliases,
           embeddedFontAuthoredFamilies,
-          embeddedFontTuples,
-          officeFontRoutes,
-          googleSubstitutes,
+          officeInstalledFamilies,
+          fontSources: fontSources?.loaded,
+          symbolFaces,
           fetchMedia: getMedia,
           fetchImage: getImage,
           svgDecoder: svgDecodeClient.decode,
@@ -429,6 +576,7 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
           threeD: renderers.threeD,
           regionMap: renderers.regionMap,
           chartEx: renderers.chartEx,
+          regionalFormat,
           tiff: renderers.tiff,
         }, (run) => runs.push(run));
         return runs;
@@ -438,8 +586,11 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
     }
 
     if (request.kind === 'hitTestElement') {
+      // Grown tables are hit by the render the caller shows, whose extents
+      // the request carries; without them, by their authored frames.
       const context = await requireSlides().withSlide(request.slideIndex, (slide) =>
-        hitTestPptxSlideContext(request.slideIndex, slide, request.point, request.options));
+        hitTestPptxSlideContext(request.slideIndex, slide, request.point, request.options,
+          request.tableExtents ? new Map(request.tableExtents) : undefined));
       post({ kind: 'elementHit', id: request.id, context });
       return;
     }
@@ -448,6 +599,13 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
       const bounds = await requireSlides().withSlide(request.slideIndex, (slide) =>
         findPptxElementBoundsByIds(slide, request.elementIds));
       post({ kind: 'elementBoundsResolved', id: request.id, bounds });
+      return;
+    }
+
+    if (request.kind === 'collectElements') {
+      const contexts = await requireSlides().withSlide(request.slideIndex, (slide) =>
+        collectPptxSlideElementContexts(request.slideIndex, slide, request.options));
+      post({ kind: 'elementsCollected', id: request.id, contexts });
       return;
     }
 
@@ -464,34 +622,43 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
       return;
     }
     if (request.kind === 'extractFont') {
-      const bytes = (await getFontBytes(request.path)).buffer as ArrayBuffer;
+      const font = await getFontBytes(request.path);
+      const bytes = source
+        ? source.copyBytes(font)
+        : font.buffer as ArrayBuffer;
       post({ kind: 'fontExtracted', id: request.id, bytes }, [bytes]);
       return;
     }
     if (request.kind === 'resourceUsage') {
-      const usage = decodeOoxmlResourceUsage(executeArchive(
-        (archive) => archive.resource_usage(),
-      ));
+      const bytes = source ? source.resourceUsage() : host.run(() => host.archive?.resource_usage());
+      const usage = bytes === undefined ? undefined : decodeOoxmlResourceUsage(bytes);
       post({ kind: 'resourceUsage', id: request.id, usage });
       return;
     }
 
     if (request.kind === 'toMarkdown') {
-      const markdown = await slidePull.run(() =>
-        executeArchive((archive) => archive.to_markdown()));
+      const markdown = await slidePull.run(() => source ? source.toMarkdown() : host.run(() => host.archive!.to_markdown()));
       post({ kind: 'markdownRendered', id: request.id, markdown });
     }
   } catch (error) {
-    if (ownsParseReservation) {
+    if (parseGeneration === generation) {
       presentationState = 'failed';
       wakeSlideAvailabilityWaiters();
-    }
-    if (ownsParseReservation) {
+      try { source?.closeModelSource(); } catch {}
+      releaseOfficeFonts();
+      unregisterEmbeddedFonts(embeddedFontFaces);
+      embeddedFontFaces = [];
+      fontSources?.release();
+      fontSources = null;
+      fontResolverClient.reset();
+      rawParts.clear();
+      try { host.run(() => host.disposeArchive()); } catch {}
       progressivePreflightGate.reset();
       slides?.clear();
       slides = null;
       preflight = null;
       preflightBuilder = null;
+      presentationPartFailures = [];
     }
     try {
       post({ kind: 'error', id: request.id, ...serializeWorkerError(error) });
@@ -499,4 +666,44 @@ self.onmessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvgDecod
       // The worker response channel is unavailable; local cleanup already ran.
     }
   }
+};
+
+// A destroyed owner's worker is reset and offered to the next presentation
+// (core recycling-pool.ts). The worker owns one presentation parse at a time:
+// the reset fails what still runs for the old one ('failed' ends availability
+// waits), drops it, and leaves the worker 'empty' for the next parse.
+const activity = new WorkerActivity();
+// Returns the handler's promise for in-process callers (tests); a Worker
+// ignores it.
+self.onmessage = (event: MessageEvent): Promise<unknown> => {
+  const message: unknown = event.data;
+  if (isWorkerRecycleRequest(message)) {
+    return answerWorkerRecycle(message, {
+      hosts: [host],
+      activity,
+      reset: async () => {
+        // The renderer imports started with the realm; a pending one could
+        // still fail after the next owner took the worker. Settle them first
+        // (the pool's deadline bounds a stalled import), so a failure has
+        // vetoed reuse before this answer.
+        await Promise.allSettled([rendererModule]);
+        // Rejects SVG decodes the old document still awaits; a late reply
+        // finds no waiter and its bitmap is closed (decode ids never repeat).
+        svgDecodeClient.dispose();
+        // Rendering binds this document's font session to the module-level
+        // image getter; the next owner must not inherit it.
+        bindMetafileFontFamilies(getImage, undefined);
+        bindMetafileFontDemand(getImage, undefined);
+        presentationState = 'failed';
+        await dropPresentation();
+        source?.closeModelSource();
+        source = undefined;
+        host.run(() => host.disposeArchive());
+        slideLimitScale = 1;
+        presentationState = 'empty';
+      },
+      post: rawPost,
+    });
+  }
+  return activity.run(() => handleMessage(event));
 };

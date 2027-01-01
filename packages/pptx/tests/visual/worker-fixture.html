@@ -8,10 +8,11 @@
   <canvas id="main-canvas"></canvas>
   <canvas id="worker-canvas"></canvas>
   <script type="module">
-    import { PptxPresentation } from '/src/index.ts';
+    import { PptxPresentation, googleFonts } from '/src/index.ts';
     import { math } from '@ooxml-test-math-renderer';
     import { threeD } from '@ooxml-test-three-d-renderer';
     import { regionMap } from '@ooxml-test-region-map-renderer';
+    import { chartEx } from '@ooxml-test-chart-ex-renderer';
 
     const params = new URLSearchParams(location.search);
     const name = params.get('pptx') ?? 'demo/sample-1';
@@ -32,9 +33,9 @@
         bmp.close();
       };
 
-      const renderers = { math, threeD, regionMap };
-      const main = await PptxPresentation.load(buf.slice(0), { useGoogleFonts: true, ...renderers });
-      const wk = await PptxPresentation.load(buf.slice(0), { mode: 'worker', useGoogleFonts: true, ...renderers });
+      const renderers = { math, threeD, regionMap, chartEx };
+      const main = await PptxPresentation.load(buf.slice(0), { fonts: [googleFonts()], ...renderers });
+      const wk = await PptxPresentation.load(buf.slice(0), { mode: 'worker', fonts: [googleFonts()], ...renderers });
       const renderBoth = async (slideIndex) => {
         paint('main-canvas', await main.renderSlideToBitmap(slideIndex, { width, dpr }));
         paint('worker-canvas', await wk.renderSlideToBitmap(slideIndex, { width, dpr }));

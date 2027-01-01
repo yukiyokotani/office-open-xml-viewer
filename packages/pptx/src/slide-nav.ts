@@ -59,6 +59,10 @@ export function resolveSlidePartTarget(
   partIndex: Map<string, number>,
 ): number | undefined {
   if (target === '') return undefined;
+  // Master/layout-inherited hyperlink relationships are resolved relative to
+  // their owning OPC part by the parser. Their canonical part name is already
+  // rooted at ppt/, whereas a slide-local target is still relative to slides.
+  if (target.startsWith('ppt/')) return partIndex.get(target);
   // Slide-rel targets are authored relative to the slide part's directory.
   const partName = resolveOpcPartName('ppt/slides', target);
   return partIndex.get(partName);
@@ -95,4 +99,14 @@ export function resolveInternalSlideTarget(
   }
   // Otherwise treat `ref` as a slide-part target.
   return resolveSlidePartTarget(ref, partIndex);
+}
+
+/**
+ * Whether an internal hyperlink `ref` is the relative `previousslide` show
+ * jump. In `hiddenSlideMode: 'skip'` its hidden target gives way to the nearest
+ * shown slide before it (as `prevSlide()` does), not the next one after it,
+ * which could be the slide the jump started from.
+ */
+export function isBackwardSlideJump(ref: string): boolean {
+  return parseRelativeSlideJump(ref) === 'previousslide';
 }

@@ -15,7 +15,7 @@
 // Latin/roman core, the CJK counting/legal systems, the RTL Hebrew/Arabic
 // alphabets, and the positional digit substitutions (Thai/Hindi/full-width/…).
 //
-// A DOCUMENTED RESIDUAL degrades to `decimal` (so a page number is never blank):
+// A DOCUMENTED RESIDUAL degrades to `decimal` (except explicit `none`):
 //   * The language SPELL-OUT formats — `cardinalText`, `ordinalText`, `ordinal`,
 //     `thaiCounting`, `vietnameseCounting`, `hindiCounting`, `bahtText`,
 //     `dollarText`, `custom` — §17.18.59 defines these only as "the textual
@@ -26,6 +26,12 @@
 //   * The Chinese sexagenary-cycle ideographs (`ideographTraditional`,
 //     `ideographZodiac`, `ideographZodiacTraditional`) and other rarely-authored
 //     enclosed families we have not yet added.
+
+import {
+  LATIN_UPPER, toChineseCounting, rangeChars, checkNumberFormatSize, toUpperRoman,
+  repeatAlphabet, ARABIC_ALPHA, ARABIC_ABJAD, HEBREW_ALPHABET, THAI_LETTERS,
+  toEnclosedCircle, toPositionalDigits, DIGITS_FULLWIDTH, DIGITS_THAI, DIGITS_HINDI, DIGITS_TAIWANESE,
+} from './number-alphabets.js';
 
 /** ECMA-376 §17.18.59 ST_NumberFormat — the values this converter renders
  *  natively. Any other string is accepted at the call site and falls back to
@@ -68,10 +74,12 @@ export type NumberFormat =
   | 'thaiLetters'
   | 'chosung'
   | 'ganada'
+  | 'chicago'
   | 'hindiVowels'
   | 'hindiConsonants'
   // Enclosed decimals + katakana a-i-u-e-o sequences (§17.18.59).
   | 'decimalEnclosedCircle'
+  | 'decimalEnclosedCircleChinese'
   | 'aiueoFullWidth'
   | 'aiueo'
   // Hebrew (positional gematria / alphabet-with-ת-suffix — NOT the repeat scheme).
@@ -80,96 +88,13 @@ export type NumberFormat =
   // Other algorithmic systems.
   | 'hex'
   | 'numberInDash'
+  | 'none'
   // Accepted but rendered as decimal (documented residual) — kept in the type so
   // callers can pass a raw parsed value without a cast for the common ones.
-  | 'none'
   | 'cardinalText'
   | 'ordinalText'
   | 'ordinal'
   | (string & {});
-
-// ── Roman numerals ──────────────────────────────────────────────────────────
-// §17.18.59 upperRoman/lowerRoman. Classic additive numerals, greedily consumed
-// high→low. The four subtractive pairs (CM/CD/XC/XL/IX/IV) are inlined so
-// 4/9/40/… render correctly. Values ≥ 4000 have no classical single glyph; Word
-// writes repeated M (no vinculum bar), which the greedy 1000→M step reproduces
-// (4000 → "MMMM").
-const ROMAN_TABLE: ReadonlyArray<readonly [number, string]> = [
-  [1000, 'M'],
-  [900, 'CM'],
-  [500, 'D'],
-  [400, 'CD'],
-  [100, 'C'],
-  [90, 'XC'],
-  [50, 'L'],
-  [40, 'XL'],
-  [10, 'X'],
-  [9, 'IX'],
-  [5, 'V'],
-  [4, 'IV'],
-  [1, 'I'],
-];
-
-/** Uppercase roman numerals for a positive integer. Caller guarantees n ≥ 1. */
-function toUpperRoman(n: number): string {
-  let out = '';
-  let rem = n;
-  for (const [value, glyph] of ROMAN_TABLE) {
-    while (rem >= value) {
-      out += glyph;
-      rem -= value;
-    }
-  }
-  return out;
-}
-
-// ── Repeat-letter alphabets ─────────────────────────────────────────────────
-// §17.18.59 upperLetter/lowerLetter/arabicAlpha/arabicAbjad/russian*/
-// thaiLetters/chosung/ganada/hindiVowels/hindiConsonants all share ONE scheme:
-// a fixed ordered character set of size N; the value maps into 1..N, and for
-// values > N the SAME character is REPEATED once per full N subtracted (§17.18.59
-// "written once and then repeated for each time the size of the set was
-// subtracted"). This is Word's letter-column-UNLIKE scheme — NOT base-N. For
-// English (N=26): 27 → "aa", 53 → "aaa", 54 → "BBB". Caller guarantees n ≥ 1.
-// (hebrew2 is NOT in this family — it appends a ת run instead; see toHebrew2.)
-function repeatAlphabet(n: number, glyphs: readonly string[]): string {
-  const size = glyphs.length;
-  const repeats = Math.floor((n - 1) / size) + 1;
-  const glyph = glyphs[(n - 1) % size];
-  return glyph.repeat(repeats);
-}
-
-/** A-Z, built once for the letter converters. */
-const LATIN_UPPER: readonly string[] = Array.from({ length: 26 }, (_, i) =>
-  String.fromCharCode(0x41 + i),
-);
-
-// §17.18.59 arabicAlpha "Arabic Alphabet" — positions 1–28 (spec character list).
-const ARABIC_ALPHA: readonly string[] = [
-  'أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د',
-  'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط',
-  'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م',
-  'ن', 'ه', 'و', 'ي',
-];
-
-// §17.18.59 arabicAbjad "Arabic Abjad Numerals" — positions 1–28 (spec list).
-const ARABIC_ABJAD: readonly string[] = [
-  'أ', 'ب', 'ج', 'د', 'ه', 'و', 'ز', 'ح',
-  'ط', 'ي', 'ك', 'ل', 'م', 'ن', 'س', 'ع',
-  'ف', 'ص', 'ق', 'ر', 'ش', 'ت', 'ث', 'خ',
-  'ذ', 'ض', 'غ', 'ظ',
-];
-
-// §17.18.59 hebrew2 "Hebrew Alphabet" — positions 1–22 (spec list, note the
-// non-contiguous ranges: aleph..yod, then kaf/lamed/mem, nun..ayin, pe, tsadi..tav).
-const HEBREW_ALPHABET: readonly string[] = [
-  'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח',
-  'ט', 'י', // 1–10 aleph..yod
-  'כ', 'ל', 'מ', // kaf, lamed, mem
-  'נ', 'ס', 'ע', // nun, samekh, ayin
-  'פ', // pe
-  'צ', 'ק', 'ר', 'ש', 'ת', // tsadi, qof, resh, shin, tav
-];
 
 // §17.18.59 russianLower/russianUpper — positions 1–29 (the Russian alphabet
 // MINUS ё, й, ъ, ь per the spec's explicit range list). Lower: а–и, к–п, р–щ, ы,
@@ -193,14 +118,39 @@ const RUSSIAN_UPPER: readonly string[] = [
   'Я', // Я
 ];
 
-// §17.18.59 thaiLetters — positions 1–41 (spec: U+0E01, U+0E02, U+0E04,
-// U+0E07–U+0E23, U+0E25, U+0E27–U+0E2E — the Thai consonants minus a few).
-const THAI_LETTERS: readonly string[] = [
-  'ก', 'ข', 'ค',
-  ...rangeChars(0x0E07, 0x0E23),
-  'ล',
-  ...rangeChars(0x0E27, 0x0E2E),
-];
+/** [MS-OI29500] §2.1.548 (o): no format displays a value above this. */
+const OFFICE_NUMBER_MAXIMUM = 2147483647;
+
+/** [MS-OI29500] §2.1.548 (j), (k), (l), (m), (n): the largest value each of
+ * these formats displays; a larger value has no label. */
+const OFFICE_NUMBER_FORMAT_MAXIMUM: Readonly<Partial<Record<string, number>>> = {
+  cardinalText: 999999,
+  chineseCountingThousand: 999999,
+  chineseLegalSimplified: 999999,
+  ideographLegalTraditional: 999999,
+  japaneseCounting: 999999,
+  koreanCounting: 999999,
+  koreanDigital2: 999999,
+  ordinalText: 999999,
+  taiwaneseCountingThousand: 999999,
+  chicago: 116,
+  hex: 65535,
+  japaneseDigitalTenThousand: 9999,
+  koreanLegal: 9999999,
+};
+
+/** Cycle a fixed ordered set: past its size the sequence starts over with
+ * the first glyph, one glyph per value ([MS-OI29500] §2.1.548 (c), (r), (u):
+ * aiueo, chosung and ganada start at 1 again; …, ㅍ, ㅎ, ㄱ, ㄴ, …).
+ * Caller guarantees n ≥ 1. */
+function cycleAlphabet(n: number, glyphs: readonly string[]): string {
+  return glyphs[(n - 1) % glyphs.length]!;
+}
+
+// §17.18.59 chicago "Chicago Manual of Style": the reference symbols *, †,
+// ‡, §, then each written once more per full set subtracted (**, ††, …), the
+// same repeat scheme as the letter alphabets.
+const CHICAGO: readonly string[] = ['*', '\u2020', '\u2021', '\u00A7'];
 
 // §17.18.59 chosung "Korean Chosung" — positions 1–14 (spec list of jamo).
 const KOREAN_CHOSUNG: readonly string[] = [
@@ -226,13 +176,6 @@ const HINDI_CONSONANTS: readonly string[] = [
   'अं',
   'अः',
 ];
-
-/** Inclusive code-point range → array of single-character strings. */
-function rangeChars(fromCp: number, toCp: number): string[] {
-  const out: string[] = [];
-  for (let cp = fromCp; cp <= toCp; cp++) out.push(String.fromCodePoint(cp));
-  return out;
-}
 
 // §17.18.59 aiueoFullWidth "AIUEO Order Full-Width Katakana" — the full-width
 // katakana in the traditional a-i-u-e-o order, using the SAME repeat scheme as
@@ -261,8 +204,9 @@ const KATAKANA_FULLWIDTH: readonly string[] = [
 
 // §17.18.59 aiueo "AIUEO Order Half-Width Katakana" — positions 1–46 =
 // U+FF71–U+FF9C (ｱ..ﾜ), then U+FF66 (ｦ wo), then U+FF9D (ﾝ n). No archaic ヰ/ヱ
-// (they have no half-width forms). Same repeat scheme; spec example ｱ, ｲ, …, ｦ,
-// ﾝ, ｱｱ confirms wo/n at 45/46 and the wrap at 47. Katakana per [MS-OE376]
+// (they have no half-width forms). The spec example ｱ, ｲ, …, ｦ, ﾝ, ｱｱ confirms
+// wo/n at 45/46; past 46 Office starts at ｱ again ([MS-OI29500] §2.1.548 (c),
+// see cycleAlphabet). Katakana per [MS-OE376]
 // §2.1.580 note (b) — see KATAKANA_FULLWIDTH above.
 const KATAKANA_HALFWIDTH: readonly string[] = [
   ...rangeChars(0xff71, 0xff9c),
@@ -270,39 +214,6 @@ const KATAKANA_HALFWIDTH: readonly string[] = [
   '\u{FF9D}',
 ];
 
-// §17.18.59 decimalEnclosedCircle "Decimal Numbers Enclosed in a Circle": the
-// spec tables 1–20 → U+2460–U+2473 (①..⑳) and states that "for values greater
-// than the size of the set, the items fall back to the decimal format" (its
-// example: …, ⑲, ⑳, 21, …). Unicode does carry follow-on enclosed-number blocks
-// (㉑..㉟ U+3251–U+325F, ㊱..㊿ U+32B1–U+32BF), but neither §17.18.59 nor the
-// Word implementation notes ([MS-OE376] §2.1.580, which records this section's
-// sibling deviations in detail) documents Word continuing the circled sequence
-// past 20 — so we stay with the specified decimal fallback at 21+ until primary
-// evidence (real Word output or an implementation note) shows otherwise. Caller
-// guarantees n ≥ 1.
-function toEnclosedCircle(n: number): string {
-  return n <= 20 ? String.fromCodePoint(0x2460 + (n - 1)) : String(n);
-}
-
-// ── Positional digit substitution ───────────────────────────────────────────
-// §17.18.59 decimalFullWidth/thaiNumbers/hindiNumbers/ideographDigital/… : a
-// base-10 positional system with a fixed 10-glyph digit set (index 0 is the zero
-// glyph). The displayed text is the decimal string with each ASCII digit swapped
-// for its glyph. Caller guarantees n ≥ 1 (n=0 also renders fine — "zeroGlyph").
-function toPositionalDigits(n: number, digits: readonly string[]): string {
-  return String(n)
-    .split('')
-    .map((d) => digits[d.charCodeAt(0) - 0x30])
-    .join('');
-}
-
-// Digit sets for the positional formats, index 0 = zero glyph … index 9.
-// Full-width Arabic ０–９ (§17.18.59 decimalFullWidth, U+FF10–U+FF19).
-const DIGITS_FULLWIDTH: readonly string[] = rangeChars(0xff10, 0xff19);
-// Thai numerals ๐–๙ (§17.18.59 thaiNumbers, U+0E50–U+0E59).
-const DIGITS_THAI: readonly string[] = rangeChars(0x0e50, 0x0e59);
-// Hindi (Devanagari) numerals ०–९ (§17.18.59 hindiNumbers, U+0966–U+096F).
-const DIGITS_HINDI: readonly string[] = rangeChars(0x0966, 0x096f);
 // Ideographic digits 〇一二…九 (§17.18.59 ideographDigital, zero = U+3007).
 const DIGITS_IDEOGRAPH: readonly string[] = [
   '〇', '一', '二', '三', '四', '五', '六', '七',
@@ -319,42 +230,20 @@ const DIGITS_KOREAN2: readonly string[] = [
   '零', '一', '二', '三', '四', '五', '六', '七',
   '八', '九',
 ];
-// taiwaneseDigital: CJK numerals with zero = ○ (U+25CB) (§17.18.59).
-const DIGITS_TAIWANESE: readonly string[] = [
-  '○', '一', '二', '三', '四', '五', '六', '七',
-  '八', '九',
-];
-
-// ── chineseCounting / taiwaneseCounting (十-prefix positional) ───────────────
-// §17.18.59 chineseCounting: NOT the myriad grouping system. It is base-10
-// positional with ONE special rule for the tens place: "Divide the value by 10
-// and write the symbol for the remainder. If the quotient is less than 10, write
-// 十 to the left of the symbol." So the 十 tens-word appears ONLY while the
-// running quotient is a single digit — i.e. for 2-digit values (10–99). For
-// values ≥ 100 the top quotient is ≥ 10, so the rule never fires and the number
-// renders as pure positional digit substitution (with 〇 for zero).
-// Verified against §17.18.59 examples: 10 → 十, 11 → 十一, 20 → 二十, 99 → 九十九,
-// 100 → 一〇〇, 101 → 一〇一.
-function toChineseCounting(n: number, digits: readonly string[]): string {
-  // digits[0] is the zero glyph (〇 for chineseCounting, ○ for taiwaneseCounting).
-  if (n < 10) return digits[n];
-  const TEN = '十'; // 十
-  if (n < 100) {
-    const tens = Math.floor(n / 10);
-    const ones = n % 10;
-    // Leading-one elision: 10–19 → 十… (no 一 before 十). 20+ → <digit>十.
-    const head = tens === 1 ? TEN : digits[tens] + TEN;
-    return ones === 0 ? head : head + digits[ones];
-  }
-  // ≥ 100: pure positional digit substitution (the 十 rule no longer applies).
-  return toPositionalDigits(n, digits);
-}
-
 /** ECMA-376 §17.18.59 ST_NumberFormat converter dispatch. Non-native formats —
  *  and zero / negative values under a format that has no glyph for them (roman,
- *  letters) — fall back to Arabic decimal, so the result is never empty.
- *  `undefined`/absent `fmt` is the spec default `decimal`. */
+ *  letters) — fall back to Arabic decimal. Explicit `none` suppresses output;
+ *  `undefined`/absent `fmt` is the spec default `decimal`.
+ *  Resource policy: expanding formats throw above 4096 UTF-16 output units. */
 export function formatOrdinalNumber(n: number, fmt: NumberFormat | undefined): string {
+  if (fmt === 'none') return '';
+  // The format algorithms require an exact integer. Preserve the existing
+  // decimal recovery convention without entering loops on Infinity or indexing
+  // an alphabet with a fraction/unsafe integer.
+  if (!Number.isSafeInteger(n)) return String(n);
+  // [MS-OI29500] §2.1.548 (j)-(o): above a format's largest displayed value
+  // Office writes no label at all.
+  if (n > (OFFICE_NUMBER_FORMAT_MAXIMUM[fmt ?? 'decimal'] ?? OFFICE_NUMBER_MAXIMUM)) return '';
   switch (fmt) {
     // Roman.
     case 'upperRoman':
@@ -378,9 +267,11 @@ export function formatOrdinalNumber(n: number, fmt: NumberFormat | undefined): s
     case 'thaiLetters':
       return n >= 1 ? repeatAlphabet(n, THAI_LETTERS) : String(n);
     case 'chosung':
-      return n >= 1 ? repeatAlphabet(n, KOREAN_CHOSUNG) : String(n);
+      return n >= 1 ? cycleAlphabet(n, KOREAN_CHOSUNG) : String(n);
     case 'ganada':
-      return n >= 1 ? repeatAlphabet(n, KOREAN_GANADA) : String(n);
+      return n >= 1 ? cycleAlphabet(n, KOREAN_GANADA) : String(n);
+    case 'chicago':
+      return n >= 1 ? repeatAlphabet(n, CHICAGO) : String(n);
     case 'hindiVowels':
       return n >= 1 ? repeatAlphabet(n, HINDI_VOWELS) : String(n);
     case 'hindiConsonants':
@@ -389,10 +280,14 @@ export function formatOrdinalNumber(n: number, fmt: NumberFormat | undefined): s
     case 'aiueoFullWidth':
       return n >= 1 ? repeatAlphabet(n, KATAKANA_FULLWIDTH) : String(n);
     case 'aiueo':
-      return n >= 1 ? repeatAlphabet(n, KATAKANA_HALFWIDTH) : String(n);
+      return n >= 1 ? cycleAlphabet(n, KATAKANA_HALFWIDTH) : String(n);
     // Enclosed decimals (bounded set → decimal fallback past the range).
     case 'decimalEnclosedCircle':
       return n >= 1 ? toEnclosedCircle(n) : String(n);
+    case 'decimalEnclosedCircleChinese':
+      // [MS-OI29500] §2.1.548 (s): only the first ten enclosed numbers, then
+      // decimal.
+      return n >= 1 && n <= 10 ? toEnclosedCircle(n) : String(n);
     // Hebrew.
     case 'hebrew1':
       return n >= 1 ? toHebrewGematria(n) : String(n);
@@ -438,7 +333,7 @@ export function formatOrdinalNumber(n: number, fmt: NumberFormat | undefined): s
       return n >= 1 ? toChineseCounting(n, DIGITS_TAIWANESE) : String(n);
     // Grouped counting / legal CJK.
     case 'chineseCountingThousand':
-      return n >= 1 ? toMyriadGrouped(n, MYRIAD_CHINESE) : String(n);
+      return n >= 1 ? toMyriadGrouped(n, MYRIAD_CHINESE, true) : String(n);
     case 'taiwaneseCountingThousand':
       return n >= 1 ? toMyriadGrouped(n, MYRIAD_TAIWANESE) : String(n);
     case 'chineseLegalSimplified':
@@ -518,6 +413,7 @@ function toHebrew2(n: number): string {
   // stops — "equal to or less than the size of the set", so 44 → ת + 1×ת).
   const subtractions = Math.floor((n - 1) / size);
   const remainder = n - size * subtractions; // 1..22
+  checkNumberFormatSize(1 + subtractions);
   return HEBREW_ALPHABET[remainder - 1] + 'ת'.repeat(subtractions);
 }
 
@@ -660,7 +556,7 @@ function renderMyriadGroup(group: number, t: MyriadTable, elideOne: boolean): st
  *  additional symbol at one hundred million" but does not fully table it, so the
  *  高位 rendering is a faithful extension of the documented < 10^8 algorithm.
  *  Caller guarantees n ≥ 1. */
-function toMyriadGrouped(n: number, t: MyriadTable): string {
+function toMyriadGrouped(n: number, t: MyriadTable, omitSmallMyriadGapZero = false): string {
   if (n >= 100000000) {
     // 億 = 10^8. Recurse: <upper>億<remainder>, remainder rendered with no leading
     // elision quirk changes. (U+5104 億 for JP/CN, U+5104 shared.)
@@ -685,7 +581,11 @@ function toMyriadGrouped(n: number, t: MyriadTable): string {
     // but the 万 group is present (e.g. 10005 → 一万零五): a gap exists between 万
     // and the ones group (§17.18.59 "if no groups are formed … write 零"). Only
     // for formats that specify the 零 rule.
-    if (t.insertZero && upperGroup > 0 && lowerGroup < 1000) out += t.digits[0];
+    // [MS-OI29500] §2.1.548 (e): chineseCountingThousand writes no 零 here
+    // below 100,000 (10005 → 一万五).
+    if (t.insertZero && upperGroup > 0 && lowerGroup < 1000 && !(omitSmallMyriadGapZero && n < 100000)) {
+      out += t.digits[0];
+    }
     out += renderMyriadGroup(lowerGroup, t, t.elideOne);
   }
   return out;

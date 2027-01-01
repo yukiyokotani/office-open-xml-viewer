@@ -21,7 +21,7 @@ import { indexChartPlotGroups, markerChartTypeForPlotGroup } from './plot-groups
 import { chartSeriesVariesByPoint } from './effective-style.js';
 import { chartDataPointStyleRole } from './effective-style.js';
 import { chartStyleEffectOwner, chartStyleEffectRecipe } from './style-effects.js';
-import { computeBoxWhiskerStats } from './box-whisker.js';
+import { boxWhiskerDotCandidateCount, computeBoxWhiskerStats } from './box-whisker.js';
 import { planOfPieSecondaryIndices } from './of-pie.js';
 import {
   visitChartExHierarchyBodySites,
@@ -402,16 +402,17 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
     }
     if (classicPainted && family === 'ofPie') {
       const secondary = planOfPieSecondaryIndices(chart.ofPie, series.values);
-      const aggregateSource = secondary == null ? undefined : [...secondary].find(pointIndex => {
+      if (secondary != null && [...secondary].some(pointIndex => {
         const value = series.values[pointIndex];
         return value != null && Number.isFinite(value) && Math.abs(value) > 0;
-      });
-      if (aggregateSource != null) {
-        const point = points.get(aggregateSource);
+      })) {
+        // The aggregate slice is painted as the point after the last one.
+        const aggregate = series.values.length;
+        const point = points.get(aggregate);
         add(
           chartStyleEffectOwner(point?.chartexStyle, series.chartexStyle),
           chartDataPointStyleRole(chart, 'dataPoint', seriesIndex),
-          varies ? aggregateSource : styleIndex,
+          varies ? aggregate : styleIndex,
         );
       }
     }
@@ -505,7 +506,7 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
         chartType: effectiveChartType,
         bubbleScale: group?.bubbleScale ?? chart.bubbleScale,
         showNegativeBubbles: group?.showNegativeBubbles ?? chart.showNegativeBubbles,
-      }, seriesIndex,
+      },
     ) > 0) {
       const labelOverrides = new Map(
         (series.dataLabelOverrides ?? []).map(label => [label.idx, label]),
@@ -515,7 +516,7 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
         if (dataLabelIsDeleted(series.seriesDataLabels, label)
           || (label?.showLegendKey ?? series.seriesDataLabels?.showLegendKey) !== true
           || !classicDataLabelPointIsPainted(
-            chart, series, family, pointIndex, scatterHasNumericX, seriesIndex,
+            chart, series, family, pointIndex, scatterHasNumericX,
           )) continue;
         addKey(pointIndex, legendRanges[seriesIndex]?.pointDriven === true);
       }
@@ -526,7 +527,7 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
         || dataLabelIsDeleted(series.seriesDataLabels, label)
         || !dataLabelHasContent(chart, series, label)
         || !classicDataLabelPointIsPainted(
-          chart, series, family, label.idx, scatterHasNumericX, seriesIndex,
+          chart, series, family, label.idx, scatterHasNumericX,
         )) continue;
       const labelBox = mergeChartLabelBoxes(
         label.labelBox, series.seriesDataLabels?.labelBox,
@@ -548,7 +549,7 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
       for (let pointIndex = 0; pointIndex < limit; pointIndex++) {
         if (overriddenLabels.has(pointIndex)) continue;
         if (!classicDataLabelPointIsPainted(
-          chart, series, family, pointIndex, scatterHasNumericX, seriesIndex,
+          chart, series, family, pointIndex, scatterHasNumericX,
         )) continue;
         if (!dataLabelHasContent(chart, series, undefined)) continue;
         add(
@@ -581,8 +582,9 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
     for (const values of series.valuesByCategory) {
       const stats = computeBoxWhiskerStats(values, series.quartileMethod);
       if (!stats) continue;
-      const observations = (series.showNonoutliers ? stats.inner.length : 0)
-        + (series.showOutliers ? stats.outliers.length : 0);
+      const observations = boxWhiskerDotCandidateCount(
+        stats, series.showNonoutliers, series.showOutliers,
+      );
       for (let index = 0; index < observations; index++) {
         add(
           chartStyleEffectOwner(series.chartexStyle),

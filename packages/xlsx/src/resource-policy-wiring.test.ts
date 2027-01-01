@@ -9,10 +9,13 @@ describe('XlsxWorkbook resource-policy wiring', () => {
     const instance = Object.create(XlsxWorkbook.prototype) as Record<string, unknown>;
     instance._mode = 'worker';
     instance.sheetCache = new Map();
+    instance.sheetCacheUsage = new Map();
+    instance.sheetLeases = new Map();
+    instance.evictingSheets = new Map();
     instance.sheetLoads = new Map();
     instance.imageCache = new Map();
     instance.rawParts = new BoundedRawPartCache({ maxEntries: 4, maxBytes: 1024 });
-    instance.googleFontNames = [];
+    instance.fontDeltas = [];
     instance.retainedFontSets = new Map();
     instance.fontsDestroyed = false;
     const bridge = {
@@ -71,6 +74,7 @@ describe('XlsxWorkbook resource-policy wiring', () => {
       maxArchiveEntryBytes: 64,
       maxTotalInflatedBytes: null,
       maxArchiveEntries: 19,
+      internalLimitScale: 4,
     } as const;
 
     await (
@@ -92,6 +96,7 @@ describe('XlsxWorkbook resource-policy wiring', () => {
     expect(requests[0]).toMatchObject({ type: 'parse', resourcePolicy: policy });
     expect(requests[1]).toMatchObject({ type: 'openSheetSession', sheetIndex: 0 });
     expect(requests[1]).not.toHaveProperty('resourcePolicy');
+    expect(requests[2]).toMatchObject({ kind: 'pull', byteCredit: 4 * 64 * 1024 * 1024 });
     expect(requests[1]).not.toHaveProperty('maxZipEntryBytes');
     expect(requests[1]).not.toHaveProperty('parserResourceLimits');
     expect(onUsage).toHaveBeenCalledWith(expect.objectContaining({

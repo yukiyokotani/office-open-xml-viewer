@@ -264,7 +264,7 @@ describe('createLayoutPage', () => {
 
   it.each([
     ['tbRl', 'vertical-rl'],
-    ['tbRlV', 'vertical-rl'],
+    ['tbRlV', 'vertical-lr'],
     ['tbLrV', 'vertical-lr'],
     ['btLr', 'vertical-rl'],
   ] as const)('accepts normalized %s section geometry for an upright physical page', (
@@ -538,6 +538,33 @@ describe('createLayoutPage', () => {
     }).layers.body).toEqual([node]);
   });
 
+  // body-paginator.ts pageHasSeveralColumns reads this for every table
+  // acquisition: it is kept as regions are added, never by a rescan.
+  it('keeps whether some region holds a section of several columns', () => {
+    const one = section('lrTb', [{ xPt: 72, wPt: 468 }]);
+    const two = section('lrTb', [{ xPt: 72, wPt: 228 }, { xPt: 312, wPt: 228 }]);
+    const region = (id: string, regionSection: SectionLayoutContext, blockStartPt: number) => ({
+      id,
+      sectionOccurrenceId: 'section:body',
+      section: regionSection,
+      writingMode: 'horizontal-tb' as const,
+      blockStartPt,
+      blockEndPt: blockStartPt + 100,
+      columns: regionSection.columns.map((column) => ({ inlineStartPt: column.xPt, inlineExtentPt: column.wPt })),
+    });
+    const initial = createLayoutPageAccumulator({
+      pageIndex: 0,
+      physicalPage: { widthPt: 612, heightPt: 792, contentTopPt: 72, contentBottomPt: 720 },
+      sectionOccurrenceId: 'section:body',
+      section: one,
+    });
+    const first = accumulatePageSectionRegion(initial, region('region:a', one, 72));
+    const second = accumulatePageSectionRegion(first, region('region:b', two, 172));
+    const third = accumulatePageSectionRegion(second, region('region:c', one, 272));
+    expect([initial, first, second, third].map((accumulator) => accumulator.holdsMultiColumnSection))
+      .toEqual([false, false, true, true]);
+  });
+
   it('creates physical geometry and distinct body domains for continuous section regions', () => {
     const first = section('lrTb', [
       { xPt: 72, wPt: 220 },
@@ -623,6 +650,51 @@ describe('createLayoutPage', () => {
       format: 'decimal',
       sectionOccurrenceId: 'section:first',
     });
+  });
+
+  it('treats a section boundary reconstructed with floating-point dust as shared', () => {
+    // Section 1 ends at 42.55 + 134.40000000000003 and the continuous
+    // two-column section 2 starts at 176.95000000000002.
+    const first = section('lrTb', [{ xPt: 42.55, wPt: 510.2 }]);
+    const second = section('lrTb', [
+      { xPt: 42.55, wPt: 244.475 },
+      { xPt: 308.275, wPt: 244.475 },
+    ]);
+    const build = (secondStartPt: number) => createLayoutPage({
+      pageIndex: 0,
+      physicalPage: { widthPt: 612, heightPt: 792, contentTopPt: 42.55, contentBottomPt: 760 },
+      sectionOccurrenceId: 'section:first',
+      section: first,
+      sectionRegions: [
+        {
+          id: 'region:first',
+          sectionOccurrenceId: 'section:first',
+          section: first,
+          writingMode: 'horizontal-tb',
+          blockStartPt: 42.55,
+          blockEndPt: 176.95000000000005,
+          columns: [{ inlineStartPt: 42.55, inlineExtentPt: 510.2 }],
+        },
+        {
+          id: 'region:second',
+          sectionOccurrenceId: 'section:second',
+          section: second,
+          writingMode: 'horizontal-tb',
+          blockStartPt: secondStartPt,
+          blockEndPt: 760,
+          columns: [
+            { inlineStartPt: 42.55, inlineExtentPt: 244.475 },
+            { inlineStartPt: 308.275, inlineExtentPt: 244.475 },
+          ],
+        },
+      ],
+      paint: [],
+      readingOrder: [],
+      pageNumber: { displayNumber: 1, format: 'decimal', sectionOccurrenceId: 'section:first' },
+    });
+
+    expect(build(176.95000000000002).flowDomains).toHaveLength(3);
+    expect(() => build(176.9)).toThrow('Section flow domains on one page must be physically disjoint');
   });
 
   it('retains overlapping block bands when section regions own disjoint authored columns', () => {

@@ -15,11 +15,20 @@ roxmltree = { workspace = true }
 quick-xml = { workspace = true }
 console_error_panic_hook = { workspace = true }
 ooxml-common = { workspace = true }
+docx-model = { workspace = true }
+
+[dev-dependencies]
+# Test-only GFM parser used to prove projected document text forms no Markdown
+# structure; never linked into the WASM build.
+ooxml-common = { workspace = true, features = ["gfm-check"] }
 
 # `-Oz` optimizes the wasm binary for size (over the default `-O`), shrinking
 # the artifact browsers download. wasm-pack runs this pass after wasm-bindgen.
 [package.metadata.wasm-pack.profile.release]
-wasm-opt = ["-Oz"]
+# Repeat the same size pass until it stops shrinking; keep LLVM opt-level="s"
+# to avoid the parse-time cost of compiling all Rust code with opt-level="z".
+# The inlining limit keeps functions small to compile: see packages/xlsx/parser/Cargo.toml.
+wasm-opt = ["-Oz", "--converge", "--one-caller-inline-max-function-size=20"]
 
 [package.metadata.wasm-pack.profile.release.wasm-bindgen]
 omit-default-module-path = true

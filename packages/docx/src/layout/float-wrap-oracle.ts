@@ -1,12 +1,22 @@
 import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
+  classifyClearBreak,
+  pictureStripEnd,
   skipPastTopAndBottom,
+  type ClearBreakQuery,
+  type ClearBreakAction,
   type FloatRect,
   type LineFloatReference,
+  type LineSweepHints,
+  type LineWindowAdmission,
 } from './float-wrap.js';
 
 export interface WrapOracle {
+  readonly hasExclusions?: boolean;
+  /** Every wrapped object is a drawing that states the least gap a line may
+   * start in (WORD_SQUARE_WRAP_GAP): a paragraph mark asks for nothing more. */
+  readonly statesLeastGaps?: boolean;
   lineWindow(input: {
     readonly topYPt: number;
     readonly minimumStartWidthPt: number;
@@ -19,6 +29,15 @@ export interface WrapOracle {
      *  band `paragraphXPt`/`maximumWidthPt` the square side-gap math uses. */
     readonly columnXPt: number;
     readonly columnWidthPt: number;
+    /** Further admission test of a candidate window, in this query's units:
+     *  `topY`, `xOffset` from `paragraphXPt`, `maxWidth`. */
+    readonly admitsWindow?: LineWindowAdmission;
+    /** Events and stop line that admission test needs (LineSweepHints). */
+    readonly sweepHints?: LineSweepHints;
+    /** LineFloatReference.keepsHead of this line. */
+    readonly keepsHead?: boolean;
+    /** LineFloatReference.drawingHead of this line. */
+    readonly drawingHead?: boolean;
   }): {
     readonly topYPt: number;
     readonly xOffsetPt: number;
@@ -32,6 +51,12 @@ export interface WrapOracle {
     readonly columnXPt: number;
     readonly columnWidthPt: number;
   }): number;
+  /** What a clearing text-wrapping break does on its own line
+   *  (`classifyClearBreak`). Absent: the boundary has no objects. */
+  clearBreak?(query: ClearBreakQuery): ClearBreakAction;
+  /** `pictureStripEnd` in the column band of `lineWindow`. */
+  stripEnd?(topYPt: number, heightPt: number, nextTopYPt: number, nextHeightPt: number,
+    columnXPt: number, columnWidthPt: number): number | null;
 }
 
 /** Adapt immutable scale-1 exclusion geometry to the paragraph placement
@@ -43,6 +68,9 @@ export function createFloatWrapOracle(
   const activeFloats = floats.map((float) => Object.freeze({ ...float }));
   const prepared = prepareFloatWrap(activeFloats);
   return {
+    hasExclusions: activeFloats.length > 0,
+    statesLeastGaps: activeFloats.every((float) => float.mode === 'topAndBottom'
+      || (float.leastBoundedGapPt !== undefined && float.bandStartInclusive !== true)),
     lineWindow: ({
       topYPt,
       minimumStartWidthPt,
@@ -52,7 +80,16 @@ export function createFloatWrapOracle(
       maximumWidthPt,
       columnXPt,
       columnWidthPt,
+      admitsWindow,
+      sweepHints,
+      keepsHead,
+      drawingHead,
     }) => {
+      const lineReference = reference ?? {
+        xLeftPt: paragraphXPt,
+        xRightPt: paragraphXPt + maximumWidthPt,
+        readingDirection: 'ltr' as const,
+      };
       const window = computePreparedLineFloatWindow(
         topYPt,
         minimumStartWidthPt,
@@ -62,12 +99,10 @@ export function createFloatWrapOracle(
         prepared,
         columnXPt,
         columnXPt + columnWidthPt,
-        reference ?? {
-          xLeftPt: paragraphXPt,
-          xRightPt: paragraphXPt + maximumWidthPt,
-          readingDirection: 'ltr',
-        },
+        keepsHead || drawingHead ? { ...lineReference, keepsHead, drawingHead } : lineReference,
         squareMinimumStartWidthPt ?? minimumStartWidthPt,
+        admitsWindow,
+        sweepHints,
       );
       return {
         topYPt: window.topY,
@@ -77,5 +112,13 @@ export function createFloatWrapOracle(
     },
     skipTopAndBottomBands: ({ yPt, columnXPt, columnWidthPt }) =>
       skipPastTopAndBottom(yPt, activeFloats, columnXPt, columnXPt + columnWidthPt),
+    clearBreak: (query) => classifyClearBreak(prepared, query, reference ?? {
+      xLeftPt: query.breakLineXPt,
+      xRightPt: query.breakLineXPt + query.breakLineWidthPt,
+      readingDirection: 'ltr',
+    }),
+    stripEnd: (topYPt, heightPt, nextTopYPt, nextHeightPt, columnXPt, columnWidthPt) => pictureStripEnd(
+      prepared, topYPt, heightPt, nextTopYPt, nextHeightPt, columnXPt, columnXPt + columnWidthPt,
+      reference ?? { xLeftPt: columnXPt, xRightPt: columnXPt + columnWidthPt, readingDirection: 'ltr' }),
   };
 }

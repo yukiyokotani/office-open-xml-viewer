@@ -1,16 +1,37 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import {
   WorkerBridge,
-  preloadGoogleFonts,
-  registerEmbeddedFonts,
+  type ModelSource,
   type WorkerLike,
-  type FontPreloadEntry,
 } from '@silurus/ooxml-core';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
-import { PptxPresentation } from './presentation';
-import { loadEmbeddedFonts } from './embedded-fonts';
+let { PptxPresentation } = await import('./presentation');
+let { registerEmbeddedFonts } = await import('@silurus/ooxml-core');
+import type { PptxPresentation as Presentation } from './presentation';
+let { loadEmbeddedFonts } = await import('./embedded-fonts');
+// Font sources must come from the module instance the presentation uses
+// (`fonts` accepts only that instance's factory results).
+let { fontFiles, googleFonts } = await import('@silurus/ooxml-core/internal/font-sources');
 import type { PptxEmbeddedFontRef } from './worker-protocol';
+
+// No family is installed on the test host: every presence probe completes and
+// finds nothing (a real realm judges presence with the core route sentinels,
+// which need a Canvas this host lacks).
+vi.mock('@silurus/ooxml-core/internal/font-sources', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@silurus/ooxml-core/internal/font-sources')>();
+  const probe = async (families: readonly string[]) => ({
+    installed: new Set<string>(),
+    checked: new Set(families.map((family) => family.trim().toLowerCase())),
+  });
+  return {
+    ...original,
+    probeFontFamilyPresence: probe,
+    InstalledFamilyExclusion: class extends original.InstalledFamilyExclusion {
+      constructor(own?: ConstructorParameters<typeof original.InstalledFamilyExclusion>[0]) { super(own ?? probe); }
+    },
+  };
+});
 
 /**
  * `PptxPresentation.destroy()` tears the parser worker down via
@@ -52,6 +73,14 @@ const ORIG_FONTS = {
   Worker: G.Worker,
   location: G.location,
 };
+beforeEach(async () => {
+  vi.resetModules();
+  ({ PptxPresentation } = await import('./presentation'));
+  ({ registerEmbeddedFonts } = await import('@silurus/ooxml-core'));
+  ({ loadEmbeddedFonts } = await import('./embedded-fonts'));
+  ({ fontFiles, googleFonts } = await import('@silurus/ooxml-core/internal/font-sources'));
+});
+
 afterEach(() => {
   G.document = ORIG_FONTS.document;
   G.self = ORIG_FONTS.self;
@@ -79,13 +108,11 @@ function installFontFaceSet(): { added: FakeFace[] } {
   };
   G.FontFace = FakeFontFace;
   G.document = { fonts: set };
-  G.fetch = async () => ({ ok: true, text: async () => CSS });
+  // The stylesheet, and the face files the library fetches itself.
+  G.fetch = async (url: string) => ({ ok: true, status: 200, url, text: async () => CSS, arrayBuffer: async () => new Uint8Array(16).buffer });
   delete G.self;
   return { added };
 }
-const MAP: Record<string, FontPreloadEntry> = {
-  calibri: { url: 'https://fonts.googleapis.com/css2?family=Carlito', loadFamily: 'Carlito' },
-};
 
 describe('PptxPresentation.destroy() — rejects in-flight worker requests', () => {
   function makePresentation() {
@@ -98,7 +125,8 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
     // Fields destroy() clears after terminate(); undefined would throw.
     instance._rawParts = new BoundedRawPartCache({ maxEntries: 2, maxBytes: 1024 });
     instance._googleFontFaces = [];
-    instance._officeFontLoads = new Map();
+    instance._familyPresence = new Map();
+    instance._symbolSentinels = new Map();
     instance._embeddedFontFaces = [];
     instance._layoutWaiters = new Set();
     instance._layoutLifecycle = new ProgressiveLayoutLifecycle();
@@ -112,6 +140,16 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
     pres.destroy();
     expect(worker.terminated).toBe(true);
     await expect(inFlight).rejects.toThrow(/terminated/i);
+  });
+
+  it('disposes the symbol oracle cache that render contexts may still hold', () => {
+    const { pres } = makePresentation();
+    const instance = pres as unknown as Record<string, unknown>;
+    const cache = { oracleFor: vi.fn(), dispose: vi.fn() };
+    instance._symbolFaces = cache;
+    pres.destroy();
+    expect(cache.dispose).toHaveBeenCalledTimes(1);
+    expect(instance._symbolFaces).not.toBe(cache);
   });
 
   it('is safe to call destroy() twice', () => {
@@ -140,9 +178,9 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
     });
     instance._slides = { withSlide, clear: vi.fn() };
     const loadRoutes = vi.spyOn(pres as unknown as {
-      _officeRoutesForRequests(requests: unknown[], set: FontFaceSet | null): Promise<object>;
-    }, '_officeRoutesForRequests').mockResolvedValue({});
-    const rendering = (pres as unknown as PptxPresentation).renderSlide({} as HTMLCanvasElement, 0);
+      _installedFamiliesFor(families: string[], set: FontFaceSet | null): Promise<string[]>;
+    }, '_installedFamiliesFor').mockResolvedValue([]);
+    const rendering = (pres as unknown as Presentation).renderSlide({} as HTMLCanvasElement, 0);
     await Promise.resolve();
     pres.destroy();
     releaseSlide?.();
@@ -160,7 +198,7 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
         _parse(
           buffer: ArrayBuffer,
           resourcePolicy: object,
-          useGoogleFonts?: boolean,
+          fonts?: unknown,
           timeoutMs?: number,
         ): Promise<void>;
       },
@@ -168,6 +206,33 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
     ).mockRejectedValueOnce(failure);
 
     await expect(PptxPresentation.load(new ArrayBuffer(0))).rejects.toBe(failure);
+    expect(SilentWorker.instances).toHaveLength(1);
+    expect(SilentWorker.instances[0].terminated).toBe(true);
+  });
+
+  it('terminates an opened model-source worker when release throws after parse', async () => {
+    G.Worker = SilentWorker;
+    G.location = { href: 'http://localhost/' };
+    const failure = new Error('release failed');
+    const release = vi.fn(() => { throw failure; });
+    const source: ModelSource<'pptx'> = {
+      target: 'pptx',
+      claim: () => true,
+      beginLoad: () => ({
+        module: {
+          protocol: 'ooxml-model-source-module/v2',
+          target: 'pptx', moduleUrl: 'https://example.test/source.mjs', config: {},
+        },
+        release,
+      }),
+    };
+    vi.spyOn(PptxPresentation.prototype as unknown as {
+      _parse(buffer: ArrayBuffer, resourcePolicy: object): Promise<void>;
+    }, '_parse').mockResolvedValueOnce(undefined);
+
+    await expect(PptxPresentation.load(new ArrayBuffer(0), { legacyPpt: source }))
+      .rejects.toBe(failure);
+    expect(release).toHaveBeenCalledOnce();
     expect(SilentWorker.instances).toHaveLength(1);
     expect(SilentWorker.instances[0].terminated).toBe(true);
   });
@@ -181,7 +246,7 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
         _parse(
           buffer: ArrayBuffer,
           resourcePolicy: object,
-          useGoogleFonts?: boolean,
+          fonts?: unknown,
           timeoutMs?: number,
         ): Promise<void>;
       },
@@ -205,7 +270,7 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
         _parse(buffer: ArrayBuffer, resourcePolicy: object): Promise<void>;
       },
       '_parse',
-    ).mockImplementationOnce(async function (this: PptxPresentation) {
+    ).mockImplementationOnce(async function (this: Presentation) {
       const embeddedFonts: PptxEmbeddedFontRef[] = [{
         fontName: 'Main Deck Font',
         style: 'regular' as const,
@@ -242,18 +307,18 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
     expect(added).toHaveLength(0);
   });
 
-  it('does not request remote fonts when useGoogleFonts is false', async () => {
+  it('does not request remote fonts without font sources', async () => {
     G.Worker = SilentWorker;
     G.location = { href: 'http://localhost/' };
     installFontFaceSet();
-    const fetch = vi.fn(async () => ({ ok: true, text: async () => CSS }));
+    const fetch = vi.fn(async () => ({ ok: true, text: async () => CSS, arrayBuffer: async () => new Uint8Array(16).buffer }));
     G.fetch = fetch;
     vi.spyOn(
       PptxPresentation.prototype as unknown as {
         _parse(buffer: ArrayBuffer, resourcePolicy: object): Promise<void>;
       },
       '_parse',
-    ).mockImplementationOnce(async function (this: PptxPresentation) {
+    ).mockImplementationOnce(async function (this: Presentation) {
       (this as unknown as { _preflight: object })._preflight = {
         slideCount: 0,
         slideWidth: 914400,
@@ -271,22 +336,23 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
 
     const presentation = await PptxPresentation.load(new ArrayBuffer(0), {
       mode: 'main',
-      useGoogleFonts: false,
     });
 
     expect(fetch).not.toHaveBeenCalled();
     presentation.destroy();
   });
 
-  it('terminates directly when construction fails before the factory owns an instance', async () => {
+  it('starts no worker when the WASM URL cannot be resolved', async () => {
     G.Worker = SilentWorker;
     G.location = { href: 'not a valid base URL' };
 
     await expect(
       PptxPresentation.load(new ArrayBuffer(0), { wasmUrl: 'relative.wasm' }),
     ).rejects.toThrow();
-    expect(SilentWorker.instances).toHaveLength(1);
-    expect(SilentWorker.instances[0].terminated).toBe(true);
+    // The WASM URL names the worker's recycling pool (core
+    // recycling-pool.ts), so an unresolvable one fails before any worker
+    // starts: nothing is left to terminate.
+    expect(SilentWorker.instances).toHaveLength(0);
   });
 
   it('rejects invalid resource options before fetch or worker creation', async () => {
@@ -307,17 +373,56 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
   // `_googleFontFaces = []`, so they never exercise the unload branch — a dropped
   // call (or a wrong field name) would go unnoticed. Preload a real face through
   // core, hand it to the deck, then assert destroy() removes it and clears the array.
-  it('destroy() releases the deck’s Google fonts from the FontFaceSet', async () => {
+  it('destroy() releases the deck’s font-source faces from the FontFaceSet', async () => {
     const { added } = installFontFaceSet();
-    const held = await preloadGoogleFonts(['Calibri'], MAP);
-    expect(added).toHaveLength(1); // the web font is in the shared set
-
     const { pres } = makePresentation();
-    (pres as unknown as { _googleFontFaces: FontFace[] })._googleFontFaces = held;
+    Object.assign(pres, { _fonts: [googleFonts()], _embeddedFontAliases: new Map() });
+    await (pres as unknown as {
+      _ensureFontSources(names: string[], facts: undefined, scalars: undefined): Promise<void>;
+    })._ensureFontSources(['Calibri'], undefined, undefined);
+    expect(added).toHaveLength(1);
     pres.destroy();
+    expect(added).toHaveLength(0);
 
-    expect(added).toHaveLength(0); // face left the set
-    expect((pres as unknown as { _googleFontFaces: FontFace[] })._googleFontFaces).toHaveLength(0);
+  });
+
+  it('never registers a source face for an installed authored family', async () => {
+    const { added } = installFontFaceSet();
+    for (const installed of [['arial'], []]) {
+      const { pres } = makePresentation();
+      const { PptxInstalledFamilies } = await import('./font-source-load.js');
+      Object.assign(pres, {
+        _fonts: [fontFiles({ faces: [{ family: 'Arial', url: 'https://app.example/arial.woff2' }] })],
+        _embeddedFontAliases: new Map(),
+        _installedFamilies: new PptxInstalledFamilies(async () => ({ installed: new Set(installed), checked: new Set(['arial']) })),
+      });
+      await (pres as unknown as {
+        _ensureFontSources(names: string[], facts: undefined, scalars: undefined): Promise<void>;
+      })._ensureFontSources(['Arial'], undefined, undefined);
+      expect(added).toHaveLength(installed.length ? 0 : 1);
+      pres.destroy();
+    }
+  });
+
+  it('destroy() drops the font-source descriptors and their bytes', async () => {
+    installFontFaceSet();
+    const { pres } = makePresentation();
+    const bytes = new ArrayBuffer(1 << 20);
+    Object.assign(pres, { _fonts: [fontFiles({ faces: [{ family: 'Deck Face', data: bytes }] })], _embeddedFontAliases: new Map() });
+    await (pres as unknown as {
+      _ensureFontSources(names: string[], facts: undefined, scalars: undefined): Promise<void>;
+    })._ensureFontSources(['Deck Face'], undefined, undefined);
+    pres.destroy();
+    // Nothing reachable from the destroyed presentation still holds the bytes.
+    const reachable = (root: unknown, seen = new Set<unknown>()): boolean => {
+      if (root === bytes) return true;
+      if (root === null || typeof root !== 'object' || seen.has(root)) return false;
+      seen.add(root);
+      if (root instanceof Map) return [...root.entries()].some(([key, value]) => reachable(key, seen) || reachable(value, seen));
+      if (root instanceof Set) return [...root].some((value) => reachable(value, seen));
+      return Object.values(root).some((value) => reachable(value, seen));
+    };
+    expect(reachable(pres)).toBe(false);
   });
 
   it('destroy() releases the deck’s embedded fonts from the FontFaceSet', async () => {
@@ -338,4 +443,47 @@ describe('PptxPresentation.destroy() — rejects in-flight worker requests', () 
     expect(added).toHaveLength(0);
     expect((pres as unknown as { _embeddedFontFaces: FontFace[] })._embeddedFontFaces).toHaveLength(0);
   });
+});
+
+
+it.each(['ordinary', 'selected-source'] as const)('filters ordinary Window preload and releases its retained rules (%s)', async (variant) => {
+  G.Worker = SilentWorker;
+  G.location = { href: 'http://localhost/' };
+  const { added } = installFontFaceSet();
+  G.fetch = vi.fn(async (url: string) => ({ ok: true, status: 200, url, text: async () => `
+    @font-face { font-family: Carlito; src: url(b.woff2); unicode-range: U+0042; }
+    @font-face { font-family: Carlito; src: url(a.woff2); unicode-range: U+0041; }
+  `, arrayBuffer: async () => new TextEncoder().encode(url).buffer }));
+  const loads: string[] = [];
+  G.FontFace = class {
+    readonly source: string;
+    // A fetched subset is registered from its bytes (the fake body names it).
+    constructor(public family: string, source: string | ArrayBuffer) {
+      this.source = typeof source === 'string' ? source : new TextDecoder().decode(source);
+    }
+    load() { loads.push(this.source); return Promise.resolve(this); }
+  };
+  vi.spyOn(PptxPresentation.prototype as unknown as {
+    _parse(buffer: ArrayBuffer, resourcePolicy: object): Promise<void>;
+  }, '_parse').mockImplementationOnce(async function (this: Presentation) {
+    (this as unknown as { _preflight: object })._preflight = {
+      slideCount: 0, slideWidth: 914400, slideHeight: 914400,
+      defaultTextColor: null, majorFont: 'Calibri', minorFont: null,
+      hlinkColor: null, folHlinkColor: null, embeddedFonts: [], slides: [],
+      fontPreloadNames: ['Calibri'], fontPreloadDemand: [65],
+    };
+  });
+  const source: ModelSource<'pptx'> = { target: 'pptx', claim: () => true, beginLoad: () => ({
+    module: { protocol: 'ooxml-model-source-module/v2', target: 'pptx', moduleUrl: 'https://example.test/source.mjs', config: {} },
+    release: () => undefined,
+  }) };
+  const presentation = await PptxPresentation.load(new ArrayBuffer(0), { fonts: [googleFonts()],
+    ...(variant === 'selected-source' ? { legacyPpt: source } : {}),
+  });
+  // Only the subset the demanded scalars cover is fetched and registered.
+  expect(added).toHaveLength(1);
+  // Of the source faces only the subset the demanded scalars cover loads.
+  expect(loads.filter((source) => !source.startsWith('local('))).toEqual([expect.stringContaining('a.woff2')]);
+  presentation.destroy();
+  expect(added).toHaveLength(0);
 });

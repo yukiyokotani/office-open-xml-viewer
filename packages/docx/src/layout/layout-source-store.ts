@@ -1,7 +1,7 @@
+import { japaneseOffOrdinarySource } from './kinsoku-off-edges.js';
 import type {
   BodyElement,
   DocNote,
-  DocRun,
   EmbeddedFontRef,
   SectionProps,
   TblpPr,
@@ -10,14 +10,27 @@ import type { BodyAcquisitionInputProjections } from './acquisition-input-projec
 import type { BodyLayoutInput } from './body-layout-input.js';
 import type { DocumentLayoutSettings } from '../layout-context.js';
 import type { ImageMetadataRecord, MathOccurrence } from './resources.js';
+import { mathDrawingKeys } from './math-drawings.js';
 import type { PaintResourceDescriptor, PaintResourceRegistry, SourceRef } from './types.js';
-import type { ParagraphAcquisitionInput } from './text.js';
+import type { ParagraphAcquisitionInput, ParagraphLayoutSource } from './text.js';
 import type { DeepReadonly, ParsedUnsupportedTextBoxBlock } from './types.js';
-import { imageResourceKey, sourceKey } from './source-key.js';
+import { imageResourceKey, sourceKey, vmlPictureResourceKey, vmlStrokeResourceKey, vmlEdgeResourceKey } from './source-key.js';
 import { indexSealedPaintResourceDescriptors } from './paint-resources.js';
 import { sealPlainData } from './plain-data.js';
 import {
+  isReservedNoteSeparatorInstance,
+  reservedNoteSeparatorRole,
+} from './reserved-note-separators.js';
+import {
+  isAcquiredNoteSeparatorStoryRuns,
+  isNoteSeparatorMarkerRun,
+  isSelectedNoteSeparatorInstance,
+  selectedContinuationNoticeSource,
+  selectedNoteSeparatorSource,
+} from './selected-note-separators.js';
+import {
   projectTableColumnLayoutInput,
+  projectEffectiveTablePreferredWidthPt,
   type TableLayoutSource,
   type TableSourceAcquisitionInput,
 } from './table-source-acquisition.js';
@@ -63,21 +76,41 @@ export interface LayoutSourceAcquisitionFacts {
 export interface LayoutSourceFontFacts {
   readonly familyClasses: Readonly<Record<string, string>>;
   readonly familyPitches: Readonly<Record<string, string>>;
+  /** §17.8.3.13 PANOSE-1 per font-table name; absent in hand-built sources. */
+  readonly familyPanoses?: Readonly<Record<string, string>>;
+  /** §17.8.3.20 `w:sig@csb0` per font-table name; absent in hand-built sources. */
+  readonly familyCodePages?: Readonly<Record<string, string>>;
+  /** §17.8.3.1 `w:altName` names per primary font-table name, in authored
+   * order; absent when the document declares none. */
+  readonly familyAltNames?: Readonly<Record<string, readonly string[]>>;
   readonly majorFamily: string | null;
   readonly minorFamily: string | null;
   readonly embeddedFonts: readonly EmbeddedFontRef[];
   readonly renderedFamilies: readonly string[];
   readonly scriptCjkLanguage?: import('@silurus/ooxml-core').CjkLang | null;
-  readonly preloadNames: readonly (string | null | undefined)[];
   readonly defaultBodyFontSizePt: number;
+  /** Producer line boxes (DocumentSettings.__plainFontLineBoxes). */
+  readonly plainLineBoxes?: boolean;
+  /** Producer line boxes (DocumentSettings.__libreOfficeLineBoxes). */
+  readonly libreOfficeLineBoxes?: boolean;
+  /** DocumentSettings.__libreOfficeMsWordGridMetrics. */
+  readonly libreOfficeMsWordGridMetrics?: boolean;
+  /** Lines leave out the line gap (DocxCompatProfile.leavesOutLineGap, or
+   * DocumentSettings.__libreOfficeNoExternalLeading). */
+  readonly noExternalLeading?: boolean;
 }
 
 export interface LayoutBlockRepository {
   readonly body: readonly LayoutStoryBlock[];
   readonly footnotes: readonly LayoutStoryNote[];
   readonly endnotes: readonly LayoutStoryNote[];
+  /** Registered reserved separator roots; never numbered notes. */
+  readonly reservedNoteRoots: readonly SourceRef[];
   readonly sources: readonly SourceRef[];
+  /** The block at `source`, which has to be there. */
   resolve(source: SourceRef): LayoutFlowBlock;
+  /** The block at `source`, if it is one: a marker between blocks is not. */
+  find(source: SourceRef): LayoutFlowBlock | undefined;
   storyRoot(source: SourceRef): readonly LayoutStoryBlock[];
 }
 
@@ -87,10 +120,18 @@ export interface FatalParseFact {
 }
 
 export interface LayoutSourceDocumentFacts {
+  readonly hasCustomKinsokuRules?: true;
   readonly kinsoku: Readonly<{
     enabled: boolean;
     lineStartForbidden: readonly number[];
     lineEndForbidden: readonly number[];
+    spacedLineStartForbidden?: readonly number[];
+    spacedLineEndForbidden?: readonly number[];
+  }>;
+  /** DocumentLayoutSettings.establishedKinsoku, its sets spelled out. */
+  readonly establishedKinsoku?: Readonly<{
+    kinsoku: Readonly<{ enabled: boolean; lineStartForbidden: readonly number[]; lineEndForbidden: readonly number[] }>;
+    hasCustomKinsokuRules?: true;
   }>;
   readonly defaultTabPt: number;
   readonly characterSpacingControl?: string;
@@ -114,6 +155,18 @@ export interface LayoutSourceStoreInput {
   readonly paintDescriptors: readonly PaintResourceDescriptor[];
   readonly hasPaginationFields: boolean;
   readonly requiresDomVerticalGlyphLayout: boolean;
+  /** Whether any text names a §17.3.2.20 run language (run-language-
+   * capability.ts). False: no run language is ever judged, so the text
+   * service keeps the measurer identity and work of untagged text. */
+  readonly carriesRunLanguage?: boolean;
+  /** Paragraphs with a reference field (reference-fields.ts); absent when the
+   * document has none. */
+  readonly referenceParagraphs?: readonly SourceRef[];
+  /** With referenceParagraphs: the bookmarks of the body in source order, by
+   * the paragraph that holds them or follows them. */
+  readonly bookmarkParagraphs?: readonly Readonly<{ source: SourceRef; names: readonly string[] }>[];
+  /** The styles that a STYLEREF field of a header or footer can name. */
+  readonly styleReferences?: readonly string[];
   readonly fatalParse: FatalParseFact | null;
 }
 
@@ -124,6 +177,10 @@ export interface LayoutSourceStoreInput {
  * snapshot, so later public-model mutation cannot alter layout or paint facts.
  */
 export interface LayoutSourceStore extends Readonly<Omit<LayoutSourceStoreInput, 'blockRepository' | 'acquisitionFacts' | 'paintDescriptors' | 'documentLayoutFacts'>> {
+  /** Conservative library capability, not an OOXML wrap rule. Computed once
+   * from every sealed story so a later/page-owned anchor cannot change native
+   * segment topology when an earlier paragraph resumes on another page. */
+  readonly nativeUnitBodyBandHasFloatingSource: boolean;
   readonly blocks: LayoutBlockRepository;
   readonly acquisition: LayoutSourceAcquisition;
   readonly paintResources: PaintResourceRegistry;
@@ -163,10 +220,112 @@ function assertExactMembership(
   }
 }
 
+/** Canonical reserved and ordinary DOCX separator definitions must together
+ * name exactly the registered reserved roots, and their paragraph/control refs
+ * must resolve to the participants acquired for them. Raw parser wire is never
+ * sealed. */
+function validateReservedNoteSeparatorRoles(
+  input: BodyLayoutInput,
+  blocks: LayoutBlockRepository,
+): void {
+  const settings = input.noteLayoutSettings;
+  if (settings?.reservedSeparators !== undefined || settings?.footnoteSeparatorParagraphs !== undefined
+    || settings?.endnoteSeparatorParagraphs !== undefined
+    || settings?.footnoteContinuationNoticeParagraphs !== undefined) {
+    throw new TypeError('Note separator wire must be normalized before sealing');
+  }
+  const defined = new Set<string>();
+  for (const kind of ['footnote', 'endnote'] as const) {
+    const stories = kind === 'footnote' ? settings?.footnoteSeparatorStories : settings?.endnoteSeparatorStories;
+    if (stories && settings?.reservedSeparatorRoles?.[kind]) {
+      throw new TypeError(`Native and DOCX ${kind} separator stories cannot both be sealed`);
+    }
+    for (const [role, definition] of Object.entries(stories ?? {})) {
+      if (role !== 'separator' && role !== 'continuationSeparator') {
+        throw new TypeError(`Invalid note separator story definition: ${role}`);
+      }
+      const mode = kind === 'endnote'
+        ? role === 'separator' ? settings?.endnoteSeparator : settings?.endnoteContinuationSeparator
+        : role === 'separator' ? settings?.footnoteSeparator : settings?.footnoteContinuationSeparator;
+      const root = selectedNoteSeparatorSource(role, [], kind);
+      const count = definition?.paragraphCount;
+      const markerIndex = definition?.paragraph.path[0];
+      if (!definition || definition.role !== role || sourceKey(definition.root) !== sourceKey(root)
+        || !Number.isSafeInteger(count) || count! < 1 || definition.paragraph.path.length !== 1
+        || !Number.isSafeInteger(markerIndex) || markerIndex! < 0 || markerIndex! >= count!
+        || sourceKey(definition.paragraph) !== sourceKey({ ...root, path: [markerIndex!] })
+        || (mode !== 'short' && mode !== 'full' && mode !== 'none')) {
+        throw new TypeError(`Invalid note separator story definition: ${kind}:${role}`);
+      }
+      defined.add(sourceKey(root));
+      const story = blocks.storyRoot(root);
+      const paragraph = blocks.resolve(definition.paragraph);
+      if (story.length !== count || story[markerIndex!] !== paragraph
+        || story.some((block) => block.type !== 'paragraph' || !isAcquiredNoteSeparatorStoryRuns(block.runs))
+        || story.some((block) => block !== paragraph && block.type === 'paragraph' && block.runs.some(isNoteSeparatorMarkerRun))) {
+        throw new TypeError(`Note separator story paragraph mismatch: ${sourceKey(root)}`);
+      }
+    }
+  }
+  const notice = settings?.footnoteContinuationNotice;
+  if (notice) {
+    if (settings?.reservedSeparatorRoles?.footnote) {
+      throw new TypeError('Native and DOCX footnote continuation notices cannot both be sealed');
+    }
+    const root = selectedContinuationNoticeSource();
+    const count = notice.paragraphCount;
+    if (notice.role !== 'continuationNotice' || sourceKey(notice.root) !== sourceKey(root)
+      || !Number.isSafeInteger(count) || count < 1 || notice.paragraph.hidden !== false || notice.rule !== undefined
+      || sourceKey(notice.paragraph.source) !== sourceKey(selectedContinuationNoticeSource([0]))) {
+      throw new TypeError('Invalid footnote continuation notice definition');
+    }
+    defined.add(sourceKey(root));
+    const story = blocks.storyRoot(root);
+    if (story.length !== count || story.some((block) => block.type !== 'paragraph')) {
+      throw new TypeError(`Footnote continuation notice paragraph mismatch: ${sourceKey(root)}`);
+    }
+  }
+  for (const kind of ['footnote', 'endnote'] as const) {
+    const definitions = settings?.reservedSeparatorRoles?.[kind];
+    if (!definitions) continue;
+    assertExactOwnKeys(definitions, ['separator', 'continuationSeparator', 'continuationNotice'],
+      'Reserved note separator definitions');
+    for (const [role, definition] of Object.entries(definitions)) {
+      const { root } = definition;
+      if (definition.role !== role || root.story !== kind || root.path.length !== 0
+        || reservedNoteSeparatorRole(root) !== role) {
+        throw new TypeError(`Invalid reserved note separator definition: ${kind}:${role}`);
+      }
+      defined.add(sourceKey(root));
+      const story = blocks.storyRoot(root);
+      const paragraph = definition.paragraph
+        ? blocks.resolve(definition.paragraph.source) : undefined;
+      if (definition.paragraph ? story.length !== 1 || story[0] !== paragraph || paragraph?.type !== 'paragraph'
+        || sourceKey(definition.paragraph.source) !== sourceKey({ ...root, path: [0] })
+        : story.length !== 0) {
+        throw new TypeError(`Reserved note separator paragraph mismatch: ${sourceKey(root)}`);
+      }
+      if (definition.rule) {
+        const control = paragraph?.type === 'paragraph' ? paragraph.runs[0] : undefined;
+        if (sourceKey(definition.rule.control) !== sourceKey({ ...root, path: [0, 0] })
+          || control?.type !== 'text' || control.noteSeparatorCharacter !== 'rule-control') {
+          throw new TypeError(`Reserved note separator control mismatch: ${sourceKey(root)}`);
+        }
+      }
+    }
+  }
+  assertExactMembership(
+    new Set(blocks.reservedNoteRoots.map(sourceKey)),
+    defined,
+    'Reserved note separator root',
+  );
+}
+
 function validateBodyLayoutSources(
   input: BodyLayoutInput,
   blocks: LayoutBlockRepository,
 ): void {
+  validateReservedNoteSeparatorRoles(input, blocks);
   const requireStory = (source: SourceRef | null): void => {
     if (!source) return;
     blocks.storyRoot(source);
@@ -211,6 +370,7 @@ function validateResourceManifests(
   mathOccurrences: readonly MathOccurrence[],
   imageMetadata: readonly ImageMetadataRecord[],
   paintDescriptors: readonly PaintResourceDescriptor[],
+  bodyLayoutInput: BodyLayoutInput,
 ): void {
   const imageKeys = new Set<string>();
   const imageKindByKey = new Map<string, 'image' | 'picture-bullet'>();
@@ -253,10 +413,22 @@ function validateResourceManifests(
           }
         }
       }
+      if (run.type === 'shape') for (const edge of run.vmlEdgeStrokes ?? []) {
+        if (edge.image) addImage(vmlEdgeResourceKey(runSource, edge.edge));
+      }
+      if (run.type === 'shape' && run.vmlStrokeFill) {
+        addImage(vmlStrokeResourceKey(runSource, run.vmlStrokeFill.imagePath));
+      }
+      if (run.type === 'shape' && run.vmlPicture) {
+        addImage(vmlPictureResourceKey(runSource, run.vmlPicture.imagePath));
+      }
       if (run.type === 'shape' && run.fill?.fillType === 'image') {
         addImage(imageResourceKey(runSource, run.fill.imagePath));
       }
     });
+  }
+  for (const fill of bodyLayoutInput.pageBackground?.fills ?? []) {
+    if (fill.kind === 'image') for (const resource of fill.resources) addImage(resource.resourceKey);
   }
   const metadataKeys = new Set(imageMetadata.map((record) => record.resourceKey));
   if (metadataKeys.size !== imageMetadata.length) throw new TypeError('Duplicate image metadata resource');
@@ -272,6 +444,7 @@ function validateResourceManifests(
   }
   assertExactMembership(occurrenceKeys, mathKeys, 'Math occurrence');
 
+  const drawingKeys = new Set(mathOccurrences.flatMap(mathDrawingKeys));
   const paintKeys = new Set<string>();
   const paintImageKeys = new Set<string>();
   const paintChartKeys = new Set<string>();
@@ -290,10 +463,10 @@ function validateResourceManifests(
       paintMathKeys.add(descriptor.resourceKey);
     }
   }
-  assertExactMembership(paintKeys, new Set([...imageKeys, ...chartKeys, ...mathKeys]), 'Paint resource');
+  assertExactMembership(paintKeys, new Set([...imageKeys, ...chartKeys, ...drawingKeys]), 'Paint resource');
   assertExactMembership(paintImageKeys, imageKeys, 'Image paint resource');
   assertExactMembership(paintChartKeys, chartKeys, 'Chart paint resource');
-  assertExactMembership(paintMathKeys, mathKeys, 'Math paint resource');
+  assertExactMembership(paintMathKeys, drawingKeys, 'Math paint resource');
 }
 
 function sealLayoutSourceStoreWithBody(
@@ -316,6 +489,7 @@ function sealLayoutSourceStoreWithBody(
     ['body blocks', blocks.body],
     ['footnotes', blocks.footnotes],
     ['endnotes', blocks.endnotes],
+    ['reserved note roots', blocks.reservedNoteRoots],
     ['acquisition facts', input.acquisitionFacts],
     ['paragraph facts', input.acquisitionFacts.paragraphs],
     ['table facts', input.acquisitionFacts.tables],
@@ -328,6 +502,13 @@ function sealLayoutSourceStoreWithBody(
   ] as const) {
     if (!Object.isFrozen(value)) throw new TypeError(`Layout source ${label} must be sealed`);
   }
+  // The model adapter seals only its complete canonical graph. Pull transport
+  // drains through the terminal `complete` envelope before invoking that same
+  // adapter (materializeDocumentPullAdapterSession / render worker). Progressive
+  // pagination therefore cannot add a future anchor to this sealed source.
+  let nativeUnitBodyBandHasFloatingSource = false;
+  let rootParagraphOffSources: WeakSet<ParagraphLayoutSource> | undefined;
+  let japaneseOffSources: WeakMap<ParagraphLayoutSource, boolean> | undefined;
   const paragraphBySource = new Map<string, LayoutParagraphAcquisitionFact>();
   for (const fact of input.acquisitionFacts.paragraphs) {
     assertExactOwnKeys(fact, [
@@ -336,6 +517,17 @@ function sealLayoutSourceStoreWithBody(
     const key = sourceKey(fact.source);
     if (paragraphBySource.has(key)) throw new TypeError(`Duplicate paragraph acquisition source: ${key}`);
     paragraphBySource.set(key, fact);
+    const paragraph = blocks.resolve(fact.source);
+    if (paragraph.type === 'paragraph' && paragraph.kinsoku === false
+      && fact.source.story === 'body' && fact.source.storyInstance === 'body' && fact.source.path.length === 1) {
+      (rootParagraphOffSources ??= new WeakSet()).add(paragraph);
+    }
+    if (paragraph.type === 'paragraph' && (paragraph.framePr !== undefined
+      || fact.publicAnchorBridges.some(bridge => bridge !== null)
+      || paragraph.runs.some(run => run.type === 'anchorHost'
+        || ('anchorAcquisitionInput' in run && run.anchorAcquisitionInput !== undefined)))) {
+      nativeUnitBodyBandHasFloatingSource = true;
+    }
   }
   const tableSourceKeys = new Set<string>();
   const tableByIdentity = new WeakMap<TableLayoutSource, LayoutTableAcquisitionFact>();
@@ -347,6 +539,9 @@ function sealLayoutSourceStoreWithBody(
     const table = blocks.resolve(fact.source);
     if (table.type !== 'table') throw new TypeError('Table acquisition fact must identify a table');
     tableByIdentity.set(table, fact);
+    if (!fact.input.format.ordinaryFlow || fact.input.format.positioning !== null) {
+      nativeUnitBodyBandHasFloatingSource = true;
+    }
   }
   for (const source of blocks.sources) {
     const block = blocks.resolve(source);
@@ -364,6 +559,7 @@ function sealLayoutSourceStoreWithBody(
     input.mathOccurrences,
     input.imageMetadata,
     input.paintDescriptors,
+    bodyLayoutInput,
   );
   const numberingMarkers = new WeakMap<object, Map<number, NonNullable<ParagraphAcquisitionInput['numberingMarkerShapeInput']>>>();
   for (const fact of input.acquisitionFacts.paragraphs) {
@@ -400,10 +596,20 @@ function sealLayoutSourceStoreWithBody(
     paragraphMarkShapeInput(paragraph) {
       return paragraph.paragraphMarkShapeInput;
     },
+    tableSourceAcquisitionInput(table) {
+      const fact = tableByIdentity.get(table);
+      if (!fact) throw new Error('Unknown table acquisition input');
+      return fact.input;
+    },
     tableFormatInput(table) {
       const fact = tableByIdentity.get(table);
       if (!fact) throw new Error('Unknown table acquisition input');
       return fact.input.format;
+    },
+    effectiveTablePreferredWidthPt(table, availableWidthPt) {
+      const fact = tableByIdentity.get(table);
+      if (!fact) throw new Error('Unknown table acquisition input');
+      return projectEffectiveTablePreferredWidthPt(fact.input, availableWidthPt);
     },
     tableColumnLayoutInput(table, availableWidthPt, intrinsicWidths, maximumWidthPt) {
       const fact = tableByIdentity.get(table);
@@ -411,7 +617,7 @@ function sealLayoutSourceStoreWithBody(
       return projectTableColumnLayoutInput(
         fact.input,
         availableWidthPt,
-        (rowIndex, cellIndex) => intrinsicWidths(table.rows[rowIndex]!.cells[cellIndex]!),
+        (rowIndex, cellIndex, preferredWidth) => intrinsicWidths(table.rows[rowIndex]!.cells[cellIndex]!, preferredWidth),
         maximumWidthPt,
       );
     },
@@ -464,15 +670,47 @@ function sealLayoutSourceStoreWithBody(
     });
     return Object.freeze(view) as unknown as Set<number>;
   };
+  const { establishedKinsoku: establishedFacts, ...documentFacts } = input.documentLayoutFacts;
   const documentLayoutSettings: DocumentLayoutSettings = Object.freeze({
-    ...input.documentLayoutFacts,
+    ...documentFacts,
+    // Complete canonical facts are sealed before pagination. Reuse the once-
+    // owned float result; no prefix publication or additional document scan.
+    ...(rootParagraphOffSources && !nativeUnitBodyBandHasFloatingSource ? {
+      paragraphOffBodySource: (paragraph: ParagraphLayoutSource) => {
+        if (!rootParagraphOffSources?.has(paragraph)) return false;
+        japaneseOffSources ??= new WeakMap();
+        const retained = japaneseOffSources.get(paragraph);
+        if (retained !== undefined) return retained;
+        const admitted = japaneseOffOrdinarySource(paragraph,
+          documentFacts.compat.cjkClosingMarkHangProfile === 'mode15');
+        japaneseOffSources.set(paragraph, admitted);
+        return admitted;
+      },
+    } : {}),
     kinsoku: Object.freeze({
       enabled: input.documentLayoutFacts.kinsoku.enabled,
       lineStartForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.lineStartForbidden),
       lineEndForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.lineEndForbidden),
+      ...(input.documentLayoutFacts.kinsoku.spacedLineStartForbidden ? {
+        spacedLineStartForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.spacedLineStartForbidden),
+      } : {}),
+      ...(input.documentLayoutFacts.kinsoku.spacedLineEndForbidden ? {
+        spacedLineEndForbidden: immutableNumberSet(input.documentLayoutFacts.kinsoku.spacedLineEndForbidden),
+      } : {}),
     }),
+    ...(establishedFacts ? {
+      establishedKinsoku: Object.freeze({
+        ...establishedFacts,
+        kinsoku: Object.freeze({
+          enabled: establishedFacts.kinsoku.enabled,
+          lineStartForbidden: immutableNumberSet(establishedFacts.kinsoku.lineStartForbidden),
+          lineEndForbidden: immutableNumberSet(establishedFacts.kinsoku.lineEndForbidden),
+        }),
+      }),
+    } : {}),
   });
   const store = Object.freeze({
+    nativeUnitBodyBandHasFloatingSource,
     blocks,
     bodyLayoutInput,
     section: input.section,
@@ -483,6 +721,10 @@ function sealLayoutSourceStoreWithBody(
     imageMetadata: input.imageMetadata,
     hasPaginationFields: input.hasPaginationFields,
     requiresDomVerticalGlyphLayout: input.requiresDomVerticalGlyphLayout,
+    ...(input.carriesRunLanguage !== undefined ? { carriesRunLanguage: input.carriesRunLanguage } : {}),
+    ...(input.referenceParagraphs ? { referenceParagraphs: input.referenceParagraphs } : {}),
+    ...(input.bookmarkParagraphs ? { bookmarkParagraphs: input.bookmarkParagraphs } : {}),
+    ...(input.styleReferences ? { styleReferences: input.styleReferences } : {}),
     fatalParse: input.fatalParse,
     acquisition,
     paintResources: indexSealedPaintResourceDescriptors(input.paintDescriptors),
@@ -506,6 +748,13 @@ export interface LayoutBlockRepositoryInput {
   }>[];
   readonly footnotes: readonly LayoutStoryNote[];
   readonly endnotes: readonly LayoutStoryNote[];
+  /** Closed reserved separator roots (`footnote`/`endnote` kinds,
+   * `reserved:*` instances) and ordinary DOCX selected footnote story roots
+   * (`selected:*`), registered once per document. */
+  readonly reservedNoteStories?: readonly Readonly<{
+    source: SourceRef;
+    body: readonly LayoutStoryBlock[];
+  }>[];
 }
 
 function storyKey(source: Pick<SourceRef, 'story' | 'storyInstance'>): string {
@@ -534,15 +783,34 @@ export function createLayoutBlockRepository(
     const result = new Map<string, readonly LayoutStoryBlock[]>();
     for (const note of notes) {
       if (result.has(note.id)) throw new TypeError(`Duplicate ${kind} story source: ${note.id}`);
+      // The reserved namespaces are closed: never shadow a numbered note body.
+      if (isReservedNoteSeparatorInstance(note.id) || isSelectedNoteSeparatorInstance(note.id)) {
+        throw new TypeError(`${kind} ${note.id} collides with a reserved note separator story`);
+      }
       result.set(note.id, note.content);
     }
     return result;
   };
   const footnotes = noteMap(input.footnotes, 'footnote');
   const endnotes = noteMap(input.endnotes, 'endnote');
+  const reservedInput = input.reservedNoteStories ?? [];
+  sealPlainData(reservedInput, 'layout source reserved note stories');
+  const reserved = new Map<string, readonly LayoutStoryBlock[]>();
+  for (const { source, body } of reservedInput) {
+    if (source.path.length !== 0 || (source.story !== 'footnote' && source.story !== 'endnote')
+      || !(isReservedNoteSeparatorInstance(source.storyInstance)
+        || isSelectedNoteSeparatorInstance(source.storyInstance))) {
+      throw new TypeError(`Unsupported reserved note story source: ${storyKey(source)}`);
+    }
+    const key = storyKey(source);
+    if (reserved.has(key)) throw new TypeError(`Duplicate reserved note story source: ${key}`);
+    reserved.set(key, body);
+  }
   const storyRoot = (source: SourceRef): readonly LayoutStoryBlock[] => {
     if (source.path.length !== 0) throw new Error('Story lookup requires a root-only source');
     if (source.story === 'body' && source.storyInstance === 'body') return input.body;
+    const reservedBody = reserved.get(storyKey(source));
+    if (reservedBody) return reservedBody;
     if (source.story === 'footnote') {
       const body = footnotes.get(source.storyInstance);
       if (body) return body;
@@ -575,16 +843,19 @@ export function createLayoutBlockRepository(
   for (const { source, body } of input.stories) indexBody(body, source);
   for (const note of input.footnotes) indexBody(note.content, { story: 'footnote', storyInstance: note.id, path: [] });
   for (const note of input.endnotes) indexBody(note.content, { story: 'endnote', storyInstance: note.id, path: [] });
+  for (const { source, body } of reservedInput) indexBody(body, source);
   return Object.freeze({
     body: input.body,
     footnotes: input.footnotes,
     endnotes: input.endnotes,
+    reservedNoteRoots: Object.freeze(reservedInput.map(({ source }) => source)),
     sources: Object.freeze(indexedSources),
     resolve(source: SourceRef) {
       const block = blocks.get(sourceKey(source));
       if (!block) throw new Error(`Unknown block source: ${sourceKey(source)}`);
       return block;
     },
+    find: (source: SourceRef) => blocks.get(sourceKey(source)),
     storyRoot,
   });
 }

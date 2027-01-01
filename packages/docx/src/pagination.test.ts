@@ -164,7 +164,7 @@ function inlineChartRun(widthPt: number, heightPt: number): DocRun {
 
 /** A single-column block table whose rows each have a fixed `exact` height (pt),
  *  so its measured height is deterministic and independent of cell-content
- *  measurement (resolveTableRowHeights short-circuits on rowHeightRule="exact"). */
+ *  measurement (an exact rowHeightRule short-circuits it). */
 function fixedTable(rowHeightsPt: number[]): BodyElement {
   const rows: DocTableRow[] = rowHeightsPt.map((hPt) => ({
     cells: [
@@ -1183,34 +1183,27 @@ describe('layoutPages — mid-page split of rows with vMerge restart cells (§17
 
   it('re-derives the span extension once after the split (no double counting)', () => {
     // ECMA-376 §17.4.84: restart content 200pt, normal cell 80pt (4
-    // lines), two 20pt continue rows, 100pt page body. The ORIGINAL heights
-    // resolver extended the merge-END row by 200 − (80+20+20) = 80pt; after
-    // the split that extension must be RE-DERIVED against the remaining
-    // restart content, not left in place while the pieces also carry the
-    // fitted content — the double count overflowed the body band and leaked
-    // an extra page.
+    // lines), two 20pt continue rows, 100pt page body. The merge-END row is
+    // extended by 200 − (80+20+20) = 80pt; after the split that extension
+    // must be RE-DERIVED against the remaining restart content, or the page
+    // charges it twice. By WORD_MERGED_CELL_PAGE_CUT rows 0 and 1 fill the
+    // first page beside five labels, and row 2 holds the other five.
     const pages = layoutPages([restartSpanTable(10)], section(), makeCtx());
     const tables = pages.map(retainedTableOn).filter((table) => table !== undefined);
 
-    // Every page's table charges at most the 100pt body band.
-    for (const table of tables) {
-      expect(table.fragment.flowBounds.heightPt).toBeLessThanOrEqual(100 + 1e-6);
-    }
+    // Every page's table charges the 100pt body band once.
+    expect(tables.map((table) => table.fragment.flowBounds.heightPt)).toEqual([100, 100]);
 
-    // Stable source block/line ranges prove that every label paragraph and
-    // content line is owned by exactly one retained fragment.
-    const labelBlocks = tables.flatMap((table) => table.fragment.rows)
-      .filter((row) => row.logicalRowIndex === 0)
-      .flatMap((row) => sourceBlockIndices(row.cells[0]));
-    expect(labelBlocks).toEqual(Array.from({ length: 10 }, (_v, index) => index));
-    const coveredLines = tables.flatMap((table) => table.fragment.rows)
-      .filter((row) => row.logicalRowIndex === 0)
-      .flatMap((row) => paragraphRanges(row.cells[1]))
-      .flatMap((range) => Array.from(
-        { length: range.lineEnd - range.lineStart },
-        (_v, offset) => range.lineStart + offset,
-      ));
-    expect(coveredLines).toEqual([0, 1, 2, 3]);
+    // Stable source block indices prove that every label paragraph is owned by
+    // exactly one retained fragment, and the first row is not split.
+    expect(tables.map((table) => table.fragment.rows.map((row) => [
+      row.logicalRowIndex, sourceBlockIndices(row.cells[0]),
+    ]))).toEqual([
+      [[0, [0, 1, 2, 3, 4]], [1, []]],
+      [[2, [5, 6, 7, 8, 9]]],
+    ]);
+    expect(tables[0]!.fragment.rows[0]!.cells[1]!.contentRanges)
+      .toEqual([{ kind: 'whole', blockIndex: 0 }]);
   });
 
   it('preserves center vAlign on every retained piece of a split restart cell', () => {
@@ -1783,6 +1776,21 @@ describe('layoutPages — explicit column break (§17.3.1.20)', () => {
     expect(colOf(paras[1])).toBe(1);
   });
 
+  // §17.3.1.23: the parser carries pageBreakBefore of a paragraph whose first
+  // content is a column break as that paragraph's own transition
+  // (`__pageBreakBefore`), satisfied by an empty page start.
+  it('adds no page for a leading pageBreakBefore column break at the document start', () => {
+    const pageBreakBefore = { type: 'pageBreak', origin: 'authored', __pageBreakBefore: true } as unknown as BodyElement;
+    const atStart = layoutPages([pageBreakBefore, colBreak(), para({ text: 'b', fontSize: 20 })], twoCol(), makeCtx());
+    expect(atStart.length).toBe(1);
+    expect(colOf(atStart[0].layers.body.filter((e) => e.kind === 'paragraph')[0])).toBe(1);
+    const afterText = layoutPages([para({ text: 'a', fontSize: 20 }), pageBreakBefore, colBreak(),
+      para({ text: 'b', fontSize: 20 })], twoCol(), makeCtx());
+    expect(afterText.length).toBe(2);
+    expect(textOf(afterText[1].layers.body[0])).toBe('b');
+    expect(colOf(afterText[1].layers.body[0])).toBe(1);
+  });
+
   it('a column break in the LAST column moves to the next page (column 0)', () => {
     const body = [
       para({ text: 'a', fontSize: 20 }),
@@ -1799,7 +1807,9 @@ describe('layoutPages — explicit column break (§17.3.1.20)', () => {
     expect(colOf(pages[1].layers.body[0])).toBe(0); // c on page 2, column 0
   });
 
-  it('ignores a trailing column break when no following content exists', () => {
+  // Windows Word 16.0.20430 (#1896 control C4): the last-column break still
+  // starts a page, which stays empty at the end of the document.
+  it('starts an empty page for a last-column break that ends the document', () => {
     const body = [
       para({ text: 'a', fontSize: 20 }),
       colBreak(),
@@ -1807,14 +1817,17 @@ describe('layoutPages — explicit column break (§17.3.1.20)', () => {
       colBreak(),
     ];
     const pages = layoutPages(body, twoCol(), makeCtx());
-    expect(pages.length).toBe(1);
+    expect(pages.length).toBe(2);
     const paras = pages[0].layers.body.filter((e) => e.kind === 'paragraph');
     expect(paras.map(textOf)).toEqual(['a', 'b']);
     expect(colOf(paras[0])).toBe(0);
     expect(colOf(paras[1])).toBe(1);
   });
 
-  it('ignores a terminal last-column break before a hard page boundary', () => {
+  // ECMA-376 §17.18.4: a column break in the last column moves to the next
+  // page even when only a hard page boundary follows (Windows Word 16.0.20430,
+  // #1896 control C1: an empty page 2 precedes the page break's content).
+  it('advances a terminal last-column break to a new page before a hard page boundary', () => {
     const body = [
       para({ text: 'a', fontSize: 20 }),
       colBreak(),
@@ -1825,9 +1838,9 @@ describe('layoutPages — explicit column break (§17.3.1.20)', () => {
     ];
     const pages = layoutPages(body, twoCol(), makeCtx());
 
-    expect(pages).toHaveLength(2);
+    expect(pages).toHaveLength(3);
     expect(pages[0].layers.body.map(textOf)).toEqual(['a', 'b']);
-    expect(pages[1].layers.body.map(textOf)).toEqual(['c']);
+    expect(pages[2].layers.body.map(textOf)).toEqual(['c']);
   });
 });
 
@@ -2331,5 +2344,96 @@ describe('layoutPages — vanished (hidden) empty-paragraph mark collapse (§17.
     // Not a tautology: three non-vanished empties push the fifth visible past the
     // first page.
     expect(withOrdinaryEmpties.length).toBeGreaterThan(1);
+  });
+
+  // WORD_HIDDEN_PARAGRAPH_UNJOINABLE_PAGE_BREAK: a run of hidden paragraphs
+  // that cannot join its successor (a table or a framed paragraph) keeps one
+  // pageBreakBefore; every other hidden run drops it.
+  const hiddenWithPageBreak = (): BodyElement =>
+    ({ ...para({ markVanish: true }), pageBreakBefore: true } as BodyElement);
+  const framePr = (anchor: 'page' | 'margin' | 'text', dropCap = 'none') => ({
+    dropCap, lines: 1, wrap: 'none', hAnchor: anchor, vAnchor: anchor,
+    hRule: 'auto', hSpace: 0, vSpace: 0, w: 100, x: 20, y: 0,
+  });
+  const framed = (text: string, anchor: 'page' | 'margin' | 'text' = 'page'): BodyElement => ({
+    ...para({ text, fontSize: 20 }),
+    framePr: framePr(anchor),
+  } as BodyElement);
+  const pageOf = (pages: readonly LayoutPage[], text: string): number =>
+    pages.findIndex((page) => page.layers.body.some((el) => textOf(el) === text));
+
+  it('keeps the page break of a hidden paragraph followed by a framed paragraph', () => {
+    const pages = layoutPages(
+      [para({ text: 'a' }), hiddenWithPageBreak(), framed('framed'), para({ text: 'after' })],
+      section(),
+      makeCtx(),
+    );
+    expect(pages.length).toBe(2);
+    expect(pageOf(pages, 'a')).toBe(0);
+    expect(pageOf(pages, 'framed')).toBe(1);
+    expect(pageOf(pages, 'after')).toBe(1);
+  });
+
+  it.each(['margin', 'text'] as const)(
+    'keeps the page break of a hidden paragraph followed by a %s-anchored frame',
+    (anchor) => {
+      const pages = layoutPages(
+        [para({ text: 'a' }), hiddenWithPageBreak(), framed('framed', anchor), para({ text: 'after' })],
+        section(),
+        makeCtx(),
+      );
+      expect(pages.length).toBe(2);
+      expect(pageOf(pages, 'framed')).toBe(1);
+      expect(pageOf(pages, 'after')).toBe(1);
+    },
+  );
+
+  it('keeps the page break of any paragraph in a hidden run followed by a table', () => {
+    const pages = layoutPages(
+      [para({ text: 'a' }), para({ markVanish: true }), hiddenWithPageBreak(), fixedTable([20])],
+      section(),
+      makeCtx(),
+    );
+    expect(pages.length).toBe(2);
+    expect(retainedTableOn(pages[1]!)).toBeDefined();
+  });
+
+  it.each([
+    ['an ordinary paragraph', () => [hiddenWithPageBreak(), para({ text: 'b' })]],
+    ['another hidden paragraph, then an ordinary paragraph',
+      () => [hiddenWithPageBreak(), para({ markVanish: true }), para({ text: 'b' })]],
+    ['a drop-cap frame', () => [hiddenWithPageBreak(),
+      { ...para({ text: 'b' }), framePr: framePr('text', 'drop') } as BodyElement]],
+    ['a continuous section break, then a frame',
+      () => [hiddenWithPageBreak(), sectionBreak('continuous'), framed('framed')]],
+    ['the end of the body', () => [hiddenWithPageBreak()]],
+    // Untested in Word: a run with several breaks keeps the previous behaviour.
+    ['a second break in the same run, then a frame',
+      () => [hiddenWithPageBreak(), hiddenWithPageBreak(), framed('framed')]],
+  ])('control: drops the page break of a hidden run followed by %s', (_label, tail) => {
+    // The section after the continuous break starts on the same page
+    // (§17.6.22), so any retained break would show as a second page.
+    const pages = layoutPages(
+      [para({ text: 'a' }), ...tail()],
+      section({ sectionStart: 'continuous' }),
+      makeCtx(),
+    );
+    expect(pages.length).toBe(1);
+  });
+
+  it('control: drops the page break of a hidden framed paragraph inside its frame group', () => {
+    // §17.3.1.11: F1, the hidden H and F2 share framePr, so they form one
+    // frame; the hidden member must not split that frame across pages.
+    const hiddenFramed = {
+      ...para({ markVanish: true }), pageBreakBefore: true, framePr: framePr('page'),
+    } as BodyElement;
+    const pages = layoutPages(
+      [para({ text: 'a' }), framed('f1'), hiddenFramed, framed('f2'), para({ text: 'after' })],
+      section(),
+      makeCtx(),
+    );
+    expect(pages.length).toBe(1);
+    expect(pageOf(pages, 'f1')).toBe(0);
+    expect(pageOf(pages, 'f2')).toBe(0);
   });
 });

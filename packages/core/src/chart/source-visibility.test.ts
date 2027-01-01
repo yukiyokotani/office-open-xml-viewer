@@ -113,6 +113,21 @@ describe('plotVisOnly source filtering', () => {
     expect(input.series[0].values).toEqual([10, 20, 30, 40]);
   });
 
+  it('keeps the points of a scatter group beside columns, whatever the shared categories lack', () => {
+    const scatter = series({ seriesType: 'scatter', categories: ['1', '2', '3'], values: [30, 70, 40] });
+    const undated = applyPlotVisibleOnly(chart({
+      categories: ['45000', '', '45002'], catAxisIsDate: true, series: [series({ values: [1, 2, 3] }), scatter],
+    }));
+    expect(undated.series.map(({ values }) => values)).toEqual([[1, 3], [30, 70, 40]]);
+    // A hidden row of the categories, and another one of the points.
+    const hidden = applyPlotVisibleOnly(chart({
+      plotVisibleOnly: true, categorySourceHidden: [false, true, false],
+      series: [series({ values: [1, 2, 3] }), { ...scatter, sourceHidden: [false, false, true] }],
+    }));
+    expect(hidden.series.map(({ values }) => values)).toEqual([[1, 3], [30, 70, null]]);
+    expect(hidden.series[1].categories).toEqual(['1', '2', '3']);
+  });
+
   it('compacts scatter and bubble points when any required source cell is hidden', () => {
     const input = chart({
       chartType: 'bubble',

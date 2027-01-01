@@ -32,31 +32,31 @@ export function chartVariesColorsByPoint(chart: {
       || (chart.chartType === 'radar' && chart.radarStyle !== 'filled'));
 }
 
+/** Entries of a legend of points. Office lists as many as the longest ring of a
+ * doughnut has, named by the first series: the others have a key and no text. */
+export function pointLegendEntryCount(
+  chartType: string | undefined,
+  series: readonly { values: readonly unknown[] }[],
+): number {
+  const counted = chartType === 'doughnut' ? series : series.slice(0, 1);
+  return counted.reduce((count, item) => Math.max(count, item.values.length), 0);
+}
+
 export interface LegendEntryRange {
   readonly firstIndex: number;
   readonly count: number;
   readonly pointDriven: boolean;
 }
 
-function visibleTrendlineCount(chart: ChartModel, sourceIndex: number): number {
-  let count = 0;
-  for (const trendline of chart.series[sourceIndex]?.trendLines ?? []) {
-    if (trendline.lineHidden === true
-      || (trendline.linePaintAuthored === true && trendline.lineColor == null)) continue;
-    count++;
-  }
-  return count;
-}
-
 /**
  * Map source series/points to the global flattened `<c:legendEntry idx>`
- * domain. Combo legends insert every point of a varying group and each
- * paintable trendline before the next source series, so raw source or point
- * indexes are not interchangeable with legend indexes.
+ * domain. Combo legends insert every point of a varying group before the next
+ * source series, so raw source or point indexes are not interchangeable with
+ * legend indexes. The trendlines follow all of them, see
+ * `legendSeriesWithTrendlines`.
  */
 export function legendEntryRanges(
   chart: ChartModel,
-  includeTrendlines = false,
 ): readonly LegendEntryRange[] {
   const ranges: LegendEntryRange[] = chart.series.map(() => ({
     firstIndex: -1, count: 0, pointDriven: false,
@@ -69,7 +69,7 @@ export function legendEntryRanges(
   if (categoryDriven || wholeChartPointDriven) {
     ranges[0] = {
       firstIndex: 0,
-      count: chart.series[0]?.values.length ?? 0,
+      count: pointLegendEntryCount(chart.chartType, chart.series),
       pointDriven: true,
     };
     return ranges;
@@ -83,7 +83,7 @@ export function legendEntryRanges(
       && chartSeriesVariesByPoint(chart, sourceIndex);
     const count = pointDriven ? chart.series[sourceIndex]!.values.length : 1;
     ranges[sourceIndex] = { firstIndex: offset, count, pointDriven };
-    offset += count + (includeTrendlines ? visibleTrendlineCount(chart, sourceIndex) : 0);
+    offset += count;
   }
   return ranges;
 }
