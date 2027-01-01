@@ -95,7 +95,7 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
     // The kind and author of a revision, not its identity. What the markup
     // view shows of it (track-changes.ts trackChangeMarkup: its colours,
     // whether it is half of a move, the insertion around a deletion) is paint
-    // the retained line gives each run (layout/paragraph.ts paintStretches)
+    // the retained line gives each run (layout/measured-text-segment.ts paintStretches)
     // and never moves a line break. Final view shows none.
     revision: environment.showTrackedChanges === true && run.revision
       ? { kind: run.revision.kind, author: run.revision.author || undefined } : undefined,
@@ -118,7 +118,7 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
  * fill, `wordAutoTextColor`). They change no advance, metric or break, and
  * no line-breaking code reads them from a segment: the segments of the
  * sequence carry its first run's, and the retained line gives every run's
- * text its own paint over the one shaped text (layout/paragraph.ts
+ * text its own paint over the one shaped text (layout/measured-text-segment.ts
  * paintSpanPlan). An emphasis mark is not paint here: native source units
  * read it. (A paragraph rule that reads the underline or strike of the
  * paragraph's runs, as kinsoku-off-edges.ts japaneseOffOrdinarySource does,

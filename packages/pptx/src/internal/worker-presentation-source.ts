@@ -1,19 +1,12 @@
 import type { WasmParserHost } from '@silurus/ooxml-core';
-import { archiveUnavailableError } from '@silurus/ooxml-core/worker';
 import {
-  copyModelSourceBytes,
-  hasModelSourceCapability,
   openModelSourceModule,
   requireModelSourceArchiveMethods,
-  unsupportedModelSourceCapability,
   type ModelSourceModuleDescriptor,
   type ModelSourceOpenContext,
   type OpenedModelSourceModule,
 } from '@silurus/ooxml-core/internal/model-source';
-import {
-  copyingCursorArchive,
-  runModelSourceOperation,
-} from '@silurus/ooxml-core/internal/worker-model-source';
+import { WorkerModelSourceOwner } from '@silurus/ooxml-core/internal/worker-model-source';
 import type { PptxSlideCursorArchive } from '../slide-cursor-operation.js';
 
 export interface WorkerCursorArchive extends PptxSlideCursorArchive {
@@ -76,31 +69,14 @@ type OpenModelSource = (
 const openPptxModelSource: OpenModelSource = (descriptor, bytes, transfer, context) =>
   openModelSourceModule(descriptor, bytes, validatePptxModelSourceArchive, undefined, transfer, context);
 
-interface OwnedModelSource {
-  readonly archive: PptxModelSourceArchive;
-  readonly transferArchive: PptxModelSourceArchive;
-  close(): void;
-}
-
-/** Owns exactly one worker-local presentation archive: PPTX parser or model source. */
-export class WorkerPresentationSourceOwner<TArchive extends OoxmlWorkerArchive> {
-  private modelSource: OwnedModelSource | undefined;
-
-  copyBytes(value: Uint8Array): ArrayBuffer {
-    return copyModelSourceBytes(value);
-  }
-
-  extractImage(path: string): ArrayBuffer {
-    return this.execute((archive) => this.copyBytes(archive.extract_image(path)));
-  }
-
+/** The PPTX {@link WorkerModelSourceOwner}. */
+export class WorkerPresentationSourceOwner<TArchive extends OoxmlWorkerArchive>
+  extends WorkerModelSourceOwner<WorkerCursorArchive, PptxModelSourceArchive, TArchive> {
   constructor(
-    private readonly ooxmlHost: WasmParserHost<TArchive>,
+    ooxmlHost: WasmParserHost<TArchive>,
     private readonly openSource: OpenModelSource = openPptxModelSource,
-  ) {}
-
-  get kind(): 'ooxml' | 'model-source' {
-    return this.modelSource ? 'model-source' : 'ooxml';
+  ) {
+    super(ooxmlHost, { noun: 'Presentation', cursorMethod: 'pull_slide' });
   }
 
   async openModelSource(
@@ -109,37 +85,10 @@ export class WorkerPresentationSourceOwner<TArchive extends OoxmlWorkerArchive> 
     transfer: readonly Transferable[] = [],
     context?: ModelSourceOpenContext,
   ): Promise<PptxModelSourceArchive> {
-    if (this.modelSource || this.ooxmlHost.archive) throw new Error('Presentation source already loaded');
+    if (this.loaded) throw new Error('Presentation source already loaded');
     const opened = await this.openSource(descriptor, bytes, transfer, context);
-    try {
-      validatePptxModelSourceViewDefaults(opened.viewDefaults);
-      if (this.modelSource || this.ooxmlHost.archive) {
-        throw new Error('Presentation source open was superseded');
-      }
-    } catch (error) {
-      try { opened.close(); } catch {}
-      throw error;
-    }
-    const transferArchive = copyingCursorArchive(opened.archive, 'pull_slide');
-    this.modelSource = { archive: opened.archive, transferArchive, close: opened.close };
+    this.adopt(opened, validatePptxModelSourceViewDefaults);
     return opened.archive;
-  }
-
-  cursor(): WorkerCursorArchive | null {
-    return this.modelSource?.archive ?? this.ooxmlHost.archive;
-  }
-
-  execute<T>(operation: (archive: WorkerCursorArchive) => T): T {
-    const source = this.modelSource;
-    if (!source) {
-      const archive = this.ooxmlHost.archive;
-      if (!archive) throw archiveUnavailableError('Presentation not loaded');
-      return this.ooxmlHost.run(() => operation(archive));
-    }
-    return runModelSourceOperation(
-      () => operation(source.transferArchive),
-      () => { if (this.modelSource === source) this.closeModelSource(); },
-    );
   }
 
   extractMedia(path: string): Uint8Array {
@@ -148,39 +97,5 @@ export class WorkerPresentationSourceOwner<TArchive extends OoxmlWorkerArchive> 
 
   extractFont(path: string): Uint8Array {
     return this.optional('extract_font', 'font extraction', (archive) => archive.extract_font(path));
-  }
-
-  /** ZIP resource accounting; `undefined` when the source lacks the capability. */
-  resourceUsage(): Uint8Array | undefined {
-    const source = this.modelSource;
-    if (source && !hasModelSourceCapability(source.archive, 'resource_usage')) return undefined;
-    return this.optional('resource_usage', 'resource usage', (archive) => archive.resource_usage());
-  }
-
-  toMarkdown(): string {
-    return this.optional('to_markdown', 'Markdown conversion', (archive) => archive.to_markdown());
-  }
-
-  closeModelSource(): void {
-    const source = this.modelSource;
-    this.modelSource = undefined;
-    source?.close();
-  }
-
-  private optional<T>(
-    method: keyof PptxModelSourceArchive & keyof OoxmlWorkerArchive,
-    operation: string,
-    call: (archive: OoxmlWorkerArchive) => T,
-  ): T {
-    const source = this.modelSource;
-    if (source) {
-      if (!hasModelSourceCapability(source.archive, method)) {
-        throw unsupportedModelSourceCapability(operation);
-      }
-      return this.execute(() => call(source.archive as unknown as OoxmlWorkerArchive));
-    }
-    const archive = this.ooxmlHost.archive;
-    if (!archive) throw new Error('Presentation not loaded');
-    return this.ooxmlHost.run(() => call(archive));
   }
 }

@@ -1,20 +1,9 @@
 //! Relationship lookups of the XLSX parser.
 
 use ooxml_common::depth::parse_guarded;
-use std::collections::HashMap;
-
-/// Parse a .rels file into rId → Target map.
-/// id → target map for a `.rels` part. Thin adapter over
-/// [`ooxml_common::rels::parse_rels`] that flattens each `RelTarget` to its raw
-/// target string (both Internal part names and External hyperlink URLs are kept
-/// verbatim; part-name resolution happens later via [`resolve_zip_path`]),
-/// preserving this parser's `HashMap<rId, Target>` shape.
-pub(crate) fn parse_rels_map(xml: &str) -> HashMap<String, String> {
-    ooxml_common::rels::parse_rels(xml)
-        .into_iter()
-        .map(|(id, rel)| (id, rel.target))
-        .collect()
-}
+pub(crate) use ooxml_common::rels::{
+    parse_raw_targets as parse_rels_map, resolve_part_lookup_key as resolve_zip_path,
+};
 
 /// Internal package-part target of the first relationship whose type ends in
 /// `type_suffix`. Unlike hyperlink-oriented callers, workbook-owned resources
@@ -36,15 +25,6 @@ pub(crate) fn find_internal_rel_target_by_type(
         }
     }
     None
-}
-
-/// Resolve an internal relationship target against its source part.
-///
-/// ECMA-376 Part 2 §6.4.1 applies RFC 3986 resolution before validating and
-/// normalizing the result as an OPC part name. An invalid target becomes the
-/// empty lookup key, so callers follow their existing missing-part path.
-pub(crate) fn resolve_zip_path(source_part: &str, target: &str) -> String {
-    ooxml_common::rels::resolve_part_name(source_part, target).unwrap_or_default()
 }
 
 #[cfg(test)]

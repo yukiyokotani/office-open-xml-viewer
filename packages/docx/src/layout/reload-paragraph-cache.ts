@@ -51,7 +51,8 @@ import type { EstablishedKinsokuFields, ParagraphLayoutContext } from '../layout
 import type { TextLayoutService } from './text.js';
 import type { MeasuredParagraph } from '../paragraph-measure.js';
 import type { ParagraphAcquisitionInput } from './text.js';
-import type { AcquiredParagraphResult, ParagraphAcquisitionOptions } from './paragraph.js';
+import type { AcquiredParagraphResult } from './paragraph.js';
+import type { ParagraphAcquisitionOptions } from './paragraph-acquisition-options.js';
 import { isEngineOwnedServiceComponent } from './plain-data.js';
 
 /** Estimated bytes kept in one realm. */

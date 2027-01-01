@@ -34,6 +34,15 @@ pub fn attr_finite_f64(node: &Node<'_, '_>, local: &str) -> Option<f64> {
     attr_f64(node, local).filter(|value| value.is_finite())
 }
 
+/// Unqualified attribute `local` as a lenient `xsd:boolean`: `1` and `true` are
+/// on, any other text is off, and an absent attribute is `None` so the caller
+/// applies the schema default. Use [`crate::drawing::parse_xsd_bool`] where
+/// invalid text must read as absent instead.
+pub fn attr_flag(node: &Node<'_, '_>, local: &str) -> Option<bool> {
+    node.attribute(local)
+        .map(|value| matches!(value, "1" | "true"))
+}
+
 /// ECMA-376 Part 1 §22.9.2.7 `ST_OnOff` lexical value: `1`/`true`/`on` and
 /// `0`/`false`/`off`, matched exactly. Any other text is invalid and yields
 /// `None` so the caller applies its own default.
@@ -62,6 +71,22 @@ mod tests {
         assert_eq!(attr_finite_f64(&root, "big"), None);
         assert_eq!(attr_i64(&root, "n"), Some(-3));
         assert_eq!(child(root, "b").and_then(|b| attr(&b, "id")), None);
+    }
+
+    #[test]
+    fn attribute_flag_tells_absent_from_off_and_reads_other_text_as_off() {
+        let doc = roxmltree::Document::parse(
+            r#"<a one="1" t="true" zero="0" on="on" upper="TRUE" pad=" 1"/>"#,
+        )
+        .unwrap();
+        let flag = |name| attr_flag(&doc.root_element(), name);
+        assert_eq!(flag("absent"), None);
+        for name in ["one", "t"] {
+            assert_eq!(flag(name), Some(true), "{name}");
+        }
+        for name in ["zero", "on", "upper", "pad"] {
+            assert_eq!(flag(name), Some(false), "{name}");
+        }
     }
 
     #[test]

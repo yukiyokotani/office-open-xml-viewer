@@ -1,19 +1,12 @@
 import type { WasmParserHost } from '@silurus/ooxml-core';
-import { archiveUnavailableError } from '@silurus/ooxml-core/worker';
 import {
-  copyModelSourceBytes,
-  hasModelSourceCapability,
   openModelSourceModule,
   requireModelSourceArchiveMethods,
-  unsupportedModelSourceCapability,
   type ModelSourceModuleDescriptor,
   type ModelSourceOpenContext,
   type OpenedModelSourceModule,
 } from '@silurus/ooxml-core/internal/model-source';
-import {
-  copyingCursorArchive,
-  runModelSourceOperation,
-} from '@silurus/ooxml-core/internal/worker-model-source';
+import { WorkerModelSourceOwner } from '@silurus/ooxml-core/internal/worker-model-source';
 import type { DocxDocumentCursorArchive } from '../document-pull-worker.js';
 
 export interface WorkerDocumentArchive extends DocxDocumentCursorArchive {
@@ -84,38 +77,20 @@ type OpenModelSource = (
 const openDocxModelSource: OpenModelSource = (descriptor, bytes, transfer, context) =>
   openModelSourceModule(descriptor, bytes, validateDocxModelSourceArchive, undefined, transfer, context);
 
-interface OwnedModelSource {
-  readonly archive: DocxModelSourceArchive;
-  readonly transferArchive: DocxModelSourceArchive;
-  readonly viewDefaults: DocxModelSourceViewDefaults;
-  close(): void;
-}
-
 /**
- * Owns the one worker-local document archive: either the DOCX parser archive
- * held by `ooxmlHost`, or an archive opened by an application-supplied model
- * source. OOXML calls run under the parser host's trap boundary; a trap from
- * a model-source archive closes that source.
+ * The DOCX {@link WorkerModelSourceOwner}. It also supports cancelling an open:
+ * closing the source while one is pending supersedes it.
  */
-export class WorkerDocumentSourceOwner<TArchive extends OoxmlWorkerDocumentArchive> {
-  private modelSource: OwnedModelSource | undefined;
+export class WorkerDocumentSourceOwner<TArchive extends OoxmlWorkerDocumentArchive>
+  extends WorkerModelSourceOwner<WorkerDocumentArchive, DocxModelSourceArchive, TArchive> {
   private pending: object | undefined;
-
-  copyBytes(value: Uint8Array): ArrayBuffer {
-    return copyModelSourceBytes(value);
-  }
-
-  extractImage(path: string): ArrayBuffer {
-    return this.execute((archive) => this.copyBytes(archive.extract_image(path)));
-  }
+  private sourceViewDefaults: DocxModelSourceViewDefaults = {};
 
   constructor(
-    private readonly ooxmlHost: WasmParserHost<TArchive>,
+    ooxmlHost: WasmParserHost<TArchive>,
     private readonly openSource: OpenModelSource = openDocxModelSource,
-  ) {}
-
-  get kind(): 'ooxml' | 'model-source' {
-    return this.modelSource ? 'model-source' : 'ooxml';
+  ) {
+    super(ooxmlHost, { noun: 'Document', cursorMethod: 'pull_document_chunk' });
   }
 
   /** Open a model source; resolves to the view defaults it reported. */
@@ -125,87 +100,25 @@ export class WorkerDocumentSourceOwner<TArchive extends OoxmlWorkerDocumentArchi
     transfer: readonly Transferable[] = [],
     context?: ModelSourceOpenContext,
   ): Promise<DocxModelSourceViewDefaults> {
-    if (this.modelSource || this.pending || this.ooxmlHost.archive) {
-      throw new Error('Document source already loaded or opening');
-    }
+    if (this.pending || this.loaded) throw new Error('Document source already loaded or opening');
     const token = {};
     this.pending = token;
     try {
       const opened = await this.openSource(descriptor, bytes, transfer, context);
-      let viewDefaults: DocxModelSourceViewDefaults;
-      try {
-        viewDefaults = validateDocxModelSourceViewDefaults(opened.viewDefaults);
-        if (this.pending !== token || this.ooxmlHost.archive) {
-          throw new Error('Document source open was superseded');
-        }
-      } catch (error) {
-        try { opened.close(); } catch {}
-        throw error;
-      }
-      // Normalize at the source boundary. The ordinary pull coordinator can
-      // keep its original transfer path and never inspect source ownership.
-      const archive = copyingCursorArchive(opened.archive, 'pull_document_chunk');
-      this.modelSource = { archive: opened.archive, transferArchive: archive, viewDefaults, close: opened.close };
-      return viewDefaults;
+      this.sourceViewDefaults = this.adopt(opened, validateDocxModelSourceViewDefaults, this.pending !== token);
+      return this.sourceViewDefaults;
     } finally {
       if (this.pending === token) this.pending = undefined;
     }
   }
 
   get viewDefaults(): DocxModelSourceViewDefaults {
-    return this.modelSource?.viewDefaults ?? {};
+    return this.sourceViewDefaults;
   }
 
-  cursor(): WorkerDocumentArchive | null {
-    return this.modelSource?.archive ?? this.ooxmlHost.archive;
-  }
-
-  execute<T>(operation: (archive: WorkerDocumentArchive) => T): T {
-    const source = this.modelSource;
-    if (!source) {
-      const archive = this.ooxmlHost.archive;
-      if (!archive) throw archiveUnavailableError('Document not loaded');
-      return this.ooxmlHost.run(() => operation(archive));
-    }
-    return runModelSourceOperation(
-      () => operation(source.transferArchive),
-      () => { if (this.modelSource === source) this.closeModelSource(); },
-    );
-  }
-
-  /** ZIP resource accounting; `undefined` when the source lacks the capability. */
-  resourceUsage(): Uint8Array | undefined {
-    const source = this.modelSource;
-    if (source) {
-      if (!hasModelSourceCapability(source.archive, 'resource_usage')) return undefined;
-      return this.execute(() => (source.archive.resource_usage as () => Uint8Array)());
-    }
-    const archive = this.ooxml();
-    return this.ooxmlHost.run(() => archive.resource_usage());
-  }
-
-  toMarkdown(): string {
-    const source = this.modelSource;
-    if (source) {
-      if (!hasModelSourceCapability(source.archive, 'to_markdown')) {
-        throw unsupportedModelSourceCapability('Markdown conversion');
-      }
-      return this.execute(() => (source.archive.to_markdown as () => string)());
-    }
-    const archive = this.ooxml();
-    return this.ooxmlHost.run(() => archive.to_markdown());
-  }
-
-  closeModelSource(): void {
+  override closeModelSource(): void {
     this.pending = undefined;
-    const source = this.modelSource;
-    this.modelSource = undefined;
-    source?.close();
-  }
-
-  private ooxml(): TArchive {
-    const archive = this.ooxmlHost.archive;
-    if (!archive) throw new Error('Document not loaded');
-    return archive;
+    this.sourceViewDefaults = {};
+    super.closeModelSource();
   }
 }

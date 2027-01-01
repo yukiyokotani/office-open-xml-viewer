@@ -1,6 +1,6 @@
 import { acquireVmlProjectedGeometry } from './vml-skew.js';
 import { resolveVmlGeometryPass } from './vml-geometry-pass.js';
-import { drawingMLGeometryBounds, GeometryWorkBudgetError } from '@silurus/ooxml-core';
+import { drawingMLGeometryBounds, EMU_PER_PT, GeometryWorkBudgetError } from '@silurus/ooxml-core';
 import type { DrawingMLShapePaintPlan } from '@silurus/ooxml-core';
 import type { ShapeRun } from '../types.js';
 import type { DeepReadonly, DrawingLayout, DrawingPaintCommand, LayoutRect } from './types.js';
@@ -91,7 +91,7 @@ export function planVmlShadows(
         const vy0 = (point[1] - (y + h / 2)) * (plan.transform.flipV ? -1 : 1);
         const vx = x + w / 2 + cos * vx0 - sin * vy0 - ox;
         const vy = y + h / 2 + sin * vx0 + cos * vy0 - oy;
-        const z = 1 + (shadow.absolutePerspective ? 12700 * (px * vx + py * vy)
+        const z = 1 + (shadow.absolutePerspective ? EMU_PER_PT * (px * vx + py * vy)
           : px * vx / (w || 1) + py * vy / (h || 1));
         if (z === 0 || !Number.isFinite(z)) throw new RangeError('VML shadow crosses the perspective horizon');
         return [ox + (sxx * vx + syx * vy + dx) / z, oy + (sxy * vx + syy * vy + dy) / z];

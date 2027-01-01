@@ -26,7 +26,7 @@ import { adjustForWidowOrphan } from '../line-fit-policy.js';
 import { rememberCellParagraphSlice, type CellParagraphCut } from './cut-cell-paragraph.js';
 import { startsLineAtSameSource } from './line-source-position.js';
 import type { StoryPageFrames } from './story-page-frames.js';
-import { engineContinuation, paragraphInSplitRow, sliceParagraphLayout } from './paragraph.js';
+import { engineContinuation, paragraphInSplitRow, sliceParagraphLayout } from './paragraph-slice.js';
 import {
   continuesMergeFromAbove,
   laidOutTableTracks,

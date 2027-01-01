@@ -17,11 +17,11 @@ import {
 } from './three-d-mesh.js';
 import {
   bucketThreeDStackItems,
-  elementFontFamily,
   threeDMeshOutlineWidthPx,
   threeDPieSliceAngles,
-  threeDWallGeometry,
 } from './three-d-renderer.js';
+import { elementFontFamily } from './three-d-text-font.js';
+import { threeDWallGeometry } from './three-d-axes.js';
 
 const PLOT = { x: 20, y: 10, w: 360, h: 180 };
 

@@ -3,13 +3,9 @@ import { normalizeDocxDocumentModel, paragraphAcquisitionInput } from '../parser
 import { lineGapModel } from '../line-breaker/line-gaps.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
-import {
-  layoutParagraph,
-  paragraphLayoutFromMeasurement,
-  planLine,
-  sliceParagraphLayout,
-  translateParagraphLayout,
-} from './paragraph.js';
+import { layoutParagraph, sliceParagraphLayout } from './paragraph-slice.js';
+import { paragraphLayoutFromMeasurement, translateParagraphLayout } from './paragraph.js';
+import { planLine } from './line-plan.js';
 import type { AcquiredParagraphLayoutInput, TextPlacement } from './types.js';
 import { stableFingerprint } from './fingerprint.js';
 import { wordVerticalRlFinalLineAdmissionExtentPt } from './body-pagination-compatibility.js';

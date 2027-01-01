@@ -139,6 +139,9 @@ utils:
       - regex: "^resolvedCachedBitmapVariantKey$"
       - regex: "^sourceRasterTargetSize$"
       - regex: "^PT_TO_PX$"
+      # Unit constants and the pure read of a hex colour's bytes.
+      - regex: "^EMU_PER_(PT|INCH)$"
+      - regex: "^hexRgb$"
       # Shared fill resolution keeps gradient/no-fill semantics identical across
       # DOCX, PPTX, and XLSX painters; paint may consume it but not layout APIs.
       - regex: "^resolveFill$"

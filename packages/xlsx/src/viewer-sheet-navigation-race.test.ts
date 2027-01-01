@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import { XlsxSheetViewer, XlsxViewer } from './viewer.js';
 import { XlsxWorkbook, xlsxCellDisplayTexts } from './workbook.js';
 import { WorksheetPreview } from './internal/worksheet-preview.js';
@@ -26,12 +27,6 @@ function worksheet(name: string): Worksheet {
     images: [],
     shapeGroups: [],
   } as unknown as Worksheet;
-}
-
-function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((accept) => { resolve = accept; });
-  return { promise, resolve };
 }
 
 function buildViewer(onSheetChange = vi.fn(), names = ['A', 'B'], onError = vi.fn()) {

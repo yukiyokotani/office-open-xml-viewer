@@ -1,7 +1,8 @@
 import { buildDocxCompatProfile } from './compat-profile.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
-import { acquireParagraphLayout, layoutParagraph, sliceParagraphLayout } from './paragraph.js';
+import { acquireParagraphLayout } from './paragraph.js';
+import { layoutParagraph, sliceParagraphLayout } from './paragraph-slice.js';
 import type { AcquiredParagraphLayoutInput, InlineResourceLayout, LayoutServices, ParagraphPlacement, WrapExclusion } from './types.js';
 import type { DocParagraph, DocRun, DocxTextRun } from '../types.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
