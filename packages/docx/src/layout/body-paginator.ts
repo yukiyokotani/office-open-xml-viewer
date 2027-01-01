@@ -2105,7 +2105,8 @@ function* paginateBodyPassSteps(
     const tables = pageTablesOf(state.flow.pageIndex);
     const { paint } = state.pages.at(-1)!.accumulator;
     const node = paint.at(-1)?.node;
-    if (node?.kind !== 'table' || node.ordinaryFlow || node.cellOwnerHost === true) return;
+    if (node?.kind !== 'table' || node.ordinaryFlow || node.cellOwnerHost === true
+      || (node.sectionFlowOwnership !== 'page' && !compat.textTableMovesEarlierLines)) return;
     const box = node.flowBounds;
     const pinned = tables.pins.get(key);
     if (pinned) {
