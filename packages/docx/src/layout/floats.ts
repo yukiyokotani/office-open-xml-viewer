@@ -248,9 +248,10 @@ function resolveObjectPosition(
  *  - `clear`: it stays at its authored place;
  *  - `placed`: it moves to a place inside the area;
  *  - `next-page`: the place directly above starts over the area's top or meets
- *    another object, so the table moves on; where a page holds nothing before
- *    it, it takes the place given instead;
- *  - `none`: no place at all;
+ *    another object, other than as under `none`, so the table moves on; where
+ *    a page holds nothing before it, it takes the place given instead;
+ *  - `none`: no place at all: the place directly above is not on the page, or
+ *    it meets only frames and nothing above that is on the page either;
  *  - `unmeasured`: `resolveFloatPlacement` decides. */
 export type TableDisplacement =
   | Readonly<{ kind: 'clear' | 'none' | 'unmeasured' }>
@@ -323,12 +324,17 @@ export function resolveTableDisplacement(input: ResolveTableDisplacementInput): 
     return Object.freeze({ kind: 'placed', xPt: place.left, yPt: place.top });
   }
   const meets = (rect: AxisAlignedRect) =>
-    blockers.filter((blocker) => axisAlignedRectsOverlap(rect, blocker, epsilon));
+    blockers.flatMap((blocker, index) => (axisAlignedRectsOverlap(rect, blocker, epsilon)
+      ? [{ top: blocker.top, kind: input.blockers[index]!.kind }] : []));
   const bottom = Math.min(...meets(authored).map((blocker) => blocker.top));
   const above = { ...authored, top: bottom - height, bottom };
-  if (above.top < area.pageTopPt - epsilon) return Object.freeze({ kind: 'none' });
-  const free = meets(above).length === 0;
+  const taken = meets(above);
+  const free = taken.length === 0;
   const higher = free ? above.top : resolveAbove(above, blockers, epsilon) ?? authored.top;
+  if (above.top < area.pageTopPt - epsilon
+    || (higher < area.pageTopPt - epsilon && taken.every(({ kind }) => kind === 'frame'))) {
+    return Object.freeze({ kind: 'none' });
+  }
   return Object.freeze({
     kind: free && above.top >= area.topPt - epsilon ? 'placed' : 'next-page',
     xPt: authored.left,

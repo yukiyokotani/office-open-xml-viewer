@@ -85,6 +85,33 @@ describe('a tblOverlap="never" table and a text frame before it', () => {
     expect(page({ y: 155, h: 60 }, { rows: 8 })).toMatchObject({ R: [1, 150, 20], C: [1, 140] });
   });
 
+  it('stays over the frame when an earlier frame leaves no place above on the page', () => {
+    // Above F it would span 90..250, over E (120..130), and above E start at -40.
+    const body = (rows: number) => lines(10) + frame({ y: 120, h: 10 }).replace('>F<', '>E<') + ANCHOR + frame({ y: 250 })
+      + CAPTION + table({ rows }) + NEXT;
+    expect(places(body(8))).toMatchObject({ F: [1, 250], A: [1, 120], C: [1, 140], R: [1, 150, 20], N: [1, 310] });
+    // Where it would be divided it starts the next page, as without E.
+    expect(places(body(9))).toMatchObject({ C: [1, 140], R: [2, 20, 20] });
+  });
+
+  it('goes to the next page when a table takes the place above, or the page has room above both frames', () => {
+    const over = (y: number, label: string) => table({ rows: 1, w: 80, x: 150, y, vAnchor: 'page', overlap: 'overlap', label });
+    const before = (first: string, second: string) => places(lines(10) + first + ANCHOR + second + CAPTION + table({ rows: 8 }) + NEXT);
+    const early = frame({ y: 120, h: 10 }).replace('>F<', '>E<');
+    expect(before(over(115, 'X'), over(250, 'Y'))).toMatchObject({ R: [2, 20, 20] });
+    expect(before(over(115, 'X') + early, frame({ y: 250 }))).toMatchObject({ R: [2, 20, 20] });
+    // Above F 170..270 meets E (180..190); above E 80..180 is on the page.
+    expect(places(lines(16) + frame({ y: 180, h: 10 }) + ANCHOR + frame({ y: 270 }) + CAPTION + table({ rows: 5 }) + NEXT))
+      .toMatchObject({ R: [2, 20, 20] });
+  });
+
+  it('moves only the lines before it that it reaches, each with its space before', () => {
+    // The frame 6pt lower: the anchor's line ends above the table.
+    expect(page({ y: 266 })).toMatchObject({ R: [1, 146, 20], A: [1, 120], C: [1, 276], N: [1, 286] });
+    // A table authored 10pt lower goes to the same place, and so do the lines.
+    expect(page({}, { y: 10 })).toEqual(page({}));
+  });
+
   it('starts the next page undivided when it would be divided, and divides only a table taller than a page', () => {
     expect(page({}, { rows: 9 })).toMatchObject({ t10: [1, 110], A: [1, 120], C: [1, 140], R: [2, 20, 20], N: [2, 200] });
     const tall = page({}, { rows: 20 });
