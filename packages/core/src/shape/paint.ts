@@ -34,7 +34,7 @@ function twoStopRamp(fill: GradientFill): GradientFill {
   if (from.position !== 0 || to.position !== 1 || from.color.length !== 6 || to.color.length !== 6) return fill;
   let ramp = ramps.get(fill);
   if (!ramp) {
-    const light = (color: string) => [0, 2, 4].map((at) => (parseInt(color.slice(at, at + 2), 16) / 255) ** 2.2);
+    const light = (color: string) => hexRgb(color).map((channel) => (channel / 255) ** 2.2);
     const a = light(from.color);
     const b = light(to.color);
     const stop = (position: number, weight: number) => ({
