@@ -27,6 +27,7 @@ import type {
   UprightDrawingPin,
   FrameCarryObservation,
   PageAnchorPrescanInput,
+  StoryLayoutAcquisitionInput,
 } from './body-layout-kernel.js';
 import { NoteCapacityExceededError, noteBandKey } from './body-layout-kernel.js';
 import { FlowCapacityExceededError } from './flow.js';
@@ -7417,20 +7418,46 @@ function plainStoryBlock(block: PaintNode): boolean {
  * accepted layout is laid out once more with that band and the wraps
  * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). Text a frame pushes down then extends
  * below the footer distance instead of moving the band. A footer whose
- * positioned tables depend on the page takes its band in the same way
- * (WORD_HEADER_FOOTER_POSITIONED_TABLE). Every other story's
- * `extentPt` is its own advance.
+ * positioned tables or wrapped drawings depend on the page takes its band in
+ * the same way (WORD_HEADER_FOOTER_POSITIONED_TABLE, WORD_HEADER_ANCHOR_WRAP).
+ * Every other story's `extentPt` is its own advance.
  *
  * Only a story laid out with its band knows that a drawing following its text
  * crosses the page bottom (WORD_WRAPPING_FLOAT_PAGE_BOTTOM_RISE). Where one
  * does, the story keeps its band and is laid out once more with it. The body
  * wraps around the drawings of this layout and the page paints it.
+ *
+ * Likewise the lines before the paragraph that places a drawing over them are
+ * laid out before the drawing (WORD_HEADER_ANCHOR_WRAP). Each layout of such a
+ * story is repeated once with these drawings settled where it placed them.
  */
+type BandStoryRequest = Pick<
+  StoryLayoutAcquisitionInput, 'bandTranslationPt' | 'pagePlacedFrameWrap' | 'settledDrawings'
+>;
+
 function layoutBandStory(
-  layoutStory: (band?: BandTranslation, pagePlacedFrameWrap?: false) => StoryLayout,
+  layoutWith: (request: BandStoryRequest) => StoryLayout,
   kind: 'header' | 'footer',
   geometry: Readonly<{ pageHeight: number; headerDistance: number; footerDistance: number }>,
+  /** Absent for a page story that is no header or footer. */
+  displayedExtentMode?: HeaderFooterDisplayedExtentMode,
 ): Readonly<{ story: StoryLayout; translation: BandTranslation; extentPt: number }> {
+  const layoutStory = (bandTranslationPt?: BandTranslation, pagePlacedFrameWrap?: false): StoryLayout => {
+    const request: BandStoryRequest = {
+      ...(bandTranslationPt ? { bandTranslationPt } : {}),
+      ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
+    };
+    const story = layoutWith(request);
+    const settled = displayedExtentMode !== 'mode15' ? [] : hostDrawingsOverEarlierLines(story.blocks.filter(
+      (block): block is ParagraphLayout => block.kind === 'paragraph' && block.ordinaryFlow,
+    ));
+    return settled.length === 0 ? story : layoutWith({
+      ...request,
+      settledDrawings: settled.map(({ occurrenceId, carry }) => ({
+        ...carriedFloatRect(carry), anchorOccurrenceId: occurrenceId, acquisitionOccurrenceId: occurrenceId,
+      })),
+    });
+  };
   if (kind === 'footer') {
     // A footer without page-placed frames acquires this as its ordinary
     // unbanded layout (production-body-layout.ts acquireBodyStoryLayout).
@@ -7749,7 +7776,7 @@ function measurePageHeaderFooterReserve(
     const displayedExtentPt = headerFooterReservesDisplayedPart(displayedExtentMode)
       ? headerFooterDisplayedExtentPt(section.geometry.pageHeight, displayedExtentMode)
       : Number.POSITIVE_INFINITY;
-    const { story, translation, extentPt } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(layoutStory({
+    const { story, translation, extentPt } = layoutBandStory((request) => truncateStoryToDisplayedExtent(layoutStory({
       source,
       pageStoryOwner: owner.sectionOccurrenceId,
       pageIndex,
@@ -7779,10 +7806,9 @@ function measurePageHeaderFooterReserve(
           heightPt: section.geometry.pageHeight,
         },
       },
-      ...(band ? { bandTranslationPt: band } : {}),
-      ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
+      ...request,
       ...(references ? { references } : {}),
-    }), displayedExtentPt), kind, section.geometry);
+    }), displayedExtentPt), kind, section.geometry, displayedExtentMode);
     return {
       extentPt: kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt,
       story,
@@ -7969,7 +7995,7 @@ function composePageStories(
       // extent of the document's compatibility mode; a footer is placed by
       // those lines.
       const displayedExtentPt = headerFooterDisplayedExtentPt(geometry.pageHeight, headerFooterDisplayedExtent);
-      const { story, translation } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(session.layoutStory!({
+      const { story, translation } = layoutBandStory((request) => truncateStoryToDisplayedExtent(session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -7987,10 +8013,9 @@ function composePageStories(
             heightPt: geometry.pageHeight,
           },
         },
-        ...(band ? { bandTranslationPt: band } : {}),
-        ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
+        ...request,
         ...(references ? { references: storyReferencesOf(references, pageIndex)! } : {}),
-      }), displayedExtentPt), kind, geometry);
+      }), displayedExtentPt), kind, geometry, headerFooterDisplayedExtent);
       return translateStoryLayout(story, translation);
     };
     const header = page.parityBlank ? null : acquire('header');
@@ -8004,7 +8029,7 @@ function composePageStories(
       xPt: 0, yPt: HEADER_STORY_FLOW_ORIGIN_PT, widthPt: geometry.pageWidth, heightPt: geometry.pageHeight,
     });
     const background = backgroundStory === null ? null : (() => {
-      const { story, translation } = layoutBandStory((band) => session.layoutStory!({
+      const { story, translation } = layoutBandStory((request) => session.layoutStory!({
         source: backgroundStory,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -8018,7 +8043,7 @@ function composePageStories(
           capacity: 'unbounded',
           bounds: backgroundBounds,
         },
-        ...(band ? { bandTranslationPt: band } : {}),
+        ...request,
       }), 'header', geometry);
       return translateStoryLayout(story, translation);
     })();
@@ -8050,7 +8075,7 @@ function composePageStories(
       heightPt: bodyGeometry.pageHeight,
     });
     const pageObjectLayouts = (pageObjectSources.get(page.pageIndex) ?? []).map((source) => {
-      const { story, translation } = layoutBandStory((band) => session.layoutStory!({
+      const { story, translation } = layoutBandStory((request) => session.layoutStory!({
         source,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
@@ -8064,7 +8089,7 @@ function composePageStories(
           capacity: 'unbounded',
           bounds: pageObjectBounds,
         },
-        ...(band ? { bandTranslationPt: band } : {}),
+        ...request,
       }), 'header', bodyGeometry);
       return Object.freeze({ id: `story:${source.storyInstance}`, story: translateStoryLayout(story, translation) });
     });

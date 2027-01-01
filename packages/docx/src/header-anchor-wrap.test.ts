@@ -184,14 +184,17 @@ describe('a topAndBottom drawing of a header', () => {
   });
 
   // A logo at the left margin, x 40 to 90, in the second of three paragraphs.
-  const storyLines = (story: 'header' | 'footer', mode: number, drawing: Run) => {
+  const storyPage = (story: 'header' | 'footer', mode: number, drawing: Run, texts = ['body'], settings: object = {}) => {
     const blocks = [paragraph('pp'), paragraph('ss', drawing), paragraph('nn')];
-    const model = modelOf(story === 'header' ? blocks : [], mode, 60, ['body']);
+    const model = modelOf(story === 'header' ? blocks : [], mode, 60, texts, settings);
     if (story === 'footer') Object.assign(model.footers, { default: { body: blocks } });
-    const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
-    return pages[0]!.layers[story].flatMap((node) => (node.kind === 'paragraph' ? node.lines.map((line) => [
-      Math.round(line.placements?.find(({ kind }) => kind === 'text')?.bounds?.xPt ?? line.bounds.xPt), Math.round(line.bounds.yPt)]) : []));
+    return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 }).pages[0]!;
   };
+  const storyLines = (story: 'header' | 'footer', mode: number, drawing: Run, settings: object = {}) => (
+    storyPage(story, mode, drawing, ['body'], settings).layers[story].flatMap((node) => (node.kind === 'paragraph' ? node.lines.map((line) => [
+      Math.round(line.placements?.find(({ kind }) => kind === 'text')?.bounds?.xPt ?? line.bounds.xPt), Math.round(line.bounds.yPt)]) : [])));
+  const drawingTops = (story: 'header' | 'footer', drawing: Run) => storyPage(story, 15, drawing).layers[story]
+    .flatMap((node) => (node.kind === 'paragraph' ? node.drawings.map(({ flowBounds }) => Math.round(flowBounds.yPt)) : []));
 
   it.each(['square', 'topAndBottom'] as const)('does so wherever a %s logo is placed from', (kind) => {
     for (const mode of [12, 14]) {
@@ -212,9 +215,67 @@ describe('a topAndBottom drawing of a header', () => {
     for (const mode of [12, 14]) {
       for (const kind of ['square', 'topAndBottom'] as const) {
         expect(storyLines('footer', mode, logo('paragraph', 20, 40, 0, 50, kind))).toEqual([[40, 260], [40, 270], [40, 280]]);
+        expect(storyLines('footer', mode, logo('page', 20, 40, 270, 50, kind))).toEqual([[40, 260], [40, 270], [40, 280]]);
+        expect(storyLines('footer', mode, logo('paragraph', 20, 40, -10, 50, kind))).toEqual([[40, 260], [40, 270], [40, 280]]);
       }
     }
     expect(storyLines('footer', 15, logo('paragraph', 20, 40, 0, 50, 'square'))).toEqual([[40, 260], [90, 270], [90, 280]]);
+  });
+
+  // As in the Word PDFs of the control footer-wrap.
+  it('wraps the footer text around a logo on the page and keeps the footer in place', () => {
+    expect(storyLines('footer', 15, logo('page', 20, 40, 270, 50, 'square'))).toEqual([[40, 260], [90, 270], [90, 280]]);
+    // Also the text before its paragraph.
+    expect(storyLines('footer', 15, logo('page', 15, 40, 260, 50, 'square'))).toEqual([[90, 260], [90, 270], [40, 280]]);
+    // Text it moves runs on below the end of the footer, at 290.
+    expect(storyLines('footer', 15, logo('page', 20, 40, 270))).toEqual([[40, 260], [40, 290], [40, 300]]);
+    expect(storyLines('footer', 15, logo('page', 20, 40, 265))).toEqual([[40, 285], [40, 295], [40, 305]]);
+    // It stands clear of the footer.
+    for (const yPt of [0, 240, 290]) {
+      expect(storyLines('footer', 15, logo('page', 20, 40, yPt))).toEqual([[40, 260], [40, 270], [40, 280]]);
+    }
+  });
+
+  it('places the footer without the logo on the page, also where it holds one placed from its paragraph', () => {
+    // A square logo as wide as the page, at its top.
+    expect(storyLines('footer', 15, logo('page', 20, 0, 0, 400, 'square'))).toEqual([[40, 260], [40, 270], [40, 280]]);
+    const onPage = JSON.parse(JSON.stringify(logo('page', 20, 40, 100)).replaceAll('"logo"', '"second"')) as Run;
+    const host = { type: 'anchorHost', fontSize: 10, __anchorOccurrenceId: 'second' } as unknown as Run;
+    const blocks = [paragraph('pp'), paragraph('ss', logo('paragraph', 20, 40)), paragraph('nn')];
+    (blocks[2] as DocParagraph).runs.unshift(host, onPage);
+    const model = modelOf([], 15, 60, ['body']);
+    Object.assign(model.footers, { default: { body: blocks } });
+    const { pages } = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+    // The logo of the paragraph still moves the footer up by its height.
+    expect(pages[0]!.layers.footer.flatMap((node) => (node.kind === 'paragraph'
+      ? node.lines.map(({ bounds }) => Math.round(bounds.yPt)) : []))).toEqual([240, 270, 280]);
+  });
+
+  it('ends the body above the footer without such a logo', () => {
+    const lines = (drawing: Run) => {
+      const { body } = storyPage('footer', 15, drawing, Array.from({ length: 30 }, () => 'aa')).layers;
+      return body.length;
+    };
+    expect(lines(logo('page', 20, 40, 270))).toBe(lines(logo('page', 20, 40, 0)));
+  });
+
+  it('wraps the lines before the paragraph around a logo placed over them', () => {
+    expect(storyLines('header', 15, logo('paragraph', 15, 40, -10, 50, 'square'))).toEqual([[90, 10], [90, 20], [40, 30]]);
+    expect(storyLines('footer', 15, logo('paragraph', 15, 40, -10, 50, 'square'))).toEqual([[90, 260], [90, 270], [40, 280]]);
+    // The lines move its paragraph down; the logo keeps its first place.
+    expect(storyLines('header', 15, logo('paragraph', 20, 40, -10))).toEqual([[40, 30], [40, 40], [40, 50]]);
+    expect(drawingTops('header', logo('paragraph', 20, 40, -10))).toEqual([10]);
+    expect(tops([paragraph('pp'), paragraph('ss', logo('paragraph', 40, 40, -10))], 15).body).toEqual([70]);
+    // A footer rises with the lines it gains.
+    expect(storyLines('footer', 15, logo('paragraph', 20, 40, -10))).toEqual([[40, 260], [40, 270], [40, 280]]);
+    expect(drawingTops('footer', logo('paragraph', 20, 40, -10))).toEqual([240]);
+  });
+
+  it('leaves the footer text in place where stories are shown whole', () => {
+    const whole = { __wholeHeaderFooterStories: true };
+    for (const drawing of [logo('page', 20, 40, 270), logo('paragraph', 10, 40, -10)]) {
+      expect(storyLines('footer', 15, drawing, whole)).toEqual([[40, 260], [40, 270], [40, 280]]);
+    }
   });
 
   // WORD_COVERED_COLUMN_LINE. Two columns from 40 and 210, 150 wide; the body ends at 260.
@@ -279,6 +340,8 @@ describe('a topAndBottom drawing of a header', () => {
     expect(count([paragraph('h')])).toEqual([1, 40]);
     expect(count([paragraph('h', logo('page', 25, 40, 40, 200, 'square'))])).toEqual([1, 240]);
     expect(count([paragraph('h', logo('paragraph', 25, 40, 30, 200, 'square'))])).toEqual([1, 240]);
+    // Over the header line before its paragraph, above the body.
+    expect(count([paragraph('h'), paragraph('', logo('paragraph', 15, 40, -10, 200, 'square'))])).toEqual([1, 40]);
     // Above the body, which starts at 40.
     expect(count([paragraph('h', logo('page', 20, 40, 15, 200, 'square'))])).toEqual([1, 40]);
   });
