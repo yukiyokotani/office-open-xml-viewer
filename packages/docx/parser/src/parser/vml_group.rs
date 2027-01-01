@@ -497,16 +497,12 @@ fn acquire_typed_leaf(
     }
     // Device/EMU formula values describe the final extent, whereas
     // path coordinates still belong to the shape's local coordsize.
-    let unit = transform.apply_rect(DrawingRect {
-        x: 0.0,
-        y: 0.0,
-        width: 1.0,
-        height: 1.0,
-        rotation_degrees: 0.0,
-        flip_h: false,
-        flip_v: false,
-    });
-    let physical_scale = (unit.width, unit.height);
+    let flip = vml_css_str(style, "flip").unwrap_or_default();
+    let physical_scale = transform.box_scale(
+        vml_css_rotation_deg(style),
+        flip.contains('x'),
+        flip.contains('y'),
+    );
     let Some(mut shape) = parse_vml_shape(
         style_map,
         num_map,
@@ -684,6 +680,21 @@ mod tests {
                 assert_eq!((shape.width_pt, shape.height_pt), (20.0, 60.0));
             }
         }
+    }
+
+    #[test]
+    fn stretched_group_stretches_the_turned_box_of_a_quarter_turned_leaf() {
+        let (group, diagnostics) = parse(
+            r#"<v:group style="width:200pt;height:300pt" coordsize="100,100">
+              <v:rect style="left:40;top:30;width:20;height:10;rotation:90"/>
+            </v:group>"#,
+        );
+        assert!(diagnostics.is_empty());
+        let DocRun::Shape(shape) = &children(&group)[0] else {
+            panic!("shape")
+        };
+        assert_eq!((shape.width_pt, shape.height_pt), (60.0, 20.0));
+        assert_eq!((shape.anchor_x_pt, shape.anchor_y_pt), (70.0, 95.0));
     }
 
     #[test]

@@ -17,7 +17,7 @@ mod group_transform_tests {
             ch_cy: 127_000,
             ..Default::default()
         };
-        let mapped = group.apply_to_transform(Transform {
+        let mapped = group.placed_in(None).apply_to_transform(Transform {
             x: 0,
             y: 50_800,
             cx: 127_000,
@@ -26,8 +26,8 @@ mod group_transform_tests {
             ..Default::default()
         });
 
-        assert_eq!((mapped.x, mapped.y), (0, 101_600));
-        assert_eq!((mapped.cx, mapped.cy), (127_000, 50_800));
+        assert_eq!((mapped.x, mapped.y), (-63_500, 114_300));
+        assert_eq!((mapped.cx, mapped.cy), (254_000, 25_400));
         assert_eq!(mapped.rot, 90.0);
     }
 
@@ -46,7 +46,7 @@ mod group_transform_tests {
             flip_h: true,
             flip_v: false,
         };
-        let mapped = group.apply_to_transform(Transform {
+        let mapped = group.placed_in(None).apply_to_transform(Transform {
             x: 10,
             y: 20,
             cx: 20,
@@ -130,7 +130,7 @@ mod group_transform_tests {
         ];
 
         for element in &mut elements {
-            apply_group_transform_to_element(element, &group);
+            apply_group_transform_to_element(element, &group.placed_in(None));
             match element {
                 SlideElement::Table(frame) => {
                     assert_eq!(frame.rotation, 75.0);
