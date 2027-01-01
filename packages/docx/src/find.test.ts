@@ -42,6 +42,8 @@ it.each([
   ['a cell end on the same line', [{}, { source: 1 }], true],
   ['a manual line break', [{}, { sourceRunIndex: 2, y: 20 }], true],
   ['a tab', [{}, { sourceRunIndex: 1, inlineContent: 'tab' }, { sourceRunIndex: 2 }], true],
+  ['a list label', [{ sourceRunIndex: undefined }, {}], true],
+  ['a change of direction', [{ direction: 'ltr' }, { direction: 'rtl' }], true],
   ['a formatting change', [{}, { sourceRunIndex: 1 }], false],
   ['a wrap inside the word', [{}, { y: 20 }], false],
   ['a formatting change on a turned page', [{ transform: 'rotate(90deg)' }, { sourceRunIndex: 1, y: 20, transform: 'rotate(90deg)' }], false],
