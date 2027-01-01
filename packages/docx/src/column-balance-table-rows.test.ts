@@ -85,6 +85,21 @@ describe('table rows over balanced columns', () => {
     expect(runs.find(({ text }) => text === 'n')!.y).toBeCloseTo(82, 5);
   });
 
+  it('counts the lines a page-positioned table narrows beside it in the last column', async () => {
+    // Windows Word PDFs, mode 15: the table stands in the column of its anchor,
+    // beside text that only the balance brings there.
+    const words = (from: number, count: number) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>${
+      Array.from({ length: count }, (_, index) => `w${String(from + index).padStart(3, '0')}`).join(' ')}</w:t></w:r></w:p>`;
+    const row = '<w:tr><w:trPr><w:trHeight w:val="240" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="1600" w:type="dxa"/></w:tcPr><w:p/></w:tc></w:tr>';
+    const { runs } = await paintedDocument(words(0, 90) + words(90, 90)
+      + '<w:tbl><w:tblPr><w:tblpPr w:leftFromText="100" w:rightFromText="100" w:vertAnchor="page" w:horzAnchor="text" w:tblpX="1" w:tblpY="3000"/><w:tblW w:w="1600" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
+      + `<w:tblGrid><w:gridCol w:w="1600"/></w:tblGrid>${row.repeat(6)}</w:tbl>${words(180, 90)}`
+      + `<w:p><w:pPr><w:sectPr>${page}<w:cols w:num="2" w:space="300"/></w:sectPr></w:pPr></w:p><w:p><w:r><w:t>n</w:t></w:r></w:p>`,
+      { section: '<w:type w:val="continuous"/>' });
+    const lines = [0, 1].map((column) => new Set(runs.filter(({ text, x }) => text.includes('w') && (x > 310) === (column === 1)).map(({ y }) => y)).size);
+    expect(lines).toEqual([17, 17]);
+  });
+
   it('divides them alike with thick rules and without rules', async () => {
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 3)).toEqual([3, 2]);
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 0)).toEqual([3, 2]);

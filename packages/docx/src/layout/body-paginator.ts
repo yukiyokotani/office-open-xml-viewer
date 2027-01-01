@@ -9039,13 +9039,16 @@ function* convergeBodyAnchorsSteps(
   pageScoped = false,
 ): PaginationSteps<BodyPaginationPassResult> {
   let pageOwnedAnchorCount = 0;
-  // A text frame can send the text before it to another page in a later pass
-  // (frameCarryPlan), off the page its balance was settled for: a document with
-  // frames is balanced between whole passes (paginateBodyWithColumnBalancingSteps).
-  let framed = false;
+  // A page's balance is settled by its own layout unless a later pass changes
+  // what that layout held. A text frame can send the text before it to another
+  // page (frameCarryPlan), and a floating table can wrap text only once the
+  // balance has moved the text beside it. These documents are balanced between
+  // whole passes (paginateBodyWithColumnBalancingSteps).
+  let balancesOnPage = true;
   for (const entry of input.sequence) {
     if (entry.kind !== 'body-block') continue;
-    framed ||= entry.block.kind === 'paragraph' && entry.block.framed !== undefined;
+    if (entry.block.kind === 'paragraph' ? entry.block.framed !== undefined
+      : entry.block.pageOwnedFloatingTable === true) balancesOnPage = false;
     pageOwnedAnchorCount += entry.block.kind === 'paragraph'
       ? entry.block.pageOwnedAnchorOccurrenceIds?.length ?? 0
       : entry.block.pageOwnedFloatingTable === true ? 1 : 0;
@@ -9550,7 +9553,7 @@ function* convergeBodyAnchorsSteps(
   // settle the same tables, so they use it too, seeded with its floors.
   let pageScopedFloorProof = pageScoped;
   const carryFree = function* () {
-    hostDrawingRun.balances = !framed;
+    hostDrawingRun.balances = balancesOnPage;
     if (pageOwnedAnchorCount === 0) {
       return yield* paginateBodyPassSteps(
         hostDrawingRun, input, services, options, reserves, null, null, balancePlan,
