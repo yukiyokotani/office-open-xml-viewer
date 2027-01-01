@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { readFile } from 'node:fs/promises';
-import { Canvas, loadImage } from 'skia-canvas';
+import { Canvas as SkiaCanvas, loadImage } from 'skia-canvas';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import init, { DocxArchive } from './wasm/docx_parser.js';
 import { storeZip } from './conformance/generate.js';
@@ -8,6 +8,12 @@ import { normalizeInternalDocumentModel } from './parser-model.js';
 import { layoutDocument } from './document-layout.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { renderDocumentToCanvas } from './renderer.js';
+
+// On the CPU on every machine: the GPU default of skia-canvas 4 has four samples
+// per pixel, and the counts of pure pixels below would depend on the host.
+class Canvas extends SkiaCanvas {
+  constructor(width?: number, height?: number) { super(width, height, { gpu: false }); }
+}
 
 const encode = (s: string) => new TextEncoder().encode(s);
 

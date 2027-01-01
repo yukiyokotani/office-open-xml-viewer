@@ -63,9 +63,21 @@ export async function importForTests<T>(
  * Load `skia-canvas` for a test suite. Thin wrapper over {@link importForTests}
  * so every canvas-backed suite shares one gate: null → skip locally, throw →
  * fail under `OOXML_REQUIRE_SKIA=1` (CI).
+ *
+ * Its canvases draw on the CPU, as on a CI machine without a GPU. Where there is
+ * one (every Mac), skia-canvas 4 takes it by default and antialiases with four
+ * samples per pixel: lines under a quarter of a pixel get lost, and with them the
+ * glow of a thin line, which is made on a reduced surface.
  */
-export function loadSkiaForTests(): Promise<typeof import('skia-canvas') | null> {
-  return importForTests(() => import('skia-canvas'), 'skia-canvas');
+export async function loadSkiaForTests(): Promise<typeof import('skia-canvas') | null> {
+  const skia = await importForTests(() => import('skia-canvas'), 'skia-canvas');
+  if (!skia) return null;
+  class Canvas extends skia.Canvas {
+    constructor(width?: number, height?: number) {
+      super(width, height, { gpu: false });
+    }
+  }
+  return { ...skia, Canvas };
 }
 
 export type DocxRendererModule = typeof import('../../docx/src/renderer.ts')

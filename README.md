@@ -228,7 +228,7 @@ import { openDocxDocument } from '@silurus/ooxml/node';
 
 Object.assign(globalThis, { Path2D });
 const factory = {
-  createCanvas: (width, height) => new Canvas(width, height),
+  createCanvas: (width, height) => new Canvas(width, height, { gpu: false }),
   loadImage: (bytes) => loadImage(Buffer.from(bytes)),
 };
 const session = await openDocxDocument(bytes, { factory, math });
@@ -252,6 +252,12 @@ it (measured on Linux). Lines can therefore break elsewhere. To move from versio
   `skia-canvas` from the build scripts you allow (`allowBuilds` or
   `onlyBuiltDependencies` in pnpm).
 - Renew images that your tests compare to the pixel: almost every page with text changes.
+
+Keep `gpu: false` with `skia-canvas` 4. Where there is a GPU, as on every Mac, version 4
+draws on it by default, with four samples per pixel. Lines thinner than a quarter of a
+pixel can then disappear, and with them the whole glow of a thin line, also from a PDF.
+The CPU draws them, and its pixels do not depend on the GPU of the machine. Leave
+the option out for another canvas package or an older version.
 
 Without `math`, equations are not drawn and the engine is not loaded, as in the browser.
 With `math` but without a global `Path2D`, nothing fails: the place of an equation stays

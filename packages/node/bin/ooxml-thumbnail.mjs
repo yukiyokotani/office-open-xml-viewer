@@ -57,7 +57,8 @@ const { openPptxPresentation, openDocxDocument } =
   await import('../src/index.ts').catch(() => import('../src/index.js'));
 
 const factory = {
-  createCanvas: (w, h) => new Canvas(w, h),
+  // The GPU default of skia-canvas 4 (every Mac) loses lines under a quarter of a pixel.
+  createCanvas: (w, h) => new Canvas(w, h, { gpu: false }),
   loadImage: (buf) => loadImage(buf),
 };
 
