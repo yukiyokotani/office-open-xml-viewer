@@ -69,6 +69,13 @@ describe('XlsxFindController.find', () => {
     expect(asked).toEqual(['0.3', '0.33']);
   });
 
+  it("takes a cell's matches from the first of its texts that has any", async () => {
+    const shown: FindCell = { ...cell(1, 1, '0.6666666666'), alternates: () => ['0.67'] };
+    const c = controllerFor([{ name: 'S', cells: [shown] }]);
+    expect((await c.find(['0.67', '0.6'])).map((m) => m.text)).toEqual(['0.6']);
+    expect((await c.find('0.67')).map((m) => m.text)).toEqual(['0.67']);
+  });
+
   it('commits only the latest overlapping search', async () => {
     const pending: Array<(cells: FindCell[]) => void> = [];
     const c = new XlsxFindController(

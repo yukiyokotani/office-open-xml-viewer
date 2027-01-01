@@ -340,6 +340,8 @@ describe('normalizeFindQuery', () => {
       { text: 'a', term: 0, caseSensitive: false, wholeWord: false },
       { text: ' b ', term: 3, caseSensitive: false, wholeWord: false },
     ]);
+    expect(normalizeFindQuery(['a', { text: 'a', wholeWord: true }, { text: 'a', caseSensitive: false }]).map(({ term }) => term))
+      .toEqual([0, 1]);
     expect(normalizeFindQuery('')).toEqual([]);
     expect(normalizeFindQuery([{ text: '', color: 'red' }])).toEqual([]);
   });

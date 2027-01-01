@@ -1,4 +1,4 @@
-import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type FindQuery, normalizeFindQuery, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
+import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type FindQuery, copyFindQuery, normalizeFindQuery, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { isBackwardSlideJump } from './slide-nav';
 import {
@@ -1330,6 +1330,8 @@ export class PptxScrollViewer implements ZoomableViewer {
     const presentation = this._pres;
     if (!presentation) return [];
     const generation = ++this._findGeneration;
+    query = copyFindQuery(query);
+    opts = { ...opts };
     this._findActive = normalizeFindQuery(query).length > 0;
     if (!this._findActive) {
       // A progressive deck must clear existing highlights without waiting for

@@ -19,6 +19,7 @@ import {
   type FindMatch,
   type FindMatchesOptions,
   type FindQuery,
+  copyFindQuery,
   normalizeFindQuery,
   type OoxmlResourceMetrics,
   type ViewerContextMenuEvent,
@@ -1018,6 +1019,8 @@ export class PptxViewer implements ZoomableViewer {
     const engine = this.engine;
     if (!engine) return [];
     const generation = ++this._findGeneration;
+    query = copyFindQuery(query);
+    opts = { ...opts };
     if (normalizeFindQuery(query).length === 0) {
       this._find.invalidate();
       this._redrawHighlights();

@@ -122,7 +122,9 @@ export function buildDocxHighlightLayer(
         frame.position(0, 0) +
         `width:${frame.width(placed.width)};height:${frame.height(placed.height)};` +
         transform +
-        `background:${fill};pointer-events:none;`;
+        `pointer-events:none;`;
+      // Set as a property: a colour cannot add further declarations.
+      box.style.background = fill;
       frame.parent.appendChild(box);
     }
   }

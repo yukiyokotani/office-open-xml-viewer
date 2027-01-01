@@ -173,7 +173,10 @@ export class FindAdapter {
       box.style.cssText =
         `position:absolute;` +
         `left:${screenLeft}px;top:${y}px;width:${w}px;height:${h}px;` +
-        `box-sizing:border-box;border:${border};background:${background};pointer-events:none;`;
+        `box-sizing:border-box;pointer-events:none;`;
+      // Set as properties: a colour cannot add further declarations.
+      box.style.border = border;
+      box.style.background = background;
       boxes.push(box);
     }
     for (const box of boxes) overlayHost.appendFind(box);

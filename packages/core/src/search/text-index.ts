@@ -161,16 +161,25 @@ export interface FindMatchesOptions {
  */
 export function normalizeFindQuery(query: FindQuery, opts: FindMatchesOptions = {}): SearchTerm[] {
   const terms: SearchTerm[] = [];
+  const seen = new Set<string>();
   (typeof query === 'string' ? [query] : query).forEach((entry, term) => {
     const given: FindTerm = typeof entry === 'string' ? { text: entry } : entry;
     const { text, color } = given;
     const caseSensitive = given.caseSensitive ?? opts.caseSensitive ?? false;
     const wholeWord = given.wholeWord ?? opts.wholeWord ?? false;
-    if (text.length === 0 || terms.some((seen) => seen.text === text
-      && seen.caseSensitive === caseSensitive && seen.wholeWord === wholeWord)) return;
+    const key = `${caseSensitive} ${wholeWord} ${text}`;
+    if (text.length === 0 || seen.has(key)) return;
+    seen.add(key);
     terms.push(withFindColor({ text, term, caseSensitive, wholeWord }, color));
   });
   return terms;
+}
+
+/** The query as it is now, for a search that waits before it reads the query:
+ *  the caller may change its array or terms meanwhile. */
+export function copyFindQuery(query: FindQuery): FindQuery {
+  return typeof query === 'string' ? query
+    : query.map((entry) => typeof entry === 'string' ? entry : { ...entry });
 }
 
 /**
