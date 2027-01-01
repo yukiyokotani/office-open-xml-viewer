@@ -47,9 +47,10 @@ function text([v, f]: EvalValue[], { date1904 }: EvalCtx): EvalScalar {
   let formatCode = toStr(f!);
   if (!formatCode) return '';
   if (formatCode.length > 255 || !FORMAT.test(formatCode)) throw new FormulaFailure('unsupported');
-  // The formatter of cells takes an `m` for minutes only with these separators, and
+  // The formatter of cells takes an `m` for minutes only with these separators, not
+  // escaped before seconds, and
   // for a month elsewhere next to hours or seconds.
-  const clock = formatCode.replace(/\\([-:/. ])/gu, '$1').replace(LITERAL, (code) => (/^\[[hms]/iu.test(code) ? code.slice(1, -1) : '"'))
+  const clock = formatCode.replace(/\\([-:/. ])(?!s)/giu, '$1').replace(LITERAL, (code) => (/^\[[hms]/iu.test(code) ? code.slice(1, -1) : '"'))
     .replace(/h[-:/. ]*mm?(?!m)|mm?(?=:s)/giu, '0');
   if (/h[^a-z]*m|m[^a-z]*s/iu.test(clock)) throw new FormulaFailure('unsupported');
   // The era is Japanese, whatever the days and months are.
@@ -64,9 +65,11 @@ function text([v, f]: EvalValue[], { date1904 }: EvalCtx): EvalScalar {
       if (codes.includes(';') || /\[([hms]+\]|[<>=])/iu.test(formatCode)) throw new FormulaFailure('unsupported');
       const serial = Math.floor(number);
       const { m, d } = earlyDate(serial);
-      formatCode = formatCode.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]|AM\/PM|A\/P|d+|a{3,4}/giu, (code) => (
+      formatCode = formatCode.replace(/"[^"]*"|[\\_*].|\[[^\]]*\]|AM\/PM|A\/P|d+|a{3,4}|,/giu, (code) => (
         // The days of the week run on from there without a break.
-        /^(ddd|a{3})/iu.test(code) ? `"${shownAs(serial + 70, code, date1904)}"` : /^d/iu.test(code) ? `"${String(d).padStart(code.length, '0')}"` : code));
+        /^(ddd|a{3})/iu.test(code) ? `"${shownAs(serial + 70, code, date1904)}"` : /^d/iu.test(code) ? `"${String(d).padStart(code.length, '0')}"`
+          // With no code of a date left, it would divide.
+          : code === ',' ? '","' : code));
       number += (m - 1) * 31 + 1 - serial;
     }
   }
