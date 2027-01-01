@@ -100,6 +100,12 @@ describe('a tblOverlap="never" table and a text frame before it', () => {
     const early = frame({ y: 120, h: 10 }).replace('>F<', '>E<');
     expect(before(over(115, 'X'), over(250, 'Y'))).toMatchObject({ R: [2, 20, 20] });
     expect(before(over(115, 'X') + early, frame({ y: 250 }))).toMatchObject({ R: [2, 20, 20] });
+    // The table would stand over T, or T is met above E.
+    for (const overlap of ['overlap', 'never'] as const) {
+      expect(before(early, table({ rows: 1, w: 80, x: 100, y: 250, vAnchor: 'page', overlap, label: 'T' }))).toMatchObject({ R: [2, 20, 20] });
+    }
+    expect(places(lines(2) + over(50, 'T') + lines(8) + early + ANCHOR + frame({ y: 250 }) + CAPTION + table({ rows: 8 }) + NEXT))
+      .toMatchObject({ T: [1, 50, 170], R: [2, 20, 20] });
     // Above F 170..270 meets E (180..190); above E 80..180 is on the page.
     expect(places(lines(16) + frame({ y: 180, h: 10 }) + ANCHOR + frame({ y: 270 }) + CAPTION + table({ rows: 5 }) + NEXT))
       .toMatchObject({ R: [2, 20, 20] });
