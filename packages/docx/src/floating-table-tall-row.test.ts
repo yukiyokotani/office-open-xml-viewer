@@ -342,6 +342,21 @@ it('settles a floating table that moves between two places on the page', () => {
   expect(pages.flat()).toEqual(names('L', 10000, 10029));
 });
 
+// The second table lies over the first. Each place nearer to the page end
+// leaves it fewer rows, until it fits above the first table and is cut longer
+// again: more places than are tried.
+// Beside columns, a table taller than the page lies over the one before it.
+// Each cut stands lower, as it ends at the page end, and so holds fewer rows,
+// until it fits above the other table and starts again: more places than are
+// tried.
+it('settles a long floating table that moves between many places on the page', () => {
+  const table = (x: number, y: number, width: number, rows: number, letter: string) => `<w:tbl><w:tblPr><w:tblpPr w:horzAnchor="text" w:vertAnchor="margin" w:tblpX="${x}" w:tblpY="${y}"/><w:tblOverlap w:val="never"/><w:tblW w:w="${width}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid>${
+    names(letter, 100, 100 + rows).map((name) => `<w:tr><w:trPr>${height('exact', 12)}</w:trPr>${cell([name])}</w:tr>`).join('')}</w:tbl>`;
+  const pages = documentBodies(`${table(6000, 3000, 2400, 40, 'A')}${para('x')}${table(4000, 13000, 3600, 70, 'B')}${para('x')}
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1135" w:bottom="1304" w:left="1417" w:header="0" w:footer="0" w:gutter="0"/><w:cols w:num="2" w:space="300" w:equalWidth="0"><w:col w:w="6000" w:space="300"/><w:col w:w="3054"/></w:cols></w:sectPr>`, 15);
+  expect(pages.flatMap((body) => [...new Set(body.match(/B1\d\d/g) ?? [])])).toEqual(names('B', 100, 170));
+});
+
 // The row, or the header row with the merged row below it, is taller than a
 // page and is not cut. A note in another column leaves it less room still.
 const beside = (columns: number, rows: string) => `<w:tbl><w:tblPr><w:tblW w:w="1400" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="700"/><w:gridCol w:w="700"/></w:tblGrid>${rows}</w:tbl>
