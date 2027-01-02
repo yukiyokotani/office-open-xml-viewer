@@ -1,12 +1,13 @@
 import { UnitFindController } from '@silurus/ooxml-core/internal/find-controller';
 import { runGlyphRects, runRectVisible } from './overlay-geometry.js';
 import type { DocxTextRunInfo } from './renderer';
+import { paragraphTextsOf } from './text-places.js';
+import type { InternalTextRunInfo } from './text-run-projection';
+import type { DocxPlace } from './types';
 
 export interface DocxMatchLocation { page: number; }
 
-/** `__noteReference`: the number of a footnote or endnote, which Word generates
- *  after the word it stands at (set by text-run-projection.ts). */
-type InternalDocxTextRunInfo = DocxTextRunInfo & { readonly __noteReference?: true };
+type InternalDocxTextRunInfo = DocxTextRunInfo & InternalTextRunInfo;
 
 /** Whether two paragraphs stand in the same text: the body, one cell, one text
  * box, note, header or footer. The last step of a path is the paragraph's own
@@ -67,10 +68,12 @@ function runsAdjoin(runs: InternalDocxTextRunInfo[], left: number, right: number
 }
 
 /** The default session of a viewer, or one forked from it. */
-export type DocxFindSession = UnitFindController<DocxTextRunInfo, DocxMatchLocation>;
+export type DocxFindSession = UnitFindController<DocxTextRunInfo, DocxMatchLocation, DocxPlace>;
 
 /** DOCX names each unit as a page; search state and cancellation live in core. */
-export class DocxFindController extends UnitFindController<DocxTextRunInfo, DocxMatchLocation> {
+export class DocxFindController extends UnitFindController<DocxTextRunInfo, DocxMatchLocation, DocxPlace> {
+  private readonly _texts = new WeakMap<readonly DocxTextRunInfo[], ReturnType<typeof paragraphTextsOf>>();
+
   constructor(count: () => number, collectRuns: (page: number) => Promise<DocxTextRunInfo[]>) {
     // The index joins all runs of a page, but a match stays within one text
     // (PPTX has the same rule). It is text a reader can see (overlay-geometry.ts): every glyph
@@ -93,7 +96,18 @@ export class DocxFindController extends UnitFindController<DocxTextRunInfo, Docx
         seen ||= glyphs.length > 0;
       }
       return seen;
-    }, undefined, runsAdjoin);
+    }, undefined, runsAdjoin, (page, runs, slices) => {
+      let texts = this._texts.get(runs);
+      if (!texts) this._texts.set(runs, texts = paragraphTextsOf([[page, runs]]));
+      const parts = slices.map(({ runIndex, start, end }) => ({ run: runs[runIndex], start, end }));
+      const text = texts.get(parts[0].run);
+      // A place is in one paragraph. The page can have been rendered again.
+      if (!text || parts.some(({ run }) => texts.get(run) !== text)) return undefined;
+      // Runs are searched from left to right. Where a line also has text in the
+      // other direction, a match can have parts that no quote names alone.
+      const places = text.places(parts);
+      return places.length === 1 ? places[0] : undefined;
+    });
   }
 
   pageRuns(page: number): DocxTextRunInfo[] | undefined { return this.unitRuns(page); }

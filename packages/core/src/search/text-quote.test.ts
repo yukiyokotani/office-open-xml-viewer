@@ -96,7 +96,7 @@ describe('textQuoteResolver', () => {
 
 describe('textQuoteWriter', () => {
   const quote = (texts: string[], ...slices: [number, number, number][]) => textQuoteWriter(texts.map((text) => ({ text })))(
-    slices.map(([runIndex, start, end]) => ({ runIndex, start, end })));
+    slices.map(([runIndex, start, end]) => ({ runIndex, start, end })))[0];
 
   it('quotes the text with its surroundings and its occurrence', () => {
     expect(quote(['one two ', 'three two'], [1, 6, 9])).toEqual({ text: 'two', occurrence: 1, before: 'one two three ', after: '' });
@@ -115,15 +115,29 @@ describe('textQuoteWriter', () => {
       .toMatchObject({ before: 'x'.repeat(31), after: 'y'.repeat(31) });
   });
 
+  it('quotes parts with other text between them one by one', () => {
+    const write = textQuoteWriter(['one ', 'two\t', '\t three'].map((text) => ({ text })));
+    const texts = (...slices: [number, number, number][]) =>
+      write(slices.map(([runIndex, start, end]) => ({ runIndex, start, end }))).map(({ text }) => text);
+    expect(texts([2, 2, 7], [0, 0, 3])).toEqual(['one', 'three']);
+    expect(texts([1, 0, 3], [2, 1, 7])).toEqual(['two three']);
+    expect(texts([1, 3, 4])).toEqual([]);
+  });
+
+  it('does not count occurrences without the start of the text', () => {
+    expect(textQuoteWriter([{ text: 'one two' }], false)([{ runIndex: 0, start: 4, end: 7 }])).toEqual([{ text: 'two', before: 'one ', after: '' }]);
+  });
+
   it('writes what the resolver finds', () => {
     const runs = ['ab\ta', 'bab', '', 'a\nbab'].map((text) => ({ text }));
     const resolve = textQuoteResolver(runs, containerText);
     const write = textQuoteWriter(runs);
     const offsets = runs.flatMap(({ text }, runIndex) => [...text].flatMap((char, start) => /\s/.test(char) ? [] : [{ runIndex, start }]));
     for (const [from, first] of offsets.entries()) for (const last of offsets.slice(from)) {
-      const slices = first.runIndex === last.runIndex ? [{ ...first, end: last.start + 1 }]
-        : [{ ...first, end: runs[first.runIndex].text.length }, { ...last, start: 0, end: last.start + 1 }];
-      const found = resolve(write(slices));
+      const slices = runs.map(({ text }, runIndex) => ({
+        runIndex, start: runIndex === first.runIndex ? first.start : 0, end: runIndex === last.runIndex ? last.start + 1 : text.length,
+      })).slice(first.runIndex, last.runIndex + 1);
+      const found = resolve(write(slices)[0]);
       expect(found).toBeInstanceOf(Array);
       if (typeof found === 'string') continue;
       expect(found[0]).toMatchObject(first);

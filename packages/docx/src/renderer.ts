@@ -158,7 +158,9 @@ function normalizeRenderOptions(
       rasterPaintOccurrences: rasterPaintOccurrencesForPage(selection.layout, pageIndex),
       privateResources: privateResourceLookupOf<CanvasImageSource>(services),
       textRuns: options.onTextRun
-        ? textRunsForPage(selection.layout, pageIndex, { scale, textAdvances: textAdvanceLookupOf(services) })
+        ? textRunsForPage(selection.layout, pageIndex, {
+          scale, textAdvances: textAdvanceLookupOf(services), blocks: layoutSourceStoreOf(services)?.blocks,
+        })
         : [],
       onTextRun: options.onTextRun,
       callerOwnedCanvasTarget: options.callerOwnedCanvasTarget,

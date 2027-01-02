@@ -48,12 +48,13 @@ export function containerText(runs: readonly SearchRun[]) {
 
 /**
  * Writes quotes of a container with these `runs`, which `textQuoteResolver`
- * finds again: the quote of the text from the start of the first of `slices` to
- * the end of the last, in the order of `runs`. Nothing when that has no text.
+ * finds again: one for `slices`, or one for each part of them where other text
+ * of the container lies between. Without `fromStart` the container has text
+ * before `runs`, so that occurrences cannot be counted.
  */
 export function textQuoteWriter(
-  runs: readonly SearchRun[],
-): (slices: readonly MatchRunSlice[]) => TextQuote | undefined {
+  runs: readonly SearchRun[], fromStart = true,
+): (slices: readonly MatchRunSlice[]) => TextQuote[] {
   const { runStart, flat, offsets } = containerText(runs);
   /** The number of characters of `flat` before the offset `at` of the text. */
   const flatOffset = (at: number): number => {
@@ -69,20 +70,10 @@ export function textQuoteWriter(
   };
   /** For each quoted text, where it occurs: from the start to the number. */
   const known = new Map<string, Map<number, number>>();
-  return (slices) => {
-    let from = Infinity;
-    let to = 0;
-    for (const { runIndex, start, end } of slices) {
-      from = Math.min(from, runStart[runIndex] + start);
-      to = Math.max(to, runStart[runIndex] + end);
-    }
-    if (from >= to) return undefined;
-    const start = flatOffset(from);
-    const end = flatOffset(to);
+  const quote = (start: number, end: number): TextQuote => {
     const text = flat.slice(start, end);
-    if (text === '') return undefined;
     let occurrences = known.get(text);
-    if (!occurrences) {
+    if (!occurrences && fromStart) {
       known.set(text, occurrences = new Map());
       for (let at = flat.indexOf(text); at !== -1; at = flat.indexOf(text, at + 1)) {
         occurrences.set(at, occurrences.size);
@@ -91,6 +82,17 @@ export function textQuoteWriter(
     // Half of a surrogate pair would not survive being sent as UTF-8.
     const before = flat.slice(Math.max(0, start - MAX_GUARD_UNITS), start).replace(/^[\udc00-\udfff]/, '');
     const after = flat.slice(end, end + MAX_GUARD_UNITS).replace(/[\ud800-\udbff]$/, '');
-    return { text, occurrence: occurrences.get(start), before, after };
+    return { text, ...(occurrences ? { occurrence: occurrences.get(start) } : {}), before, after };
+  };
+  return (slices) => {
+    const parts: [start: number, end: number][] = [];
+    for (const [start, end] of slices
+      .map(({ runIndex, start, end }) => [flatOffset(runStart[runIndex] + start), flatOffset(runStart[runIndex] + end)] as const)
+      .sort(([left], [right]) => left - right)) {
+      const last = parts.at(-1);
+      if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+      else if (start < end) parts.push([start, end]);
+    }
+    return parts.map(([start, end]) => quote(start, end));
   };
 }

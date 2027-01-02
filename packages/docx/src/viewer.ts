@@ -36,7 +36,7 @@ import {
 } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import { invalidateDocxRenderTarget } from './paint/canvas-document';
 import {
-  readDocxTextSelectionContext,
+  docxTextSelectionContext,
   type DocxElementContext,
   type DocxSelectionContext,
   type DocxSelectionContextOptions,
@@ -600,7 +600,7 @@ export class DocxViewer implements ZoomableViewer {
   async findText(
     query: FindQuery,
     opts: FindMatchesOptions = {},
-  ): Promise<FindMatch<DocxMatchLocation>[]> {
+  ): Promise<FindMatch<DocxMatchLocation, DocxPlace>[]> {
     return this._findIn(this._find, query, opts);
   }
 
@@ -608,7 +608,7 @@ export class DocxViewer implements ZoomableViewer {
     session: DocxFindSession,
     query: FindQuery,
     opts: FindMatchesOptions,
-  ): Promise<FindMatch<DocxMatchLocation>[]> {
+  ): Promise<FindMatch<DocxMatchLocation, DocxPlace>[]> {
     const doc = this._doc;
     if (!doc) return [];
     const request = session.begin();
@@ -642,12 +642,12 @@ export class DocxViewer implements ZoomableViewer {
    * the now-active match, or `null` when there are no matches. Call
    * {@link findText} first.
    */
-  async findNext(): Promise<FindMatch<DocxMatchLocation> | null> {
+  async findNext(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null> {
     return this._activateMatch(this._find.next());
   }
 
   /** IX2 — move to the previous match (wrap-around from first to last). */
-  async findPrev(): Promise<FindMatch<DocxMatchLocation> | null> {
+  async findPrev(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null> {
     return this._activateMatch(this._find.prev());
   }
 
@@ -659,7 +659,7 @@ export class DocxViewer implements ZoomableViewer {
 
   /** Create a further search beside {@link findText}, with its own query,
    *  matches, highlights and position (see {@link FindSession}). */
-  createFindSession(): FindSession<DocxMatchLocation> {
+  createFindSession(): FindSession<DocxMatchLocation, DocxPlace> {
     return findSessionHandle(this._find.fork(), {
       find: (session, query, opts) => this._findIn(session, query, opts),
       activate: (match) => this._activateMatch(match),
@@ -689,8 +689,8 @@ export class DocxViewer implements ZoomableViewer {
   /** Navigate to the active match's page (if not already there) and redraw the
    *  highlights so the active box shows in the emphasis colour. */
   private async _activateMatch(
-    match: FindMatch<DocxMatchLocation> | null,
-  ): Promise<FindMatch<DocxMatchLocation> | null> {
+    match: FindMatch<DocxMatchLocation, DocxPlace> | null,
+  ): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null> {
     if (!match) {
       this._redrawHighlights();
       return null;
@@ -721,7 +721,7 @@ export class DocxViewer implements ZoomableViewer {
   getSelectionContext(options: DocxSelectionContextOptions = {}): DocxSelectionContext | null {
     if (this._destroyed) throw new Error('DocxViewer is destroyed');
     const text = this._textLayer
-      ? readDocxTextSelectionContext(
+      ? docxTextSelectionContext(
           this._wrapper,
           this._wrapper.ownerDocument?.getSelection?.() ?? null,
           options,
@@ -790,9 +790,9 @@ export class DocxViewer implements ZoomableViewer {
   private async _resolveContextAt(event: MouseEvent): Promise<DocxSelectionContext | null> {
     const doc = this._doc;
     if (this._destroyed || !doc) return null;
-    if (this._textLayer && readDocxTextSelectionContext(
+    if (this._textLayer && docxTextSelectionContext(
       this._wrapper,
-      this._wrapper.ownerDocument?.getSelection?.() ?? null,
+      this._wrapper.ownerDocument?.getSelection?.() ?? null, undefined, false,
     )) {
       this._emitSelectionContextChange();
       return this._destroyed ? null : this.getSelectionContext();

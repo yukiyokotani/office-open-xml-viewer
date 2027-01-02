@@ -59,6 +59,8 @@ export interface TextRunGeometry {
   readonly source: ParagraphLayout['source'];
   /** Source `w14:paraId` of the owning paragraph, when authored. */
   readonly paragraphId?: string;
+  /** The paragraph began on an earlier page or in an earlier column. */
+  readonly continues?: true;
 }
 
 /** `Geometry` with its place in the document as written, which may have no
@@ -761,6 +763,7 @@ function visitParagraph(
               ...(paragraph.paragraphId !== undefined
                 ? { paragraphId: paragraph.paragraphId }
                 : {}),
+              ...(paragraph.continuation?.continuesFromPrevious ? { continues: true as const } : {}),
             }));
           }
           if (

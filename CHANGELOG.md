@@ -13,11 +13,11 @@ the corresponding minor release.
   `DocxScrollViewer` highlights places that the application names: a paragraph,
   by its `w14:paraId` or its place in the file, or a quote of its text. The
   session says which places were found, brings one into view and tells where it
-  is on the screen.
+  is on the screen. The text that a user selects or that find returns comes as
+  such places as well: `places` in the selection context and `place` on a find
+  match.
 - **Marks in PowerPoint files:** `PptxViewer` and `PptxScrollViewer` have
-  `createMarkSession()` too, for shapes and table cells. The text that a user
-  selects or that find returns comes as such places as well: `places` in the
-  selection context and `place` on a find match.
+  `createMarkSession()`, `places` and `place` too, for shapes and table cells.
 - **Ids from the file:** `docId` on `DocxDocument` and its model is the
   `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
   `p:sldId` id, which stays with the slide when the deck is reordered.

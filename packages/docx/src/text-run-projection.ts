@@ -6,10 +6,12 @@ import {
   mapAffinePoint,
   scaleAffine,
 } from './layout/affine.js';
+import type { LayoutSourceStore } from './layout/layout-source-store.js';
+import { layoutSourceStoreOf } from './layout/runtime-state.js';
 import { selectDocumentLayoutPage } from './layout/document-layout-variants.js';
 import { textRunGeometryForPage } from './layout/text-index.js';
 import type { TextRunGeometry } from './layout/text-index.js';
-import type { DocumentLayout, LayoutServices, Matrix2DData } from './layout/types.js';
+import type { DocumentLayout, LayoutServices, Matrix2DData, SourceRef } from './layout/types.js';
 import { cssTransformFor } from './paint/affine.js';
 
 export interface TextRunsForPageOptions {
@@ -19,6 +21,9 @@ export interface TextRunsForPageOptions {
    * reference em is projected with `referenceFont`; absent, runs keep the
    * plain `font` contract. */
   readonly textAdvances?: TextAdvanceLookup;
+  /** The blocks that `layout` shows, for the paragraphs that the parser split
+   * at a page or column break. */
+  readonly blocks?: LayoutSourceStore['blocks'];
 }
 
 export interface SelectedTextRunsForPageOptions {
@@ -31,12 +36,37 @@ export interface SelectedTextRunsForPageOptions {
   readonly textAdvances?: TextAdvanceLookup;
 }
 
+/** What a run of the package's own readers has besides the public fields. */
+export interface InternalTextRunInfo {
+  /** The number of a footnote or endnote (find.ts). */
+  readonly __noteReference?: true;
+  /** Of the text of a paragraph: where the run starts in its block
+   * (text-places.ts). Runs of a line are listed from left to right. */
+  readonly __textStart?: number;
+  /** How many blocks back the paragraph goes on from: none where it has text
+   * before this page or column, more where the parser split it. */
+  readonly __textFollows?: number;
+}
+
+/** The blocks between a part of a paragraph and the part before it, which a
+ * marker of the break can stand between. */
+function blocksBack(source: SourceRef, blocks: LayoutSourceStore['blocks'] | undefined): number | undefined {
+  const block = blocks?.find(source);
+  if (block?.type !== 'paragraph' || block.continuesParagraph !== true) return undefined;
+  const at = source.path.at(-1)!;
+  for (let back = 1; back <= at; back++) {
+    if (blocks!.find({ ...source, path: [...source.path.slice(0, -1), at - back] })) return back;
+  }
+  return undefined;
+}
+
 function projectTextRun(
   // A text run, or a tab or inline object of its line (text-index.ts).
   geometry: TextRunGeometry | ReturnType<typeof textRunGeometryForPage>[number],
   pointToCss: Matrix2DData,
   textAdvances: TextAdvanceLookup | undefined,
   displayScale: Matrix2DData,
+  blocks: LayoutSourceStore['blocks'] | undefined,
 ): DocxTextRunInfo {
   const inlineScale = Math.hypot(pointToCss.a, pointToCss.b);
   const blockScale = Math.hypot(pointToCss.c, pointToCss.d);
@@ -108,8 +138,13 @@ function projectTextRun(
     placement.fontWeight,
     placement.fontStyle,
   )) ? referenceTextFont(font) : null;
-  const run: DocxTextRunInfo & { readonly __noteReference?: true } = { // read by find.ts
-    ...(placement.noteReference ? { __noteReference: true as const } : {}),
+  const run: DocxTextRunInfo & InternalTextRunInfo = {
+    ...(placement.noteReference ? { __noteReference: true as const }
+      // List labels belong to no run; Word generates the numbers of notes.
+      : geometry.source && placement.sourceRunIndex !== undefined ? {
+        __textStart: placement.range.start,
+        __textFollows: geometry.continues ? 0 : blocksBack(geometry.source, blocks),
+      } : {}),
     ...(geometry.source ? { source: { ...geometry.source, path: [...geometry.source.path] } } : {}),
     ...(geometry.paragraphId !== undefined
       ? { paragraphId: geometry.paragraphId }
@@ -186,6 +221,7 @@ export function textRunsForPage(
       composeAffine(displayScale, geometry.pointToPage),
       options.textAdvances,
       displayScale,
+      options.blocks,
     )
   ));
 }
@@ -206,6 +242,7 @@ export function textRunsForSelectedPage(
   ) / selected.page.geometry.widthPt;
   return textRunsForPage(selected.layout, pageIndex, {
     scale,
+    blocks: layoutSourceStoreOf(services)?.blocks,
     ...(options.textAdvances ? { textAdvances: options.textAdvances } : {}),
   });
 }
