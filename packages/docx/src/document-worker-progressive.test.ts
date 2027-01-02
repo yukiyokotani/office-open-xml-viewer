@@ -188,6 +188,12 @@ function progressiveDocument(opts: {
   };
 }
 
+it('reads the document id from the model in main mode', () => {
+  const document: DocxDocument = Object.create(DocxDocument.prototype);
+  Object.assign(document, { _document: { docId: '{DOC-ID}' } });
+  expect(document.docId).toBe('{DOC-ID}');
+});
+
 describe('worker-mode progressive load', () => {
   it('asks the worker for progressive layout and resolves on the first publication', async () => {
     const partials: { availableUnits: number; exact: boolean }[] = [];

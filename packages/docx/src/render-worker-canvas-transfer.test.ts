@@ -73,7 +73,7 @@ vi.mock('./vertical-render-capability.js', async (load) => ({
 }));
 vi.mock('./layout-source-model-adapter.js', () => ({
   layoutSourceModelAdapterFromOwnedModel: () => ({
-    document: {}, source: { fatalParse: null, mathOccurrences: [], blocks: { sources: [] } },
+    document: { docId: '{DOC-ID}' }, source: { fatalParse: null, mathOccurrences: [], blocks: { sources: [] } },
   }),
 }));
 vi.mock('./font-plan.js', async (load) => ({
@@ -249,10 +249,12 @@ describe('DOCX render worker bitmap surface', () => {
     });
     expect(worker.received).toContainEqual(expect.objectContaining({
       type: 'layoutPartial', forId: 101,
-      partial: expect.objectContaining({ pageCount: 1, unchangedPages: 0 }),
+      partial: expect.objectContaining({
+        pageCount: 1, unchangedPages: 0, review: expect.objectContaining({ docId: '{DOC-ID}' }),
+      }),
     }));
     expect(worker.received).toContainEqual(expect.objectContaining({
-      type: 'parsedMeta', id: 101, unchangedPages: 1,
+      type: 'parsedMeta', id: 101, unchangedPages: 1, meta: expect.objectContaining({ docId: '{DOC-ID}' }),
     }));
   });
 

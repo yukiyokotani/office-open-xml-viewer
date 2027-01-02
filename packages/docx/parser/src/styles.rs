@@ -342,7 +342,7 @@ pub struct ParaFmt {
     /// hierarchy on its own; an authored zero is kept (`Some(0.0)`) because
     /// MS-OI29500 (Part 1 §17.3.1.12, note a) says it cancels the character indent inherited
     /// from earlier in the hierarchy. Resolved to points by
-    /// `resolve_character_unit_indents` (parser.rs).
+    /// `resolve_character_unit_indents` (parser/paragraph_indents.rs).
     pub indent_left_chars: Option<f64>,
     pub indent_right_chars: Option<f64>,
     pub indent_first_chars: Option<f64>,
@@ -1132,7 +1132,7 @@ impl StyleMap {
     /// "TableNormal" / "Normal Table"). ECMA-376 §17.4.42 + §17.7.4: a
     /// table that omits `<w:tblCellMar>` inherits from its associated table
     /// style, and a table that omits `<w:tblStyle>` is associated with the
-    /// default table style. Callers in `parser.rs` use this to resolve cell
+    /// default table style. Callers in `parser/tables.rs` use this to resolve cell
     /// margin defaults when the document never names a table style on the
     /// table itself.
     pub fn default_table_style_id(&self) -> Option<&str> {
@@ -1880,7 +1880,7 @@ pub(crate) fn apply_indents(dst: &mut ParaFmt, src: &ParaFmt) {
 
 /// Layer the paragraph format `src` OVER `dst`: every property `src` explicitly
 /// sets replaces `dst`'s. Used both for the style cascade (basedOn parent →
-/// child) and — via parser.rs — for a paragraph's DIRECT pPr over its resolved
+/// child) and — via parser/paragraph.rs — for a paragraph's DIRECT pPr over its resolved
 /// style. Keep this the single source of truth for "which paragraph properties
 /// override on merge"; the direct-formatting path reuses it so the two can never
 /// drift (a drift previously dropped direct pBdr / shd / pageBreakBefore — see
@@ -5344,7 +5344,7 @@ mod tests {
     /// when no style is set, the spec maps the table to the default table
     /// style. The parser must therefore (a) capture per-edge margins on
     /// `TableStyleDef`, (b) flatten them through the basedOn chain, and (c)
-    /// expose the default table style so `parser.rs` can fall back to it when
+    /// expose the default table style so `parser/tables.rs` can fall back to it when
     /// no `<w:tblStyle>` is present on the table.
     fn default_table_style_map() -> StyleMap {
         let xml = format!(

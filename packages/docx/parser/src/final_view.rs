@@ -75,7 +75,7 @@ pub(crate) const CELL_END_STYLE_ID: &str = "final view cell end";
 const NO_SPACE_AFTER: &str = r#"<w:pPr><w:spacing w:after="0" w:afterAutospacing="0"/></w:pPr>"#;
 
 /// A list id without a definition: no number, also where the style gives one.
-/// `numId` 0 would drop the indents of the style too (`parser.rs`, the
+/// `numId` 0 would drop the indents of the style too (`parser/paragraph.rs`, the
 /// de-listed paragraph), which Word keeps here.
 const NO_NUMBER: &str = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="4294967295"/></w:numPr>"#;
 

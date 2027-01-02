@@ -300,12 +300,12 @@ pub struct LevelDef {
     /// §17.3.1.12 character-unit indents of the level's `w:ind` (character
     /// units; signed first line), as `ParaFmt` stores them. They join the
     /// paragraph's character-indent cascade at the level's layer
-    /// (parser.rs `numbered_character_indents`).
+    /// (parser/paragraph_indents.rs `numbered_character_indents`).
     pub indent_left_chars: Option<f64>,
     pub indent_right_chars: Option<f64>,
     pub indent_first_chars: Option<f64>,
     /// §17.9.6 level pPr `w:tabs`: custom stops the level contributes to the
-    /// paragraph cascade at the level's layer (see parser.rs). Windows Word
+    /// paragraph cascade at the level's layer (see parser/paragraph.rs). Windows Word
     /// 16.0 uses them for a list item's suffix tab (#1883 controls B6/B8).
     pub tab_stops: Option<Vec<(f64, String, String)>>,
     /// Whether `indent_first` came from authored `w:hanging` / `w:firstLine`.
@@ -353,7 +353,7 @@ pub struct LevelDef {
     pub p_style: Option<String>,
     /// §17.9.6 level pPr `w:framePr` (§17.3.1.11). It joins the paragraph's
     /// frame cascade at the level's layer (`level_frame_cascade` in
-    /// parser.rs), like the level's indents and tabs.
+    /// parser/numbering_marker.rs), like the level's indents and tabs.
     pub frame_pr: Option<Box<crate::styles::FramePrFacts>>,
 }
 
