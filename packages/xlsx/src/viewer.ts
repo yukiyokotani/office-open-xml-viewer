@@ -81,8 +81,8 @@ import {
   createCommentMap,
 } from './internal/viewer/comment-popup.js';
 import type { OutlineAxis } from './outline.js';
-import { GridGeometry, type GridAxisGeometry } from './internal/grid-geometry.js';
-import type { CellBounds } from './internal/viewer/area-fragments.js';
+import { GridGeometry, MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW, type GridAxisGeometry } from './internal/grid-geometry.js';
+import { visiblePanes, type AxisPane, type CellBounds } from './internal/viewer/area-fragments.js';
 import {
   SheetAcquisition,
   SheetRenderDispatcher,
@@ -967,7 +967,7 @@ class XlsxViewerEngine implements ZoomableViewer {
       scrollOffset: () => this.displayedViewportOffset(),
       goToSheet: (index, signal) => this.navigateToSheet(index, signal),
       withSheet: (index, read) => this.withSheetView(index, read),
-      reachable: (ws, area) => this.canReach(ws, area),
+      reachable: (ws) => this.reachableIn(ws),
       revealCells: (index, area, signal) => this.revealCells(index, area, signal),
       reportError: (error) => this._reportRenderError(error),
       scrollCellIntoView: (row, col) => this._scrollCellIntoView(row, col),
@@ -2270,9 +2270,10 @@ class XlsxViewerEngine implements ZoomableViewer {
     }
   }
 
-  /** Whether scrolling can show any of the cells: not those that are hidden, or
-   *  that begin beyond what the grid scrolls over. */
-  private canReach(ws: Worksheet, { top, left, bottom, right }: CellBounds): boolean {
+  /** Whether scrolling can show any of some cells: not those that are hidden, or
+   *  that begin beyond what the grid scrolls over. Where the frozen bands fill
+   *  an axis of the viewport, nothing scrolls on it. */
+  private reachableIn(ws: Worksheet): (area: CellBounds) => boolean {
     const geometry = getGridGeometryForWorksheet(ws);
     const { maxRow, maxCol } = worksheetContentBounds(ws, this.gridExtent, geometry);
     const extent = geometry.logicalContentExtent(
@@ -2280,8 +2281,13 @@ class XlsxViewerEngine implements ZoomableViewer {
     const shows = (axis: GridAxisGeometry, first: number, last: number, end: number) =>
       axis.offsetOf(first) < Math.min(end, axis.offsetOf(last + 1));
     const { scale } = this.viewport;
-    return shows(geometry.row, top, bottom, Math.max(extent.height, this.canvasArea.clientHeight / scale - HEADER_H))
-      && shows(geometry.col, left, right, Math.max(extent.width, this.canvasArea.clientWidth / scale - HEADER_W));
+    const { clientWidth, clientHeight } = this.canvasArea;
+    const { xPanes, yPanes } = visiblePanes(ws, scale, clientWidth, clientHeight);
+    const end = (panes: readonly AxisPane[], max: number, viewport: number, content: number) =>
+      panes.at(-1)?.last === max ? Math.max(content, viewport) : viewport;
+    const endY = end(yPanes, MAX_WORKSHEET_ROW, clientHeight / scale - HEADER_H, extent.height);
+    const endX = end(xPanes, MAX_WORKSHEET_COL, clientWidth / scale - HEADER_W, extent.width);
+    return ({ top, left, bottom, right }) => shows(geometry.row, top, bottom, endY) && shows(geometry.col, left, right, endX);
   }
 
   private async revealCells(index: number, { top, left, bottom, right }: CellBounds, signal: AbortSignal): Promise<void> {
@@ -2290,9 +2296,9 @@ class XlsxViewerEngine implements ZoomableViewer {
     if (signal.aborted || !this.currentWorksheet) return;
     const { row, col } = getGridGeometryForWorksheet(this.currentWorksheet);
     const firstShown = (axis: GridAxisGeometry, band: number) => axis.indexAt(axis.offsetOf(band)).index;
-    const lastShown = (axis: GridAxisGeometry, band: number) => axis.indexAt(axis.offsetOf(band + 1) - 0.01).index;
-    // The far end first: the start stays in view where not all of them fit.
-    this._scrollCellIntoView(lastShown(row, bottom), lastShown(col, right));
+    // The far end first: the start stays in view where not all of them fit. It
+    // can be hidden among the frozen bands, and the rest scroll.
+    this._scrollCellIntoView(bottom, right);
     this._scrollCellIntoView(firstShown(row, top), firstShown(col, left));
     await this.renderCurrentSheet();
     this.updateSelectionOverlay();

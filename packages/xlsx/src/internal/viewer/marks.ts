@@ -73,21 +73,25 @@ class XlsxMarkCursor extends FindCursor<XlsxResolvedMatch, XlsxMatchLocation, Xl
     this.engage();
     const current = () => this.isCurrent(request);
     const found = await this._find(this._marks.keys(), current);
-    return found ? this._marks.map((_, index) => this._matchAt(index)) : [];
+    // Once more: a call between the two steps can have replaced this one.
+    return found && current() ? this._marks.map((_, index) => this._matchAt(index)) : [];
   }
 
   async reveal(markIndex: number): Promise<MarkMatch<XlsxPlace, XlsxMatchLocation> | null> {
     const reveal = ++this._reveals;
     const move = this._callMove();
-    const current = () => !this.disposed && reveal === this._reveals && this._isLastMove(move);
+    this._viewer.retireActivationOf(this);
     if (!this._marks[markIndex]) return null;
+    // Begun before the lookup, so that the user can go elsewhere meanwhile.
+    const signal = this._viewer.beginActivation(this);
+    const current = () => !signal.aborted && reveal === this._reveals && this._isLastMove(move);
     // Rows can be hidden since the mark was looked up.
-    if (!await this._find([markIndex], current)) return null;
+    if (!await this._find([markIndex], current) || !current()) return null;
     const match = this._matchAt(markIndex);
     const { sheet, area } = this._found[markIndex] as FoundCells;
     if (match.status !== 'shown' || !area) return match;
     this._makeActive(markIndex, move);
-    await this._viewer.reveal(sheet, area).catch((error) => { if (current()) throw error; });
+    await this._viewer.reveal(sheet, area, signal).catch((error) => { if (current()) throw error; });
     return current() ? match : null;
   }
 
@@ -117,6 +121,7 @@ class XlsxMarkCursor extends FindCursor<XlsxResolvedMatch, XlsxMatchLocation, Xl
     this._marks = [];
     this._found = [];
     this._reveals++;
+    this._viewer.retireActivationOf(this);
   }
 
   /** Look up the marks `indices`, one sheet after the other, and draw those of
@@ -143,11 +148,12 @@ class XlsxMarkCursor extends FindCursor<XlsxResolvedMatch, XlsxMatchLocation, Xl
     for (const [sheet, wanted] of bySheet) {
       await this._viewer.withSheet(sheet, (worksheet) => {
         if (!current()) return;
+        const reachable = worksheet.parseError ? () => false : this._viewer.host.reachable(worksheet);
         for (const [index, named] of wanted) {
           const area = withMergedCells(named, worksheet.mergeCells);
           // A chart sheet has no cells.
           if (worksheet.isChartSheet) settle(index, 'not-found', sheet);
-          else settle(index, !worksheet.parseError && this._viewer.host.reachable(worksheet, area) ? 'shown' : 'not-drawn', sheet, area);
+          else settle(index, reachable(area) ? 'shown' : 'not-drawn', sheet, area);
         }
       }).catch((error) => { if (current()) throw error; });
       if (!current()) return false;

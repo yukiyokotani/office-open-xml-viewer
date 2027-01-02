@@ -54,8 +54,8 @@ export interface FindAdapterHost {
   scrollOffset(): { x: number; y: number };
   /** Run `read` with a sheet as the viewer shows it, hidden rows included. */
   withSheet(index: number, read: (worksheet: Worksheet) => void): Promise<void>;
-  /** Whether scrolling can bring any of the cells into view. */
-  reachable(worksheet: Worksheet, area: CellBounds): boolean;
+  /** A test whether scrolling can bring any of some cells of a sheet into view. */
+  reachable(worksheet: Worksheet): (area: CellBounds) => boolean;
   /** Bring cells into view, on another sheet too, unless `signal` aborts. */
   revealCells(sheet: number, area: CellBounds, signal: AbortSignal): Promise<void>;
   /** Scroll so a cell is in view (Excel's find behaviour: in-view cells stay). */
@@ -70,7 +70,7 @@ export interface FindAdapterHost {
 export class FindAdapter {
   private activationController?: AbortController;
   /** The session whose match the pending activation reveals. */
-  private activatingCursor?: XlsxFindController;
+  private activatingCursor?: object;
   /** Workbook that the latest find() searched, or the latest marks name cells
    *  of (null before any). */
   private searchedWorkbook: XlsxWorkbook | null = null;
@@ -140,8 +140,8 @@ export class FindAdapter {
     this.activatingCursor = undefined;
   }
 
-  /** Cancel the pending activation if it reveals a match of `cursor`. */
-  private retireActivationOf(cursor: XlsxFindController): void {
+  /** Cancel the pending activation if it reveals a match or mark of `cursor`. */
+  retireActivationOf(cursor: object): void {
     if (this.activatingCursor === cursor) this.retireActivation();
   }
 
@@ -287,10 +287,11 @@ export class FindAdapter {
     });
   }
 
-  private beginActivation(cursor?: XlsxFindController): AbortController {
+  /** Until the signal aborts, `cursor` may navigate to its match or mark. */
+  beginActivation(cursor: object): AbortSignal {
     this.retireActivation();
     this.activatingCursor = cursor;
-    return this.activationController = new AbortController();
+    return (this.activationController = new AbortController()).signal;
   }
 
   /** A list of marks (see XlsxViewer.createMarkSession). */
@@ -304,9 +305,9 @@ export class FindAdapter {
     return this.host.withSheet(sheet, read);
   }
 
-  /** Bring cells into view, unless another navigation replaces this one. */
-  async reveal(sheet: number, area: CellBounds): Promise<void> {
-    await this.host.revealCells(sheet, area, this.beginActivation().signal);
+  /** Bring cells into view, unless `signal` aborts. */
+  async reveal(sheet: number, area: CellBounds, signal: AbortSignal): Promise<void> {
+    await this.host.revealCells(sheet, area, signal);
     this.updateOverlay();
   }
 
@@ -332,7 +333,7 @@ export class FindAdapter {
       this.updateOverlay();
       return null;
     }
-    const { signal } = this.beginActivation(cursor);
+    const signal = this.beginActivation(cursor);
     const { sheet, row, col } = match.location;
     if (sheet !== this.host.currentSheet()) {
       // showSheet resets scroll/selection and re-renders; the find state (and so

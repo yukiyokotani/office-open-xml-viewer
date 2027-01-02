@@ -246,6 +246,116 @@ describe.each(['XlsxViewer', 'XlsxSheetViewer'] as const)('mark sessions in %s',
     expect([await other.show([at('A1')]), await other.reveal(0), other.getClientRects(0)]).toEqual([[], null, []]);
   });
 
+  it('leaves the viewer where a later call put it, at whatever step of a reveal', async () => {
+    const { viewer } = await open();
+    const place = at('T60', 'Two');
+    for (const [replace, sheet] of [
+      ['goToSheet', 2], ['clear', 0], ['dispose', 0], ['show', 0], ['reveal', 0],
+    ] as const) for (let steps = 0; steps < 30; steps++) {
+      await viewer.goToSheet(0);
+      const session = viewer.createMarkSession();
+      await session.show([place]);
+      const revealed = session.reveal(0);
+      for (let step = 0; step < steps; step++) await Promise.resolve();
+      const arrived = viewer.sheetIndex === 1;
+      if (replace === 'goToSheet') await viewer.goToSheet(2);
+      else if (replace === 'show') expect(await session.show([place])).toHaveLength(1);
+      else if (replace === 'reveal') expect(await session.reveal(5)).toBeNull();
+      else session[replace]();
+      const match = await revealed;
+      expect([replace, steps, viewer.sheetIndex]).toEqual([replace, steps, arrived && replace !== 'goToSheet' ? 1 : sheet]);
+      if (!arrived) expect(match).toBeNull();
+      session.dispose();
+    }
+    const session = viewer.createMarkSession();
+    for (let steps = 0; steps < 30; steps++) {
+      const first = session.show([place]);
+      for (let step = 0; step < steps; step++) await Promise.resolve();
+      const second = session.show([place]);
+      expect([0, 1]).toContain((await first).length);
+      expect(await second).toHaveLength(1);
+    }
+  });
+
+  it('reads the extent of a sheet once for all its marks', async () => {
+    let reads = 0;
+    const { viewer } = await open({ change: ([sheet]) => {
+      const { rows } = sheet;
+      Object.defineProperty(sheet, 'rows', { enumerable: true, get: () => { reads++; return rows; } });
+    } });
+    const session = viewer.createMarkSession();
+    const readsFor = async (count: number) => {
+      reads = 0;
+      await session.show(Array.from({ length: count }, () => at('A1')));
+      return reads;
+    };
+    expect(await readsFor(50)).toBe(await readsFor(1));
+  });
+
+  it('does not take cells for shown that the frozen ones leave no room for', async () => {
+    const { viewer } = await open({ change: ([sheet]) => { sheet.freezeRows = 1; sheet.freezeCols = 20; } });
+    const session = viewer.createMarkSession();
+    const statuses = async () => (await session.show([at('A1'), at('S1'), at('W1'), at('A30')])).map(({ status }) => status);
+    expect(await statuses()).toEqual(['shown', 'not-drawn', 'not-drawn', 'shown']);
+    expect(session.getClientRects(0)).toHaveLength(1);
+    expect(session.getClientRects(2)).toEqual([]);
+  });
+
+  it('grows a range by the merged cells that it touches, but not whole rows and columns', async () => {
+    const { viewer } = await open({ change: ([sheet]) => {
+      // The range touches the first one only when it has grown by the second.
+      sheet.mergeCells = [{ top: 4, left: 3, bottom: 4, right: 4 }, { top: 3, left: 2, bottom: 4, right: 2 }];
+    } });
+    const session = viewer.createMarkSession();
+    await session.show([at('B2:C3'), at('B2:D4'), at('3:3'), at('D:D'), at('A3'), at('D1')]);
+    const [[grown], [same], [row], [column], [rowHeight], [columnWidth]] = [0, 1, 2, 3, 4, 5].map((index) => session.getClientRects(index));
+    expect(grown).toEqual(same);
+    expect(row).toMatchObject({ y: rowHeight.y, height: rowHeight.height });
+    expect(column).toMatchObject({ x: columnWidth.x, width: columnWidth.width });
+  });
+
+  it('opens a box at the side where the cells go on, also from right to left', async () => {
+    for (const rtl of [false, true]) {
+      const { viewer, engine } = await open({ change: ([sheet]) => { sheet.rightToLeft = rtl; } });
+      const session = viewer.createMarkSession();
+      await session.show([at('B2:Z2')]);
+      const { borderTop, borderBottom, borderLeft, borderRight } = engine.finder.host.overlayHost.find.children[0].style;
+      const line = '2px solid plain';
+      expect([borderTop, borderBottom, rtl ? borderRight : borderLeft]).toEqual([line, line, line]);
+      expect((rtl ? borderLeft : borderRight) ?? '').toBe('');
+    }
+  });
+
+  it('draws nothing on a sheet that could not be read or is left out', async () => {
+    const { viewer, boxes } = await open({ hidden: ['One'], change: (sheets) => { sheets[1].parseError = 'broken'; } });
+    const session = viewer.createMarkSession();
+    expect((await session.show([at('A1'), at('A1', 'Two')])).map(({ status }) => status)).toEqual(['shown', 'not-drawn']);
+    expect(session.getClientRects(0)).toHaveLength(1);
+    // Before the next sheet is there.
+    const left = viewer.setHiddenSheetMode('skip');
+    expect([viewer.sheetIndex, boxes(), session.getClientRects(0)]).toEqual([0, [], []]);
+    await left;
+  });
+
+  it('shows the start of cells that do not all fit', async () => {
+    const { viewer } = await open({ change: ([sheet]) => {
+      // Row 8, the last of the frozen ones, is hidden.
+      sheet.freezeRows = 8;
+      sheet.rows.push({ index: 300, cells: [{ row: 300, col: 40, value: { type: 'text', text: 'end' } }] } as never);
+    } });
+    const session = viewer.createMarkSession();
+    await session.show([at('A100:A290'), at('A8:A290'), at('A100'), at('A9')]);
+    for (const [range, start] of [[0, 2], [1, 3]]) {
+      for (const y of [0, 3000]) {
+        await viewer.setViewportOffset({ x: 0, y });
+        await session.reveal(range);
+        const [first] = session.getClientRects(start);
+        expect([range, y, first?.height]).toEqual([range, y, 20]);
+        expect(session.getClientRects(range)[0].y).toBe(first.y);
+      }
+    }
+  });
+
   it('rejects when a sheet cannot be read, and looks it up again', async () => {
     const { viewer, read } = await open();
     const session = viewer.createMarkSession();
@@ -253,6 +363,20 @@ describe.each(['XlsxViewer', 'XlsxSheetViewer'] as const)('mark sessions in %s',
     await expect(session.show([at('A1')])).rejects.toThrow('broken');
     expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
   });
+});
+
+it('keeps marks that are made before a lent workbook shows a sheet', async () => {
+  installDom();
+  const canvas = makeEl('canvas');
+  makeContainer().appendChild(canvas);
+  const viewer = XlsxSheetViewer.fromWorkbook(canvas as unknown as HTMLCanvasElement, workbook().workbook);
+  const { engine } = viewer as unknown as { engine: { canvasArea: FakeEl; renderCurrentSheet(): Promise<void>; committedFrameCount: number } };
+  Object.assign(engine.canvasArea, { clientWidth: 800, clientHeight: 600 });
+  engine.renderCurrentSheet = async () => { engine.committedFrameCount++; };
+  const session = viewer.createMarkSession();
+  expect(await session.show([at('A1', 'Two')])).toMatchObject([{ status: 'shown' }]);
+  await viewer.goToSheet(0);
+  expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
 });
 
 it.each(['B7', 'B2:D9', '2:4', '3:3', 'B:D', 'AA:AA', '1:1048576'])('names the area %s as it reads it', (ref) => {
