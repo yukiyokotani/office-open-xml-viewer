@@ -1,8 +1,8 @@
 import { projectBodyOccurrence } from './occurrence-projection.js';
 import type { NoteLayout } from './types.js';
 import type { BodyLayoutSession, NoteLayoutAcquisitionInput } from './body-layout-kernel.js';
-import type { ContinuationNoticeProvider, FootnoteCursor, FootnotePartition,
-  FootnotePartitionExtent, partitionFootnote } from './footnote-fragmentation.js';
+import { holdsFootnoteCut, type ContinuationNoticeProvider, type FootnoteCursor, type FootnotePartition,
+  type FootnotePartitionExtent, type partitionFootnote } from './footnote-fragmentation.js';
 
 /** Whether the cut of one search over note capacities, a balanced page-wide
  * note area, keeps the continuation notice or drops it because it does not
@@ -13,8 +13,9 @@ import type { ContinuationNoticeProvider, FootnoteCursor, FootnotePartition,
  * capacity (page-note-area.ts balancePageNoteArea). */
 export type ContinuationNoticeChoice = { decision?: 'notice' | 'noticeless' };
 
-/** Reuse a shaped note epoch only at its original width. Every different
- * column width starts the unpainted source suffix through canonical paragraph
+/** Reuse a shaped note epoch only at its original width and where its lines
+ * still break at the cut. Every different column width, and a section whose
+ * grid breaks them elsewhere, starts the unpainted source suffix through canonical paragraph
  * acquisition; a line index must never stand in for a source cut. */
 export function acquireNoteColumnPartition(
   session: Pick<BodyLayoutSession, 'layoutNotes'>,
@@ -47,8 +48,10 @@ export function acquireNoteColumnPartition(
     ...(sourceStart ? { sourceStart } : {}),
   })[0];
   let acquired = acquire();
-  if (!cursor?.tableCursor && cursor?.sourceContinuation && acquired?.story.bandDependent && request.bandTranslationPt && !reflow) {
-    // A page-owned host must see the translation of the retained suffix,
+  if (!cursor?.tableCursor && cursor?.sourceContinuation && acquired && !reflow
+    && ((acquired.story.bandDependent && request.bandTranslationPt) || !holdsFootnoteCut(acquired, cursor))) {
+    // The suffix is laid out on its own where the cut does not hold. And a
+    // page-owned host must see the translation of the retained suffix,
     // excluding source lines discarded by a prior shaped-epoch line cursor.
     sourceStart = cursor.sourceContinuation;
     reflow = true;

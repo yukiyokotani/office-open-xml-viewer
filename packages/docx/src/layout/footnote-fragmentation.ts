@@ -231,6 +231,27 @@ export function createFootnotePartitioner(
   };
 }
 
+const cutIndexes = new WeakMap<ParagraphLayout, ParagraphContinuationIndex>();
+function cutIndexOf(block: ParagraphLayout): ParagraphContinuationIndex {
+  let index = cutIndexes.get(block);
+  if (!index) {
+    index = indexParagraph(block);
+    if (isDeepFrozenPlainDataRoot(block)) cutIndexes.set(block, index);
+  }
+  return index;
+}
+
+/** Whether the cut lies between the same lines of `acquired` as of the layout
+ * it was made in. A note carried into a section with another character grid
+ * (ECMA-376 §17.6.5 w:charSpace) breaks its lines elsewhere. */
+export function holdsFootnoteCut(acquired: NoteLayout, cursor: FootnoteCursor,
+  indexOf: (block: ParagraphLayout) => ParagraphContinuationIndex = cutIndexOf): boolean {
+  const start = acquired.story.blocks[cursor.blockIndex];
+  if (start?.kind === 'table') return sameSourcePosition(cursor.sourcePosition, null) && cursor.lineIndex === 0;
+  return start?.kind === 'paragraph'
+    && sameSourcePosition(cursor.sourcePosition, lineSourcePosition(start, cursor.lineIndex, indexOf(start)));
+}
+
 function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor | null, capacityPt: number,
   indexOf: (block: ParagraphLayout) => ParagraphContinuationIndex,
   supports: (story: StoryLayout) => boolean,
@@ -253,10 +274,7 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
   }
   const startBlock = cursor?.blockIndex ?? 0;
   const start = acquired.story.blocks[startBlock];
-  if (cursor && (!start || (start.kind !== 'paragraph' && start.kind !== 'table')
-    || !sameSourcePosition(cursor.sourcePosition, start.kind === 'table'
-      ? null : lineSourcePosition(start, cursor.lineIndex, indexOf(start)))
-    || (start.kind === 'table' && cursor.lineIndex !== 0))) {
+  if (cursor && !holdsFootnoteCut(acquired, cursor, indexOf)) {
     throw new Error('Footnote continuation source cut changed during reflow');
   }
   if (cursor === null && acquired.advancePt <= capacityPt && lineBudget === Number.POSITIVE_INFINITY) {

@@ -2900,6 +2900,9 @@ function acquireReservedNoteSeparator(
   if (!definition.paragraph || definition.paragraph.hidden) return undefined;
   const container = {
     ...request.container,
+    // The separator of a recovered note overflows its page as the note does.
+    ...(noteOverflowAllowed(context.services, request.kind, request.referenceIds)
+      ? { capacity: 'unbounded' as const } : {}),
     id: `${request.container.id}:${sourceKey(definition.root)}`,
     bounds: {
       ...request.container.bounds,
@@ -2924,7 +2927,8 @@ function acquireReservedNoteSeparator(
       })));
   } catch (error) {
     if (error instanceof FlowCapacityExceededError && error.containerId === container.id) {
-      throw new NoteCapacityExceededError(request.kind, request.pageIndex, request.container.id);
+      throw new NoteOverflowRecoveryRequired(request.kind, request.referenceIds,
+        new NoteCapacityExceededError(request.kind, request.pageIndex, request.container.id));
     }
     throw error;
   }
@@ -3025,6 +3029,9 @@ function acquireSelectedNoteSeparatorBand(
 }> {
   const container = {
     ...request.container,
+    // The separator of a recovered note overflows its page as the note does.
+    ...(noteOverflowAllowed(context.services, request.kind, request.referenceIds)
+      ? { capacity: 'unbounded' as const } : {}),
     id: `${request.container.id}:${sourceKey(definition.root)}`,
     bounds: {
       ...request.container.bounds,
@@ -3050,7 +3057,8 @@ function acquireSelectedNoteSeparatorBand(
       })));
   } catch (error) {
     if (error instanceof FlowCapacityExceededError && error.containerId === container.id) {
-      throw new NoteCapacityExceededError(request.kind, request.pageIndex, request.container.id);
+      throw new NoteOverflowRecoveryRequired(request.kind, request.referenceIds,
+        new NoteCapacityExceededError(request.kind, request.pageIndex, request.container.id));
     }
     throw error;
   }
