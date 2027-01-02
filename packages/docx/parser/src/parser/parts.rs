@@ -189,7 +189,7 @@ pub(super) fn load_header_footer_set(
     zip: &mut Zip,
     relationships: &BTreeMap<String, RelTarget>,
     revision_view: &RevisionView,
-    type_to_rid: &HashMap<String, String>,
+    references: &StoryRefs,
     root_tag: &'static str,
     style_map: &StyleMap,
     num_map: &mut NumberingMap,
@@ -198,17 +198,17 @@ pub(super) fn load_header_footer_set(
     diagnostics: &mut Vec<ParseDiagnostic>,
 ) -> HeadersFooters {
     let mut out = HeadersFooters::default();
-    for (kind, rid) in type_to_rid {
+    for (kind, rid) in references.iter() {
         let mut publish = |body| {
             let hf = Some(HeaderFooter { body });
-            match kind.as_str() {
+            match kind {
                 "first" => out.first = hf,
                 "even" => out.even = hf,
                 _ => out.default = hf,
             }
         };
         let key = (
-            rid.clone(),
+            rid.to_string(),
             root_tag,
             active_character_grid_delta_pt().map(f64::to_bits),
         );
@@ -221,7 +221,7 @@ pub(super) fn load_header_footer_set(
             publish(part.body.clone());
             continue;
         }
-        let number = relationships.range(..rid.clone()).count() as u32 + 1;
+        let number = relationships.range(..rid.to_string()).count() as u32 + 1;
         // ECMA-376 Part 2 §6.5.2.3: the header/footer part is the document
         // relationship's target resolved against `word/document.xml`. A
         // relationship naming no package part is skipped like a missing part.
@@ -292,4 +292,107 @@ pub(super) fn load_header_footer_set(
         publish(body);
     }
     out
+}
+
+#[cfg(test)]
+mod story_reference_order_tests {
+    use std::io::{Cursor, Write};
+
+    use super::*;
+    use zip::write::SimpleFileOptions;
+
+    /// One list runs through the headers and footers of two sections. Its
+    /// numbers follow the references, whatever their types.
+    #[test]
+    fn a_list_through_several_headers_is_numbered_in_the_order_of_the_references() {
+        const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let reference = |story: &str, kind: &str, id: &str| {
+            format!(r#"<w:{story}Reference w:type="{kind}" r:id="{id}"/>"#)
+        };
+        let document = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body><w:p><w:pPr><w:sectPr>{}{}{}{}{}{}</w:sectPr></w:pPr></w:p><w:sectPr>{}</w:sectPr></w:body></w:document>"#,
+            reference("header", "even", "h1"),
+            reference("footer", "first", "f1"),
+            reference("header", "default", "h2"),
+            reference("footer", "even", "f2"),
+            reference("header", "first", "h3"),
+            reference("footer", "default", "f3"),
+            reference("header", "even", "h4"),
+        );
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
+        );
+        let mut relationships = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="n" Type="{R}/numbering" Target="numbering.xml"/>"#
+        );
+        let mut parts = vec![
+            ("word/document.xml".to_string(), document),
+            ("word/numbering.xml".to_string(), numbering),
+        ];
+        for (id, story, root) in [
+            ("h1", "header", "hdr"),
+            ("h2", "header", "hdr"),
+            ("h3", "header", "hdr"),
+            ("h4", "header", "hdr"),
+            ("f1", "footer", "ftr"),
+            ("f2", "footer", "ftr"),
+            ("f3", "footer", "ftr"),
+        ] {
+            relationships.push_str(&format!(
+                r#"<Relationship Id="{id}" Type="{R}/{story}" Target="{id}.xml"/>"#
+            ));
+            parts.push((
+                format!("word/{id}.xml"),
+                format!(
+                    r#"<w:{root} xmlns:w="{W}"><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p></w:{root}>"#
+                ),
+            ));
+        }
+        relationships.push_str("</Relationships>");
+        parts.push(("word/_rels/document.xml.rels".to_string(), relationships));
+        let mut bytes = Vec::new();
+        let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+        write_test_content_types(&mut archive);
+        for (path, content) in &parts {
+            archive
+                .start_file(path.as_str(), SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(content.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+
+        let numbers = |set: &HeadersFooters| {
+            [&set.first, &set.even, &set.default].map(|story| {
+                match story.as_ref().and_then(|story| story.body.first()) {
+                    Some(BodyElement::Paragraph(p)) => p.numbering.as_ref().unwrap().text.clone(),
+                    _ => panic!("the story has its paragraph"),
+                }
+            })
+        };
+        for parser in [
+            parse as fn(&mut Zip) -> Result<Document, String>,
+            parse_streamed,
+        ] {
+            let mut zip = open_zip(bytes.clone()).expect("test package opens");
+            let parsed = zip
+                .run_operation("story-reference-order", parser)
+                .expect("parses");
+            let Some(BodyElement::SectionBreak {
+                headers, footers, ..
+            }) = parsed
+                .body
+                .iter()
+                .find(|element| matches!(element, BodyElement::SectionBreak { .. }))
+            else {
+                panic!("the first section ends");
+            };
+            // First, even, default.
+            assert_eq!(numbers(headers), ["3", "1", "2"]);
+            assert_eq!(numbers(footers), ["4", "5", "6"]);
+            // The second section replaces its even header alone.
+            assert_eq!(numbers(&parsed.headers), ["8", "9", "7"]);
+            assert_eq!(numbers(&parsed.footers), ["10", "11", "12"]);
+        }
+    }
 }

@@ -2,14 +2,41 @@
 //! footer references (ECMA-376 §17.6).
 use super::*;
 
+/// The references of one section to its headers, or to its footers: the type
+/// ("default" | "first" | "even") and the `r:id` of the document relationship
+/// naming the part. The part is resolved from that relationship (TargetMode
+/// and all) when the story is loaded.
+///
+/// They are in the order in which their lists are numbered, where one list
+/// runs through several of them: the inherited references, then the section's
+/// own in document order. ECMA-376 §17.9 and §17.10 state no order, and
+/// Word's has not been measured.
+#[derive(Default, Clone)]
+pub(super) struct StoryRefs(Vec<(String, String)>);
+
+impl StoryRefs {
+    fn set(&mut self, kind: String, rid: String) {
+        self.0.retain(|(known, _)| *known != kind);
+        self.0.push((kind, rid));
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(kind, rid)| (&**kind, &**rid))
+    }
+
+    #[cfg(test)]
+    fn get(&self, kind: &str) -> Option<&String> {
+        self.0
+            .iter()
+            .find_map(|(known, rid)| (known == kind).then_some(rid))
+    }
+}
+
 /// Section-level header/footer references collected from sectPr.
-/// Maps reference type ("default" | "first" | "even") to the `r:id` of the
-/// document relationship naming the header/footer part. The part is resolved
-/// from that relationship (TargetMode and all) when the story is loaded.
 #[derive(Default, Clone)]
 pub(super) struct SectionRefs {
-    pub(super) headers: HashMap<String, String>,
-    pub(super) footers: HashMap<String, String>,
+    pub(super) headers: StoryRefs,
+    pub(super) footers: StoryRefs,
 }
 
 /// A section's effective header/footer set + its own `<w:titlePg>` flag, ready to
@@ -724,9 +751,9 @@ pub(super) fn merge_section_refs(
             continue;
         }
         if local == "headerReference" {
-            refs.headers.insert(kind, rid);
+            refs.headers.set(kind, rid);
         } else {
-            refs.footers.insert(kind, rid);
+            refs.footers.set(kind, rid);
         }
     }
 }
