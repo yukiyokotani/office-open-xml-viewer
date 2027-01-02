@@ -780,6 +780,36 @@ describe('linear and allocation-free paths around language ranges', () => {
     expect(tagged[1]).toBeLessThan(400 * 6);
   });
 
+  it('reads the prefixes of one long span through a window', () => {
+    const work = (count: number) => {
+      let measured = 0;
+      // The advance of `a` depends on the letter before it, as kerning does.
+      const advance = (text: string) => {
+        measured += text.length;
+        let total = 0;
+        for (let index = 0; index < text.length; index += 1) {
+          total += text[index] === 'b' ? 7 : text[index - 1] === 'b' ? 4 : 5;
+        }
+        return total;
+      };
+      const text = 'aabab'.repeat(count / 5);
+      const exact = advance(text);
+      measured = 0;
+      const span = { text, start: 0, end: count, advancePt: exact, fontRoute: {},
+        font: { weight: 400, style: 'normal' } } as unknown as TextShapeSpan;
+      const prefix = contextualPrefixReader({ text, fontSizePt: 10, fonts: {} },
+        [span], exact, request => ({ advancePt: advance(request.text), ascentPt: 8, descentPt: 2 }));
+      const read: number[] = [];
+      for (let boundary = 1; boundary < count; boundary += 1) read.push(prefix(boundary));
+      const total = measured;
+      for (const boundary of [1, 1024, 1025, 1200, count - 1]) {
+        expect(read[boundary - 1]).toBe(advance(text.slice(0, boundary)));
+      }
+      return total;
+    };
+    expect(work(20_000)).toBeLessThan(work(5_000) * 5);
+  });
+
   it('builds untagged requests without language keys and shapes them without a Han table', () => {
     const text = createTextLayoutService({
       fonts: createFontResolver([{ requestedFamily: 'Face', resolvedFamily: 'Face', source: 'local' }]),
