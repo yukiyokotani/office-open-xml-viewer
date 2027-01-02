@@ -9,6 +9,14 @@ the corresponding minor release.
 
 Compatible patch release. No migration is required.
 
+- **Security: crafted files:** a small crafted file could keep a page or a Node.js
+  process busy for a very long time, through line breaks in chart labels, very long
+  number formats, huge column counts and similar input. Such files are now read in a
+  bounded time. Applications that open files from others should update. Thanks to
+  @UMAR-YULDOSHEV (GHSA-2mcg-7x2j-8fxc) and @Premshay (GHSA-6xc3-7wqc-ccq6,
+  GHSA-v7r2-f3fw-v839) for the reports.
+- **New limits:** a number format longer than 1,024 characters is shown as General. A
+  Word section has at most 45 columns, and a table row at most 1,000 grid columns.
 - **Excel: drawings over frozen rows and columns:** the part of a picture, shape,
   chart or slicer over the frozen cells was not drawn, so a logo in a frozen
   header was missing. It now shows, and can be clicked (#3200, thanks to
