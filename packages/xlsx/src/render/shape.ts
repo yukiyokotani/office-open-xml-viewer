@@ -3,7 +3,7 @@ import {
   type CjkLang, measurePaintBounds, type Stroke, blipEffectsMayExtendCoverage, usesPathShade,
   trackPaintPath, currentStrokeBounds, paintOptionalImagePlaceholder, pathFillModeOverlay,
   renderPresetShape, PT_TO_PX, EMU_PER_PX, drawImageCropped, applyStroke, resolveFill,
-  CONNECTOR_PRESETS, getConnectorAnchors, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader,
+  getConnectorAnchors, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader,
   tracePlannedPresetLeader, getPresetTextRect, drawPresetLineEndArrows, EMU_PER_PT,
   type LineEndAnchors,
 } from '@silurus/ooxml-core';
@@ -355,43 +355,64 @@ function shapeTextRect(shape: ShapeInfo, sw: number, sh: number): readonly numbe
     && getPresetTextRect(shape.geom.name, sw, sh, shape.geom.adj)) || [0, 0, sw, sh];
 }
 
+/** How far a preset's paths and its text rectangle may lie outside its box. The
+ * tails of callouts and other adjusted points do, by up to half the longer side
+ * plus what the adjust values, in 100,000ths of a side, add up to. */
+export function presetReach(width: number, height: number, adj: readonly (number | null)[] = []): number {
+  return Math.max(width, height) * (0.5 + adj.reduce<number>((sum, value) => sum + Math.abs(value ?? 0), 0) / 100_000);
+}
+
 /** Whether a shape shows something at a point of its own unturned frame: its
- * fill, its line (solid; with two extra logical pixels per side for a line
- * shape or without a fill), its text rectangle when it has text, or its picture. A
+ * fill, its line (solid; with two extra logical pixels per side where the shape
+ * has no filled area), its text rectangle when it has text, or its picture. A
  * fill counts whatever its opacity. Elsewhere what lies below is seen. */
 export function hitSpreadsheetShape(
   ctx: CanvasRenderingContext2D, shape: ShapeInfo,
   width: number, height: number, scale: number, x: number, y: number,
 ): boolean {
   if (!(width >= 0 && height >= 0 && (width > 0 || height > 0))) return false;
-  const inRect = ([left, top, right, bottom]: readonly number[]): boolean =>
-    x >= left && x <= right && y >= top && y <= bottom;
+  const inRect = ([left, top, right, bottom]: readonly number[], margin = 0): boolean =>
+    x >= left - margin && x <= right + margin && y >= top - margin && y <= bottom + margin;
   if (shape.geom.type === 'image') return inRect([0, 0, width, height]);
-  if (shape.text?.paragraphs.some(({ runs }) => runs.some((run) => run.type === 'math'
-    || (run.type === 'text' && run.text.trim() !== ''))) && inRect(shapeTextRect(shape, width, height))) return true;
-  const filled = Boolean(shape.fill || shape.fillColor);
-  const stroke = shapeStroke(shape);
-  if (!filled && !stroke) return false;
-  // A line may carry a fill that it has no area to show.
-  const name = shape.geom.type === 'preset' ? shape.geom.name.toLowerCase() : '';
-  const isLine = shape.isConnector || CONNECTOR_PRESETS.has(name) || name === 'lineinv';
-  const tolerance = filled && !isLine ? 0 : 2;
+  const tolerance = 2;
   const strokeScale = shapeStrokeScale(scale);
+  const stroke = shapeStroke(shape);
+  let lineWidth = 0;
+  let reach = 0;
+  const endExtent = (end: Stroke['headEnd']): number =>
+    stroke && end ? lineEndPaintExtent(end, stroke, strokeScale, EMU_PER_PT) : 0;
   if (stroke) {
     applyStroke(ctx, stroke, strokeScale);
     ctx.setLineDash([]);
-    ctx.lineWidth += 2 * tolerance;
+    lineWidth = ctx.lineWidth;
+    reach = tolerance + Math.max(
+      (lineWidth / 2 + tolerance) * ctx.miterLimit, endExtent(stroke.headEnd), endExtent(stroke.tailEnd));
   }
+  // Building the path costs far more than this. A custom path may lead anywhere.
+  if (shape.geom.type === 'preset'
+    && !inRect([0, 0, width, height], reach + presetReach(width, height, shape.geom.adj))) return false;
+  if (shape.text?.paragraphs.some(({ runs }) => runs.some((run) => run.type === 'math'
+    || (run.type === 'text' && run.text.trim() !== ''))) && inRect(shapeTextRect(shape, width, height))) return true;
+  const filled = Boolean(shape.fill || shape.fillColor);
+  if (!filled && !stroke) return false;
+  // The one path of these has a fill, but no area.
+  const line = shape.isConnector
+    || (shape.geom.type === 'preset' && /^line(inv)?$/i.test(shape.geom.name));
   const hitsEnd = (tip: LineEndAnchors['start'], end: Stroke['headEnd']): boolean => {
-    if (!stroke || !tip || !end) return false;
-    const extent = lineEndPaintExtent(end, stroke, strokeScale, EMU_PER_PT);
-    return extent > 0 && Math.hypot(x - tip.x, y - tip.y) <= extent + tolerance;
+    const extent = tip ? endExtent(end) : 0;
+    return !!tip && extent > 0 && Math.hypot(x - tip.x, y - tip.y) <= extent + tolerance;
   };
   let hit = false;
+  let filledArea = false;
   drawShape(ctx, shape, 0, 0, width, height, scale, undefined, undefined, undefined, {
-    fill: (rule) => { hit ||= filled && ctx.isPointInPath(x, y, rule); },
+    fill: (rule) => {
+      if (!filled) return;
+      filledArea ||= !line;
+      hit ||= ctx.isPointInPath(x, y, rule);
+    },
     stroke: (lineEnds) => {
       if (!stroke) return;
+      ctx.lineWidth = lineWidth + (filledArea ? 0 : 2 * tolerance);
       hit ||= lineEnds
         ? hitsEnd(lineEnds.start, stroke.headEnd) || hitsEnd(lineEnds.end, stroke.tailEnd)
         : ctx.isPointInStroke(x, y);

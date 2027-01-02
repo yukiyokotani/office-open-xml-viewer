@@ -155,6 +155,27 @@ describe('XLSX shape hit testing', () => {
     }
   });
 
+  it('keeps the tolerance where no path shows the fill', () => {
+    const closed = (fill?: string) => shapeWorksheet({
+      fillColor: '#ffffff', strokeWidth: EMU_PER_PX,
+      geom: { type: 'custom', paths: [{ w: 1, h: 1, ...(fill ? { fill } : {}), commands: [
+        { op: 'moveTo', x: 0, y: 0 }, { op: 'lineTo', x: 1, y: 0 }, { op: 'lineTo', x: 1, y: 1 },
+        { op: 'lineTo', x: 0, y: 1 }, { op: 'close' },
+      ] }] } as ShapeInfo['geom'],
+    });
+    expect(hit(closed('none'), 120, 30)).toBe('shape');
+    expect(hit(closed(), 120, 30)).toBeUndefined();
+  });
+
+  it('hits the tail of a callout far from its box', () => {
+    const ws = shapeWorksheet({
+      geom: { type: 'preset', name: 'wedgeRectCallout', adj: [200000, 150000] }, fillColor: '#ffffff',
+    }, 40, 40);
+    // Box centre (90, 52), tail tip (170, 112).
+    expect(hit(ws, 166, 109)).toBe('shape');
+    expect(hit(ws, 166, 60)).toBeUndefined();
+  });
+
   // The frame spans (70, 32) to (270, 232), over the chart and the picture.
   describe.each([[0], [6]])('a frame without fill and text, with %i frozen rows and columns', (freeze) => {
     const below = () => {
