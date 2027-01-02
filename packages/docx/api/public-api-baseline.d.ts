@@ -1433,6 +1433,7 @@ export class DocxDocument {
     revisionAnchorRanges(): readonly RevisionAnchorRange[];
     get footnotes(): DocNote[];
     get endnotes(): DocNote[];
+    get docId(): string | undefined;
     setLayoutView(view?: Readonly<{
         showTrackedChanges?: boolean;
         currentDate?: Date | number;
@@ -1454,6 +1455,7 @@ export class DocxDocument {
     private constructor();
 }
 export interface DocxDocumentModel {
+    docId?: string;
     section: SectionProps;
     body: BodyElement[];
     headers: HeadersFooters;
@@ -1521,6 +1523,17 @@ export interface DocxPartFailure {
     readonly kind: 'document';
     readonly message: string;
 }
+export type DocxPlace = ({
+    paragraphId: string;
+    story?: Pick<DocxStorySource, 'story' | 'storyInstance'>;
+    source?: never;
+} | {
+    source: DocxStorySource;
+    paragraphId?: never;
+    story?: never;
+}) & {
+    quote?: TextQuote;
+};
 export interface DocxRunBorder {
     style: string;
     color?: string | null;
@@ -1561,6 +1574,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     findPrev(): Promise<FindMatch<DocxMatchLocation> | null>;
     clearFind(): void;
     createFindSession(): FindSession<DocxMatchLocation>;
+    createMarkSession(): MarkSession<DocxPlace, DocxMatchLocation>;
     get topVisiblePage(): number;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     getSelectionContext(options?: DocxSelectionContextOptions): DocxSelectionContext | null;
@@ -1744,6 +1758,7 @@ export class DocxViewer implements ZoomableViewer {
     findPrev(): Promise<FindMatch<DocxMatchLocation> | null>;
     clearFind(): void;
     createFindSession(): FindSession<DocxMatchLocation>;
+    createMarkSession(): MarkSession<DocxPlace, DocxMatchLocation>;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     getSelectionContext(options?: DocxSelectionContextOptions): DocxSelectionContext | null;
     destroy(): void;
@@ -2090,6 +2105,32 @@ interface LoadOptions__emitterCollision1 {
 export interface LoadSignalOptions {
     readonly signal?: AbortSignal;
 }
+export interface Mark<Place> {
+    place: Place;
+    color?: string | null;
+}
+export interface MarkBox {
+    index: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+export interface MarkMatch<Place, Loc> {
+    markIndex: number;
+    place: Place;
+    status: MarkStatus;
+    location?: Loc;
+    boxes?: readonly MarkBox[];
+}
+export interface MarkSession<Place, Loc> {
+    show(marks: readonly (Place | Mark<Place>)[]): Promise<MarkMatch<Place, Loc>[]>;
+    reveal(markIndex: number): Promise<MarkMatch<Place, Loc> | null>;
+    getClientRects(markIndex: number): DOMRect[];
+    clear(): void;
+    dispose(): void;
+}
+export type MarkStatus = 'shown' | 'not-drawn' | 'not-found' | 'ambiguous';
 export interface MatchRunSlice {
     runIndex: number;
     start: number;
@@ -2928,6 +2969,12 @@ export interface TextPath {
     fontFamily?: string | null;
     bold?: boolean;
     italic?: boolean;
+}
+export interface TextQuote {
+    text: string;
+    occurrence?: number;
+    before?: string;
+    after?: string;
 }
 export interface TextSelectionContextOptions {
     readonly maxTextCharacters?: number;

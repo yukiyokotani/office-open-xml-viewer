@@ -276,11 +276,16 @@ knows.
 
 With `skia-canvas` 4, the DOCX and PPTX sessions of `@silurus/ooxml/node` write PDF files
 whose text can be selected and searched and whose pages have the exact size of the
-document. Use the `factory` shown above:
+document:
 
 ```javascript
+import { Canvas, loadImage } from 'skia-canvas';
 import { openDocxDocument, openPptxPresentation } from '@silurus/ooxml/node';
 
+const factory = {
+  createCanvas: (width, height) => new Canvas(width, height, { gpu: false }),
+  loadImage: (bytes) => loadImage(Buffer.from(bytes)),
+};
 const document = await openDocxDocument(docxBytes, { factory });
 const report = await document.toPdf(); // or { pages: [0, 2] }
 await document.close();
@@ -298,9 +303,10 @@ through their companion sources. XLSX has no PDF output.
 - **Memory:** every page is kept until the file is written, so memory grows with the
   number of pages. 0.7 to 1.2 GB was measured at about 150 pages. Write a long document in
   several files with `pages`.
-- **Equations** are shapes, so their text cannot be selected.
-- **Shadows, blurs and vertical gradient text** are bitmaps of 72 pixels per inch. EMF and WMF pictures are bitmaps
-  too.
+- **Equations** need the `math` option and the global `Path2D` shown above. They are shapes,
+  so their text cannot be selected.
+- **Shadows, blurs and vertical gradient text** are bitmaps of 72 pixels per inch. EMF and WMF
+  pictures are bitmaps too.
 - **Pictures:** an ordinary JPEG goes into the file as it is. Other pictures stay lossless,
   and so does a JPEG with an EXIF rotation, CMYK colours or added transparency. That keeps
   screenshots sharp and small but makes photos large: 20 photos of 1600 x 1200 pixels saved as
@@ -308,6 +314,8 @@ through their companion sources. XLSX has no PDF output.
 - **Thin lines in PPTX** have a least width: 0.5 pt for outlines and table borders, 1 pt for
   underlines and strikethroughs without a width of their own.
 - **Arabic and other right-to-left text** can be copied in another word order.
+- **Warped WordArt** in PPTX is drawn in narrow strips, so its letters can be copied several
+  times. With a gradient or transparent fill it is a bitmap without text.
 - There are no links, bookmarks, tags or document properties, and the files are not PDF/A.
 
 ### Experimental legacy DOC, XLS, and PPT sources
@@ -1234,7 +1242,7 @@ file without uploading it.
 | | Chart data labels (radar charts included) and trendlines (linear, exponential, logarithmic, power and polynomial with equation and R²; moving average) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
 | | Charts (stock — high-low-close and open-high-low-close, with high-low lines and up/down bars) | ✅ |
-| | SmartArt (renders the PowerPoint-saved drawing layout `dsp:drawing`, or a staged fallback to a text list when no drawing part is present; no native diagram layout engine) | ✅ |
+| | SmartArt (renders the PowerPoint-saved drawing layout `dsp:drawing`, or a staged fallback to a text list when the drawing part is missing or empty; no native diagram layout engine) | ✅ |
 | | OLE embedded objects (`p:oleObj` — the baked preview `p:pic` is drawn; the embedded app is not run) | ✅ |
 | | Video / audio (poster + interactive playback) | ✅ |
 | | Ink / handwriting (`p:contentPart`, raster fallback) | ✅ |

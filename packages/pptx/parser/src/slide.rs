@@ -49,6 +49,7 @@ pub(crate) fn parse_slide(
     layout_xml: Option<&str>,
     layout_rels: &HashMap<String, String>,
     layout_part: &str,
+    layout_smartart_drawings: &HashMap<String, String>,
     bundle: &ParsedMaster,
     eff: Option<&EffectiveMaster>,
     index: usize,
@@ -238,7 +239,7 @@ pub(crate) fn parse_slide(
                             &empty_lph,
                             layout_part,
                             layout_rels,
-                            smartart_drawings,
+                            layout_smartart_drawings,
                             zip,
                             theme,
                             &mut elements,
@@ -301,6 +302,8 @@ pub(crate) fn parse_slide(
         }),
         index,
         slide_number: index + 1,
+        // Stamped with the descriptor's id.
+        slide_id: None,
         // Stamped by the build loop, which owns the resolved slide part path.
         part_name: None,
         background,
@@ -321,6 +324,8 @@ pub(crate) fn broken_slide(index: usize, part: &str, detail: &str) -> Slide {
         theme: None,
         index,
         slide_number: index + 1,
+        // Stamped with the descriptor's id.
+        slide_id: None,
         // `part` IS the slide part path here (broken_slide is called with it), so
         // the slide→index map still resolves an internal jump to a broken slide.
         part_name: Some(part.to_string()),

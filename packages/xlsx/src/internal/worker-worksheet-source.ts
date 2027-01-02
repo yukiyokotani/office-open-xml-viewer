@@ -7,7 +7,7 @@ import {
   type OpenedModelSourceModule,
 } from '@silurus/ooxml-core/internal/model-source';
 import { WorkerModelSourceOwner } from '@silurus/ooxml-core/internal/worker-model-source';
-import type { WorksheetCursorArchive } from '../worksheet-pull-source-worker.js';
+import type { WorksheetCursorArchive } from '../worksheet-pull-worker.js';
 import type { FormulaCellsRequest } from '../formula-cells.js';
 import {
   configureHostLayout,

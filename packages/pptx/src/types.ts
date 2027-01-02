@@ -182,6 +182,10 @@ export interface Presentation {
 }
 
 export interface Slide {
+  /** `p:sldId@id` of the presentation part (ECMA-376 §19.2.1.33). It stays with
+   *  the slide when the deck is reordered. Absent when the source has no such
+   *  ids, as in legacy and OpenDocument files. */
+  slideId?: number;
   /** Effective part-local defaults after layout/slide theme overrides. */
   theme?: { defaultTextColor: string | null; majorFont: string | null;
     minorFont: string | null; hlinkColor: string | null };
@@ -752,6 +756,12 @@ export interface PictureElement {
    * default to 0), so the renderer reads them without a fallback.
    */
   srcRect?: { l: number; t: number; r: number; b: number };
+  /**
+   * Margins of a stretched fill beside a cropped edge (`a:fillRect`, ECMA-376
+   * §20.1.8.30), as fractions of the box. `srcRect` spans the whole box and
+   * would show the cropped part there; these margins stay unpainted.
+   */
+  fillMargin?: { l: number; t: number; r: number; b: number };
   /** Legacy model-source opacity. Parsed alphaModFix is baked once by blipEffects. */
   alpha?: number;
   /**

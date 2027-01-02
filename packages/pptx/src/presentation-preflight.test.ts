@@ -30,7 +30,7 @@ const bootstrap: PresentationBootstrap = {
   folHlinkColor: null,
   embeddedFonts: [],
   slides: [
-    { index: 0, partName: 'ppt/slides/slide1.xml' },
+    { index: 0, slideId: 256, partName: 'ppt/slides/slide1.xml' },
     { index: 1, partName: 'ppt/slides/slide2.xml' },
   ],
 };
@@ -74,6 +74,7 @@ describe('PresentationPreflightBuilder', () => {
 
     expect(facts.slides[0]).toMatchObject({
       index: 0,
+      slideId: 256,
       partName: 'ppt/slides/slide1.xml',
       notes: 'speaker notes',
       hidden: true,
@@ -159,6 +160,7 @@ describe('PresentationPreflightBuilder', () => {
       remainingSlides: [undefined, bootstrap.slides[1]],
       slides: [{
         index: 0,
+        slideId: 256,
         partName: 'ppt/slides/slide1.xml',
         notes: null,
         hidden: false,

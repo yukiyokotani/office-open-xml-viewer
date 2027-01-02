@@ -192,6 +192,13 @@ export type {
   WorksheetCellRange,
   // Outline (row/column grouping) display flags, reachable via Worksheet.outlinePr.
   OutlinePr,
+  // How the sheet is printed, reachable via Worksheet.printSettings.
+  PrintSettings,
+  PageSetup,
+  PageMargins,
+  PrintOptions,
+  PageBreak,
+  HeaderFooter,
   Row,
   Cell,
   CellValue,

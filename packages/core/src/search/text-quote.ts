@@ -36,7 +36,7 @@ function quoteStart(text: string, quote: TextQuote, needle: string): number | 'n
   let occurrence = 0;
   for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
     const fits = text.endsWith(before, at) && text.startsWith(after, at + needle.length);
-    if (quote.occurrence !== undefined) {
+    if (quote.occurrence != null) {
       if (occurrence++ === quote.occurrence) return fits ? at : 'not-found';
     } else if (fits) {
       if (found !== 'not-found') return 'ambiguous';
@@ -47,14 +47,13 @@ function quoteStart(text: string, quote: TextQuote, needle: string): number | 'n
 }
 
 /**
- * The slices of a container's `runs` that `quote` names, or all of its text
- * without a quote. Offsets are those of the runs as given, control characters
- * included.
+ * Looks up quotes in a container with these `runs`. The result names the slices
+ * of the quoted text, or of all of the text without a quote. Offsets are those
+ * of the runs as given, control characters included.
  */
-export function resolveTextQuote(
+export function textQuoteResolver(
   runs: readonly SearchRun[],
-  quote?: TextQuote,
-): MatchRunSlice[] | 'not-found' | 'ambiguous' {
+): (quote?: TextQuote) => MatchRunSlice[] | 'not-found' | 'ambiguous' {
   const runStart: number[] = [];
   let text = '';
   for (const run of runs) {
@@ -62,19 +61,17 @@ export function resolveTextQuote(
     text += run.text;
   }
   const index = { text, runStart, runCount: runs.length };
-  if (!quote) return flatten(text) === '' ? [] : sliceRange(index, 0, text.length);
-  const needle = flatten(quote.text);
   const flat = flatten(text);
-  const start = quoteStart(flat, quote, needle);
-  if (typeof start === 'string') return start;
-  const last = start + needle.length - 1;
-  if (flat.length === text.length) return sliceRange(index, start, last + 1);
-  // Back to the offsets of the runs, past the characters that were left out.
-  let from = 0;
-  let at = -1;
-  for (let kept = -1; kept < last;) {
-    if (flatten(text[++at]) === '') continue;
-    if (++kept === start) from = at;
-  }
-  return sliceRange(index, from, at + 1);
+  // Where each character of `flat` is in `text`, when some were left out.
+  let offsets: number[] | undefined;
+  return (quote) => {
+    if (!quote) return flat === '' ? [] : sliceRange(index, 0, text.length);
+    const needle = flatten(quote.text);
+    const start = quoteStart(flat, quote, needle);
+    if (typeof start === 'string') return start;
+    const last = start + needle.length - 1;
+    if (flat.length === text.length) return sliceRange(index, start, last + 1);
+    offsets ??= Array.from(text.matchAll(/[^\t\n\v\r]/g), (match) => match.index);
+    return sliceRange(index, offsets[start], offsets[last] + 1);
+  };
 }

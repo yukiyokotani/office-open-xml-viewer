@@ -42,7 +42,7 @@ pub(super) fn incomplete(shape: roxmltree::Node, definition: Option<roxmltree::N
     // §2.1.1701(a) further distinguishes Office bilevel from the ECMA
     // per-channel conversion. Neither interpretation is silently substituted.
     // gain/blacklevel are disclosed only where `luminance` withholds them.
-    attr("gamma").is_some_and(|raw| parse_vml_opacity(raw) != Some(1.0))
+    attr("gamma").is_some_and(|raw| parse_vml_fraction(raw) != Some(1.0))
         || (authored_luminance(shape, definition) && luminance(shape, definition).is_none())
         || attr("bilevel").is_some_and(|raw| parse_vml_true_false(raw) != Some(false))
         || attr("grayscale").is_some_and(|raw| parse_vml_true_false(raw).is_none())
@@ -54,7 +54,7 @@ fn authored_luminance(shape: roxmltree::Node, definition: Option<roxmltree::Node
         .iter()
         .any(|(name, default)| {
             property(shape, definition, name)
-                .is_some_and(|raw| parse_vml_opacity(raw) != Some(*default))
+                .is_some_and(|raw| parse_vml_fraction(raw) != Some(*default))
         })
 }
 
@@ -78,7 +78,7 @@ fn luminance(shape: roxmltree::Node, definition: Option<roxmltree::Node>) -> Opt
     let attr = |name| property(shape, definition, name);
     let value = |name, default: f64| match attr(name) {
         None => Some(default),
-        Some(raw) => parse_vml_opacity(raw).filter(|n| n.is_finite()),
+        Some(raw) => parse_vml_fraction(raw).filter(|n| n.is_finite()),
     };
     // The measured transfer covers a contrast slope from 0 (no contrast) up;
     // Microsoft's VML reference describes a negative gain as reversed
@@ -89,7 +89,7 @@ fn luminance(shape: roxmltree::Node, definition: Option<roxmltree::Node>) -> Opt
     if gain == 1.0 && blacklevel == 0.0 {
         return None;
     }
-    let combined = attr("gamma").is_some_and(|raw| parse_vml_opacity(raw) != Some(1.0))
+    let combined = attr("gamma").is_some_and(|raw| parse_vml_fraction(raw) != Some(1.0))
         || attr("bilevel").is_some_and(|raw| parse_vml_true_false(raw) != Some(false))
         || attr("grayscale").is_some_and(|raw| parse_vml_true_false(raw) != Some(false))
         || attr("chromakey").is_some();
@@ -158,7 +158,7 @@ pub(super) fn acquire(
                     .strip_suffix('%')
                     .and_then(|s| s.parse::<f64>().ok())
                     .map(|n| n / 100.0)
-                    .or_else(|| parse_vml_opacity(raw))
+                    .or_else(|| parse_vml_fraction(raw))
             })
             .filter(|n| n.is_finite())
             .unwrap_or(0.0)

@@ -37,6 +37,7 @@ export const PPTX_MAX_PREFLIGHT_PROJECTION_BYTES =
 
 export interface PresentationPreflightSlide {
   readonly index: number;
+  readonly slideId?: number;
   readonly partName?: string;
   readonly notes: string | null;
   readonly hidden: boolean;
@@ -123,8 +124,12 @@ function copyBootstrapSlide(
   if (candidate.partName !== undefined && typeof candidate.partName !== 'string') {
     throw new Error(`invalid PPTX presentation bootstrap slide partName at ${expectedIndex}`);
   }
+  if (candidate.slideId !== undefined && !Number.isInteger(candidate.slideId)) {
+    throw new Error(`invalid PPTX presentation bootstrap slide id at ${expectedIndex}`);
+  }
   return Object.freeze({
     index: candidate.index,
+    ...(candidate.slideId === undefined ? {} : { slideId: candidate.slideId }),
     ...(candidate.partName === undefined ? {} : { partName: candidate.partName }),
   });
 }
@@ -391,6 +396,7 @@ function normalizePresentationPreflightValue(
     const slide = value as Partial<PresentationPreflightSlide>;
     if (
       slide.index !== index ||
+      (slide.slideId !== undefined && !Number.isInteger(slide.slideId)) ||
       (slide.partName !== undefined && typeof slide.partName !== 'string') ||
       (slide.notes !== null && typeof slide.notes !== 'string') ||
       typeof slide.hidden !== 'boolean' ||
@@ -401,6 +407,7 @@ function normalizePresentationPreflightValue(
     }
     return Object.freeze({
       index,
+      ...(slide.slideId === undefined ? {} : { slideId: slide.slideId }),
       ...(slide.partName === undefined ? {} : { partName: slide.partName }),
       notes: slide.notes,
       hidden: slide.hidden,
@@ -479,6 +486,7 @@ function projectSlide(
   }
   return Object.freeze({
     index: descriptor.index,
+    ...(descriptor.slideId === undefined ? {} : { slideId: descriptor.slideId }),
     ...(descriptor.partName === undefined ? {} : { partName: descriptor.partName }),
     notes: slide.notes ?? null,
     hidden: slide.hidden ?? false,

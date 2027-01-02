@@ -2,9 +2,9 @@
 //! [MS-XLS] Setup 2.4.257, WsBool 2.4.351, Header/Footer 2.4.136/124,
 //! page breaks 2.4.142/343 and 2.5.160/276.
 //!
-//! The XLSX renderer model has no page setup, print options, headers,
-//! footers or page breaks (print areas and titles are defined names), so
-//! these records are only validated: a malformed one fails closed (except for
+//! The `print_settings` of the worksheet model are not filled from these
+//! records (print areas and titles are defined names), so they are only
+//! validated: a malformed one fails closed (except for
 //! zero-span `(index, 0, 0)` page breaks, which are ignored as full-sheet
 //! breaks) and the remaining facts are not retained.
 use super::{f64_at, parse_biff_string, u16_at, unsupported, Record};

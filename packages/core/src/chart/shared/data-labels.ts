@@ -354,11 +354,15 @@ export function drawBoundedDataLabelText(
     );
   }
   if (!room) return;
-  const lines = fitStyledDataLabelLines(
+  const fitted = fitStyledDataLabelLines(
     source, room.maxWidth, room.maxHeight, lineHeight, measure, textStyle,
     office,
   );
-  if (lines.length === 0) return;
+  if (fitted.length === 0) return;
+  // The lines of a plain label in a treemap tile are centred on each other, without
+  // the blank they break at, wherever the label stands in the tile.
+  const centred = anchor.kind === 'box' && fitted.length > 1 && textStyle?.textAlign == null;
+  const lines = centred ? fitted.map(line => line.trimEnd()) : fitted;
   const fittedW = lines.reduce((max, line) => Math.max(max, measure(line)), 0);
   const fittedH = lines.length * lineHeight;
   const fittedRotated = rotatedDataLabelSize(
@@ -401,8 +405,10 @@ export function drawBoundedDataLabelText(
     : placement.textBaseline === 'bottom'
       ? transformed.y - ((lines.length - 1) * lineHeight)
       : transformed.y;
+  const shift = !centred ? 0 : paintAlign === 'left' ? 0.5 : paintAlign === 'right' ? -0.5 : 0;
   if (!textPaintUnavailable) for (let index = 0; index < lines.length; index++) {
-    ctx.fillText(lines[index], transformed.x, firstY + index * lineHeight - baselineShift);
+    const x = shift === 0 ? transformed.x : transformed.x + (fittedW - measure(lines[index])) * shift;
+    ctx.fillText(lines[index], x, firstY + index * lineHeight - baselineShift);
   }
   ctx.restore();
 }

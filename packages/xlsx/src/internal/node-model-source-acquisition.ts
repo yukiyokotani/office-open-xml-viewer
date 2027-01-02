@@ -5,7 +5,7 @@ import {
   parseTypedParserError,
 } from '@silurus/ooxml-core/worker';
 import type { ParsedWorkbook } from '../types.js';
-import { readXlsxArchiveBootstrap } from './archive-bootstrap-source.js';
+import { readXlsxArchiveBootstrap } from './archive-bootstrap.js';
 import type { XlsxNodeAcquisition, XlsxNodeAcquisitionOptions, XlsxNodeSessionArchive } from './node-acquisition.js';
 import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
 

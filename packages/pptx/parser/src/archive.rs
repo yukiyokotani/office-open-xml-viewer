@@ -191,6 +191,8 @@ struct PresentationBootstrapProjection<'a> {
 struct BootstrapSlideProjection<'a> {
     index: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    slide_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     part_name: Option<&'a str>,
 }
 
@@ -235,6 +237,7 @@ pub(crate) fn serialize_presentation_bootstrap(
             .map(|target| resolve_path("ppt/presentation.xml", target));
         let candidate = BootstrapSlideProjection {
             index: descriptor.index,
+            slide_id: descriptor.slide_id,
             part_name: part_name.as_deref(),
         };
         let candidate_bytes = measure_json(&candidate)?.json_bytes;
@@ -253,6 +256,7 @@ pub(crate) fn serialize_presentation_bootstrap(
         )?;
         slides.push(BootstrapSlide {
             index: descriptor.index,
+            slide_id: descriptor.slide_id,
             part_name,
         });
         note_bootstrap_output_slide_retained();

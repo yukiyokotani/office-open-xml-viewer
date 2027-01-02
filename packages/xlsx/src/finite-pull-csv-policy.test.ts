@@ -13,7 +13,6 @@ import { parseDelimitedWorksheet, resolveDelimitedTextOptions } from './delimite
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
 import { measureWorksheet } from './worksheet-resource-limits.js';
 import { WorksheetPullWorker } from './worksheet-pull-worker.js';
-import { WorksheetPullWorker as SourceWorksheetPullWorker } from './worksheet-pull-source-worker.js';
 import type { Worksheet } from './types.js';
 
 const csv = resolveDelimitedTextOptions({ format: 'csv' });
@@ -139,15 +138,12 @@ function twoRowArchive() {
   return { archive, payloads };
 }
 
-describe.each([
-  ['ordinary', WorksheetPullWorker],
-  ['source', SourceWorksheetPullWorker],
-] as const)('%s worksheet pull worker finite policy', (_, Worker) => {
+describe('worksheet pull worker finite policy', () => {
   it('rejects the second rows pull under maxRows 1 before any terminal ACK', async () => {
     const policy = normalizeXlsxWorksheetPolicy({ xlsxWorksheetLimits: { maxRows: 1 } });
     const { archive, payloads } = twoRowArchive();
     const accepted = vi.fn();
-    const worker = new Worker(() => archive, accepted, undefined, undefined, undefined, () => policy);
+    const worker = new WorksheetPullWorker(() => archive, accepted, undefined, undefined, undefined, () => policy);
     const replies: PullSessionResponse<ArrayBuffer, number>[] = [];
     const post = (response: PullSessionResponse<ArrayBuffer, number>) => replies.push(response);
 
@@ -183,7 +179,7 @@ describe.each([
         terminalAcked: archive.acknowledge_sheet_cursor_terminal.mock.calls.length > 0,
       });
     });
-    const worker = new Worker(() => archive, accepted, undefined, undefined, undefined, () => policy);
+    const worker = new WorksheetPullWorker(() => archive, accepted, undefined, undefined, undefined, () => policy);
     const replies: PullSessionResponse<ArrayBuffer, number>[] = [];
     const post = (response: PullSessionResponse<ArrayBuffer, number>) => replies.push(response);
 

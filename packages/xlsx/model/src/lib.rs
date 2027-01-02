@@ -187,6 +187,10 @@ pub struct Worksheet {
     /// outlining so outline-free sheets keep byte-identical JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline_pr: Option<OutlinePr>,
+    /// How the sheet is printed. None when its part holds none of the values, and
+    /// for a dialog sheet, whose content is not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub print_settings: Option<PrintSettings>,
     /// Tab color for the sheet tab (ECMA-376 §18.3.1.79)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_color: Option<String>,
@@ -339,6 +343,7 @@ impl Worksheet {
             show_gridlines: true,
             right_to_left: false,
             outline_pr: None,
+            print_settings: None,
             tab_color: None,
             auto_filter: None,
             active_filters: None,
@@ -1123,6 +1128,19 @@ pub enum ShapeFill {
         #[serde(skip_serializing_if = "Option::is_none")]
         alpha: Option<f64>,
     },
+}
+
+impl ShapeFill {
+    /// The single `#RRGGBB(AA)` color the model also keeps for a fill.
+    pub fn fallback_color(&self) -> Option<String> {
+        let hex = match self {
+            Self::Solid { color } | Self::Hatch { color, .. } => return Some(color.clone()),
+            Self::Gradient { stops, .. } => ooxml_common::fill::gradient_fallback_color(stops)?,
+            Self::Pattern { fg, .. } => fg,
+            Self::Image { .. } => return None,
+        };
+        Some(format!("#{}", hex.to_uppercase()))
+    }
 }
 
 /// How a picture fill covers its shape (ODF 1.3 Part 3 §20.341
@@ -1960,6 +1978,191 @@ pub struct Hyperlink {
     /// Optional display text (§18.3.1.47 `display`). Not used for rendering
     /// (the cell value drives that) but preserved for callers.
     pub display: Option<String>,
+}
+
+/// How a sheet is printed, in the terms of ECMA-376 §18.3.1. A value that the source
+/// does not hold, or holds in an invalid form, is absent; where a default is named
+/// here, it then applies.
+///
+/// The print area and the print titles are not here: they are the sheet's own entries
+/// `_xlnm.Print_Area` and `_xlnm.Print_Titles` of [`Worksheet::defined_names`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PrintSettings {
+    /// `<pageSetup>` (§18.3.1.63). Absent is not the same as present without
+    /// `paper_size`; the choice of the paper is the consumer's in both cases.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_setup: Option<PageSetup>,
+    /// `<sheetPr><pageSetUpPr fitToPage>` (§18.3.1.65): scale to `fit_to_width` and
+    /// `fit_to_height` instead of by `scale`. Default false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_to_page: Option<bool>,
+    /// `<pageMargins>` (§18.3.1.62).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_margins: Option<PageMargins>,
+    /// `<printOptions>` (§18.3.1.70).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub print_options: Option<PrintOptions>,
+    /// Breaks between rows, `<rowBreaks>` (§18.3.1.74), in document order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub row_breaks: Vec<PageBreak>,
+    /// Breaks between columns, `<colBreaks>` (§18.3.1.14), in document order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub col_breaks: Vec<PageBreak>,
+    /// `<headerFooter>` (§18.3.1.46).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_footer: Option<HeaderFooter>,
+}
+
+/// Paper, scaling and page numbers of a printed sheet (ECMA-376 §18.3.1.63).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageSetup {
+    /// Number of a paper size, such as 9 for A4.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper_size: Option<u32>,
+    /// Size of a custom paper with its unit, such as `210mm`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper_width: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper_height: Option<String>,
+    /// Default `default`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<PageOrientation>,
+    /// Percentage from 10 to 400. Default 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<u32>,
+    /// Number of pages across if the sheet is fitted; 0 sets no limit. Default 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_to_width: Option<u32>,
+    /// Number of pages down if the sheet is fitted; 0 sets no limit. Default 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_to_height: Option<u32>,
+    /// Default `downThenOver`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_order: Option<PageOrder>,
+    /// Number of the first page if `use_first_page_number` is true. Default 1.
+    /// The file holds a negative number as its unsigned 32-bit value, kept here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_page_number: Option<u32>,
+    /// Default false: pages are numbered automatically.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_first_page_number: Option<bool>,
+}
+
+/// `ST_Orientation` (ECMA-376 §18.18.50).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum PageOrientation {
+    Default,
+    Portrait,
+    Landscape,
+}
+
+/// `ST_PageOrder` (ECMA-376 §18.18.51).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum PageOrder {
+    DownThenOver,
+    OverThenDown,
+}
+
+/// Page margins in inches (ECMA-376 §18.3.1.62). The schema requires all six
+/// and has no default for them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageMargins {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
+    /// From the top edge of the paper to the header.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header: Option<f64>,
+    /// From the bottom edge of the paper to the footer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer: Option<f64>,
+}
+
+/// What a printed sheet shows beside its cells (ECMA-376 §18.3.1.70). All default to
+/// false.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PrintOptions {
+    /// Grid lines, as `gridLines` states it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid_lines: Option<bool>,
+    /// Row and column headings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headings: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horizontal_centered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertical_centered: Option<bool>,
+}
+
+/// One page break (`CT_Break`, ECMA-376 §18.3.1.3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PageBreak {
+    /// 1-based number of the last row or column before the break.
+    pub id: u32,
+    /// Zero-based first column (of a row break) or row (of a column break) that
+    /// the break covers. Default 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    /// Zero-based last column or row that the break covers. Default 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    /// Whether the break was set by hand. Default false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub man: Option<bool>,
+}
+
+/// Headers and footers of a printed sheet (ECMA-376 §18.3.1.46). The texts hold their
+/// codes, such as `&L` and `&P`, uninterpreted.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HeaderFooter {
+    /// Header of every page that no other header is for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub odd_header: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub odd_footer: Option<String>,
+    /// Used only if `different_odd_even` is true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub even_header: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub even_footer: Option<String>,
+    /// Used only if `different_first` is true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_header: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_footer: Option<String>,
+    /// Default false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub different_first: Option<bool>,
+    /// Default false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub different_odd_even: Option<bool>,
+    /// Scale the texts with the sheet. Default true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_with_doc: Option<bool>,
+    /// Align the texts with the left and right margins. Default true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align_with_margins: Option<bool>,
 }
 
 /// `<sheetPr><outlinePr>` display flags (ECMA-376 §18.3.1.61). When

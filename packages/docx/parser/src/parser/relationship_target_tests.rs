@@ -196,7 +196,7 @@ fn package(form: Form) -> Vec<u8> {
         ),
         (
             "word/settings.xml",
-            format!(r#"<w:settings xmlns:w="{W}"><w:evenAndOddHeaders/></w:settings>"#),
+            format!(r#"<w:settings xmlns:w="{W}" xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w:evenAndOddHeaders/><w15:docId w15:val="{{DOC-ID}}"/></w:settings>"#),
         ),
         (
             "word/fontTable.xml",
@@ -308,6 +308,7 @@ const LOADED_PART_EVIDENCE: &[(&str, &str)] = &[
     ("styles", r#""fontSize":23.0"#),
     ("numbering", "NUM-7:"),
     ("settings", r#""evenAndOddHeaders":true"#),
+    ("settings", r#""docId":"{DOC-ID}""#),
     ("fontTable", r#""ProbeFont":"roman""#),
     (
         "fontTable embedded font",

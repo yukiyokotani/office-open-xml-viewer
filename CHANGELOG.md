@@ -7,6 +7,19 @@ the corresponding minor release.
 
 ## 0.93.0 — unreleased
 
+### New
+
+- **Marks in Word files:** `createMarkSession()` on `DocxViewer` and
+  `DocxScrollViewer` highlights places that the application names: a paragraph,
+  by its `w14:paraId` or its place in the file, or a quote of its text. The
+  session says which places were found, brings one into view and tells where it
+  is on the screen.
+- **Ids from the file:** `docId` on `DocxDocument` and its model is the
+  `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
+  `p:sldId` id, which stays with the slide when the deck is reordered.
+- **Print settings of a worksheet:** `printSettings` on the worksheet model has
+  the paper, scaling, margins, page breaks, headers and footers of the sheet.
+
 ### Changes to check when upgrading
 
 - **`FindMatch.term`:** every match that `findText` returns now names the term
@@ -28,6 +41,45 @@ the corresponding minor release.
   now has the space, in `onTextRun` too; its width does not change.
   Such a phrase is still missed in stacked text and in lines with right-to-left
   text.
+
+### Fixed
+
+- **Word: line numbers that are turned off:** a section whose line numbers count by 0
+  was drawn with a number beside every line. It now has none, as in Word (#3243,
+  thanks to @isCopyman).
+- **PowerPoint: blank SmartArt:** a SmartArt graphic whose saved drawing holds no
+  shape, as some producers write it, was drawn as nothing. Its text
+  now shows as a list, as for SmartArt without a saved drawing (#3244, thanks to
+  @isCopyman).
+- **PowerPoint: SmartArt in nested groups and on layouts:** shapes in a group
+  within a group of the saved drawing were missing. SmartArt on a slide layout
+  showed its text as a list, or the drawing of another diagram, although it has a
+  saved drawing. Text in a turned or flipped group could be out of place.
+- **PowerPoint: WordArt effects and shrunk text in table cells:** PowerPoint
+  ignored both in the table cells that we measured, one with the "Inflate" effect
+  and one with text shrunk to 50 %. Such text is now flat and at its own size, and
+  rows of horizontal text grow for it.
+- **PowerPoint:** a shape filled with a cropped picture keeps the margin that an
+  inset (`a:fillRect`) leaves on the cropped side. It used to show the cropped
+  part of the picture there.
+- **PowerPoint:** a placeholder whose slide, layout and master shapes all leave
+  out the geometry has no outline, as in PowerPoint. Its text is unchanged.
+- **Charts:** equal parts of a sunburst chart stand in the order of Excel, the
+  last one first.
+- **Charts:** the outline of a data table leaves out the empty corner above the
+  series names, so it no longer crosses the lowest label of the value axis.
+- **Charts:** data labels of a treemap, waterfall and other newer chart types
+  without a separator of their own read `Q3, 92` instead of `Q3 92`.
+- **Charts:** category names in the data labels of a 2-D column or bar chart
+  follow the category axis where a series has a category list of its own.
+- **Charts:** treemap labels stand as near to the edge of their tile as in
+  Excel, so more of them fit on one line, and wrapped lines are centred.
+- **Charts:** value labels of histogram and Pareto charts stand directly on
+  their bars, as waterfall labels do.
+- **Charts:** region maps draw the outline their series states around every
+  region, which keeps a region with a white value visible.
+- **Charts:** the side wall of 3-D pies and round columns no longer shows fine
+  light lines between its facets.
 
 ## 0.92.2 — 2027-01-02
 

@@ -1,5 +1,6 @@
 import type { LayoutDiagnostic } from './layout/types.js';
-import type { DocComment, DocNote, DocRevision, DocxOutlineEntry, RenderPageOptions, WorkerResponse } from './types';
+import type { LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
+import type { DocComment, DocNote, DocRevision, DocxOutlineEntry, DocxPlace, RenderPageOptions, WorkerResponse } from './types';
 import type { CommentAnchorPlacement, CommentAnchorRange } from './comments';
 import type { RevisionAnchorRange } from './revisions';
 import type { DocxTextRunInfo } from './renderer';
@@ -25,6 +26,7 @@ export interface DocumentMeta {
   comments: DocComment[];
   footnotes: DocNote[];
   endnotes: DocNote[];
+  docId?: string;
   /** ECMA-376 §17.6.13 / §17.6.11 — per-page page size (pt), one entry per page,
    *  index-aligned with `pageCount`. Built worker-side from canonical page geometry
    *  so the main thread can lay out (e.g. a scroll viewer's spacer)
@@ -103,7 +105,7 @@ export interface DocumentLayoutPartial {
    *  to produce — but re-cloning it on every publication would be real wire
    *  bandwidth on a heavily reviewed document. The host seeds its metadata from
    *  this and keeps it across later publications. */
-  review?: Pick<DocumentMeta, 'revisions' | 'comments' | 'footnotes' | 'endnotes' | 'resourceDiagnostics'>;
+  review?: Pick<DocumentMeta, 'revisions' | 'comments' | 'footnotes' | 'endnotes' | 'docId' | 'resourceDiagnostics'>;
 }
 
 /** Serializable subset of RenderPageOptions (callbacks cannot cross the wire).
@@ -181,7 +183,12 @@ export type RenderWorkerRequest =
   | { type: 'resourceUsage'; id: number }
   | { type: 'toMarkdown'; id: number }
   // The body heading outline, with pages read from the layout of the given view.
-  | { type: 'outline'; id: number; currentDateMs: number; showTrackedChanges: boolean };
+  | { type: 'outline'; id: number; currentDateMs: number; showTrackedChanges: boolean }
+  // Places of marks, in the first `pageCount` pages of the layout of the view.
+  | {
+      type: 'locatePlaces'; id: number; currentDateMs: number; showTrackedChanges: boolean;
+      places: readonly DocxPlace[]; pageCount: number; complete: boolean;
+    };
 
 export type RenderWorkerWireRequest =
   | RenderWorkerRequest
@@ -249,4 +256,5 @@ export type RenderWorkerResponse =
   // This is what tells it the worker is alive rather than wedged.
   | { type: 'layoutProgress'; forId: number; committedPages: number }
   | { type: 'elementHit'; id: number; context: DocxElementContext | null }
-  | { type: 'outlineCollected'; id: number; outline: readonly DocxOutlineEntry[] };
+  | { type: 'outlineCollected'; id: number; outline: readonly DocxOutlineEntry[] }
+  | { type: 'placesLocated'; id: number; located: readonly LocatedPlace[] };

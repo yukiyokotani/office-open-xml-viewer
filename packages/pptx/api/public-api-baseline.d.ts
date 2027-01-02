@@ -1771,6 +1771,12 @@ export interface PictureElement {
         r: number;
         b: number;
     };
+    fillMargin?: {
+        l: number;
+        t: number;
+        r: number;
+        b: number;
+    };
     alpha?: number;
     duotone?: Duotone;
     blipEffects?: BlipEffect[];
@@ -2305,6 +2311,7 @@ export interface ShapeElement {
     hyperlinkAction?: string;
 }
 export interface Slide {
+    slideId?: number;
     theme?: {
         defaultTextColor: string | null;
         majorFont: string | null;

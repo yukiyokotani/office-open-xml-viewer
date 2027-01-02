@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { brokenDocx, brokenPptx } from '../../core/src/testing/part-failure-packages.ts';
 import { openDocxDocument, type OpenDocxDocumentOptions } from './docx.ts';
@@ -109,6 +110,17 @@ const math = {
 };
 const pictures = (pdf: Uint8Array) => [...Buffer.from(pdf).toString('latin1').matchAll(/\/Subtype \/Image[\s\S]*?\/Filter \/(\w+)|\/Filter \/(\w+)[^>]*?\/Subtype \/Image/g)].map((match) => match[1] ?? match[2]);
 
+/** A deck of one slide with one picture. */
+const picturePptx = (name: string, bytes: Uint8Array) => {
+  const files = pptxFiles([{ shapes: `<p:pic><p:nvPicPr><p:cNvPr id="2" name="p"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="2540000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>` }]);
+  return storedZip({
+    ...files,
+    '[Content_Types].xml': files['[Content_Types].xml']!.replace('<Default', '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default'),
+    'ppt/slides/_rels/slide1.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/image" Target="../media/${name}"/></Relationships>`,
+    [`ppt/media/${name}`]: bytes,
+  });
+};
+
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe.skipIf(!skia)('DOCX toPdf()', () => {
@@ -116,6 +128,7 @@ describe.skipIf(!skia)('DOCX toPdf()', () => {
     const session = await openDocx(docx(THREE));
     const pdf = await session.toPdf();
     expect(texts(pdf)).toEqual(['One', 'Two', 'Three']);
+    expect(texts(await session.toPdf(null as unknown as undefined))).toEqual(['One', 'Two', 'Three']);
     expect(sizes(pdf)).toEqual([[595.3, 841.9], [841.9, 595.3], [419.55, 595.3]]);
     expect(Object.getPrototypeOf(pdf)).toBe(Uint8Array.prototype);
     await session.close();
@@ -411,24 +424,43 @@ describe.skipIf(!skia)('PPTX toPdf()', () => {
     context.fillStyle = '#fff'; context.fillRect(0, 0, 64, 64);
     context.fillStyle = '#c00'; context.font = '12px sans-serif'; context.fillText('text', 4, 20);
     const jpeg = await canvas.toBuffer('jpeg');
-    const file = (name: string, bytes: Uint8Array) => {
-      const files = pptxFiles([{ shapes: `<p:pic><p:nvPicPr><p:cNvPr id="2" name="p"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="2540000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>` }]);
-      return storedZip({
-        ...files,
-        '[Content_Types].xml': files['[Content_Types].xml']!.replace('<Default', '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default'),
-        'ppt/slides/_rels/slide1.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/image" Target="../media/${name}"/></Relationships>`,
-        [`ppt/media/${name}`]: bytes,
-      });
-    };
-    const png = await (await openPptx(file('a.png', await canvas.toBuffer('png')))).toPdf({ factory });
+    const png = await (await openPptx(picturePptx('a.png', await canvas.toBuffer('png')))).toPdf({ factory });
     expect(pictures(png)).toEqual(['FlateDecode']);
-    const photo = await (await openPptx(file('a.jpeg', jpeg))).toPdf({ factory });
+    const photo = await (await openPptx(picturePptx('a.jpeg', jpeg))).toPdf({ factory });
     expect(pictures(photo)).toEqual(['DCTDecode']);
     expect(Buffer.from(photo).includes(jpeg.subarray(-200))).toBe(true);
   });
 
+  // PDF readers ignore the EXIF rotation of a JPEG and differ in how they read
+  // one with CMYK colours, so neither may go into the file as it is.
+  it('draws a rotated and a CMYK JPEG as the viewer does', async () => {
+    const firstPixel = (pdf: Uint8Array) => {
+      expect(pictures(pdf)).toEqual(['FlateDecode']);
+      const bytes = Buffer.from(pdf);
+      const data = bytes.indexOf('stream\n', bytes.indexOf('/Subtype /Image')) + 'stream\n'.length;
+      return [...inflateSync(bytes.subarray(data)).subarray(0, 3)];
+    };
+    const canvas = new skia!.Canvas(64, 64);
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#f00'; context.fillRect(0, 0, 32, 64);
+    context.fillStyle = '#00f'; context.fillRect(32, 0, 32, 64);
+    const upright = await canvas.toBuffer('jpeg', { quality: 1 });
+    // Orientation 3: turned by 180 degrees, so the blue half comes first.
+    const exif = Buffer.from('ffe10022457869660000' + '4d4d002a00000008' + '0001' + '011200030000000100030000' + '00000000', 'hex');
+    const rotated = Buffer.concat([upright.subarray(0, 2), exif, upright.subarray(2)]);
+    const [red, , blue] = firstPixel(await (await openPptx(picturePptx('a.jpeg', rotated))).toPdf({ factory }));
+    expect(red).toBeLessThan(5);
+    expect(blue).toBeGreaterThan(250);
+    // 8 x 8 pixels of magenta and yellow ink, stored inverted as Adobe does.
+    const cmyk = Buffer.from('/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwADAgIDAgIDAwMDBAMDBAUIBQUEBAUKBwcGCAwKDAwLCgsLDQ4SEA0OEQ4LCxAWEBETFBUVFQwPFxgWFBgSFBUU/8AAFAgACAAIBEMRAE0RAFkRAEsRAP/EABQAAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADgRDAE0AWQBLAAA/AFTFUKoqb//Z', 'base64');
+    expect(firstPixel(await (await openPptx(picturePptx('a.jpeg', cmyk))).toPdf({ factory }))).toEqual([255, 0, 0]);
+  });
+
   it('names what is wrong with its arguments and stays usable', async () => {
     const session = await openPptx(pptx([{ text: 'A' }]));
+    for (const options of [undefined, null]) {
+      await expect(session.toPdf(options as unknown as { factory: NodeCanvasFactory })).rejects.toThrow(new TypeError('PDF export needs a canvas factory'));
+    }
     await expect(session.toPdf({} as { factory: NodeCanvasFactory })).rejects.toThrow(new TypeError('PDF export needs a canvas factory'));
     await expect(session.toPdf({ factory, slides: null as unknown as number[] })).rejects.toThrow('slides must be an array');
     expect(texts(await session.toPdf({ factory }))).toEqual(['A']);
