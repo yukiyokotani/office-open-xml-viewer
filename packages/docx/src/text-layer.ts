@@ -2,6 +2,7 @@ import { OverlayClipFrames } from './run-clip.js';
 import { runClusterVisibility, runTextVisible } from './overlay-geometry.js';
 import { countSpacingCharacters } from './character-spacing.js';
 import type { DocxTextRunInfo } from './renderer';
+import type { InternalTextRunInfo } from './text-places';
 import { overlayPercent, type HyperlinkTarget } from '@silurus/ooxml-core';
 import { tateChuYokoOverlayScale } from './tate-chu-yoko-overlay';
 import { runOverlayMeasure } from './run-overlay-measure';
@@ -159,6 +160,9 @@ export function buildDocxTextLayer(
         span.setAttribute?.('aria-hidden', 'true');
       }
       if (run.paragraphId !== undefined) setSelectionData(span, 'paragraphId', run.paragraphId);
+      const { __textStart: textStart, __textFollows: textFollows } = run as InternalTextRunInfo;
+      if (textStart !== undefined) setSelectionData(span, 'textStart', String(textStart));
+      if (textFollows !== undefined) setSelectionData(span, 'textFollows', String(textFollows));
       if (run.source !== undefined) {
         setSelectionData(span, 'sourceStory', run.source.story);
         setSelectionData(span, 'sourceStoryInstance', run.source.storyInstance);

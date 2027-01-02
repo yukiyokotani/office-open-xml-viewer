@@ -51,7 +51,7 @@ import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from
 import { buildDocxHighlightLayer } from './find-highlight-layer';
 import {
   createDocxCommentSelectionContext,
-  readDocxTextSelectionContext,
+  docxTextSelectionContext,
   type DocxElementContext,
   type DocxSelectionContext,
   type DocxSelectionContextOptions,
@@ -263,8 +263,8 @@ export class DocxScrollViewer implements ZoomableViewer {
     destroyed: () => this._destroyed,
     textSelectionEnabled: () => this._opts.enableTextSelection === true,
     elementSelectionEnabled: () => this._opts.enableElementSelection === true,
-    textSelected: () => readDocxTextSelectionContext(
-      this._wrapper, this._wrapper.ownerDocument?.getSelection?.() ?? null,
+    textSelected: () => docxTextSelectionContext(
+      this._wrapper, this._wrapper.ownerDocument?.getSelection?.() ?? null, undefined, false,
     ) !== null,
     getContext: () => this.getSelectionContext(),
     hitTest: (doc, pageIndex, xRatio, yRatio) => {
@@ -1190,7 +1190,7 @@ export class DocxScrollViewer implements ZoomableViewer {
   async findText(
     query: FindQuery,
     opts: FindMatchesOptions = {},
-  ): Promise<FindMatch<DocxMatchLocation>[]> {
+  ): Promise<FindMatch<DocxMatchLocation, DocxPlace>[]> {
     return this._findIn(this._find, query, opts);
   }
 
@@ -1198,7 +1198,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     session: DocxFindSession,
     query: FindQuery,
     opts: FindMatchesOptions,
-  ): Promise<FindMatch<DocxMatchLocation>[]> {
+  ): Promise<FindMatch<DocxMatchLocation, DocxPlace>[]> {
     const doc = this._doc;
     if (!doc) return [];
     const request = session.begin();
@@ -1231,12 +1231,12 @@ export class DocxScrollViewer implements ZoomableViewer {
   }
 
   /** Activate and reveal the next match, wrapping at the end. */
-  async findNext(): Promise<FindMatch<DocxMatchLocation> | null> {
+  async findNext(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null> {
     return this._highlights.activate(this._find.next());
   }
 
   /** Activate and reveal the previous match, wrapping at the beginning. */
-  async findPrev(): Promise<FindMatch<DocxMatchLocation> | null> {
+  async findPrev(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null> {
     return this._highlights.activate(this._find.prev());
   }
 
@@ -1248,7 +1248,7 @@ export class DocxScrollViewer implements ZoomableViewer {
 
   /** Create a further search beside {@link findText}, with its own query,
    *  matches, highlights and position (see {@link FindSession}). */
-  createFindSession(): FindSession<DocxMatchLocation> {
+  createFindSession(): FindSession<DocxMatchLocation, DocxPlace> {
     return findSessionHandle(this._find.fork(), {
       find: (session, query, opts) => this._findIn(session, query, opts),
       activate: (match) => this._highlights.activate(match),
@@ -1386,7 +1386,7 @@ export class DocxScrollViewer implements ZoomableViewer {
       : null;
     if (comment) return comment;
     const text = this._opts.enableTextSelection
-      ? readDocxTextSelectionContext(
+      ? docxTextSelectionContext(
           this._wrapper,
           this._wrapper.ownerDocument?.getSelection?.() ?? null,
           options,

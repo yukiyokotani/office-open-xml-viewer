@@ -24,6 +24,7 @@ const root = process.cwd();
 const formats = [
   {
     label: 'DOCX',
+    place: 'DocxPlace',
     baseline: 'packages/docx/api/public-api-baseline.d.ts',
     engine: 'DocxDocument',
     borrowedOption: 'document',

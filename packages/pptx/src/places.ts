@@ -64,26 +64,17 @@ function containerOf(slideRuns: readonly PlacedRun[], shapeId: string, cell: Cel
     return texts;
   };
   let resolve: ReturnType<typeof textQuoteResolver> | undefined;
+  const positions = new Map<number, number>();
   let write: ReturnType<typeof textQuoteWriter> | undefined;
   return {
     shapeId, ...(cell ? { cell } : {}), runs,
     resolver: (make) => resolve ??= make(ordered(), containerText),
     quotes: (slices) => {
-      const all = ordered();
-      const quote = write ??= textQuoteWriter(all);
-      const parts: MatchRunSlice[][] = [];
-      let last: MatchRunSlice | undefined;
-      for (const slice of slices.map((each) => ({ ...each, runIndex: runs.indexOf(each.runIndex) }))
-        .sort((left, right) => left.runIndex - right.runIndex)) {
-        const from = last?.runIndex ?? 0;
-        const gap = last && all.slice(from, slice.runIndex + 1).map(({ text }, at) =>
-          text.slice(at === 0 ? last!.end : 0, from + at === slice.runIndex ? slice.start : undefined)).join('');
-        // Quotes leave tabs and breaks out.
-        if (gap === undefined || /[^\t\n\v\r]/.test(gap)) parts.push([]);
-        parts.at(-1)!.push(slice);
-        last = slice;
+      if (!write) {
+        write = textQuoteWriter(ordered());
+        for (const [at, runIndex] of runs.entries()) positions.set(runIndex, at);
       }
-      return parts.flatMap((part) => quote(part) ?? []);
+      return write(slices.map((slice) => ({ ...slice, runIndex: positions.get(slice.runIndex)! })));
     },
   };
 }

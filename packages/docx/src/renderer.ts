@@ -19,6 +19,7 @@ import {
   type LayoutSourceStore,
 } from './layout/layout-source-store.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
+import { blocksBackOf } from './layout/paragraph-parts.js';
 import { layoutSourceStoreOf } from './layout/runtime-state.js';
 
 /** True if any currently representable document story contains OMML. The body
@@ -158,7 +159,9 @@ function normalizeRenderOptions(
       rasterPaintOccurrences: rasterPaintOccurrencesForPage(selection.layout, pageIndex),
       privateResources: privateResourceLookupOf<CanvasImageSource>(services),
       textRuns: options.onTextRun
-        ? textRunsForPage(selection.layout, pageIndex, { scale, textAdvances: textAdvanceLookupOf(services) })
+        ? textRunsForPage(selection.layout, pageIndex, {
+          scale, textAdvances: textAdvanceLookupOf(services), blocksBack: blocksBackOf(services),
+        })
         : [],
       onTextRun: options.onTextRun,
       callerOwnedCanvasTarget: options.callerOwnedCanvasTarget,

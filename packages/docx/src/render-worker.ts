@@ -68,6 +68,7 @@ import type {
   DocumentMeta,
 } from './worker-protocol';
 import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
+import { blocksBackOf } from './layout/paragraph-parts.js';
 import { layoutSourceStoreOf, textAdvanceLookupOf } from './layout/runtime-state.js';
 import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
 import { errorPageLayoutReady } from './layout/document-layout-variants.js';
@@ -721,6 +722,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           ...req.opts,
           defaultCurrentDateMs: doc.defaultCurrentDateMs,
           textAdvances: textAdvanceLookupOf(doc.layoutServices),
+          blocksBack: blocksBackOf(doc.layoutServices),
         });
         const bitmap = canvas.transferToImageBitmap();
         postOwnedImageBitmap(post, { type: 'pageRendered', id, bitmap, runs, diagnostics });
@@ -732,6 +734,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           ...req.opts,
           defaultCurrentDateMs: doc.defaultCurrentDateMs,
           textAdvances: textAdvanceLookupOf(doc.layoutServices),
+          blocksBack: blocksBackOf(doc.layoutServices),
         });
         // Read in the same turn as the runs, from the same retained layout.
         const anchors = req.commentAnchors && reviewIndexInput

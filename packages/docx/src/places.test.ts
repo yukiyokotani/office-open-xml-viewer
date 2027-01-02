@@ -10,6 +10,8 @@ import { attachDocumentLayoutVariants } from './layout/document-layout-variants.
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
+import { blocksBackOf } from './layout/paragraph-parts.js';
+import { paragraphTextsOf } from './text-places.js';
 import { containerText } from '@silurus/ooxml-core';
 import { placeLayoutAccess } from './place-layout-access.js';
 import { locateDocxPlaces } from './places.js';
@@ -107,7 +109,13 @@ function open(body: string, header = para(run('Head'), 'AAAA0001')) {
       }),
     };
   };
-  return { locate, pageCount: () => pages };
+  /** The pages with their runs, as a viewer has them. */
+  const shownPages = (showTrackedChanges = false) => {
+    const view = { defaultCurrentDateMs: 0, showTrackedChanges, blocksBack: blocksBackOf(services) };
+    const first = textRunsForSelectedPage(services, 0, view);
+    return Array.from({ length: pages }, (_, page) => [page, page ? textRunsForSelectedPage(services, page, view) : first] as const);
+  };
+  return { locate, shownPages, pageCount: () => pages };
 }
 
 const ID = '00000001';
@@ -172,6 +180,16 @@ describe('places in a paragraph', () => {
     expect(locate(quoted('one', { occurrence: 1 }))).toEqual(shown([0, 'one']));
     expect(locate(quoted('one', { before: 'two ' }))).toEqual(shown([0, 'one']));
     expect(locate(quoted('one', { occurrence: 2 }))).toEqual(none('not-found'));
+  });
+
+  it('finds nothing for a malformed place', () => {
+    const { locate } = open(para(run('text'), ID));
+    const body = { story: 'body', storyInstance: 'body' };
+    for (const place of [null, 5, {}, { source: {} }, { source: body }, { source: { ...body, path: 0 } },
+      { source: { ...body, storyInstance: '\ud800', path: [0] } }, { paragraphId: ID, story: {} },
+      { paragraphId: ID, story: { ...body, storyInstance: '\ud800' } }, { paragraphId: ID, quote: 5 }, { paragraphId: ID, quote: { text: null } }]) {
+      expect(locate(place as unknown as DocxPlace)).toEqual(none('not-found'));
+    }
   });
 
   it('reports a paragraph that shows nothing as not drawn', () => {
@@ -327,5 +345,89 @@ describe('places in a document', () => {
     expect(across).toBe(height);
     expect(left).toBeGreaterThanOrEqual(230);
     expect(left + across).toBeLessThanOrEqual(250);
+  });
+});
+
+describe('places of shown text', () => {
+  const lines = (count: number) => Array.from({ length: count }, () => '<w:r><w:br/></w:r>').join('');
+  const rtl = (text: string) => `<w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const breakTo = (type: string) => `<w:r><w:br w:type="${type}"/></w:r>`;
+
+  /** Every pair of characters of the document, and every character, as the
+   * places of a selection: together they mark what was selected. */
+  const roundTrip = (content: string, showTrackedChanges = false) => {
+    const of = open(content);
+    const pages = of.shownPages(showTrackedChanges);
+    const texts = paragraphTextsOf(pages);
+    const all = pages.flatMap(([page, runs]) => runs.flatMap((run) => texts.has(run) && run.source?.story !== 'header'
+      ? [...run.text].map((_, start) => ({ page, run, start })) : []));
+    expect(all.length).toBeGreaterThan(0);
+    for (const [from, first] of all.entries()) for (const length of [1, 2, 7]) {
+      const chars = all.slice(from, from + length).filter(({ run }) => texts.get(run) === texts.get(first.run));
+      const places = texts.get(first.run)!.places(chars.map(({ run, start }) => ({ run, start, end: start + 1 })));
+      const marked = places.flatMap((place) => {
+        const found = of.locate(place, { showTrackedChanges });
+        expect([place, found.status]).toEqual([place, 'shown']);
+        return found.text;
+      });
+      const byPage = (parts: (number | string)[][]) => pages.map(([page]) =>
+        [...parts.filter(([at]) => at === page).map(([, text]) => text).join('')].sort().join(''));
+      expect(byPage(marked as [number, string][])).toEqual(byPage(chars.map(({ page, run, start }) => [page, run.text[start]])));
+    }
+    return { of, pages, texts };
+  };
+
+  it.each<[name: string, content: string, showTrackedChanges?: boolean]>([
+    ['repeated words with a tab and a break', para(`${run('one two ')}<w:r><w:tab/></w:r>${run('one')}<w:r><w:br/></w:r>${run('two one')}`, ID)],
+    ['a wrapped line', para(run('alpha beta gamma alpha beta gamma alpha beta gamma alpha beta gamma'), ID)],
+    ['mixed directions', para(`${run('ab ')}${rtl('\u05e9\u05dc \u05e2\u05d5')}${run(' cd ab')}`, ID)],
+    ['a paragraph without an id', para(run('x')) + para(run('two two'))],
+    ['a page break in a paragraph', para(`${run('one two')}${breakTo('page')}${run('two one')}`, ID)],
+    ['two page breaks in a paragraph', para(`${run('ab')}${breakTo('page')}${run('cd')}${breakTo('page')}${run('ef')}`, ID)],
+    ['a paragraph over two pages', para(`${run('one')}${lines(12)}${run('one')}`, ID)],
+    ['a list label and a note number', para(`${run('a1')}<w:r><w:footnoteReference w:id="1"/></w:r>${run('1b')}`, ID, '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>')],
+    ['a deletion and an insertion', para(`${run('ab')}<w:del w:id="1" w:author="A"><w:r><w:delText>cd</w:delText></w:r></w:del><w:ins w:id="2" w:author="A">${run('ab')}</w:ins>`, ID)],
+    ['a shown deletion', para(`${run('ab')}<w:del w:id="1" w:author="A"><w:r><w:delText>ab</w:delText></w:r></w:del>${run('ab')}`, ID), true],
+    ['a table cell', table(row(para(run('one one'), ID)))],
+  ])('name %s so that it is found again', (_name, content, showTrackedChanges) => {
+    roundTrip(content, showTrackedChanges);
+  });
+
+  it('name the paragraph and its story, or its place in the file', () => {
+    const { texts, pages } = roundTrip(para(run('one two'), ID) + para(run('three')));
+    const [, runs] = pages[0];
+    const placeOf = (text: string) => {
+      const found = runs.find((each) => each.text.includes(text))!;
+      const start = found.text.indexOf(text);
+      return texts.get(found)!.places([{ run: found, start, end: start + text.length }]);
+    };
+    expect(placeOf('two')).toEqual([{
+      paragraphId: ID, story: { story: 'body', storyInstance: 'body' }, quote: { text: 'two', occurrence: 0, before: 'one ', after: '' },
+    }]);
+    expect(placeOf('three')).toEqual([{
+      source: { story: 'body', storyInstance: 'body', path: [1] }, quote: { text: 'three', occurrence: 0, before: '', after: '' },
+    }]);
+    expect(placeOf('Head')).toMatchObject([{ paragraphId: 'AAAA0001', story: { story: 'header' } }]);
+  });
+
+  it('leave the occurrence out where the start of the paragraph is not there', () => {
+    for (const content of [`${run('one')}${lines(12)}${run('one')}`, `${run('one')}${breakTo('page')}${run('one')}`]) {
+      const { shownPages } = open(para(content, ID));
+      const [first, second] = shownPages();
+      const quote = (pages: (typeof first)[]) => {
+        const last = second[1].find(({ text }) => text === 'one')!;
+        return paragraphTextsOf(pages).get(last)!.places([{ run: last, start: 0, end: 3 }])[0].quote;
+      };
+      expect(quote([first, second])).toEqual({ text: 'one', occurrence: 1, before: 'one', after: '' });
+      expect(quote([second])).toEqual({ text: 'one', before: '', after: '' });
+    }
+  });
+
+  it('take a header on two pages as two texts', () => {
+    const { shownPages } = open(para(run('a')) + para(run('b'), undefined, '<w:pageBreakBefore/>'));
+    const pages = shownPages();
+    const heads = pages.map(([, runs]) => runs.find(({ text }) => text === 'Head')!);
+    const texts = paragraphTextsOf(pages);
+    expect(texts.get(heads[0])).not.toBe(texts.get(heads[1]));
   });
 });
