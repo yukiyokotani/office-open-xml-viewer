@@ -101,6 +101,53 @@ function layoutTable(paragraphs: string): TableLayout {
   return table;
 }
 
+/** Page x of every glyph `glyph` that painting the page's body draws. */
+function paintedGlyphXs(bytes: Uint8Array, glyph: string): number[] {
+  const page = layoutPage(bytes);
+  let dx = 0;
+  const stack: number[] = [];
+  const xs: number[] = [];
+  const ctx = new Proxy({
+    save() { stack.push(dx); },
+    restore() { dx = stack.pop() ?? dx; },
+    translate(x: number) { dx += x; },
+    transform(_a: number, _b: number, _c: number, _d: number, e: number) { dx += e; },
+    fillText(text: string, x: number) { if (text === glyph) xs.push(x + dx); },
+    measureText: () => ({ width: 0 }),
+  }, {
+    get(target, key) { return key in target ? target[key as keyof typeof target] : () => undefined; },
+    set() { return true; },
+  }) as unknown as PaintCanvas2D;
+  const context = { ctx, scale: 1, dpr: 1, resources: createPaintResourceRegistry([]) } as unknown as CanvasPaintContext;
+  for (const node of page.layers.body) {
+    if (node.kind === 'table') paintTableLayout(node, context);
+  }
+  return xs;
+}
+
+describe('WORD_TAB_LEADER_GRID in a table cell', () => {
+  const leaders = '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:leader="dot" w:pos="800"/></w:tabs></w:pPr>'
+    + '<w:r><w:t>a</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>b</w:t></w:r></w:p>';
+  const textBoxIn = (open: string, wrap: string, close: string) => `<w:p><w:r><w:drawing>${open}<wp:extent cx="1270000" cy="381000"/>${wrap}<wp:docPr id="1" name="T"/>`
+    + '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/>'
+    + '<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="381000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>'
+    + `<wps:txbx><w:txbxContent>${leaders}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>${close}</w:drawing></w:r></w:p>`;
+  const inlineBox = textBoxIn('<wp:inline>', '', '</wp:inline>');
+  const pageBox = textBoxIn('<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" '
+    + 'layoutInCell="0" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+    + '<wp:positionH relativeFrom="page"><wp:posOffset>1308100</wp:posOffset></wp:positionH>'
+    + '<wp:positionV relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionV>', '<wp:wrapNone/>', '</wp:anchor>');
+
+  it.each([['the cell', leaders], ['a text box in the cell', inlineBox], ['a text box that the cell anchors to the page', pageBox]])(
+    'counts the dots of %s from the page edge', (_name, paragraphs) => {
+      const xs = paintedGlyphXs(docx(paragraphs), '.');
+      // measureContext(5): every glyph advances 5 pt; the cell is not on that grid.
+      expect(xs.length).toBeGreaterThan(3);
+      for (const x of xs) expect(x / 5).toBeCloseTo(Math.round(x / 5), 6);
+    },
+  );
+});
+
 type Clip = Readonly<{ rect: LayoutRect; dxPt: number; dyPt: number }>;
 type Painted = Readonly<{ bounds: LayoutRect; clips: readonly LayoutRect[] }>;
 

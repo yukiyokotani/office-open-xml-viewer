@@ -63,6 +63,8 @@ utils:
       # is evaluated on. It reads authored fractions only, never layout.
       - regex: "^stretchedSourceFrame$"
       - regex: "^doubleRailGeometry$"
+      # Pure arithmetic: repeated glyphs on a grid from a fixed origin.
+      - regex: "^gridStepsWithin$"
       - regex: "^fillDoubleBorder$"
       # Shared decoded-surface ownership is a paint resource concern. DOCX may
       # create/drop derived clrChange/duotone surfaces without importing layout.

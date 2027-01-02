@@ -165,6 +165,9 @@ export function translatePlacement(
     ...(placement.leaderGlyphs ? { leaderGlyphs: placement.leaderGlyphs.map((operation) => ({
       ...operation, origin: translatePoint(operation.origin, delta),
     })) } : {}),
+    ...(placement.leaderGrid ? { leaderGrid: { ...placement.leaderGrid, glyph: {
+      ...placement.leaderGrid.glyph, origin: translatePoint(placement.leaderGrid.glyph.origin, delta),
+    } } } : {}),
     ...(placement.decorations ? { decorations: placement.decorations.map((decoration) => ({
       ...decoration,
       from: translatePoint(decoration.from, delta),

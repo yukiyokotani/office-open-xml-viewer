@@ -18,6 +18,13 @@ type CompoundBand = Readonly<{ offsetDev: number; widthDev: number }>;
 
 type CompoundBorder = Pick<BorderSegment, 'authoredStyle' | 'widthPt' | 'compoundLinesPt'>;
 
+/** The device pixels of a line or gap, one at least. One that is wider than the
+ * thinnest of its border rounds half a pixel up also where a page scaled to
+ * whole CSS pixels leaves it a little short (1.5 pt on A4 at 595 px is 1.4993),
+ * so that it does not become as thin as the others. */
+const wholeDev = (sizeDev: number, thinnestDev: number): number =>
+  Math.max(1, Math.round(sizeDev > thinnestDev ? sizeDev + 0.01 : sizeDev));
+
 /** ECMA-376 §17.18.2 names the ordered thin/thick rails and gap class.
  * Layout gives the lines of a paragraph border (`compoundLinesPt`); elsewhere
  * the token supplies relative band weights. Device-pixel flooring keeps every
@@ -28,10 +35,11 @@ function compoundBorderBands(
 ): Readonly<{ bands: readonly CompoundBand[]; spanDev: number }> | null {
   const { authoredStyle, widthPt, compoundLinesPt } = border;
   if (compoundLinesPt) {
+    const thinnestDev = Math.min(...compoundLinesPt) * scaleDev;
     let cursorDev = 0;
     const bands: CompoundBand[] = [];
     for (const [index, partPt] of compoundLinesPt.entries()) {
-      const partDev = Math.max(1, Math.round(partPt * scaleDev));
+      const partDev = wholeDev(partPt * scaleDev, thinnestDev);
       if (index % 2 === 0) bands.push({ offsetDev: cursorDev, widthDev: partDev });
       cursorDev += partDev;
     }
@@ -49,8 +57,8 @@ function compoundBorderBands(
   const totalWeight = railWeights.reduce((sum, weight) => sum + weight, 0)
     + gapWeight * (railWeights.length - 1);
   const unitDev = widthPt * scaleDev / totalWeight;
-  const railsDev = railWeights.map((weight) => Math.max(1, Math.round(unitDev * weight)));
-  const gapDev = Math.max(1, Math.round(unitDev * gapWeight));
+  const railsDev = railWeights.map((weight) => wholeDev(unitDev * weight, unitDev));
+  const gapDev = wholeDev(unitDev * gapWeight, unitDev);
   let cursorDev = 0;
   const bands = railsDev.map((railDev, index) => {
     const band = { offsetDev: cursorDev, widthDev: railDev };

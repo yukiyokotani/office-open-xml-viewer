@@ -1,13 +1,14 @@
 import {
   autoContrastColor,
   canvasFontString,
+  gridStepsWithin,
   withVertFeature,
 } from '@silurus/ooxml-core';
 import { restoreCanvasLanguage, saveCanvasState, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { fillRetainedText, strokeRetainedText } from './canvas-text-fill.js';
 import { paintTextEffects, towardsWhite } from './canvas-text-effects.js';
 import { paintSpanDraws } from './paint-span-draws.js';
-import type { DrawingLayout, LayoutRect, Matrix2DData, PaintNode, ParagraphLayout, TextBoxLayout } from '../layout/types.js';
+import type { DrawingLayout, LayoutRect, Matrix2DData, PaintNode, ParagraphLayout, TabPlacement, TextBoxLayout } from '../layout/types.js';
 import type { CanvasPaintContext, PaintCanvas2D } from './types.js';
 import { paintDrawingLayout } from './canvas-drawing.js';
 import { paintRetainedResource } from './canvas-resource.js';
@@ -98,6 +99,21 @@ function textColor(
   context: CanvasPaintContext,
 ): string {
   return resolvedTextColor(placement.color, context);
+}
+
+/** The leader glyphs of a tab, on the grid from the page edge where layout asks
+ * for it (TabPlacement leaderGrid). In a turned frame (a turned cell or text
+ * box, a vertical section) they stay where layout put them, counted from the
+ * origin of the coordinates of their line. */
+function leaderGlyphsOnPage(
+  { leaderGlyphs = [], leaderGrid, bounds }: TabPlacement,
+  context: CanvasPaintContext,
+): NonNullable<TabPlacement['leaderGlyphs']> {
+  const pointToCss = context.pointToCss ?? scaleAffine(context.scale);
+  if (!leaderGrid || !bounds || pointToCss.b !== 0 || pointToCss.c !== 0) return leaderGlyphs;
+  const { advancePt, glyph } = leaderGrid;
+  return gridStepsWithin(bounds.xPt, bounds.widthPt, advancePt, -pointToCss.e / pointToCss.a)
+    .map((xPt) => ({ ...glyph, origin: { ...glyph.origin, xPt } }));
 }
 
 function paintRetainedGlyph(
@@ -245,9 +261,8 @@ function paintDrawingInScope(
       if (undoX !== 0 || undoY !== 0) context.ctx.translate(undoX, undoY);
       if (transform) applyCanvasTransform(context.ctx, transform);
     });
-    const pointToCss = transform
-      ? composeAffine(context.pointToCss ?? scaleAffine(context.scale), transform)
-      : context.pointToCss;
+    const undone = composeAffine(context.pointToCss ?? scaleAffine(context.scale), translationAffine(undoX, undoY));
+    const pointToCss = transform ? composeAffine(undone, transform) : undone;
     frame(() => paint({ ...context, pointToCss }))();
   }, storyAnchor);
   drawingScope((context) => paintDrawingLayout(drawing, context));
@@ -367,7 +382,7 @@ function paintLineContents(
         if (!placement.leaderGlyphs) {
           throw new Error('Retained tab leader geometry is missing');
         }
-        for (const operation of placement.leaderGlyphs) paintRetainedGlyph(operation, context);
+        for (const operation of leaderGlyphsOnPage(placement, context)) paintRetainedGlyph(operation, context);
       }
       for (const decoration of placement.decorations ?? []) {
         paintStrokeSegment(decoration, context);

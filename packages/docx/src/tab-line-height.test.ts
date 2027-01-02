@@ -135,12 +135,11 @@ describe('where the leader characters stand', () => {
     return line!.placements.flatMap((placement) => placement.kind === 'tab'
       ? placement.leaderGlyphs!.map(({ origin }) => origin.xPt) : []);
   };
-  it('puts dots at whole advances from the page edge', () => {
-    expect(origins('ab', 'dot')).toEqual(Array.from({ length: 14 }, (_, index) => 36 + 6 * index));
-    expect(origins('abc', 'dot')).toEqual(Array.from({ length: 13 }, (_, index) => 42 + 6 * index));
+  it.each(['dot', 'hyphen', 'underscore', 'middleDot'])('puts a %s leader at whole advances from the page edge', (leader) => {
+    expect(origins('ab', leader)).toEqual(Array.from({ length: 14 }, (_, index) => 36 + 6 * index));
+    expect(origins('abc', leader)).toEqual(Array.from({ length: 13 }, (_, index) => 42 + 6 * index));
   });
-  it('keeps other characters and right-to-left paragraphs centred in the tab', () => {
-    expect(origins('ab', 'underscore')[0]).toBeCloseTo(32 + 0.5, 6);
+  it('keeps right-to-left paragraphs centred in the tab', () => {
     expect(origins('ab', 'dot', { bidi: true })[0]! % 6).not.toBeCloseTo(0, 3);
   });
 });

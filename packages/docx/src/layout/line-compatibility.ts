@@ -2533,13 +2533,13 @@ export const WORD_TAB_LEADER_GRID = defineCompatibilityRule({
     version: '16',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.1.37 and §17.18.72 fill the room of a tab with its leader character and do not say where the characters stand. Word counts the dots of a dot leader from the left edge of the page: each stands at a whole number of its own advances, from the first that is not before the tab to the last that ends within it, so the dots of lines of one size stand below each other. All eight contents lines of docx-046 and docx-184 show it in the PDFs of Word for Windows (advance 2.40pt) and Word for Mac (2.41pt), each within 0.05 of an advance, where the left margin is no whole number of advances. Measured with one face, size and margin in left-to-right paragraphs of the body. Right-to-left paragraphs and the other leader characters were not measured and keep the characters centred in the tab. Also not measured: a tab of less than two advances, which has no dot where the grid leaves no whole one in it; headers, text boxes and vertical sections, which count from the same origin of their line; and text that is laid out apart from the page and moved into place, as in a table cell, which counts from the origin it was laid out with.',
+  description: 'ECMA-376 §17.3.1.37 and §17.18.72 fill the room of a tab with its leader character and do not say where the characters stand. Word counts them from the left edge of the page: each stands at a whole number of its own advances, from the first that is not before the tab to the last that ends within it, so the leaders of lines of one size stand below each other. All eight contents lines of docx-046 and docx-184 show it in the PDFs of Word for Windows (advance 2.40pt) and Word for Mac (2.41pt), each within 0.05 of an advance, where the left margin is no whole number of advances. The Word PDFs of about 75 other documents agree, with more than 700 hyphen, underscore and middle dot leaders, and with leaders in table cells, which count from the page edge too and not from their cell; in a turned cell (§17.4.72) they count from the edge of the cell, along its turned lines. Right-to-left paragraphs keep the characters centred in the tab. Not measured: a tab of less than two advances, which has no character where the grid leaves no whole one in it, text boxes in cells, which count from the page edge like other text, turned text boxes, which count from their own origin like turned cells, and vertical sections, which count from the edge where the lines of the page begin; a heavy leader is drawn with underscores and follows them.',
 });
 
-/** {@link WORD_TAB_LEADER_GRID} for a leader in a paragraph of this direction. */
-export function wordTabLeaderStandsOnGrid(leader: string, baseRtl: boolean | undefined): boolean {
+/** {@link WORD_TAB_LEADER_GRID} in a paragraph of this direction. */
+export function wordTabLeaderStandsOnGrid(baseRtl: boolean | undefined): boolean {
   void WORD_TAB_LEADER_GRID;
-  return leader === 'dot' && baseRtl !== true;
+  return baseRtl !== true;
 }
 
 /** ECMA-376 §17.3.2.10 sets a run with w:vert across the vertical line; how

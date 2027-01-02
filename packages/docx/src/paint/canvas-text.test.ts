@@ -731,6 +731,43 @@ describe('paintParagraphLayout', () => {
     expect(operations).toContainEqual(['stroke', '#778899']);
   });
 
+  describe('a tab leader on the page grid (WORD_TAB_LEADER_GRID)', () => {
+    const leader = (context: object, empty = false): readonly number[] => {
+      const layout = node();
+      const glyph = (xPt: number) => ({
+        text: '.', origin: { xPt, yPt: 12 }, fontRoute, fontSizePt: 8, fontWeight: 400, fontStyle: 'normal' as const,
+        color: { kind: 'explicit' as const, color: '#101010' },
+      });
+      const xs: number[] = [];
+      const ctx = {
+        fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', textBaseline: 'alphabetic',
+        direction: 'ltr', letterSpacing: '0px', fontKerning: 'auto',
+        save() {}, restore() {}, scale() {}, translate() {}, rotate() {}, setLineDash() {},
+        fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+        fillText(_text: string, x: number) { xs.push(x); },
+      } as unknown as CanvasRenderingContext2D;
+      paintParagraphLayout({ ...layout, lines: [{ ...layout.lines[0]!, placements: [{
+        kind: 'tab', range: { start: 0, end: 1 }, bounds: { xPt: 1, yPt: 4, widthPt: 14, heightPt: 10 },
+        advancePt: 14, leader: 'dot', leaderGrid: { advancePt: 4, glyph: glyph(1) },
+        leaderGlyphs: empty ? [] : [glyph(4), glyph(8)],
+      }] }] }, { ctx, scale: 1, dpr: 1, resources: noPaintResources, ...context });
+      return xs;
+    };
+
+    it('stands where layout put it in page coordinates', () => {
+      expect(leader({})).toEqual([4, 8]);
+    });
+    it('counts from the page edge in a cell placed at 103 pt', () => {
+      // 104, 108 and 112 on the page; the tab runs from 104 to 118.
+      expect(leader({ pointToCss: { a: 2, b: 0, c: 0, d: 2, e: 206, f: 100 } })).toEqual([1, 5, 9]);
+      // Also where the cell's own grid leaves no whole glyph in the tab.
+      expect(leader({ pointToCss: { a: 2, b: 0, c: 0, d: 2, e: 206, f: 100 } }, true)).toEqual([1, 5, 9]);
+    });
+    it('keeps the grid of its own frame in a turned cell', () => {
+      expect(leader({ pointToCss: { a: 0, b: 2, c: -2, d: 0, e: 206, f: 100 } })).toEqual([4, 8]);
+    });
+  });
+
   describe('a line whose words are shaded or highlighted', () => {
     // Two words of one line. Every rule and mark of the first reaches into the
     // second word's box, as a contiguous underline or an overhanging glyph does.
