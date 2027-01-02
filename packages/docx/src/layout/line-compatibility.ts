@@ -2279,6 +2279,19 @@ export const WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK = defineCompatibility
   description: 'When numbering-level rPr omits a marker formatting axis, Word takes that axis from the effective paragraph-mark rPr rather than a content run. A numbering-level concrete value or explicit auto remains authoritative, and body and text-box stories use the same cascade.',
 });
 
+/** Implemented by the parser (`resolve_numbering_marker`). */
+export const WORD_NUMBERING_MARKER_BIDI_SIZE = defineCompatibilityRule({
+  id: 'word-numbering-marker-bidi-size',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-045-rtl-document',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.39 gives szCs to complex-script content and does not say which size a list label has whose run properties state no direction. In a right-to-left paragraph (§17.3.1.6) Word on Windows and Mac gives it the complex-script size: in docx-045 C, with w:sz 9pt in the document defaults and no w:szCs (10pt), bullets and decimal labels of bidi paragraphs are 10pt. A label whose run properties state w:rtl keeps that direction. The font slots and the bold and italic axes of such a label were not measured and keep the ones of a left-to-right label.',
+});
+
 /** Implemented by the parser (`resolve_list_style_indents`). */
 export const WORD_LIST_STYLE_INDENT_SCOPE = defineCompatibilityRule({
   id: 'word-list-style-indent-scope',

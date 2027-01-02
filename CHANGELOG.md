@@ -121,6 +121,8 @@ the corresponding minor release.
   Text that only just fitted a cell may wrap.
 - **Cells taller than a page:** the frame of a cell now encloses a nested row that runs
   past the end of the page.
+- **Lists in right-to-left paragraphs:** bullets and numbers have the complex-script
+  size.
 
 ## 0.92.2 — 2027-01-02
 
