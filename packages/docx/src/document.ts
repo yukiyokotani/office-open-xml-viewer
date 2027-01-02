@@ -50,7 +50,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
-import type { DocxDocumentModel, DocxOutlineEntry, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
+import type { DocxDocumentModel, DocxOutlineEntry, DocxPlace, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
 import { renderLayoutSourceToCanvas, documentHasMath, prepareMathRuns, type DocxTextRunInfo } from './renderer';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { mainThreadFallbackWarning } from './main-thread-fallback.js';
@@ -67,6 +67,7 @@ import {
 } from './layout/runtime-state.js';
 import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
 import { documentOutlineForView } from './outline.js';
+import type { LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
 import {
   type LayoutSourceStore,
 } from './layout/layout-source-store.js';
@@ -609,6 +610,7 @@ export class DocxDocument {
     this._worker = lease ? lease.worker : worker as Worker;
     this._mode = mode;
     attachDocumentLayoutRuntime(this, defaultCurrentDateMs);
+    documentLayoutRuntimeOf(this).locatePlaces = (places) => this._locatePlaces(places);
     this._bridge = new WorkerBridge<WorkerResponse | RenderWorkerResponse>(this._worker, {
       ...(lease ? { firstRequestId: lease.firstRequestId } : {}),
       correlate: (res) =>
@@ -2337,6 +2339,23 @@ export class DocxDocument {
       defaultCurrentDateMs: runtime.defaultCurrentDateMs,
       showTrackedChanges: view.showTrackedChanges,
     });
+  }
+
+  /** Places in the pages that this document has now (DocxViewer marks). */
+  private async _locatePlaces(places: readonly DocxPlace[]): Promise<readonly LocatedPlace[]> {
+    // Loaded by the first mark, before the state of the document is read.
+    const locateDocxPlaces = this._mode === 'worker' ? undefined : (await import('./places.js')).locateDocxPlaces;
+    const { currentDateMs, showTrackedChanges } = this._layoutOptionsOfView(this._withActiveView({}));
+    const wanted = { places, pageCount: this.pageCount, complete: this.layoutComplete };
+    if (!locateDocxPlaces) {
+      const res = await this._bridge.request((id) => ({
+        type: 'locatePlaces', id, ...wanted, currentDateMs, showTrackedChanges: showTrackedChanges === true,
+      }) satisfies RenderWorkerRequest);
+      return (res as Extract<RenderWorkerResponse, { type: 'placesLocated' }>).located;
+    }
+    const { services, defaultCurrentDateMs } = documentLayoutRuntimeOf(this);
+    if (!this._document || !services) throw new Error('Document not loaded');
+    return locateDocxPlaces(services, { currentDate: currentDateMs, showTrackedChanges, defaultCurrentDateMs }, wanted);
   }
 
   /**

@@ -7,6 +7,7 @@ import type {
   BlipEffect,
   FillRect,
   HyperlinkTarget,
+  TextQuote,
   TileInfo,
 } from '@silurus/ooxml-core';
 import type {
@@ -1924,6 +1925,25 @@ export interface DocxStorySource {
   storyInstance: string;
   path: readonly number[];
 }
+
+/**
+ * A paragraph, or a part of its text, as an application keeps it.
+ *
+ * `paragraphId` is the `w14:paraId` of the paragraph, in any story or only in
+ * `story`; where several paragraphs have it, the quote has to fit in exactly
+ * one. `source` is a place in this very file. A paragraph is one text across all
+ * the pages it covers, and a header, footer or repeated table row is marked on
+ * every page that shows it.
+ */
+export type DocxPlace = (
+  | { paragraphId: string; story?: Pick<DocxStorySource, 'story' | 'storyInstance'>; source?: never }
+  | { source: DocxStorySource; paragraphId?: never; story?: never }
+) & {
+  /** A part of the paragraph's text; without it, all of it. The text is that
+   *  of {@link DocxTextRunInfo.text} in reading order, without list labels and
+   *  note numbers, in the view of tracked changes that is shown. */
+  quote?: TextQuote;
+};
 
 /** One heading of the document outline returned by
  * {@link DocxDocument.getOutline}: a body paragraph whose resolved ECMA-376

@@ -19,9 +19,11 @@ import type { DocxTextRunInfo } from './renderer';
 import { buildDocxTextLayer } from './text-layer';
 import { buildDocxHighlightLayer, type DocxHighlightMatch } from './find-highlight-layer';
 import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
+import type { DocxPlace } from './types';
+import { createDocxMarkSession } from './mark-viewer';
 import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
 import { openExternalHyperlink, PT_TO_PX, nextZoomStep, prevZoomStep, clampScale, fitScale, defaultDpr } from '@silurus/ooxml-core';
-import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, MarkSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
   CanvasLoadingIndicator,
@@ -663,6 +665,24 @@ export class DocxViewer implements ZoomableViewer {
       activate: (match) => this._activateMatch(match),
       repaint: () => this._redrawHighlights(),
       report: (error) => this._errorRouter.reportUndelivered(error),
+    });
+  }
+
+  /** Create a list of marks: places of the document that the application names
+   *  and this viewer highlights, with their own position beside
+   *  {@link findText} (see {@link MarkSession}). */
+  createMarkSession(): MarkSession<DocxPlace, DocxMatchLocation> {
+    return createDocxMarkSession(this._find, {
+      document: () => this._destroyed ? null : this._doc,
+      errors: this._errorRouter,
+      mounted: () => [this._currentPage],
+      layer: () => this._highlightLayer,
+      size: () => this._canvasCssPx(),
+      measure: (font, lang) => this._measureForFont(font, lang),
+      redraw: () => this._redrawHighlights(),
+      reveal: async ({ unit }) => {
+        if (unit !== this._currentPage) await this.goToPage(unit);
+      },
     });
   }
 

@@ -1,0 +1,201 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
+import { DocxDocument } from './document.js';
+import { publishDocxLayout } from './document-layout-events.js';
+import { documentLayoutRuntimeOf } from './layout/runtime-state.js';
+import { DocxScrollViewer } from './scroll-viewer.js';
+import { DocxViewer } from './viewer.js';
+import { FakeDocxEngine, installDom, makeContainer, makeEl, type FakeEl } from './scroll-viewer-test-dom.js';
+import type { DocxPlace } from './types.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const findHighlightColors = { match: 'plain', active: 'active' };
+const place = (paragraphId: string): DocxPlace => ({ paragraphId });
+const at = (unit: number, start: number, end: number): LocatedPlace => ({
+  status: 'shown', settled: true, units: [{ unit, slices: [{ runIndex: 0, start, end }] }],
+});
+
+describe.each(['page', 'scroll'] as const)('mark sessions in the %s viewer', (kind) => {
+  /** A document of three pages whose places are those of `places`, by id. */
+  async function open() {
+    installDom();
+    vi.stubGlobal('document', { createElement: (tag: string) => {
+      const element = makeEl(tag);
+      if (tag === 'canvas') {
+        const context = element.getContext.bind(element);
+        element.getContext = (type: string) => type === '2d'
+          ? { font: '', measureText: (text: string) => ({ width: text.length * 7 }) } : context(type);
+      }
+      return element;
+    } });
+    const errors: unknown[] = [];
+    const opts = { mode: 'main' as const, findHighlightColors, onError: (error: unknown) => { errors.push(error); } };
+    const viewer = kind === 'page'
+      ? new DocxViewer(makeEl('canvas') as unknown as HTMLCanvasElement, opts)
+      : new DocxScrollViewer(makeContainer(200, 120) as unknown as HTMLElement, opts);
+    const places = new Map<string, LocatedPlace>([
+      ['a', at(0, 0, 5)], ['b', at(0, 6, 10)], ['far', at(2, 0, 5)],
+      ['hidden', { status: 'not-drawn', settled: true, units: [] }],
+      ['late', { status: 'not-drawn', settled: false, units: [] }],
+    ]);
+    let engine!: FakeDocxEngine;
+    let locate = vi.fn();
+    const load = async () => {
+      engine = new FakeDocxEngine(3, [{ widthPt: 100, heightPt: 100 }]);
+      engine.feedTextRuns = [{ text: 'alpha beta', x: 0, y: 0, w: 60, h: 12, fontSize: 12, font: '12px serif' }];
+      locate = vi.fn(async (wanted: readonly DocxPlace[]) => wanted.map(({ paragraphId }) =>
+        places.get(paragraphId!) ?? { status: 'not-found', settled: true, units: [] } as LocatedPlace));
+      documentLayoutRuntimeOf(engine).locatePlaces = locate;
+      vi.spyOn(DocxDocument, 'load').mockResolvedValue(engine.asDoc());
+      await viewer.load('document.docx');
+    };
+    await load();
+    const layer = (page = 0) => kind === 'page'
+      ? (viewer as unknown as { _highlightLayer: FakeEl })._highlightLayer
+      : (viewer as unknown as { _slots: Map<number, { highlightLayer: FakeEl }> })._slots.get(page)?.highlightLayer;
+    return {
+      viewer, places, load, errors,
+      engine: () => engine,
+      locate: () => locate,
+      boxes: (page?: number) => (layer(page)?.children ?? []).map((box) => box.style.background),
+      publish: (complete = true) => {
+        publishDocxLayout(engine.asDoc(), { pageCount: 3, exact: complete, complete });
+        return new Promise((resolve) => setTimeout(resolve));
+      },
+    };
+  }
+
+  it('paints the marks beside find and reports every one in the order given', async () => {
+    const { viewer, boxes, locate } = await open();
+    const session = viewer.createMarkSession();
+    expect(locate()).not.toHaveBeenCalled();
+    expect(await session.show([
+      { place: place('b'), color: 'red' }, place('a'), { place: place('far'), color: null }, place('hidden'), place('none'),
+    ])).toEqual([
+      { markIndex: 0, place: place('b'), status: 'shown', location: { page: 0 } },
+      { markIndex: 1, place: place('a'), status: 'shown', location: { page: 0 } },
+      { markIndex: 2, place: place('far'), status: 'shown', location: { page: 2 } },
+      { markIndex: 3, place: place('hidden'), status: 'not-drawn' },
+      { markIndex: 4, place: place('none'), status: 'not-found' },
+    ]);
+    expect(boxes()).toEqual(['red', 'plain']);
+    await viewer.findText('alpha beta');
+    expect(boxes()).toEqual(['red', 'plain', 'plain']);
+    expect(await session.show([])).toEqual([]);
+    expect(boxes()).toEqual(['plain']);
+  });
+
+  it('shares one active match with find', async () => {
+    const { viewer, boxes } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([{ place: place('a'), color: 'red' }, place('b'), { place: place('a'), color: null }, place('hidden')]);
+    await viewer.findText('alpha beta');
+    expect(await session.reveal(0)).toMatchObject({ markIndex: 0, status: 'shown' });
+    expect(boxes()).toEqual(['plain', 'plain', 'active']);
+    expect(await session.reveal(3)).toMatchObject({ status: 'not-drawn' });
+    expect(await session.reveal(7)).toBeNull();
+    expect(boxes()).toEqual(['plain', 'plain', 'active']);
+    await viewer.findNext();
+    expect(boxes()).toEqual(['red', 'plain', 'active']);
+    // A mark without a colour takes the place of the active match unpainted.
+    await session.reveal(2);
+    expect(boxes()).toEqual(['red', 'plain', 'plain']);
+    await session.reveal(1);
+    session.clear();
+    expect(boxes()).toEqual(['plain']);
+    expect(await session.reveal(0)).toBeNull();
+  });
+
+  it('brings a mark on another page into view', async () => {
+    const { viewer, boxes } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([place('far')]);
+    expect(await session.reveal(0)).toMatchObject({ location: { page: 2 } });
+    await vi.waitFor(() => expect(boxes(2)).toEqual(['active']));
+  });
+
+  it('keeps the marks over a new layout and drops them with the document', async () => {
+    const { viewer, boxes, places, publish, load } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([place('a'), place('b')]);
+    await session.reveal(1);
+    places.set('a', at(0, 6, 10));
+    places.set('b', { status: 'not-found', settled: true, units: [] });
+    await publish();
+    await vi.waitFor(() => expect(boxes()).toEqual(['plain']));
+    expect(await session.reveal(1)).toEqual({ markIndex: 1, place: place('b'), status: 'not-found' });
+    await viewer.setShowTrackedChanges(true);
+    await vi.waitFor(() => expect(boxes()).toEqual(['plain']));
+    await load();
+    expect(boxes()).toEqual([]);
+    expect(await session.reveal(0)).toBeNull();
+    expect(await session.show([place('a')])).toHaveLength(1);
+    expect(boxes()).toEqual(['plain']);
+  });
+
+  it('paints and reveals a settled mark while the rest waits for the layout', async () => {
+    const { viewer, boxes, places, publish, engine } = await open();
+    engine().setLayoutComplete(false);
+    const session = viewer.createMarkSession();
+    let done = false;
+    const pending = session.show([place('a'), place('late')]).finally(() => { done = true; });
+    expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
+    expect(boxes()).toEqual(['active']);
+    let revealed: unknown;
+    const waiting = session.reveal(1).then((match) => { revealed = match; });
+    await publish(false);
+    expect([done, revealed]).toEqual([false, undefined]);
+    places.set('late', at(2, 0, 5));
+    engine().setLayoutComplete(true);
+    await publish();
+    expect((await pending).map(({ status }) => status)).toEqual(['shown', 'shown']);
+    await waiting;
+    expect(revealed).toMatchObject({ location: { page: 2 } });
+  });
+
+  it('lets a later call end a pending one', async () => {
+    const { viewer, engine } = await open();
+    engine().setLayoutComplete(false);
+    const session = viewer.createMarkSession();
+    const first = session.show([place('late')]);
+    const overtaken = session.reveal(0);
+    expect(session.reveal(0)).toBeInstanceOf(Promise);
+    expect(await overtaken).toBeNull();
+    const second = session.show([place('late')]);
+    expect(await first).toEqual([]);
+    const reveal = session.reveal(0);
+    session.dispose();
+    expect(await second).toEqual([]);
+    expect(await reveal).toBeNull();
+    expect(await session.show([place('a')])).toEqual([]);
+    expect(session.getClientRects(0)).toEqual([]);
+  });
+
+  it('rejects with the failure of the layout, and once', async () => {
+    const { viewer, engine, errors } = await open();
+    engine().setLayoutComplete(false);
+    const pending = viewer.createMarkSession().show([place('late')]);
+    const error = new Error('layout');
+    const rejected = expect(pending).rejects.toBe(error);
+    await new Promise((resolve) => setTimeout(resolve));
+    engine().setLayoutFailure(error);
+    publishDocxLayout(engine().asDoc(), { pageCount: 3, exact: false, complete: false, error });
+    await rejected;
+    expect(errors).toEqual([]);
+  });
+
+  it('ends with the viewer', async () => {
+    const { viewer, engine } = await open();
+    engine().setLayoutComplete(false);
+    const session = viewer.createMarkSession();
+    const pending = session.show([place('late')]);
+    viewer.destroy();
+    expect(await pending).toEqual([]);
+    expect(await session.show([place('a')])).toEqual([]);
+    expect(await session.reveal(0)).toBeNull();
+  });
+});

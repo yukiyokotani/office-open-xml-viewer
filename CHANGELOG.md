@@ -7,6 +7,14 @@ the corresponding minor release.
 
 ## 0.93.0 — unreleased
 
+### New
+
+- **Marks in Word files:** `createMarkSession()` on `DocxViewer` and
+  `DocxScrollViewer` highlights places that the application names: a paragraph,
+  by its `w14:paraId` or its place in the file, or a quote of its text. The
+  session says which places were found, brings one into view and tells where it
+  is on the screen.
+
 ### Changes to check when upgrading
 
 - **`FindMatch.term`:** every match that `findText` returns now names the term

@@ -31,7 +31,6 @@ export abstract class FindCursor<Match, Location> {
     if (!root._disposed) (root._created ??= []).push(this);
   }
 
-  abstract find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Location>[]>;
   protected abstract _publicAt(index: number): FindMatch<Location> | null;
   /** Called on the root when no session needs what a search collected. */
   protected _release(): void {}
@@ -123,13 +122,21 @@ export abstract class FindCursor<Match, Location> {
   private _releaseUnused(): void { if (!this.anyEngaged) this._root._release(); }
 
   private _move(step: (active: number, count: number) => number): FindMatch<Location> | null {
-    this._active = step(this._active, this._matches.length);
-    const match = this._publicAt(this._active);
-    if (match) this._root._painted = this;
+    const active = step(this._active, this._matches.length);
+    const match = this._publicAt(active);
+    if (match) this._makeActive(active);
+    else this._active = active;
     return match;
   }
 
-  private _drop(cancel: boolean): void {
+  /** Make this session's match `index` the one active match of the viewer. */
+  protected _makeActive(index: number): void {
+    this._active = index;
+    this._root._painted = this;
+  }
+
+  /** Lose what the running scan found; `cancel` also ends the pending request. */
+  protected _drop(cancel: boolean): void {
     this._scan++;
     this._matches = [];
     this._active = -1;

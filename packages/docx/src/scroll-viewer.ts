@@ -1,6 +1,6 @@
 import { openExternalHyperlink, PT_TO_PX } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
-import type { FindMatch, FindMatchesOptions, FindQuery, FindSession, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindMatch, FindMatchesOptions, FindQuery, FindSession, MarkSession, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   computeVisibleWindow,
   createVirtualScrollGeometry,
@@ -45,6 +45,8 @@ import type { DocxTextRunInfo } from './renderer';
 import type { DocxScrollSlot as PageSlot } from './scroll-slot';
 import { buildDocxTextLayer } from './text-layer';
 import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
+import type { DocxPlace } from './types';
+import { createDocxMarkSession, markStart } from './mark-viewer';
 import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
 import { buildDocxHighlightLayer } from './find-highlight-layer';
 import {
@@ -1248,6 +1250,28 @@ export class DocxScrollViewer implements ZoomableViewer {
       activate: (match) => this._highlights.activate(match),
       repaint: () => this._highlights.redrawAll(),
       report: (error) => this._errorRouter.reportUndelivered(error),
+    });
+  }
+
+  /** Create a list of marks: places of the document that the application names
+   *  and this viewer highlights, with their own position beside
+   *  {@link findText} (see {@link MarkSession}). */
+  createMarkSession(): MarkSession<DocxPlace, DocxMatchLocation> {
+    return createDocxMarkSession(this._find, {
+      document: () => this._destroyed ? null : this._doc,
+      errors: this._errorRouter,
+      mounted: () => [...this._slots.keys()],
+      layer: (page) => this._slots.get(page)?.highlightLayer,
+      size: (page) => ({ width: this._pageWidthPx(page), height: this._pageHeightPx(page) }),
+      measure: (font) => this._highlights.measure(font),
+      redraw: () => this._highlights.redrawAll(),
+      reveal: async (at) => {
+        // The runs that find keeps can be those of an earlier zoom.
+        const point = markStart(await this._collectPageRuns(at.unit), at.slices);
+        if (this._destroyed) return;
+        if (point) this._navigation.scrollToPoint(at.unit, point.x, point.y);
+        else this.scrollToPage(at.unit);
+      },
     });
   }
 
