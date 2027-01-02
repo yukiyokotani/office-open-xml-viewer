@@ -620,7 +620,7 @@ function renderWaterfallChart(
         valAxisLine.color,
         valAxisLine.width,
         false,
-        chartExValueLineHidden(chart),
+        chart.valAxisLineHidden,
         'major',
         ptToPx,
         chart.valAxisLineDash,
@@ -629,7 +629,7 @@ function renderWaterfallChart(
     for (const value of plan.minorTicks) {
       drawAxisTick(
         ctx, chart.valAxisMinorTickMark, 'val', px0, yOf(value),
-        valAxisLine.color, valAxisLine.width, false, chartExValueLineHidden(chart), 'minor', ptToPx,
+        valAxisLine.color, valAxisLine.width, false, chart.valAxisLineHidden, 'minor', ptToPx,
         chart.valAxisLineDash,
       );
     }
@@ -638,7 +638,7 @@ function renderWaterfallChart(
   // L-frame: vertical (value-axis) rule + horizontal (category-axis) baseline.
   // Each segment is independently gated on its axis's `<c:delete>` and on
   // Office's rule/tick suppression for `<c:spPr><a:ln><a:noFill>`.
-  const drawValLine = !chart.valAxisHidden && !chartExValueLineHidden(chart);
+  const drawValLine = !chart.valAxisHidden && !chart.valAxisLineHidden;
   const drawCatLine = !chart.catAxisHidden && !chart.catAxisLineHidden;
   if (drawValLine) {
     strokeAxisSegment(
@@ -1098,14 +1098,6 @@ function renderParetoLineChart(
   }), r, ptToPx, shapeRotationDeg);
 }
 
-/** A value axis has no line and no tick marks unless the axis or the linked
- *  style gives it one, as in the other chart families. In Excel's PDFs (corpus
- *  specimens xlsx-017, -018 and -034) that holds for both axes of a pareto
- *  chart and for a box chart with `cx:majorTickMarks type="cross"`. */
-function chartExValueLineHidden(chart: ChartModel): boolean {
-  return chart.valAxisLineHidden === true || chart.valAxisLineColor == null;
-}
-
 function chartExPercentageAxis(chart: ChartModel): SecondaryValueAxis {
   return {
     min: chart.secondaryValAxis?.min ?? 0,
@@ -1119,7 +1111,7 @@ function chartExPercentageAxis(chart: ChartModel): SecondaryValueAxis {
     fontFace: chart.secondaryValAxis?.fontFace ?? null,
     lineColor: chart.secondaryValAxis?.lineColor ?? null,
     lineWidthEmu: chart.secondaryValAxis?.lineWidthEmu ?? null,
-    lineHidden: (chart.secondaryValAxis?.lineHidden ?? false) || chart.secondaryValAxis?.lineColor == null,
+    lineHidden: chart.secondaryValAxis?.lineHidden ?? false,
     majorTickMark: chart.secondaryValAxis?.majorTickMark ?? 'out',
     minorTickMark: chart.secondaryValAxis?.minorTickMark ?? null,
     majorUnit: chart.secondaryValAxis?.majorUnit ?? null,
@@ -1530,7 +1522,7 @@ function renderBoxWhiskerChart(
         valAxisLine.color,
         valAxisLine.width,
         false,
-        chartExValueLineHidden(chart),
+        chart.valAxisLineHidden,
         'major',
         ptToPx,
         chart.valAxisLineDash,
@@ -1539,11 +1531,11 @@ function renderBoxWhiskerChart(
     for (const value of boxAxisPlan.minorTicks) {
       drawAxisTick(
         ctx, chart.valAxisMinorTickMark, 'val', px0, yOf(value),
-        valAxisLine.color, valAxisLine.width, false, chartExValueLineHidden(chart), 'minor', ptToPx,
+        valAxisLine.color, valAxisLine.width, false, chart.valAxisLineHidden, 'minor', ptToPx,
         chart.valAxisLineDash,
       );
     }
-    if (!chartExValueLineHidden(chart)) {
+    if (!chart.valAxisLineHidden) {
       strokeAxisSegment(
         ctx, px0, py0, px0, py0 + ph,
         valAxisLine.color, valAxisLine.width, chart.valAxisLineDash,

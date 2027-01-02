@@ -3720,36 +3720,106 @@ moveTo 49.16,357.8
 lineTo 639.2,357.8
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "0" 45.16,357.8 fs=#595959 font=16.2px sans-serif al=right bl=middle
+set strokeStyle=#aaa
+set lineWidth=1
+setLineDash
+beginPath
+moveTo 42.86,357.8
+lineTo 49.16,357.8
+stroke ss=#aaa lw=1 dash=
+set strokeStyle=#e0e0e0
+set lineWidth=0.5
+setLineDash
 beginPath
 moveTo 49.16,310.9857
 lineTo 639.2,310.9857
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "20" 45.16,310.9857 fs=#595959 font=16.2px sans-serif al=right bl=middle
+set strokeStyle=#aaa
+set lineWidth=1
+setLineDash
+beginPath
+moveTo 42.86,310.9857
+lineTo 49.16,310.9857
+stroke ss=#aaa lw=1 dash=
+set strokeStyle=#e0e0e0
+set lineWidth=0.5
+setLineDash
 beginPath
 moveTo 49.16,264.1714
 lineTo 639.2,264.1714
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "40" 45.16,264.1714 fs=#595959 font=16.2px sans-serif al=right bl=middle
+set strokeStyle=#aaa
+set lineWidth=1
+setLineDash
+beginPath
+moveTo 42.86,264.1714
+lineTo 49.16,264.1714
+stroke ss=#aaa lw=1 dash=
+set strokeStyle=#e0e0e0
+set lineWidth=0.5
+setLineDash
 beginPath
 moveTo 49.16,217.3571
 lineTo 639.2,217.3571
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "60" 45.16,217.3571 fs=#595959 font=16.2px sans-serif al=right bl=middle
+set strokeStyle=#aaa
+set lineWidth=1
+setLineDash
+beginPath
+moveTo 42.86,217.3571
+lineTo 49.16,217.3571
+stroke ss=#aaa lw=1 dash=
+set strokeStyle=#e0e0e0
+set lineWidth=0.5
+setLineDash
 beginPath
 moveTo 49.16,170.5429
 lineTo 639.2,170.5429
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "80" 45.16,170.5429 fs=#595959 font=16.2px sans-serif al=right bl=middle
+set strokeStyle=#aaa
+set lineWidth=1
+setLineDash
+beginPath
+moveTo 42.86,170.5429
+lineTo 49.16,170.5429
+stroke ss=#aaa lw=1 dash=
+set strokeStyle=#e0e0e0
+set lineWidth=0.5
+setLineDash
 beginPath
 moveTo 49.16,123.7286
 lineTo 639.2,123.7286
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "100" 45.16,123.7286 fs=#595959 font=16.2px sans-serif al=right bl=middle
+set strokeStyle=#aaa
+set lineWidth=1
+setLineDash
+beginPath
+moveTo 42.86,123.7286
+lineTo 49.16,123.7286
+stroke ss=#aaa lw=1 dash=
+set strokeStyle=#e0e0e0
+set lineWidth=0.5
+setLineDash
 beginPath
 moveTo 49.16,76.9143
 lineTo 639.2,76.9143
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "120" 45.16,76.9143 fs=#595959 font=16.2px sans-serif al=right bl=middle
+set strokeStyle=#aaa
+set lineWidth=1
+setLineDash
+beginPath
+moveTo 42.86,76.9143
+lineTo 49.16,76.9143
+stroke ss=#aaa lw=1 dash=
+set strokeStyle=#e0e0e0
+set lineWidth=0.5
+setLineDash
 beginPath
 moveTo 49.16,30.1
 lineTo 639.2,30.1
@@ -3757,6 +3827,20 @@ stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "140" 45.16,30.1 fs=#595959 font=16.2px sans-serif al=right bl=middle
 set strokeStyle=#aaa
 set lineWidth=1
+setLineDash
+beginPath
+moveTo 42.86,30.1
+lineTo 49.16,30.1
+stroke ss=#aaa lw=1 dash=
+set strokeStyle=#e0e0e0
+set lineWidth=0.5
+setLineDash
+set strokeStyle=#aaa
+set lineWidth=1
+beginPath
+moveTo 49.16,30.1
+lineTo 49.16,357.8
+stroke ss=#aaa lw=1 dash=
 beginPath
 moveTo 49.16,357.8
 lineTo 639.2,357.8

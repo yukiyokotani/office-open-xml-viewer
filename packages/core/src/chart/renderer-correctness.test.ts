@@ -10147,14 +10147,14 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
   });
 
   it('draws authored waterfall minor ticks', () => {
-    const count = (minorTick: ChartModel['valAxisMinorTickMark'], line = {}): number => {
+    const count = (minorTick: ChartModel['valAxisMinorTickMark']): number => {
       const rec = segRecordingCtx();
       renderChart(rec.ctx, baseModel({
         chartType: 'waterfall', categories: ['Start', 'End'],
         series: [series({ values: [3, 23] })], subtotalIndices: [1],
         valMin: 3, valMax: 23, valAxisMajorUnit: 10, valAxisMinorUnit: 4,
         valAxisMajorGridlines: false, valAxisMinorGridlines: false,
-        valAxisMajorTickMark: 'none', valAxisMinorTickMark: minorTick, ...line,
+        valAxisMajorTickMark: 'none', valAxisMinorTickMark: minorTick,
       }), RECT, 1);
       return rec.segs.filter(segment =>
         Math.abs(segment.y1 - segment.y0) < 0.01
@@ -10162,10 +10162,7 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
         && Math.abs(segment.x1 - segment.x0) <= 12
       ).length;
     };
-    const line = { valAxisLineColor: '000000' };
-    expect(count('cross', line) - count('none', line)).toBe(4);
-    // An axis without a line has no tick marks either (corpus specimen xlsx-017).
-    expect(count('cross') - count('none')).toBe(0);
+    expect(count('cross') - count('none')).toBe(4);
   });
 });
 
@@ -24682,12 +24679,12 @@ describe('CH15 — chartEx box-and-whisker', () => {
   });
 
   it('draws authored box-and-whisker minor ticks', () => {
-    const count = (minorTick: ChartModel['valAxisMinorTickMark'], line = {}): number => {
+    const count = (minorTick: ChartModel['valAxisMinorTickMark']): number => {
       const rec = segRecordingCtx();
       renderChart(rec.ctx, boxModel({
         valMin: 3, valMax: 23, valAxisMajorUnit: 10, valAxisMinorUnit: 4,
         valAxisMajorGridlines: false, valAxisMinorGridlines: false,
-        valAxisMajorTickMark: 'none', valAxisMinorTickMark: minorTick, ...line,
+        valAxisMajorTickMark: 'none', valAxisMinorTickMark: minorTick,
       }), RECT, 1);
       return rec.segs.filter(segment =>
         Math.abs(segment.y1 - segment.y0) < 0.01
@@ -24695,10 +24692,7 @@ describe('CH15 — chartEx box-and-whisker', () => {
         && Math.abs(segment.x1 - segment.x0) <= 12
       ).length;
     };
-    const line = { valAxisLineColor: '000000' };
-    expect(count('cross', line) - count('none', line)).toBe(4);
-    // An axis without a line has no tick marks either (corpus specimen xlsx-017).
-    expect(count('cross') - count('none')).toBe(0);
+    expect(count('cross') - count('none')).toBe(4);
   });
 
   it('draws 6pt major ticks and shorter 4pt minor ticks', () => {
