@@ -1461,8 +1461,9 @@ fn parse_graphic_frame(
     // Fallback (PP3): when no drawing part exists, or the part holds no
     // shape (issue #3244), recover the diagram's *content* from its data
     // model (`dataN.xml`) — every node's text, indented by its parent/child
-    // depth — as a bulleted list filling the frame. Layout-engine reconstruction (hierarchy/cycle geometry) is
-    // still not implemented; see `smartart_fallback`.
+    // depth — as a bulleted list filling the frame. Layout-engine
+    // reconstruction (hierarchy/cycle geometry) is still not implemented; see
+    // `smartart_fallback`.
     if let Some(gd) = node
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "graphicData")
@@ -1722,10 +1723,7 @@ fn parse_smartart_drawing(
     let Some(sp_tree) = child(root, "spTree") else {
         return false;
     };
-    if !sp_tree
-        .descendants()
-        .any(|n| matches!(n.tag_name().name(), "sp" | "cxnSp"))
-    {
+    if !drawing_holds_shape(sp_tree) {
         return false;
     }
 
@@ -1733,85 +1731,10 @@ fn parse_smartart_drawing(
     // caller passes: a second theme type would compile the generic shape and
     // connector parsers a second time.
     let theme = &crate::theme::PptxTheme::from_source(theme);
-    let empty_lph = LayoutPlaceholders::default();
 
     let start = out.len();
     for node in sp_tree.children().filter(|n| n.is_element()) {
-        // dsp:sp / dsp:cxnSp / dsp:grpSp share local names with their p:* counterparts.
-        // Shapes inside drawing1.xml carry no `a:blip r:embed` picture fills, so
-        // `rels` is an empty stub. `zip` is still threaded through: a dsp shape's
-        // text body may declare a `<a:buBlip>` bullet whose part existence must be
-        // verified (it resolves against the empty `rels`, so it always falls
-        // through to Bullet::Inherit, but the resolver still needs the archive).
-        let empty_rels: HashMap<String, String> = HashMap::new();
-        let empty_smartart: HashMap<String, String> = HashMap::new();
-        // Dispatch the relevant branches (sp/cxnSp/grpSp) directly rather than via
-        // parse_sp_tree_node, since the dsp subtree never contains embedded pictures.
-        // §20.1.2.2.8 CT_NonVisualDrawingProps@hidden: this manual dsp:sp/cxnSp/
-        // grpSp dispatch bypasses parse_sp_tree_node's shared hidden check, so it
-        // needs its own — otherwise a hidden SmartArt fallback shape still renders.
-        if drawing_node_hidden(node) {
-            continue;
-        }
-        match node.tag_name().name() {
-            "sp" => {
-                if let Some(mut shape) =
-                    parse_shape(node, &empty_lph, theme, &empty_rels, "", None, zip)
-                {
-                    shape.text_rect = parse_tx_xfrm(node);
-                    out.push(SlideElement::Shape(shape));
-                }
-            }
-            "cxnSp" => {
-                if let Some(shape) = parse_connector(node, theme, &empty_rels) {
-                    out.push(SlideElement::Shape(shape));
-                }
-            }
-            "grpSp" => {
-                // Recursively render a group by collecting its children into a temp buffer
-                // and applying the group's xfrm, mirroring the grpSp branch in parse_sp_tree_node.
-                let gt = child(node, "grpSpPr").and_then(read_group_transform);
-                let group_start = out.len();
-                let _ = (&empty_rels, &empty_smartart); // silence unused warnings when no nested picture
-                for child_node in node.children().filter(|n| n.is_element()) {
-                    // Same per-node hidden check as the top-level dispatch above —
-                    // a hidden shape/connector nested directly inside a (visible)
-                    // SmartArt group must still be elided individually.
-                    if drawing_node_hidden(child_node) {
-                        continue;
-                    }
-                    match child_node.tag_name().name() {
-                        "sp" => {
-                            if let Some(mut shape) = parse_shape(
-                                child_node,
-                                &empty_lph,
-                                theme,
-                                &empty_rels,
-                                "",
-                                None,
-                                zip,
-                            ) {
-                                shape.text_rect = parse_tx_xfrm(child_node);
-                                out.push(SlideElement::Shape(shape));
-                            }
-                        }
-                        "cxnSp" => {
-                            if let Some(shape) = parse_connector(child_node, theme, &empty_rels) {
-                                out.push(SlideElement::Shape(shape));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                if let Some(gt) = gt {
-                    let placed = gt.placed_in(None);
-                    for el in &mut out[group_start..] {
-                        apply_group_transform_to_element(el, &placed);
-                    }
-                }
-            }
-            _ => {}
-        }
+        replay_drawing_node(node, theme, out, zip, None, DepthGuard::root());
     }
 
     for el in &mut out[start..] {
@@ -1828,6 +1751,92 @@ fn parse_smartart_drawing(
         offset_slide_element(el, gf_xfrm.x, gf_xfrm.y);
     }
     true
+}
+
+/// Whether [`replay_drawing_node`] reaches a shape or connector, hidden or not,
+/// among the children of `node`.
+fn drawing_holds_shape(node: roxmltree::Node<'_, '_>) -> bool {
+    node.children().any(|n| match n.tag_name().name() {
+        "sp" | "cxnSp" => true,
+        "grpSp" => drawing_holds_shape(n),
+        _ => false,
+    })
+}
+
+/// Emits a dsp:sp, dsp:cxnSp or dsp:grpSp, which share local names with their
+/// p:* counterparts, and places it in `parent`, its group with all ancestors
+/// applied. This bypasses `parse_sp_tree_node`, which knows no dsp:txXfrm, so it
+/// has its own check of `hidden` (ECMA-376 §20.1.2.2.8); a hidden group hides
+/// its subtree.
+///
+/// As there, the leaves are built outside the recursive frame.
+fn replay_drawing_node(
+    node: roxmltree::Node<'_, '_>,
+    theme: &crate::theme::PptxTheme,
+    out: &mut Vec<SlideElement>,
+    zip: &mut PptxZip,
+    parent: Option<&PlacedGroup>,
+    depth: DepthGuard,
+) {
+    if drawing_node_hidden(node) {
+        return;
+    }
+    if node.tag_name().name() != "grpSp" {
+        replay_drawing_leaf(node, theme, out, zip, parent);
+        return;
+    }
+    let placed = child(node, "grpSpPr")
+        .and_then(read_group_transform)
+        .map(|group| group.placed_in(parent));
+    if let Some(child_depth) = depth.descend() {
+        for child_node in node.children().filter(|n| n.is_element()) {
+            replay_drawing_node(
+                child_node,
+                theme,
+                out,
+                zip,
+                placed.as_ref().or(parent),
+                child_depth,
+            );
+        }
+    }
+}
+
+#[inline(never)]
+fn replay_drawing_leaf(
+    node: roxmltree::Node<'_, '_>,
+    theme: &crate::theme::PptxTheme,
+    out: &mut Vec<SlideElement>,
+    zip: &mut PptxZip,
+    parent: Option<&PlacedGroup>,
+) {
+    // The relationships of the drawing part are not read, so a picture fill or
+    // picture bullet of its shapes is not drawn.
+    let rels = HashMap::new();
+    let shape = match node.tag_name().name() {
+        "sp" => parse_shape(
+            node,
+            &LayoutPlaceholders::default(),
+            theme,
+            &rels,
+            "",
+            None,
+            zip,
+        )
+        .map(|mut shape| {
+            shape.text_rect = parse_tx_xfrm(node);
+            shape
+        }),
+        "cxnSp" => parse_connector(node, theme, &rels),
+        _ => None,
+    };
+    if let Some(shape) = shape {
+        let mut element = SlideElement::Shape(shape);
+        if let Some(parent) = parent {
+            apply_group_transform_to_element(&mut element, parent);
+        }
+        out.push(element);
+    }
 }
 
 fn offset_slide_element(el: &mut SlideElement, dx: i64, dy: i64) {
@@ -3089,6 +3098,47 @@ mod smartart_empty_drawing_tests {
         format!("<dsp:drawing {NS}><dsp:spTree>{HEAD}{children}</dsp:spTree></dsp:drawing>")
     }
 
+    /// A group at `xfrm` (attributes, then children) around `children`.
+    fn group(attrs: &str, xfrm: [i64; 8], children: &str) -> String {
+        let [x, y, cx, cy, ch_x, ch_y, ch_cx, ch_cy] = xfrm;
+        format!(
+            r#"<dsp:grpSp><dsp:nvGrpSpPr><dsp:cNvPr id="3" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr>
+              <dsp:grpSpPr><a:xfrm{attrs}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/>
+                <a:chOff x="{ch_x}" y="{ch_y}"/><a:chExt cx="{ch_cx}" cy="{ch_cy}"/></a:xfrm></dsp:grpSpPr>
+              {children}</dsp:grpSp>"#
+        )
+    }
+
+    /// A shape at 60, 55 of 40 x 20 with its text frame in the left quarter.
+    const PLACED: &str = r#"<dsp:sp><dsp:nvSpPr><dsp:cNvPr id="2" name=""/><dsp:cNvSpPr/></dsp:nvSpPr>
+      <dsp:spPr><a:xfrm><a:off x="60" y="55"/><a:ext cx="40" cy="20"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></dsp:spPr>
+      <dsp:txBody><a:bodyPr/><a:p><a:r><a:t>Drawn</a:t></a:r></a:p></dsp:txBody>
+      <dsp:txXfrm><a:off x="60" y="55"/><a:ext cx="10" cy="10"/></dsp:txXfrm></dsp:sp>"#;
+
+    /// Frame and text frame of the one shape of a drawing, each as x, y, width,
+    /// height, and its rotation and flips.
+    fn placed(children: &str) -> ([i64; 4], [i64; 4], (f64, bool, bool)) {
+        let mut zip = PptxZip::new(Cursor::new(crate::lib_tests::empty_zip_bytes())).unwrap();
+        let mut out = Vec::new();
+        assert!(parse_smartart_drawing(
+            &tree(children),
+            &Transform::default(),
+            &HashMap::new(),
+            &mut out,
+            &mut zip
+        ));
+        let [SlideElement::Shape(shape)] = &out[..] else {
+            panic!("expected one shape, got {out:?}")
+        };
+        let text = shape.text_rect.as_ref().unwrap();
+        (
+            [shape.x, shape.y, shape.width, shape.height],
+            [text.x, text.y, text.width, text.height],
+            (shape.rotation, shape.flip_h, shape.flip_v),
+        )
+    }
+
     fn sp(hidden: &str) -> String {
         format!(
             r#"<dsp:sp><dsp:nvSpPr><dsp:cNvPr id="2" name=""{hidden}/><dsp:cNvSpPr/></dsp:nvSpPr>
@@ -3178,6 +3228,104 @@ mod smartart_empty_drawing_tests {
         assert_eq!(texts(Some(&tree(&group)), TEXT), ["Drawn"]);
         // Shapes that the author hid stay hidden.
         assert!(texts(Some(&tree(&sp(r#" hidden="1""#))), TEXT).is_empty());
+    }
+
+    #[test]
+    fn nested_groups_of_a_drawing_place_their_shapes() {
+        // Both groups double: 60 - 50 = 10 is 20 + 2 x 10 in the outer group.
+        let inner = group("", [20, 10, 200, 100, 50, 50, 100, 50], PLACED);
+        let outer = [1000, 2000, 400, 200, 0, 0, 200, 100];
+        assert_eq!(
+            placed(&group("", outer, &inner)),
+            (
+                [1080, 2040, 160, 80],
+                [1080, 2040, 40, 40],
+                (0.0, false, false)
+            )
+        );
+        // The box 80, 40, 160, 80 in an outer group turned about 1200, 2100.
+        assert_eq!(
+            placed(&group(r#" rot="10800000""#, outer, &inner)).0,
+            [1160, 2080, 160, 80]
+        );
+        let (frame, _, turn) = placed(&group(
+            "",
+            outer,
+            &group(r#" flipH="1""#, [20, 10, 200, 100, 50, 50, 100, 50], PLACED),
+        ));
+        assert_eq!((frame, turn), ([1240, 2040, 160, 80], (0.0, true, false)));
+        // A group without a transform keeps that of its parent.
+        let bare = format!("<dsp:grpSp>{HEAD}{PLACED}</dsp:grpSp>");
+        assert_eq!(placed(&group("", outer, &bare)).0, [1120, 2110, 80, 40]);
+    }
+
+    #[test]
+    fn hidden_nested_group_of_a_drawing_hides_its_shapes() {
+        let hidden = group("", [0, 0, 1, 1, 0, 0, 1, 1], &sp("")).replacen(
+            r#"name="""#,
+            r#"name="" hidden="1""#,
+            1,
+        );
+        let outer = format!("<dsp:grpSp>{HEAD}{hidden}</dsp:grpSp>");
+        assert!(texts(Some(&tree(&outer)), TEXT).is_empty());
+    }
+
+    /// The renderer turns the text frame about the centre of the shape, by the
+    /// rotation of the shape or half a turn off it (`shapeTextRotation`).
+    #[test]
+    fn text_frame_of_a_drawing_follows_a_turned_or_flipped_group() {
+        // From the centre of the shape, 80, 65, the text lies 15 left, 5 up.
+        for (attrs, offset) in [
+            ("", (-15, -5)),
+            (r#" rot="5400000""#, (-15, -5)),
+            (r#" rot="10800000""#, (-15, -5)),
+            (r#" flipH="1""#, (15, -5)),
+            (r#" flipV="1""#, (-15, 5)),
+            (r#" flipH="1" flipV="1""#, (15, 5)),
+            (r#" flipH="1" rot="5400000""#, (15, -5)),
+            // Readable at 0 degrees: the picture is that of flipV.
+            (r#" flipH="1" rot="10800000""#, (-15, 5)),
+        ] {
+            let (frame, text, _) = placed(&group(attrs, [0, 0, 200, 200, 0, 0, 200, 200], PLACED));
+            let center = |[x, y, w, h]: [i64; 4]| (x + w / 2, y + h / 2);
+            let (shape, text_center) = (center(frame), center(text));
+            assert_eq!(
+                (text_center.0 - shape.0, text_center.1 - shape.1),
+                offset,
+                "{attrs}"
+            );
+            assert_eq!(text[2..], [10, 10], "{attrs}");
+        }
+
+        // Stacked text takes a half turn in a shape flipped top to bottom.
+        let stacked = PLACED.replace("<a:bodyPr/>", r#"<a:bodyPr vert="wordArtVert"/>"#);
+        let (frame, text, _) = placed(&group(
+            r#" flipV="1""#,
+            [0, 0, 200, 200, 0, 0, 200, 200],
+            &stacked,
+        ));
+        assert_eq!((frame, text), ([60, 125, 40, 20], [90, 125, 10, 10]));
+
+        // A group twice as wide stretches the height of a shape on its side.
+        let side = PLACED.replace("<a:xfrm>", r#"<a:xfrm rot="5400000">"#);
+        let (frame, text, _) = placed(&group("", [0, 0, 400, 200, 0, 0, 200, 200], &side));
+        assert_eq!((frame, text), ([140, 45, 40, 40], [140, 45, 10, 20]));
+    }
+
+    /// Every guarded level, on a stack no larger than that of the WASM module.
+    #[test]
+    fn drawing_groups_at_the_depth_limit_are_replayed() {
+        let depth = ooxml_common::depth::MAX_PARSE_DEPTH as usize;
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                let open = "<dsp:grpSp>".repeat(depth);
+                let close = "</dsp:grpSp>".repeat(depth);
+                placed(&format!("{open}{PLACED}{close}"))
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     /// Only a diagram without a drawing part gets the placeholder box.
