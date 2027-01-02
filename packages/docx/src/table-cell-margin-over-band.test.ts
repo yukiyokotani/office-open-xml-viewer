@@ -492,3 +492,15 @@ it.each([
     }
   }
 }, 120_000);
+
+it('encloses a nested row painted past the band in the box of the row around it', () => {
+  // docx-109 in Word: the outer bottom rule lies below the nested row, which
+  // follows a top margin taller than the band.
+  const pages = tablesOf(layout(table(row(nested(1), top(101))) + para('AFTER'), 15));
+  const outer = pages[0]![0]!;
+  const cell = outer.rows[0]!.cells[0]!;
+  expect(cell.flowBounds.heightPt).toBeCloseTo(101 + 10, 6);
+  expect(cell.blocks[0]!.advancePt).toBeCloseTo(10, 6);
+  // The page is charged the band alone.
+  expect(outer.advancePt).toBeCloseTo(BAND_PT, 6);
+});

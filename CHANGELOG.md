@@ -119,6 +119,8 @@ the corresponding minor release.
 - **Tables and the margin:** in documents of Word 2013 and later a table with side
   borders starts half a border further in, and its text keeps clear of the borders.
   Text that only just fitted a cell may wrap.
+- **Cells taller than a page:** the frame of a cell now encloses a nested row that runs
+  past the end of the page.
 
 ## 0.92.2 — 2027-01-02
 
