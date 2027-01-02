@@ -1,6 +1,6 @@
 import { buildTextIndex, findAcceptedMatches, normalizeFindQuery, withFindColor } from '../search/text-index';
 import { FindCursor } from './find-sessions';
-import type { FindMatchesOptions, FindQuery, SearchRun, TextMatch } from '../search/text-index';
+import type { FindMatchesOptions, FindQuery, SearchRun, SearchTerm, TextMatch } from '../search/text-index';
 import type { FindMatch } from '../search/find-match';
 
 /** A match that a session holds. */
@@ -36,6 +36,8 @@ export class UnitFindController<Run extends SearchRun, Location, Place = unknown
   /** What `_runs` had before a change of layout, for the marks that stay drawn
    *  until they are found again. */
   private _released?: Map<number, Run[]>;
+  /** What `_matches` were found with. */
+  private _terms?: readonly SearchTerm[];
   /** Runs that a scan asked for and has not committed. Other sessions' scans
    *  take them while that scan is `live`; one that replaces it asks again. */
   private readonly _collecting = new Map<number, { runs: Promise<Run[]>; live: () => boolean }>();
@@ -83,7 +85,52 @@ export class UnitFindController<Run extends SearchRun, Location, Place = unknown
 
   unitRuns(unit: number): Run[] | undefined { return this._cache._runs.get(unit); }
 
-  setUnitRuns(unit: number, runs: Run[]): void { this._cache._runs.set(unit, runs); }
+  /** Runs of a unit that was rendered. Slices name runs by index, so where a
+   *  unit has wrapped its text otherwise they are found again. */
+  setUnitRuns(unit: number, runs: Run[]): void {
+    const before = this.unitRuns(unit);
+    this._cache._runs.set(unit, runs);
+    if (before && (before.length !== runs.length || before.some(({ text }, index) => text !== runs[index].text))) {
+      for (const session of this._cache._sessions()) session.redivided(unit, before);
+    }
+  }
+
+  override redivided(unit: number, before: Run[]): void {
+    if (!this._terms) return;
+    const from = this._matches.filter((match) => match.unit < unit).length;
+    const old = this._matches.filter((match) => match.unit === unit);
+    const found = this._matchesIn(unit, this._terms);
+    const active = this._active - from;
+    if (active >= old.length) this._active += found.length - old.length;
+    else if (active >= 0) {
+      // The same text: that with the same place, or else the same in number.
+      const keys = (runs: Run[], matches: ResolvedMatch[]) => matches.map(({ term, slices }) =>
+        `${term} ${JSON.stringify(this._place?.(unit, runs, slices))}`);
+      const known = keys(before, old);
+      const nth = known.slice(0, active).filter((key) => key === known[active]).length;
+      const same = keys(this.unitRuns(unit)!, found).flatMap((key, index) => key === known[active] ? [index] : [])[nth];
+      this._active = from + (same ?? Math.min(active, found.length - 1));
+    }
+    this._matches = [...this._matches.slice(0, from), ...found, ...this._matches.slice(from + old.length)];
+  }
+
+  protected override _drop(cancel: boolean, gone = cancel): void {
+    super._drop(cancel, gone);
+    this._terms = undefined;
+  }
+
+  private _matchesIn(unit: number, terms: readonly SearchTerm[]): ResolvedMatch[] {
+    if (!this._includeUnit(unit)) return [];
+    const runs = this.unitRuns(unit) ?? [];
+    // Acceptance is part of the scan: an occurrence that is not accepted
+    // must not take the place of an accepted one that overlaps it.
+    return findAcceptedMatches(buildTextIndex(runs), terms,
+      (slices) => this._acceptMatch(runs, slices),
+      (left, right) => this._runsAdjoin(runs, left, right)).map((match) => withFindColor({
+      unit, slices: match.slices, term: match.term,
+      text: match.slices.map((slice) => runs[slice.runIndex].text.slice(slice.start, slice.end)).join(''),
+    }, match.color));
+  }
 
   /** What every session has to paint over a unit, bottom to top. */
   unitHighlights(unit: number): UnitHighlight[] {
@@ -150,18 +197,9 @@ export class UnitFindController<Run extends SearchRun, Location, Place = unknown
     }
     const matches: ResolvedMatch[] = [];
     for (let unit = 0; unit < units; unit++) {
-      if (!included[unit]) continue;
-      const runs = this.unitRuns(unit) ?? [];
-      // Acceptance is part of the scan: an occurrence that is not accepted
-      // must not take the place of an accepted one that overlaps it.
-      for (const match of findAcceptedMatches(buildTextIndex(runs), terms,
-        (slices) => this._acceptMatch(runs, slices),
-        (left, right) => this._runsAdjoin(runs, left, right))) {
-        const text = match.slices.map((slice) =>
-          runs[slice.runIndex].text.slice(slice.start, slice.end)).join('');
-        matches.push(withFindColor({ unit, text, slices: match.slices, term: match.term }, match.color));
-      }
+      if (included[unit]) for (const match of this._matchesIn(unit, terms)) matches.push(match);
     }
+    this._terms = terms;
     this._matches = matches;
     this._active = -1;
     return this.matches();

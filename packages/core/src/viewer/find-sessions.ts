@@ -47,6 +47,10 @@ export abstract class FindCursor<Match, Location, Place = unknown> {
   /** Whether a session still looks for what it had on the previous layout. */
   get relocating(): boolean { return this._root._sessions().some((session) => session._pending); }
 
+  /** Called on every session when `unit` was rendered again with its text
+   *  divided otherwise into runs, which were `before`. */
+  redivided(_unit: number, _before: readonly unknown[]): void {}
+
   protected get _pending(): boolean { return false; }
 
   /** The matches that can be painted now. */

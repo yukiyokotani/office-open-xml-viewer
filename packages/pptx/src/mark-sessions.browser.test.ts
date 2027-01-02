@@ -99,6 +99,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
         };
         const words = await roundTrip('First', 6, 'First', 9);
         const wrapped = await roundTrip('First', 2, 'wraps', 3);
+        const hebrew = [await roundTrip('אבג', 0, 'אבג', 1), await roundTrip('אבג', 1, 'אבג', 3)];
         const cells = await roundTrip('first cell', 6, 'second cell', 6);
 
         const painted = () => [...host.querySelectorAll('div')]
@@ -153,7 +154,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
           && x + w / 2 >= area.left && x + w / 2 < area.right);
         const matches = (await viewer.findText('cell')).map(({ place }) => place);
         viewer.destroy();
-        return { words, wrapped, cells, ...before, zoom, revealed, turnedOff, inView, matches };
+        return { words, wrapped, cells, hebrew, ...before, zoom, revealed, turnedOff, inView, matches };
       }, { name, mode, bytes: specimen() }));
     }
     const [main, worker] = modes;
@@ -164,7 +165,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
       { shapeId: '9', cell: { row: 0, column: 0 }, quote: { text: 'cell' } },
       { shapeId: '9', cell: { row: 0, column: 1 }, quote: { text: 'second' } },
     ]);
-    for (const { selected, marked, shown } of [main.words, main.wrapped, main.cells]) {
+    for (const { selected, marked, shown } of [main.words, main.wrapped, main.cells, ...main.hebrew]) {
       expect(shown.every((status) => status === 'shown')).toBe(true);
       expect(marked).toHaveLength(selected.length);
       for (const [index, [x, , width]] of marked.entries()) {
@@ -184,5 +185,60 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     expect(main.inView).toBe(true);
     expect(main.matches).toHaveLength(2);
     expect(worker).toEqual(main);
+  }, 60_000);
+
+  it.each(['PptxViewer', 'PptxScrollViewer'] as const)('keeps marks and matches of %s on their words when a zoom wraps the text otherwise', async (name) => {
+    const words = 'the quick brown fox jumps over the lazy dog and the fox runs off'.split(' ');
+    const boxes = Array.from({ length: 12 }, (_, index) => box(index + 2,
+      `><a:off x="${(index % 6) * 1480000 + 50000}" y="${Math.floor(index / 6) * 3300000 + 50000}"/><a:ext cx="${1100000 + index * 27000}" cy="3000000"/>`,
+      plain(words.join(' ')).replace('sz="2400"', 'sz="900"'))).join('');
+    for (const mode of ['main', 'worker'] as const) {
+      const result = await page.evaluate(async ({ name, mode, bytes, words }) => {
+        const api = (window as unknown as { marksTest: Viewers }).marksTest;
+        const host = document.getElementById('host') as HTMLDivElement;
+        host.replaceChildren();
+        const options = { mode, width: 600 };
+        const canvas = document.createElement('canvas');
+        if (name === 'PptxViewer') host.append(canvas);
+        const viewer = name === 'PptxViewer' ? new api.PptxViewer(canvas, options) : new api.PptxScrollViewer(host, options);
+        await viewer.load(new Uint8Array(bytes).buffer);
+        const session = viewer.createMarkSession();
+        const marks = Array.from({ length: 12 }, (_, index) => words.slice(0, 9).map((text) =>
+          ({ slideIndex: 0, shapeId: `${index + 2}`, quote: { text, occurrence: 0 } }))).flat();
+        await session.show(marks);
+        const { _find: find } = viewer as unknown as { _find: import('./find').PptxFindController };
+        const marked = (): string[] => find.slideHighlights(0).map(({ slices }) =>
+          slices.map(({ runIndex, start, end }) => find.slideRuns(0)![runIndex].text.slice(start, end)).join(''));
+        const wait = async (ready: () => boolean) => {
+          for (let i = 0; i < 200 && !ready(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+        };
+        const division = () => JSON.stringify(find.slideRuns(0)?.map(({ text }) => text));
+        const wanted = marks.map(({ quote }) => quote.text).join();
+        const out = { first: marked().join() === wanted, divided: 0, wrong: [] as string[], matches: [] as unknown[] };
+        await viewer.findText('fox');
+        await viewer.findNext();
+        const active = await viewer.findNext();
+        for (const scale of [0.5, 1, 0.7]) {
+          const before = find.slideRuns(0);
+          const old = division();
+          await viewer.setScale(viewer.getScale() * scale);
+          await wait(() => find.slideRuns(0) !== before);
+          if (division() !== old) out.divided++;
+          // At no time other words.
+          for (let i = 0; i < 20 || (i < 200 && marked().length !== marks.length + 24); i++) {
+            out.wrong.push(...marked().filter((text) => !words.includes(text)));
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          if (marked().slice(0, marks.length).join() !== wanted) out.wrong.push('marks');
+          const [next, back] = [await viewer.findNext(), await viewer.findPrev()];
+          out.matches.push([next?.text, next?.place?.quote?.text, back?.matchIndex === active?.matchIndex
+            && JSON.stringify(back?.place) === JSON.stringify(active?.place)]);
+        }
+        viewer.destroy();
+        return out;
+      }, { name, mode, bytes: [...deck([boxes])], words });
+      expect(result.divided).toBeGreaterThan(0);
+      expect(result).toMatchObject({ first: true, wrong: [], matches: Array.from({ length: 3 }, () => ['fox', 'fox', true]) });
+    }
   }, 60_000);
 });

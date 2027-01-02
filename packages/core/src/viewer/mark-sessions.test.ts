@@ -15,6 +15,7 @@ function setUp() {
   const read = vi.fn(async (_unit: number): Promise<void> => {});
   const load = vi.fn(async () => {});
   const report = vi.fn();
+  const collect = vi.fn(async () => {});
   const session = createMarkSession<number, number, { text: string }>(find, {
     ready: () => true, redraw() {}, own: (wait) => wait(),
     load: async (cursor) => {
@@ -31,13 +32,14 @@ function setUp() {
           return places.map((unit) => known.get(unit) ?? open);
         },
         more: () => more,
-        location: (unit) => unit, layout: (change) => change, collect: async () => {}, redraw() {},
-        reveal: async () => {}, clientRects: () => [], report,
+        location: (unit) => unit, layout: (change) => change, collect, redraw() {},
+        reveal: async () => {}, report,
+        clientRects: (units) => units.filter(({ unit }) => cursor.drawnRuns(unit)).map(({ unit }) => unit as unknown as DOMRect),
       });
     },
   });
   return {
-    find, session, load, read, report,
+    find, session, load, read, report, collect,
     painted: () => [0, 1, 2].filter((unit) => find.unitHighlights(unit).length > 0),
     relayout: () => { known = new Map(); find.invalidate(true, false); },
   };
@@ -84,4 +86,38 @@ it('keeps the marks that were found when another cannot be looked up', async () 
   expect(painted()).toEqual([0, 1]);
   expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
   expect(painted()).toEqual([0, 1]);
+});
+
+it('looks marks up again when a unit divides its text otherwise', async () => {
+  const { find, session, painted } = setUp();
+  await session.show([0, 1]);
+  find.setUnitRuns(1, [{ text: 'al' }, { text: 'pha' }]);
+  // Until then nothing is marked there, and the other unit stays as it is.
+  expect(painted()).toEqual([0]);
+  expect(session.getClientRects(1)).toEqual([]);
+  expect(session.getClientRects(0)).toEqual([0]);
+  await vi.waitFor(() => expect(painted()).toEqual([0, 1]));
+  expect(session.getClientRects(1)).toEqual([1]);
+  // The same division in other places needs no lookup.
+  find.setUnitRuns(1, [{ text: 'al' }, { text: 'pha' }]);
+  expect(painted()).toEqual([0, 1]);
+});
+
+it('measures marks on an unchanged unit at any time after a change of layout', async () => {
+  const { find, session, painted, relayout, collect } = setUp();
+  await session.show([0]);
+  let go!: () => void;
+  collect.mockImplementationOnce(async () => {
+    // A format whose places do not need the text of a page.
+    (find as unknown as { _runs: Map<number, unknown> })._runs.delete(0);
+    await new Promise<void>((resolve) => { go = resolve; });
+    await find.ensureRuns([0]);
+  });
+  relayout();
+  await vi.waitFor(() => expect(go).toBeDefined());
+  expect(session.getClientRects(0)).toEqual([0]);
+  expect(painted()).toEqual([0]);
+  go();
+  await vi.waitFor(() => expect(find.relocating).toBe(false));
+  expect(session.getClientRects(0)).toEqual([0]);
 });

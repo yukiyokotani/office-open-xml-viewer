@@ -121,4 +121,30 @@ describe('UnitFindController', () => {
     expect(find.unitRuns(0)).toBeUndefined();
     expect(find.next()).toBeNull();
   });
+
+  it('finds the matches of a unit again when its text is divided otherwise', async () => {
+    const units = [['fox one'], ['the fox and ', 'the fox'], ['fox']];
+    const find = new UnitFindController(() => 3, async (unit: number) => runs(units[unit]), (unit: number) => ({ unit }),
+      undefined, undefined, undefined, (unit, texts, [slice]) =>
+        unit + texts.slice(0, slice.runIndex).map(({ text }) => text).join('').length + slice.start);
+    const further = find.fork();
+    const before = await find.find('fox');
+    await further.find('the');
+    for (let step = 0; step < 3; step++) find.next();
+    const marked = (unit: number) => find.unitHighlights(unit).map(({ slices, active }) =>
+      [slices.map(({ runIndex, start, end }) => find.unitRuns(unit)![runIndex].text.slice(start, end)).join(''), active]);
+    const painted = marked(1);
+    find.setUnitRuns(1, runs(['the ', 'fox ', 'and the f', 'ox']));
+    expect(marked(1)).toEqual(painted);
+    expect(painted).toContainEqual(['fox', true]);
+    expect(find.matches()).toEqual(before);
+    expect(find.next()).toMatchObject({ matchIndex: 3, location: { unit: 2 } });
+    // Other text: the positions behind it move with the number of matches.
+    find.setUnitRuns(1, runs(['none']));
+    expect(find.matches().map(({ location }) => location.unit)).toEqual([0, 2]);
+    expect(find.unitHighlights(2)).toMatchObject([{ active: true }]);
+    find.clear();
+    find.setUnitRuns(0, runs(['a ', 'fox']));
+    expect(find.matches()).toEqual([]);
+  });
 });

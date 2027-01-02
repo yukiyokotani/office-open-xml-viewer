@@ -2006,6 +2006,7 @@ export function renderTextBody(
           hyperlink: seg.hyperlink,
           ...(seg.uprightDigits ? { __upright: true } : {}),
           ...(afterGap ? { __afterGap: true } : {}),
+          ...(segRtl ? { __rtl: true } : {}),
           ...(visual ? { __order: entryIdx + li / segCount } : {}),
         };
         onTextRun(info);

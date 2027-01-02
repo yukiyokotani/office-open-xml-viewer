@@ -124,10 +124,11 @@ export class MarkControl<Place, Location> {
         if (scan !== this._scan) return;
         this._places = places;
         if (!this._earlier || !this._viewer.more?.()) {
-          this._paint();
-          // The marks are found all the same when they cannot be painted.
+          // The marks are found all the same when they cannot be painted. Until
+          // the text to paint them on is there, those before stay.
           await this._viewer.collect().catch((error) => { if (scan === this._scan) this._viewer.report(error); });
           if (scan !== this._scan) return;
+          this._paint();
           this._viewer.redraw();
         }
         this._notify();

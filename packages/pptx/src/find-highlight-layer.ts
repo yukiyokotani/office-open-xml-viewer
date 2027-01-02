@@ -124,7 +124,8 @@ export function sliceRect(
   const measure = measureForFont(run.font);
   const { x, width } = sliceHorizontalExtent(run.text, start, end, measure);
   if (width <= 0) return undefined;
-  let rect = { x, y: 0, w: width, h: run.h };
+  // Text that reads from right to left starts at the right.
+  let rect = { x: (run as InternalTextRunInfo).__rtl ? measure(run.text) - x - width : x, y: 0, w: width, h: run.h };
   if ((run as InternalTextRunInfo).__upright) {
     // Upright digits lie across the line: the first one above the second.
     const across = run.h / measure(run.text);

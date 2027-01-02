@@ -1095,7 +1095,8 @@ export class PptxViewer implements ZoomableViewer {
       presentation: () => this.destroyed ? null : this.engine,
       errors: this.errorRouter,
       mounted: () => [this.currentSlide],
-      layer: () => this.highlightLayer,
+      // The slide that is navigated to can be known, and not displayed yet.
+      layer: () => this._lastReportedSlide === this.currentSlide ? this.highlightLayer : null,
       hidden: (slide) => this._hiddenMode === 'skip' && this.visibleSlideCount > 0
         && this.engine!.isHidden(slide),
       measure: (font) => this._measureForFont(font),
