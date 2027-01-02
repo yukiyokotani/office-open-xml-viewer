@@ -397,7 +397,7 @@ describe('AutoFit column widths from content and preferred widths', () => {
   });
 
   describe('cell margins and rules', () => {
-    const margins = (pt: number) => `<w:tblCellMar><w:left w:w="${pt * 20}" w:type="dxa"/><w:right w:w="${pt * 20}" w:type="dxa"/></w:tblCellMar>`;
+    const margins = (pt: number, rightPt = pt) => `<w:tblCellMar><w:left w:w="${pt * 20}" w:type="dxa"/><w:right w:w="${rightPt * 20}" w:type="dxa"/></w:tblCellMar>`;
     const rules = (eighths: number) => BORDERS.replaceAll('w:sz="4"', `w:sz="${eighths}"`);
     const content = (properties: string) => `<w:tbl><w:tblPr>${AUTO}${properties}</w:tblPr><w:tblGrid>`
       + `<w:gridCol w:w="1440"/><w:gridCol w:w="2160"/></w:tblGrid><w:tr>${cell(SHORT)}${cell(TWO)}</w:tr></w:tbl>`;
@@ -411,6 +411,9 @@ describe('AutoFit column widths from content and preferred widths', () => {
       ['zero margins, 3 pt rules', rules(24) + margins(0), [81.75, 13.5]],
       ['2 pt margins, 0.5 pt rules', BORDERS + margins(2), [82.75, 14.5]],
       ['2 pt margins, 3 pt rules', rules(24) + margins(2), [82.75, 14.5]],
+      // docx-168 B: the left margin holds the half rules of both sides.
+      ['a 7.1 pt left and no right margin, 1 pt rules', rules(8) + margins(7.1, 0), [85.85, 17.6]],
+      ['a 1 pt left and no right margin, 3 pt rules', rules(24) + margins(1, 0), [81.75, 13.5]],
       ['5.4 pt margins, 0.5 pt rules', BORDERS + margins(5.4), [89.55, 21.3]],
       ['5.4 pt margins, 3 pt rules', rules(24) + margins(5.4), [89.55, 21.3]],
     ])('adds to content what keeps it clear of the cell sides: %s', (_name, properties, expected) => {
