@@ -3,7 +3,7 @@ import {
   type CjkLang, measurePaintBounds, type Stroke, blipEffectsMayExtendCoverage, usesPathShade,
   trackPaintPath, currentStrokeBounds, paintOptionalImagePlaceholder, pathFillModeOverlay,
   renderPresetShape, PT_TO_PX, EMU_PER_PX, drawImageCropped, applyStroke, resolveFill,
-  getConnectorAnchors, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader,
+  CONNECTOR_PRESETS, getConnectorAnchors, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader,
   tracePlannedPresetLeader, getPresetTextRect, drawPresetLineEndArrows, EMU_PER_PT,
   type LineEndAnchors,
 } from '@silurus/ooxml-core';
@@ -356,8 +356,8 @@ function shapeTextRect(shape: ShapeInfo, sw: number, sh: number): readonly numbe
 }
 
 /** Whether a shape shows something at a point of its own unturned frame: its
- * fill, its line (solid; with two extra logical pixels per side if the line is
- * all there is to hit), its text rectangle when it has text, or its picture. A
+ * fill, its line (solid; with two extra logical pixels per side for a line
+ * shape or without a fill), its text rectangle when it has text, or its picture. A
  * fill counts whatever its opacity. Elsewhere what lies below is seen. */
 export function hitSpreadsheetShape(
   ctx: CanvasRenderingContext2D, shape: ShapeInfo,
@@ -372,7 +372,10 @@ export function hitSpreadsheetShape(
   const filled = Boolean(shape.fill || shape.fillColor);
   const stroke = shapeStroke(shape);
   if (!filled && !stroke) return false;
-  const tolerance = filled ? 0 : 2;
+  // A line may carry a fill that it has no area to show.
+  const name = shape.geom.type === 'preset' ? shape.geom.name.toLowerCase() : '';
+  const isLine = shape.isConnector || CONNECTOR_PRESETS.has(name) || name === 'lineinv';
+  const tolerance = filled && !isLine ? 0 : 2;
   const strokeScale = shapeStrokeScale(scale);
   if (stroke) {
     applyStroke(ctx, stroke, strokeScale);

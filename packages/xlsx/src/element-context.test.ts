@@ -147,6 +147,14 @@ describe('XLSX shape hit testing', () => {
     expect(hit(ws, 175, 60)).toBeUndefined();
   });
 
+  it.each(['line', 'straightConnector1'])('hits a %s with a fill value as easily as one without', (name) => {
+    for (const fillColor of [undefined, '#ffffff']) {
+      const ws = shapeWorksheet({ geom: { type: 'preset', name }, fillColor, strokeWidth: EMU_PER_PX }, 100, 0);
+      const hits = [-4, -2, 0, 2, 4].map((dy) => hit(ws, 120, 32 + dy));
+      expect(hits).toEqual([undefined, 'shape', 'shape', 'shape', undefined]);
+    }
+  });
+
   // The frame spans (70, 32) to (270, 232), over the chart and the picture.
   describe.each([[0], [6]])('a frame without fill and text, with %i frozen rows and columns', (freeze) => {
     const below = () => {
