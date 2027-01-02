@@ -1944,6 +1944,371 @@ pub(crate) fn parse_connector(
 }
 
 #[cfg(test)]
+mod tree_tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+
+    /// A 2×2 PNG so `png_size_from_bytes` returns Some((2, 2)) and
+    /// `read_zip_bytes` succeeds. Only the 8-byte signature + IHDR are read.
+    fn tiny_png() -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"\x89PNG\r\n\x1a\n"); // signature
+        b.extend_from_slice(&[0, 0, 0, 13]); // IHDR length
+        b.extend_from_slice(b"IHDR");
+        b.extend_from_slice(&2u32.to_be_bytes()); // width
+        b.extend_from_slice(&2u32.to_be_bytes()); // height
+        b.extend_from_slice(&[8, 6, 0, 0, 0]); // bit depth / colour type / etc.
+        b.extend_from_slice(&[0, 0, 0, 0]); // fake CRC (unread)
+        b
+    }
+
+    fn zip_with(parts: &[(&str, &[u8])]) -> PptxZip {
+        let mut buf = Vec::new();
+        {
+            let mut w = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let o = zip::write::SimpleFileOptions::default();
+            for (path, bytes) in parts {
+                w.start_file(*path, o).unwrap();
+                w.write_all(bytes).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        PptxZip::new(Cursor::new(buf)).unwrap()
+    }
+
+    fn ns() -> &'static str {
+        concat!(
+            r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+            r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006""#
+        )
+    }
+
+    fn run(xml: &str, zip: &mut PptxZip, rels: &HashMap<String, String>) -> Vec<SlideElement> {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let lph = LayoutPlaceholders::default();
+        let theme = HashMap::new();
+        let smart = HashMap::new();
+        let mut out = Vec::new();
+        parse_sp_tree_node(
+            doc.root_element(),
+            &lph,
+            "ppt/slides/slide1.xml",
+            rels,
+            &smart,
+            zip,
+            &theme,
+            &mut out,
+            false,
+            None,
+            DepthGuard::root(),
+        );
+        out
+    }
+
+    // ── MCE AlternateContent selection (ECMA-376 Part 3 §9.3) ───────────────
+    //
+    // A `<p:pic>` whose `<a:blip r:embed>` names `embed`, sized so
+    // `parse_picture` yields a `SlideElement::Picture` with `image_path`
+    // `ppt/media/<embed>.png`. Used to tell which MCE branch was selected.
+    fn mce_pic(embed: &str) -> String {
+        format!(
+            r#"<p:pic>
+                 <p:nvPicPr><p:cNvPr id="7" name="P"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+                 <p:blipFill><a:blip r:embed="{embed}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+                 <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm>
+                   <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+               </p:pic>"#
+        )
+    }
+
+    /// `<mc:AlternateContent>` whose Choice carries `mce_pic("choice")` behind the
+    /// given `requires` prefix, and whose Fallback carries `mce_pic("fallback")`.
+    /// The `unk`/`a14`/`p14` prefixes are declared so `Requires` resolves. Returns
+    /// the single emitted picture's `image_path` (or a marker string).
+    fn mce_selected_pic_path(requires: &str, choice_inner: &str) -> Vec<SlideElement> {
+        mce_run(&mce_xml(requires, choice_inner))
+    }
+
+    fn mce_run(xml: &str) -> Vec<SlideElement> {
+        let mut rels = HashMap::new();
+        rels.insert("rIdChoice".to_string(), "../media/choice.png".to_string());
+        rels.insert(
+            "rIdFallback".to_string(),
+            "../media/fallback.png".to_string(),
+        );
+        let mut zip = zip_with(&[
+            ("ppt/media/choice.png", &tiny_png()),
+            ("ppt/media/fallback.png", &tiny_png()),
+        ]);
+        run(xml, &mut zip, &rels)
+    }
+
+    fn mce_xml(requires: &str, choice_inner: &str) -> String {
+        format!(
+            r#"<mc:AlternateContent {ns}
+                 xmlns:unk="http://example.com/an/extension/we/do/not/understand"
+                 xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"
+                 xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"
+                 xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex">
+                 <mc:Choice Requires="{requires}">{choice_inner}</mc:Choice>
+                 <mc:Fallback>{fallback}</mc:Fallback>
+               </mc:AlternateContent>"#,
+            ns = ns(),
+            requires = requires,
+            choice_inner = choice_inner,
+            fallback = mce_pic("rIdFallback"),
+        )
+    }
+
+    #[test]
+    fn equation_mce_retains_picture_preview_and_complete_choice_range() {
+        let shape = r#"<p:sp xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+          <p:nvSpPr><p:cNvPr id="8" name="Equation"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+          <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a14:m><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></a14:m></a:p></p:txBody>
+        </p:sp>"#;
+        let selected = format!("{}{}{}", mce_pic("rIdChoice"), shape, shape);
+        let out = mce_selected_pic_path("a14", &selected);
+        assert_eq!(out.len(), 3);
+        let SlideElement::Shape(shape) = &out[1] else {
+            panic!("equation")
+        };
+        let fallback = shape.math_fallback.as_ref().expect("retained preview");
+        assert_eq!((fallback.before, fallback.after), (1, 1));
+        assert_eq!(only_pic_path(&fallback.elements), "ppt/media/fallback.png");
+    }
+
+    #[test]
+    fn equation_table_mce_retains_complete_preview_for_table_only_and_mixed_branches() {
+        let table = r#"<p:graphicFrame xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+          <p:nvGraphicFramePr><p:cNvPr id="9" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+          <p:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></p:xfrm>
+          <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>
+          <a:tblPr/><a:tblGrid><a:gridCol w="914400"/></a:tblGrid><a:tr h="914400"><a:tc>
+          <a:txBody><a:bodyPr/><a:lstStyle/><a:p><a14:m><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></a14:m></a:p></a:txBody>
+          <a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic>
+        </p:graphicFrame>"#;
+        let text_shape = r#"<p:sp><p:nvSpPr><p:cNvPr id="10" name="Text"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Text</a:t></a:r></a:p></p:txBody></p:sp>"#;
+        for mixed in [false, true] {
+            let choice = if mixed {
+                format!("{}{}{}", text_shape, table, mce_pic("rIdChoice"))
+            } else {
+                table.to_string()
+            };
+            let out = mce_selected_pic_path("a14", &choice);
+            let owner = usize::from(mixed);
+            let SlideElement::Table(table) = &out[owner] else {
+                panic!("equation table")
+            };
+            assert!(table.rows[0].cells[0]
+                .text_body
+                .as_ref()
+                .unwrap()
+                .paragraphs[0]
+                .runs
+                .iter()
+                .any(|run| matches!(run, TextRun::Math { .. })));
+            let value = serde_json::to_value(&out[owner]).unwrap();
+            let preview = &value["mathFallback"];
+            assert_eq!(preview["before"], owner);
+            assert_eq!(preview["after"], owner);
+            assert_eq!(
+                preview["elements"][0]["imagePath"],
+                "ppt/media/fallback.png"
+            );
+            // Recovery content follows its owning group just like the live table.
+            let out = mce_run(&format!(
+                r#"<p:grpSp {}><p:grpSpPr><a:xfrm>
+                     <a:off x="100" y="200"/><a:ext cx="1828800" cy="1828800"/>
+                     <a:chOff x="0" y="0"/><a:chExt cx="914400" cy="914400"/>
+                   </a:xfrm></p:grpSpPr>{}</p:grpSp>"#,
+                ns(),
+                mce_xml("a14", &choice),
+            ));
+            let transformed = serde_json::to_value(&out[owner]).unwrap();
+            let picture = &transformed["mathFallback"]["elements"][0];
+            assert_eq!(picture["x"], 100);
+            assert_eq!(picture["y"], 200);
+            assert_eq!(picture["width"], 1828800);
+        }
+    }
+
+    #[test]
+    fn nested_groups_are_placed_from_the_outermost_inwards() {
+        // A group stretched to twice its width holds a group turned 45 degrees
+        // that holds a picture turned 45 degrees. Each is stretched across its
+        // own turned box, so the picture gets the width of the outer stretch.
+        let group = |xfrm: &str, inner: &str| {
+            format!(
+                r#"<p:grpSp {}><p:grpSpPr>{xfrm}</p:grpSpPr>{inner}</p:grpSp>"#,
+                ns()
+            )
+        };
+        let picture = mce_pic("rIdChoice");
+        let (head, tail) = picture.split_once("<a:xfrm>").expect("picture placement");
+        let (_, tail) = tail.split_once("</a:xfrm>").unwrap();
+        let picture = format!(
+            r#"{head}<a:xfrm rot="2700000"><a:off x="6000" y="12000"/><a:ext cx="32000" cy="10000"/></a:xfrm>{tail}"#
+        );
+        let out = mce_run(&group(
+            r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="100000" cy="50000"/><a:chOff x="-25000" y="-25000"/><a:chExt cx="50000" cy="50000"/></a:xfrm>"#,
+            &group(
+                r#"<a:xfrm rot="2700000"><a:off x="-20000" y="-20000"/><a:ext cx="40000" cy="40000"/><a:chOff x="0" y="0"/><a:chExt cx="40000" cy="40000"/></a:xfrm>"#,
+                &picture,
+            ),
+        ));
+        let [SlideElement::Picture(picture)] = out.as_slice() else {
+            panic!("one picture")
+        };
+        assert_eq!((picture.width, picture.height), (64_000, 10_000));
+        // Centre 5657, -2828 from the middle of the outer group.
+        assert_eq!((picture.x, picture.y), (23_657, 17_172));
+        assert_eq!(picture.rotation, 90.0);
+    }
+
+    fn only_pic_path(out: &[SlideElement]) -> String {
+        let pics: Vec<&String> = out
+            .iter()
+            .filter_map(|e| match e {
+                SlideElement::Picture(p) => Some(&p.image_path),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pics.len(), 1, "expected exactly one Picture, got {out:?}");
+        pics[0].clone()
+    }
+
+    /// ECMA-376 Part 3 §9.3(1) — a `<mc:Choice>` is selected only when EVERY
+    /// namespace in its `Requires` is understood. `unk` is a namespace the pptx
+    /// shape walker has no handler for; although the Choice's `<p:pic>` WOULD
+    /// render, the consumer must NOT select an un-understood Choice — it selects
+    /// the `<mc:Fallback>` instead. The old output-emptiness heuristic wrongly
+    /// kept the Choice because its picture produced output; this pins §9.3.
+    #[test]
+    fn mce_unhandled_choice_selects_fallback_picture() {
+        let out = mce_selected_pic_path("unk", &mce_pic("rIdChoice"));
+        assert_eq!(
+            only_pic_path(&out),
+            "ppt/media/fallback.png",
+            "un-understood Choice must yield the Fallback picture, not the Choice's"
+        );
+    }
+
+    /// §9.3(1) — the drawing-2010 (`a14`) namespace IS understood by the pptx
+    /// shape walker (Word/PowerPoint wrap ordinary `<p:sp>`/`<p:pic>` carrying an
+    /// a14 extension in `<mc:Choice Requires="a14">`, e.g. sample-8's 115 such
+    /// choices). The understood Choice must be selected and its picture kept, the
+    /// Fallback dropped — guarding against a regression on those real slides.
+    #[test]
+    fn mce_understood_a14_choice_selected_over_fallback() {
+        let out = mce_selected_pic_path("a14", &mce_pic("rIdChoice"));
+        assert_eq!(
+            only_pic_path(&out),
+            "ppt/media/choice.png",
+            "understood a14 Choice must be selected, Fallback dropped"
+        );
+    }
+
+    /// §9.3 + the "understood = renderable" contract — `p14`
+    /// (PowerPoint-2010, ink `<p:contentPart>`) is NOT rendered by the shape
+    /// walker, so a `Requires="p14"` Choice must not be selected: the Fallback
+    /// preview picture is drawn instead. (Matches sample-3's ink slides.)
+    #[test]
+    fn mce_ink_p14_contentpart_choice_falls_back_to_picture() {
+        let out = mce_selected_pic_path("p14", r#"<p:contentPart r:id="rIdInk"/>"#);
+        assert_eq!(
+            only_pic_path(&out),
+            "ppt/media/fallback.png",
+            "un-rendered ink Choice must yield the Fallback picture"
+        );
+    }
+
+    /// ECMA-376 §21.1.2.3.5 — a `<p:cNvPr><a:hlinkClick @r:id>` on a shape makes
+    /// the whole shape an EXTERNAL click target; r:id resolves via slide rels.
+    #[test]
+    fn shape_cnv_hlink_click_external_resolves_url() {
+        let mut rels = HashMap::new();
+        rels.insert("rId9".to_string(), "https://example.com/".to_string());
+        let mut zip = zip_with(&[]);
+        let xml = format!(
+            r#"<p:sp {ns}>
+                <p:nvSpPr>
+                  <p:cNvPr id="3" name="Rect"><a:hlinkClick r:id="rId9"/></p:cNvPr>
+                  <p:cNvSpPr/><p:nvPr/>
+                </p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm>
+                  <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+               </p:sp>"#,
+            ns = ns()
+        );
+        let out = run(&xml, &mut zip, &rels);
+        let shape = match &out[0] {
+            SlideElement::Shape(s) => s,
+            _ => panic!("expected a shape element"),
+        };
+        assert_eq!(shape.hyperlink.as_deref(), Some("https://example.com/"));
+        assert!(shape.hyperlink_action.is_none());
+    }
+
+    /// A `<a:hlinkClick action="ppaction://hlinksldjump" r:id>` on a shape is an
+    /// INTERNAL slide jump: `hyperlink` is the resolved internal slide part and
+    /// `hyperlink_action` carries the raw ppaction verb. ECMA-376 §21.1.2.3.5.
+    #[test]
+    fn shape_cnv_hlink_click_internal_slidejump() {
+        let mut rels = HashMap::new();
+        rels.insert("rId3".to_string(), "../slides/slide3.xml".to_string());
+        let mut zip = zip_with(&[]);
+        let xml = format!(
+            r#"<p:sp {ns}>
+                <p:nvSpPr>
+                  <p:cNvPr id="4" name="Btn"><a:hlinkClick action="ppaction://hlinksldjump" r:id="rId3"/></p:cNvPr>
+                  <p:cNvSpPr/><p:nvPr/>
+                </p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm>
+                  <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+               </p:sp>"#,
+            ns = ns()
+        );
+        let out = run(&xml, &mut zip, &rels);
+        let shape = match &out[0] {
+            SlideElement::Shape(s) => s,
+            _ => panic!("expected a shape element"),
+        };
+        assert_eq!(shape.hyperlink.as_deref(), Some("../slides/slide3.xml"));
+        assert_eq!(
+            shape.hyperlink_action.as_deref(),
+            Some("ppaction://hlinksldjump")
+        );
+    }
+
+    /// A shape with no cNvPr hlinkClick has both hyperlink fields None.
+    #[test]
+    fn shape_cnv_without_hlink_click_is_none() {
+        let rels = HashMap::new();
+        let mut zip = zip_with(&[]);
+        let xml = format!(
+            r#"<p:sp {ns}>
+                <p:nvSpPr><p:cNvPr id="5" name="Plain"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm>
+                  <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+               </p:sp>"#,
+            ns = ns()
+        );
+        let out = run(&xml, &mut zip, &rels);
+        let shape = match &out[0] {
+            SlideElement::Shape(s) => s,
+            _ => panic!("expected a shape element"),
+        };
+        assert!(shape.hyperlink.is_none());
+        assert!(shape.hyperlink_action.is_none());
+    }
+}
+
+#[cfg(test)]
 mod style_ref_tests {
     use super::*;
     use crate::master::LayoutPlaceholders;
