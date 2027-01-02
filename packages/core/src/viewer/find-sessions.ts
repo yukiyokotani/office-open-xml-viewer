@@ -57,6 +57,14 @@ export abstract class FindCursor<Match, Location> {
 
   engage(): void { this._engaged = !this._disposed; }
 
+  /** Undo {@link engage} for a search that failed, unless the matches of an
+   *  earlier one are still shown. */
+  disengage(): void {
+    if (this._matches.length > 0) return;
+    this._engaged = false;
+    this._releaseUnused();
+  }
+
   matches(): FindMatch<Location>[] {
     return this._matches.map((_, index) => this._publicAt(index) as FindMatch<Location>);
   }
@@ -68,7 +76,7 @@ export abstract class FindCursor<Match, Location> {
   /** Drop this session's matches, position and pending request. */
   clear(): void {
     this._drop(true);
-    if (!this.anyEngaged) this._root._release();
+    this._releaseUnused();
   }
 
   /** Drop the matches and the position of every session. A request that is
@@ -112,6 +120,8 @@ export abstract class FindCursor<Match, Location> {
     return out;
   }
 
+  private _releaseUnused(): void { if (!this.anyEngaged) this._root._release(); }
+
   private _move(step: (active: number, count: number) => number): FindMatch<Location> | null {
     this._active = step(this._active, this._matches.length);
     const match = this._publicAt(this._active);
@@ -123,9 +133,8 @@ export abstract class FindCursor<Match, Location> {
     this._scan++;
     this._matches = [];
     this._active = -1;
-    if (!cancel) return;
-    this._request++;
     this._engaged = false;
+    if (cancel) this._request++;
   }
 }
 

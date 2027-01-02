@@ -18,7 +18,7 @@ export interface EvalCtx {
   sheetName?: string;
   /** The other sheets that the formulas name, with the cached values in `ranges`.
    *  Anything else of other sheets is unsupported. */
-  sheets?: readonly { name: string; ranges: readonly WorksheetCellRange[]; cells: readonly Cell[] }[];
+  sheets?: readonly { name: string; ranges: readonly WorksheetCellRange[]; cells: readonly Cell[]; areas?: string }[];
   /** What structured references need of the sheet's tables. The parser sends
    *  the names beside the public model. */
   tables?: readonly FormulaTable[];

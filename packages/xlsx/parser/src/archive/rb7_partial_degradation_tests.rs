@@ -3,7 +3,6 @@
 //! carrying a part-tagged `parseError`, so the other sheets stay openable.
 use super::*;
 use crate::package::write_test_content_types;
-use crate::sheet::parse_sheet_model_with;
 use crate::workbook::{parse_xlsx_inner, parse_xlsx_inner_with_limits};
 use crate::worksheet::parse_worksheet;
 use crate::{
@@ -1306,11 +1305,38 @@ fn conditional_formatting_takes_the_cached_values_of_the_sheets_it_names() {
             Some(data),
         ))
     };
+    // The worksheet lists only the areas.
     let model = parse("data!A:D");
-    let sheets = &model["formulaSheets"];
-    assert_eq!(sheets.as_array().unwrap().len(), 1);
-    assert_eq!(sheets[0]["name"], "Data");
-    let cells = sheets[0]["cells"].as_array().unwrap();
+    assert_eq!(
+        model["formulaSheets"],
+        serde_json::json!([{"name": "Data", "ranges": [{"top": 1, "left": 1, "bottom": 1_048_576, "right": 4}]}])
+    );
+    assert_eq!(model["activeFilters"][0]["bottom"], 9);
+    let model = parse("Data!$B$1:$C$3");
+    assert_eq!(model["formulaSheets"][0]["ranges"][0]["bottom"], 3);
+    // The sheet itself and an unknown one are not listed.
+    for range in ["Sheet1!A:A", "Missing!A:A", "A:A"] {
+        assert!(parse(range).get("formulaSheets").is_none());
+    }
+
+    let open = |data: &str, total: Option<u64>| {
+        let bytes = build_chart_workbook(sheet_xml, chart, Some(data));
+        XlsxArchive::new(bytes, None, total, None).unwrap()
+    };
+    let read =
+        |archive: &mut XlsxArchive, area: [u32; 4], all: bool, cells: usize, text_bytes: usize| {
+            let answer = archive.formula_cells("Data", &area, all, cells, text_bytes);
+            serde_json::from_slice::<serde_json::Value>(&answer.unwrap()).unwrap()
+        };
+    let columns = [1, 1, 1_048_576, 4];
+    let mut archive = open(data, None);
+    let answer = read(&mut archive, columns, false, 9, 9);
+    let declared = archive.archive.usage().declared_inflated_bytes;
+    assert_eq!(
+        (&answer["textBytes"], &answer["all"]),
+        (&1.into(), &false.into())
+    );
+    let cells = answer["cells"].as_array().unwrap();
     let places: Vec<_> = cells
         .iter()
         .map(|cell| (cell["row"].as_u64(), cell["col"].as_u64()))
@@ -1325,49 +1351,50 @@ fn conditional_formatting_takes_the_cached_values_of_the_sheets_it_names() {
     assert_eq!(cells[1]["value"]["bool"], true);
     assert_eq!(cells[2]["value"]["error"], "#N/A");
     assert_eq!(cells[3]["value"]["text"], "x");
-    assert_eq!(model["activeFilters"][0]["bottom"], 9);
-    // Only the cells that it names.
-    let model = parse("Data!$B$1:$C$3");
-    let sheet = &model["formulaSheets"][0];
-    assert_eq!(sheet["cells"].as_array().unwrap().len(), 2);
-    assert_eq!(sheet["ranges"][0]["bottom"], 3);
-    // A named sheet that the package has no room for is left out, and nothing fails.
-    let data_bytes =
-        build_chart_workbook(&sheet_xml.replace("FORMULA", "Data!A:D"), chart, Some(data));
-    let limited = |bytes: &[u8], total: Option<u64>| {
-        let mut zip = XlsxZip::open_package(bytes.to_vec(), None, total, None, None).unwrap();
-        let (sheet, used) = zip
-            .run_operation("parse-sheet", |zip| {
-                let shared = WorkbookShared::load(zip)?;
-                let (sheet, _) = parse_sheet_model_with(zip, &shared, 0, "Sheet1")?;
-                Ok((sheet, zip.usage()))
-            })
-            .unwrap();
-        (
-            sheet.rows.len(),
-            sheet.formula_sheets.len(),
-            used.declared_inflated_bytes,
-        )
-    };
-    let (_, sheets, declared) = limited(&data_bytes, None);
-    assert_eq!(sheets, 1);
-    assert_eq!(limited(&data_bytes, Some(declared)).1, 1);
-    let (rows, sheets, _) = limited(&data_bytes, Some(declared - 1));
-    assert_eq!((rows, sheets), (1, 0));
+    // Only the cells of the areas, or all of them if there is room.
+    let named = [1, 2, 3, 3];
+    for (all, cells, bytes, expected, got_all) in [
+        (false, 2, 0, 2, false),
+        (true, 4, 1, 4, true),
+        (true, 3, 1, 2, false),
+        (true, 4, 0, 2, false),
+    ] {
+        let answer = read(&mut archive, named, all, cells, bytes);
+        assert_eq!(answer["cells"].as_array().unwrap().len(), expected);
+        assert_eq!(answer["all"], got_all);
+    }
+    for (all, cells, bytes, ranges) in [
+        (false, 1, 0, named),
+        (true, 1, 9, named),
+        (true, 9, 0, columns),
+    ] {
+        let answer = read(&mut archive, ranges, all, cells, bytes);
+        assert!(answer.is_object() && answer.get("cells").is_none());
+    }
+    // While a worksheet is read it counts towards that operation.
+    archive.open_sheet_cursor_inner(0, "Sheet1").unwrap();
+    assert_eq!(
+        read(&mut archive, named, false, 2, 0)["cells"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    archive.cancel_sheet_cursor();
+    // A sheet that the package has no room for is not read, and nothing fails.
+    assert!(read(&mut open(data, Some(declared)), columns, false, 9, 9).is_object());
+    let mut archive = open(data, Some(declared - 1));
+    assert!(read(&mut archive, columns, false, 9, 9).is_null());
+    archive.archive.assert_healthy().unwrap();
     // Nothing far behind the last named row is read.
     let more: String = (4..5000)
         .map(|row| format!("<row r=\"{row}\"><c r=\"A{row}\"><v>1</v></c></row>"))
         .collect();
     let broken = data.replace("</sheetData>", &format!("{more}</wrong>"));
-    for (range, sheets) in [("Data!$A$1:$B$3", 1), ("Data!$A$1:$B$5000", 0)] {
-        let bytes =
-            build_chart_workbook(&sheet_xml.replace("FORMULA", range), chart, Some(&broken));
-        let (rows, sent, _) = limited(&bytes, None);
-        assert_eq!((rows, sent), (1, sheets));
-    }
-    // The sheet itself and an unknown one are not sent.
-    for range in ["Sheet1!A:A", "Missing!A:A", "A:A"] {
-        assert!(parse(range).get("formulaSheets").is_none());
+    let mut archive = open(&broken, None);
+    assert!(read(&mut archive, [1, 1, 3, 2], false, 9, 9).is_object());
+    for (ranges, all) in [([1, 1, 5000, 2], false), ([1, 1, 3, 2], true)] {
+        assert!(read(&mut archive, ranges, all, 9999, 9).is_null());
     }
 }
 

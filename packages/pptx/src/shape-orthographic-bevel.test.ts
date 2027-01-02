@@ -128,6 +128,32 @@ describe.skipIf(!existsSync(chromium.executablePath()))('shape bevel and camera 
       expect(Math.abs(shaded[channel] - fill[channel] / 2)).toBeLessThanOrEqual(1);
   });
 
+  it.each([0, 127_000])('projects a body larger than the area limit (extrusion %d)', async (extrusionH) => {
+    // 4800 x 4800 device pixels at dpr 4; only its corner is on the slide.
+    const shape: ShapeElement = { ...orthographicBeveledShape(), geometry: 'rect',
+      x: -900 * 9525, y: -900 * 9525, width: 1200 * 9525, height: 1200 * 9525,
+      sp3d: { extrusionH }, scene3d: { camera: { prst: 'perspectiveRelaxed' } } } as ShapeElement;
+    const [flat, small, large] = [await render({ ...shape, scene3d: undefined, sp3d: undefined }),
+      await render(shape), await render(shape, 400, 1, 400, 4)];
+    let moved = 0, different = 0;
+    for (let y = 2; y < 400; y += 4) for (let x = 2; x < 400; x += 4) {
+      const at = (y * 400 + x) * 4, scaled = (y * 4 * 1600 + x * 4) * 4;
+      if (small[at] !== flat[at]) moved++;
+      if (Math.abs(small[at] - large[scaled]) > 8) different++;
+    }
+    expect(moved).toBeGreaterThan(100);
+    expect(different).toBeLessThan(moved / 10);
+  });
+
+  it('draws a shape flat whose extrusion no canvas can hold', async () => {
+    const shape: ShapeElement = { ...orthographicBeveledShape(), geometry: 'rect',
+      sp3d: { extrusionH: 27_273_042_316_900 },
+      scene3d: { camera: { prst: 'perspectiveRelaxed' } } } as ShapeElement;
+    const data = await render(shape);
+    expect(pixel(data, 144, 144)).toEqual([68, 114, 196]);
+    expect(pixel(data, 20, 20)).toEqual([255, 255, 255]);
+  });
+
   it('keeps an outline covered that a later path fills over', async () => {
     const box = (from: number, to: number) => [
       { cmd: 'moveTo', x: from, y: 0 }, { cmd: 'lineTo', x: to, y: 0 },

@@ -69,11 +69,13 @@ describe('XlsxFindController.find', () => {
     expect(asked).toEqual(['0.3', '0.33']);
   });
 
-  it("takes a cell's matches from the first of its texts that has any", async () => {
-    const shown: FindCell = { ...cell(1, 1, '0.6666666666'), alternates: () => ['0.67'] };
+  it("takes each term's matches from the first text of the cell that has any", async () => {
+    const shown: FindCell = { ...cell(1, 1, '0.6666666666'), alternates: () => ['0.66667', '0.67'] };
     const c = controllerFor([{ name: 'S', cells: [shown] }]);
-    expect((await c.find(['0.67', '0.6'])).map((m) => m.text)).toEqual(['0.6']);
+    expect((await c.find(['0.67', '0.6'])).map((m) => [m.text, m.term])).toEqual([['0.6', 1], ['0.67', 0]]);
     expect((await c.find('0.67')).map((m) => m.text)).toEqual(['0.67']);
+    // A term that a longer match covers is not looked for in another text.
+    expect((await c.find(['0.6666666666', '0.6'])).map((m) => m.term)).toEqual([0]);
   });
 
   it('commits only the latest overlapping search', async () => {
@@ -549,8 +551,9 @@ describe('the cost of a search', () => {
       }
       return best;
     };
-    ask(1024); // warm up
-    const [small, , large] = [8192, 16_384, 32_768].map(ask);
+    // `General"…"` of the longest code that is read (1024 characters).
+    ask(1015); // warm up
+    const [small, , large] = [254, 508, 1015].map(ask);
     // Four times the literals: about four times the work, where a scan of
     // the literals per query character took sixteen times (and seconds).
     expect(large).toBeLessThan(8 * small + 50);

@@ -12,9 +12,10 @@ afterEach(() => {
 
 const findHighlightColors = { match: 'plain', active: 'active' };
 
-/** One sheet with 'alpha beta' in A1 and A2. */
-function workbook(): XlsxWorkbook {
-  const sheets = ['A'].map((name) => ({
+/** Sheets with 'alpha beta' in A1 and A2, hidden where `hidden` says so. */
+function workbook(hidden: readonly boolean[] = [false]): XlsxWorkbook {
+  const sheetNames = hidden.map((_, sheet) => String.fromCharCode(65 + sheet));
+  const sheets = sheetNames.map((name) => ({
     name, colWidths: {}, rowHeights: {}, defaultColWidth: 64, defaultRowHeight: 20, mergeCells: [],
     freezeRows: 0, freezeCols: 0, conditionalFormats: [], charts: [], images: [], shapeGroups: [],
     rows: [1, 2].map((index) => ({
@@ -23,10 +24,10 @@ function workbook(): XlsxWorkbook {
   }) as unknown as Worksheet);
   return {
     mode: 'main',
-    sheetNames: ['A'],
-    sheetCount: 1,
+    sheetNames,
+    sheetCount: sheetNames.length,
     tabColors: [],
-    isHidden: () => false,
+    isHidden: (sheet: number) => hidden[sheet],
     acquireWorksheetLease: async (sheet: number) => ({ worksheet: sheets[sheet], release: vi.fn() }),
     acquireWorksheetPreviewLease: async (sheet: number) => ({
       worksheet: sheets[sheet], release: vi.fn(), partial: false, completion: Promise.resolve(sheets[sheet]),
@@ -38,7 +39,9 @@ function workbook(): XlsxWorkbook {
 }
 
 /** Load a workbook into a viewer whose painting is replaced by doubles. */
-async function fixture(viewer: XlsxViewer | XlsxSheetViewer): Promise<FindSessionFixture> {
+async function fixture(
+  viewer: XlsxViewer | XlsxSheetViewer, hidden?: readonly boolean[],
+): Promise<FindSessionFixture> {
   const engine = ((viewer as unknown as { engine?: unknown }).engine ?? viewer) as Record<string, unknown> & {
     finder: { host: { overlayHost: { find: FakeEl } } };
   };
@@ -55,7 +58,7 @@ async function fixture(viewer: XlsxViewer | XlsxSheetViewer): Promise<FindSessio
     element.clientHeight = 600;
   }
   const load = async () => {
-    vi.spyOn(XlsxWorkbook, loadXlsxSheetSource).mockResolvedValue(workbook());
+    vi.spyOn(XlsxWorkbook, loadXlsxSheetSource).mockResolvedValue(workbook(hidden));
     await viewer.load(new ArrayBuffer(0));
   };
   await load();
@@ -67,18 +70,31 @@ async function fixture(viewer: XlsxViewer | XlsxSheetViewer): Promise<FindSessio
 }
 
 const open = {
-  XlsxViewer: () => {
+  XlsxViewer: (hidden?: readonly boolean[]) => {
     installDom();
-    return fixture(new XlsxViewer(makeContainer() as unknown as HTMLElement, { findHighlightColors }));
+    return fixture(new XlsxViewer(makeContainer() as unknown as HTMLElement, { findHighlightColors }), hidden);
   },
-  XlsxSheetViewer: () => {
+  XlsxSheetViewer: (hidden?: readonly boolean[]) => {
     installDom();
     const parent = makeContainer();
     const canvas = makeEl('canvas');
     parent.appendChild(canvas);
-    return fixture(new XlsxSheetViewer(canvas as unknown as HTMLCanvasElement, { findHighlightColors }));
+    return fixture(new XlsxSheetViewer(canvas as unknown as HTMLCanvasElement, { findHighlightColors }), hidden);
   },
 };
+
+it('lets go of a borrowed workbook with the viewer, whoever keeps a session', async () => {
+  installDom();
+  const source = workbook();
+  const viewer = XlsxViewer.fromWorkbook(makeContainer() as unknown as HTMLElement, source);
+  const session = viewer.createFindSession();
+  await session.find('alpha');
+  const { finder } = viewer as unknown as { finder: { searchedWorkbook: unknown; host: { workbook(): unknown } } };
+  expect(finder.searchedWorkbook).toBe(source);
+  viewer.destroy();
+  expect([finder.searchedWorkbook, finder.host.workbook()]).toEqual([null, null]);
+  expect(await session.find('alpha')).toEqual([]);
+});
 
 describe.each(['XlsxViewer', 'XlsxSheetViewer'] as const)('find sessions in %s', (name) => {
   findSessionContract(async () => ({ ...await open[name](), closedAfterDestroy: name === 'XlsxSheetViewer' }));
@@ -93,6 +109,33 @@ describe.each(['XlsxViewer', 'XlsxSheetViewer'] as const)('find sessions in %s',
     // The second match of A1 is the active one: the cell is, whatever its colour.
     expect(await session.next()).toMatchObject({ matchIndex: 1, term: 0, color: 'blue' });
     expect(boxes()).toEqual(['red', 'plain', 'plain', 'active']);
+    viewer.destroy();
+  });
+
+  it('leaves hidden sheets out of every session while they are skipped', async () => {
+    const { viewer, boxes } = await open[name]([false, true, false]);
+    const xlsx = viewer as unknown as XlsxViewer;
+    const session = xlsx.createFindSession();
+    const sheets = async () => Promise.all([xlsx.findText('alpha'), session.find('beta')])
+      .then((found) => found.map((matches) => [...new Set(matches.map((match) => match.location.sheet))]));
+    expect(await sheets()).toEqual([[0, 1, 2], [0, 1, 2]]);
+    await xlsx.setHiddenSheetMode('dim');
+    expect(boxes()).toHaveLength(4);
+    await xlsx.setHiddenSheetMode('skip');
+    expect(boxes()).toEqual([]);
+    expect(await xlsx.findNext()).toBeNull();
+    expect(await sheets()).toEqual([[0, 2], [0, 2]]);
+    expect(boxes()).toHaveLength(4);
+    await xlsx.setHiddenSheetMode('show');
+    expect(boxes()).toEqual([]);
+    expect(await sheets()).toEqual([[0, 1, 2], [0, 1, 2]]);
+    viewer.destroy();
+  });
+
+  it('searches a workbook whose sheets are all hidden', async () => {
+    const { viewer } = await open[name]([true, true]);
+    await (viewer as unknown as XlsxViewer).setHiddenSheetMode('skip');
+    expect(await viewer.findText('alpha')).toHaveLength(4);
     viewer.destroy();
   });
 });

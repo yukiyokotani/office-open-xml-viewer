@@ -1,7 +1,9 @@
 //! `XlsxArchive`, the stateful WASM handle over one opened workbook, and its
 //! worksheet cursor session.
 
-use crate::formula_sources::load_formula_sheets;
+use crate::formula_sources::{
+    name_formula_sheets, read_formula_cells, FormulaCellsRequest, NO_ROOM,
+};
 use crate::package::XlsxZip;
 use crate::shared_strings::mark_rows_run_colors;
 use crate::sheet::{
@@ -221,7 +223,7 @@ fn serialize_cursor_finished(
         worksheet: Worksheet,
     }
     let limit = HardResourceLimitKind::WorksheetJsonBytes.limit(HARD_MAX_XLSX_WORKSHEET_JSON_BYTES);
-    // A worksheet never fails for the cells of others that its formulas name;
+    // A worksheet never fails for what its formulas name of others;
     // the envelope takes less than 64 bytes.
     if !worksheet.formula_sheets.is_empty() && measure_json(&worksheet)?.json_bytes + 64 > limit {
         worksheet.formula_sheets.clear();
@@ -703,8 +705,8 @@ impl XlsxArchive {
                         current_index,
                         active.preview_parts.take(),
                     )?;
-                    // A preview paints no formula rule, so only this reads them.
-                    load_formula_sheets(zip, shared, &active.name, &mut worksheet);
+                    // A preview paints no formula rule, so only this lists them.
+                    name_formula_sheets(shared, &active.name, &mut worksheet);
                     // Ancillary parsers intentionally degrade malformed parts to
                     // placeholders, but a resource-limit violation is terminal
                     // for the package operation and must never be downgraded.
@@ -856,6 +858,54 @@ impl XlsxArchive {
                 .run_operation("extract-image", |zip| read_zip_bytes(zip, path))
         };
         result.map_err(|error| JsValue::from_str(&error))
+    }
+
+    /// The cached values of a sheet that the conditional-formatting formulas of
+    /// another one need (`FormulaCellsRequest`), as JSON. `ranges` has four numbers
+    /// for each area.
+    pub fn formula_cells(
+        &mut self,
+        name: &str,
+        ranges: &[u32],
+        all: bool,
+        cells: usize,
+        text_bytes: usize,
+    ) -> Result<Vec<u8>, JsValue> {
+        self.read_formula_cells(&FormulaCellsRequest {
+            name,
+            ranges: ranges.as_chunks().0,
+            all,
+            cells,
+            text_bytes,
+        })
+        .map_err(|error| JsValue::from_str(&error))
+    }
+
+    fn read_formula_cells(&mut self, request: &FormulaCellsRequest) -> Result<Vec<u8>, String> {
+        let shared = &mut self.shared;
+        let mut read = |zip: &mut XlsxZip| {
+            if shared.is_none() {
+                *shared = Some(WorkbookShared::load(zip)?);
+            }
+            let shared = shared.as_ref().expect("shared loaded above");
+            let cells = read_formula_cells(zip, shared, request);
+            zip.assert_healthy()?;
+            Ok(serialize_json_with_limit(
+                &cells,
+                None,
+                HardResourceLimitKind::WorksheetJsonBytes,
+                None,
+                HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+                "",
+            )
+            .unwrap_or_else(|_| NO_ROOM.into()))
+        };
+        if self.active_worksheet.is_some() {
+            // As in `extract_image`: charge the active cursor's operation.
+            read(&mut self.archive)
+        } else {
+            self.archive.run_operation("formula-cells", read)
+        }
     }
 
     /// Whether `path` names a picture part: a part whose OPC content type

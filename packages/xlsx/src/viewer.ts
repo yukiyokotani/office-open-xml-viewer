@@ -316,8 +316,9 @@ export interface XlsxSheetViewerOptions extends LoadOptions {
    * presented:
    * - `'show'` (default): every sheet gets a tab — current behavior.
    * - `'skip'`: hidden/veryHidden sheets get no tab and are jumped over by
-   *   `nextSheet`/`prevSheet` and initial load; absolute indices are unchanged,
-   *   and an explicit `goToSheet(i)` to a hidden sheet is still honored.
+   *   `nextSheet`/`prevSheet`, initial load and find (unless every sheet is
+   *   hidden); absolute indices are unchanged, and an explicit `goToSheet(i)`
+   *   to a hidden sheet is still honored.
    * - `'dim'`: hidden/veryHidden tabs are shown greyed but stay selectable.
    *
    * Named to match the {@link XlsxViewer.hiddenSheetMode} getter and
@@ -952,6 +953,9 @@ class XlsxViewerEngine implements ZoomableViewer {
       sheetCount: () => this.sheetCount,
       worksheet: () => this.currentWorksheet,
       currentSheet: () => this.currentSheet,
+      // With every sheet hidden there is no other one to show instead.
+      skipsSheet: (index) => this._hiddenSheetMode === 'skip' && this.wb?.isHidden(index) === true
+        && this.visibleSheetCount > 0,
       scale: () => this.viewport.scale,
       highlightColors: () => this.opts.findHighlightColors,
       cellRect: (row, col) => this._cellRect(row, col),
@@ -2129,9 +2133,14 @@ class XlsxViewerEngine implements ZoomableViewer {
   /**
    * Switch the hidden-sheet mode at runtime: restyle the tabs and re-render.
    * Entering `'skip'` while on a hidden sheet advances to the nearest visible.
+   * Entering or leaving `'skip'` changes which sheets find may match, so it
+   * clears every search (matches and highlights); call {@link findText} again.
    */
   async setHiddenSheetMode(mode: HiddenSheetMode): Promise<void> {
+    // Find leaves hidden sheets out in 'skip' only, as PPTX does with slides.
+    if ((this._hiddenSheetMode === 'skip') !== (mode === 'skip')) this.finder.invalidate();
     this._hiddenSheetMode = mode;
+    this.finder.updateOverlay();
     this.buildTabs();
     if (mode === 'skip' && this.wb && this.wb.isHidden(this.currentSheet)) {
       await this.showSheet(
@@ -2180,18 +2189,19 @@ class XlsxViewerEngine implements ZoomableViewer {
   }
 
   /**
-   * IX2 — find every occurrence of `query` across every sheet and highlight the
-   * matched cells. Returns every match in document order (sheet ascending, then
+   * IX2 — find every occurrence of `query` across every sheet (without the
+   * hidden ones while `hiddenSheetMode` is `'skip'`) and highlight the matched
+   * cells. Returns every match in document order (sheet ascending, then
    * row-major within a sheet), each tagged with its
    * `{ sheet, sheetName, ref, row, col }`. A cell is the search unit: search
    * runs over each cell's *rendered* display text (number formats, dates, rich
    * text flattened), so a query matches what the grid shows. Case-insensitive by
    * default; pass `{ caseSensitive: true }` for an exact match. An empty query
    * clears the find.
-   * With several terms, a cell whose display has shorter number forms is
-   * searched in its full text first, and its matches come from the first of
-   * those texts that has any match: with 0.6666666666 shown as 0.67,
-   * `['0.67', '0.6']` finds only 0.6.
+   * A cell whose display has shorter number forms is searched in its full text
+   * first, and the matches of each term come from the first of those texts that
+   * has any: with 0.6666666666 shown as 0.67, `['0.67', '0.6']` finds 0.6 in
+   * the full text and 0.67 in the shown one.
    */
   async findText(
     query: FindQuery,

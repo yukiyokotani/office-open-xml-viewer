@@ -15,15 +15,19 @@ mod color;
 mod comments;
 mod conditional_format;
 mod drawing;
+mod drawing_style;
 #[cfg(test)]
 mod finite_worksheet_policy_tests;
 mod formula_sources;
 mod markdown;
+mod ole_object;
 mod package;
 mod pivot;
 #[cfg(test)]
 mod pivot_metadata_tests;
 mod rels;
+mod shape;
+mod shape_text;
 mod shared_formula;
 mod shared_strings;
 mod sheet;
