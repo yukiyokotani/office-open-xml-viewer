@@ -1234,7 +1234,7 @@ file without uploading it.
 | | Chart data labels (radar charts included) and trendlines (linear, exponential, logarithmic, power and polynomial with equation and R²; moving average) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
 | | Charts (stock — high-low-close and open-high-low-close, with high-low lines and up/down bars) | ✅ |
-| | SmartArt (renders the PowerPoint-saved drawing layout `dsp:drawing`, or a staged fallback to a text list when no drawing part is present; no native diagram layout engine) | ✅ |
+| | SmartArt (renders the PowerPoint-saved drawing layout `dsp:drawing`, or a staged fallback to a text list when the drawing part is missing or empty; no native diagram layout engine) | ✅ |
 | | OLE embedded objects (`p:oleObj` — the baked preview `p:pic` is drawn; the embedded app is not run) | ✅ |
 | | Video / audio (poster + interactive playback) | ✅ |
 | | Ink / handwriting (`p:contentPart`, raster fallback) | ✅ |

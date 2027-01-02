@@ -35,6 +35,13 @@ the corresponding minor release.
   Such a phrase is still missed in stacked text and in lines with right-to-left
   text.
 
+### Fixes
+
+- **PowerPoint: blank SmartArt:** a SmartArt graphic whose saved drawing holds no
+  shape, as some producers write it, was drawn as nothing. Its text
+  now shows as a list, as for SmartArt without a saved drawing (#3244, thanks to
+  @isCopyman).
+
 ## 0.92.2 — 2027-01-02
 
 Compatible patch release. No migration is required.
