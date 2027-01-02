@@ -1529,7 +1529,7 @@ export function textRouteOrdinalTableSize(service: TextLayoutService): number | 
 }
 
 /** Library resource policy: a prefix of up to this many UTF-16 units is
- * measured from the start of its span. A longer one (no Office line holds
+ * measured from the start of its span. A longer one (no real line holds
  * it) is measured from a boundary at most {@link PREFIX_WINDOW_UNITS} back,
  * which keeps the work linear in the length of the span. */
 const WHOLE_PREFIX_UNITS = 1024;
