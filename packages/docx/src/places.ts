@@ -1,4 +1,4 @@
-import { resolveTextQuote, type MarkStatus, type MatchRunSlice } from '@silurus/ooxml-core';
+import { textQuoteResolver, type MarkStatus, type MatchRunSlice } from '@silurus/ooxml-core';
 import type { LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
 import { layoutOptionsForRender, type LayoutRenderSelectionInput } from './layout/options.js';
@@ -158,6 +158,10 @@ export function locateDocxPlaces(
     return known.filter(({ pieces }) => [...pieces.keys()].some((key) => key.startsWith(prefix)));
   });
   const texts = shownTexts(layout, pageCount, new Set(candidates.flat()));
+  // One per paragraph, for all of its quotes.
+  const resolvers = new Map([...texts].map(([container, shown]) => [
+    container, (shown.length > 0 ? shown : [[]]).map((fragments) => ({ fragments, resolve: textQuoteResolver(fragments) })),
+  ] as const));
 
   const pageRuns = new Map<number, DocxTextRunInfo[]>();
   const visible = ({ unit, runIndex }: Fragment, { start, end }: MatchRunSlice): boolean => {
@@ -178,9 +182,8 @@ export function locateDocxPlaces(
     if (!place.quote && containers.length > 1) return without('ambiguous');
 
     const qualified = containers.flatMap((container) => {
-      const shown = texts.get(container)!;
-      const resolved = (shown.length > 0 ? shown : [[]]).map((fragments) => ({
-        fragments, slices: resolveTextQuote(fragments, place.quote),
+      const resolved = resolvers.get(container)!.map(({ fragments, resolve }) => ({
+        fragments, slices: resolve(place.quote),
       })).filter(({ slices }) => slices !== 'not-found');
       return resolved.length > 0 ? [resolved] : [];
     });
