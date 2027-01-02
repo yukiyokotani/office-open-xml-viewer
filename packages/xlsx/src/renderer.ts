@@ -601,6 +601,12 @@ function renderQuadrant(
       // Cull against the (un-mirrored) clip band — visibility is preserved
       // by the mirror, so the LTR test is correct for both directions.
       const key = `${rowIndex}:${colIndex}`;
+      // Of a row or column that is here for a merge only the anchors are painted, and
+      // of these not the ones that are hidden as a whole. It may be a hidden one.
+      if (ci < ownCol || ri < ownRow) {
+        const merge = mergeAnchorMap.get(key);
+        if (!merge || merge.totalW === 0 || merge.totalH === 0) continue;
+      }
       if (mergeSkipSet.has(key)) {
         // A covered cell is painted (by its anchor or the pre-pass) only
         // where its own band reaches the clip.
@@ -625,7 +631,7 @@ function renderQuadrant(
         continue;
       }
       // On a page a cell outside gives only its text, and no line.
-      leftNeighbourCulled = page !== undefined && horizontallyOutside;
+      leftNeighbourCulled = page !== undefined && (horizontallyOutside || ci < ownCol);
       // Mirror the cell's canvas x for RTL. Uses the *full* drawn width
       // (merge span included) so the rect lands at the correct mirror band.
       const cx = mirrorX(ltrCx, cellW);
@@ -1549,7 +1555,7 @@ export function paintSheetFrame(
   const overflowOverscan = selections?.widen(textOverscan, overflowRows, visibleStartCol, visibleEndCol) ?? textOverscan;
   // The frozen pane has the same rule on its own fixed band:
   // only values to its right can reach it, through leftward or centred spill.
-  const frozenOverflowOverscan = freezeCols > 0
+  const frozenTextOverscan = freezeCols > 0
     ? virtualizedTextOverflowOverscan(
       ctx,
       worksheet,
@@ -1565,9 +1571,11 @@ export function paintSheetFrame(
       leadCols.first,
       freezeCols,
       cs,
-      worksheet.rightToLeft === true, cjkFallback, regionalFormat
+      worksheet.rightToLeft === true, cjkFallback, regionalFormat, selections?.width
     )
     : { startCol: leadCols.first, endCol: 0, anchorKeys: new Set<string>() };
+  const frozenOverflowOverscan = (freezeCols > 0
+    && selections?.widen(frozenTextOverscan, overflowRows, leadCols.first, freezeCols)) || frozenTextOverscan;
   // Nothing stands left of frozen columns, but something may left of repeated ones.
   const frozenStartCol = frozenOverflowOverscan.startCol;
   const renderFrozenColBands = frozenOverflowOverscan.endCol > freezeCols || frozenStartCol < leadCols.first
@@ -1649,7 +1657,8 @@ export function paintSheetFrame(
       ownerShiftX: scrollPaneOrigin - frozenPaneOrigin,
     },
     firstViewportCol: frozenColIndices[0] ?? leadCols.first,
-    selectionLastCol: freezeCols,
+    selectionWidth: selections?.width,
+    selectionLastCol: page ? Number.POSITIVE_INFINITY : freezeCols,
   };
 
   // ── Q1: frozen rows × frozen cols ───────────────────────────

@@ -160,6 +160,30 @@ describe.skipIf(!skia)('a printed page', () => {
     }
   });
 
+  it('paints only the merge of a hidden row or column in which it begins', () => {
+    const sheets = {
+      column: sheet([[1, 2, 'M', RED], [2, 2, LONG, BOXED], [3, 2, null, RED], [3, 5, null]], {
+        mergeCells: [{ top: 1, left: 2, bottom: 1, right: 5 }, { top: 4, left: 2, bottom: 5, right: 2 }], colWidths: { 2: 0 },
+      }),
+      row: sheet([[2, 1, 'M', RED], [2, 2, LONG, BOXED], [2, 3, null, BOXED], [5, 3, null]], {
+        mergeCells: [{ top: 2, left: 1, bottom: 5, right: 1 }, { top: 2, left: 3, bottom: 2, right: 4 }], rowHeights: { 2: 0 },
+      }),
+    };
+    const area = print('S!$A$1:$E$5');
+    for (const [name, worksheet] of Object.entries(sheets)) {
+      const { painted: [page] } = pages({ ...worksheet, ...area }, 30);
+      const all = page.ink(-30, -30, page.width, page.height);
+      const merge = name === 'column' ? page.ink(COL, 0, 2 * COL, ROW) : page.ink(0, ROW, COL, 3 * ROW);
+      expect(merge, name).toBe(name === 'column' ? 2 * COL * ROW : 3 * COL * ROW);
+      expect(all, name).toBe(merge);
+    }
+    // The first cell still takes the edge of the one before it.
+    const cells: typeof mixed = [[2, COLS, null, BOXED], [1, 5, 'M'], [2, 7, 'x']];
+    const edge = { mergeCells: [{ top: 2, left: 5, bottom: 2, right: 6 }], colWidths: { 5: 0 } };
+    const second = pages(sheet(cells, edge), 30).painted[1];
+    expect(second.ink(-15, ROW + 15, 30, 1)).toBe(19);
+  });
+
   it('centres text across its whole selection, and draws no line in it', () => {
     const across = (from: number, to: number, value: string): typeof mixed =>
       Array.from({ length: to - from + 1 }, (_, i) => [1, from + i, i === 0 ? value : null, ACROSS]);
@@ -175,6 +199,13 @@ describe.skipIf(!skia)('a printed page', () => {
       const white = (page: ReturnType<typeof paint>, x: number) =>
         [-3, -2, -1, 0, 1, 2, 3].every((d) => page.at(30 + x + d, 30 + 20) === 255);
       const sides = [white(first, COLS * COL), white(first, 0), white(second, 0), white(second, COLS * COL)];
+      // A page that repeats the columns in which the selection begins shows the same of it.
+      const titled = pages(sheet(across(1, 5, 'M'.repeat(40)), { ...print('S!$A$1:$F$2', 'S!$A:$A'), rightToLeft }, GRID)).painted;
+      const inTitle = (page: ReturnType<typeof paint>) => page.ink(rightToLeft ? page.width - COL : 0, 0, COL, ROW);
+      expect(inTitle(titled[0])).toBeGreaterThan(500);
+      expect(inTitle(titled[1])).toBe(inTitle(titled[0]));
+      const joint = rightToLeft ? titled[1].width - COL : COL;
+      expect([-3, -2, -1, 0, 1, 2, 3].map((d) => titled[1].at(joint + d, 20))).toEqual(Array(7).fill(255));
       expect(sides).toEqual(rightToLeft ? [false, true, false, true] : [true, false, true, false]);
     }
   });
