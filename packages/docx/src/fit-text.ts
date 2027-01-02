@@ -35,13 +35,18 @@ function fitTextRegionId(id: number | string | undefined): string {
   return /^[+-]?\d+$/.test(text) ? BigInt(text).toString() : text;
 }
 
+/** Whether the run is to be fitted into a region. A width of zero (or less,
+ * which no producer should write) holds no glyph at any size. §17.3.2.14 does
+ * not say what it means, so the run keeps its own width. */
+const hasFitWidth = (run: FitTextRun): boolean => run.fitTextValTwips !== undefined && run.fitTextValTwips > 0;
+
 /** ECMA-376 §17.3.2.14. `scale` is px-per-pt. */
 export function groupFitTextRegions(runs: FitTextRun[], scale: number): FitTextRegion[] {
   const regions: FitTextRegion[] = [];
 
   for (let start = 0; start < runs.length; ) {
     const first = runs[start];
-    if (first.fitTextValTwips === undefined) {
+    if (!hasFitWidth(first)) {
       start += 1;
       continue;
     }
@@ -50,7 +55,7 @@ export function groupFitTextRegions(runs: FitTextRun[], scale: number): FitTextR
     const id = fitTextRegionId(first.fitTextId);
     while (
       end < runs.length &&
-      runs[end].fitTextValTwips !== undefined &&
+      hasFitWidth(runs[end]) &&
       fitTextRegionId(runs[end].fitTextId) === id
     ) {
       end += 1;
@@ -64,7 +69,7 @@ export function groupFitTextRegions(runs: FitTextRun[], scale: number): FitTextR
       charCount += run.charCount;
     }
 
-    const targetPx = (first.fitTextValTwips / 20) * scale;
+    const targetPx = (first.fitTextValTwips! / 20) * scale;
     // ECMA-376 §17.3.2.14 requires the region to occupy exactly w:val and
     // describes compression as “decreasing the size of each character”.
     // `word-fit-text-inter-character-expansion`: expand a multi-character region
