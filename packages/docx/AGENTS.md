@@ -15,7 +15,7 @@ This file records only DOCX-specific facts.
 
 ```
 packages/docx/
-├── parser/src/          Rust parser (lib.rs, parser.rs, styles.rs, numbering.rs, …)
+├── parser/src/          Rust parser (lib.rs, parser.rs and its modules in parser/, styles.rs, …)
 ├── model/src/           Rust model crate
 ├── src/
 │   ├── index.ts         public API
