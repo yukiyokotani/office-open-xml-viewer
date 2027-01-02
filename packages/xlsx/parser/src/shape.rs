@@ -6,7 +6,7 @@ use crate::drawing::{
 };
 use crate::drawing_style::{
     parse_solid_fill, parse_xlsx_drawingml_fill, resolve_xlsx_fill_ref, resolve_xlsx_line_ref,
-    xlsx_fill_fallback_color, xlsx_line_wire_properties, XlsxSchemeResolver,
+    xlsx_line_wire_properties, XlsxSchemeResolver,
 };
 use crate::shape_text::{parse_tx_body, ThemeLatinFonts};
 use crate::types::*;
@@ -309,7 +309,7 @@ pub(crate) fn collect_shapes(
             if !has_direct_fill && !has_no_fill {
                 fill = style_fill;
             }
-            let fill_color = fill.as_ref().and_then(xlsx_fill_fallback_color);
+            let fill_color = fill.as_ref().and_then(ShapeFill::fallback_color);
 
             // CT_ShapeStyle supplies a complete line recipe. CT_LineProperties
             // is a component-wise cascade: local `a:ln@w`, paint, dash, cap,

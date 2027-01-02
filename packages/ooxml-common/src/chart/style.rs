@@ -176,14 +176,7 @@ pub(super) fn extract_direct_shape_line_from_sp_pr(
             .map(|_| true),
         custom_dash,
         cap: parsed_line.as_ref().and_then(|line| line.cap.clone()),
-        join: parsed_line
-            .as_ref()
-            .and_then(|line| match line.join.as_ref() {
-                Some(crate::line::LineJoin::Round) => Some("round".to_owned()),
-                Some(crate::line::LineJoin::Bevel) => Some("bevel".to_owned()),
-                Some(crate::line::LineJoin::Miter { .. }) => Some("miter".to_owned()),
-                None => None,
-            }),
+        join: parsed_line.as_ref().and_then(|line| line.canvas_join().0),
         compound: parsed_line.and_then(|line| line.compound),
         hidden: no_fill.then_some(true),
         paint_authored,
@@ -1595,7 +1588,7 @@ fn parse_chart_style_element(
     image_source: ChartImageSource,
     chart_ex_role: bool,
 ) -> ChartExElementStyle {
-    use crate::line::{LineDash, LineJoin, LinePaint, LineProperties};
+    use crate::line::{LineDash, LinePaint, LineProperties};
 
     let placeholders: Vec<Option<&str>> = accents
         .map(|values| values.iter().map(Option::as_deref).collect())
@@ -1873,14 +1866,7 @@ fn parse_chart_style_element(
             ),
             _ => None,
         });
-    let line_join = first_line
-        .as_ref()
-        .and_then(|line| match line.join.as_ref() {
-            Some(LineJoin::Round) => Some("round".to_owned()),
-            Some(LineJoin::Bevel) => Some("bevel".to_owned()),
-            Some(LineJoin::Miter { .. }) => Some("miter".to_owned()),
-            None => None,
-        });
+    let line_join = first_line.as_ref().and_then(|line| line.canvas_join().0);
     let (font_size_hpt, font_bold, mut font_color, font_face) =
         extract_chartex_style_text_props(Some(style_node), resolver);
     let direct_font_paint = chart_text_paint([child(style_node, "defRPr")], resolver);

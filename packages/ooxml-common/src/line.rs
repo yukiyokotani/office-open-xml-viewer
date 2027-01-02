@@ -71,7 +71,64 @@ pub struct LineProperties {
     pub tail_end: Option<LineEnd>,
 }
 
+impl LineEnd {
+    /// The `(type, width, length)` of a line end that draws something, with
+    /// the schema's `med` for an absent size; `None` for type `none`.
+    pub fn drawn<T>(&self, end: impl Fn(String, String, String) -> T) -> Option<T> {
+        let kind = self.kind.as_deref().filter(|kind| *kind != "none")?;
+        let size = |value: &Option<String>| value.clone().unwrap_or_else(|| "med".to_owned());
+        Some(end(kind.to_owned(), size(&self.width), size(&self.length)))
+    }
+}
+
 impl LineProperties {
+    /// The cap in the Canvas vocabulary of the wire models (`round`, `square`,
+    /// `butt`); `None` for a value outside ST_LineCap.
+    pub fn canvas_cap(&self) -> Option<String> {
+        let cap = match self.cap.as_deref()? {
+            "rnd" => "round",
+            "sq" => "square",
+            "flat" => "butt",
+            _ => return None,
+        };
+        Some(cap.to_owned())
+    }
+
+    /// The join in the Canvas vocabulary, and the miter limit as a multiple of
+    /// the line width.
+    pub fn canvas_join(&self) -> (Option<String>, Option<f64>) {
+        let (join, limit) = match self.join.as_ref() {
+            Some(LineJoin::Round) => ("round", None),
+            Some(LineJoin::Bevel) => ("bevel", None),
+            Some(LineJoin::Miter { limit }) => ("miter", *limit),
+            None => return (None, None),
+        };
+        (
+            Some(join.to_owned()),
+            limit.map(|value| value as f64 / 100_000.0),
+        )
+    }
+
+    /// The preset dash, unless it is the solid line.
+    pub fn preset_dash(&self) -> Option<String> {
+        match self.dash.as_ref() {
+            Some(LineDash::Preset(Some(value))) if value != "solid" => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    /// The stops of a custom dash, in multiples of the line width
+    /// (CT_DashStop gives them as percentages of it); empty without one.
+    pub fn custom_dash<T>(&self, segment: impl Fn(f64, f64) -> T) -> Vec<T> {
+        match self.dash.as_ref() {
+            Some(LineDash::Custom(stops)) => stops
+                .iter()
+                .map(|stop| segment(stop.dash / 100_000.0, stop.space / 100_000.0))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Overlay authored local properties over a style-matrix recipe. Each
     /// property inherits independently, so a local width does not discard the
     /// recipe's paint/dash and a local `noFill` does suppress its paint.
@@ -392,5 +449,75 @@ mod tests {
             panic!("expected bounded custom dash list");
         };
         assert_eq!(stops.len(), MAX_LINE_DASH_STOPS);
+    }
+
+    #[test]
+    fn projects_a_line_onto_the_wire_vocabulary() {
+        let line = LineProperties {
+            cap: Some("sq".into()),
+            join: Some(LineJoin::Miter {
+                limit: Some(800_000),
+            }),
+            dash: Some(LineDash::Custom(vec![LineDashStop {
+                dash: 300_000.0,
+                space: 100_000.0,
+            }])),
+            ..Default::default()
+        };
+        assert_eq!(line.canvas_cap().as_deref(), Some("square"));
+        assert_eq!(line.canvas_join(), (Some("miter".into()), Some(8.0)));
+        assert_eq!(line.preset_dash(), None);
+        assert_eq!(line.custom_dash(|dash, space| (dash, space)), [(3.0, 1.0)]);
+
+        let empty = LineProperties {
+            cap: Some("other".into()),
+            dash: Some(LineDash::Preset(Some("solid".into()))),
+            ..Default::default()
+        };
+        assert_eq!(empty.canvas_cap(), None);
+        assert_eq!(empty.canvas_join(), (None, None));
+        assert_eq!(empty.preset_dash(), None);
+        assert!(empty.custom_dash(|dash, _| dash).is_empty());
+    }
+
+    #[test]
+    fn a_line_end_without_a_shape_draws_nothing() {
+        let end = |kind: Option<&str>| LineEnd {
+            kind: kind.map(str::to_owned),
+            width: Some("lg".into()),
+            length: None,
+        };
+        let parts = |end: LineEnd| end.drawn(|kind, width, length| [kind, width, length]);
+        assert_eq!(parts(end(None)), None);
+        assert_eq!(parts(end(Some("none"))), None);
+        assert_eq!(
+            parts(end(Some("oval"))),
+            Some(["oval".into(), "lg".into(), "med".into()])
+        );
+    }
+
+    #[test]
+    fn a_gradient_falls_back_to_its_last_visible_stop() {
+        let stops = |colors: &[&str]| -> Vec<crate::fill::GradStop> {
+            colors
+                .iter()
+                .map(|color| crate::fill::GradStop {
+                    position: 0.0,
+                    color: (*color).into(),
+                })
+                .collect()
+        };
+        let color = |colors: &[&str]| {
+            crate::fill::gradient_fallback_color(&stops(colors)).map(str::to_owned)
+        };
+        assert_eq!(
+            color(&["FF0000", "00FF0080", "0000FF00"]).as_deref(),
+            Some("00FF0080")
+        );
+        assert_eq!(
+            color(&["FF000000", "0000FF00"]).as_deref(),
+            Some("0000FF00")
+        );
+        assert_eq!(color(&[]), None);
     }
 }
