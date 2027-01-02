@@ -13,7 +13,7 @@ const MARGINS = { left: 1, right: 2, top: 1, bottom: 1, header: 0.5, footer: 0.2
 /** The box of the ink in pixels of 1/100 inch on A4 (827 by 1169). */
 function inkBox(
   headerFooter: PrintSettings['headerFooter'], more: PrintSettings = {}, images?: Map<string, CanvasImageSource>,
-  counts = (_red: number, _blue: number) => true,
+  counts = (_red: number, _blue: number) => true, opacity = 100,
 ) {
   const printSettings: PrintSettings = { pageSetup: { paperSize: 9 }, pageMargins: MARGINS, headerFooter, ...more };
   const worksheet = {
@@ -34,7 +34,7 @@ function inkBox(
   for (let y = 0; y < 1169; y++) {
     for (let x = 0; x < 827; x++) {
       const at = (y * 827 + x) * 4;
-      if (data[at + 3] < 100 || !counts(data[at], data[at + 2])) continue;
+      if (data[at + 3] < opacity || !counts(data[at], data[at + 2])) continue;
       [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x + 1), Math.max(bottom, y + 1)];
     }
   }
@@ -88,6 +88,23 @@ describe.skipIf(!skia)('headers and footers on paper', () => {
     const before = red('&L&24T\n&8&KFF0000H');
     expect(before).toBe(red('&L&24T&8\n&KFF0000H'));
     expect(before).toBeLessThan(red('&L&24T\n&KFF0000H'));
+  });
+  it('draw lines under and through a text, raise and lower it, and colour it', () => {
+    // The lines are thinner than a pixel.
+    const line = (code: string) => inkBox({ oddHeader: `&L&24${code}H` }, {}, undefined, undefined, 30);
+    const plain = line('');
+    expect(line('&U').bottom).toBeGreaterThan(plain.bottom);
+    expect(line('&E').bottom).toBeGreaterThan(line('&U').bottom);
+    // The line through the middle of the letter is wider than the letter only.
+    expect(line('&S')).toMatchObject({ top: plain.top, bottom: plain.bottom });
+    expect(line('&S').width).toBeGreaterThan(plain.width);
+    // Beside a full letter, so that the line is the same.
+    const red = (code: string) => inkBox({ oddHeader: `&L&24H&KFF0000${code}H` }, {}, undefined, (value) => value > 150);
+    expect(red('&X').bottom).toBeLessThan(red('').bottom);
+    expect(red('&Y').bottom).toBeGreaterThan(red('').bottom);
+    expect(red('&X').height).toBeLessThan(red('').height);
+    const themed = { oddHeader: '&L&24H&K04+000H', __themeColors: { '04+000': '#FF0000' } } as PrintSettings['headerFooter'];
+    expect(inkBox(themed, {}, undefined, (value) => value > 150)).toEqual(red(''));
   });
   it('keep a long text on one line', () => {
     const long = inkBox({ oddHeader: `&L${'H '.repeat(60)}` });

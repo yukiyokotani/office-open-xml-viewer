@@ -19,6 +19,11 @@ fn relationships(list: &[(&str, &str, &str)]) -> String {
 
 /// The settings of a sheet with this odd header and these VML shapes.
 fn load(header: &str, shapes: &str) -> HeaderFooter {
+    load_without(header, shapes, "")
+}
+
+/// As [`load`], from an archive without the part `missing`.
+fn load_without(header: &str, shapes: &str, missing: &str) -> HeaderFooter {
     let vml = format!(
         r#"<xml xmlns:v="{VML_NS}" xmlns:o="urn:schemas-microsoft-com:office:office">{shapes}</xml>"#
     );
@@ -35,7 +40,10 @@ fn load(header: &str, shapes: &str) -> HeaderFooter {
         ("xl/drawings/_rels/vmlDrawing2.vml.rels", vml_rels.as_str()),
         ("xl/media/image1.png", "picture"),
         ("xl/embeddings/object1.bin", "object"),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(path, _)| *path != missing)
+    {
         writer
             .start_file(path, zip::write::SimpleFileOptions::default())
             .expect("archive in memory");
@@ -86,6 +94,8 @@ fn theme_codes_give_colours() {
     );
     assert_eq!(colors.get("04-050"), half.as_ref());
     assert_eq!(colors.len(), 2);
+    // A code that comes again adds nothing.
+    assert_eq!(load("&L&K01+000a&C&K01+000b", "").theme_colors.len(), 1);
 }
 
 #[test]
@@ -139,4 +149,21 @@ fn a_text_without_the_code_reads_no_picture() {
     assert!(load("&LA &&G", &shape("LH", SIZE, r#"o:relid="rId1""#))
         .pictures
         .is_empty());
+}
+
+#[test]
+fn a_part_that_cannot_be_read_gives_no_picture() {
+    let picture = shape("LH", SIZE, r#"o:relid="rId1""#);
+    assert_eq!(load("&L&G", &picture).pictures.len(), 1);
+    for missing in [
+        "xl/worksheets/_rels/sheet1.xml.rels",
+        "xl/drawings/vmlDrawing2.vml",
+        "xl/drawings/_rels/vmlDrawing2.vml.rels",
+        "xl/media/image1.png",
+    ] {
+        let settings = load_without("&L&G&K01+000", &picture, missing);
+        assert!(settings.pictures.is_empty(), "{missing}");
+        assert_eq!(settings.theme_colors.len(), 1);
+    }
+    assert!(load("&L&G", "<broken").pictures.is_empty());
 }

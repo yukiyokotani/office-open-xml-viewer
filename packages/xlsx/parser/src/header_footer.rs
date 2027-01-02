@@ -39,9 +39,11 @@ pub(crate) fn load_header_footer_resources(
         for part in text.split("&&") {
             for code in part.split('&').skip(1) {
                 wants_pictures |= code.starts_with(['G', 'g']);
-                settings
-                    .theme_colors
-                    .extend(theme_color(code, theme_colors));
+                if let Some(color) = theme_color(code, theme_colors) {
+                    if !settings.theme_colors.contains(&color) {
+                        settings.theme_colors.push(color);
+                    }
+                }
             }
         }
     }
@@ -51,7 +53,8 @@ pub(crate) fn load_header_footer_resources(
 }
 
 /// `KTTSNNN`: two digits of the theme colour, the sign of the tint and three
-/// digits of it, read as hundredths (preliminary).
+/// digits of it, read as hundredths (preliminary). Excel writes `&K01+000`, a digit
+/// more than the `TTSNN` of the standard, which is not read.
 fn theme_color(code: &str, theme_colors: &[String]) -> Option<(String, String)> {
     let value = code.strip_prefix(['K', 'k'])?.get(..6)?;
     let (theme, tint) = value.split_at_checked(2)?;
@@ -118,6 +121,10 @@ fn pictures(
         if !mime_type.starts_with("image/") || archive.index_for_name(&image_path).is_none() {
             continue;
         }
+        // Ids are unique, so the first shape of a section counts.
+        if pictures.iter().any(|(other, _)| *other == id) {
+            continue;
+        }
         pictures.push((
             id,
             HeaderFooterPicture {
@@ -143,9 +150,9 @@ fn is_section(id: &str) -> bool {
     matches!(pages, "" | "EVEN" | "FIRST")
 }
 
-/// The effects whose rule is known, as in a DOCX: `gamma`, `bilevel` and
-/// `chromakey` are not painted, and as the order of the effects is unknown,
-/// luminance counts only without any other.
+/// The effects that are painted: grayscale or luminance. `gamma`, `bilevel` and
+/// `chromakey` are not, and as the order of the effects is unknown, luminance
+/// counts only without them.
 fn effects(data: roxmltree::Node) -> Vec<BlipEffect> {
     if matches!(
         data.attribute("grayscale"),

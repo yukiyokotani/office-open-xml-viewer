@@ -153,11 +153,11 @@ pub(crate) fn part_rels(archive: &mut crate::XlsxZip, part: &str) -> HashMap<Str
 }
 
 /// Resolve the sheet's legacy VML drawing part (`element` is `legacyDrawing`,
-/// §18.3.1.55, or `legacyDrawingHF`, §18.3.1.56 → the sheet rels `vmlDrawing` relationship), read it, and return
-/// its XML + its own rels map. Read once per sheet and only when there is at
-/// least one `<oleObject>` to place (so a comments-only sheet pays no extra zip
-/// read). `None` when there is no legacyDrawing, the part is missing, or it
-/// fails to parse. Whether the VML part carries a `<?xml?>` declaration varies
+/// §18.3.1.55, or `legacyDrawingHF`, §18.3.1.56 → the sheet rels `vmlDrawing`
+/// relationship), read it, and return its XML, its own rels map and its path.
+/// Callers read it only when something needs it (an `<oleObject>` to place, or a
+/// picture code in a header or footer), so a comments-only sheet pays no extra
+/// zip read. `None` when the sheet has no such element or the part is missing. Whether the VML part carries a `<?xml?>` declaration varies
 /// by producer; either way it is well-formed XML, so roxmltree parses it as-is
 /// (the declaration-less case is verified against real Excel output — see the
 /// `roxmltree_parses_declarationless_vml` test); no preprocessing is needed.

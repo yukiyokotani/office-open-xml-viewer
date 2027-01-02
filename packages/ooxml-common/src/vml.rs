@@ -1,7 +1,8 @@
 //! Legacy VML (`urn:schemas-microsoft-com:vml`, ECMA-376 Part 4 §19) helpers
-//! shared by the parsers that read an OLE object's preview picture from VML.
+//! shared by the parsers that read pictures from VML: the preview of an OLE
+//! object, a picture of a Word document, and one in an Excel header or footer.
 //!
-//! Word keeps that preview inline (`<w:object><v:shape><v:imagedata>`), Excel
+//! Word keeps the preview of an OLE object inline (`<w:object><v:shape><v:imagedata>`), Excel
 //! in the sheet's `vmlDrawingN.vml` keyed by `oleObject@shapeId`, and
 //! PowerPoint in the slide's `vmlDrawingN.vml` keyed by `oleObj@spid`. The
 //! shape lookup differs per host; the `<v:imagedata>` grammar does not.
@@ -119,8 +120,9 @@ pub fn css_value<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
     None
 }
 
-/// A length of a VML `style` or attribute in points. A bare number counts as points, as
-/// Office writes no other unit without naming it.
+/// A length of a VML `style` in points. A bare number counts as points, as Office
+/// writes no other unit there without naming it (an attribute such as
+/// `strokeweight` has a rule of its own).
 pub fn length_pt(value: &str) -> Option<f64> {
     const UNITS: [(&str, f64); 6] = [
         ("pt", 1.0),
