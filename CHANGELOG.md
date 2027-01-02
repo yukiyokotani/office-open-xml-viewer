@@ -123,6 +123,7 @@ the corresponding minor release.
   past the end of the page.
 - **Lists in right-to-left paragraphs:** bullets and numbers have the complex-script
   size.
+- **VML shapes:** an outline that states no width is 0.75pt wide.
 
 ## 0.92.2 — 2027-01-02
 
