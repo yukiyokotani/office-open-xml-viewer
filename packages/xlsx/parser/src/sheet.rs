@@ -3,12 +3,12 @@
 
 use crate::chart::{load_drawing_charts, ChartReferenceContext};
 use crate::comments::load_sheet_comments;
-use crate::drawing::{
-    for_each_sheet_drawing, load_sheet_images, load_sheet_ole_images, load_sheet_shape_groups,
-};
+use crate::drawing::{for_each_sheet_drawing, load_sheet_images};
 use crate::formula_sources::name_formula_sheets;
+use crate::ole_object::load_sheet_ole_images;
 use crate::package::XlsxZip;
 use crate::pivot::load_sheet_pivots;
+use crate::shape::load_sheet_shape_groups;
 use crate::shared_strings::mark_rows_run_colors;
 use crate::slicer::load_sheet_slicers;
 use crate::sparkline::load_sheet_sparklines;
