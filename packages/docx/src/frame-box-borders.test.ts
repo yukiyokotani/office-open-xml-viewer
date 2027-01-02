@@ -70,7 +70,14 @@ describe('word-exact-frame-box', () => {
     const clip = frame!.clipBounds!;
     expect(clip.xPt).toBeLessThanOrEqual(17.5);
     expect(clip.xPt + clip.widthPt).toBeGreaterThanOrEqual(142.5);
-    expect([clip.yPt, clip.yPt + clip.heightPt]).toEqual([19.5, 56.5]);
+    expect([clip.yPt, clip.yPt + clip.heightPt]).toEqual([19.5, 56]);
+  });
+
+  it('hides the bottom border below lines that fill the frame, as in F4 of docx-049', () => {
+    const { frames: [frame] } = frameAndText({ h: 10 }, [{ borders: BOX }]);
+    const clip = frame!.clipBounds!;
+    expect(edges(frame!)['bottom']![1]).toBe(30);
+    expect(clip.yPt + clip.heightPt).toBe(30);
   });
 
   it('stretches the last paragraph of the frame only', () => {

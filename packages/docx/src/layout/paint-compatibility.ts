@@ -211,11 +211,11 @@ export const WORD_EXACT_FRAME_BOX = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.1.11 gives a frame with w:hRule exact its height w:h and does not say how far the borders and the shading of its paragraphs reach. Word for Windows (public specimen docx-049, box borders w:sz 4, w:space 0 and a fill): F1, 36pt high with two 12pt lines, is filled to the bottom border, which ends at the frame bottom (188.66 to 224.66pt), and its side borders stand outside the frame width over that whole height. F4, 24pt high with two lines, shows the same side borders and its bottom border below the second line. So the box of the last paragraph reaches down to the frame bottom where the lines end above it, and the clip of an exact frame leaves the strokes of the box alone. Frames of other height rules with lines that end above w:h were not measured and keep the box of their lines.',
+  description: 'ECMA-376 §17.3.1.11 gives a frame with w:hRule exact its height w:h and does not say how far the borders and the shading of its paragraphs reach. Word for Windows (public specimen docx-049, box borders w:sz 4, w:space 0 and a fill): F1, 36pt high with two 12pt lines, is filled to the bottom border, which ends at the frame bottom (188.66 to 224.66pt), and its side borders stand outside the frame width over that whole height. F4, 24pt high with two lines, shows the same side borders but not its bottom border: the clip ends at the frame bottom (740.74pt), where the lines end, and the border is drawn below it (741.22 to 741.70pt). So the box of the last paragraph reaches down to the frame bottom where the lines end above it, and the clip of an exact frame leaves the strokes of the box alone at the sides and the top but ends at the frame bottom. Frames of other height rules with lines that end above w:h were not measured and keep the box of their lines.',
 });
 
 /** `word-exact-frame-box`: a placed paragraph of a frame with an exact height,
- * clipped to the frame and the strokes of its own box around it. */
+ * clipped to the frame and, except below it, the strokes of its own box. */
 export function wordExactFrameBox(
   paragraph: ParagraphLayout, frame: LayoutRect, lastOfFrame: boolean,
 ): ParagraphLayout & Readonly<{ clipBounds: LayoutRect }> {
@@ -241,7 +241,7 @@ export function wordExactFrameBox(
       xPt: left,
       yPt: top,
       widthPt: Math.max(...xs) + halfPt('right') - left,
-      heightPt: frame.yPt + frame.heightPt + halfPt('bottom') - top,
+      heightPt: frame.yPt + frame.heightPt - top,
     },
   };
 }
@@ -276,7 +276,7 @@ export const WORD_BORDERED_FRAME_TEXT_CLEARANCE = defineCompatibilityRule({
     version: '16.0',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.1.11 gives w:hSpace as the distance between a frame and the text around it and does not say that side borders, which Word draws outside the frame width (`word-paragraph-box-side-reach`), count. Word for Windows (public specimen docx-049, box borders w:sz 4, w:space 0) starts the text on the right of F1 (w:hSpace 283) 16.27pt from the frame, which is 14.15pt and 2.1pt, and that of F4 (no w:hSpace) 2.06pt from it: the outer edge of the side border, 1.5pt and the 0.5pt stroke, plus w:hSpace. So w:hSpace starts at the outer edge of a side border that stands outside the frame. The left side is taken to do the same. A frame without side borders keeps its own edge (docx-083). Drop caps, and borders of frames above and below, were not measured and keep the frame edge.',
+  description: 'ECMA-376 §17.3.1.11 gives w:hSpace as the distance between a frame and the text around it and does not say that side borders, which Word draws outside the frame width (`word-paragraph-box-side-reach`), count. Word for Windows (public specimen docx-049, box borders w:sz 4, w:space 0) starts the text on the right of F1 (w:hSpace 283) 16.27pt from the frame, which is 14.15pt and 2.1pt, and that of F4 (no w:hSpace) 2.06pt from it: the outer edge of the side border, 1.5pt and the 0.5pt stroke, plus w:hSpace. So w:hSpace starts at the outer edge of a side border that stands outside the frame. The left side is taken to do the same, and another w:space to move the border and the text with it. A frame without side borders keeps its own edge (docx-083). Drop caps, and borders of frames above and below, were not measured and keep the frame edge.',
 });
 
 /** `word-bordered-frame-text-clearance`: the exclusion of a frame widened by
