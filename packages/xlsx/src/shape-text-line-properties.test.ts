@@ -7,7 +7,8 @@ vi.mock('@silurus/ooxml-core', async (load) => ({
   tintMathRaster: () => ({}),
 }));
 
-const { drawShapeText, prepareWorksheetMath } = await import('./renderer.js');
+const { drawShapeText } = await import('./render/shape-text.js');
+const { prepareWorksheetMath } = await import('./render/shape-math.js');
 type Worksheet = Parameters<typeof prepareWorksheetMath>[0];
 type ShapeText = Parameters<typeof drawShapeText>[1];
 

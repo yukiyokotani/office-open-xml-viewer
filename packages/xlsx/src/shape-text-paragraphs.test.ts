@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { drawShapeText, prepareWorksheetMath } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
+import { prepareWorksheetMath } from './render/shape-math.js';
 import type { ShapeParagraph, ShapeText, ShapeTextRun, Worksheet } from './types.js';
 
 // Equations rasterize to a stub image: only their place and size are recorded.

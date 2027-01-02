@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
-import { applyAutoRowHeights, bindXlsxCanvasFonts, HEADER_H, HEADER_W, renderViewport } from './renderer.js';
+import { applyAutoRowHeights } from './render/auto-row-height.js';
+import { bindXlsxCanvasFonts, HEADER_H, HEADER_W, renderViewport } from './renderer.js';
 import type { CellValue, CellXf, Styles, Worksheet, XlsxLoadedFontSources } from './types.js';
 
 // Stacked text (ECMA-376 §18.8.1 `textRotation="255"`) as Excel for Windows
