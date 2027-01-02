@@ -35,7 +35,7 @@ export function storedZip(files: Readonly<Record<string, string | Uint8Array>>):
       ...u16(nameBytes.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
       ...u32(0), ...u32(offset), ...nameBytes,
     );
-    localChunks.push(...local);
+    for (const byte of local) localChunks.push(byte);
     offset += local.length;
   }
   const end = [

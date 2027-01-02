@@ -114,7 +114,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
       return;
     }
     if (req.type === 'parse') await worksheetPull.reset();
-    await (req.type === 'extractImage' ? worksheetPull.runDuringPull : worksheetPull.run).call(worksheetPull, async () => {
+    await (req.type === 'extractImage' || req.type === 'readFormulaCells' ? worksheetPull.runDuringPull : worksheetPull.run).call(worksheetPull, async () => {
     if (req.type === 'parse' ? !req.source : !source) await host.ensureReady();
     if (req.type !== 'parse' && (source?.cursor() ?? host.archive)) {
       if (source) source.execute((archive) => archive.assert_healthy());
@@ -193,6 +193,14 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
         : host.run(() => archive.extract_image(req.path).buffer as ArrayBuffer);
       const res: WorkerResponse = { type: 'imageExtracted', id, bytes: out };
       (self.postMessage as (message: unknown, transfer: Transferable[]) => void)(res, [out]);
+      return;
+    }
+
+    if (req.type === 'readFormulaCells') {
+      // Only the XLSX parser sends worksheets that ask for it.
+      const out = host.run(() => host.archive!.formula_cells(...req.request).buffer as ArrayBuffer);
+      (self.postMessage as (message: unknown, transfer: Transferable[]) => void)(
+        { type: 'imageExtracted', id, bytes: out } satisfies WorkerResponse, [out]);
       return;
     }
 

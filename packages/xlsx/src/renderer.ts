@@ -46,7 +46,7 @@ import {
 } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { isSymbolFontFamily } from '@silurus/ooxml-core';
-import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf, formulaCellsChanged, textRules } from './conditional-format.js';
 import { cellBaseRtl, resolveCellBidi, segmentsHaveRtl } from './bidi-line.js';
 import { computeSegmentLineVisualOrder, resolveSegmentNativeLevelUnits } from '@silurus/ooxml-core/internal/bidi-line';
 import { formatA1, parseA1 } from './a1.js';
@@ -1908,6 +1908,7 @@ export function getSheetRenderCache(worksheet: Worksheet, styles?: Styles): Shee
     cached &&
     cached.rowCount === worksheet.rows.length &&
     cached.coordinateIndexLimit === coordinateIndexLimit &&
+    !formulaCellsChanged(cached.cfContext) &&
     (styles === undefined || cached.styleDxfs === styles.dxfs)
   ) {
     return cached;

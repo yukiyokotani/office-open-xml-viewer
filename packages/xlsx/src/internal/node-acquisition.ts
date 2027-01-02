@@ -15,6 +15,7 @@ import {
   type WasmArchiveHandle,
   type WasmModuleRuntime,
 } from '@silurus/ooxml-core/internal/wasm-runtime-generation';
+import type { FormulaCellsRequest } from '../formula-cells.js';
 import type { ParsedWorkbook } from '../types.js';
 import { readXlsxArchiveBootstrap } from './archive-bootstrap.js';
 // @ts-ignore wasm-pack generated module has no declaration entry
@@ -48,6 +49,8 @@ export interface XlsxNodeArchive {
    * model-source archive omits it because its picture keys are already the
    * only readable entries. */
   is_picture_part?(path: string): boolean;
+  /** Absent as in `WorkerWorksheetArchive`. */
+  formula_cells?(...request: FormulaCellsRequest): Uint8Array;
   open_sheet_cursor(sheetIndex: number, name: string): void;
   pull_sheet_cursor(rowCredit: number): Uint8Array;
   sheet_cursor_pull_finished(): boolean;

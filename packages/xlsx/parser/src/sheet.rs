@@ -6,7 +6,7 @@ use crate::comments::load_sheet_comments;
 use crate::drawing::{
     for_each_sheet_drawing, load_sheet_images, load_sheet_ole_images, load_sheet_shape_groups,
 };
-use crate::formula_sources::load_formula_sheets;
+use crate::formula_sources::name_formula_sheets;
 use crate::package::XlsxZip;
 use crate::pivot::load_sheet_pivots;
 use crate::shared_strings::mark_rows_run_colors;
@@ -223,7 +223,7 @@ pub(crate) fn finalize_projected_sheet(
         current_lookup,
         None,
     )?;
-    load_formula_sheets(archive, shared, name, &mut worksheet);
+    name_formula_sheets(shared, name, &mut worksheet);
     Ok(worksheet)
 }
 

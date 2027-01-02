@@ -42,10 +42,13 @@ This file records only XLSX-specific facts.
   takes for an area or for a name that the library does not know, a computed
   position of 0, a blank where a date is needed, or a text with a wildcard that
   more than 524,288 cells are searched for; and so can a branch of IF that is not
-  taken in all cells. Each sheet is parsed on its own, so the parser sends the
-  cached cells of the areas of other sheets that the rules name
-  (`parser/src/formula_sources.rs`); a formula that reads anything else
-  there is unsupported.
+  taken in all cells. Each sheet is parsed on its own, and lists the areas of
+  other sheets that its rules name (`parser/src/formula_sources.rs`); a formula
+  that reads anything else there is unsupported. Their cells are read only when
+  the rules are evaluated (in Node with the worksheet), once for all worksheets
+  that name the sheet (`src/formula-cells.ts`). In the browser neither opening a
+  worksheet nor Markdown reads them, nor a text search unless a rule changes
+  texts.
 
 ## Directory Layout (main entries)
 

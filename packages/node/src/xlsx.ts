@@ -26,7 +26,9 @@ import {
   assertWorksheetModelUsage,
   bindWorksheetPolicy,
   completeWorksheetUsage,
+  FormulaCells,
   measureRows,
+  shareWorksheetCells,
   XlsxWorksheetPullClient,
   WorksheetPullWorker,
   type WorksheetCacheUsage,
@@ -171,6 +173,10 @@ type ActiveWorksheetOperation = {
 /** Realm-local, non-public per-session normalized worksheet policy binding. */
 const sessionWorksheetPolicies = new WeakMap<object, NormalizedXlsxWorksheetPolicy>();
 
+/** The sessions whose worksheets get the cells of other sheets that their formulas need
+ * from each other, once all are there. */
+const readsWholeWorkbook = new WeakSet<object>();
+
 function sessionWorksheetPolicy(session: object): NormalizedXlsxWorksheetPolicy {
   return sessionWorksheetPolicies.get(session) ?? DEFAULT_XLSX_WORKSHEET_POLICY;
 }
@@ -193,6 +199,7 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   private released = false;
   private resourceFailure: OoxmlResourceLimitError | undefined;
   private readonly rawParts: BoundedRawPartCache;
+  private readonly formulaCells: FormulaCells;
 
   constructor(
     private readonly closeArchive: () => void,
@@ -206,6 +213,7 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   ) {
     this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     sessionWorksheetPolicies.set(this, policy);
+    this.formulaCells = new FormulaCells(policy.worksheet, true);
     this.workbookIndex = freezeRecursively(workbook);
     this.sheetNames = Object.freeze(this.workbookIndex.workbook.sheets.map((sheet) => sheet.name));
     this.sheetCount = this.sheetNames.length;
@@ -289,6 +297,10 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
           continue;
         }
         bindWorksheetPolicy(unit.worksheet, sessionWorksheetPolicy(this));
+        // The caller may paint the worksheet after the session is closed.
+        for (let request; !readsWholeWorkbook.has(this) && (request = this.formulaCells.request(unit.worksheet));) {
+          this.formulaCells.add(unit.worksheet, this.archive.formula_cells!(...request));
+        }
         yield {
           kind: 'finished',
           worksheet: unit.worksheet,
@@ -463,6 +475,7 @@ export async function materializeXlsxWorkbook(
       let retainedUsage: WorksheetCacheUsage = {
         rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0,
       };
+      readsWholeWorkbook.add(session);
       for (let sheetIndex = 0; sheetIndex < session.sheetCount; sheetIndex += 1) {
         const materialized = await materializeWorksheetFromSession(session, sheetIndex);
         const nextUsage = addWorksheetCacheUsage(retainedUsage, materialized.usage, {}, policy);
@@ -476,6 +489,7 @@ export async function materializeXlsxWorkbook(
         retainedUsage = nextUsage;
         worksheets.push(materialized.worksheet);
       }
+      shareWorksheetCells(worksheets);
       return {
         workbookIndex: structuredClone(session.workbookIndex) as ParsedWorkbook,
         worksheets: Object.freeze(worksheets),

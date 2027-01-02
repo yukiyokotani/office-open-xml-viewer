@@ -739,15 +739,13 @@ pub struct TableInfo {
     pub columns: Vec<TableColumnInfo>,
 }
 
-/// Another sheet as the formulas of this one see it: the cells with a cached value
-/// in the areas that they name.
+/// The areas of another sheet that the formulas of this one name.
 #[derive(Debug, Serialize, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FormulaSheet {
     pub name: String,
     pub ranges: Vec<CellRange>,
-    pub cells: Vec<Cell>,
 }
 
 /// Per-column DXF references inside a `<table>` element
