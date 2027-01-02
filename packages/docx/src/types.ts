@@ -36,6 +36,9 @@ export interface DocxDiagnostic {
 }
 
 export interface DocxDocumentModel {
+  /** Authored `w15:docId` of the settings part, preserved verbatim; absent when
+   *  the file has none. */
+  docId?: string;
   section: SectionProps;
   body: BodyElement[];
   headers: HeadersFooters;

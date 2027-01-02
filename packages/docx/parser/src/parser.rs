@@ -1339,6 +1339,7 @@ impl ChartMap {
 }
 
 struct DocumentParseEnvironment {
+    doc_id: Option<String>,
     style_references: Vec<String>,
     rels_xml: String,
     rel_map: HashMap<String, String>,
@@ -1545,6 +1546,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
     // the settings' bidi language decides the actual complex-script face.
     let settings_path = find_rel_part(&rels_xml, "settings")
         .unwrap_or_else(|| Some("word/settings.xml".to_string()));
+    let mut doc_id = None;
     let mut document_settings: Option<crate::types::DocumentSettings> = None;
     let mut page_layout_settings: Option<crate::types::PageLayoutSettingsWire> = None;
     let mut note_layout_settings: Option<crate::types::NoteLayoutSettingsWire> = None;
@@ -1564,6 +1566,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         even_and_odd_headers = parse_even_and_odd_headers(&settings_xml);
         if let Ok(settings) = parse_guarded(&settings_xml) {
             let root = settings.root_element();
+            doc_id = parse_doc_id(root);
             display_background_shape = bool_prop(root, "displayBackgroundShape").unwrap_or(false);
             color_scheme_mapping = page_background::ColorSchemeMapping::parse(root);
             style_map.math_settings = crate::math::MathSettings::read(root);
@@ -1606,6 +1609,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
     let chart_map = load_chart_map(zip, &relationships, DOCUMENT_PART, &theme);
 
     DocumentParseEnvironment {
+        doc_id,
         rels_xml,
         rel_map,
         relationships,
@@ -3079,6 +3083,7 @@ fn finish_document_in_final_section(
     }
 
     Ok(Document {
+        doc_id: environment.doc_id,
         section,
         body,
         headers,
@@ -5174,6 +5179,15 @@ fn parse_even_and_odd_headers(settings_xml: &str) -> bool {
         return false;
     };
     bool_prop(doc.root_element(), "evenAndOddHeaders").unwrap_or(false)
+}
+
+/// `w15:docId`, not the older `w14:docId` of the same local name.
+fn parse_doc_id(settings: roxmltree::Node) -> Option<String> {
+    settings
+        .children()
+        .find(|node| node.has_tag_name((W15_NS, "docId")))?
+        .attribute((W15_NS, "val"))
+        .map(str::to_string)
 }
 
 fn parse_page_layout_settings(settings_xml: &str) -> Option<crate::types::PageLayoutSettingsWire> {
@@ -25206,6 +25220,23 @@ mod paragraph_identity_tests {
             None,
             &mut field,
         )
+    }
+
+    #[test]
+    fn document_id_is_the_one_of_word_2012() {
+        let parse = |ids: &str| {
+            let xml = format!(
+                r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w15="{W15_NS}">{ids}</w:settings>"#
+            );
+            parse_doc_id(roxmltree::Document::parse(&xml).unwrap().root_element())
+        };
+        let older = r#"<w14:docId w14:val="1A2B3C4D"/>"#;
+        let newer = r#"<w15:docId w15:val="{11111111-2222-4333-8444-555555555555}"/>"#;
+        assert_eq!(
+            parse(&format!("{older}{newer}")).as_deref(),
+            Some("{11111111-2222-4333-8444-555555555555}")
+        );
+        assert_eq!(parse(older), None);
     }
 
     #[test]

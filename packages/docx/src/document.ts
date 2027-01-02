@@ -1473,6 +1473,7 @@ export class DocxDocument {
       comments: review?.comments ?? [],
       footnotes: review?.footnotes ?? [],
       endnotes: review?.endnotes ?? [],
+      docId: review?.docId,
       diagnostics: partial.diagnostics,
       resourceDiagnostics: partial.review?.resourceDiagnostics ?? this._meta?.resourceDiagnostics,
       commentAnchorRanges: partial.commentAnchorRanges,
@@ -2180,6 +2181,12 @@ export class DocxDocument {
    */
   get endnotes(): DocNote[] {
     return this._meta?.endnotes ?? this._document?.endnotes ?? [];
+  }
+
+  /** Authored `w15:docId` of the settings part, preserved verbatim; `undefined`
+   *  when the file has none. Available in both modes. */
+  get docId(): string | undefined {
+    return this._meta ? this._meta.docId : this._document?.docId;
   }
 
   private _getLayout(): DeepReadonly<DocumentLayout> | null {

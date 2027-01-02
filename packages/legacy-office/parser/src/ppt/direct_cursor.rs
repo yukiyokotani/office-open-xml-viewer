@@ -48,6 +48,7 @@ impl DirectCursor {
             .map_err(|_| "PowerPoint bootstrap slide allocation failed".to_string())?;
         slides.extend((0..slide_count).map(|index| BootstrapSlide {
             index,
+            slide_id: None,
             part_name: None,
         }));
         let link_colors = session.hyperlink_colors();

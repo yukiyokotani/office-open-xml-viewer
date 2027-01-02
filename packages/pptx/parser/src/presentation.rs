@@ -178,6 +178,7 @@ pub(crate) fn observe_primary_slide_xml(
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct SlideDescriptor {
     pub(crate) index: usize,
+    pub(crate) slide_id: Option<u32>,
     pub(crate) relationship_id: Option<String>,
 }
 
@@ -314,6 +315,7 @@ pub(crate) fn bootstrap_presentation(
             let index = slide_descriptors.len();
             slide_descriptors.push(SlideDescriptor {
                 index,
+                slide_id: node.attribute("id").and_then(|id| id.parse().ok()),
                 relationship_id: attr_r(&node, "id"),
             });
         }
@@ -527,7 +529,8 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
         cache_usage,
         ..
     } = shared;
-    let slide = 'produce: {
+    let slide_id = descriptor.slide_id;
+    let mut slide = 'produce: {
         let idx = index;
         let r_id = &descriptor.relationship_id;
         let Some(r_id) = r_id.as_deref() else {
@@ -1030,6 +1033,8 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
         slide.part_name = Some(raw.slide_path.clone());
         break 'produce slide;
     };
+
+    slide.slide_id = slide_id;
 
     // Package-wide resource poison always outranks the compatibility
     // placeholder paths above. Check immediately before emitting the unit so a

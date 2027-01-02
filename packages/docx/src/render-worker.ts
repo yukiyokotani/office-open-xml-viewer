@@ -622,6 +622,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
             comments: model.comments ?? [],
             footnotes: model.footnotes ?? [],
             endnotes: model.endnotes ?? [],
+            docId: model.docId,
           };
           let lastProgressMs = 0;
           const abort = new AbortController();
@@ -660,6 +661,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           comments: model.comments ?? [],
           footnotes: model.footnotes ?? [],
           endnotes: model.endnotes ?? [],
+          docId: model.docId,
           ...projectRenderWorkerLayoutMeta(layout, source, reviewIndexInput),
           ...(source.fatalParse === null
             ? {}
