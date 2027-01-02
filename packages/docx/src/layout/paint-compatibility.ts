@@ -49,7 +49,7 @@ export const WORD_VML_DEFAULT_STROKE_WEIGHT = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 Part 4 §19.1.2.19 gives a VML outline without strokeweight a width of 1pt. Word draws it 0.75pt wide: every outline without a weight in corpus specimen docx-192 (right brace, smiley, curved arrow, can, arrow, arc, a filled path and a callout, with and without a shapetype) has this width in the PDF of Word for Windows and in that of Word for Mac, and the one with strokeweight 3pt has 3pt.',
+  description: 'ECMA-376 Part 4 §19.1.2.19 gives a VML outline without strokeweight a width of 1pt. Word draws it 0.75pt wide: every outline without a weight in corpus specimen docx-192 (right brace, smiley, curved arrow, can, arrow, arc, a filled path and a callout, with and without a shapetype) has this width in the PDF of Word for Windows and in that of Word for Mac, and the one with strokeweight 3pt has 3pt. All are v:shape elements of the body in compatibility mode 15; other elements (v:rect, v:roundrect, v:oval, v:line, group members), stories and modes take the same width unmeasured. The single edges of a box (o:left, o:top, o:right, o:bottom, o:column) are not covered and keep 1pt.',
 });
 
 export const WORD_TRACK_CHANGE_AUTHOR_PALETTE = defineCompatibilityRule({
