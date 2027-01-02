@@ -126,6 +126,8 @@ the corresponding minor release.
 - **Lists in right-to-left paragraphs:** bullets and numbers have the complex-script
   size.
 - **VML shapes:** an outline that states no width is 0.75pt wide.
+- **Thin and thick paragraph borders:** their lines have the widths, gaps and order that
+  Word gives them.
 
 ## 0.92.2 — 2027-01-02
 
