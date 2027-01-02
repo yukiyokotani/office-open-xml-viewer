@@ -853,19 +853,10 @@ pub(crate) fn load_drawing_charts(
                 match child.tag_name().name() {
                     "from" | "to" => {
                         let is_from = child.tag_name().name() == "from";
-                        let mut col: u32 = 0;
-                        let mut col_off: i64 = 0;
-                        let mut row: u32 = 0;
-                        let mut row_off: i64 = 0;
-                        for c in child.children() {
-                            match (c.tag_name().name(), c.text()) {
-                                ("col", Some(t)) => col = t.trim().parse().unwrap_or(0),
-                                ("colOff", Some(t)) => col_off = t.trim().parse().unwrap_or(0),
-                                ("row", Some(t)) => row = t.trim().parse().unwrap_or(0),
-                                ("rowOff", Some(t)) => row_off = t.trim().parse().unwrap_or(0),
-                                _ => {}
-                            }
-                        }
+                        let (col, col_off, row, row_off) =
+                            crate::drawing::parse_anchor_marker(child, |text| {
+                                text.trim().parse().unwrap_or(0)
+                            });
                         if is_from {
                             from_col = col;
                             from_col_off = col_off;

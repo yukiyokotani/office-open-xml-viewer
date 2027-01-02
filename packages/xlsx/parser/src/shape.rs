@@ -1,8 +1,8 @@
 //! Worksheet shapes, connectors and groups (`xdr:sp`, `xdr:cxnSp`, `xdr:grpSp`).
 
 use crate::drawing::{
-    absolute_anchor_rect, build_drawing_rid_urls, drawing_anchor_tag, parse_xdr_col, parse_xdr_row,
-    parse_xfrm, selected_anchor_content, ParsedSheetDrawing,
+    absolute_anchor_rect, build_drawing_rid_urls, drawing_anchor_tag, parse_anchor_marker,
+    parse_xdr_index, parse_xfrm, selected_anchor_content, ParsedSheetDrawing,
 };
 use crate::drawing_style::{
     parse_solid_fill, parse_xlsx_drawingml_fill, resolve_xlsx_fill_ref, resolve_xlsx_line_ref,
@@ -609,19 +609,7 @@ fn parse_shape_doc_anchors(
             }
             if c.tag_name().name() == "from" || c.tag_name().name() == "to" {
                 let is_from = c.tag_name().name() == "from";
-                let mut col: u32 = 0;
-                let mut col_off: i64 = 0;
-                let mut row: u32 = 0;
-                let mut row_off: i64 = 0;
-                for cc in c.children() {
-                    match (cc.tag_name().name(), cc.text()) {
-                        ("col", Some(t)) => col = parse_xdr_col(t),
-                        ("colOff", Some(t)) => col_off = t.trim().parse().unwrap_or(0),
-                        ("row", Some(t)) => row = parse_xdr_row(t),
-                        ("rowOff", Some(t)) => row_off = t.trim().parse().unwrap_or(0),
-                        _ => {}
-                    }
-                }
+                let (col, col_off, row, row_off) = parse_anchor_marker(c, parse_xdr_index);
                 if is_from {
                     from_col = col;
                     from_col_off = col_off;

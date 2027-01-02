@@ -21,20 +21,12 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::io::Cursor;
 
-pub(crate) fn parse_xdr_col(value: &str) -> u32 {
-    parse_xdr_index(value)
-}
-
-pub(crate) fn parse_xdr_row(value: &str) -> u32 {
-    parse_xdr_index(value)
-}
-
 /// ST_ColID / ST_RowID are non-negative `xsd:int` values. They are not bounded
 /// by the worksheet grid in the DrawingML schema, so preserve every conforming
 /// off-grid marker as an acquisition fact. Geometry code performs O(log k)
 /// culling without materializing intervening cells. Invalid lexical/range
 /// values retain the parser's established zero fallback.
-fn parse_xdr_index(value: &str) -> u32 {
+pub(crate) fn parse_xdr_index(value: &str) -> u32 {
     value
         .trim()
         .parse::<i32>()
@@ -42,6 +34,27 @@ fn parse_xdr_index(value: &str) -> u32 {
         .filter(|value| *value >= 0)
         .map(|value| value as u32)
         .unwrap_or(0)
+}
+
+/// The `(col, colOff, row, rowOff)` of an `<xdr:from>` or `<xdr:to>` corner
+/// (CT_Marker), offsets in EMU, matched by local name. `index`
+/// reads a cell index: chart and slicer anchors still take a value above the
+/// range of `xsd:int` where the others fall back to zero ([`parse_xdr_index`]).
+pub(crate) fn parse_anchor_marker(
+    marker: roxmltree::Node,
+    index: fn(&str) -> u32,
+) -> (u32, i64, u32, i64) {
+    let (mut col, mut col_off, mut row, mut row_off) = (0, 0, 0, 0);
+    for child in marker.children() {
+        match (child.tag_name().name(), child.text()) {
+            ("col", Some(text)) => col = index(text),
+            ("colOff", Some(text)) => col_off = text.trim().parse().unwrap_or(0),
+            ("row", Some(text)) => row = index(text),
+            ("rowOff", Some(text)) => row_off = text.trim().parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    (col, col_off, row, row_off)
 }
 
 /// ECMA-376 Part 3 §9.3 "given application configuration" for the xlsx parser:
@@ -217,19 +230,7 @@ fn parse_drawing_doc_anchors(
                 }
                 "from" | "to" => {
                     let is_from = child.tag_name().name() == "from";
-                    let mut col: u32 = 0;
-                    let mut col_off: i64 = 0;
-                    let mut row: u32 = 0;
-                    let mut row_off: i64 = 0;
-                    for c in child.children() {
-                        match (c.tag_name().name(), c.text()) {
-                            ("col", Some(t)) => col = parse_xdr_col(t),
-                            ("colOff", Some(t)) => col_off = t.trim().parse().unwrap_or(0),
-                            ("row", Some(t)) => row = parse_xdr_row(t),
-                            ("rowOff", Some(t)) => row_off = t.trim().parse().unwrap_or(0),
-                            _ => {}
-                        }
-                    }
+                    let (col, col_off, row, row_off) = parse_anchor_marker(child, parse_xdr_index);
                     if is_from {
                         from_col = col;
                         from_col_off = col_off;
@@ -649,11 +650,11 @@ mod marker_tests {
 
     #[test]
     fn drawing_marker_indices_preserve_conforming_off_grid_xsd_int_values() {
-        assert_eq!(parse_xdr_col("16384"), 16_384);
-        assert_eq!(parse_xdr_row("1048576"), 1_048_576);
-        assert_eq!(parse_xdr_col(&i32::MAX.to_string()), i32::MAX as u32);
-        assert_eq!(parse_xdr_row("-1"), 0);
-        assert_eq!(parse_xdr_col("2147483648"), 0);
+        assert_eq!(parse_xdr_index("16384"), 16_384);
+        assert_eq!(parse_xdr_index("1048576"), 1_048_576);
+        assert_eq!(parse_xdr_index(&i32::MAX.to_string()), i32::MAX as u32);
+        assert_eq!(parse_xdr_index("-1"), 0);
+        assert_eq!(parse_xdr_index("2147483648"), 0);
     }
 }
 
