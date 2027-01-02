@@ -1,6 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderDocumentToCanvas } from './renderer.js';
 import type { DocParagraph, DocxDocumentModel, SectionProps, DocRun } from './types.js';
+
+// The text whose scripts the layout reads, a count of work without a clock.
+const scanned = vi.hoisted(() => ({ utf16Units: 0 }));
+vi.mock('@silurus/ooxml-core/internal/script-preload-accumulator', async (importOriginal) => {
+  const core = await importOriginal<typeof import('@silurus/ooxml-core/internal/script-preload-accumulator')>();
+  return { ...core, fallbackScriptsOf: (text: string) => {
+    scanned.utf16Units += text.length;
+    return core.fallbackScriptsOf(text);
+  } };
+});
 
 // ECMA-376 §17.18.44 — TRUE kashida justification. For jc=lowKashida /
 // mediumKashida / highKashida the line slack of an Arabic justified line is
@@ -116,6 +126,23 @@ describe('jc kashida inserts U+0640 tatweel (§17.18.44)', () => {
       expect(tatweelsDrawn(f)).toBeGreaterThan(0);
     });
   }
+
+  it('elongates the words of a long paragraph in linear work', async () => {
+    const work = async (words: number) => {
+      const paragraph = jcPara('highKashida');
+      (paragraph.runs[0] as { text: string }).text = `${W} `.repeat(words) + LONG;
+      const model = doc(paragraph);
+      model.section.pageHeight = 100_000; // one page
+      const { canvas, fills } = makeRecordingCanvas();
+      scanned.utf16Units = 0;
+      await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: PAGE_W });
+      expect(tatweelsDrawn(fills)).toBeGreaterThan(words);
+      return scanned.utf16Units;
+    };
+    const small = await work(500);
+    expect(small).toBeGreaterThan(0);
+    expect(await work(2000)).toBeLessThan(5 * small);
+  });
 
   it('highKashida inserts at least as many tatweels as lowKashida (more aggressive)', async () => {
     const low = tatweelsDrawn(await render('lowKashida'));
