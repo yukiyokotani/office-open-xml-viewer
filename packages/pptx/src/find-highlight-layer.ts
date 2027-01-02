@@ -9,13 +9,15 @@
  * compose with the selection / hyperlink layer.
  *
  * A slice's horizontal extent within its run is the shared core
- * `sliceHorizontalExtent`, measured against the run's font; the box's vertical
+ * `sliceHorizontalExtent` of each part of one direction, measured against the run's font; the box's vertical
  * extent is the run's line box (`h`). Upright digits in vertical text take the
  * run's own advance (`w`) and share its line box instead. Boxes are placed in the shape's own
  * coordinate frame (`inShapeX`/`inShapeY`), so the shape div's `rotate()` lays
  * them along the glyphs. The active match uses a distinct emphasis colour.
  */
 import {
+  getDefaultBidiEngine,
+  hasStrongRtl,
   sliceHorizontalExtent,
   overlayPercent,
   type FindHighlightColors,
@@ -32,6 +34,9 @@ export interface PptxHighlightMatch {
   /** The colour the match's term asked for, if any. */
   color?: string;
 }
+
+/** What the engine gives to letters without a level (BidiEngine). */
+const REMOVED_LEVEL = 255;
 
 /** Browser find-bar palette (translucent so glyphs stay legible). */
 export const DEFAULT_FIND_HIGHLIGHT = 'rgba(255, 214, 0, 0.42)';
@@ -97,44 +102,84 @@ export function buildPptxHighlightLayer(
     for (const slice of match.slices) {
       const run = runs[slice.runIndex];
       if (!run) continue;
-      const rect = sliceRect(run, slice, measureForFont);
-      if (!rect) continue;
-      const shape = shapeDiv(run);
-      const box = ownerDocument.createElement('div');
-      // Placed as a % of the shape frame (shapeW/shapeH), so the box scales with
-      // the frame when the whole overlay is scaled down by external CSS.
-      box.style.cssText =
-        `position:absolute;` +
-        `left:${overlayPercent(run.inShapeX + rect.x + shape.x, shape.w)};top:${overlayPercent(run.inShapeY + rect.y + shape.y, shape.h)};` +
-        `width:${overlayPercent(rect.w, shape.w)};height:${overlayPercent(rect.h, shape.h)};` +
-        `pointer-events:none;`;
-      // Set as a property: a colour cannot add further declarations.
-      box.style.background = fill;
-      shape.div.appendChild(box);
+      for (const rect of sliceRects(run, slice, measureForFont)) {
+        const shape = shapeDiv(run);
+        const box = ownerDocument.createElement('div');
+        // Placed as a % of the shape frame (shapeW/shapeH), so the box scales with
+        // the frame when the whole overlay is scaled down by external CSS.
+        box.style.cssText =
+          `position:absolute;` +
+          `left:${overlayPercent(run.inShapeX + rect.x + shape.x, shape.w)};top:${overlayPercent(run.inShapeY + rect.y + shape.y, shape.h)};` +
+          `width:${overlayPercent(rect.w, shape.w)};height:${overlayPercent(rect.h, shape.h)};` +
+          `pointer-events:none;`;
+        // Set as a property: a colour cannot add further declarations.
+        box.style.background = fill;
+        shape.div.appendChild(box);
+      }
     }
   }
 }
 
-/** What a slice of `run` covers, from the run's own corner; nothing when none
- * of it is visible. */
-export function sliceRect(
+/** The extents of a slice along its run, in reading order. The run is drawn as
+ * one text, in which the browser orders the letters by their own directions. */
+function sliceExtents(
+  run: PptxTextRunInfo, start: number, end: number, measure: (text: string) => number,
+): { x: number; width: number }[] {
+  const { text } = run;
+  const rtl = (run as InternalTextRunInfo).__rtl === true;
+  if (!rtl && !hasStrongRtl(text)) return [sliceHorizontalExtent(text, start, end, measure)];
+  const engine = getDefaultBidiEngine();
+  const { levels } = engine.computeLevels(text, rtl ? 'rtl' : 'ltr');
+  // Controls, which have no level, go with the text before them.
+  const parts: { start: number; end: number; level: number; x: number }[] = [];
+  for (const [index, level] of levels.entries()) {
+    const last = parts.at(-1);
+    if (last && (level === last.level || level === REMOVED_LEVEL)) last.end++;
+    else parts.push({ start: index, end: index + 1, level: level === REMOVED_LEVEL ? Number(rtl) : level, x: 0 });
+  }
+  let x = 0;
+  for (const index of engine.reorderVisual(Uint8Array.from(parts, ({ level }) => level), 0, parts.length)) {
+    parts[index].x = x;
+    x += measure(text.slice(parts[index].start, parts[index].end));
+  }
+  const extents: { x: number; width: number }[] = [];
+  for (const part of parts) {
+    const from = Math.max(start, part.start);
+    const to = Math.min(end, part.end);
+    if (from >= to) continue;
+    const own = text.slice(part.start, part.end);
+    const extent = sliceHorizontalExtent(own, from - part.start, to - part.start, measure);
+    extent.x = part.x + (part.level % 2 ? measure(own) - extent.x - extent.width : extent.x);
+    const last = extents.at(-1);
+    if (last && (Math.abs(last.x + last.width - extent.x) < 0.01 || Math.abs(extent.x + extent.width - last.x) < 0.01)) {
+      last.x = Math.min(last.x, extent.x);
+      last.width += extent.width;
+    } else extents.push(extent);
+  }
+  return extents;
+}
+
+/** What a slice of `run` covers, from the run's own corner, in reading order:
+ * one box, or several where the slice mixes directions; nothing when none of
+ * it is visible. */
+export function sliceRects(
   run: PptxTextRunInfo, { start, end }: Pick<MatchRunSlice, 'start' | 'end'>,
   measureForFont: (font: string) => (s: string) => number,
-): { x: number; y: number; w: number; h: number } | undefined {
+): { x: number; y: number; w: number; h: number }[] {
   const measure = measureForFont(run.font);
-  const { x, width } = sliceHorizontalExtent(run.text, start, end, measure);
-  if (width <= 0) return undefined;
-  // Text that reads from right to left starts at the right.
-  let rect = { x: (run as InternalTextRunInfo).__rtl ? measure(run.text) - x - width : x, y: 0, w: width, h: run.h };
-  if ((run as InternalTextRunInfo).__upright) {
-    // Upright digits lie across the line: the first one above the second.
-    const across = run.h / measure(run.text);
-    rect = { x: 0, y: run.h - (x + width) * across, w: run.w, h: width * across };
-  }
-  if (run.cellHorzOverflow === 'clip') {
-    // The frame clips at its sides (createPptxRunFrame).
-    const left = Math.max(rect.x, -run.inShapeX);
-    rect = { ...rect, x: left, w: Math.min(rect.x + rect.w, run.shapeW - run.inShapeX) - left };
-  }
-  return rect.w > 0 ? rect : undefined;
+  return sliceExtents(run, start, end, measure).flatMap(({ x, width }) => {
+    if (width <= 0) return [];
+    let rect = { x, y: 0, w: width, h: run.h };
+    if ((run as InternalTextRunInfo).__upright) {
+      // Upright digits lie across the line: the first one above the second.
+      const across = run.h / measure(run.text);
+      rect = { x: 0, y: run.h - (x + width) * across, w: run.w, h: width * across };
+    }
+    if (run.cellHorzOverflow === 'clip') {
+      // The frame clips at its sides (createPptxRunFrame).
+      const left = Math.max(rect.x, -run.inShapeX);
+      rect = { ...rect, x: left, w: Math.min(rect.x + rect.w, run.shapeW - run.inShapeX) - left };
+    }
+    return rect.w > 0 ? [rect] : [];
+  });
 }

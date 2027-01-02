@@ -21,7 +21,7 @@ export function createPptxMarkControl(
     collect: async () => {},
     redraw: () => { if (host.presentation()) host.redraw(); },
     reveal: (at, current) => host.reveal(at, current, (runs, slices) =>
-      markStart(runs, slices, (font) => host.measure(font), access.sliceRect)),
+      markStart(runs, slices, (font) => host.measure(font), access.sliceRects)),
     clientRects: (units) => units.flatMap(({ unit, slices }) => {
       const layer = host.mounted().includes(unit) ? host.layer(unit) : undefined;
       const runs = cursor.drawnRuns(unit);

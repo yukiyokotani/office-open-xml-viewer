@@ -47,6 +47,9 @@ export class MarkControl<Place, Location> {
   private _places: readonly LocatedPlace[] | undefined;
   /** Those before, which stay drawn until all marks are found again. */
   private _earlier?: readonly LocatedPlace[];
+  /** Whether all marks have to be found first: the layout changed, so what is
+   *  found of them at first does not hold those that were drawn. */
+  private _hold = false;
   private _failure?: { error: unknown };
   /** The mark that the last `reveal` asked for. */
   private _first?: number;
@@ -81,9 +84,11 @@ export class MarkControl<Place, Location> {
       // Of a call that was replaced, perhaps with its document.
       if (current()) throw error;
     }
-    if (!current()) return null;
+    // A unit that is rendered only now can have wrapped its text otherwise.
+    const now = await this._settled(current, [markIndex]);
+    if (!now || !current()) return null;
     this._viewer.redraw();
-    return match;
+    return this._matchAt(now, markIndex);
   }
 
   getClientRects(markIndex: number): DOMRect[] {
@@ -91,7 +96,9 @@ export class MarkControl<Place, Location> {
     return units?.length ? this._viewer.clientRects(units) : [];
   }
 
-  relocate(): void {
+  /** Look the marks up again: after a change of `layout`, or for one unit. */
+  relocate(layout: boolean): void {
+    this._hold ||= layout;
     this._earlier ??= this._places;
     this._places = undefined;
     this._scan++;
@@ -101,6 +108,7 @@ export class MarkControl<Place, Location> {
 
   drop(): void {
     this._scan++;
+    this._hold = false;
     this._places = this._earlier = this._first = this._failure = undefined;
     this._notify();
   }
@@ -118,12 +126,15 @@ export class MarkControl<Place, Location> {
   private async _lookUp(): Promise<void> {
     const scan = ++this._scan;
     this._failure = undefined;
+    let more = false;
     try {
       do {
         const places = await this._viewer.locate(this._cursor.marks.map((mark) => mark.place), this._first);
         if (scan !== this._scan) return;
         this._places = places;
-        if (!this._earlier || !this._viewer.more?.()) {
+        // Read at once: a lookup that was replaced can still answer later.
+        more = this._viewer.more?.() === true;
+        if (!this._hold || !more) {
           // The marks are found all the same when they cannot be painted. Until
           // the text to paint them on is there, those before stay.
           await this._viewer.collect().catch((error) => { if (scan === this._scan) this._viewer.report(error); });
@@ -132,7 +143,7 @@ export class MarkControl<Place, Location> {
           this._viewer.redraw();
         }
         this._notify();
-      } while (this._viewer.more?.());
+      } while (more);
     } catch (error) {
       if (scan !== this._scan) return;
       // What was drawn for the marks before is not theirs.
@@ -147,6 +158,7 @@ export class MarkControl<Place, Location> {
   /** Draw the marks that are found, and no longer those from before. */
   private _paint(): void {
     this._earlier = undefined;
+    this._hold = false;
     this._cursor.paint((this._places ?? []).flatMap(({ units }, mark) => units.map((unit) => ({ ...unit, mark }))));
   }
 

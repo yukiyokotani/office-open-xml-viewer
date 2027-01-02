@@ -1,7 +1,7 @@
 import type { LocatedPlace, MarkViewer } from '@silurus/ooxml-core/internal/mark-control';
 import type { MarkBox, MarkStatus, MatchRunSlice } from '@silurus/ooxml-core';
 import type { PptxFindController, PptxMatchLocation } from './find';
-import type { sliceRect } from './find-highlight-layer';
+import type { sliceRects } from './find-highlight-layer';
 import type { PptxMarkAccess, PptxMarkHost } from './mark-session';
 import { findPptxPlacedElements, resolvePptxPlace } from './place-lookup.js';
 import type { PptxPresentation } from './presentation';
@@ -21,7 +21,7 @@ export type PptxMarkLocator = Pick<MarkViewer<PptxPlace, PptxMatchLocation>, 'lo
 /** Finds the places of one mark session. */
 export function createPptxMarkLocator(
   find: PptxFindController, host: PptxMarkHost,
-  { findPlacedElements, sliceRect: rectOf, slidesOf, subscribePptxLayout, textContainersOf }: PptxMarkAccess,
+  { findPlacedElements, sliceRects: rectsOf, slidesOf, subscribePptxLayout, textContainersOf }: PptxMarkAccess,
 ): PptxMarkLocator {
   let resolved = new WeakMap<PptxPlace, Resolved>();
   let of: PptxPresentation | null = null;
@@ -63,7 +63,7 @@ export function createPptxMarkLocator(
         resolved.set(places[index], {
           runs, ...found,
           ...(found.status === 'shown' && width ? { boxes: markBoxes(slide, runs, found.slices,
-            (font) => host.measure(font), rectOf, width, width * presentation.slideHeight / presentation.slideWidth) } : {}),
+            (font) => host.measure(font), rectsOf, width, width * presentation.slideHeight / presentation.slideWidth) } : {}),
         });
       }
     }
@@ -122,7 +122,7 @@ function slidePoint(run: PptxTextRunInfo, x: number, y: number): { x: number; y:
   return { x: run.shapeX + run.shapeW / 2 + dx, y: run.shapeY + run.shapeH / 2 + dy };
 }
 
-type SliceRect = typeof sliceRect;
+type SliceRects = typeof sliceRects;
 
 /** Where the marked text starts, in the coordinates of `runs`. */
 export type MarkStart = (
@@ -132,30 +132,30 @@ export type MarkStart = (
 /** The middle of the start of the marked text, in the coordinates of `runs`. */
 export function markStart(
   runs: readonly PptxTextRunInfo[], slices: readonly MatchRunSlice[],
-  measure: (font: string) => (text: string) => number, rectOf: SliceRect,
+  measure: (font: string) => (text: string) => number, rectsOf: SliceRects,
 ): { x: number; y: number } | undefined {
   const run = runs[slices[0]?.runIndex];
-  const rect = run && rectOf(run, slices[0], measure);
+  const rect = run && rectsOf(run, slices[0], measure)[0];
   return rect && slidePoint(run, run.inShapeX + rect.x, run.inShapeY + rect.y + rect.h / 2);
 }
 
 /** What find paints for the slices, as boxes in shares of the slide. */
 function markBoxes(
   index: number, runs: readonly PptxTextRunInfo[], slices: readonly MatchRunSlice[],
-  measure: (font: string) => (text: string) => number, rectOf: SliceRect, width: number, height: number,
+  measure: (font: string) => (text: string) => number, rectsOf: SliceRects, width: number, height: number,
 ): MarkBox[] {
   return slices.flatMap((slice) => {
     const run = runs[slice.runIndex];
-    const rect = rectOf(run, slice, measure);
-    if (!rect) return [];
-    const left = run.inShapeX + rect.x;
-    const top = run.inShapeY + rect.y;
-    const points = [left, left + rect.w].flatMap((x) => [top, top + rect.h].map((y) => slidePoint(run, x, y)));
-    const share = (values: number[], whole: number) => values.map((value) => Math.min(1, Math.max(0, value / whole)));
-    const xs = share(points.map(({ x }) => x), width);
-    const ys = share(points.map(({ y }) => y), height);
-    const [x, y] = [Math.min(...xs), Math.min(...ys)];
-    const box = { index, x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-    return box.width > 0 && box.height > 0 ? [box] : [];
+    return rectsOf(run, slice, measure).flatMap((rect) => {
+      const left = run.inShapeX + rect.x;
+      const top = run.inShapeY + rect.y;
+      const points = [left, left + rect.w].flatMap((x) => [top, top + rect.h].map((y) => slidePoint(run, x, y)));
+      const share = (values: number[], whole: number) => values.map((value) => Math.min(1, Math.max(0, value / whole)));
+      const xs = share(points.map(({ x }) => x), width);
+      const ys = share(points.map(({ y }) => y), height);
+      const [x, y] = [Math.min(...xs), Math.min(...ys)];
+      const box = { index, x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+      return box.width > 0 && box.height > 0 ? [box] : [];
+    });
   });
 }

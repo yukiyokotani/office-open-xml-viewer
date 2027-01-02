@@ -827,7 +827,6 @@ export class PptxViewer implements ZoomableViewer {
         if (!this.renderDispatcher.isCurrent(generation)) return;
         commitBase(renderExtentsOf(this.canvas));
       }
-      this._emitSlideChange(true);
       // IX6 — identical overlay build for both modes: the run geometry the worker
       // shipped is the same shape `onTextRun` emits in main mode.
       if (this.textLayer) this._buildTextLayer(this.textLayer, runs, targetWidth, cssHeight);
@@ -836,6 +835,8 @@ export class PptxViewer implements ZoomableViewer {
       this._find.noteWidth(runs, targetWidth);
       this._find.setSlideRuns(slide, runs);
       this._buildHighlightLayer(runs, targetWidth, cssHeight);
+      // Last: the overlays are those of the slide whatever the callback does.
+      this._emitSlideChange(true);
     } catch (err) {
       // Superseded paint failures are stale, but a same-presentation terminal
       // layout failure still belongs to the public navigation Promise that was
@@ -1123,8 +1124,10 @@ export class PptxViewer implements ZoomableViewer {
     return match;
   }
 
-  /** Rebuild the highlight overlay for the current slide from cached runs. */
+  /** Rebuild the highlight overlay for the displayed slide from cached runs. */
   private _redrawHighlights(): void {
+    // A slide that is navigated to is not displayed yet; its render builds them.
+    if (this._lastReportedSlide !== this.currentSlide) return;
     const runs = this._find.drawnRuns(this.currentSlide) ?? [];
     const targetWidth = this._find.runsWidth(runs) ?? this._targetWidth();
     const cssHeight = this.engine
