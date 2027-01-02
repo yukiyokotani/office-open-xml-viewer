@@ -61,7 +61,7 @@ import {
   isWordGlueCodeUnit,
   rebaseSeaBreaks,
 } from './text-runs.js';
-import { fitCJKPrefix, fitsLineWidth, lineFitSlackPx } from './fit-search.js';
+import { fitCJKPrefix, fitsLineWidth, lineFitSlackPx, remainingLineWidth } from './fit-search.js';
 import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandCentredEndPx, onDemandLineFacts, onDemandOverhangAdmits, onDemandPrefixFacts, onDemandUnitFacts, settledCompressionPx, trailingLatinWordStart, type OnDemandFacts } from './punctuation-on-demand.js';
 import { justifiedShares, justifiedSharesApply } from './justified-shares.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, measuredPrefix, kernedSpacePairAdvance, endsWithLatinGap, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
@@ -1773,7 +1773,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // WORD_OVERLONG_HEAD_AFTER_ANCHOR: an anchor character before the token
     // has no advance and stays with it, so a line holding only such items is
     // still the token's empty line (flushing it would leave an empty line).
-    const room = availW() - breakerState.currentWidth;
+    const room = remainingLineWidth(availW(), breakerState.currentWidth);
     const semanticSplit = explicitTextSplit(s, room);
     const split = semanticSplit || emergencyTextSplit(s, room);
     // A window's end is no break: its unit may go on past it.
@@ -1811,7 +1811,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // A prefix keeps the piece's leading seam pair (WORD_KERNED_SPACE_PAIRS),
     // which placement charges; admit it against the same remaining width.
     const leadingSeamPair = s.leadingWordBoundaryPx ?? 0;
-    const semanticSplit = explicitTextSplit(s, availW() - breakerState.currentWidth - leadingSeamPair);
+    const semanticSplit = explicitTextSplit(s, remainingLineWidth(availW(), breakerState.currentWidth + leadingSeamPair));
     if (semanticSplit > 0 && semanticSplit < s.text.length) {
       const prefix = s.text.slice(0, semanticSplit);
       const pw = strNaturalAdvance(s, prefix);
@@ -1838,7 +1838,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // line, split this member at the widest legal grapheme boundary that
       // fits the actual remaining band. This bases the decision on the group
       // advance, not on the follower's standalone width.
-      const remaining = availW() - breakerState.currentWidth - leadingSeamPair;
+      const remaining = remainingLineWidth(availW(), breakerState.currentWidth + leadingSeamPair);
       // A seam between grapheme clusters of one word (a formatting seam) is
       // no break opportunity, but a word wider than the line breaks between
       // graphemes anyway, at this seam too when none of the member fits
@@ -2035,7 +2035,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     if (!unmeasuredDecimalFallback
       && tabsOnly && !glueLineNarrowed(context) && !lineFilledByTab(context, lastTab)
       && wordTabGlueUnit(cellText, breakerState.queue.peek(), context.characterGrid?.type === 'snapToChars', context.baseRtl)) {
-      const remaining = availW() - breakerState.currentWidth;
+      const remaining = remainingLineWidth(availW(), breakerState.currentWidth);
       const split = emergencyTextSplit(s, remaining);
       if (split >= s.text.length && requeueWiderWindow(context, s)) return;
       if (split < s.text.length || placedAdvanceExceeds(context, s, s.text.slice(0, split))) {
@@ -2402,7 +2402,7 @@ function prepareAtomicTextFit(
       && onDemandUnitOverflow(context, whole.pieces, wholeFitWidth) === undefined) {
       // The prefix keeps the leader's WORD_KERNED_SPACE_PAIRS seam pair.
       const split = context.explicitTextSplit(s,
-        availW() - breakerState.currentWidth - (s.leadingWordBoundaryPx ?? 0));
+        remainingLineWidth(availW(), breakerState.currentWidth + (s.leadingWordBoundaryPx ?? 0)));
       if (split > 0 && split < s.text.length) {
         context.queueEmergencyTail(s, split);
         breakerState.queue.unshift({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT,
@@ -2584,7 +2584,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   // to the SEA branch below instead — its `seaBreaks` already merges the CJK
   // per-character opportunities with the SEA dictionary/transition ones
   // (issue #960), so both scripts break by their own rule from one offset set.
-  const available = availW() - breakerState.currentWidth;
+  const available = remainingLineWidth(availW(), breakerState.currentWidth);
   let rawPrefix = '';
   if (available > 0) {
     const nonMonotoneAllocation =
@@ -3109,7 +3109,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   // line); choosing an earlier legal offset is the only remaining adjustment,
   // which fitSeaWordPrefix already does. The run stays one contiguous draw per
   // line (measure==paint); the tail re-queues with its offsets rebased.
-  const available = availW() - breakerState.currentWidth;
+  const available = remainingLineWidth(availW(), breakerState.currentWidth);
   const measureSub = (sub: string): number => strAdvance(s, sub);
   // Grapheme-fill runs (Myanmar/Tibetan) have DENSE offsets (one per cluster),
   // so use the monotone binary-search fit — a per-line full scan would be O(n²)

@@ -20,6 +20,15 @@ export function fitsLineWidth(used: number, available: number): boolean {
   return used <= available + lineFitSlackPx(available);
 }
 
+/** What a line of `available` px leaves after `used` px, for a search of the
+ * longest text that fits there. The slack is that of the whole line: the
+ * advances already on it carry their error into the remainder, which is too
+ * narrow to give it. */
+export function remainingLineWidth(available: number, used: number): number {
+  const remaining = available - used;
+  return remaining > 0 ? remaining + lineFitSlackPx(available) - lineFitSlackPx(remaining) : remaining;
+}
+
 export function fitCJKPrefix(
   ctx: MeasurementTextContext,
   text: string,

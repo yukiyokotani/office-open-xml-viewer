@@ -12,7 +12,7 @@ import type { BodyElement, DocxDocumentModel, SectionProps } from './types';
 
 const CJK = '吾輩は猫である名前はまだ無いどこで生れたかとんと見当がつかぬ何でも';
 
-function recordingCanvas() {
+function recordingCanvas(advanceError = 0) {
   let font = '10px serif';
   const px = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
   const calls: { text: string; x: number; y: number; width: number }[] = [];
@@ -23,7 +23,7 @@ function recordingCanvas() {
     measureText: (text: string) => {
       const p = px();
       return {
-        width: [...text].length * p,
+        width: [...text].length * p * (1 + advanceError),
         fontBoundingBoxAscent: p * 0.8,
         fontBoundingBoxDescent: p * 0.2,
         actualBoundingBoxAscent: p * 0.8,
@@ -49,20 +49,21 @@ const SECTION: SectionProps = {
   headerDistance: 36, footerDistance: 36, titlePage: false, evenAndOddHeaders: false,
 };
 
-async function firstLine(sizePt: number, n: number, jc: string, narrowerTwips: number) {
+async function firstLine(sizePt: number, n: number, jc: string, narrowerTwips: number,
+  text = CJK.slice(0, n + 6), advanceError = 0, boldFrom = text.length) {
   const rightIndentTwips = 9638 - Math.round(n * sizePt * 20) + narrowerTwips;
   const paragraph = {
     type: 'paragraph', alignment: jc,
     indentLeft: 0, indentRight: rightIndentTwips / 20, indentFirst: 0,
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
-    runs: [{
-      type: 'text', text: CJK.slice(0, n + 6), bold: false, italic: false, underline: false,
+    runs: [text.slice(0, boldFrom), text.slice(boldFrom)].filter(Boolean).map((part, index) => ({
+      type: 'text', text: part, bold: index === 1, italic: false, underline: false,
       strikethrough: false, fontSize: sizePt, color: null, fontFamily: 'MS Mincho', isLink: false,
       background: null, vertAlign: null, hyperlink: null,
-    }],
+    })),
     defaultFontSize: sizePt, defaultFontFamily: 'MS Mincho', widowControl: false,
   } as unknown as BodyElement;
-  const { canvas, calls } = recordingCanvas();
+  const { canvas, calls } = recordingCanvas(advanceError);
   await renderDocumentToCanvas({
     section: SECTION, body: [paragraph],
     headers: { default: null, first: null, even: null },
@@ -89,6 +90,14 @@ describe('exact-fit CJK body band (#2102)', () => {
 
   it.each(cases)('%spt N=%i jc=%s wraps one character earlier on a band one twip narrower', async (size, n, jc) => {
     expect((await firstLine(size, n, jc, 1)).count).toBe(n - 1);
+  });
+
+  it.each([10, 40, 45, 48, 49])('keeps an exactly full line whose format changes after %i characters', async (boldFrom) => {
+    for (const jc of ['left', 'both']) {
+      const line = await firstLine(9, 50, jc, 0, CJK.repeat(2), 6.8e-6, boldFrom);
+      expect(line.count, jc).toBe(50);
+      expect((await firstLine(9, 50, jc, 1, CJK.repeat(2), 6.8e-6, boldFrom)).count, jc).toBe(49);
+    }
   });
 
   it('fitCJKPrefix admits an exact fit whose band carries binary64 round-off', () => {
