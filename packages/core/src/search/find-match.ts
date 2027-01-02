@@ -18,7 +18,7 @@
  * type argument (e.g. in generic UI code) while each viewer's return type stays
  * precise.
  */
-export interface FindMatch<Loc = unknown> {
+export interface FindMatch<Loc = unknown, Place = unknown> {
   /** 0-based ordinal among all matches, in document order. This is the index
    *  `findNext`/`findPrev` make active, so a caller can correlate the array it
    *  got from `findText` with the active-match reported by navigation. */
@@ -28,6 +28,9 @@ export interface FindMatch<Loc = unknown> {
   text: string;
   /** Where the match is, in the format's own coordinates. */
   location: Loc;
+  /** The match as a place for a mark session (`createMarkSession`), which also
+   *  names it outside this viewer. Absent where the viewer cannot name one. */
+  place?: Place;
   /** Index of the term that found this match in the query array given to
    *  `findText` (0 for a string query). */
   term: number;

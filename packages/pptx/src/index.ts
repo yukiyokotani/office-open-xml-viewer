@@ -138,7 +138,8 @@ export {
   type PptxHighlightColors,
 } from './find-highlight-layer';
 export type { PptxMatchLocation } from './find';
-export type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery, FindSession, FindTerm } from '@silurus/ooxml-core';
+export type { PptxPlace } from './types';
+export type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery, FindSession, FindTerm, Mark, MarkBox, MarkMatch, MarkSession, MarkStatus, TextQuote } from '@silurus/ooxml-core';
 export type { PresentationHandle } from './presentation-handle';
 export { autoResize, type AutoResizeOptions } from '@silurus/ooxml-core';
 // IX1 — the shared hyperlink target shape surfaced by `PptxViewerOptions.

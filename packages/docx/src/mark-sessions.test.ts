@@ -237,34 +237,49 @@ describe.each(['page', 'scroll'] as const)('mark sessions in the %s viewer', (ki
     other.clear();
     expect(boxes()).not.toContain('blue');
     await other.show([{ place: place('b'), color: 'red' }]);
+    expect(boxes()).toEqual(['plain', 'red']);
+    session.clear();
     expect(boxes()).toEqual(['red']);
-    await viewer.setShowTrackedChanges(true);
-    await vi.waitFor(() => expect(boxes()).toEqual(['red']));
   });
 
-  it.runIf(kind === 'page')('keeps the marks drawn until they are found in the new layout', async () => {
-    const { viewer, boxes, publish, locate, places } = await open();
+  it('keeps the marks drawn until they are found in the new layout', async () => {
+    const { viewer, boxes, publish, locate, engine } = await open();
     const session = viewer.createMarkSession();
     await session.show([place('a'), place('b')]);
+    await session.reveal(0);
+    const drawn = boxes();
+    expect(drawn).toEqual(['plain', 'active']);
     let found!: () => void;
     const again = [at(0, 6, 10), { status: 'not-found', settled: true, units: [] }];
-    locate().mockImplementationOnce(() => new Promise((resolve) => { found = () => resolve(again); }));
+    const wait = () => locate().mockImplementationOnce(() => new Promise((resolve) => { found = () => resolve(again); }));
+    wait();
+    // As from another render.
+    engine().feedTextRuns = structuredClone(engine().feedTextRuns);
     await publish(false);
-    expect(found).toBeDefined();
-    expect(boxes()).toEqual(['plain', 'plain']);
+    await publish(false);
+    expect(boxes()).toEqual(drawn);
+    viewer.clearFind();
+    expect(boxes()).toEqual(drawn);
     found();
-    await vi.waitFor(() => expect(boxes()).toEqual(['plain']));
-    // Not over another page, and not when they cannot be found.
-    locate().mockImplementationOnce(() => new Promise(() => {}));
+    locate().mockResolvedValueOnce(again);
     await publish(false);
-    await (viewer as DocxViewer).goToPage(1);
-    expect(boxes()).toEqual([]);
-    places.set('b', at(1, 0, 5));
-    await publish();
-    await vi.waitFor(() => expect(boxes()).toEqual(['plain']));
+    await vi.waitFor(() => expect(boxes()).toEqual(['active']));
     locate().mockRejectedValueOnce(new Error('lookup'));
     await publish();
     await vi.waitFor(() => expect(boxes()).toEqual([]));
+  });
+
+  it('does not keep them over a page with other text', async () => {
+    const { viewer, boxes, publish, locate, engine } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([place('a')]);
+    locate().mockImplementation(() => new Promise(() => {}));
+    engine().feedTextRuns = [{ text: 'other text', x: 0, y: 0, w: 60, h: 12, fontSize: 12, font: '12px serif' }];
+    await publish(false);
+    expect(boxes()).toEqual([]);
+    engine().feedTextRuns = [{ text: 'alpha beta', x: 0, y: 30, w: 60, h: 12, fontSize: 12, font: '12px serif' }];
+    await publish(false);
+    expect(boxes()).toEqual([]);
   });
 
   it('lets a later call end a pending one', async () => {

@@ -1,4 +1,5 @@
 import { pptxPartFailureLog } from './part-failures.js';
+import type { PptxPlacedElement } from './place-lookup.js';
 import type { TableExtents } from './table-hit-extents';
 import { vi } from 'vitest';
 import type { FakeEl } from '@silurus/ooxml-core/testing/scroll-viewer-dom';
@@ -243,6 +244,19 @@ export class FakePptxEngine {
    *  `PptxPresentation.collectSlideRuns`). Returns the fed runs regardless of mode. */
   collectSlideRuns(_slide: number, _width?: number): Promise<PptxTextRunInfo[]> {
     return Promise.resolve([...(this.feedTextRuns ?? [])]);
+  }
+  /** The slide ids of the preflight facts, where a test gives the slides any. */
+  slideIds?: readonly number[];
+  get _preflight(): { slides: { slideId: number }[] } | undefined {
+    return this.slideIds && { slides: this.slideIds.map((slideId) => ({ slideId })) };
+  }
+  /** One element for each `shapeId` of the fed runs and of `emptyShapes`. */
+  emptyShapes: readonly string[] = [];
+  _findPlacedElements(_slide: number, shapeIds: readonly string[]): Promise<PptxPlacedElement[]> {
+    const own = new Map((this.feedTextRuns ?? []).map((run) => [run.shapeId ?? '', run.elementIndex ?? -1]));
+    for (const id of this.emptyShapes) own.set(id, 100);
+    return Promise.resolve([...own].filter(([shapeId]) => shapeIds.includes(shapeId))
+      .map(([shapeId, elementIndex]) => ({ shapeId, elementIndex })));
   }
   private async waitUntilSlideAvailable(slide: number): Promise<void> {
     while (slide >= this._availableSlideCount && !this._layoutComplete) {

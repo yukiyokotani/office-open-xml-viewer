@@ -11,9 +11,9 @@ describe('PPTX text selection context', () => {
       contains: (node: Node) => node === start || node === end,
     } as unknown as HTMLElement;
     const runs = [
-      { dataset: { runIndex: '7', shapeId: '42', elementIndex: '3', elementOrigin: 'slide' }, parentElement: layer,
+      { dataset: { runIndex: '7', shapeId: '42', elementIndex: '3', elementOrigin: 'slide' }, parentElement: layer, textContent: 'shape ',
         childNodes: [{ nodeType: 3, data: 'shape ', childNodes: [] }] },
-      { dataset: { runIndex: '8', shapeId: '42', elementIndex: '3', elementOrigin: 'slide' }, parentElement: layer,
+      { dataset: { runIndex: '8', shapeId: '42', elementIndex: '3', elementOrigin: 'slide' }, parentElement: layer, textContent: 'text',
         childNodes: [{ nodeType: 3, data: 'text', childNodes: [] }] },
     ] as unknown as HTMLElement[];
     const root = {
@@ -45,6 +45,9 @@ describe('PPTX text selection context', () => {
         { slideIndex: 2, runIndex: 7, shapeId: '42', elementIndex: 3, origin: 'slide' },
         { slideIndex: 2, runIndex: 8, shapeId: '42', elementIndex: 3, origin: 'slide' },
       ],
+      places: [{
+        slideIndex: 2, shapeId: '42', quote: { text: 'shape text', occurrence: 0, before: '', after: '' },
+      }],
       truncated: false,
       truncationReasons: [],
       textCharacters: 10,

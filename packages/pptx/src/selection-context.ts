@@ -1,9 +1,11 @@
 import type {
+  MatchRunSlice,
   TextSelectionContextOptions,
   ViewerCommentThreadContext,
 } from '@silurus/ooxml-core';
 import { boundedViewerCommentThreadContext } from '@silurus/ooxml-core/internal/comment-context';
-import type { PptxComment, SlideElementOrigin } from './types.js';
+import type { PptxComment, PptxPlace, SlideElementOrigin } from './types.js';
+import { pptxPlacesOf, textContainersOf, type PlacedRun, type PptxTextContainer } from './places.js';
 import { readBoundedNativeTextSelection } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import { nonNegativeInteger } from '@silurus/ooxml-core/internal/selection-data';
 
@@ -23,6 +25,11 @@ export interface PptxTextSelectionContext {
   readonly slideIndexes: readonly number[];
   readonly shapeIds: readonly string[];
   readonly runs: readonly PptxSelectionRunLocator[];
+  /** The selected text as places for a mark session (`createMarkSession`), one
+   *  for each shape or table cell, or more where mixed text directions put other
+   *  text between its parts, as far as `text` and `runs` have it. Text
+   *  from the layout or master and text without a `shapeId` has none. */
+  readonly places: readonly PptxPlace[];
   readonly truncated: boolean;
   readonly truncationReasons: readonly ('text' | 'runs')[];
   readonly textCharacters: number;
@@ -96,10 +103,61 @@ function slideIndexFor(run: HTMLElement): number | null {
   return null;
 }
 
+/** The selected parts of the runs under `root` as places. */
+function selectedPlaces(
+  root: HTMLElement,
+  selected: readonly { readonly run: HTMLElement; readonly start: number; readonly end: number }[],
+  slideId: (slideIndex: number) => number | undefined,
+): PptxPlace[] {
+  const slides = new Map<number, PlacedRun[]>();
+  for (const { run } of selected) slides.set(slideIndexFor(run)!, []);
+  for (const run of root.querySelectorAll<HTMLElement>('[data-ooxml-selection-run]')) {
+    const runs = slides.get(slideIndexFor(run) ?? -1);
+    const runIndex = nonNegativeInteger(run.dataset.runIndex);
+    if (!runs || runIndex === null) continue;
+    const { shapeId, elementOrigin, tableCell, runOrder } = run.dataset;
+    const [row, column] = tableCell?.split(',').map(Number) ?? [];
+    runs[runIndex] = {
+      text: run.textContent ?? '', shapeId, origin: elementOrigin as SlideElementOrigin | undefined,
+      elementIndex: nonNegativeInteger(run.dataset.elementIndex) ?? undefined,
+      ...(tableCell ? { tableCell: { row, column } } : {}),
+      ...(runOrder ? { __order: Number(runOrder) } : {}),
+    };
+  }
+  return [...slides].sort(([left], [right]) => left - right).flatMap(([slideIndex, runs]) => {
+    const { byRun } = textContainersOf(runs);
+    const touched = new Map<PptxTextContainer, MatchRunSlice[]>();
+    for (const { run, start, end } of selected) {
+      if (slideIndexFor(run) !== slideIndex) continue;
+      const runIndex = Number(run.dataset.runIndex);
+      const container = byRun[runIndex];
+      if (!container) continue;
+      const slices = touched.get(container);
+      if (slices) slices.push({ runIndex, start, end });
+      else touched.set(container, [{ runIndex, start, end }]);
+    }
+    return [...touched].flatMap(([container, slices]) =>
+      pptxPlacesOf(slideIndex, slideId(slideIndex), container, slices));
+  });
+}
+
+/** Read the text that is selected in text layers of `buildPptxTextLayer` under
+ *  `root`. Its places name a slide by its index; those of the viewers'
+ *  `getSelectionContext` name it by its id where the file has one. */
 export function readPptxTextSelectionContext(
   root: HTMLElement,
   selection: Selection | null,
   options: TextSelectionContextOptions = {},
+): PptxTextSelectionContext | null {
+  return pptxTextSelectionContext(root, selection, options);
+}
+
+export function pptxTextSelectionContext(
+  root: HTMLElement,
+  selection: Selection | null,
+  options: TextSelectionContextOptions = {},
+  /** `null` leaves the places out, for a caller that does not read them. */
+  slideId: ((slideIndex: number) => number | undefined) | null = () => undefined,
 ): PptxTextSelectionContext | null {
   const bounded = readBoundedNativeTextSelection(root, selection, (run) => {
     const slideIndex = slideIndexFor(run);
@@ -130,6 +188,7 @@ export function readPptxTextSelectionContext(
     slideIndexes: [...new Set(runs.map((run) => run.slideIndex))],
     shapeIds: [...new Set(runs.flatMap((run) => run.shapeId ? [run.shapeId] : []))],
     runs,
+    places: slideId ? selectedPlaces(root, bounded.slices, slideId) : [],
     truncated: bounded.truncated,
     truncationReasons: bounded.truncationReasons,
     textCharacters: bounded.textCharacters,

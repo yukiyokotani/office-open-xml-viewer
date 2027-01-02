@@ -46,7 +46,7 @@ import type { DocxScrollSlot as PageSlot } from './scroll-slot';
 import { buildDocxTextLayer } from './text-layer';
 import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
 import type { DocxPlace } from './types';
-import { createDocxMarkSession, markStart } from './mark-viewer';
+import { createDocxMarkSession } from './mark-session';
 import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
 import { buildDocxHighlightLayer } from './find-highlight-layer';
 import {
@@ -533,7 +533,7 @@ export class DocxScrollViewer implements ZoomableViewer {
   private readonly _highlights = new HighlightLayerController<PageSlot, DocxTextRunInfo, DocxMatchLocation>({
     slots: () => this._slots,
     active: () => this._find.anyEngaged,
-    runs: (unit) => this._find.pageRuns(unit),
+    runs: (unit) => this._find.drawnRuns(unit),
     setRuns: (unit, runs) => this._find.setPageRuns(unit, runs),
     paint: (unit, slot, runs, measure) => buildDocxHighlightLayer(
       slot.highlightLayer, runs, this._find.pageHighlights(unit),
@@ -1269,7 +1269,7 @@ export class DocxScrollViewer implements ZoomableViewer {
       size: (page, runs) => this._runsSize(page, runs),
       measure: (font) => this._highlights.measure(font),
       redraw: () => this._highlights.redrawAll(),
-      reveal: async (at, current) => {
+      reveal: async (at, current, markStart) => {
         // The runs that find keeps can be those of an earlier zoom.
         const point = markStart(await this._collectPageRuns(at.unit), at.slices);
         if (!current()) return;

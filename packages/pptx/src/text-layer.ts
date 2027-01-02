@@ -74,6 +74,9 @@ export function buildPptxTextLayer(
     if (run.shapeId !== undefined) setSelectionData(span, 'shapeId', run.shapeId);
     if (run.elementIndex !== undefined) setSelectionData(span, 'elementIndex', String(run.elementIndex));
     if (run.origin !== undefined) setSelectionData(span, 'elementOrigin', run.origin);
+    const { tableCell: cell, __order: order } = run as InternalTextRunInfo;
+    if (cell) setSelectionData(span, 'tableCell', `${cell.row},${cell.column}`);
+    if (order !== undefined) setSelectionData(span, 'runOrder', String(order));
     span.textContent = run.text;
     // The `font` shorthand must precede `line-height` because the shorthand
     // resets `line-height` to `normal`. Reset `letter-spacing` so a parent

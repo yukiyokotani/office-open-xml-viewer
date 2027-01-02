@@ -1836,10 +1836,11 @@ export interface FindHighlightColors {
     match?: string;
     active?: string;
 }
-export interface FindMatch<Loc = unknown> {
+export interface FindMatch<Loc = unknown, Place = unknown> {
     matchIndex: number;
     text: string;
     location: Loc;
+    place?: Place;
     term: number;
     color?: string;
 }
@@ -1848,10 +1849,10 @@ export interface FindMatchesOptions {
     wholeWord?: boolean;
 }
 export type FindQuery = string | readonly (string | FindTerm)[];
-export interface FindSession<Loc = unknown> {
-    find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc>[]>;
-    next(): Promise<FindMatch<Loc> | null>;
-    prev(): Promise<FindMatch<Loc> | null>;
+export interface FindSession<Loc = unknown, Place = unknown> {
+    find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc, Place>[]>;
+    next(): Promise<FindMatch<Loc, Place> | null>;
+    prev(): Promise<FindMatch<Loc, Place> | null>;
     clear(): void;
     dispose(): void;
 }

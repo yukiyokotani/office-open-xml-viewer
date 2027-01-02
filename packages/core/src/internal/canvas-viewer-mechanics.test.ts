@@ -54,7 +54,7 @@ describe('readBoundedNativeTextSelection', () => {
   }
 
   it('returns bounded text and detached run locators', () => {
-    const { root, selection } = fixture();
+    const { root, runs, selection } = fixture();
     expect(readBoundedNativeTextSelection(
       root,
       selection,
@@ -68,7 +68,10 @@ describe('readBoundedNativeTextSelection', () => {
       textCharacters: 8,
       maxTextCharacters: 8,
       maxLocators: 1,
+      slices: [{ run: runs[0], start: 0, end: 8 }],
     });
+    expect(readBoundedNativeTextSelection(root, selection, () => ({}), { maxChars: 11 })?.slices)
+      .toEqual([{ run: runs[0], start: 0, end: 9 }, { run: runs[1], start: 0, end: 2 }]);
   });
 
   it('rejects a range crossing outside the Viewer root', () => {

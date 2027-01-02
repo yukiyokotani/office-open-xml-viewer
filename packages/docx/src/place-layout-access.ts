@@ -1,3 +1,4 @@
+import type { containerText } from '@silurus/ooxml-core';
 import { layoutOptionsForRender } from './layout/options.js';
 import { layoutSourceStoreOf, layoutVariantStoreOf } from './layout/runtime-state.js';
 import { sourceKey } from './layout/source-key.js';
@@ -15,4 +16,6 @@ export const placeLayoutAccess = {
   runOverlayRects, runTextVisible, sourceKey, textRunGeometryForPage, textRunsForPage, visiblePieces,
 };
 
-export type PlaceLayoutAccess = typeof placeLayoutAccess;
+/** The reader of quoted text comes from the viewer, as search is no part of the
+ * document's chunk. */
+export type PlaceLayoutAccess = typeof placeLayoutAccess & { containerText: typeof containerText };

@@ -22,16 +22,16 @@ import type { FindMatchesOptions, FindQuery } from './text-index';
  * is destroyed. The session itself stays usable with the new document;
  * destroying the viewer disposes it.
  */
-export interface FindSession<Loc = unknown> {
+export interface FindSession<Loc = unknown, Place = unknown> {
   /** Replace the session's query, highlight the matches and reset its position.
    *  Resolves with `[]` when a later `find`, a `clear` or a change of the
    *  document replaced this search. An empty query clears the session. */
-  find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc>[]>;
+  find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc, Place>[]>;
   /** Move to the next match, wrapping around, and reveal its page, slide or
    *  cell. Resolves with `null` when the session has no matches. */
-  next(): Promise<FindMatch<Loc> | null>;
+  next(): Promise<FindMatch<Loc, Place> | null>;
   /** Move to the previous match, as {@link next} does to the next one. */
-  prev(): Promise<FindMatch<Loc> | null>;
+  prev(): Promise<FindMatch<Loc, Place> | null>;
   /** Drop the session's matches, highlights and position. */
   clear(): void;
   /** Clear the session and take it out of the viewer. Afterwards `find`

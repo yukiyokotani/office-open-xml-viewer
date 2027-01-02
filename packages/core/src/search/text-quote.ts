@@ -26,52 +26,71 @@ const MAX_GUARD_UNITS = 32;
 
 const flatten = (text: string): string => text.replace(/[\t\n\v\r]/g, '');
 
-/** The start of the quoted text in `text`, which is flat already. An occurrence
- *  that is named but does not fit is not replaced by another one. */
-function quoteStart(text: string, quote: TextQuote, needle: string): number | 'not-found' | 'ambiguous' {
-  if (needle === '') return 'not-found';
-  const before = flatten(quote.before ?? '').slice(-MAX_GUARD_UNITS);
-  const after = flatten(quote.after ?? '').slice(0, MAX_GUARD_UNITS);
-  let found: number | 'not-found' = 'not-found';
-  let occurrence = 0;
-  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
-    const fits = text.endsWith(before, at) && text.startsWith(after, at + needle.length);
-    if (quote.occurrence != null) {
-      if (occurrence++ === quote.occurrence) return fits ? at : 'not-found';
-    } else if (fits) {
-      if (found !== 'not-found') return 'ambiguous';
-      found = at;
-    }
-  }
-  return found;
-}
-
-/**
- * Looks up quotes in a container with these `runs`. The result names the slices
- * of the quoted text, or of all of the text without a quote. Offsets are those
- * of the runs as given, control characters included.
- */
-export function textQuoteResolver(
-  runs: readonly SearchRun[],
-): (quote?: TextQuote) => MatchRunSlice[] | 'not-found' | 'ambiguous' {
+/** The text of a container with these `runs`, which share it out. */
+export function containerText(runs: readonly SearchRun[]) {
   const runStart: number[] = [];
   let text = '';
   for (const run of runs) {
     runStart.push(text.length);
     text += run.text;
   }
-  const index = { text, runStart, runCount: runs.length };
   const flat = flatten(text);
-  // Where each character of `flat` is in `text`, when some were left out.
-  let offsets: number[] | undefined;
-  return (quote) => {
-    if (!quote) return flat === '' ? [] : sliceRange(index, 0, text.length);
-    const needle = flatten(quote.text);
-    const start = quoteStart(flat, quote, needle);
-    if (typeof start === 'string') return start;
-    const last = start + needle.length - 1;
-    if (flat.length === text.length) return sliceRange(index, start, last + 1);
-    offsets ??= Array.from(text.matchAll(/[^\t\n\v\r]/g), (match) => match.index);
-    return sliceRange(index, offsets[start], offsets[last] + 1);
+  const index = { text, runStart, runCount: runs.length };
+  return {
+    runStart, flat, guardUnits: MAX_GUARD_UNITS,
+    /** The slices of the runs from one offset of the joined text to another. */
+    slices: (from: number, to: number = text.length): MatchRunSlice[] => from < to ? sliceRange(index, from, to) : [],
+    // Where each character of `flat` is in `text`, when some were left out.
+    offsets: flat.length === text.length ? undefined
+      : Array.from(text.matchAll(/[^\t\n\v\r]/g), (match) => match.index),
+  };
+}
+
+/**
+ * Writes quotes of a container with these `runs`, which `textQuoteResolver`
+ * finds again: the quote of the text from the start of the first of `slices` to
+ * the end of the last, in the order of `runs`. Nothing when that has no text.
+ */
+export function textQuoteWriter(
+  runs: readonly SearchRun[],
+): (slices: readonly MatchRunSlice[]) => TextQuote | undefined {
+  const { runStart, flat, offsets } = containerText(runs);
+  /** The number of characters of `flat` before the offset `at` of the text. */
+  const flatOffset = (at: number): number => {
+    if (!offsets) return at;
+    let low = 0;
+    let high = offsets.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (offsets[middle] < at) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  /** For each quoted text, where it occurs: from the start to the number. */
+  const known = new Map<string, Map<number, number>>();
+  return (slices) => {
+    let from = Infinity;
+    let to = 0;
+    for (const { runIndex, start, end } of slices) {
+      from = Math.min(from, runStart[runIndex] + start);
+      to = Math.max(to, runStart[runIndex] + end);
+    }
+    if (from >= to) return undefined;
+    const start = flatOffset(from);
+    const end = flatOffset(to);
+    const text = flat.slice(start, end);
+    if (text === '') return undefined;
+    let occurrences = known.get(text);
+    if (!occurrences) {
+      known.set(text, occurrences = new Map());
+      for (let at = flat.indexOf(text); at !== -1; at = flat.indexOf(text, at + 1)) {
+        occurrences.set(at, occurrences.size);
+      }
+    }
+    // Half of a surrogate pair would not survive being sent as UTF-8.
+    const before = flat.slice(Math.max(0, start - MAX_GUARD_UNITS), start).replace(/^[\udc00-\udfff]/, '');
+    const after = flat.slice(end, end + MAX_GUARD_UNITS).replace(/[\ud800-\udbff]$/, '');
+    return { text, occurrence: occurrences.get(start), before, after };
   };
 }

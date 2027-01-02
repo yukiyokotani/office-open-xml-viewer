@@ -10,9 +10,11 @@ export const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relation
 const REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const OFFICE_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
-/** A one-slide deck whose slide tree is `shapes` (p:sp / p:graphicFrame XML),
- * with `media` parts (`ppt/media/<name>`) related to the slide as `rIdM<n>`. */
-export function deck(shapes: string, media: ReadonlyMap<string, Uint8Array> = new Map()): Uint8Array {
+/** A deck whose slide tree is `shapes` (p:sp / p:graphicFrame XML), or of one
+ * slide for each of several, with the ids 256, 257 and so on. `media` parts
+ * (`ppt/media/<name>`) are related to every slide as `rIdM<n>`. */
+export function deck(shapes: string | readonly string[], media: ReadonlyMap<string, Uint8Array> = new Map()): Uint8Array {
+  const slides = typeof shapes === 'string' ? [shapes] : shapes;
   const xml = (body: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${body}`;
   const files: Array<[string, string | Uint8Array]> = [
     ['[Content_Types].xml', xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -21,7 +23,7 @@ export function deck(shapes: string, media: ReadonlyMap<string, Uint8Array> = ne
       + '<Default Extension="wmf" ContentType="image/x-wmf"/><Default Extension="emf" ContentType="image/x-emf"/>'
       + '<Default Extension="png" ContentType="image/png"/>'
       + '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
-      + '<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+      + slides.map((_, index) => `<Override PartName="/ppt/slides/slide${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`).join('')
       + '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>'
       + '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>'
       + '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'
@@ -29,18 +31,18 @@ export function deck(shapes: string, media: ReadonlyMap<string, Uint8Array> = ne
     ['_rels/.rels', xml(`<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE_REL}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`)],
     ['ppt/presentation.xml', xml(`<p:presentation xmlns:p="${P}" xmlns:r="${R}">`
       + '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'
-      + '<p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>'
+      + `<p:sldIdLst>${slides.map((_, index) => `<p:sldId id="${256 + index}" r:id="rIdS${index}"/>`).join('')}</p:sldIdLst>`
       + '<p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>')],
     ['ppt/_rels/presentation.xml.rels', xml(`<Relationships xmlns="${REL}">`
       + `<Relationship Id="rId1" Type="${OFFICE_REL}/slideMaster" Target="slideMasters/slideMaster1.xml"/>`
-      + `<Relationship Id="rId2" Type="${OFFICE_REL}/slide" Target="slides/slide1.xml"/>`
+      + slides.map((_, index) => `<Relationship Id="rIdS${index}" Type="${OFFICE_REL}/slide" Target="slides/slide${index + 1}.xml"/>`).join('')
       + `<Relationship Id="rId3" Type="${OFFICE_REL}/theme" Target="theme/theme1.xml"/></Relationships>`)],
-    ['ppt/slides/slide1.xml', xml(`<p:sld xmlns:p="${P}" xmlns:a="${A}" xmlns:r="${R}"><p:cSld><p:spTree>`
+    ...slides.map((tree, index): [string, string] => [`ppt/slides/slide${index + 1}.xml`, xml(`<p:sld xmlns:p="${P}" xmlns:a="${A}" xmlns:r="${R}"><p:cSld><p:spTree>`
       + '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
-      + `${shapes}</p:spTree></p:cSld></p:sld>`)],
-    ['ppt/slides/_rels/slide1.xml.rels', xml(`<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE_REL}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`
+      + `${tree}</p:spTree></p:cSld></p:sld>`)]),
+    ...slides.map((_, index): [string, string] => [`ppt/slides/_rels/slide${index + 1}.xml.rels`, xml(`<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE_REL}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`
       + [...media.keys()].map((name, index) => `<Relationship Id="rIdM${index}" Type="${OFFICE_REL}/image" Target="../media/${name}"/>`).join('')
-      + '</Relationships>')],
+      + '</Relationships>')]),
     ['ppt/slideLayouts/slideLayout1.xml', xml(`<p:sldLayout xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree>`
       + '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>')],
     ['ppt/slideLayouts/_rels/slideLayout1.xml.rels', xml(`<Relationships xmlns="${REL}"><Relationship Id="rId1" Type="${OFFICE_REL}/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>`)],

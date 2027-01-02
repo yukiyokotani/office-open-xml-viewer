@@ -14,6 +14,10 @@ the corresponding minor release.
   by its `w14:paraId` or its place in the file, or a quote of its text. The
   session says which places were found, brings one into view and tells where it
   is on the screen.
+- **Marks in PowerPoint files:** `PptxViewer` and `PptxScrollViewer` have
+  `createMarkSession()` too, for shapes and table cells. The text that a user
+  selects or that find returns comes as such places as well: `places` in the
+  selection context and `place` on a find match.
 - **Ids from the file:** `docId` on `DocxDocument` and its model is the
   `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
   `p:sldId` id, which stays with the slide when the deck is reordered.
@@ -47,6 +51,11 @@ the corresponding minor release.
 - **Word: line numbers that are turned off:** a section whose line numbers count by 0
   was drawn with a number beside every line. It now has none, as in Word (#3243,
   thanks to @isCopyman).
+- **PowerPoint: find after a zoom:** at another zoom the text of a slide can wrap
+  at other words. The highlights of find then lay on wrong words, and the next
+  match could be lost. Matches now stay on their text, the active one too.
+- **PowerPoint: find in right-to-left text:** a match that is a part of a
+  right-to-left word was highlighted at the other end of the word.
 - **PowerPoint: blank SmartArt:** a SmartArt graphic whose saved drawing holds no
   shape, as some producers write it, was drawn as nothing. Its text
   now shows as a list, as for SmartArt without a saved drawing (#3244, thanks to

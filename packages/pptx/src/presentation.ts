@@ -130,6 +130,7 @@ import {
   pptxPartFailureLog,
   type PptxPartFailure,
 } from './part-failures';
+import type { findPptxPlacedElements, PptxPlacedElement } from './place-lookup';
 
 /** Options for {@link PptxPresentation.load}. */
 export type LoadOptions = CoreLoadOptions & {
@@ -306,6 +307,10 @@ interface PresentationViewerBridge {
     presentation: PptxPresentation, canvas: HTMLCanvasElement, slideIndex: number, opts: ViewerPresentSlideOptions,
     isCurrent?: () => boolean,
   ): Promise<PresentationHandle>;
+  slidesOf(presentation: PptxPresentation): readonly { readonly slideId?: number }[];
+  findPlacedElements(
+    presentation: PptxPresentation, slideIndex: number, shapeIds: readonly string[], find: typeof findPptxPlacedElements,
+  ): Promise<PptxPlacedElement[]>;
   elementContextAt(
     presentation: PptxPresentation, slideIndex: number, point: PptxSlidePoint,
     options: PptxElementContextOptions, tableExtents: TableExtents | undefined,
@@ -333,6 +338,9 @@ export class PptxPresentation {
         presentation._renderSlideToBitmap(slideIndex, opts, (bitmap, extents) => attachRenderExtents(bitmap, extents)),
       presentSlide: (presentation, canvas, slideIndex, { onBaseCommitted, ...opts }, isCurrent) =>
         presentation._presentSlide(canvas, slideIndex, opts, false, isCurrent, onBaseCommitted),
+      slidesOf: ({ _bootstrap, _preflight }) => _bootstrap?.slides ?? _preflight?.slides ?? [],
+      findPlacedElements: (presentation, slideIndex, shapeIds, find) =>
+        presentation._findPlacedElements(slideIndex, shapeIds, find),
       elementContextAt: (presentation, slideIndex, point, options, tableExtents) =>
         presentation._elementContextAt(slideIndex, point, options, tableExtents),
     };
@@ -1741,6 +1749,27 @@ export class PptxPresentation {
     }
   }
 
+  /** The elements of a slide that places name. `find` comes from the caller,
+   * as place-lookup.ts is loaded with the first marks. */
+  private async _findPlacedElements(
+    slideIndex: number, shapeIds: readonly string[], find: typeof findPptxPlacedElements,
+  ): Promise<PptxPlacedElement[]> {
+    this._assertResourceHealthy();
+    try {
+      await this._waitForSlide(slideIndex);
+      if (this._mode === 'worker') {
+        const response = await this._bridge.request(
+          (id) => ({ kind: 'findPlaces', id, slideIndex, shapeIds }) satisfies RenderWorkerRequest,
+        );
+        return (response as Extract<RenderWorkerResponse, { kind: 'placesFound' }>).elements;
+      }
+      if (!this._slides) throw new Error('Presentation not loaded');
+      return await this._slides.withSlide(slideIndex, (slide) => find(slide, shapeIds));
+    } catch (error) {
+      this._rethrowWithResourceFailure(error);
+    }
+  }
+
   /** Resolve DrawingML element ids to immutable slide geometry in one lazy
    * slide read. Modern-comment UIs use this to honor authored anchors; custom
    * UIs can use the same primitive without receiving the full slide model. */
@@ -2096,6 +2125,18 @@ export function elementContextAtRender(
   tableExtents: TableExtents | undefined,
 ): Promise<PptxElementContext | null> {
   return viewerBridge().elementContextAt(presentation, slideIndex, point, options, tableExtents);
+}
+
+/** Every slide with its `p:sldId@id`, where the source has one. */
+export function slidesOf(presentation: PptxPresentation): readonly { readonly slideId?: number }[] {
+  return viewerBridge().slidesOf(presentation);
+}
+
+/** What `find` finds on the slide, in worker mode there. */
+export function findPlacedElements(
+  presentation: PptxPresentation, slideIndex: number, shapeIds: readonly string[], find: typeof findPptxPlacedElements,
+): Promise<PptxPlacedElement[]> {
+  return viewerBridge().findPlacedElements(presentation, slideIndex, shapeIds, find);
 }
 
 /**

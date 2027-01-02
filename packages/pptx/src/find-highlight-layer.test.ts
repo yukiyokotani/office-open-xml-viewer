@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   buildPptxHighlightLayer,
+  sliceRects,
   DEFAULT_FIND_HIGHLIGHT,
   DEFAULT_FIND_ACTIVE_HIGHLIGHT,
   type PptxHighlightMatch,
@@ -106,6 +107,21 @@ describe('buildPptxHighlightLayer', () => {
     expect(box.style.width).toBe(`${(35 / 100) * 100}%`);
     expect(box.style.height).toBe(`${(16 / 50) * 100}%`);
     expect(box.style.background).toBe(DEFAULT_FIND_HIGHLIGHT);
+  });
+
+  it('measures each part of a run in its own direction', () => {
+    const rects = (text: string, rtl: boolean, part: string) => sliceRects(
+      { ...run({ text }), ...(rtl ? { __rtl: true } : {}) }, { start: text.indexOf(part), end: text.indexOf(part) + part.length }, measureForFont,
+    ).map(({ x, w }) => [x / W, w / W]);
+    expect(rects('\u05d0\u05d1\u05d2', true, '\u05d0')).toEqual([[2, 1]]);
+    expect(rects(' ab 12 ', true, 'ab')).toEqual([[1, 2]]);
+    expect(rects(' ab 12 ', true, '12')).toEqual([[4, 2]]);
+    expect(rects('12 \u05d0\u05d1', true, '12')).toEqual([[3, 2]]);
+    expect(rects('\u05d0\u05d1 12', false, '12')).toEqual([[0, 2]]);
+    expect(rects('ab \u05d0\u05d1 cd', false, '\u05d0')).toEqual([[4, 1]]);
+    // In reading order: a letter with the space after it, then a part of the number.
+    expect(rects('\u05d0\u05d1 12', true, '\u05d1 1')).toEqual([[2, 2], [0, 1]]);
+    expect(rects('ab \u05d0\u05d1 cd', false, 'ab \u05d0\u05d1 cd')).toEqual([[0, 8]]);
   });
 
   it('applies the shape rotation to the group div', () => {
