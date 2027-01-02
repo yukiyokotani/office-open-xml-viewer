@@ -9,6 +9,11 @@ the corresponding minor release.
 
 ### New
 
+- **Marks in Word files:** `createMarkSession()` on `DocxViewer` and
+  `DocxScrollViewer` highlights places that the application names: a paragraph,
+  by its `w14:paraId` or its place in the file, or a quote of its text. The
+  session says which places were found, brings one into view and tells where it
+  is on the screen.
 - **Ids from the file:** `docId` on `DocxDocument` and its model is the
   `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
   `p:sldId` id, which stays with the slide when the deck is reordered.
