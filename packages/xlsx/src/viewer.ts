@@ -2193,8 +2193,9 @@ class XlsxViewerEngine implements ZoomableViewer {
   }
 
   /**
-   * IX2 — find every occurrence of `query` across every sheet and highlight the
-   * matched cells. Returns every match in document order (sheet ascending, then
+   * IX2 — find every occurrence of `query` across every sheet (without the
+   * hidden ones while `hiddenSheetMode` is `'skip'`) and highlight the matched
+   * cells. Returns every match in document order (sheet ascending, then
    * row-major within a sheet), each tagged with its
    * `{ sheet, sheetName, ref, row, col }`. A cell is the search unit: search
    * runs over each cell's *rendered* display text (number formats, dates, rich
