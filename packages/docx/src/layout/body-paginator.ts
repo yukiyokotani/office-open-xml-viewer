@@ -2065,8 +2065,9 @@ function* paginateBodyPassSteps(
   // Termination: on a page each table is pinned at most once, given another
   // place at most once and released at most once, and a released table ends its
   // page, so a page is laid out at most twice per such table on it, plus
-  // twice. Only the live page is read, so closed pages never change. A layout
-  // that holds pins and fails is repeated without any (dropPageTablePins).
+  // twice, for each place its columns and drawings take (forgetPagePins). Only
+  // the live page is read, so closed pages never change. A layout that holds
+  // pins and fails is repeated without any (dropPageTablePins).
   const placedTables = pagePlacedTables(input);
   const pageTables = {
     page: -1,
@@ -2074,8 +2075,8 @@ function* paginateBodyPassSteps(
       sourceIndex: number;
       /** Placed from its anchor paragraph. */
       withAnchor: boolean;
-      /** That paragraph must start on the page too. */
-      needsAnchor: boolean;
+      /** The entry that must start on the page too (anchorEntryOf). */
+      anchorEntryIndex: number;
       anchor: PinnedTextTable['anchor'];
     }>>(),
     /** The pinned tables that this layout of the page placed. */
@@ -2107,20 +2108,21 @@ function* paginateBodyPassSteps(
     pageTables.released = key;
     throw new PinnedTablePageReplay();
   };
-  /** Whether a page or column break, and no text, follows the table of the
-   * live entry and the floating tables after it. The anchor then leaves the
-   * page by that break, not for want of room, and the table stays. */
-  const breakFollowsTable = (entryIndex: number): boolean => {
-    for (let at = entryIndex + 1; at < input.sequence.length; at += 1) {
+  /** The entry of the paragraph or table in the flow that a text-anchored
+   * table is anchored to: the next one that takes a place in the flow. -1 when
+   * a break or a section comes first, for the flow then reaches the anchor by
+   * that break, not for want of room. */
+  const anchorEntryOf = (tableEntryIndex: number): number => {
+    for (let at = tableEntryIndex + 1; at < input.sequence.length; at += 1) {
       const entry = input.sequence[at]!;
-      if (entry.kind === 'authored-break') return true;
       if (entry.kind === 'consume-source') continue;
-      if (entry.kind !== 'body-block') return false;
+      if (entry.kind === 'adjacent-table-group') return at;
+      if (entry.kind !== 'body-block') return -1;
       const { block } = entry;
-      if (block.kind === 'paragraph') return block.pageBreakBefore;
-      if (!block.textAnchoredFloatingTable && !block.pageOwnedFloatingTable) return false;
+      if (block.kind === 'paragraph' ? !block.textFrameMember
+        : !block.textAnchoredFloatingTable && !block.pageOwnedFloatingTable) return at;
     }
-    return false;
+    return -1;
   };
   /** The page-placed table that the flow just placed. */
   const settlePlacedPageTable = (table: SourceRef, entryIndex: number): void => {
@@ -2164,7 +2166,7 @@ function* paginateBodyPassSteps(
     tables.pins.set(key, Object.freeze({
       sourceIndex: table.path[0]!,
       withAnchor: node.sectionFlowOwnership !== 'page',
-      needsAnchor: node.sectionFlowOwnership !== 'page' && !breakFollowsTable(entryIndex),
+      anchorEntryIndex: node.sectionFlowOwnership === 'page' ? -1 : anchorEntryOf(entryIndex),
       anchor: Object.freeze({
         kind: 'floating-table' as const,
         occurrenceId: bodyRootFloatingTablePlacementKey(table, state.flow.pageIndex, 0, 0),
@@ -2175,14 +2177,18 @@ function* paginateBodyPassSteps(
     throw new PinnedTablePageReplay();
   };
   /** Before the live page closes: releases the last pinned table that the flow
-   * did not reach on it, or whose anchor paragraph does not start on it. */
-  const settlePageTablesBeforePageClose = (): void => {
-    if (pageTables.page !== state.flow.pageIndex) return;
-    const flowed = state.pages.at(-1)!.accumulator.paint.reduce((end, { layer, node }) => (
-      layer === 'body' && (node.kind === 'paragraph' || node.kind === 'table') && node.ordinaryFlow
-        ? Math.max(end, node.source.path[0]!) : end), -1);
+   * did not reach on it, or whose anchor found no room on it: the page
+   * overflows before the anchor starts. An anchor that the flow consumed took
+   * its place here, whether or not it paints anything. */
+  const settlePageTablesBeforePageClose = (overflows: boolean): void => {
+    if (pageTables.page !== state.flow.pageIndex || pageTables.pins.size === 0) return;
+    const live = currentEntryResume();
+    const started = live.kind === 'paragraph' ? live.cursor?.boundary !== null
+      : live.kind === 'table' && live.cursor !== undefined;
+    const anchorLeaves = (anchorEntryIndex: number): boolean => overflows
+      && (live.entryIndex < anchorEntryIndex || (live.entryIndex === anchorEntryIndex && !started));
     const last = [...pageTables.pins]
-      .filter(([key, pin]) => !pageTables.reached.has(key) || (pin.needsAnchor && flowed < pin.sourceIndex))
+      .filter(([key, pin]) => !pageTables.reached.has(key) || anchorLeaves(pin.anchorEntryIndex))
       .sort(([, left], [, right]) => right.sourceIndex - left.sourceIndex)[0];
     if (last) releasePageTable(last[0]);
   };
@@ -2355,6 +2361,7 @@ function* paginateBodyPassSteps(
   const forgetPagePins = (): void => {
     const { pageIndex } = state.flow;
     textTables.page = -1;
+    pageTables.page = -1;
     uprightPinPage = -1;
     uprightPinsDroppedPage = -1;
     for (const [key, page] of uprightReleasedOnPage) if (page === pageIndex) uprightReleasedOnPage.delete(key);
@@ -2642,6 +2649,9 @@ function* paginateBodyPassSteps(
       throw new Error(`Document page budget exceeded (${maxPages} pages)`);
     }
     const previousPageIndex = state.flow.pageIndex;
+    const opensAutomaticPage = transition.events.some((event) => (
+      event.type === 'next-page' && event.reason === 'overflow'
+    ));
     if (transition.state.pageIndex !== previousPageIndex
       || transition.events.some((event) => event.type === 'next-column' || event.type === 'begin-section')) {
       settleAwaitedCutBeforeColumnClose();
@@ -2649,7 +2659,7 @@ function* paginateBodyPassSteps(
     }
     if (transition.state.pageIndex !== previousPageIndex) {
       settleUprightPinsBeforePageClose();
-      settlePageTablesBeforePageClose();
+      settlePageTablesBeforePageClose(opensAutomaticPage);
       growPageStartBand();
       beforeNotePageClose();
       settleHostDrawingsBeforePageClose();
@@ -2657,9 +2667,6 @@ function* paginateBodyPassSteps(
       flushAnchorInputs();
     }
     const previousFlowDomainId = acquisitionLocation(state).flowDomainId;
-    const opensAutomaticPage = transition.events.some((event) => (
-      event.type === 'next-page' && event.reason === 'overflow'
-    ));
     // A continuous section's balance target can end a column above the
     // region end (word-automatic-column-top-spacing).
     const outgoingColumnCutByBalance = activeBlockEndPt(state) < activeRegion(state).blockEndPt;

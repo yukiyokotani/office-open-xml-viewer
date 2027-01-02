@@ -94,8 +94,10 @@ describe('table rows over balanced columns', () => {
   };
   const sectionEnd = (columns: number, type = 'continuous') => `<w:p><w:pPr><w:sectPr><w:type w:val="${type}"/>${page}<w:cols w:num="${columns}" w:space="300"/></w:sectPr></w:pPr></w:p>`;
   /** The left edge of each text line on the first page, by column. */
-  async function lineStarts(body: string, type = 'continuous') {
-    const { runs, layout } = await paintedDocument(`${body}<w:p><w:r><w:t>n</w:t></w:r></w:p>`, { section: `<w:type w:val="${type}"/>` });
+  async function lineStarts(body: string, type = 'continuous', compatibilityMode?: number) {
+    const { runs, layout } = await paintedDocument(`${body}<w:p><w:r><w:t>n</w:t></w:r></w:p>`, {
+      section: `<w:type w:val="${type}"/>`, ...(compatibilityMode ? { compatibilityMode } : {}),
+    });
     const text = runs.filter((run) => run.text.includes('w'));
     return { text, layout, starts: [0, 1].map((column) => {
       const starts = new Map<number, number>();
@@ -187,6 +189,37 @@ describe('table rows over balanced columns', () => {
       expect(layout.pages.slice(0, 3).map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length)).toEqual([0, 1, 0]);
       expect(text.some(({ x }) => x > 156 && x < 158)).toBe(false);
     });
+
+  // The anchor takes its place in the flow whether or not it paints anything.
+  const revision = 'w:id="9" w:author="A" w:date="2026-01-01T00:00:00Z"';
+  const vanish = '<w:rPr><w:vanish/></w:rPr>';
+  const unpainted = (columns: number): [string, string][] => [
+    ['an empty section mark', sectionEnd(columns)],
+    ['a hidden section mark', sectionEnd(columns).replace('<w:sectPr>', `${vanish}<w:sectPr>`)],
+    ['an empty paragraph', `<w:p/>${sectionEnd(columns)}`],
+    ['a hidden paragraph', `<w:p><w:pPr>${vanish}</w:pPr><w:r>${vanish}<w:t>h</w:t></w:r></w:p>${words(900, 10)}${sectionEnd(columns)}`],
+    ['a deleted paragraph', `<w:p><w:pPr><w:rPr><w:del ${revision}/></w:rPr></w:pPr><w:del ${revision}><w:r><w:delText>d</w:delText></w:r></w:del></w:p>${words(900, 10)}${sectionEnd(columns)}`],
+  ];
+  const unpaintedCases = [12, 14, 15].flatMap((mode) => [2, 3].flatMap((columns) => (
+    unpainted(columns).map(([kind, anchor]) => [kind, columns, mode, anchor] as const))));
+  it.each(unpaintedCases)('adds no page for a margin table anchored to %s (%d columns, mode %d)', async (_, columns, mode, anchor) => {
+    for (const offset of [1, -1200]) {
+      const { layout } = await lineStarts(words(500, 90) + sectionEnd(1) + words(0, 110) + words(110, 110) + words(220, 110) + (columns === 2 ? words(330, 110) : '')
+        + floatingTable(`w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="${offset}"`) + anchor + words(600, 90), 'continuous', mode);
+      expect(layout.pages.map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length)).toEqual([1]);
+    }
+  });
+
+  // The columns above the table's section are first filled unbalanced, which
+  // puts the anchor far down the page. That place does not count.
+  it('places a margin table from its anchor below balanced columns', async () => {
+    const { text, layout } = await lineStarts([0, 90, 180, 270].map((from) => words(from, 90)).join('') + sectionEnd(2)
+      + words(360, 20) + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1200"') + words(380, 20));
+    const box = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds;
+    const anchor = text.find((run) => run.text.includes('w380'))!;
+    expect(anchor.y - box.yPt).toBeGreaterThan(48);
+    expect(anchor.y - box.yPt).toBeLessThan(120);
+  });
 
   // Windows Word PDF, mode 15. The line that ends at the table's top stays.
   it('wraps the text of a section above around a margin table placed from its anchor', async () => {
