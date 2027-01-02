@@ -12,6 +12,8 @@ the corresponding minor release.
 - **Ids from the file:** `docId` on `DocxDocument` and its model is the
   `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
   `p:sldId` id, which stays with the slide when the deck is reordered.
+- **Print settings of a worksheet:** `printSettings` on the worksheet model has
+  the paper, scaling, margins, page breaks, headers and footers of the sheet.
 
 ### Changes to check when upgrading
 

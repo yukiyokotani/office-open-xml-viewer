@@ -396,9 +396,9 @@ cannot hold what LibreOffice shows, the reader does the following:
   rotation, as LibreOffice draws them (ODF 1.3 Part 3 §19.209 words the
   rotation as clockwise from the vertical axis).
 
-Not representable in the workbook model, and therefore not shown: page
-layout, headers and footers (the workbook viewer shows the grid, not printed
-pages; print ranges become `_xlnm.Print_Area` names). Data pilot tables are
+Page layout, headers and footers are not read, so `printSettings` is absent
+(the workbook viewer shows the grid, not printed pages; print ranges become
+`_xlnm.Print_Area` names). Data pilot tables are
 shown as the cells LibreOffice saved for them. Shape area fills are solid
 colours, gradients (linear, axial, radial, ellipsoid, square, rectangular,
 with border and centre; the rotation of a non-linear gradient is not

@@ -181,7 +181,9 @@ pub(crate) fn parse_chart_sheet_shell(
     if root.tag_name().name() != "chartsheet" || !is_x_ns(root.tag_name().namespace()) {
         return Err("expected SpreadsheetML chartsheet root".to_string());
     }
-    Ok((Worksheet::chart_sheet(name), Vec::new(), xml))
+    let mut worksheet = Worksheet::chart_sheet(name);
+    worksheet.print_settings = crate::print_settings::parse_print_settings(root);
+    Ok((worksheet, Vec::new(), xml))
 }
 
 pub(crate) fn parse_dialog_sheet_shell(
@@ -477,7 +479,7 @@ mod chartsheet_tests {
                 ),
                 (
                     "xl/chartsheets/sheet1.xml",
-                    r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"/></sheetViews><drawing r:id="rDrawing"/></chartsheet>"#,
+                    r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"/></sheetViews><pageSetup paperSize="9" orientation="landscape"/><drawing r:id="rDrawing"/></chartsheet>"#,
                 ),
                 (
                     "xl/chartsheets/_rels/sheet1.xml.rels",
@@ -602,6 +604,12 @@ mod chartsheet_tests {
                 .and_then(|v| v.as_array())
                 .map(Vec::len),
             Some(1),
+        );
+        assert_eq!(
+            worksheet.get("printSettings"),
+            Some(&serde_json::json!({
+                "pageSetup": { "paperSize": 9, "orientation": "landscape" }
+            })),
         );
     }
 }

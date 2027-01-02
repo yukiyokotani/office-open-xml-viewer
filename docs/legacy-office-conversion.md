@@ -387,8 +387,8 @@ keeps visible on the sheet, and drawing shadows. An OLAP PivotTable shows its
 stored cells without the PivotTable layout. Other structures the model cannot
 state reject the workbook, for example a sheet that mixes
 conditional-formatting rules with and without a stated priority. Page setup,
-headers, footers and page breaks are not part of the model; print areas and
-titles are defined names.
+headers, footers and page breaks are not read, so `printSettings` is absent;
+print areas and titles are defined names.
 
 Worksheet visibility, including very hidden sheets, is kept as model
 metadata; display follows the existing `XlsxViewer` `hiddenSheetMode` option,
