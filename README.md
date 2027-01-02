@@ -312,14 +312,16 @@ number of pages than in Excel.
 - **Pages:** `pages` counts all pages that the chosen sheets print. Page numbers in headers
   and footers stay those of the whole print.
 - **Limits:** more than `maxPages` pages (1,000 if absent) are an error before any page is
-  drawn. A page full of cells takes about 1.9 MB of memory until the file is written, and a
-  few dense sheets reached 2.2 GB at 1,000 pages. Set a lower `maxPages` on a server that
+  drawn. A page full of cells takes about 1.9 MB of memory until the file is written: a few
+  dense sheets took 1.4 to 2.2 GB at about 1,000 pages. Set a lower `maxPages` on a server that
   takes files from others. The worksheet limits of the session, such as 250,000 cells, hold
   for each sheet.
 - **Headers and footers:** date and time are the UTC moment of the export, as `2027-01-31`
-  and `14:05`. File name and path print as nothing.
+  and `14:05`. File name and path print as nothing. A text longer than 32,767 characters
+  is cut.
 - **Left out:** chart sheets, row and column headings, cell comments, equations in shapes,
-  and the settings for black and white and for drafts.
+  and the settings for black and white and for drafts. Charts that need an opt-in module,
+  such as 3-D charts and `chartEx`, are the placeholder that a session draws without it.
 
 For all three formats:
 

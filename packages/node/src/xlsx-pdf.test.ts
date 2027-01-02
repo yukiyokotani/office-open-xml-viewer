@@ -196,6 +196,25 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     await session.close();
   });
 
+  it('stops while it reads a sheet again to draw it', async () => {
+    const controller = new AbortController();
+    const { state, factory: counting } = countingFactory();
+    const session = await open(BOOK, { factory: counting });
+    const read = session.worksheetRows.bind(session);
+    const rows = vi.spyOn(session, 'worksheetRows').mockImplementation(async function* (sheet) {
+      for await (const chunk of read(sheet)) {
+        // The two visible sheets are read before the first page is drawn.
+        if (rows.mock.calls.length === 4) controller.abort();
+        yield chunk;
+      }
+    });
+    await expect(session.toPdf({ signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect([state.pages, rows.mock.calls.map(([sheet]) => sheet)]).toEqual([2, [0, 2, 0, 2]]);
+    rows.mockRestore();
+    expect(await session.toPdf()).toBeInstanceOf(Uint8Array);
+    await session.close();
+  });
+
   it('rejects when the session closes during the export', async () => {
     let session!: XlsxWorkbookSession;
     const { factory: counting } = countingFactory((pages) => { if (pages === 1) void session.close(); });
@@ -275,6 +294,29 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     for (const height of [985, 1200]) expect((await draws(height)).slice(0, 2)).toEqual([1, 1]);
     // Rows that print lower than the default height of the sheet.
     expect((await draws(1800, '<sheetFormatPr defaultRowHeight="45" customHeight="1"/>')).slice(0, 2)).toEqual([1, 1]);
+  });
+
+  it('reads the pictures of headers once from a part that sheets share', async () => {
+    const setup = '<headerFooter><oddHeader>&amp;L&amp;G</oddHeader></headerFooter>';
+    const sheets = ['A', 'B', 'C'].map((name) => ({ name, pages: ['x', 'y'], setup }));
+    const canvas = new skia!.Canvas(3, 2);
+    canvas.getContext('2d').fillRect(0, 0, 3, 2);
+    const session = await open(xlsx(sheets, {
+      ...Object.fromEntries(sheets.map((_, index) => [`xl/worksheets/_rels/sheet${index + 1}.xml.rels`,
+        relationships([['rId1', 'vmlDrawing', '../drawings/vmlDrawing1.vml']])])),
+      'xl/drawings/vmlDrawing1.vml': '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape id="LH" style="width:30pt;height:20pt"><v:imagedata o:relid="rId1"/></v:shape></xml>',
+      'xl/drawings/_rels/vmlDrawing1.vml.rels': relationships([['rId1', 'image', '../media/image1.png']]),
+      'xl/media/image1.png': new Uint8Array(await canvas.toBuffer('png')),
+    }));
+    const { archive } = session as unknown as { archive: { header_footer_pictures(part: string): Uint8Array } };
+    const reads = vi.spyOn(archive, 'header_footer_pictures');
+    // Opening a sheet reads none.
+    for await (const _ of session.worksheetRows(0)) { /* only read */ }
+    expect(reads).not.toHaveBeenCalled();
+    const pdf = Buffer.from(await session.toPdf()).toString('latin1');
+    expect(reads.mock.calls).toEqual([['xl/drawings/vmlDrawing1.vml']]);
+    expect(pdf).toMatch(/\/Subtype \/Image/);
+    await session.close();
   });
 
   it('draws the picture of a header', async () => {
