@@ -67,7 +67,8 @@ it("carries each term's colour into the matches and the highlights", async () =>
 it.each([
   ['the end of a shape', { renderElementIndex: 1 }, true],
   ['the end of a cell', { tableCell: { row: 0, column: 1 } }, true],
-  ['a line end', { inShapeY: 12 }, true],
+  ['a paragraph end, a manual break or a tab', { __afterGap: true }, true],
+  ['an automatic wrap', { inShapeY: 12 }, false],
   ['a formatting change', { inShapeX: 40 }, false],
 ] as const)('ends a whole word at %s: %#', async (_seam, second, ends) => {
   const runs = [
@@ -78,9 +79,23 @@ it.each([
   expect(await find.find(['total', 'cost'], { wholeWord: true })).toHaveLength(ends ? 2 : 0);
 });
 
+it('keeps the words of separate shapes and cells when a term joins them', async () => {
+  const shapes = [run('Total', { renderElementIndex: 0 }), run('cost', { renderElementIndex: 1 })];
+  const cells = [0, 1].map((column) =>
+    run(['Total', 'cost'][column], { renderElementIndex: 0, tableCell: { row: 0, column } }));
+  const paragraphs = [run('Total'), { ...run('cost'), __afterGap: true }];
+  for (const [runs, across] of [[shapes, 0], [cells, 0], [paragraphs, 1]] as const) {
+    const find = new PptxFindController(() => 1, async () => [...runs]);
+    expect((await find.find(['total', 'cost', 'totalcost'], { wholeWord: true })).map((m) => m.text))
+      .toEqual(['Total', 'cost']);
+    // Within one shape a term may run from paragraph to paragraph.
+    expect(await find.find('totalcost')).toHaveLength(across);
+  }
+});
+
 it('reads a stacked line as one text down its column', async () => {
   const column = (text: string, inShapeX: number) => [...text].map((character, index) =>
-    ({ ...run(character, { inShapeX, inShapeY: index * 10 }), __stacked: true }));
+    ({ ...run(character, { inShapeX, inShapeY: index * 10 }), ...(index === 0 ? { __afterGap: true } : {}) }));
   const find = new PptxFindController(() => 1, async () => [...column('CAT', 0), ...column('CATS', 20)]);
   expect(await find.find('a', { wholeWord: true })).toEqual([]);
   expect(await find.find('cat', { wholeWord: true })).toHaveLength(1);

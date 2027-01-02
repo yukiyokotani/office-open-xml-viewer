@@ -6,6 +6,8 @@ import type { FindMatchesOptions, FindQuery } from './text-index';
  * highlights and one position among them. `findText`, `findNext`, `findPrev`
  * and `clearFind` work on the viewer's default session; `createFindSession`
  * adds a further one, which searches and moves independently of the others.
+ * Pass an array for terms that are navigated and cleared together; create a
+ * session for a search that lives independently.
  *
  * All sessions paint at once: created sessions in the order they were created,
  * the default session above them. Each session keeps its own position, and the

@@ -57,6 +57,10 @@ export abstract class FindCursor<Match, Location> {
 
   engage(): void { this._engaged = !this._disposed; }
 
+  /** Undo {@link engage} for a search that failed, unless the matches of an
+   *  earlier one are still shown. */
+  disengage(): void { if (this._matches.length === 0) this._engaged = false; }
+
   matches(): FindMatch<Location>[] {
     return this._matches.map((_, index) => this._publicAt(index) as FindMatch<Location>);
   }
@@ -123,9 +127,8 @@ export abstract class FindCursor<Match, Location> {
     this._scan++;
     this._matches = [];
     this._active = -1;
-    if (!cancel) return;
-    this._request++;
     this._engaged = false;
+    if (cancel) this._request++;
   }
 }
 

@@ -258,7 +258,21 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
       expect(both.some((m) => m.term === 0)).toBe(false);
     });
 
-    it('ends a whole word at a tab', async () => {
+    const ar = (text: string, bold = '') => `<a:r><a:rPr lang="en-US"${bold}/><a:t>${text}</a:t></a:r>`;
+    const sp = (id: number, paragraphs: string, bodyPr = '<a:bodyPr/>', cx = 8000000) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody>${bodyPr}${paragraphs}</p:txBody></p:sp>`;
+    const STACKED = '<a:bodyPr vert="wordArtVert"/>';
+    it.each([
+      ['a tab', sp(2, `<a:p>${ar('Total\tCo')}${ar('st', ' b="1"')}</a:p>`), ['Total', 'Cost'], ['co', 'st']],
+      ['a shape, a paragraph and a manual break, none of which a term joins',
+        sp(2, `<a:p>${ar('Total')}</a:p><a:p>${ar('cost')}<a:br/>${ar('Blue')}</a:p>`) + sp(3, `<a:p>${ar('sky')}</a:p>`),
+        ['Total', 'cost', 'Blue', 'sky'], ['totalcost', 'costblue', 'bluesky']],
+      ['no automatic wrap', sp(2, `<a:p>${ar('internationalization')}</a:p>`, '<a:bodyPr/>', 1000000),
+        ['internationalization'], 'the text of each line'],
+      ['a paragraph and a manual break of stacked text, not at a wrap',
+        sp(2, `<a:p>${ar('AB')}<a:br/>${ar('CD')}</a:p><a:p>${ar('EFGHIJKLMNOP')}</a:p>`, STACKED),
+        ['AB', 'CD', 'EFGHIJKLMNOP'], ['abcd', 'cdefghijklmnop', 'E', 'P']],
+    ])('ends a whole word at %s', async (_where, shapes, words, parts) => {
       const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
       const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
       const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -269,7 +283,7 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
         '_rels/.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
         'ppt/presentation.xml': `<p:presentation xmlns:p="${P}" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>`,
         'ppt/_rels/presentation.xml.rels': `<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
-        'ppt/slides/slide1.xml': `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="8000000" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US"/><a:t>Total\tCo</a:t></a:r><a:r><a:rPr lang="en-US" b="1"/><a:t>st</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+        'ppt/slides/slide1.xml': `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${shapes}</p:spTree></p:cSld></p:sld>`,
       }));
       const { PptxFindController } = findMod as {
         PptxFindController: new (count: () => number, collect: () => Promise<Run[]>) => {
@@ -277,8 +291,10 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
         };
       };
       const ctrl = new PptxFindController(() => 1, () => Promise.resolve(runs));
-      const matches = await ctrl.find(['total', 'cost', 'co', 'st'], { wholeWord: true });
-      expect(matches.map((m) => m.text)).toEqual(['Total', 'Cost']);
+      const matches = await ctrl.find(
+        [...words, ...(typeof parts === 'string' ? runs.map((run) => run.text) : parts)], { wholeWord: true });
+      if (typeof parts === 'string') expect(runs.length).toBeGreaterThan(1);
+      expect(matches.map((m) => m.text)).toEqual(words);
     });
   },
 );

@@ -270,6 +270,7 @@ export class FindAdapter {
   /** Teardown: dispose every session so a stale findNext()/findPrev() after
    *  teardown returns null instead of a match pointing into a dead viewer. */
   destroy(): void {
+    this.searchedWorkbook = null;
     this.retireActivation();
     this.controller.dispose();
   }

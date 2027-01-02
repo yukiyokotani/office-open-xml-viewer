@@ -5,6 +5,21 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.93.0 — unreleased
+
+### Changes to check when upgrading
+
+- **`FindMatch.term`:** every match that `findText` returns now names the term
+  that found it, and the field is required in the type. Code that builds a
+  `FindMatch` itself, such as a test double, needs one more property: add
+  `term: 0`.
+- **Find across shapes and cells:** in Word and PowerPoint files a match no
+  longer runs from one text into another: from one shape, text box or table
+  cell into the next, or between a table and the text around it. Searching
+  `totalcost` used to find the end of a box `Total` and the start of a box
+  `cost`. PowerPoint table cells were kept apart already. Within one text a
+  match can still run from one paragraph into the next.
+
 ## 0.92.1 — 2027-01-01
 
 Compatible patch release. No migration is required.

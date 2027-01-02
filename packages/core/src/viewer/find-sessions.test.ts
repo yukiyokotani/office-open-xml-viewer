@@ -70,9 +70,24 @@ describe('find sessions over one document', () => {
     const request = created.begin();
     root.invalidate();
     expect([root.matches(), created.matches(), root.unitHighlights(0)]).toEqual([[], [], []]);
-    expect([created.isCurrent(request), root.anyEngaged, root.unitRuns(0)]).toEqual([true, true, undefined]);
+    // Nothing is highlighted any more, so no unit has to keep its runs.
+    expect([created.isCurrent(request), root.anyEngaged, root.unitRuns(0)]).toEqual([true, false, undefined]);
     root.invalidate(true);
-    expect([created.isCurrent(request), root.anyEngaged]).toEqual([false, false]);
+    expect(created.isCurrent(request)).toBe(false);
+  });
+
+  it('is not engaged by a search that failed, unless earlier matches stay', async () => {
+    let failure: Error | undefined;
+    const root = new UnitFindController(() => 1, async () => {
+      if (failure) throw failure;
+      return [{ text: 'alpha' }];
+    }, (page) => ({ page }));
+    failure = new Error('no runs');
+    await expect(root.find('alpha')).rejects.toBe(failure);
+    expect(root.anyEngaged).toBe(false);
+    failure = undefined;
+    expect(await root.find('alpha')).toHaveLength(1);
+    expect(root.anyEngaged).toBe(true);
   });
 
   it('paints no active match once the session that moved last searched again', async () => {

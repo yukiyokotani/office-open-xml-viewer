@@ -449,11 +449,11 @@ function renderStackedTextBody(
   if (!onTextRun) return;
   for (const run of runs) {
     const info: InternalTextRunInfo = {
-      __stacked: true,
       text: run.text, inShapeX: run.x - bx, inShapeY: run.y - by, w: run.w, h: run.h,
       fontSize: run.fontSize, font: run.font, shapeX: bx, shapeY: by, shapeW: bw, shapeH: bh,
       rotation: shapeRotation,
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
+      ...(run.afterGap ? { __afterGap: true } : {}),
     };
     onTextRun(info);
   }
@@ -1347,6 +1347,7 @@ export function renderTextBody(
     ? (bw - lPad - rPad - (numCol - 1) * spcColPx) / numCol + spcColPx
     : 0;
   let colIdx = 0;
+  let afterGap = false;
 
   for (const [entryIdx, entry] of allLines.entries()) {
     const { linePx, lineHeight, topGapPx, textXOffset, bulletLabel, bulletFont, bulletColor, bulletFollowsText, bulletImage, alignment, isLastLine, useResolvedFontMetrics, metricAscent } = entry;
@@ -1656,7 +1657,12 @@ export function renderTextBody(
     }
 
     const segCount = segs.length;
-    let afterGap = false;
+    // Text goes on over an automatic wrap only. (The runs of a line with a
+    // right-to-left part are listed as they stand, so its first is not where
+    // the text before it goes on.)
+    const before = allLines[entryIdx - 1];
+    afterGap ||= before !== undefined
+      && (before.para !== entry.para || before.line.endsWithBreak === true || visual !== null);
     for (let vi = 0; vi < segCount; vi++) {
       const li = visual ? visual.order[vi] : vi;
       const seg = segs[li];

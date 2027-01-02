@@ -103,6 +103,8 @@ export interface StackedColumn {
   /** Natural thickness (largest cell). */
   thickness: number;
   paragraph: number;
+  /** A manual line break ends the column before this one. */
+  afterBreak?: true;
   /** Start of an authored first-column marker, after indent and alignment. */
   prefixTop?: number;
 }
@@ -276,6 +278,7 @@ export function layoutStackedText<T, G extends StackedGlyph<T> = StackedGlyph<T>
       start = columnTop + extra;
     }
     columns.push({ axisX, thickness: line.thickness, paragraph: line.paragraph,
+      ...(lines[column - 1]?.endsWithBreak ? { afterBreak: true as const } : {}),
       ...(prefix ? { prefixTop: start - prefixAdvance } : {}),
     });
     let y = start;

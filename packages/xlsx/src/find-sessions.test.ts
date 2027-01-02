@@ -80,6 +80,19 @@ const open = {
   },
 };
 
+it('lets go of a borrowed workbook with the viewer, whoever keeps a session', async () => {
+  installDom();
+  const source = workbook();
+  const viewer = XlsxViewer.fromWorkbook(makeContainer() as unknown as HTMLElement, source);
+  const session = viewer.createFindSession();
+  await session.find('alpha');
+  const { finder } = viewer as unknown as { finder: { searchedWorkbook: unknown; host: { workbook(): unknown } } };
+  expect(finder.searchedWorkbook).toBe(source);
+  viewer.destroy();
+  expect([finder.searchedWorkbook, finder.host.workbook()]).toEqual([null, null]);
+  expect(await session.find('alpha')).toEqual([]);
+});
+
 describe.each(['XlsxViewer', 'XlsxSheetViewer'] as const)('find sessions in %s', (name) => {
   findSessionContract(async () => ({ ...await open[name](), closedAfterDestroy: name === 'XlsxSheetViewer' }));
 

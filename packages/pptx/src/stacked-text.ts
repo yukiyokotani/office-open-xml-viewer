@@ -124,6 +124,9 @@ export interface StackedGlyphRun {
   w: number;
   h: number;
   hyperlink?: HyperlinkTarget;
+  /** The text does not go on from the glyph before: an equation, a manual
+   *  break or a paragraph end stands between them. */
+  afterGap?: true;
 }
 
 type Ctx2D = CanvasRenderingContext2D;
@@ -292,21 +295,27 @@ export function renderStackedText<T extends StackedSegmentStyle>(
     flush();
   }
   const runs: StackedGlyphRun[] = [];
+  let afterGap = false;
   const prevAlign = ctx.textAlign;
   const prevBaseline = ctx.textBaseline;
   const paintGlyph = (g: Measured<T>, axisX: number, cellTop: number, column: number, markerParagraph?: number) => {
     const marker = markerParagraph !== undefined;
     const { style, box } = g;
     if (style.math) {
+      afterGap = true;
       body.drawObject!(style, axisX - g.thickness / 2, cellTop);
       return;
     }
     const size = style.sizePx;
-    if (!marker) runs.push({
-      text: g.text, font: style.font, fontSize: size,
-      x: axisX - g.thickness / 2, y: cellTop, w: g.thickness, h: g.advance,
-      ...(style.hyperlink ? { hyperlink: style.hyperlink } : {}),
-    });
+    if (!marker) {
+      runs.push({
+        text: g.text, font: style.font, fontSize: size,
+        x: axisX - g.thickness / 2, y: cellTop, w: g.thickness, h: g.advance,
+        ...(style.hyperlink ? { hyperlink: style.hyperlink } : {}),
+        ...(afterGap ? { afterGap } : {}),
+      });
+      afterGap = false;
+    }
     if (style.noFill) return;
     ctx.font = style.font;
     const useColumnPaint = body.hasColumnPaint?.(style);
@@ -339,6 +348,8 @@ export function renderStackedText<T extends StackedSegmentStyle>(
   };
   let glyphIndex = 0;
   for (const [columnIndex, column] of layout.columns.entries()) {
+    afterGap ||= column.afterBreak === true
+      || (columnIndex > 0 && layout.columns[columnIndex - 1].paragraph !== column.paragraph);
     if (column.prefixTop !== undefined) {
       let top = column.prefixTop;
       for (const g of markers[column.paragraph]) {
