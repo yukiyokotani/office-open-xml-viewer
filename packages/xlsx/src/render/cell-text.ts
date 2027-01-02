@@ -440,7 +440,7 @@ export function unwrappedLineText(text: string): string {
  * a cell as `_x000D_` and the like (ST_Xstring, §22.9.2.19) and stay in its
  * value.
  */
-function withoutControls(text: string): string {
+export function withoutControls(text: string): string {
   return text.replace(/[\0-\x09\x0b-\x1f]/g, '');
 }
 
@@ -578,6 +578,7 @@ function wrapWidth(geom: RichCellGeom): number {
 function decoYForBaseline(baseline: CanvasTextBaseline, textY: number, rSizePx: number): { underline: number; strike: number } {
   if (baseline === 'middle') return { underline: textY + Math.round(rSizePx * 0.55), strike: textY };
   if (baseline === 'bottom') return { underline: textY + 1, strike: textY - Math.round(rSizePx * 0.35) };
+  if (baseline === 'alphabetic') return { underline: textY + rSizePx * 0.12, strike: textY - rSizePx * 0.28 };
   return { underline: textY + rSizePx + 1, strike: textY + Math.round(rSizePx * 0.5) };
 }
 
@@ -780,7 +781,7 @@ export interface NumberCellFont {
 function numberCellFont(
   ctx: CanvasRenderingContext2D, fonts: Map<string, NumberCellFont>,
   font: CellFont, css: string, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
-  measure?: (text: string) => number,
+  pixel: number, measure?: (text: string) => number,
 ): NumberCellFont {
   const key = `${font.size}|${css}`;
   let entry = fonts.get(key);
@@ -791,7 +792,7 @@ function numberCellFont(
     const metric = numberCellMetric({
       exactDigitAdvance: measure ? paintedDigit * exactOverPaintedSize / cs
         : exactDigitAdvance(ctx, font, cjkFallback, paintedDigit),
-      paintedDigitAdvance: paintedDigit, exactOverPaintedSize, normalDigitWidth, cs,
+      paintedDigitAdvance: paintedDigit, exactOverPaintedSize, normalDigitWidth, cs, pixel,
     });
     entry = { metric, paintedDigit, rests: new Map() };
     fonts.set(key, entry);
@@ -818,7 +819,7 @@ const DIGIT_ALLOWANCE = 1.25;
  */
 export function fitNumberToCell(
   ctx: CanvasRenderingContext2D,
-  rc: Pick<RenderContext, 'numberFonts' | 'cs' | 'regionalFormat' | 'mdw'>,
+  rc: Pick<RenderContext, 'numberFonts' | 'cs' | 'regionalFormat' | 'mdw' | 'pixel'>,
   cell: Cell,
   formatted: FormattedCell,
   xf: CellXf,
@@ -843,7 +844,7 @@ export function fitNumberToCell(
   const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
   const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
   const { metric, paintedDigit, rests } =
-    numberCellFont(ctx, rc.numberFonts, fitFont, fitCss, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
+    numberCellFont(ctx, rc.numberFonts, fitFont, fitCss, rc.cs, cjkFallback, rc.mdw, rc.pixel, symbolMeasure);
   const measureRest = (text: string): number => {
     let width = rests.get(text);
     if (width === undefined) rests.set(text, width = measure(text));
@@ -1060,10 +1061,7 @@ export function drawHashFill(
  * Draw rich text (mixed-font runs, ECMA-376 §18.4.4 r) in a NON-wrapped cell:
  * one line with per-run fonts, line feeds included ({@link unwrappedLineRuns}),
  * anchored by the cell's alignV-dependent baseline (`'top'` at the top padding,
- * `'middle'` at the cell centre, `'bottom'` at the bottom padding). Shared by
- * the in-viewport draw path and the off-screen-anchor merge pre-pass so a
- * merged rich cell renders identically whether or not its anchor is scrolled
- * out of view.
+ * `'middle'` at the cell centre, `'bottom'` at the bottom padding).
  */
 export function drawNonWrapRichText(
   ctx: CanvasRenderingContext2D,
@@ -1081,9 +1079,7 @@ export function drawNonWrapRichText(
 
 /** Lay out and draw a plain wrap-enabled cell value. A value that does not
  *  actually wrap remains a single line and uses the ordinary cell-height
- *  anchor; only two or more produced lines use the design line-box block. This
- *  helper is shared by visible cells and off-screen merged anchors so scrolling
- *  cannot select a different vertical-placement algorithm. */
+ *  anchor; only two or more produced lines use the design line-box block. */
 export function drawWrappedPlainText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -1130,9 +1126,6 @@ export function drawWrappedPlainText(
  * direction from its OWN first strong character (UAX#9 P1–P3). Explicit LTR/RTL
  * (1/2) is cell-wide, so only Context varies between paragraphs. Each line carries
  * its paragraph index ({@link RichLine.para}) to pick the matching direction.
- *
- * Drives both the in-viewport draw path and the off-screen-anchor merge pre-pass
- * so a merged wrapped cell renders identically regardless of anchor visibility.
  */
 export function drawWrappedRichText(
   ctx: CanvasRenderingContext2D,

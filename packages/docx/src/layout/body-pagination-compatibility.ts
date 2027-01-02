@@ -356,7 +356,7 @@ const GRID_PLAIN_TEXT_KEYS = new Set([
 // Both contain glyph paint only; a future effect must opt in explicitly.
 const GRID_PLAIN_GLYPH_KEYS = new Set([
   'text', 'range', 'offset', 'letterSpacingPt', 'scaleX', 'scaleY', 'direction',
-  'kerning', 'writingMode', 'glyphOrientation', 'verticalFeature', 'glyphOffsetPt',
+  'kerning', 'writingMode', 'glyphOrientation', 'glyphBaseline', 'verticalFeature', 'glyphOffsetPt',
   'sourceMapping', 'inkBounds', 'blockAxisInkBounds', 'naturalAdvancePt', 'joinedPieces',
 ]);
 const GRID_PLAIN_TYPOGRAPHY_KEYS = new Set([

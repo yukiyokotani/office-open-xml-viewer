@@ -10,8 +10,9 @@ import {
   commitParagraphWrapRegistry,
   createParagraphWrapRegistry,
 } from './paragraph-wrap-registry.js';
-import { referenceResultsOf } from './runtime-state.js';
+import { paragraphAcquisitionCacheOf, referenceResultsOf } from './runtime-state.js';
 import { wordFrameAuthoredWidthPt } from './anchor-compatibility.js';
+import { wordBorderedFrameExclusion, wordExactFrameBox } from './paint-compatibility.js';
 import { wordFramePositionExtendsLineBox } from './body-pagination-compatibility.js';
 import { measureParagraphIntrinsicWidth, type BodyFrameGroup } from './frame.js';
 import type { ParagraphAcquisitionInput, ParagraphLayoutSource } from './text.js';
@@ -44,6 +45,9 @@ export interface RetainedFrameGroupOptions {
   readonly containerShading?: string | null;
   readonly anchorFrames: NonNullable<ParagraphAcquisitionOptions['anchorFrames']>;
   readonly pageOpeningMargins?: ParagraphAcquisitionOptions['pageOpeningMargins'];
+  /** Lays out the stories of the text boxes anchored in the members. Bound to
+   * the section and page of the frame, so its identity is part of the key. */
+  readonly acquireCompleteStory?: ParagraphAcquisitionOptions['acquireCompleteStory'];
   /** C1 still owns legacy frame placement in renderer. This point-space seam
    * lets retained acquisition choose final content geometry without depending
    * on display scale or renderer state. */
@@ -180,6 +184,9 @@ export function acquireRetainedFrameGroup(
     options.containerShading ?? null,
     frameFingerprintValue(options.anchorFrames),
     frameFingerprintValue(options.pageOpeningMargins ?? null),
+    options.acquireCompleteStory && options.environment.layoutServices
+      ? paragraphAcquisitionCacheOf(options.environment.layoutServices)?.objectIdentity(options.acquireCompleteStory) ?? null
+      : null,
   ]);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
@@ -258,6 +265,7 @@ export function acquireRetainedFrameGroup(
           trailingExtentPt: Math.max(context.spaceAfterPt, borderExtentPt),
           anchorFrames: options.anchorFrames,
           ...(options.pageOpeningMargins ? { pageOpeningMargins: options.pageOpeningMargins } : {}),
+          ...(options.acquireCompleteStory ? { acquireCompleteStory: options.acquireCompleteStory } : {}),
         },
       );
       const { measured, layout: fragment } = acquired;
@@ -279,13 +287,14 @@ export function acquireRetainedFrameGroup(
 
   const local = acquireLocalStack();
   const placed = options.place(finalWidthPt, local.heightPt);
-  const members = Object.freeze(local.members.map((member) => {
+  const exact = fp.hRule === 'exact' && fp.h != null;
+  const members = Object.freeze(local.members.map((member, index) => {
     const translated = translateParagraphLayout(member.fragment, {
       xPt: placed.bounds.xPt,
       yPt: placed.bounds.yPt,
     });
-    const laidOut = layoutParagraph(fp.hRule === 'exact' && fp.h != null
-      ? { ...translated, clipBounds: placed.bounds }
+    const laidOut = layoutParagraph(exact
+      ? wordExactFrameBox(translated, placed.bounds, index === local.members.length - 1)
       : translated);
     // w:framePr box height remains retained geometry, but a positioned frame
     // contributes no block advance to the ordinary paragraph flow that anchors it.
@@ -295,7 +304,9 @@ export function acquireRetainedFrameGroup(
   const acquired = Object.freeze({
     box: Object.freeze({
       bounds: placed.bounds,
-      exclusionBounds: placed.exclusionBounds,
+      exclusionBounds: fp.dropCap === 'drop' || fp.dropCap === 'margin'
+        ? placed.exclusionBounds
+        : wordBorderedFrameExclusion(placed.exclusionBounds, placed.bounds, members.map((member) => member.fragment)),
       exclusionId: `frame:${group.id}`,
     }),
     members,

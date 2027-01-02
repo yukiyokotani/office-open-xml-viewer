@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { stableFingerprint } from './fingerprint.js';
 import {
-  centeredLeaderGlyphOrigins,
-  clampedRuleProbe,
+  leaderGlyphOrigins,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
   retainedTextDecorations,
+  ruleProbe,
 } from './retained-typography.js';
 
 const fontRoute = {
@@ -60,56 +60,70 @@ describe('retained typography geometry', () => {
     // WebKit at 20pt: true ink of `-` 6.2 to 4.4 above, of `_` 2.6 to 4 below.
     const metric = (ascentPt: number, descentPt: number) =>
       ({ ascentPt: 18, descentPt: 4, inkBounds: { xMinPt: 0, xMaxPt: 10, ascentPt, descentPt } });
-    const clamped = metric(6.2, 0);
-    const strike = clampedRuleProbe('-', clamped, () => clamped, 20);
-    const low = clampedRuleProbe('_', metric(0, 4), () => clamped, 20);
+    const engine = (ink: Record<'-' | '_', readonly [number, number]>) => (glyph: '-' | '_', fontSizePt: number) =>
+      metric(ink[glyph][0] * fontSizePt / 20, ink[glyph][1] * fontSizePt / 20);
+    const clamped = engine({ '-': [6.2, 0], _: [0, 4] });
     const lines = retainedTextDecorations({
-      origin: { xPt: 0, yPt: 0 }, advancePt: 20, base: metric(14, 0), color: '#000',
-      underline: { color: '#000', probe: low }, strike: { double: false, probe: strike },
+      origin: { xPt: 0, yPt: 0 }, advancePt: 20, color: '#000',
+      underline: { color: '#000', probe: ruleProbe('_', clamped, 20) },
+      strike: { double: false, probe: ruleProbe('-', clamped, 20) },
     });
-    expect(lines.map(({ kind, widthPt, from }) => [kind, widthPt, from.yPt].join(' ')))
-      .toEqual(['underline 1 3.5', 'strikethrough 1 -5.7']);
+    expect(lines.map(({ kind, widthPt, from }) => [kind, widthPt.toFixed(4), from.yPt.toFixed(4)].join(' ')))
+      .toEqual(['underline 1.0000 3.5000', 'strikethrough 1.0000 -5.7000']);
     // Measured near edges are kept, also of a low line that starts at the baseline.
-    const hyphen = metric(6.2, -4.4);
-    expect(clampedRuleProbe('-', hyphen, () => hyphen, 20)).toBe(hyphen);
-    const touching = metric(0, 2);
-    expect(clampedRuleProbe('_', touching, () => hyphen, 20)).toBe(touching);
+    const touching = engine({ '-': [6.2, -4.4], _: [0, 2] });
+    for (const [glyph, ascentPt, descentPt] of [['-', 6.2, -4.4], ['_', 0, 2]] as const) {
+      const ink = ruleProbe(glyph, touching, 20).inkBounds!;
+      expect(ink.ascentPt).toBeCloseTo(ascentPt, 9);
+      expect(ink.descentPt).toBeCloseTo(descentPt, 9);
+    }
   });
 
-  it('retains underline clearance and thickness from deliberately non-proportional ink', () => {
+  it('keeps rules of small text thin where the engine gives ink in whole pixels', () => {
+    // Chromium on Linux: the low line of a 9px face reaches from 0 to 2px.
+    const whole = (glyph: '-' | '_', size: number) => {
+      const [topPt, bottomPt] = glyph === '_' ? [0.075 * size, 0.125 * size] : [-0.28 * size, -0.2 * size];
+      return { ascentPt: size, descentPt: size / 4, inkBounds: {
+        xMinPt: 0, xMaxPt: size / 2, ascentPt: -Math.floor(topPt), descentPt: Math.ceil(bottomPt),
+      } };
+    };
+    const [underline, strike] = retainedTextDecorations({
+      origin: { xPt: 0, yPt: 0 }, advancePt: 20, color: '#000',
+      underline: { color: '#000', probe: ruleProbe('_', whole, 9) },
+      strike: { double: false, probe: ruleProbe('-', whole, 9) },
+    });
+    expect(Math.abs(underline!.widthPt - 0.45)).toBeLessThan(0.09);
+    expect(Math.abs(underline!.from.yPt - 0.9)).toBeLessThan(0.09);
+    expect(Math.abs(strike!.widthPt - 0.72)).toBeLessThan(0.09);
+    expect(Math.abs(strike!.from.yPt + 2.16)).toBeLessThan(0.09);
+  });
+
+  it('takes the place of an underline and thickness from the low line of the face (word-underline-face-position)', () => {
     const [underline] = retainedTextDecorations({
       origin: { xPt: 5, yPt: 10 }, advancePt: 20,
-      base: {
-        ascentPt: 9, descentPt: 4,
-        inkBounds: { xMinPt: 0, xMaxPt: 20, ascentPt: 8, descentPt: 3 },
-      },
       color: '#000000',
       underline: {
         authoredStyle: 'single', color: '#112233',
         probe: {
           ascentPt: 2, descentPt: 2,
-          inkBounds: { xMinPt: 0, xMaxPt: 5, ascentPt: .5, descentPt: 1.5 },
+          inkBounds: { xMinPt: 0, xMaxPt: 5, ascentPt: -.5, descentPt: 1.5 },
         },
       },
     });
-    // Probe ink is 2pt thick; clearing the base's 3pt descent puts its center
-    // at baseline + 3 + 1 = 14pt, independent of the run font size.
     expect(underline).toMatchObject({
-      kind: 'underline', widthPt: 2, color: '#112233',
-      from: { xPt: 5, yPt: 14 }, to: { xPt: 25, yPt: 14 },
+      kind: 'underline', widthPt: 1, color: '#112233',
+      from: { xPt: 5, yPt: 11 }, to: { xPt: 25, yPt: 11 },
     });
   });
 
   it.each([
-    // [low line centre, thickness, ink bottom] -> [top edge, thickness]
-    ['a small size', [1.4, 0.8, 0], [0.5, 1.4]],
-    ['a large size', [4.5, 1, 0], [2, 2.5]],
-    ['a descending glyph', [1.4, 0.8, 3], [3, 1.4]],
+    // [low line centre, thickness] -> [top edge, thickness]
+    ['a small size', [1.4, 0.8], [0.5, 1.4]],
+    ['a large size', [4.5, 1], [2, 2.5]],
   ] as const)('draws a thick underline as one rule for %s (word-thick-underline-geometry)', (_name, face, rule) => {
-    const [centerPt, thicknessPt, inkBottomPt] = face;
+    const [centerPt, thicknessPt] = face;
     const underlines = retainedTextDecorations({
       origin: { xPt: 5, yPt: 10 }, advancePt: 20,
-      base: { ascentPt: 9, descentPt: 4, inkBounds: { xMinPt: 0, xMaxPt: 20, ascentPt: 8, descentPt: inkBottomPt } },
       color: '#000000',
       underline: {
         authoredStyle: 'thick', color: '#112233',
@@ -127,7 +141,6 @@ describe('retained typography geometry', () => {
   it('omits absent optional authored underline style from the canonical retained node', () => {
     const [underline] = retainedTextDecorations({
       origin: { xPt: 5, yPt: 10 }, advancePt: 20,
-      base: { ascentPt: 9, descentPt: 4 },
       color: '#000000',
       underline: {
         color: '#112233',
@@ -137,14 +150,14 @@ describe('retained typography geometry', () => {
 
     expect(underline).toEqual({
       kind: 'underline', color: '#112233', widthPt: 2, style: 'solid',
-      from: { xPt: 5, yPt: 15 }, to: { xPt: 25, yPt: 15 },
+      from: { xPt: 5, yPt: 10 }, to: { xPt: 25, yPt: 10 },
     });
     expect(underline).not.toHaveProperty('authoredStyle');
     expect(structuredClone(underline)).toEqual(underline);
   });
 
   it('centers a shaped tab-leader sequence inside the authored tab interval', () => {
-    expect(centeredLeaderGlyphOrigins({
+    expect(leaderGlyphOrigins({
       interval: { xPt: 10, yPt: 4, widthPt: 23, heightPt: 12 },
       baselinePt: 14,
       glyph: '.',
@@ -160,6 +173,17 @@ describe('retained typography geometry', () => {
       expect.objectContaining({ text: '.', origin: { xPt: 21.5, yPt: 14 } }),
       expect.objectContaining({ text: '.', origin: { xPt: 26.5, yPt: 14 } }),
     ]);
+  });
+
+  it.each([
+    [{ xPt: 10.5, widthPt: 23 }, [15, 20, 25]],
+    [{ xPt: 12, widthPt: 23 }, [15, 20, 25, 30]],
+    [{ xPt: 11, widthPt: 6 }, []],
+  ])('stands the tab leader at whole advances from the page edge in %o (WORD_TAB_LEADER_GRID)', (interval, expected) => {
+    expect(leaderGlyphOrigins({
+      interval: { yPt: 4, heightPt: 12, ...interval }, baselinePt: 14, glyph: '.', advancePt: 5, onGrid: true,
+      fontRoute, fontSizePt: 10, fontWeight: 400, fontStyle: 'normal', color: { kind: 'default' },
+    }).map(({ origin }) => origin.xPt)).toEqual(expected);
   });
 
   it('groups visually adjacent equal run borders and includes owned justification slack', () => {

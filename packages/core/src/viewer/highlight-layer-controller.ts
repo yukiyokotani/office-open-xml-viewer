@@ -33,7 +33,7 @@ export class HighlightLayerController<Slot extends HighlightSlot, Run, Location>
     if (this.hooks.active()) this.hooks.setRuns(unit, runs);
   }
 
-  async activate(match: FindMatch<Location> | null): Promise<FindMatch<Location> | null> {
+  async activate<Place>(match: FindMatch<Location, Place> | null): Promise<FindMatch<Location, Place> | null> {
     if (match) this.hooks.reveal(this.hooks.unitOf(match.location));
     this.redrawAll();
     return match;

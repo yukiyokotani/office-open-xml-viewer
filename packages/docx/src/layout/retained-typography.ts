@@ -16,23 +16,32 @@ export interface ShapedLeaderInput extends Omit<RetainedGlyphPaintOperation, 'te
   readonly baselinePt: number;
   readonly glyph: string;
   readonly advancePt: number;
+  /** WORD_TAB_LEADER_GRID: the glyphs stand at whole advances from x 0. */
+  readonly onGrid?: boolean;
 }
 
 /** ECMA-376 §17.3.1.37 requires the selected leader character to repeat through
  * the tab interval. The selected-face advance is acquired before this function;
- * the unoccupied residual is split evenly at both ends. */
-export function centeredLeaderGlyphOrigins(
+ * the unoccupied residual is split evenly at both ends, unless the glyphs
+ * stand on the grid of {@link WORD_TAB_LEADER_GRID}. */
+export function leaderGlyphOrigins(
   input: ShapedLeaderInput,
 ): readonly RetainedGlyphPaintOperation[] {
   if (!Number.isFinite(input.advancePt) || input.advancePt <= 0) {
     throw new RangeError('Tab leader glyph advance must be finite and positive');
   }
-  const count = Math.floor(input.interval.widthPt / input.advancePt);
-  const residualPt = input.interval.widthPt - count * input.advancePt;
+  const { xPt, widthPt } = input.interval;
+  let count = Math.floor(widthPt / input.advancePt);
+  let firstPt = xPt + (widthPt - count * input.advancePt) / 2;
+  if (input.onGrid) {
+    const first = Math.ceil(xPt / input.advancePt - 1e-6);
+    count = Math.max(0, Math.floor((xPt + widthPt) / input.advancePt + 1e-6) - first);
+    firstPt = first * input.advancePt;
+  }
   return Array.from({ length: count }, (_, index) => ({
     text: input.glyph,
     origin: {
-      xPt: input.interval.xPt + residualPt / 2 + index * input.advancePt,
+      xPt: firstPt + index * input.advancePt,
       yPt: input.baselinePt,
     },
     fontRoute: input.fontRoute,
@@ -73,7 +82,7 @@ function inkStrokeWidth(metric: RetainedInkMetric): number {
  * The rule keeps the measured edge and takes the library's thickness for
  * rules whose own cannot be read.
  */
-export function clampedRuleProbe<Metric extends RetainedInkMetric>(
+function clampedRuleProbe<Metric extends RetainedInkMetric>(
   glyph: '_' | '-',
   probe: Metric,
   hyphen: () => RetainedInkMetric,
@@ -87,6 +96,34 @@ export function clampedRuleProbe<Metric extends RetainedInkMetric>(
   if (!(reachPt > widthPt)) return probe;
   return { ...probe, inkBounds: { ...ink, ...(glyph === '_'
     ? { ascentPt: widthPt - reachPt } : { descentPt: widthPt - reachPt }) } };
+}
+
+/** The size `_` and `-` are measured at for a rule. Chromium gives the ink of
+ * a glyph as the whole pixels that hold it (a low line of 0.45px under 9px
+ * text as 2px, from the baseline down); measured large, the same rounding is
+ * below a hundredth of the em. Above 256px it measures outlines and rounds
+ * to 1/64 em instead. */
+const RULE_PROBE_SIZE_PT = 200;
+
+/** The ink a rule of text of `fontSizePt` is taken from: that of `_` or `-`
+ * in the selected face. `measure` gives a glyph's metric at a font size. */
+export function ruleProbe(
+  glyph: '_' | '-',
+  measure: (glyph: '_' | '-', fontSizePt: number) => RetainedInkMetric,
+  fontSizePt: number,
+): RetainedInkMetric {
+  const large = clampedRuleProbe(glyph, measure(glyph, RULE_PROBE_SIZE_PT),
+    () => measure('-', RULE_PROBE_SIZE_PT), RULE_PROBE_SIZE_PT);
+  const scale = fontSizePt / RULE_PROBE_SIZE_PT;
+  const ink = large.inkBounds;
+  return {
+    ascentPt: large.ascentPt * scale,
+    descentPt: large.descentPt * scale,
+    ...(ink ? { inkBounds: {
+      xMinPt: ink.xMinPt * scale, xMaxPt: ink.xMaxPt * scale,
+      ascentPt: ink.ascentPt * scale, descentPt: ink.descentPt * scale,
+    } } : {}),
+  };
 }
 
 function underlineStyle(authored: string | undefined): TextDecorationLayout['style'] {
@@ -122,13 +159,12 @@ export function retainedWavePhase(decoration: Readonly<{ from: PointPt; path?: r
 }
 
 /** Retains underline and strike geometry from selected-face glyph probes. `_`
- * supplies the face's low-line position/thickness; `-` supplies the strike
- * (`word-strike-geometry`). The actual run ink is the collision boundary when a face's
- * native low-line would otherwise intersect a descending glyph. */
+ * supplies the face's low-line position/thickness
+ * (`word-underline-face-position`); `-` supplies the strike
+ * (`word-strike-geometry`). */
 export function retainedTextDecorations(input: Readonly<{
   origin: PointPt;
   advancePt: number;
-  base: RetainedInkMetric;
   color: string;
   underline?: Readonly<{ authoredStyle?: string; color: string; probe: RetainedInkMetric }>;
   strike?: Readonly<{
@@ -146,11 +182,9 @@ export function retainedTextDecorations(input: Readonly<{
     // `word-thick-underline-geometry`
     const strokeWidthPt = thickTopPt === undefined
       ? nativeWidthPt : nativeWidthPt / 2 + Math.max(1, thickTopPt);
-    const nativeCenterPt = input.origin.yPt + (thickTopPt === undefined
+    const centerPt = input.origin.yPt + (thickTopPt === undefined
       ? (inkTop(input.underline.probe) + inkBottom(input.underline.probe)) / 2
       : thickTopPt + strokeWidthPt / 2);
-    const clearCenterPt = input.origin.yPt + inkBottom(input.base) + strokeWidthPt / 2;
-    const centerPt = Math.max(nativeCenterPt, clearCenterPt);
     const style = underlineStyle(input.underline.authoredStyle);
     const common = {
       kind: 'underline' as const,

@@ -28,6 +28,7 @@ export type {
   XlsxSelectionArea,
   XlsxSelectionContext,
   XlsxRangeSelectionContext,
+  XlsxPlace,
   XlsxElementAnchorMarker,
   XlsxElementContext,
   XlsxSelectionContextCell,
@@ -43,7 +44,7 @@ export {
 // IX2 find-in-document: the xlsx match-location shape (sheet + A1 cell ref).
 // `FindMatch` / `FindMatchesOptions` / `FindSession` come from core (shared across formats).
 export type { XlsxMatchLocation } from './find.js';
-export type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery, FindSession, FindTerm } from '@silurus/ooxml-core';
+export type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery, FindSession, FindTerm, Mark, MarkBox, MarkMatch, MarkSession, MarkStatus } from '@silurus/ooxml-core';
 export type {
   ChartAreaGroupDecorations,
   ChartBarGroupDecorations,
@@ -192,6 +193,13 @@ export type {
   WorksheetCellRange,
   // Outline (row/column grouping) display flags, reachable via Worksheet.outlinePr.
   OutlinePr,
+  // How the sheet is printed, reachable via Worksheet.printSettings.
+  PrintSettings,
+  PageSetup,
+  PageMargins,
+  PrintOptions,
+  PageBreak,
+  HeaderFooter,
   Row,
   Cell,
   CellValue,

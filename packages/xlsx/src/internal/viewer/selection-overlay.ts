@@ -1,6 +1,6 @@
 import type { Worksheet } from '../../types.js';
 import type { XlsxElementContext, XlsxSelectionState } from '../../selection.js';
-import { HEADER_W, HEADER_H, getGridGeometryForWorksheet } from '../../renderer.js';
+import { areaFragments, visiblePanes, type CellRect } from './area-fragments.js';
 import { projectXlsxElementContext, type XlsxElementHitViewport } from '../../element-context.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
 import type { SheetOverlayHost } from '../sheet-surface.js';
@@ -101,8 +101,6 @@ function selectionBoundaryPath(rects: readonly SelectionOverlayRect[]): string {
 
 let selectionMaskSequence = 0;
 
-type CellRect = { x: number; y: number; w: number; h: number };
-
 /** Selection model, viewport geometry and follow-up chrome the painter reads. */
 export interface SelectionOverlayHost {
   readonly ownerDocument: Document;
@@ -144,36 +142,10 @@ export class SelectionOverlay {
     const cs = this.host.scale();
     const ws = this.host.worksheet();
     if (!ws) return;
-    const sp = (px: number) => Math.round(px * cs);
-    const headerW = sp(HEADER_W);
-    const headerH = sp(HEADER_H);
     const width = this.host.canvasArea.clientWidth;
     const height = this.host.canvasArea.clientHeight;
-    const geometry = getGridGeometryForWorksheet(ws);
-    // Match renderViewport's physical freeze materialization. A legal freeze
-    // count may cover the full sheet; it must never create million-row overlay
-    // geometry when only a handful of bands can reach this viewport.
-    const effective = geometry.effectiveFrozenBands({
-      scale: cs, width, height, headerWidth: HEADER_W, headerHeight: HEADER_H,
-      rows: ws.freezeRows ?? 0, cols: ws.freezeCols ?? 0,
-    });
-    const axes = geometry.axesAtScale(cs);
-    const frozenW = axes.col.offsetOf(effective.cols + 1);
-    const frozenH = axes.row.offsetOf(effective.rows + 1);
-    const xPanes = effective.cols > 0
-      ? [
-          { first: 1, last: effective.cols, start: headerW, end: Math.min(width, headerW + frozenW) },
-          { first: effective.cols + 1, last: MAX_WORKSHEET_COL, start: Math.min(width, headerW + frozenW), end: width },
-        ]
-      : [{ first: 1, last: MAX_WORKSHEET_COL, start: headerW, end: width }];
-    const yPanes = effective.rows > 0
-      ? [
-          { first: 1, last: effective.rows, start: headerH, end: Math.min(height, headerH + frozenH) },
-          { first: effective.rows + 1, last: MAX_WORKSHEET_ROW, start: Math.min(height, headerH + frozenH), end: height },
-        ]
-      : [{ first: 1, last: MAX_WORKSHEET_ROW, start: headerH, end: height }];
-    const visibleXPanes = xPanes.filter((pane) => pane.end > pane.start);
-    const visibleYPanes = yPanes.filter((pane) => pane.end > pane.start);
+    const panes = visiblePanes(ws, cs, width, height);
+    const { xPanes, yPanes } = panes;
     const selectionColor = this.host.selectionColor() ?? DEFAULT_SELECTION_COLOR;
     const { background } = selectionOverlayStyle(selectionColor);
     const seenFragments = new Set<string>();
@@ -193,38 +165,21 @@ export class SelectionOverlay {
             : { top: 1, bottom: MAX_WORKSHEET_ROW, left: 1, right: MAX_WORKSHEET_COL,
                 topEdge: false, bottomEdge: false, leftEdge: false, rightEdge: false };
 
-      for (const yp of visibleYPanes) for (const xp of visibleXPanes) {
-        const top = Math.max(bounds.top, yp.first);
-        const bottom = Math.min(bounds.bottom, yp.last);
-        const left = Math.max(bounds.left, xp.first);
-        const right = Math.min(bounds.right, xp.last);
-        if (top > bottom || left > right) continue;
-        const tl = this.host.cellRect(top, left);
-        const br = this.host.cellRect(bottom, right);
-        if (!tl || !br) continue;
-        const rawLeft = tl.x;
-        const rawTop = tl.y;
-        const rawRight = br.x + br.w;
-        const rawBottom = br.y + br.h;
-        const x = Math.max(rawLeft, xp.start);
-        const y = Math.max(rawTop, yp.start);
-        const x2 = Math.min(rawRight, xp.end);
-        const y2 = Math.min(rawBottom, yp.end);
+      for (const fragment of areaFragments(bounds, panes, (row, col) => this.host.cellRect(row, col))) {
+        const { x, y, x2, y2, xPane, yPane } = fragment;
         const fragmentW = x2 - x;
         const fragmentH = y2 - y;
-        if (fragmentW <= 0 || fragmentH <= 0) continue;
-
         // Whole rows/columns use the outer visible grid along their unbounded
         // axis. Only outer nonempty panes receive caps; frozen seams and clipped
         // ordinary cell ranges remain open. This is viewer selection chrome.
-        const topCap = area.kind === 'columns' && yp === visibleYPanes[0];
-        const bottomCap = area.kind === 'columns' && yp === visibleYPanes.at(-1);
-        const leftCap = area.kind === 'rows' && xp === visibleXPanes[0];
-        const rightCap = area.kind === 'rows' && xp === visibleXPanes.at(-1);
-        const topBorder = topCap || (bounds.topEdge && top === bounds.top && rawTop >= yp.start);
-        const bottomBorder = bottomCap || (bounds.bottomEdge && bottom === bounds.bottom && rawBottom <= yp.end);
-        const leftBorder = leftCap || (bounds.leftEdge && left === bounds.left && rawLeft >= xp.start);
-        const rightBorder = rightCap || (bounds.rightEdge && right === bounds.right && rawRight <= xp.end);
+        const topCap = area.kind === 'columns' && yPane === yPanes[0];
+        const bottomCap = area.kind === 'columns' && yPane === yPanes.at(-1);
+        const leftCap = area.kind === 'rows' && xPane === xPanes[0];
+        const rightCap = area.kind === 'rows' && xPane === xPanes.at(-1);
+        const topBorder = topCap || (bounds.topEdge && fragment.top);
+        const bottomBorder = bottomCap || (bounds.bottomEdge && fragment.bottom);
+        const leftBorder = leftCap || (bounds.leftEdge && fragment.left);
+        const rightBorder = rightCap || (bounds.rightEdge && fragment.right);
         const screenLeft = this.host.screenX(x, fragmentW);
         const physicalLeftBorder = this.host.isRtl() ? rightBorder : leftBorder;
         const physicalRightBorder = this.host.isRtl() ? leftBorder : rightBorder;

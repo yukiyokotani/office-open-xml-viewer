@@ -84,6 +84,10 @@ interface MemberScopeExtensions {
   readonly spacingGeometry: SpacingGeometry | null;
   /** WORD_AUTOFIT_CONTENT_RESOLUTION. */
   readonly contentResolution: boolean;
+  /** WORD_TABLE_SIDE_RULE_SHIFT: the table moves by half its side rule. */
+  readonly sideRuleShift?: boolean;
+  /** WORD_FIXED_TABLE_CONTENT_INSET, for a table of fixed layout. */
+  readonly fixedContentInset?: boolean;
 }
 /** `hostRuleInsetPt` narrows the width ceiling of a nested table. */
 type SpacingGeometry = Readonly<{ spacingPt: number; borderPt: number; hostRuleInsetPt?: number }>;
@@ -366,6 +370,8 @@ function memberContext(
     rowTranslationsPt: Object.freeze(rowTranslationsPt), maximumTableWidthPt,
     isFixedNestedTable, usesLeadingIndentBand, contentGrowth, forcedFitOuterMarginsPt,
     percentWidthBasePt, spacingGeometry, contentResolution,
+    sideRuleShift: extensions.sideRuleShift === true,
+    fixedContentInset: extensions.fixedContentInset === true && effectiveLayout === 'fixed',
     // Measure with the mode 15 side inset when trying content resolution.
     contentResolutionInset: contentResolution && state.compat.tableMode15Geometry });
 }
@@ -560,8 +566,19 @@ export function decideLogicalTable(
     && format.rows.every((row) => row.cellSpacingPt === 0
       && row.cells.every((cell) => cell.dxaHorizontalMarginsOnly === true))
     && hasContentResolutionStructure(input);
+  // WORD_TABLE_SIDE_RULE_SHIFT and WORD_FIXED_TABLE_CONTENT_INSET: collapsed
+  // mode 15 tables of the body, top-level or nested once. A positioned table
+  // takes the shift with its position (measureBodyTableEntry).
+  const flowTable = format.ordinaryFlow && format.positioning == null;
+  const collapsedBodyTable = environment.compat.tableMode15Geometry && environment.story === 'body'
+    && (environment.topLevel || (environment.tableCellDepth === 1 && flowTable)) && !vertical
+    && environment.quarterTurnedStory !== true
+    && format.outerEdgeIndent !== true && format.rows.every((row) => row.cellSpacingPt === 0);
   const extensions: MemberScopeExtensions = Object.freeze({ marginHang, nestedNegativeIndentIgnored, contentFitted, spacingGeometry,
-    spacedPreferredSized: preferredSized, contentResolution });
+    spacedPreferredSized: preferredSized, contentResolution,
+    sideRuleShift: collapsedBodyTable && flowTable && (environment.topLevel || (table.bidiVisual !== true && origin.tableIndentPt === 0
+      && (table.jc == null || table.jc === 'left' || table.jc === 'start'))),
+    fixedContentInset: collapsedBodyTable });
   const logical = memberContext(table, source, origin, measuredOrigin, contentWidthPt, environment,
     usesLogicalProperties, omittedMarginEndOrigin, nonleadingIndentIgnored, extensions);
   return Object.freeze({ measuredOrigin, usesLogicalProperties, dropsUnusedLeadingGrid, logical,

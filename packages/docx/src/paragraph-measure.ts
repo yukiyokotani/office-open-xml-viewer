@@ -155,6 +155,9 @@ export interface MeasuredLine {
 export interface MeasuredParagraph {
   readonly lines: readonly MeasuredLine[];
   readonly markOnly: boolean;
+  /** The lines fell back to the document's established line-breaking rules
+   * (WORD_KINSOKU_TABLES library policy). */
+  readonly usesEstablishedRules?: true;
   /** Grid-only leading below the empty mark's own font/spacing box. */
   readonly markGridAfterLeadingPt?: number;
   /** LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT: the empty mark line's
@@ -1008,12 +1011,12 @@ export function measureParagraph(
     );
   } catch (error) {
     if (!(error instanceof KinsokuTablesUnsafeStop)) throw error;
-    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
-      continuation);
+    return { ...measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
+      continuation), usesEstablishedRules: true };
   }
   if (fallsBack && lines.some(line => line.kinsokuTablesUnsafe === true)) {
-    return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
-      continuation);
+    return { ...measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
+      continuation), usesEstablishedRules: true };
   }
   if (!wrapContext) lines = resolveMarkLine(lines);
   if (withoutFirstIndent && lines.length > 0) lines[0]!.withoutFirstIndent = true;

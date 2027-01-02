@@ -440,10 +440,18 @@ export function translateTableLayout(table: TableLayout, translation: LayoutTran
       },
     } : {}),
     borders: table.borders.map((border) => translateBorder(border, delta)),
-    ...(table.compoundBorderFrames ? {
-      compoundBorderFrames: table.compoundBorderFrames.map((frame) => ({
-        ...frame,
-        bounds: translateRect(frame.bounds, delta),
+    ...(table.joinedRules ? {
+      joinedRules: table.joinedRules.map((rules) => ({
+        ...rules,
+        rails: rules.rails.map((rail) => {
+          const [acrossPt, alongPt] = rail.horizontal ? [delta.yPt, delta.xPt] : [delta.xPt, delta.yPt];
+          return {
+            ...rail,
+            acrossPt: rail.acrossPt + acrossPt,
+            start: { ...rail.start, pt: rail.start.pt + alongPt },
+            end: { ...rail.end, pt: rail.end.pt + alongPt },
+          };
+        }),
       })),
     } : {}),
     rows: table.rows.map((row) => ({

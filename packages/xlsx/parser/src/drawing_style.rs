@@ -1,6 +1,7 @@
 //! DrawingML colours, fills and lines of worksheet drawings.
 
 use crate::types::*;
+use ooxml_common::fill::gradient_fallback_color;
 use ooxml_common::theme::ThemeFormatScheme;
 
 /// Resolves a `<a:schemeClr val>` name to its base theme hex (no `#`) the way
@@ -104,22 +105,6 @@ pub(crate) fn parse_xlsx_drawingml_fill(
     }
 }
 
-pub(crate) fn xlsx_fill_fallback_color(fill: &ShapeFill) -> Option<String> {
-    match fill {
-        ShapeFill::Solid { color } => Some(color.clone()),
-        ShapeFill::Gradient { stops, .. } => stops
-            .iter()
-            .rev()
-            .find(|stop| !stop.color.ends_with("00"))
-            .or_else(|| stops.last())
-            .map(|stop| format!("#{}", stop.color.to_uppercase())),
-        ShapeFill::Pattern { fg, .. } => Some(format!("#{}", fg.to_uppercase())),
-        // Not produced by the SpreadsheetML parser (OpenDocument fills).
-        ShapeFill::Hatch { color, .. } => Some(color.clone()),
-        ShapeFill::Image { .. } => None,
-    }
-}
-
 pub(crate) fn resolve_xlsx_fill_ref(
     fill_ref: roxmltree::Node,
     theme_colors: &[String],
@@ -150,48 +135,18 @@ pub(crate) fn resolve_xlsx_fill_ref(
     parse_xlsx_drawingml_fill(fill, &resolver)
 }
 
-/// Resolve an XLSX shape's `a:lnRef` against the complete DrawingML format
-/// scheme. ST_StyleMatrixColumnIndex is one-based and `0` means no style
-/// (§20.1.10.57). The optional reference color substitutes `phClr`; fixed
-/// colors in the recipe remain valid without it (§20.1.4.2.19).
+/// [`ooxml_common::line::resolve_line_ref`] with SpreadsheetML theme colors.
 pub(crate) fn resolve_xlsx_line_ref(
     line_ref: roxmltree::Node,
     theme_colors: &[String],
     format_scheme: &ThemeFormatScheme,
 ) -> Option<ooxml_common::line::LineProperties> {
-    use ooxml_common::theme::StyleMatrixLookup;
-
-    let index = line_ref.attribute("idx")?.parse::<usize>().ok()?;
-    let StyleMatrixLookup::Entry(entry) = format_scheme.lookup_line_ref(index) else {
-        return None;
-    };
-    let entry_xml = entry.to_xml().ok()?;
-    let document = roxmltree::Document::parse(&entry_xml).ok()?;
-    let line = document.root_element().children().find(|node| {
-        node.is_element()
-            && node.tag_name().name() == "ln"
-            && ooxml_common::ns::is_a_ns(node.tag_name().namespace())
-    })?;
-    let base_resolver = XlsxSchemeResolver { theme_colors };
-    let reference_color = ooxml_common::color::parse_color_node(
+    ooxml_common::line::resolve_line_ref(
         line_ref,
-        &base_resolver,
+        format_scheme,
+        &XlsxSchemeResolver { theme_colors },
         ooxml_common::color::TintMode::PowerPointLinear,
-    );
-    let resolver = ooxml_common::color::StyleMatrixColorResolver::new(
-        &base_resolver,
-        reference_color.as_deref(),
-    );
-    let mut properties = ooxml_common::line::parse_line_properties(
-        line,
-        &resolver,
-        ooxml_common::color::TintMode::PowerPointLinear,
-    );
-    if properties.paint.is_none() {
-        properties.paint = reference_color
-            .map(|color| ooxml_common::line::LinePaint::Solid { color: Some(color) });
-    }
-    Some(properties)
+    )
 }
 
 #[derive(Default)]
@@ -211,12 +166,7 @@ pub(crate) struct XlsxLineWireProperties {
 }
 
 fn xlsx_line_end(end: &ooxml_common::line::LineEnd) -> Option<ShapeLineEnd> {
-    let kind = end.kind.as_deref().unwrap_or("none");
-    (kind != "none").then(|| ShapeLineEnd {
-        r#type: kind.to_owned(),
-        w: end.width.clone().unwrap_or_else(|| "med".to_owned()),
-        len: end.length.clone().unwrap_or_else(|| "med".to_owned()),
-    })
+    end.drawn(|r#type, w, len| ShapeLineEnd { r#type, w, len })
 }
 
 pub(crate) fn xlsx_line_wire_properties(
@@ -225,13 +175,7 @@ pub(crate) fn xlsx_line_wire_properties(
     let (color, fill) = match line.paint.as_ref() {
         Some(ooxml_common::line::LinePaint::Solid { color }) => (color.clone(), None),
         Some(ooxml_common::line::LinePaint::Gradient(Some(gradient))) => {
-            let color = gradient
-                .stops
-                .iter()
-                .rev()
-                .find(|stop| !stop.color.ends_with("00"))
-                .or_else(|| gradient.stops.last())
-                .map(|stop| stop.color.clone());
+            let color = gradient_fallback_color(&gradient.stops).map(str::to_owned);
             (
                 color,
                 Some(ShapeStrokeFill::Gradient {
@@ -264,44 +208,14 @@ pub(crate) fn xlsx_line_wire_properties(
         .as_ref()
         .map(|_| line.width.unwrap_or(9525))
         .unwrap_or(0);
-    let (dash_style, custom_dash) = match line.dash.as_ref() {
-        Some(ooxml_common::line::LineDash::Preset(Some(value))) if value != "solid" => {
-            (Some(value.clone()), Vec::new())
-        }
-        Some(ooxml_common::line::LineDash::Custom(stops)) => (
-            None,
-            stops
-                .iter()
-                .map(|stop| ShapeLineDashSegment {
-                    dash: stop.dash / 100_000.0,
-                    space: stop.space / 100_000.0,
-                })
-                .collect(),
-        ),
-        _ => (None, Vec::new()),
-    };
-    let line_cap = line.cap.as_deref().and_then(|cap| match cap {
-        "rnd" => Some("round".to_owned()),
-        "sq" => Some("square".to_owned()),
-        "flat" => Some("butt".to_owned()),
-        _ => None,
-    });
-    let (line_join, miter_limit) = match line.join.as_ref() {
-        Some(ooxml_common::line::LineJoin::Round) => (Some("round".to_owned()), None),
-        Some(ooxml_common::line::LineJoin::Bevel) => (Some("bevel".to_owned()), None),
-        Some(ooxml_common::line::LineJoin::Miter { limit }) => (
-            Some("miter".to_owned()),
-            limit.map(|value| value as f64 / 100_000.0),
-        ),
-        None => (None, None),
-    };
+    let (line_join, miter_limit) = line.canvas_join();
     XlsxLineWireProperties {
         color,
         width,
         fill,
-        dash_style,
-        custom_dash,
-        line_cap,
+        dash_style: line.preset_dash(),
+        custom_dash: line.custom_dash(|dash, space| ShapeLineDashSegment { dash, space }),
+        line_cap: line.canvas_cap(),
         line_join,
         miter_limit,
         alignment: line

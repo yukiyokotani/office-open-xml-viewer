@@ -424,6 +424,9 @@ export interface TextPaintOp {
   readonly kerning: 'auto' | 'normal' | 'none';
   readonly writingMode: WritingMode;
   readonly glyphOrientation?: 'sideways' | 'upright' | 'rotate';
+  /** `glyphOffsetPt` places the alphabetic baseline of an upright operation
+   * instead of Canvas's middle one (WORD_TATE_CHU_YOKO_LINE_CELL). */
+  readonly glyphBaseline?: 'alphabetic';
   /** Acquisition proved that the selected face exposes this code point through
    * OpenType `vert`; paint applies the feature without probing or measuring. */
   readonly verticalFeature?: boolean;
@@ -852,6 +855,11 @@ export interface BorderSegment {
    * outside the box edge. Paint fills this band, centred on the segment,
    * instead of a pattern of total span `widthPt`. */
   readonly paragraphBandPt?: number;
+  /** The lines of a thin/thick border that fill `paragraphBandPt` and the
+   * gaps between them, line first, from the top or the left
+   * (WORD_COMPOUND_BORDER_LINES). Without it the authored token gives paint
+   * the relative widths. */
+  readonly compoundLinesPt?: readonly number[];
   /** A paragraph wave border (`wordParagraphWaveBorder`): `rows` hairline
    * zigzags of `hairlinePt` filling a band of `bandPt` centred on the
    * segment, in place of a stroke of `widthPt`. */
@@ -1016,12 +1024,34 @@ export interface ParagraphLayout extends LayoutNodeBase {
 
 export type ResolvedBorderSegment = BorderSegment;
 
-/** A point-space rectangular frame whose outer compound border segments are
- * painted as one joined unit. Layout owns rectangle recognition and segment
- * membership; paint owns only device-pixel rail projection. */
-export interface CompoundBorderFrameLayout {
-  readonly bounds: LayoutRect;
+/** An end of a {@link TableRuleRailLayout}: at `pt`, or at the outside of line
+ * `rail` of the crossing rule centred on `pt`. */
+export interface TableRuleRailEnd {
+  readonly pt: number;
+  readonly rail?: number;
+  /** The crossing rule's lines are mirrored. */
+  readonly mirrored?: true;
+}
+
+/** One line of a table rule of several lines, between two junctions. Lines
+ * are counted from the top or the left. */
+export interface TableRuleRailLayout {
+  readonly horizontal: boolean;
+  /** Centre line of the whole rule. */
+  readonly acrossPt: number;
+  readonly rail: number;
+  /** The rule's lines run from the authored last to the first one. */
+  readonly mirrored?: true;
+  readonly start: TableRuleRailEnd;
+  readonly end: TableRuleRailEnd;
+}
+
+/** Equal table rules of several lines that meet, painted in place of their
+ * segments. Layout owns the joints (table-rule-rails.ts); paint owns only the
+ * device-pixel projection. */
+export interface JoinedTableRulesLayout {
   readonly border: Pick<BorderSegment, 'authoredStyle' | 'color' | 'widthPt' | 'style'>;
+  readonly rails: readonly TableRuleRailLayout[];
   readonly segmentIndexes: readonly number[];
 }
 
@@ -1097,7 +1127,7 @@ export interface TableLayout extends LayoutNodeBase {
   readonly columnWidthsPt: readonly number[];
   readonly rows: readonly TableRowLayout[];
   readonly borders: readonly ResolvedBorderSegment[];
-  readonly compoundBorderFrames?: readonly CompoundBorderFrameLayout[];
+  readonly joinedRules?: readonly JoinedTableRulesLayout[];
   /** Clip for the table's own border pass when it differs from `clipBounds`:
    * a page-end-clipped fragment keeps its edge-centred side strokes whole
    * while content stays under `clipBounds`. */
@@ -1334,6 +1364,10 @@ export interface StoryLayout {
   /** @internal The text of this header or footer wraps around a drawing placed
    * on the page (WORD_HEADER_ANCHOR_WRAP). */
   readonly pagePlacedDrawings?: true;
+  /** @internal The layout serves every page that shows this content: the story
+   * that it was laid out for. The page gives its blocks their ids
+   * (shared-page-story.ts pageStoryOccurrence). */
+  readonly sharedSource?: SourceRef;
 }
 
 /** Page-owned occurrence of one reserved separator story: the separator or
@@ -1875,7 +1909,8 @@ export interface FloatingTablePositionInput {
   readonly yPt: number;
   readonly xAlign?: string;
   readonly yAlign?: string;
-  /** WORD_POSITIONED_TABLE_MARGIN_HANG, added to the resolved left edge. */
+  /** WORD_POSITIONED_TABLE_MARGIN_HANG or, in mode 15,
+   * WORD_TABLE_SIDE_RULE_SHIFT, added to the resolved left edge. */
   readonly hangPt?: number;
 }
 

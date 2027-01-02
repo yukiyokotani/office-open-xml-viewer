@@ -42,7 +42,7 @@ interface MediaHooks<Slot extends MediaSlot> {
   dim?(slide: number): DimOptions | undefined;
   shadow(): string | false;
   hyperlinkHandler(): ((target: HyperlinkTarget) => void) | undefined;
-  refreshFindRuns(slide: number, runs: PptxTextRunInfo[]): void;
+  refreshFindRuns(slide: number, runs: PptxTextRunInfo[], width: number): void;
   redrawHighlights(slide: number, slot: Slot): void;
   commitComments(slide: number, slot: Slot): void;
   clearTextPreview(layer: HTMLDivElement): void;
@@ -94,7 +94,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
         buildPptxTextLayer(slot.textLayer, runs, Math.round(width),
           Math.round(this.hooks.height()), this.hooks.hyperlinkHandler(), i);
       }
-      if (wantRuns) this.hooks.refreshFindRuns(i, runs);
+      if (wantRuns) this.hooks.refreshFindRuns(i, runs, width);
       this.hooks.commitComments(i, slot);
       this.hooks.redrawHighlights(i, slot);
     }).catch((error: unknown) => {
@@ -172,7 +172,7 @@ export class PptxScrollMediaController<Slot extends MediaSlot> {
             Math.round(this.hooks.height()), this.hooks.hyperlinkHandler(), i);
         }
       }
-      if (wantRuns) this.hooks.refreshFindRuns(i, runs);
+      if (wantRuns) this.hooks.refreshFindRuns(i, runs, width);
       this.hooks.commitComments(i, slot);
       this.hooks.redrawHighlights(i, slot);
     }).catch((error: unknown) => {

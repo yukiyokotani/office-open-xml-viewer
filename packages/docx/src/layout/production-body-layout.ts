@@ -94,6 +94,9 @@ import { NoteStack } from './note-stack.js';
 import { FlowCapacityExceededError } from './flow.js';
 import { projectBodyOccurrence } from './occurrence-projection.js';
 import {
+  SHARED_PAGE_STORY_DOMAIN, pageStoryWork, sharedPageStoryLayout, sharedPageStoryOf, sharedReferenceTexts,
+} from './shared-page-story.js';
+import {
   noteSeparatorOccurrence,
   placeNoteSeparatorOccurrence,
   reservedNoteSeparatorRole,
@@ -189,7 +192,7 @@ import {
 } from './anchor-resolved-geometry.js';
 import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
-import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
+import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow, wordMode15CellSideInsetsPt } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph-acquisition-options.js';
 import type { UprightDrawingPin } from './body-layout-kernel.js';
 import type { AnchorFloatRegistrationState, BodyAcquisitionState, BodyMeasurementContext, CompleteTextBoxStoryOwner, PhysicalAnchorFrame, RetainedTableRecord } from './acquisition-context.js';
@@ -786,6 +789,9 @@ function acquireBodyParagraphAtLocation(
         : {
             sourceRangeStart: continuation.sourceRangeStart,
           }),
+      ...(continuation.boundary === null ? {}
+        // A page and a fresh one, along either axis.
+        : { continuedExtentPt: 2 * Math.max(state.pageWidth, state.pageH) }),
       anchorFrames: bodyAnchorReferenceFrames(state),
       ...(location.anchorMargins ? { pageOpeningMargins: location.anchorMargins } : {}),
       ...(hasPagePositionedStoryAnchor(paragraph)
@@ -1014,6 +1020,32 @@ function acquireBodyStoryLayout(
       request.pageStoryOwner ?? sourceKey(request.source), request.pageIndex, [request.source],
     );
   }
+  if (pageStoryCache && runtime && requested.acrossPages) {
+    const shared = sharedPageStoryOf(source, request.source, root);
+    if (shared) {
+      const {
+        source: _source, pageIndex: _pageIndex, pageNumber: _pageNumber, pageStoryOwner: _owner,
+        references: _references, container: { id: _id, ...container }, ...placed
+      } = request;
+      // The key names every input of the layout but the page, whose field texts
+      // are all that a story of plain flow content takes from it.
+      const key = JSON.stringify([
+        'shared', dependencies.headerFooterContext, placed, container,
+        shared.showsPageNumber ? [
+          request.pageNumber?.displayNumber ?? pageField?.displayPageNumber ?? request.pageIndex + 1,
+          request.pageNumber?.format ?? pageField?.pageNumberFormat ?? dependencies.state.pageNumberFormat ?? null,
+        ] : null,
+        shared.showsPageCount ? field.totalPages : null,
+        sharedReferenceTexts(shared, request.references
+          ? joinReferenceResults(field.references, request.references) : field.references),
+      ]);
+      return sharedPageStoryLayout(runtime, shared, key, () => pageStoryCache.layout({
+        occurrence: `shared:${runtime.objectIdentity(shared)}:${key}`, placement: '', trial: false, retention: 'session',
+      }, () => layoutBodyStory(dependencies, {
+        ...request, source: shared.source, container: { ...request.container, id: SHARED_PAGE_STORY_DOMAIN },
+      }, shared.root, false)));
+    }
+  }
   // Source identity fixes settings/styles/revisions, numbering definitions,
   // resources and the anchor bridge. Context fixes options, exact service
   // generations and note facts; request preserves every section/container/band/
@@ -1102,6 +1134,7 @@ function layoutBodyStory(
   settledTables?: ReadonlyMap<string, PlacedStoryTable>,
 ): StoryLayout {
   const { source, state, services, publicAnchorBridge } = dependencies;
+  if (request.source.story === 'header' || request.source.story === 'footer') pageStoryWork.layouts += 1;
   const start = request.sourceStart;
   if (start && (separatorRoot || (request.source.story !== 'footnote' && request.source.story !== 'endnote')
     || !Number.isSafeInteger(start.blockIndex) || start.blockIndex < 0
@@ -1978,16 +2011,20 @@ function layoutBodyStory(
   // (hostFlowPageTranslationPt above).
   const textBoxBandDependent = acquired.blocks.some((block) => block.kind === 'paragraph'
     && block.textBoxes.some((textBox) => textBox.story.bandDependent === true));
+  const acrossPages = request.container.id === SHARED_PAGE_STORY_DOMAIN;
   const retained = deepFreezePlainData({
     ...acquired,
     ...(bandDependent || textBoxBandDependent ? { bandDependent: true as const } : {}),
     ...(pagePlacedFrames ? { pagePlacedFrames: true as const } : {}),
     ...(pagePlacedDrawings ? { pagePlacedDrawings: true as const } : {}),
+    ...(acrossPages ? { sharedSource: request.source } : {}),
     blocks: Object.freeze(
       acquired.blocks.map((block, index) => {
         if (block.kind !== 'paragraph' && block.kind !== 'table') {
           throw new Error(`Shared story emitted unsupported node: ${block.kind}`);
         }
+        // Its pages project the blocks (pageStoryOccurrence).
+        if (acrossPages) return block;
         return projectBodyOccurrence(block, {
           occurrenceId: `${request.container.id}:block:${index}`,
           destination: {
@@ -3142,7 +3179,7 @@ function withWholeTablesMeasuredOnce(
 ): MeasureFollowingBlock {
   const measured = new WeakMap<object, Readonly<{ request: Parameters<MeasureFollowingBlock>[0]; result: ReturnType<MeasureFollowingBlock> }>>();
   return (request) => {
-    if (request.input.kind === 'paragraph' || pageHasFloats()) return measure(request);
+    if (request.input.kind === 'paragraph' || request.precedingFloats || pageHasFloats()) return measure(request);
     const fits = (extentPt: number) => extentPt
       <= request.location.availableBounds.heightPt - (request.precedingFootnoteReservePt ?? 0);
     const known = measured.get(request.input);
@@ -3168,9 +3205,11 @@ function measureFollowingBodyBlock(
     sessionState,
     effectiveTablePositioning,
   } = context;
+  const precedingFloats = request.precedingFloats ?? [];
   const candidate: BodyAcquisitionState = {
     ...state,
-    floats: [...state.floats],
+    floats: [...state.floats, ...precedingFloats.map(registeredFloatRect)],
+    floatParaSeq: state.floatParaSeq + precedingFloats.length,
     // A paragraph acquires no body table: only a table needs its own index.
     ...(request.input.kind === 'paragraph' ? {}
       : { retainedTablesBySourceIndex: new Map(state.retainedTablesBySourceIndex) }),
@@ -3361,6 +3400,10 @@ function measureFollowingBodyBlock(
       ...(() => {
         const precedingDrawings = keptParagraphDrawings(context, layout, publicFloats);
         return precedingDrawings.length > 0 ? { precedingDrawings: Object.freeze(precedingDrawings) } : {};
+      })(),
+      ...(() => {
+        const floats = [...publicFloats, ...retainedBodyParagraphFloatEntries(sessionState, layout)];
+        return floats.length > 0 ? { floats: Object.freeze(floats) } : {};
       })(),
     });
   }
@@ -4001,6 +4044,68 @@ function bodyFlowRegistrySnapshot(
   });
 }
 
+/** The float a paragraph wraps around, of a registry entry. */
+function registeredFloatRect(entry: FloatRegistryEntryPt): FloatRect {
+  const left = entry.wrapDistances?.leftPt ?? entry.bounds.xPt - entry.exclusionBounds.xPt;
+  const top = entry.wrapDistances?.topPt ?? entry.bounds.yPt - entry.exclusionBounds.yPt;
+  const right =
+    entry.wrapDistances?.rightPt ??
+    entry.exclusionBounds.xPt +
+      entry.exclusionBounds.widthPt -
+      entry.bounds.xPt -
+      entry.bounds.widthPt;
+  const bottom =
+    entry.wrapDistances?.bottomPt ??
+    entry.exclusionBounds.yPt +
+      entry.exclusionBounds.heightPt -
+      entry.bounds.yPt -
+      entry.bounds.heightPt;
+  const core = {
+    mode: (entry.kind === 'frame' && entry.exclusionMode
+      ? entry.exclusionMode
+      : entry.wrap === 'topAndBottom' ? 'topAndBottom' : 'square') as FloatRect['mode'],
+    ...(entry.kind === 'shape'
+      ? {
+          anchorOccurrenceId: entry.occurrenceId,
+          acquisitionOccurrenceId: entry.occurrenceId,
+        }
+      : {}),
+    ...(entry.wrap
+      ? {
+          authoredWrap: entry.wrap,
+          wrapPolygon: entry.wrapPolygon,
+        }
+      : {}),
+    imageKey:
+      entry.exclusionId ?? (entry.kind === 'table' ? `body:float:${entry.paragraphId}` : ''),
+    imageX: entry.bounds.xPt,
+    imageY: entry.bounds.yPt,
+    imageW: entry.bounds.widthPt,
+    imageH: entry.bounds.heightPt,
+    xLeft: entry.exclusionBounds.xPt,
+    xRight: entry.exclusionBounds.xPt + entry.exclusionBounds.widthPt,
+    yTop: entry.exclusionBounds.yPt,
+    yBottom: entry.exclusionBounds.yPt + entry.exclusionBounds.heightPt,
+    side: entry.wrapSide ?? 'bothSides',
+    distLeft: left,
+    distRight: right,
+    distTop: top,
+    distBottom: bottom,
+    paraId: entry.paragraphId,
+    ...(entry.topEdgeInclusiveFromYPt === undefined
+      ? {} : { topEdgeInclusiveFromYPt: entry.topEdgeInclusiveFromYPt }),
+    ...(entry.anchorLineExemptTopPt === undefined
+      ? {} : { exemptLineTopPt: entry.anchorLineExemptTopPt }),
+  };
+  return entry.kind === 'table'
+    ? {
+        ...core,
+        kind: 'table',
+        tableOverlap: entry.overlap,
+      }
+    : { ...core, kind: entry.kind, ...(entry.kind === 'frame' && entry.dropCap ? { dropCap: true as const } : {}) };
+}
+
 function commitBodyFlowRegistryDelta(
   context: BodySessionDependencies,
   delta: Parameters<NonNullable<BodyLayoutSession['commitFlowRegistryDelta']>>[0],
@@ -4032,68 +4137,8 @@ function commitBodyFlowRegistryDelta(
         delta.drawingCollisions,
       )
     : sessionState.drawingCollisionRegistry;
-  const retainedFloats = (delta.floats?.entries ?? []).map((entry): FloatRect => {
-    const left = entry.wrapDistances?.leftPt ?? entry.bounds.xPt - entry.exclusionBounds.xPt;
-    const top = entry.wrapDistances?.topPt ?? entry.bounds.yPt - entry.exclusionBounds.yPt;
-    const right =
-      entry.wrapDistances?.rightPt ??
-      entry.exclusionBounds.xPt +
-        entry.exclusionBounds.widthPt -
-        entry.bounds.xPt -
-        entry.bounds.widthPt;
-    const bottom =
-      entry.wrapDistances?.bottomPt ??
-      entry.exclusionBounds.yPt +
-        entry.exclusionBounds.heightPt -
-        entry.bounds.yPt -
-        entry.bounds.heightPt;
-    const core = {
-      mode: (entry.kind === 'frame' && entry.exclusionMode
-        ? entry.exclusionMode
-        : entry.wrap === 'topAndBottom' ? 'topAndBottom' : 'square') as FloatRect['mode'],
-      ...(entry.kind === 'shape'
-        ? {
-            anchorOccurrenceId: entry.occurrenceId,
-            acquisitionOccurrenceId: entry.occurrenceId,
-          }
-        : {}),
-      ...(entry.wrap
-        ? {
-            authoredWrap: entry.wrap,
-            wrapPolygon: entry.wrapPolygon,
-          }
-        : {}),
-      imageKey:
-        entry.exclusionId ?? (entry.kind === 'table' ? `body:float:${entry.paragraphId}` : ''),
-      imageX: entry.bounds.xPt,
-      imageY: entry.bounds.yPt,
-      imageW: entry.bounds.widthPt,
-      imageH: entry.bounds.heightPt,
-      xLeft: entry.exclusionBounds.xPt,
-      xRight: entry.exclusionBounds.xPt + entry.exclusionBounds.widthPt,
-      yTop: entry.exclusionBounds.yPt,
-      yBottom: entry.exclusionBounds.yPt + entry.exclusionBounds.heightPt,
-      side: entry.wrapSide ?? 'bothSides',
-      distLeft: left,
-      distRight: right,
-      distTop: top,
-      distBottom: bottom,
-      paraId: entry.paragraphId,
-      ...(entry.topEdgeInclusiveFromYPt === undefined
-        ? {} : { topEdgeInclusiveFromYPt: entry.topEdgeInclusiveFromYPt }),
-      ...(entry.anchorLineExemptTopPt === undefined
-        ? {} : { exemptLineTopPt: entry.anchorLineExemptTopPt }),
-    };
-    return entry.kind === 'table'
-      ? {
-          ...core,
-          kind: 'table',
-          tableOverlap: entry.overlap,
-        }
-      : { ...core, kind: entry.kind, ...(entry.kind === 'frame' && entry.dropCap ? { dropCap: true as const } : {}) };
-  });
   if (delta.floats) {
-    state.floats.push(...retainedFloats);
+    state.floats.push(...delta.floats.entries.map(registeredFloatRect));
     sessionState.floatRegistry = Object.freeze({
       ...sessionState.floatRegistry,
       entries: Object.freeze([...sessionState.floatRegistry.entries, ...delta.floats.entries]),
@@ -5163,10 +5208,7 @@ function acquireTableColumnInput(
           return;
         }
         const omittedPt = cellFormat?.horizontalMarginsOmitted === true ? 0.5 : 0;
-        ownerMargins.set(cell, {
-          left: Math.max(margins.left, omittedPt, rules.leftPt / 2),
-          right: Math.max(margins.right, omittedPt, rules.rightPt / 2),
-        });
+        ownerMargins.set(cell, wordMode15CellSideInsetsPt(margins, omittedPt, rules));
       });
     });
     return (cell, preferredWidth) => {
@@ -5636,6 +5678,7 @@ function resolveFrameBox(
     },
     anchorFrames: bodyAnchorReferenceFrames(state),
     ...(acquisition.pageOpeningMargins ? { pageOpeningMargins: acquisition.pageOpeningMargins } : {}),
+    acquireCompleteStory: completeTextBoxStoryAcquirerFor(state),
   });
   onAcquired?.(acquired);
   const box: FrameBox = {

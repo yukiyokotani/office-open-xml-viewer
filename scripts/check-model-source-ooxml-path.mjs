@@ -82,7 +82,12 @@ function requiresGoogleFonts(node) {
     && node.property.type === 'Identifier' && node.property.name === 'useGoogleFonts';
 }
 
-function ooxmlAwaits(node, code, pptxFontOwnerRefactor = false) {
+// Steps of the DOCX load that are private methods, because the load of a model
+// source calls them too. An await of one is audited as the awaits in its body,
+// so a change inside the method fails like a change in the load itself.
+const DOCX_LOAD_STEPS = new Set(['_registerEmbeddedFonts', '_measureServedFaces', '_layoutLoaded']);
+
+function ooxmlAwaits(node, code, pptxFontOwnerRefactor = false, loadStep = () => undefined) {
   const awaits = [];
   function walk(current, googleFontsRequired = false) {
     if (current.type === 'BlockStatement') {
@@ -132,6 +137,12 @@ function ooxmlAwaits(node, code, pptxFontOwnerRefactor = false) {
     }
     if (current.type === 'AwaitExpression') {
       let name = callName(current.argument);
+      const step = loadStep(name);
+      if (step) {
+        children(current).forEach(child => walk(child, googleFontsRequired));
+        walk(step.body, googleFontsRequired);
+        return;
+      }
       // The PPTX font barrier moved from a per-call array owner to the shared
       // presentation lease. Normalize only this known callee transition under
       // its positive opt-in AND gate. Every await is still visited, so additions
@@ -170,10 +181,19 @@ function loadBody(file, name, code) {
   return findFunction(ast, name);
 }
 
+function docxLoadStep(file, name, code) {
+  if (file !== 'packages/docx/src/document.ts' || name !== 'load') return undefined;
+  const ast = parse(code, { sourceType: 'module', plugins: ['typescript', 'jsx'] });
+  return (callee) => {
+    const method = callee.startsWith('doc.') ? callee.slice('doc.'.length) : '';
+    return DOCX_LOAD_STEPS.has(method) ? findFunction(ast, method) : undefined;
+  };
+}
+
 export function auditAwaitCase(file, name, previous, current) {
   const pptxFontOwnerRefactor = file === 'packages/pptx/src/presentation.ts' && name === 'load';
-  const baseline = ooxmlAwaits(loadBody(file, name, previous), previous, pptxFontOwnerRefactor);
-  let candidate = ooxmlAwaits(loadBody(file, name, current), current, pptxFontOwnerRefactor);
+  const baseline = ooxmlAwaits(loadBody(file, name, previous), previous, pptxFontOwnerRefactor, docxLoadStep(file, name, previous));
+  let candidate = ooxmlAwaits(loadBody(file, name, current), current, pptxFontOwnerRefactor, docxLoadStep(file, name, current));
   // DOCX issue #1843 adds one font-preparation barrier (awaiting the native
   // route line measurement started before font loading) between math
   // preparation and the first publication. Accept

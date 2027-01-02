@@ -53,6 +53,7 @@ import {
   hasPagePlacedContent,
   retainedTableAcquisitionIsReusableAcrossPages,
   shareRotatedCellReacquisition,
+  tableSideRulesByRow,
 } from './table-acquisition.js';
 import { combineAdjacentTableLayoutInputs } from './adjacent-table-layout-input.js';
 import { layoutTable as layoutRetainedTableInput } from './table.js';
@@ -280,11 +281,15 @@ export function measureBodyTableEntry(
   const sourceIndex = request.input.source.path[0]!;
   const format = state.acquisitionInputs.tableFormatInput(table);
   // The hang was observed on tables that run left to right.
+  // A table without rows has no side rule; the first row decides.
+  const leftRulePt = format.positioning && state.layoutSettings.compat.tableMode15Geometry && !state.verticalPhys
+    ? [...tableSideRulesByRow({ ...table, rows: table.rows.slice(0, 1) }, format, table.colWidths.length)[0]?.values() ?? []][0]?.leftPt ?? 0
+    : 0;
   const authoredPositioning = format.positioning && table.bidiVisual !== true ? {
     ...format.positioning,
     hangPt: wordPositionedTableHangPt(
       state.layoutSettings.compat, format.positioning.xAlign, table.tblInd ?? 0,
-      format.rows[0]?.cells[0]?.marginsPt.left ?? 0,
+      format.rows[0]?.cells[0]?.marginsPt.left ?? 0, leftRulePt,
     ),
   } : format.positioning;
   const acquisitionState = bodyTableAcquisitionState(state, table, effectiveTablePositioning);

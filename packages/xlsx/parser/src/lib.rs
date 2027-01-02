@@ -19,12 +19,14 @@ mod drawing_style;
 #[cfg(test)]
 mod finite_worksheet_policy_tests;
 mod formula_sources;
+mod header_footer;
 mod markdown;
 mod ole_object;
 mod package;
 mod pivot;
 #[cfg(test)]
 mod pivot_metadata_tests;
+mod print_settings;
 mod rels;
 mod shape;
 mod shape_text;

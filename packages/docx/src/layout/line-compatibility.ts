@@ -2279,6 +2279,19 @@ export const WORD_NUMBERING_MARKER_PARAGRAPH_MARK_FALLBACK = defineCompatibility
   description: 'When numbering-level rPr omits a marker formatting axis, Word takes that axis from the effective paragraph-mark rPr rather than a content run. A numbering-level concrete value or explicit auto remains authoritative, and body and text-box stories use the same cascade.',
 });
 
+/** Implemented by the parser (`resolve_numbering_marker`). */
+export const WORD_NUMBERING_MARKER_BIDI_SIZE = defineCompatibilityRule({
+  id: 'word-numbering-marker-bidi-size',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-045-rtl-document',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.39 gives szCs to complex-script content and does not say which size a list label has whose run properties state no direction. In a right-to-left paragraph (§17.3.1.6) Word on Windows and Mac gives it the complex-script size: in docx-045 C, with w:sz 9pt in the document defaults and no w:szCs (10pt), bullets and decimal labels of bidi paragraphs are 10pt. A label whose run properties state w:rtl keeps that direction. The font slots and the bold and italic axes of such a label were not measured and keep the ones of a left-to-right label.',
+});
+
 /** Implemented by the parser (`resolve_list_style_indents`). */
 export const WORD_LIST_STYLE_INDENT_SCOPE = defineCompatibilityRule({
   id: 'word-list-style-indent-scope',
@@ -2509,6 +2522,38 @@ export const WORD_POSITIONED_RUN_LINE_BOX = defineCompatibilityRule({
     platform: 'Windows',
   },
   description: 'ECMA-376 §17.3.2.24 raises or lowers a run by w:position and §17.3.1.33 sizes the line; neither says how the two meet. Word moves the whole box of the run and makes the line from the largest ascent and descent of the moved boxes above and below the baseline, which cannot go below zero. Text that is raised as a whole line therefore stands as if it were not raised, and the line grows below it by max(0, raise - descent); a line lowered as a whole stays as it is. What the positions add to the box the same runs make unmoved is not multiplied by an automatic multiple. An at-least height is compared with the sum and stands above it, a lines grid counts its cells from the sum and centres it. An exact line does not grow, so its text moves by the whole position. A tab\'s leader stands at the position of the tab, but the tab adds nothing to the line of its text (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). A run with ruby moves with its guide and counts in the line as if it were not moved, so a raised guide can reach into the line above. Windows Word controls, modes 14 and 15 with equal results, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt, three lines per case, off the grid and on an 18pt lines grid: 10 and 16pt Arial, 72 cases per document; Segoe UI Symbol before Arial, Arial before Times New Roman, 10 before 16pt, text before superscript, and an unmoved 10pt run before a moved one of 10 or 16pt, 216 cases per document. 10pt Arial lines take 11.5, 12.4, 15.4 and 21.4pt for a raise of 1.5, 3, 6 and 12pt and 17.1pt at 1.15 with 6pt; beside unmoved text a raise of 3pt takes 14.5pt, and 16.3 and 26pt at 1.15 and 2. 44 cases per mode of tab leaders and ruby, positions -6 to 12pt of the text, the tab and the ruby run, together and apart. Word for Mac 16.112.4 gave the same heights under automatic multiples for Arial, Calibri and Times New Roman of 8, 10 and 16pt. Library scope: horizontal lines; vertical sections have their own rule (word-vertical-line-centred-box).',
+});
+
+export const WORD_TAB_LEADER_GRID = defineCompatibilityRule({
+  id: 'word-tab-leader-grid',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-046-lists-contents-dropcap',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.37 and §17.18.72 fill the room of a tab with its leader character and do not say where the characters stand. Word counts the dots of a dot leader from the left edge of the page: each stands at a whole number of its own advances, from the first that is not before the tab to the last that ends within it, so the dots of lines of one size stand below each other. All eight contents lines of docx-046 and docx-184 show it in the PDFs of Word for Windows (advance 2.40pt) and Word for Mac (2.41pt), each within 0.05 of an advance, where the left margin is no whole number of advances. Measured with one face, size and margin in left-to-right paragraphs of the body. Right-to-left paragraphs and the other leader characters were not measured and keep the characters centred in the tab. Also not measured: a tab of less than two advances, which has no dot where the grid leaves no whole one in it; headers, text boxes and vertical sections, which count from the same origin of their line; and text that is laid out apart from the page and moved into place, as in a table cell, which counts from the origin it was laid out with.',
+});
+
+/** {@link WORD_TAB_LEADER_GRID} for a leader in a paragraph of this direction. */
+export function wordTabLeaderStandsOnGrid(leader: string, baseRtl: boolean | undefined): boolean {
+  void WORD_TAB_LEADER_GRID;
+  return leader === 'dot' && baseRtl !== true;
+}
+
+/** ECMA-376 §17.3.2.10 sets a run with w:vert across the vertical line; how
+ * much of the line it takes is not stated. */
+export const WORD_TATE_CHU_YOKO_LINE_CELL = defineCompatibilityRule({
+  id: 'word-tate-chu-yoko-line-cell',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-029-vertical-text-box',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.10 writes a w:eastAsianLayout w:vert run horizontally inside the vertical line and lets w:vertCompress fit it to the line, but does not say how far the run advances the line. Word sets the run as a small horizontal line across the column: along the column it takes the horizontal single line of its face (for a Far East face with the 1.3 factor), its baseline stands where that line has it, and no automatic East Asian space (§17.3.1.2, §17.3.1.3) is added beside it. Evidence, Windows PDFs of the public specimens, the same within 0.1pt in the PDFs of Word for Mac: docx-029 (an eaVert text box, 12pt Noto Sans JP, w:vertCompress) puts the character after each of "10" and "12" 22.56 and 22.59pt after the end of the one before, against a single line of 22.59pt (1.448 x 1.3 em), with the digits at their full height; docx-007 (a tbRl section, 9pt Noto Sans) 12.24 and 12.27pt against 12.26pt (1.362 em). The baselines stand 16.56pt and 9.60pt into those cells, where the lines have them at 16.52 and 9.62pt. Both runs are narrower than their line; how w:vertCompress narrows a run wider than it, as four digits are, was not measured, and such a run is drawn at its own width. Vertical table cells were not measured either and do not take this cell. A run of full-width digits is set like the East Asian text around it and keeps a cell of one em, as do faces without a known design box.',
 });
 
 /** ECMA-376 §17.9.24 gives a numbering marker the run properties of its level;

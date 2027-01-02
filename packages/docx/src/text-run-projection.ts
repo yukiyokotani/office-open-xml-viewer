@@ -19,6 +19,9 @@ export interface TextRunsForPageOptions {
    * reference em is projected with `referenceFont`; absent, runs keep the
    * plain `font` contract. */
   readonly textAdvances?: TextAdvanceLookup;
+  /** How many blocks back the text before a paragraph is that the parser split
+   * at a page or column break (layout/paragraph-parts.ts). */
+  readonly blocksBack?: (source: TextRunGeometry['source']) => number | undefined;
 }
 
 export interface SelectedTextRunsForPageOptions {
@@ -29,6 +32,7 @@ export interface SelectedTextRunsForPageOptions {
   readonly showTrackedChanges?: boolean;
   readonly width?: number;
   readonly textAdvances?: TextAdvanceLookup;
+  readonly blocksBack?: TextRunsForPageOptions['blocksBack'];
 }
 
 function projectTextRun(
@@ -37,6 +41,7 @@ function projectTextRun(
   pointToCss: Matrix2DData,
   textAdvances: TextAdvanceLookup | undefined,
   displayScale: Matrix2DData,
+  blocksBack: TextRunsForPageOptions['blocksBack'],
 ): DocxTextRunInfo {
   const inlineScale = Math.hypot(pointToCss.a, pointToCss.b);
   const blockScale = Math.hypot(pointToCss.c, pointToCss.d);
@@ -108,8 +113,16 @@ function projectTextRun(
     placement.fontWeight,
     placement.fontStyle,
   )) ? referenceTextFont(font) : null;
-  const run: DocxTextRunInfo & { readonly __noteReference?: true } = { // read by find.ts
-    ...(placement.noteReference ? { __noteReference: true as const } : {}),
+  // Read by find.ts, text-layer.ts and text-places.ts, which describes the fields.
+  const run: DocxTextRunInfo & {
+    readonly __noteReference?: true; readonly __textStart?: number; readonly __textFollows?: number;
+  } = {
+    ...(placement.noteReference ? { __noteReference: true as const }
+      // List labels belong to no run; Word generates the numbers of notes.
+      : geometry.source && placement.sourceRunIndex !== undefined ? {
+        __textStart: placement.range.start,
+        __textFollows: geometry.continues ? 0 : blocksBack?.(geometry.source),
+      } : {}),
     ...(geometry.source ? { source: { ...geometry.source, path: [...geometry.source.path] } } : {}),
     ...(geometry.paragraphId !== undefined
       ? { paragraphId: geometry.paragraphId }
@@ -186,6 +199,7 @@ export function textRunsForPage(
       composeAffine(displayScale, geometry.pointToPage),
       options.textAdvances,
       displayScale,
+      options.blocksBack,
     )
   ));
 }
@@ -206,6 +220,7 @@ export function textRunsForSelectedPage(
   ) / selected.page.geometry.widthPt;
   return textRunsForPage(selected.layout, pageIndex, {
     scale,
+    ...(options.blocksBack ? { blocksBack: options.blocksBack } : {}),
     ...(options.textAdvances ? { textAdvances: options.textAdvances } : {}),
   });
 }

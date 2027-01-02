@@ -15,6 +15,7 @@ use ooxml_common::resource::OoxmlFormat;
 use ooxml_common::retained_package::{
     read_zip_bytes, read_zip_string, FormatPackage, RetainedPackage,
 };
+use ooxml_common::vml::parse_vml_fraction;
 use ooxml_common::xml_node::child as vml_direct_child;
 use ooxml_common::xml_node::{attr_flag, parse_st_on_off as parse_on_off};
 // Production parses go through `ooxml_common::depth::parse_guarded` (depth-guarded
@@ -685,6 +686,7 @@ fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
     let mut body_headers = HeadersFooters::default();
     let mut body_footers = HeadersFooters::default();
     let mut story_diagnostics = Vec::new();
+    let mut parsed_parts = HeaderFooterParts::default();
     for (node_id, refs, title_page) in &section_snapshots {
         let delta = section_character_grid_delta_pt(body_node.document().get_node(*node_id));
         let (headers, footers) = with_character_grid_delta(delta, || {
@@ -697,6 +699,7 @@ fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
                 style_map,
                 num_map,
                 theme,
+                &mut parsed_parts,
                 &mut story_diagnostics,
             );
             let footers = load_header_footer_set(
@@ -708,6 +711,7 @@ fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
                 style_map,
                 num_map,
                 theme,
+                &mut parsed_parts,
                 &mut story_diagnostics,
             );
             (headers, footers)

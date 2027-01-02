@@ -14,6 +14,7 @@ import type {
   BodyFlowRegistryDeltaPt,
   BodyFlowRegistrySnapshotPt,
   DeepReadonly,
+  FloatRegistryEntryPt,
   LayoutRect,
   LayoutServices,
   ParagraphLayout,
@@ -350,6 +351,9 @@ export interface StoryLayoutAcquisitionInput {
   /** Results of the page's reference fields (reference-fields.ts), for a
    * header, a footer and the text boxes in them. */
   readonly references?: import('./runtime-state.js').ReferenceResults;
+  /** The caller takes a layout that names no page, and names the blocks that
+   * the page shows (shared-page-story.ts pageStoryOccurrence). */
+  readonly acrossPages?: true;
 }
 
 export interface NoteLayoutAcquisitionInput {
@@ -417,10 +421,15 @@ export interface FollowingBodyBlockMeasurementInput {
    * not committed yet (BodyTableAcquisitionInput.precedingDrawings). Given
    * for a table only: a paragraph does not read them. */
   readonly precedingDrawings?: readonly LayoutRect[];
+  /** The floats the keep set before this block anchors, which are not
+   * committed yet and which this block wraps around. */
+  readonly precedingFloats?: readonly FloatRegistryEntryPt[];
   readonly suppressSpaceBefore?: boolean;
 }
 
 export interface FollowingBodyBlockMeasurement {
+  /** Paragraph only: the floats it anchors here, in the coordinates of the page. */
+  readonly floats?: readonly FloatRegistryEntryPt[];
   readonly fullExtentPt: number;
   readonly leadContentExtentPt: number;
   /** WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: `leadContentExtentPt` where the page

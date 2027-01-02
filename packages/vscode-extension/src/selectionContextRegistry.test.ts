@@ -16,6 +16,7 @@ function xlsxContext(text = '42') {
       activeCell: { row: 1, col: 1 },
       extensionAnchor: { row: 1, col: 1 },
     },
+    places: [{ sheet: 'Sheet1', ref: 'A1' }],
     coordinateCountUpperBound: 1,
     cells: [{
       address: { row: 1, col: 1 },
@@ -97,7 +98,10 @@ describe('SelectionContextRegistry', () => {
 
     context.cells[0]!.displayText = 'mutated input';
     const first = registry.getActiveContext()!;
-    expect(first.selection).toMatchObject({ cells: [{ displayText: '42' }] });
+    expect(first.selection).toMatchObject({
+      places: [{ sheet: 'Sheet1', ref: 'A1' }],
+      cells: [{ displayText: '42' }],
+    });
     (first.selection as ReturnType<typeof xlsxContext>).cells[0]!.displayText = 'mutated output';
     expect(registry.getActiveContext()?.selection).toMatchObject({
       cells: [{ displayText: '42' }],

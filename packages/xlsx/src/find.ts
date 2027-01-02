@@ -29,6 +29,8 @@ import {
   type SearchTerm,
 } from '@silurus/ooxml-core/internal/find-controller';
 import { formatA1 } from './a1.js';
+import type { XlsxPlace } from './selection.js';
+import type { CellBounds } from './internal/viewer/area-fragments.js';
 
 /** One cell's searchable content (1-based row/col + its rendered text). */
 export interface FindCell {
@@ -102,7 +104,7 @@ export interface XlsxMatchLocation {
   col: number;
 }
 
-interface XlsxResolvedMatch {
+export interface XlsxResolvedMatch {
   sheet: number;
   sheetName: string;
   row: number;
@@ -110,6 +112,8 @@ interface XlsxResolvedMatch {
   text: string;
   term: number;
   color?: string;
+  /** For a mark, whose index is the `term`: the cells that its box goes around. */
+  area?: CellBounds;
 }
 
 /** One matched cell to box. */
@@ -119,9 +123,15 @@ export interface XlsxCellHighlight {
   active: boolean;
   /** The colour of the cell's first match, when its term set one. */
   color?: string;
+  /** The marked cells, of which `row` and `col` are the first. */
+  area?: CellBounds;
 }
 
-export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchLocation> {
+export function cellLocation(sheet: number, sheetName: string, row: number, col: number): XlsxMatchLocation {
+  return { sheet, sheetName, ref: formatA1(row, col), row, col };
+}
+
+export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchLocation, XlsxPlace> {
   constructor(
     private readonly _sheetCount: () => number,
     private readonly _sheetName: (sheet: number) => string,
@@ -145,8 +155,12 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
     return this._paintOrder((matches, active, out) => {
       let last: XlsxCellHighlight | undefined;
       for (let i = 0; i < matches.length; i++) {
-        const { sheet: on, row, col, color } = matches[i];
+        const { sheet: on, row, col, color, area, term } = matches[i];
         if (on !== sheet) continue;
+        if (area) {
+          out.push(withFindColor({ row, col, area, active: term === active }, color));
+          continue;
+        }
         // A cell's matches are consecutive.
         if (last?.row === row && last.col === col) last.active ||= i === active;
         else out.push(last = withFindColor({ row, col, active: i === active }, color));
@@ -161,14 +175,7 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
 
   private _locationAt(index: number): XlsxMatchLocation | null {
     const m = this._matches[index];
-    if (!m) return null;
-    return {
-      sheet: m.sheet,
-      sheetName: m.sheetName,
-      ref: formatA1(m.row, m.col),
-      row: m.row,
-      col: m.col,
-    };
+    return m ? cellLocation(m.sheet, m.sheetName, m.row, m.col) : null;
   }
 
   /** Run a fresh query across every sheet, resetting the cursor. Matches are in
@@ -176,7 +183,7 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
    *  `collectSheetCells` returns them (row-major from the parser). Reading
    *  and matching a large sheet gives the host a turn every few milliseconds,
    *  after which a search that a newer one or `invalidate` replaced stops. */
-  async find(query: FindQuery, opts: FindMatchesOptions = {}): Promise<FindMatch<XlsxMatchLocation>[]> {
+  async find(query: FindQuery, opts: FindMatchesOptions = {}): Promise<FindMatch<XlsxMatchLocation, XlsxPlace>[]> {
     const scan = ++this._scan;
     const terms = normalizeFindQuery(query, opts);
     if (terms.length === 0 || this.disposed) {
@@ -273,10 +280,11 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
     return this.matches();
   }
 
-  protected override _publicAt(matchIndex: number): FindMatch<XlsxMatchLocation> | null {
+  protected override _publicAt(matchIndex: number): FindMatch<XlsxMatchLocation, XlsxPlace> | null {
     const location = this._locationAt(matchIndex);
     if (!location) return null;
     const { text, term, color } = this._matches[matchIndex];
-    return withFindColor({ matchIndex, text, location, term }, color);
+    const place = { sheet: location.sheetName, ref: location.ref };
+    return withFindColor({ matchIndex, text, location, place, term }, color);
   }
 }

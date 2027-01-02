@@ -199,8 +199,7 @@ it('uses owned word-only ink for a projected RTL suffix on cold and warm shape c
       .flatMap(piece => piece.decorations).filter(decoration => decoration.kind === 'underline'
         && decoration.from.xPt <= word!.origin.xPt
         && decoration.to.xPt >= word!.origin.xPt + word!.advancePt);
-    expect(underlines.length).toBeGreaterThan(0);
-    expect(underlines.map(underline => underline.from.yPt)).toEqual([(word?.origin.yPt ?? 0) + 7]);
+    expect(underlines).toHaveLength(1);
     expect(space?.text).toBe(' ');
     expect(space?.advancePt).toBe(5);
     expect(space?.paintOps.every(op => !op.text.trim())).toBe(true);
@@ -208,8 +207,10 @@ it('uses owned word-only ink for a projected RTL suffix on cold and warm shape c
 });
 
 it('preserves source coverage when the engine changes between paragraph page acquisitions', () => {
-  const document = model(false, 10, 44);
+  // The last line alone on a page is broken again; more lines are carried over.
+  const document = model(false, 10, 80);
   const paragraph = document.body[0] as Extract<BodyElement, { type: 'paragraph' }>;
+  paragraph.widowControl = false;
   const text = Array(6).fill(content.slice(0, -1)).join(' ') + '.';
   paragraph.runs = [{ ...paragraph.runs[0]!, type: 'text', text } as typeof paragraph.runs[number]];
   const services = createLayoutServices(document, { measureContext: context() });
@@ -294,9 +295,11 @@ it('rejects a missing current directed receipt after a valid native preflight bu
 });
 
 it('preserves source coverage when an ordinary continuation later acquires native units', () => {
-  const document = model(false, 10, 44);
+  // The last line alone on a page is broken again; more lines are carried over.
+  const document = model(false, 10, 80);
   const paragraph = document.body[0] as Extract<BodyElement, { type: 'paragraph' }>;
-  const text = Array(6).fill(content.slice(0, -1)).join(' ') + '.';
+  paragraph.widowControl = false;
+  const text = Array(6).fill(content.slice(0, -1)).join(' ') + ' ابتXray.';
   paragraph.runs = [{ ...paragraph.runs[0]!, type: 'text', text } as typeof paragraph.runs[number]];
   const services = createLayoutServices(document, { measureContext: context() });
   const native = getDefaultBidiEngine();

@@ -49,7 +49,7 @@ export interface NumberCellMetric {
   textScale: number;
   /** The width of the cell that is not text area. */
   padding: number;
-  /** The pixel advances are whole multiples of: the cell scale. */
+  /** The pixel advances are whole multiples of, at the cell scale. */
   pixel: number;
 }
 
@@ -85,18 +85,21 @@ export function numberCellMetric(font: {
   exactOverPaintedSize: number;
   normalDigitWidth: number;
   cs?: number;
+  /** The pixel of the output in CSS px: 1 on the screen, a dot of the printer in print. */
+  pixel?: number;
 }): NumberCellMetric {
   const cs = font.cs ?? 1;
-  const digitWidth = Math.round(font.exactDigitAdvance);
+  const pixel = font.pixel ?? 1;
+  const digitWidth = Math.round(font.exactDigitAdvance / pixel) * pixel;
   if (!(digitWidth > 0) || !(font.paintedDigitAdvance > 0)) {
-    return { digitWidth: 0, digitScale: 1, textScale: 1, padding: COLUMN_PADDING_PX * cs, pixel: cs };
+    return { digitWidth: 0, digitScale: 1, textScale: 1, padding: COLUMN_PADDING_PX * cs, pixel: cs * pixel };
   }
   return {
     digitWidth: digitWidth * cs,
     digitScale: (digitWidth * cs) / font.paintedDigitAdvance,
     textScale: font.exactOverPaintedSize,
     padding: COLUMN_PADDING_PX * cs * (font.normalDigitWidth > 0 ? digitWidth / font.normalDigitWidth : 1),
-    pixel: cs,
+    pixel: cs * pixel,
   };
 }
 

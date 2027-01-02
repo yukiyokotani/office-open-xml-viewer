@@ -60,6 +60,7 @@ import {
   findPptxElementBoundsByIds,
   hitTestPptxSlideContext,
 } from './element-selection';
+import { findPptxPlacedElements } from './place-lookup';
 import { loadEmbeddedFonts } from './embedded-fonts';
 import { ProgressivePreflightGate } from './progressive-preflight-gate';
 import type { WorkerPresentationSourceOwner, WorkerCursorArchive } from './internal/worker-presentation-source';
@@ -599,6 +600,13 @@ const handleMessage = async (event: MessageEvent<RenderWorkerRequest | WorkerSvg
       const bounds = await requireSlides().withSlide(request.slideIndex, (slide) =>
         findPptxElementBoundsByIds(slide, request.elementIds));
       post({ kind: 'elementBoundsResolved', id: request.id, bounds });
+      return;
+    }
+
+    if (request.kind === 'findPlaces') {
+      const elements = await requireSlides().withSlide(request.slideIndex, (slide) =>
+        findPptxPlacedElements(slide, request.shapeIds));
+      post({ kind: 'placesFound', id: request.id, elements });
       return;
     }
 

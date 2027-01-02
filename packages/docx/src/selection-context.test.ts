@@ -57,6 +57,8 @@ describe('DOCX selection context', () => {
           source: { story: 'body', storyInstance: 'body', path: [6] },
         },
       ],
+      // These elements do not tell where their text stands in its paragraph.
+      places: [],
       truncated: true,
       truncationReasons: ['text'],
       textCharacters: 8,

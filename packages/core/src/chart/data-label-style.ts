@@ -111,13 +111,13 @@ export function dataLabelInsets(
   };
 }
 
-/** The style of a waterfall label with the insets resolved that separate it from
+/** The style of a waterfall, histogram or pareto label with the insets resolved that separate it from
  * its bar. Excel leaves an outside label the authored inset alone, none where the
  * text body of the label or the chart leaves it out, and the default of
  * `a:bodyPr` where neither has a text body. Not measured, so as for other labels:
  * inside labels, the horizontal insets, and insets of the chart style part,
  * which stand before that default. */
-export function waterfallLabelStyle(
+export function chartExBarLabelStyle(
   style: DataLabelTextStyle, position: string,
 ): DataLabelTextStyle {
   if (position === 'ctr' || position === 'inEnd' || position === 'inBase') return style;
@@ -127,6 +127,13 @@ export function waterfallLabelStyle(
     textTInsEmu: style.textTInsEmu ?? inset,
     textBInsEmu: style.textBInsEmu ?? inset,
   };
+}
+
+/** The style of a label in a treemap tile. Excel adds an authored inset alone to
+ * the distance from the edges of the tile, not the defaults of `a:bodyPr`. Not measured with a
+ * manual layout, where the defaults stay. */
+export function treemapLabelStyle(style: DataLabelTextStyle): DataLabelTextStyle {
+  return { ...style, textBodyAuthored: false };
 }
 
 /** Resolve DrawingML body rotation for chart labels. ECMA-376 Part 1

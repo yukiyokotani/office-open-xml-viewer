@@ -725,6 +725,7 @@ describe('layoutParagraph', () => {
     const top = node.borders.find((border) => border.edge === 'top');
     expect(left).toMatchObject({
       authoredStyle: 'thinThickSmallGap', style: 'compound', widthPt: 3, paragraphBandPt: 4.5,
+      compoundLinesPt: [3, 0.75, 0.75],
     });
     // The dotDash top reaches the outer edge of the band.
     expect(left!.from.xPt).toBeCloseTo(top!.from.xPt + 2.25, 6);
@@ -1020,6 +1021,22 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
     it('keeps a lowered box-only line at the object height', () => {
       const line = measureInlineParagraph([picture(16, -15, 'drawingml')]).lines[0]!;
       expect(line.advancePt).toBeCloseTo(16, 10);
+    });
+
+    it('keeps a highlight inside its exact line (WORD_EXACT_LINE_HIGHLIGHT)', () => {
+      const run = paragraph.runs[0]! as Extract<DocParagraph['runs'][number], { type: 'text' }>;
+      const fills = (format: object, exactPt?: number) => measureInlineParagraph([
+        { ...run, ...format }, { ...run, ...format, fontSize: 24 },
+      ] as DocParagraph['runs'], 1, exactPt === undefined ? {} : { exactPt }).lines.flatMap((line) =>
+        line.placements.flatMap((placement) => (placement.kind === 'text' ? placement.highlightFragments ?? [] : [])
+          .map(({ rect }) => [rect.yPt - line.bounds.yPt, rect.heightPt].map((value) => Math.round(value * 1e6) / 1e6))));
+      const highlight = { highlight: 'yellow' };
+      const natural = fills(highlight).map(([, heightPt]) => heightPt!);
+      expect(Math.min(...natural)).toBeGreaterThan(8);
+      // Lower than both font boxes, then higher than both.
+      expect(fills(highlight, 8).every(([topPt, heightPt]) => topPt! >= 0 && topPt! + heightPt! <= 8)).toBe(true);
+      expect(fills(highlight, 60).map(([, heightPt]) => heightPt)).toEqual(natural);
+      expect(fills({ background: 'D9D9D9' }, 60).every(([topPt, heightPt]) => topPt === 0 && heightPt === 60)).toBe(true);
     });
 
     it('stands objects on the four-fifths baseline of an exact line and clips only DrawingML (WORD_INLINE_OBJECT_EXACT_LINE)', () => {
@@ -3707,8 +3724,8 @@ describe('planLine visual geometry', () => {
         // shape union so this test requires the selected probe span itself.
         const spanInkBounds = {
           xMinPt: 0, xMaxPt: advancePt,
-          ascentPt: lowLine ? -2.5 : request.fontSizePt * 0.7,
-          descentPt: lowLine ? 3 : request.fontSizePt * 0.2,
+          ascentPt: request.fontSizePt * (lowLine ? -0.25 : 0.7),
+          descentPt: request.fontSizePt * (lowLine ? 0.3 : 0.2),
         };
         const inkBounds = lowLine ? { ...spanInkBounds, ascentPt: 0 } : spanInkBounds;
         return {

@@ -13,6 +13,8 @@ import { hex6ToRgb } from '../image/duotone.js';
 import { chartTitleBand, resolveManualLayoutRect, titleExtraLinesPx } from './layout.js';
 import { paintLegendFrame } from './legend-frame.js';
 import { paintPlotAreaFrame } from './plot-area-frame.js';
+import { applyResolvedChartExLineStyle, resolveChartExPointLine } from './shared/chartex-style.js';
+import { chartExPointAuthorsLine, type ChartExPointCarrier } from './style-paint.js';
 import { formatChartValWithCode } from './chart-number-format.js';
 import { authoredLineCount, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from './chart-text-lines.js';
 import {
@@ -438,6 +440,12 @@ export function renderRegionMapChart(
   const featureBounds = new Map<RegionMapFeature, { minX: number; minY: number; maxX: number; maxY: number }>();
   ctx.lineWidth = Math.max(.35, .55 * ptToPx);
   ctx.strokeStyle = '#FFFFFF';
+  // The outline of the series goes around every region of the map, also those
+  // without a value (Excel's PDFs, corpus specimen xlsx-017, sheet 7).
+  const series = chart.series[0];
+  const outlined = chartExPointAuthorsLine(series as ChartExPointCarrier | undefined) ? applyResolvedChartExLineStyle(
+    ctx, resolveChartExPointLine(chart, series, null, 0, 1, '#FFFFFF'), ptToPx, mapRect, shapeRotationDeg,
+  ) : true;
   for (const feature of NATURAL_EARTH_110M) {
     ctx.beginPath();
     let bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -456,7 +464,7 @@ export function renderRegionMapChart(
     }
     ctx.fillStyle = resolved.has(feature) ? colorScale.color(resolved.get(feature) as number) : '#E0E0E0';
     ctx.fill('evenodd');
-    ctx.stroke();
+    if (outlined) ctx.stroke();
     featureBounds.set(feature, bounds);
   }
 

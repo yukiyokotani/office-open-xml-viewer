@@ -15,7 +15,7 @@ import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import type { ParagraphGapFold } from './paragraph-spacing.js';
 import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable, measureTableCellBlockFlowHeightPt, tableRowRuleInsetsPt } from './table.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
-import { wordAtLeastRowMinimumPt, wordRowCellMargins, wordTableBorderBand } from './table-compatibility.js';
+import { wordAtLeastRowMinimumPt, wordMode15BorderShiftPt, wordMode15CellSideInsetsPt, wordRowCellMargins, wordTableBorderBand } from './table-compatibility.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import { snapshotPlainData } from './plain-data.js';
 import { paragraphInSplitRow } from './paragraph-slice.js';
@@ -778,11 +778,19 @@ export function acquireRetainedTable<State>(
   // by row and by the cell's first grid column. Spaced cells keep their own
   // boxes, so only collapsed rules straddle a cell edge. One pass over the
   // table, made only when a cell holds a nested spaced table or the table
-  // keeps content clear of its rules (WORD_AUTOFIT_CONTENT_RESOLUTION); the cell that
+  // keeps content clear of its rules (WORD_AUTOFIT_CONTENT_RESOLUTION,
+  // WORD_FIXED_TABLE_CONTENT_INSET) or moves by half its side rule
+  // (WORD_TABLE_SIDE_RULE_SHIFT); the cell that
   // opens a vertical merge, carried from row to row, owns the side rules of
   // all its rows.
   let sideRulesByRow: ReturnType<typeof tableSideRulesByRow> | undefined;
   const sideRules = () => sideRulesByRow ??= tableSideRulesByRow(table, format, columnWidthsPt.length);
+  // WORD_TABLE_SIDE_RULE_SHIFT: the side rules of the first row.
+  const firstRowRules = member.sideRuleShift ? [...sideRules()[0]?.values() ?? []] : [];
+  const sideRuleShiftPt = (justification: string | null | undefined): number => firstRowRules.length === 0 ? 0
+    : wordMode15BorderShiftPt({ justification, bidi: bidiVisual,
+      leftRulePt: firstRowRules.at(bidiVisual ? -1 : 0)!.leftPt,
+      rightRulePt: firstRowRules.at(bidiVisual ? 0 : -1)!.rightPt });
   const hasCellSpacing = format.rows.some((rowFormat) => rowFormat.cellSpacingPt > 0);
   const cellWidowControl = dependencies.cellWidowControl?.(outerState) !== false;
   const rows: TableLayoutInput['rows'] = table.rows.map((row, rowIndex) => {
@@ -806,15 +814,14 @@ export function acquireRetainedTable<State>(
     // WORD_AUTOFIT_CONTENT_RESOLUTION: in mode 15 content keeps clear of each
     // side by the cell margin (half a point when omitted) or, if larger, by
     // half the collapsed rule on that side; the widths were resolved with
-    // the same.
+    // the same. WORD_FIXED_TABLE_CONTENT_INSET has it in fixed tables.
     const cells = row.cells.map((cell, cellIndex) => {
       const authoredMargins = rowMargins[cellIndex]!;
-      const insetRules = contentInset === true ? sideRules()[rowIndex]?.get(columnStart) : undefined;
+      const insetRules = contentInset === true || member.fixedContentInset ? sideRules()[rowIndex]?.get(columnStart) : undefined;
       const omittedPt = rowFormat?.cells[cellIndex]?.horizontalMarginsOmitted === true ? 0.5 : 0;
       const formatMargins = insetRules ? {
         ...authoredMargins,
-        left: Math.max(authoredMargins.left, omittedPt, insetRules.leftPt / 2),
-        right: Math.max(authoredMargins.right, omittedPt, insetRules.rightPt / 2),
+        ...wordMode15CellSideInsetsPt(authoredMargins, omittedPt, insetRules),
       } : authoredMargins;
       const currentColumnStart = columnStart;
       const columnSpan = Math.min(
@@ -1068,7 +1075,8 @@ export function acquireRetainedTable<State>(
       // Carry one signed leading-axis translation into the sole table layout
       // algorithm. End alignment uses each row's first margin; leading alignment
       // keeps the first-row anchor even when subsequent margins differ.
-      indentPt: member.rowTranslationsPt[rowIndex] ?? tableIndentPt,
+      indentPt: (member.rowTranslationsPt[rowIndex] ?? tableIndentPt)
+        + sideRuleShiftPt(rowFormat?.justification ?? table.jc),
       cells: heightRule === 'exact' ? cells : cells.map((cell) => cell.verticalText ? {
         ...cell,
         verticalText: {
@@ -1091,7 +1099,7 @@ export function acquireRetainedTable<State>(
     flowDomainId,
     ordinaryFlow: format.ordinaryFlow,
     alignment: physicalAlignment(table.jc, bidiVisual),
-    indentPt: tableIndentPt,
+    indentPt: tableIndentPt + sideRuleShiftPt(table.jc),
     bidiVisual,
     columnWidthsPt,
     borders: retainedEdges(table.borders),

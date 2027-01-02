@@ -7,11 +7,11 @@ use crate::fill::{
 use crate::line_style::{merge_local_stroke, parse_style_stroke};
 use crate::master::LayoutPlaceholders;
 use crate::media::parse_media;
-use crate::non_visual::own_cnv_pr;
 use crate::theme::{PptxSchemeResolver, PptxThemeSource};
 use crate::types::*;
 use crate::{attr, attr_r, child, read_zip_head, resolve_path, PptxZip};
 use ooxml_common::blip::{mime_from_ext, parse_blip_duotone, parse_src_rect, svg_blip_rid};
+use ooxml_common::drawing::own_cnv_pr;
 use ooxml_common::preset_geometry::{adjust_guides, guide_operand};
 use ooxml_common::retained_package::FormatPackage;
 use std::collections::HashMap;
@@ -451,6 +451,7 @@ fn parse_picture_in_slot(
         prst_geom,
         prst_adjust,
         src_rect: parse_src_rect(blip_fill),
+        fill_margin: None,
         alpha: None, /* alpha is baked by the ordered blip chain */
         // §20.1.8.23 `<a:duotone>` recolour, resolved through the slide's theme
         // palette with PowerPoint's linear tint. `None` ⇒ no effect.
@@ -525,6 +526,7 @@ pub(crate) fn parse_ole_preview_picture(
         prst_geom: None,
         prst_adjust: None,
         src_rect: parse_src_rect(blip_fill),
+        fill_margin: None,
         alpha: None, /* alpha is baked by the ordered blip chain */
         duotone: parse_blip_duotone(
             blip_fill,
@@ -653,6 +655,7 @@ pub(crate) fn parse_pic_node(
                                 prst_geom,
                                 prst_adjust,
                                 src_rect: blip_fill.and_then(parse_src_rect),
+                                fill_margin: None,
                                 alpha: None, /* alpha is baked by the ordered blip chain */
                                 duotone: blip_fill.and_then(|bf| {
                                     parse_blip_duotone(
@@ -1020,6 +1023,7 @@ mod picture_property_resolution_tests {
                 image_path: "ppt/media/image1.png".to_owned(),
                 mime_type: "image/png".to_owned(),
                 src_rect: None,
+                fill_margin: None,
                 alpha: None,
                 duotone: None,
                 blip_effects: Vec::new(),
@@ -1122,6 +1126,28 @@ mod picture_property_resolution_tests {
         );
         let src = picture.src_rect.expect("the source part");
         assert_eq!((src.l, src.t, src.r, src.b), (0.5, 0.0, 0.0, 0.0));
+        assert!(picture.fill_margin.is_none());
+    }
+
+    /// An inset beside a cropped edge is a margin, not the cropped part.
+    #[test]
+    fn picture_filled_shape_keeps_the_margin_beside_its_crop() {
+        let xml = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:nvSpPr><p:cNvPr id="3" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm>
+            <a:blipFill><a:blip r:embed="rIdImg"/><a:srcRect l="50000"/><a:stretch><a:fillRect l="25000"/></a:stretch></a:blipFill></p:spPr></p:sp>"#;
+        let mut zip = image_zip();
+        let picture = run_tree_child(
+            xml,
+            &LayoutPlaceholders::default(),
+            &PptxTheme::default(),
+            &mut zip,
+        );
+        let margin = picture.fill_margin.expect("the left margin");
+        assert_eq!(
+            (margin.l, margin.t, margin.r, margin.b),
+            (0.25, 0.0, 0.0, 0.0)
+        );
     }
 
     /// The nested text shape is serialized with the `SlideElement` tag, as the
@@ -1324,6 +1350,7 @@ mod picture_property_resolution_tests {
                 image_path: "ppt/media/image1.png".to_owned(),
                 mime_type: "image/png".to_owned(),
                 src_rect: None,
+                fill_margin: None,
                 alpha: None,
                 duotone: None,
                 blip_effects: Vec::new(),
@@ -1649,6 +1676,7 @@ mod picture_property_resolution_tests {
             image_path: "ppt/media/image1.png".to_owned(),
             mime_type: "image/png".to_owned(),
             src_rect: None,
+            fill_margin: None,
             alpha: None,
             duotone: None,
             blip_effects: Vec::new(),

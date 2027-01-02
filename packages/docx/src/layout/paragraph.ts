@@ -49,6 +49,7 @@ import { retainedBorderTreatment } from './border-treatment.js';
 import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import {
   paragraphBorderStrokeOutsetPt,
+  wordCompoundBorderLinesPt,
   wordParagraphWaveBorder,
 } from './paragraph-border-adjacency.js';
 import {
@@ -208,6 +209,7 @@ import {
   unavailableDrawingDiagnostic,
   unavailableDrawingId,
 } from './run-drawing.js';
+import { paragraphLineWork, resumeBrokenParagraph, retainBrokenParagraph } from './paragraph-resume.js';
 import {
   alignedAutofitTranslation,
   orientVerticalTextBoxParagraph,
@@ -1211,6 +1213,7 @@ function acquireShapeTextBoxLayoutIn(
         ...options.environment,
         nonHorizontalContainerFlow: true,
         verticalFrameLines,
+        verticalCellLines: undefined,
       }
     : options.environment;
   const contentBounds: LayoutRect = verticalMode ? {
@@ -1972,6 +1975,9 @@ export function acquireParagraphResult(
     lineTemplate = reused.lines;
     cache!.setLineBreaking(paragraph, reusableLineKey, lineTemplate);
   }
+  if (!lineTemplate && cache && continuation) {
+    lineTemplate = resumeBrokenParagraph(cache, paragraph, options, continuation.boundary);
+  }
   const externallyOwnedOccurrenceIds = externalExclusionOccurrenceIds(options.exclusions);
   const occurrenceIds = new Set(paragraph.runs.flatMap((run) =>
     anchoredPayloadRun(run) ? [run.anchorAcquisitionInput!.occurrenceId] : []));
@@ -2253,10 +2259,12 @@ export function acquireParagraphResult(
           placement: Object.freeze({ ...result.measured.placement }),
         });
     const acquired = Object.freeze({ measured: immutableMeasured, layout: result.layout });
+    paragraphLineWork.lines += immutableMeasured.lines.length;
     if (cacheKey !== undefined) cache!.set(paragraph, cacheKey, acquired);
     if (reusableLineKey !== undefined && !lineTemplate && !immutableMeasured.markOnly) {
       cache!.setLineBreaking(paragraph, reusableLineKey, immutableMeasured);
     }
+    if (cache && !lineTemplate) retainBrokenParagraph(cache, paragraph, options, immutableMeasured);
     reload?.record(paragraph, options, dependsOnPosition, reused?.handle,
       lineTemplate || immutableMeasured.markOnly || dependsOnPosition ? undefined : immutableMeasured, acquired);
     return acquired;
@@ -2748,6 +2756,8 @@ function projectAcquiredParagraph(
         const bandPt = !options.frameGroupMember
           && (treatment.style === 'double' || treatment.style === 'compound')
           ? paragraphBorderStrokeOutsetPt(edge) : undefined;
+        const compoundLinesPt = bandPt === undefined
+          ? undefined : wordCompoundBorderLinesPt(edge.style, edge.width);
         const outer = side === 'top' || side === 'bottom';
         const coordinate = horizontal
           ? atEnd
@@ -2768,6 +2778,7 @@ function projectAcquiredParagraph(
           widthPt: edge.width,
           ...treatment,
           ...(bandPt !== undefined && bandPt > edge.width ? { paragraphBandPt: bandPt } : {}),
+          ...(compoundLinesPt ? { compoundLinesPt } : {}),
           ...(wave ? { wave } : {}),
         }];
       })

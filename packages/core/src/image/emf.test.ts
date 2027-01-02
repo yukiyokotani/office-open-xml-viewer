@@ -1083,6 +1083,75 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  // A host with the faces Arial, `serif` and `monospace`, of 6, 5 and 8 units per
+  // letter; `generics` the letters' width where both generics are one face.
+  const hostWithArial = (generics?: number) => {
+    const m = makeRecordingCtx();
+    const probes: string[] = [];
+    m.ctx.measureText = (text: string) => {
+      probes.push(m.ctx.font);
+      const first = /px (.*?)(,|$)/.exec(m.ctx.font)![1]!.replaceAll('"', '');
+      const last = m.ctx.font.split(', ').at(-1)!;
+      return { width: text.length * (first === 'Arial' ? 6 : generics ?? (/monospace$/.test(last) ? 8 : 5)) } as TextMetrics;
+    };
+    return { ...m, probes };
+  };
+
+  it('places the unscaled characters of plain text at their Dx, as Word does (docx-151 B, C)', () => {
+    const report = vi.fn();
+    for (const generics of [undefined, 5]) for (const advances of [[45, 20, 30], [4, 3, 30]]) {
+      const m = hostWithArial(generics);
+      playEmf(symbolTextFile('Arial', 0, 'H漢\uac00', 0, advances), m.ctx, 100, 100, { onUnsupported: report });
+      expect(drawOps(m)).toEqual([['translate', 20, 30],
+        ['fillText', 'H', 0, 0], ['fillText', '漢', advances[0], 0], ['fillText', '\uac00', advances[0]! + advances[1]!, 0]]);
+    }
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('fits text of a face the host lacks, whose letters would collide at the Dx of that face', () => {
+    for (const generics of [undefined, 5]) {
+      const m = hostWithArial(generics);
+      playEmf(symbolTextFile('Calibri', 0, 'Re', 0, [3, 5]), m.ctx, 100, 100);
+      const text = m.calls.filter((c) => c.op === 'fillText').map((c) => c.args);
+      expect(text).toEqual([['Re', 0, 0]]);
+      expect(m.calls.some((c) => c.op === 'scale')).toBe(true);
+    }
+  });
+
+  it('asks once per picture whether the host has a face', () => {
+    const line = symbolTextFile('Arial', 0, 'AB', 0, [10, 20]);
+    const probesOf = (bytes: Uint8Array) => {
+      const m = hostWithArial();
+      playEmf(bytes, m.ctx, 100, 100);
+      return { probes: m.probes.length, drawn: m.calls.filter((c) => c.op === 'fillText').length };
+    };
+    const one = probesOf(line);
+    const dv = new DataView(line.buffer, line.byteOffset);
+    // The text record again, before the end of the file.
+    const at: [number, number][] = [];
+    for (let o = 0; o < line.length; o += dv.getUint32(o + 4, true)) at.push([dv.getUint32(o, true), o]);
+    const start = at.find(([type]) => type === EMR.EXTTEXTOUTW)![1];
+    const record = line.slice(start, start + dv.getUint32(start + 4, true));
+    const two = probesOf(concat(line.slice(0, start), record, line.slice(start)));
+    expect(two).toEqual({ probes: one.probes, drawn: 2 * one.drawn });
+  });
+
+  it('aligns placed text by the sum of its advances and turns it with the escapement', () => {
+    for (const [align, start] of [[2, -30], [6, -15], [0, 0]] as const) {
+      const m = hostWithArial();
+      playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 20], 0, 400, { align, escapement: 900 }), m.ctx, 100, 100);
+      expect(drawOps(m)).toEqual([['translate', 20, 30], ['rotate', Math.round(-Math.PI / 2 * 1e6) / 1e6],
+        ['fillText', 'A', start, 0], ['fillText', 'B', start + 10, 0]]);
+    }
+  });
+
+  it.each([['a mark', 'e\u0301x'], ['a joiner', 'A\u200dB'], ['a flag', '\u{1f1ef}\u{1f1f5}']])(
+    'keeps text with %s whole', (_, text) => {
+      const m = hostWithArial();
+      playEmf(symbolTextFile('Arial', 0, text, 0, Array(text.length).fill(7)), m.ctx, 100, 100);
+      expect(m.calls.filter((c) => c.op === 'fillText').map((c) => c.args[0])).toEqual([text]);
+    });
+
   it('keeps the TA_RIGHT and TA_CENTER anchor at the reference point while fitting', () => {
     for (const [align, textAlign] of [[2, 'right'], [6, 'center'], [0, 'left']] as const) {
       const m = makeRecordingCtx();

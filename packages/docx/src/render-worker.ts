@@ -68,6 +68,7 @@ import type {
   DocumentMeta,
 } from './worker-protocol';
 import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
+import { blocksBackOf } from './layout/paragraph-parts.js';
 import { layoutSourceStoreOf, textAdvanceLookupOf } from './layout/runtime-state.js';
 import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
 import { errorPageLayoutReady } from './layout/document-layout-variants.js';
@@ -79,6 +80,9 @@ import { paginateRenderWorkerDocumentProgressively } from './render-worker-progr
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import { normalizeLayoutOptions } from './layout/options.js';
 import { documentOutlineForView } from './outline.js';
+import { locateDocxPlaces } from './places.js';
+import { placeLayoutAccess } from './place-layout-access.js';
+import { containerText } from '@silurus/ooxml-core';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import { collectSelectedDocxElementContexts, hitTestSelectedDocxElementContext } from './element-context.js';
 import { documentRenderCapabilities } from './vertical-render-capability.js';
@@ -718,6 +722,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           ...req.opts,
           defaultCurrentDateMs: doc.defaultCurrentDateMs,
           textAdvances: textAdvanceLookupOf(doc.layoutServices),
+          blocksBack: blocksBackOf(doc.layoutServices),
         });
         const bitmap = canvas.transferToImageBitmap();
         postOwnedImageBitmap(post, { type: 'pageRendered', id, bitmap, runs, diagnostics });
@@ -729,6 +734,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           ...req.opts,
           defaultCurrentDateMs: doc.defaultCurrentDateMs,
           textAdvances: textAdvanceLookupOf(doc.layoutServices),
+          blocksBack: blocksBackOf(doc.layoutServices),
         });
         // Read in the same turn as the runs, from the same retained layout.
         const anchors = req.commentAnchors && reviewIndexInput
@@ -753,6 +759,16 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           showTrackedChanges: req.showTrackedChanges,
         });
         post({ type: 'outlineCollected', id, outline });
+        return;
+      }
+      if (req.type === 'locatePlaces') {
+        if (!doc) throw new Error('Document not loaded');
+        const located = locateDocxPlaces(doc.layoutServices, {
+          currentDate: req.currentDateMs,
+          defaultCurrentDateMs: doc.defaultCurrentDateMs,
+          showTrackedChanges: req.showTrackedChanges,
+        }, req, { ...placeLayoutAccess, containerText });
+        post({ type: 'placesLocated', id, located });
         return;
       }
       if (req.type === 'hitTestElement') {

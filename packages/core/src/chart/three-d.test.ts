@@ -20,6 +20,7 @@ import {
   threeDMeshOutlineWidthPx,
   threeDPieSliceAngles,
 } from './three-d-renderer.js';
+import { paintSceneFace, projectThreeDMesh } from './three-d-faces.js';
 import { elementFontFamily } from './three-d-text-font.js';
 import { threeDWallGeometry } from './three-d-axes.js';
 
@@ -460,6 +461,42 @@ describe('buildThreeDPieSectorMesh', () => {
       && Number.isFinite(point.depth) && point.depth >= 0 && point.depth <= 1)).toBe(true);
     expect(Math.min(...mesh.vertices.map(point => point.y))).toBeCloseTo(75.5, 12);
     expect(Math.max(...mesh.vertices.map(point => point.y))).toBeCloseTo(84.5, 12);
+  });
+
+  it('paints over the edges between the facets of the curved wall', () => {
+    const mesh = buildThreeDPieSectorMesh({
+      centerX: 200, centerY: 100, centerDepth: 0.5, radius: 80, modelDepth: 180, thickness: 20,
+      startAngle: -Math.PI, endAngle: 0, segments: 16,
+    })!;
+    const projection = planChartThreeDProjection({ rotationX: 30, rotationY: 0, rightAngleAxes: false }, PLOT)!;
+    const paint = (color: string) => {
+      const faces = projectThreeDMesh(projection, mesh, color);
+      const strokes: [string, number][] = [];
+      let lines = 0;
+      const ctx = {
+        beginPath: () => { lines = 0; }, moveTo: () => {}, lineTo: () => { lines++; }, closePath: () => {},
+        fill: () => {}, setLineDash: () => {}, strokeStyle: '', lineWidth: 0,
+        stroke() { strokes.push([this.strokeStyle, lines]); },
+      };
+      for (const face of faces) paintSceneFace(ctx as unknown as CanvasRenderingContext2D, face);
+      return { strokes, walls: faces.filter(face => face.sharedEdges) };
+    };
+    const { strokes, walls } = paint('#12BFD8');
+    expect(walls.length).toBeGreaterThan(4);
+    // Each facet covers the edges it shares in its own colour; the two at the
+    // silhouette share one only.
+    expect(strokes.map(([color]) => color).sort()).toEqual(walls.map(face => face.color).sort());
+    expect(strokes.filter(([, edges]) => edges === 1)).toHaveLength(2);
+    expect(strokes.filter(([, edges]) => edges === 2)).toHaveLength(walls.length - 2);
+    // A full round closes also between its last facet and its first.
+    const round = buildThreeDPieSectorMesh({
+      centerX: 200, centerY: 100, centerDepth: 0.5, radius: 80, modelDepth: 180, thickness: 20,
+      startAngle: -Math.PI / 2, endAngle: Math.PI * 3 / 2, segments: 16,
+    })!;
+    const edges = projectThreeDMesh(projection, round, '#12BFD8').flatMap(face => face.sharedEdges ? [face.sharedEdges.length] : []);
+    expect(edges.filter(count => count === 1)).toHaveLength(2);
+    // A translucent colour would show twice.
+    expect(paint('rgba(18,191,216,0.5)').strokes).toEqual([]);
   });
 
   it('builds a complete pie as a seamless cylinder without radial cut faces', () => {

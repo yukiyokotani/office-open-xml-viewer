@@ -1,5 +1,5 @@
 /** Sheet space to canvas space: column and row offsets and the right-to-left mirror. */
-import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
+import type { SheetAxis } from '../internal/grid-axis-geometry.js';
 
 /**
  * Sheet-level right-to-left horizontal mirror (ECMA-376 §18.3.1.87
@@ -40,7 +40,7 @@ export function sheetAnchoredRectX(
 
 /** Sum scaled column widths for cols 1..n-1 (sheet-space X of col n in scaled px). */
 export function sheetXForCol(
-  axis: GridAxisGeometry,
+  axis: SheetAxis,
   col1: number, // 1-indexed column number
 ): number {
   return axis.offsetOf(col1);
@@ -48,7 +48,7 @@ export function sheetXForCol(
 
 /** Sum scaled row heights for rows 1..n-1 (sheet-space Y of row n in scaled px). */
 export function sheetYForRow(
-  axis: GridAxisGeometry,
+  axis: SheetAxis,
   row1: number, // 1-indexed row number
 ): number {
   return axis.offsetOf(row1);

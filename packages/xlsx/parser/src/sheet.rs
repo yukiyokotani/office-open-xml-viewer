@@ -5,6 +5,7 @@ use crate::chart::{load_drawing_charts, ChartReferenceContext};
 use crate::comments::load_sheet_comments;
 use crate::drawing::{for_each_sheet_drawing, load_sheet_images};
 use crate::formula_sources::name_formula_sheets;
+use crate::header_footer::load_header_footer_resources;
 use crate::ole_object::load_sheet_ole_images;
 use crate::package::XlsxZip;
 use crate::pivot::load_sheet_pivots;
@@ -181,7 +182,9 @@ pub(crate) fn parse_chart_sheet_shell(
     if root.tag_name().name() != "chartsheet" || !is_x_ns(root.tag_name().namespace()) {
         return Err("expected SpreadsheetML chartsheet root".to_string());
     }
-    Ok((Worksheet::chart_sheet(name), Vec::new(), xml))
+    let mut worksheet = Worksheet::chart_sheet(name);
+    worksheet.print_settings = crate::print_settings::parse_print_settings(root);
+    Ok((worksheet, Vec::new(), xml))
 }
 
 pub(crate) fn parse_dialog_sheet_shell(
@@ -250,6 +253,7 @@ pub(crate) struct FinalizedSheetParts {
     slicers: Vec<SlicerAnchor>,
     pivot_tables: Vec<PivotTableMetadata>,
     pivot_diagnostics: Vec<PivotDiagnostic>,
+    header_footer: Option<HeaderFooter>,
     /// The charts and what resolving their references consumed.
     pub(crate) charts: Option<(Vec<ChartAnchor>, ReferenceUsage)>,
     pub(crate) reference_sources: ReusableReferenceSources,
@@ -278,6 +282,10 @@ impl FinalizedSheetParts {
             slicers: std::mem::take(&mut worksheet.slicers),
             pivot_tables: std::mem::take(&mut worksheet.pivot_tables),
             pivot_diagnostics: std::mem::take(&mut worksheet.pivot_diagnostics),
+            header_footer: worksheet
+                .print_settings
+                .as_mut()
+                .and_then(|print| print.header_footer.take()),
             charts: chart_usage.map(|usage| (std::mem::take(&mut worksheet.charts), usage)),
             reference_sources,
         }
@@ -398,6 +406,9 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.slicers = parts.slicers;
         ws.pivot_tables = parts.pivot_tables;
         ws.pivot_diagnostics = parts.pivot_diagnostics;
+        if let Some(print) = ws.print_settings.as_mut() {
+            print.header_footer = parts.header_footer;
+        }
     } else {
         // OLE previews (§18.3.1.60) follow drawing images in the wire order.
         ws.images
@@ -413,6 +424,19 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.slicers = load_sheet_slicers(archive, sheet_path, theme_colors);
         (ws.pivot_tables, ws.pivot_diagnostics) =
             load_sheet_pivots(archive, sheet_path, theme_colors);
+        if let Some(settings) = ws
+            .print_settings
+            .as_mut()
+            .and_then(|print| print.header_footer.as_mut())
+        {
+            load_header_footer_resources(
+                archive,
+                sheet_path,
+                &sheet_shell_xml,
+                theme_colors,
+                settings,
+            );
+        }
     }
     let sparkline_groups = load_sheet_sparklines(
         archive,
@@ -477,7 +501,7 @@ mod chartsheet_tests {
                 ),
                 (
                     "xl/chartsheets/sheet1.xml",
-                    r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"/></sheetViews><drawing r:id="rDrawing"/></chartsheet>"#,
+                    r#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"/></sheetViews><pageSetup paperSize="9" orientation="landscape"/><drawing r:id="rDrawing"/></chartsheet>"#,
                 ),
                 (
                     "xl/chartsheets/_rels/sheet1.xml.rels",
@@ -602,6 +626,12 @@ mod chartsheet_tests {
                 .and_then(|v| v.as_array())
                 .map(Vec::len),
             Some(1),
+        );
+        assert_eq!(
+            worksheet.get("printSettings"),
+            Some(&serde_json::json!({
+                "pageSetup": { "paperSize": 9, "orientation": "landscape" }
+            })),
         );
     }
 }

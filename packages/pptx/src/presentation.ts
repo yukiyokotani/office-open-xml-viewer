@@ -116,6 +116,7 @@ import type { TableCellTextColumns, TablePaintedExtent } from './renderer';
 import { publishPptxLayout } from './presentation-layout-events';
 import { yieldToHostTaskQueue } from './worker-task-scheduler';
 import { deferred, type Deferred } from '@silurus/ooxml-core/internal/deferred';
+import { warnCustomWorkerRenderers } from '@silurus/ooxml-core/internal/custom-renderer-warning';
 import {
   prepareErrorPlaceholder,
   resolveErrorPlaceholderFor,
@@ -129,6 +130,7 @@ import {
   pptxPartFailureLog,
   type PptxPartFailure,
 } from './part-failures';
+import type { findPptxPlacedElements, PptxPlacedElement } from './place-lookup';
 
 /** Options for {@link PptxPresentation.load}. */
 export type LoadOptions = CoreLoadOptions & {
@@ -305,6 +307,10 @@ interface PresentationViewerBridge {
     presentation: PptxPresentation, canvas: HTMLCanvasElement, slideIndex: number, opts: ViewerPresentSlideOptions,
     isCurrent?: () => boolean,
   ): Promise<PresentationHandle>;
+  slidesOf(presentation: PptxPresentation): readonly { readonly slideId?: number }[];
+  findPlacedElements(
+    presentation: PptxPresentation, slideIndex: number, shapeIds: readonly string[], find: typeof findPptxPlacedElements,
+  ): Promise<PptxPlacedElement[]>;
   elementContextAt(
     presentation: PptxPresentation, slideIndex: number, point: PptxSlidePoint,
     options: PptxElementContextOptions, tableExtents: TableExtents | undefined,
@@ -332,6 +338,9 @@ export class PptxPresentation {
         presentation._renderSlideToBitmap(slideIndex, opts, (bitmap, extents) => attachRenderExtents(bitmap, extents)),
       presentSlide: (presentation, canvas, slideIndex, { onBaseCommitted, ...opts }, isCurrent) =>
         presentation._presentSlide(canvas, slideIndex, opts, false, isCurrent, onBaseCommitted),
+      slidesOf: ({ _bootstrap, _preflight }) => _bootstrap?.slides ?? _preflight?.slides ?? [],
+      findPlacedElements: (presentation, slideIndex, shapeIds, find) =>
+        presentation._findPlacedElements(slideIndex, shapeIds, find),
       elementContextAt: (presentation, slideIndex, point, options, tableExtents) =>
         presentation._elementContextAt(slideIndex, point, options, tableExtents),
     };
@@ -583,37 +592,13 @@ export class PptxPresentation {
       cancellation?.add(() => loading.destroy());
       throwIfAborted(signal, PPTX_LOAD_ABORTED);
       pres._metrics = metrics;
-      if (opts.math && mode === 'worker' && !rendererDescriptors?.math) {
-        console.warn(
-          "[ooxml] a custom math renderer cannot cross the worker boundary; equations will be skipped in mode: 'worker'. Use the math renderer from @silurus/ooxml/math.",
-        );
-      }
-      if (opts.threeD && mode === 'worker' && !rendererDescriptors?.threeD) {
-        console.warn(
-          "[ooxml] a custom 3-D chart renderer cannot cross the worker boundary; charts use their 2-D family fallback in mode: 'worker'. Use the renderer from @silurus/ooxml/three-d.",
-        );
-      }
+      if (mode === 'worker') warnCustomWorkerRenderers(opts, rendererDescriptors);
       pres._cjkFallback = cjkFallback;
       pres._regionalFormat = resolveRegionalFormat(opts.regionalFormat);
       pres._math = mode === 'worker' ? undefined : opts.math;
       pres._threeD = mode === 'worker' ? undefined : opts.threeD;
-      if (opts.regionMap && mode === 'worker' && !rendererDescriptors?.regionMap) {
-        console.warn(
-          "[ooxml] a custom Region Map renderer cannot cross the worker boundary; geospatial charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/region-map.",
-        );
-      }
       pres._regionMap = mode === 'worker' ? undefined : opts.regionMap;
-      if (opts.chartEx && mode === 'worker' && !rendererDescriptors?.chartEx) {
-        console.warn(
-          "[ooxml] a custom ChartEx renderer cannot cross the worker boundary; ChartEx charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/chart-ex.",
-        );
-      }
       pres._chartEx = mode === 'worker' ? undefined : opts.chartEx;
-      if (opts.tiff && mode === 'worker' && !rendererDescriptors?.tiff) {
-        console.warn(
-          "[ooxml] a custom TIFF codec cannot cross the worker boundary; recognized TIFF images will use an unavailable-image placeholder in mode: 'worker'. Use the codec from @silurus/ooxml/tiff to display them.",
-        );
-      }
       pres._tiff = mode === 'worker' ? undefined : opts.tiff;
       const progressive = opts.progressiveLayout
         ? {
@@ -1764,6 +1749,27 @@ export class PptxPresentation {
     }
   }
 
+  /** The elements of a slide that places name. `find` comes from the caller,
+   * as place-lookup.ts is loaded with the first marks. */
+  private async _findPlacedElements(
+    slideIndex: number, shapeIds: readonly string[], find: typeof findPptxPlacedElements,
+  ): Promise<PptxPlacedElement[]> {
+    this._assertResourceHealthy();
+    try {
+      await this._waitForSlide(slideIndex);
+      if (this._mode === 'worker') {
+        const response = await this._bridge.request(
+          (id) => ({ kind: 'findPlaces', id, slideIndex, shapeIds }) satisfies RenderWorkerRequest,
+        );
+        return (response as Extract<RenderWorkerResponse, { kind: 'placesFound' }>).elements;
+      }
+      if (!this._slides) throw new Error('Presentation not loaded');
+      return await this._slides.withSlide(slideIndex, (slide) => find(slide, shapeIds));
+    } catch (error) {
+      this._rethrowWithResourceFailure(error);
+    }
+  }
+
   /** Resolve DrawingML element ids to immutable slide geometry in one lazy
    * slide read. Modern-comment UIs use this to honor authored anchors; custom
    * UIs can use the same primitive without receiving the full slide model. */
@@ -2119,6 +2125,18 @@ export function elementContextAtRender(
   tableExtents: TableExtents | undefined,
 ): Promise<PptxElementContext | null> {
   return viewerBridge().elementContextAt(presentation, slideIndex, point, options, tableExtents);
+}
+
+/** Every slide with its `p:sldId@id`, where the source has one. */
+export function slidesOf(presentation: PptxPresentation): readonly { readonly slideId?: number }[] {
+  return viewerBridge().slidesOf(presentation);
+}
+
+/** What `find` finds on the slide, in worker mode there. */
+export function findPlacedElements(
+  presentation: PptxPresentation, slideIndex: number, shapeIds: readonly string[], find: typeof findPptxPlacedElements,
+): Promise<PptxPlacedElement[]> {
+  return viewerBridge().findPlacedElements(presentation, slideIndex, shapeIds, find);
 }
 
 /**

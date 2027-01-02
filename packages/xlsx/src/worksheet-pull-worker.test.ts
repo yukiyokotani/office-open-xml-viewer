@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PULL_SESSION_PROTOCOL, type PullSessionCommand, type PullSessionResponse } from '@silurus/ooxml-core/worker';
 import { WorksheetPullWorker } from './worksheet-pull-worker.js';
-import { WorksheetPullWorker as SourceWorksheetPullWorker } from './worksheet-pull-source-worker.js';
 import { OoxmlResourceLimitError } from '@silurus/ooxml-core';
 import type { Worksheet } from './types.js';
 
@@ -43,17 +42,14 @@ function command(
 }
 
 describe('WorksheetPullWorker', () => {
-  it.each([
-    ['ordinary', WorksheetPullWorker],
-    ['source', SourceWorksheetPullWorker],
-  ] as const)('serves a visible image while a %s pull is paused for paint', async (_, Worker) => {
+  it('serves a visible image while a pull is paused for paint', async () => {
     const archive = {
       open_sheet_cursor: vi.fn(), pull_sheet_cursor: vi.fn(),
       sheet_cursor_pull_finished: vi.fn(), sheet_cursor_resource_usage: vi.fn(() => usageBytes),
       acknowledge_sheet_cursor_terminal: vi.fn(), cancel_sheet_cursor: vi.fn(),
       close_sheet_cursor: vi.fn(),
     };
-    const worker = new Worker(() => archive);
+    const worker = new WorksheetPullWorker(() => archive);
     await openWorker(worker);
     const ordinary = vi.fn(() => 'after terminal');
     const queued = worker.run(ordinary);
@@ -66,14 +62,14 @@ describe('WorksheetPullWorker', () => {
     expect(archive.cancel_sheet_cursor).toHaveBeenCalledOnce();
   });
 
-  it.each([WorksheetPullWorker, SourceWorksheetPullWorker])('serves a new workbook after a poisoned pull', async (Worker) => {
+  it('serves a new workbook after a poisoned pull', async () => {
     const archive = {
       open_sheet_cursor: vi.fn(),
       pull_sheet_cursor: vi.fn(() => new Uint8Array([1])).mockImplementationOnce(() => { throw resourceLimitError(); }),
       sheet_cursor_pull_finished: () => false, sheet_cursor_resource_usage: () => usageBytes,
       acknowledge_sheet_cursor_terminal: vi.fn(), cancel_sheet_cursor: vi.fn(), close_sheet_cursor: vi.fn(),
     };
-    const worker = new Worker(() => archive);
+    const worker = new WorksheetPullWorker(() => archive);
     const post = vi.fn();
     const pull = command(1, { kind: 'pull', sequence: 0, byteCredit: 1024 });
     await openWorker(worker);
@@ -269,7 +265,7 @@ describe('WorksheetPullWorker', () => {
       close_sheet_cursor: vi.fn(),
     });
     const pullOnce = async (archive: ReturnType<typeof makeArchive>, sessionId: number) => {
-      const worker = new SourceWorksheetPullWorker(() => archive);
+      const worker = new WorksheetPullWorker(() => archive);
       const replies: PullSessionResponse<ArrayBuffer, number>[] = [];
       await openWorker(worker, { ...identity, sessionId });
       await worker.dispatch(

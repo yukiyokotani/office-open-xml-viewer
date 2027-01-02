@@ -263,13 +263,15 @@ describe('§17.4.50 tblInd — table indent from the leading margin', () => {
     // Word controls (auto tblW, 5.4pt outer cell margins, 468pt page, saved
     // grid past the band) scaled here to a 200pt page with a 210.8pt grid.
     // Mode 14 (and an omitted mode) hangs both outer margins outside the
-    // band - tblInd text area; mode 15 keeps the table inside it.
+    // band - tblInd text area; mode 15 keeps the table inside it. The controls
+    // have no rules; the 0.5pt left rule here moves a mode 15 table by half of
+    // it (WORD_TABLE_SIDE_RULE_SHIFT).
     ['zero side margins, mode 14, overflow the page', undefined, 0, 0, { xPt: 0, widthPt: 210.8 }],
     ['a positive indent, mode 14', 14, 10, 20, { xPt: 30, widthPt: 170.8 }],
     ['a negative indent, mode 14, crosses the page edge', 14, 10, -20, { xPt: -10, widthPt: 210.8 }],
-    ['zero side margins, mode 15', 15, 0, 0, { xPt: 0, widthPt: 200 }],
-    ['a positive indent, mode 15', 15, 10, 20, { xPt: 30, widthPt: 160 }],
-    ['a negative indent, mode 15, crosses the page edge', 15, 10, -20, { xPt: -10, widthPt: 200 }],
+    ['zero side margins, mode 15', 15, 0, 0, { xPt: 0.25, widthPt: 200 }],
+    ['a positive indent, mode 15', 15, 10, 20, { xPt: 30.25, widthPt: 160 }],
+    ['a negative indent, mode 15, crosses the page edge', 15, 10, -20, { xPt: -9.75, widthPt: 200 }],
   ] as const)(
     'auto-width AutoFit: %s',
     (_case, compatibilityMode, sideMarginPt, indentPt, expected) => {
@@ -315,18 +317,18 @@ describe('§17.4.50 tblInd — table indent from the leading margin', () => {
   );
 
   it.each([
-    [14, 185.8],
-    [15, 175],
+    [14, 185.8, 15],
+    [15, 175, 15.25],
   ] as const)(
     'mode %s: an unpreferred content column grows past a saved grid at band - tblInd',
-    (compatibilityMode, expectedWidthPt) => {
+    (compatibilityMode, expectedWidthPt, expectedXPt) => {
       // The Word gridmatch controls save a grid of exactly band - tblInd. A
       // long first cell without tcW still fits to the mode's AutoFit ceiling.
       const bounds = autoWidthTable({
         sideMarginPt: 10, indentPt: 5, gridPt: 175, compatibilityMode,
         text: Array.from({ length: 40 }, () => 'ab').join(' '),
       });
-      expect(bounds.xPt).toBeCloseTo(15, 6);
+      expect(bounds.xPt).toBeCloseTo(expectedXPt, 6);
       expect(bounds.widthPt).toBeCloseTo(expectedWidthPt, 6);
     },
   );

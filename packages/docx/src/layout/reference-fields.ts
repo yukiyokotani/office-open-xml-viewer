@@ -89,6 +89,19 @@ function referenceFields(paragraph: ParagraphLayoutSource): readonly ReferenceFi
   return fields;
 }
 
+function resultOf(field: ReferenceField, results: ReferenceResults): string | undefined {
+  return (field.occurrence === undefined ? undefined : results[field.occurrence]) ?? results[field.instruction];
+}
+
+/** The texts that `results` give the reference fields of a paragraph, in order;
+ * null stands for the stored result. */
+export function referenceResultTexts(
+  paragraph: ParagraphLayoutSource,
+  results: ReferenceResults,
+): readonly (string | null)[] {
+  return referenceFields(paragraph).map((field) => resultOf(field, results) ?? null);
+}
+
 const variants = new WeakMap<object, Map<string, ParagraphLayoutSource>>();
 
 /** The paragraph with the computed texts of its reference fields; the same
@@ -100,7 +113,7 @@ export function withReferenceResults<P extends ParagraphLayoutSource>(
   const results = services && referenceResultsOf(services);
   if (!results) return paragraph;
   const changes = referenceFields(paragraph).flatMap((field) => {
-    const text = (field.occurrence === undefined ? undefined : results[field.occurrence]) ?? results[field.instruction];
+    const text = resultOf(field, results);
     return text === undefined || text === field.text ? [] : [{ ...field, text }];
   });
   if (changes.length === 0) return paragraph;

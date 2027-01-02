@@ -556,9 +556,24 @@ pub(super) fn parse_table_with_diagnostics(
             // the last row keeps its top rule over the whole width, though
             // the first and last column conditions state the opposite. The
             // other properties were not in conflict there and keep the order.
-            for key in [
-                "firstRow", "lastRow", "nwCell", "neCell", "swCell", "seCell",
-            ] {
+            // The left and right borders of a row condition are the ends of
+            // the row (docx-179 B: a header that clears only those keeps the
+            // rule of the first column beside its first cell); between its
+            // cells the row speaks through insideV. Only the corner cells
+            // follow this: the other cells of the row are not measured.
+            for key in ["firstRow", "lastRow"] {
+                if let Some(cond) = keys.contains(&key).then(|| tstyle.cond.get(key)).flatten() {
+                    let mut borders = cond.borders.clone();
+                    if !is_first_col {
+                        borders.left = borders.inside_v.clone();
+                    }
+                    if !is_last_col {
+                        borders.right = borders.inside_v.clone();
+                    }
+                    merge_raw_borders(&mut merged.borders, &borders);
+                }
+            }
+            for key in ["nwCell", "neCell", "swCell", "seCell"] {
                 if let Some(cond) = keys.contains(&key).then(|| tstyle.cond.get(key)).flatten() {
                     merge_raw_borders(&mut merged.borders, &cond.borders);
                 }
@@ -3771,10 +3786,11 @@ mod conditional_format_tests {
     // column (cell_cond), the other properties in the order of §17.7.6.
     #[test]
     fn corner_cell_borders_come_from_the_row() {
-        let borders = |names: [(&str, &str); 2]| {
+        let borders = |names: &[(&str, &str)]| {
             names
+                .iter()
                 .map(|(edge, style)| format!(r#"<w:{edge} w:val="{style}" w:sz="8"/>"#))
-                .concat()
+                .collect::<String>()
         };
         let condition = |kind: &str, edges: String, color: &str| {
             format!(
@@ -3786,17 +3802,17 @@ mod conditional_format_tests {
             r#"<w:styles xmlns:w="{ns}"><w:style w:type="table" w:styleId="List">{}{}{}</w:style></w:styles>"#,
             condition(
                 "firstRow",
-                borders([("bottom", "single"), ("right", "nil")]),
+                borders(&[("bottom", "single"), ("insideV", "nil")]),
                 "111111"
             ),
             condition(
                 "lastRow",
-                borders([("top", "single"), ("right", "nil")]),
+                borders(&[("top", "single"), ("right", "nil")]),
                 "111111"
             ),
             condition(
                 "firstCol",
-                borders([("top", "nil"), ("right", "single")]),
+                borders(&[("top", "nil"), ("right", "single")]),
                 "222222"
             ),
             ns = W_NS
@@ -3815,7 +3831,9 @@ mod conditional_format_tests {
         assert_eq!(style(&first(0).right).as_deref(), Some("nil"));
         assert_eq!(style(&first(0).bottom).as_deref(), Some("single"));
         assert_eq!(style(&first(1).right).as_deref(), Some("single"));
-        assert_eq!(style(&first(2).right).as_deref(), Some("nil"));
+        // Only the end of the last row is cleared, not the rule after its
+        // first cell (docx-179 B in Word).
+        assert_eq!(style(&first(2).right).as_deref(), Some("single"));
         assert_eq!(style(&first(2).top).as_deref(), Some("single"));
         assert_eq!(
             cell_text_color(&t.rows[0].cells[0]).as_deref(),

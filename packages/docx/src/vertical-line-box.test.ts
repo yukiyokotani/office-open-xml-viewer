@@ -139,6 +139,7 @@ function layoutBody(
   textDirection?: string,
   sectionExtra: Partial<SectionProps> = {},
   settings?: DocxDocumentModel['settings'],
+  localMetrics?: NonNullable<Parameters<typeof createLayoutServices>[1]>['localMetrics'],
 ) {
   const section = {
     pageWidth: 600, pageHeight: 800,
@@ -157,6 +158,7 @@ function layoutBody(
     document,
     createLayoutServices(document, {
       measureContext: makeCtx(),
+      ...(localMetrics ? { localMetrics } : {}),
       // With Canvas `lang`, every named family draws the stub's text.
       ...(canvasLang ? { namedFamilyOracle: { sentinelsApply: true, available: true, draws: () => true, drawsCluster: () => true } } : {}),
     }),
@@ -2597,5 +2599,48 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     const vertical = guideOf(layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }], 'tbRl').lines[0]!);
     expect(vertical.ruby!.paintOps.some((op) => op.turnedColumn)).toBe(false);
     expect(vertical.paintOps[0]!.letterSpacingPt).toBe(0);
+  });
+});
+
+describe('the cell of a tate-chu-yoko run (WORD_TATE_CHU_YOKO_LINE_CELL)', () => {
+  // A Far East face of a 0.9/0.3 em box: a horizontal single line of 1.56 em.
+  // (The stub's Canvas box of this name is two ems high.)
+  const metrics = { 'tallface': tableFaceMetric('TallFace',
+    { unitsPerEm: 1000, hhea: [900, -300, 0], win: [900, 300], farEast: true }, 'local:tallface') };
+  const placed = (digits: string, lineSpacing: DocParagraph['lineSpacing'] = null, textDirection = 'tbRl', extra = {}) => {
+    const fontFamily = 'TallFace';
+    const page = layoutBody([paragraphOf([
+      { text: '\u6708', fontFamily }, { text: digits, fontFamily, eastAsianVert: true, extra }, { text: '\u65e5', fontFamily },
+    ], lineSpacing, fontFamily)], textDirection, {}, undefined, metrics);
+    const node = page.layers.body.find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!;
+    const [, run, next] = textPlacements(node.lines[0]!);
+    return { run: run!, advancePt: next!.origin.xPt - run!.origin.xPt };
+  };
+
+  it.each([null, exactLineSpacing(24)])('takes the single line of its face along the column (%#)', (spacing) => {
+    const { run, advancePt } = placed('12', spacing);
+    expect(advancePt).toBeCloseTo(15.6, 6);
+    // The baseline stands (0.9 - 0.3) / 2 em below the middle of the cell.
+    expect(run.paintOps).toHaveLength(1);
+    expect(run.paintOps[0]).toMatchObject({ glyphOrientation: 'upright', glyphBaseline: 'alphabetic' });
+    expect(run.paintOps[0]!.offset.xPt).toBeCloseTo(7.8, 6);
+    expect(run.paintOps[0]!.glyphOffsetPt!.yPt).toBeCloseTo(3, 6);
+  });
+
+  it('does not squeeze a vertCompress run that has the room of its line', () => {
+    expect(placed('12', null, 'tbRl', { eastAsianVertCompress: true }).run.paintOps[0]!.scaleY).toBeUndefined();
+  });
+
+  it('keeps one em for full-width digits', () => {
+    const { run, advancePt } = placed('\uff11\uff12');
+    expect(advancePt).toBeCloseTo(10, 6);
+    expect(run.paintOps[0]!.glyphBaseline).toBeUndefined();
+  });
+
+  it('leaves the run in a vertical table cell, which is not measured, on its side', () => {
+    const digits = (textDirection: string) => layoutCellParagraph(
+      [{ text: '\u6708' }, { text: '12', eastAsianVert: true }, { text: '\u65e5' }], textDirection,
+    ).flatMap(textPlacements).find((entry) => entry.text === '12')!;
+    for (const direction of ['tbRlV', 'tbRl']) expect(digits(direction).tateChuYoko).toBeUndefined();
   });
 });

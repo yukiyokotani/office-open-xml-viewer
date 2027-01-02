@@ -260,8 +260,16 @@ pub(super) fn parse_paragraph_cond_at_depth_with_diagnostics(
     let numbering = if let (Some(num_id), Some(num_level)) = (base_para.num_id, base_para.num_level)
     {
         if num_id != 0 {
-            resolve_numbering_marker(num_map, num_id, num_level, &mark_run, ppr_node, theme)
-                .map(Box::new)
+            resolve_numbering_marker(
+                num_map,
+                num_id,
+                num_level,
+                &mark_run,
+                base_para.bidi == Some(true),
+                ppr_node,
+                theme,
+            )
+            .map(Box::new)
         } else {
             None
         }

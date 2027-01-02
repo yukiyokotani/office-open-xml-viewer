@@ -9,6 +9,9 @@ import type { LayoutVariantStore } from './variant-store.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import type { LayoutSourceStore } from './layout-source-store.js';
 import type { LayoutOptions } from './options.js';
+import type { containerText } from '@silurus/ooxml-core';
+import type { LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
+import type { DocxPlace } from '../types.js';
 import { createPaginationWorkBudget, type PaginationWorkBudget } from './pagination-work-budget.js';
 import { createHeaderFooterLayoutCache } from './header-footer-layout-cache.js';
 import type { StoryLayoutCache } from './story-layout-cache.js';
@@ -30,6 +33,9 @@ export interface DocumentLayoutRuntimeState {
    * `null` means "the default view", which is what an ordinary load selects.
    */
   activeLayoutOptions: LayoutOptions | null;
+  /** Finds places in the active view; the document sets it. */
+  /** `read` is the reader of quoted text, unused in worker mode. */
+  locatePlaces?: (places: readonly DocxPlace[], read: typeof containerText) => Promise<readonly LocatedPlace[]>;
 }
 
 const documentLayoutRuntime = Symbol('document-layout-runtime');

@@ -166,7 +166,7 @@ impl Drop for InternalLimitsOverride {
 
 /// Build an empty in-memory zip — enough for parse_* functions that take a
 /// `&mut PptxZip` but whose input declares no `<a:buBlip>` / blipFill parts.
-fn empty_zip_bytes() -> Vec<u8> {
+pub(crate) fn empty_zip_bytes() -> Vec<u8> {
     let mut buf = Vec::new();
     {
         let cursor = Cursor::new(&mut buf);
@@ -515,6 +515,90 @@ fn build_smartart_drawings_falls_back_to_filenumber_without_datamodelext() {
     );
 }
 
+/// SmartArt of a layout or master takes the drawing that its own part relates
+/// to, also where the slide uses the same relationship id for another diagram.
+#[test]
+fn inherited_smartart_uses_the_drawing_of_its_own_part() {
+    use std::io::Read;
+    const NS: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram""#;
+    let frame = format!(
+        r#"<p:graphicFrame {NS}><p:nvGraphicFramePr><p:cNvPr id="9" name=""/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="rId8"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#
+    );
+    let rels = |n: u8| {
+        format!(
+            r#"<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data{n}.xml"/><Relationship Id="rId9" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="../diagrams/drawing{n}.xml"/></Relationships>"#
+        )
+    };
+    let text = |text: &str| format!("<a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p>");
+    for part in [
+        "slideLayouts/slideLayout1.xml",
+        "slideMasters/slideMaster1.xml",
+    ] {
+        for slide_has_one in [false, true] {
+            let mut source =
+                zip::ZipArchive::new(Cursor::new(build_align_pptx("", "", ""))).unwrap();
+            let mut parts: Vec<(String, String)> = (0..source.len())
+                .map(|index| {
+                    let mut file = source.by_index(index).unwrap();
+                    let mut body = String::new();
+                    file.read_to_string(&mut body).unwrap();
+                    (file.name().unwrap().into_owned(), body)
+                })
+                .collect();
+            let mut add = |part: &str, n: u8| {
+                let (dir, file) = part.split_once('/').unwrap();
+                for (name, end, with) in [
+                    (format!("ppt/{part}"), "</p:spTree>", frame.clone()),
+                    (
+                        format!("ppt/{dir}/_rels/{file}.rels"),
+                        "</Relationships>",
+                        rels(n),
+                    ),
+                ] {
+                    let entry = parts.iter_mut().find(|(part, _)| *part == name).unwrap();
+                    entry.1 = entry.1.replace(end, &with);
+                }
+                parts.push((
+                    format!("ppt/diagrams/data{n}.xml"),
+                    format!(
+                        r#"<dgm:dataModel {NS}><dgm:ptLst><dgm:pt modelId="0" type="doc"/><dgm:pt modelId="1"><dgm:t>{}</dgm:t></dgm:pt></dgm:ptLst><dgm:cxnLst><dgm:cxn modelId="2" srcId="0" destId="1" srcOrd="0" destOrd="0"/></dgm:cxnLst></dgm:dataModel>"#,
+                        text("list")
+                    ),
+                ));
+                parts.push((
+                    format!("ppt/diagrams/drawing{n}.xml"),
+                    format!(
+                        r#"<dsp:drawing {NS}><dsp:spTree><dsp:sp><dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="10" cy="10"/></a:xfrm><a:prstGeom prst="rect"/></dsp:spPr><dsp:txBody>{}</dsp:txBody></dsp:sp></dsp:spTree></dsp:drawing>"#,
+                        text(&format!("drawing {n}"))
+                    ),
+                ));
+            };
+            add(part, 1);
+            if slide_has_one {
+                add("slides/slide1.xml", 2);
+            }
+            let parts: Vec<(&str, &[u8])> = parts
+                .iter()
+                .map(|(name, body)| (name.as_str(), body.as_bytes()))
+                .collect();
+            let json = parse_pptx_native(&zip_with_parts(&parts)).unwrap();
+            let model: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let texts: Vec<&str> = model["slides"][0]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|el| el["textBody"]["paragraphs"][0]["runs"][0]["text"].as_str())
+                .collect();
+            let expected: &[&str] = if slide_has_one {
+                &["drawing 1", "drawing 2"]
+            } else {
+                &["drawing 1"]
+            };
+            assert_eq!(texts, expected, "{part}");
+        }
+    }
+}
+
 #[test]
 fn resolve_path_handles_absolute_leading_slash_target() {
     // An OPC relationship Target may be a package-root-absolute part name
@@ -756,6 +840,7 @@ fn picture_element_serializes_path_not_data_url() {
         prst_geom: None,
         prst_adjust: None,
         src_rect: None,
+        fill_margin: None,
         alpha: None,
         duotone: None,
         blip_effects: Vec::new(),
@@ -1150,6 +1235,45 @@ const BODY_SP: &str = r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Text Placeholder 
 const TYPELESS_CTR_SP: &str = r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Centered obj"/><p:cNvSpPr/><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr algn="ctr"/></a:lstStyle><a:p/></p:txBody></p:sp>"#;
 
 const TYPELESS_SPACED_SP: &str = r#"<p:sp><p:nvSpPr><p:cNvPr id="10" name="Spaced obj"/><p:cNvSpPr/><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:spcBef><a:spcPts val="1200"/></a:spcBef></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>"#;
+
+/// PowerPoint draws no outline on a placeholder whose slide, layout and master
+/// shapes all leave out the geometry (corpus specimen pptx-034).
+#[test]
+fn a_placeholder_without_any_geometry_has_no_outline() {
+    const RECT: &str = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
+    let outline_of = |ty: &str,
+                      slide_geometry: &str,
+                      layout_geometry: &str,
+                      master_geometry: &str| {
+        let slide = format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Slot"/><p:cNvSpPr/><p:nvPr><p:ph type="{ty}" idx="10"/></p:nvPr></p:nvSpPr>
+               <p:spPr>{slide_geometry}<a:ln w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr>
+               <p:txBody><a:bodyPr/><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>"#
+        );
+        let layout = format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Slot"/><p:cNvSpPr/><p:nvPr><p:ph type="{ty}" idx="10"/></p:nvPr></p:nvSpPr>
+               <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>{layout_geometry}</p:spPr>
+               <p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>"#
+        );
+        let data = build_align_pptx(&slide, &layout, DEFAULT_TXSTYLES);
+        let data = rewrite_deck_xml(data, "ppt/slideMasters/slideMaster1.xml", |xml| {
+            xml.replace("<p:spPr/>", &format!("<p:spPr>{master_geometry}</p:spPr>"))
+        });
+        let v: serde_json::Value =
+            serde_json::from_str(&parse_pptx_native(&data).unwrap()).unwrap();
+        let shape = &v["slides"][0]["elements"][0];
+        assert_eq!(shape["textBody"]["paragraphs"][0]["runs"][0]["text"], "x");
+        !shape["stroke"].is_null()
+    };
+    let has_outline =
+        |slide: &str, layout: &str, master: &str| outline_of("body", slide, layout, master);
+    // The master has no placeholder of this type; not measured.
+    assert!(outline_of("chart", "", "", ""));
+    assert!(!has_outline("", "", ""));
+    assert!(has_outline(RECT, "", ""));
+    assert!(has_outline("", RECT, ""));
+    assert!(has_outline("", "", RECT));
+}
 
 #[test]
 fn align_inherit_body_no_layout_algn_is_left() {

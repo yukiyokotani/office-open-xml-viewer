@@ -417,8 +417,8 @@ pub struct TableCell {
 
 /// Explicit text frame for a shape, sourced from a SmartArt drawing's
 /// `<dsp:txXfrm>` (Microsoft diagram drawing extension). Coordinates are
-/// absolute EMU in the same space as the shape's `x/y/width/height`, so the
-/// group-transform / graphicFrame-offset passes adjust them in lock-step.
+/// absolute EMU in the same space as the shape's `x/y/width/height`, before the
+/// turn of the text about the centre of the shape.
 /// When present the renderer lays text out in this rectangle instead of the
 /// preset/ellipse-derived text rectangle — PowerPoint stores the actual text
 /// region here (e.g. an arrow's label sits past an overlapping circle node,
@@ -756,6 +756,11 @@ pub struct PictureElement {
     /// source width/height. Only serialized when any edge is non-zero.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub src_rect: Option<SrcRect>,
+    /// Margins of a stretched fill beside a cropped edge (`a:fillRect`,
+    /// ECMA-376 §20.1.8.30), as fractions of the box. `src_rect` spans the whole
+    /// box and would show the cropped part there; the renderer leaves them bare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_margin: Option<SrcRect>,
     /// Legacy picture opacity. Parsed alphaModFix lives in blip_effects; this
     /// remains empty to avoid modulating later color/alpha replacements twice.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1609,6 +1614,51 @@ impl PlacedGroup {
             flip_v: mapped.flip_v,
         }
     }
+
+    /// Places the text frame of `shape`, both still in the child space.
+    ///
+    /// The renderer turns this frame with the text about the centre of the
+    /// shape. So the frame keeps its distance from that centre: stretched as the
+    /// box of the shape, mirrored by the flips of the group, and negated when the
+    /// group adds or removes the half turn that keeps mirrored text readable.
+    fn apply_to_text_rect(&self, text: &mut TextRect, shape: &Transform, stacked: bool) {
+        let half_turned = |rotation: f64, flip_h: bool, flip_v: bool| {
+            if stacked {
+                flip_v
+            } else {
+                let rotation = rotation.rem_euclid(360.0);
+                flip_h != flip_v && rotation > 90.0 && rotation < 270.0
+            }
+        };
+        let (scale_x, scale_y) = self
+            .transform
+            .box_scale(shape.rot, shape.flip_h, shape.flip_v);
+        let placed = self.transform.apply_rect(DrawingRect {
+            x: shape.x as f64,
+            y: shape.y as f64,
+            width: shape.cx as f64,
+            height: shape.cy as f64,
+            rotation_degrees: shape.rot,
+            flip_h: shape.flip_h,
+            flip_v: shape.flip_v,
+        });
+        let turned = half_turned(shape.rot, shape.flip_h, shape.flip_v)
+            != half_turned(placed.rotation_degrees, placed.flip_h, placed.flip_v);
+        let sign = |mirrored: bool| if mirrored != turned { -1.0 } else { 1.0 };
+        let center = |start: i64, size: i64| start as f64 + size as f64 / 2.0;
+        let dx = center(text.x, text.width) - center(shape.x, shape.cx);
+        let dy = center(text.y, text.height) - center(shape.y, shape.cy);
+        let width = text.width as f64 * scale_x;
+        let height = text.height as f64 * scale_y;
+        let center_x = placed.x + placed.width / 2.0 + sign(self.transform.flip_h) * scale_x * dx;
+        let center_y = placed.y + placed.height / 2.0 + sign(self.transform.flip_v) * scale_y * dy;
+        *text = TextRect {
+            x: (center_x - width / 2.0).round() as i64,
+            y: (center_y - height / 2.0).round() as i64,
+            width: width.round() as i64,
+            height: height.round() as i64,
+        };
+    }
 }
 
 /// Wire schema of a nested shape written by `serialize_tagged_shape`.
@@ -1664,6 +1714,13 @@ pub fn apply_group_transform_to_element(el: &mut SlideElement, gt: &PlacedGroup)
                 flip_h: s.flip_h,
                 flip_v: s.flip_v,
             };
+            if let Some(text) = &mut s.text_rect {
+                let stacked = s
+                    .text_body
+                    .as_ref()
+                    .is_some_and(|body| matches!(&*body.vert, "wordArtVert" | "wordArtVertRtl"));
+                gt.apply_to_text_rect(text, &t, stacked);
+            }
             let nt = gt.apply_to_transform(t);
             s.x = nt.x;
             s.y = nt.y;
@@ -1672,25 +1729,6 @@ pub fn apply_group_transform_to_element(el: &mut SlideElement, gt: &PlacedGroup)
             s.rotation = nt.rot;
             s.flip_h = nt.flip_h;
             s.flip_v = nt.flip_v;
-            // Transform the explicit text frame in lock-step. It is axis-aligned
-            // in local coords; pass rot=0/flip=false so it only translates+scales
-            // (SmartArt drawings that carry txXfrm are not nested in rotated groups).
-            if let Some(tr) = &mut s.text_rect {
-                let tt = Transform {
-                    x: tr.x,
-                    y: tr.y,
-                    cx: tr.width,
-                    cy: tr.height,
-                    rot: 0.0,
-                    flip_h: false,
-                    flip_v: false,
-                };
-                let ntt = gt.apply_to_transform(tt);
-                tr.x = ntt.x;
-                tr.y = ntt.y;
-                tr.width = ntt.cx;
-                tr.height = ntt.cy;
-            }
         }
         SlideElement::Picture(p) => {
             let t = Transform {

@@ -308,6 +308,11 @@ const findMethods = (loc: string, note = ''): ApiMethod[] => [
   { sig: `createFindSession(): FindSession<${loc}>`, desc: 'Create a further search beside findText, for a search that lives independently, with its own query, matches, highlights and position: `find(query, opts?)`, `next()`, `prev()`, `clear()` and `dispose()`. All sessions are painted together, created ones in the order of their creation and the findText one above them; only the last match that any session moved to is drawn as the active one. A new document, a new layout, a change of the tracked-changes view or of skipping hidden slides or sheets clears every session, and the handle stays usable; destroying the viewer disposes it.' },
 ];
 
+const markMethod = (place: string, loc: string, names: string): ApiMethod => ({
+  sig: `createMarkSession(): MarkSession<${place}, ${loc}>`,
+  desc: `Create a list of marks. A place names ${names}. \`show(places)\` highlights them and resolves with the status of each (\`shown\`, \`not-drawn\`, \`not-found\` or \`ambiguous\`) and its location; \`{ place, color }\` sets a colour, and \`null\` paints nothing. \`reveal(index)\` brings one into view as the active match, \`getClientRects(index)\` tells where it is now, and \`clear()\` and \`dispose()\` drop the marks. The application owns the list and its order. Marks stay when the layout changes; loading a document drops them.`,
+});
+
 const FIND_HIGHLIGHT_COLORS: ApiOption = {
   name: 'findHighlightColors',
   type: '{ match?: string; active?: string }',
@@ -396,6 +401,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'prevSlide(): Promise<void>', desc: 'Go back one slide.' },
         ...zoomMethods(true),
         ...findMethods('PptxMatchLocation'),
+        markMethod('PptxPlace', 'PptxMatchLocation', 'a shape or table cell on a slide, by the ids in the file, and optionally a quote of its text; the `place` of a find match and the `places` of a text selection are such places'),
         { sig: 'get slideIndex(): number', desc: 'Current slide index.' },
         { sig: 'get slideCount(): number', desc: 'Total slides (0 until loaded).' },
         { sig: 'get availableSlideCount(): number', desc: 'Paintable opening-slide prefix. Equals slideCount outside progressive loading.' },
@@ -507,6 +513,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'scrollToSlide(index: number, opts?: { behavior?: "auto" | "smooth" }): void', desc: 'Scroll so slide index’s top edge sits at the viewport top (index clamped). With hiddenSlideMode `skip`, a hidden target is replaced by the next shown slide, else the previous one.' },
         { sig: 'goToComment(slideIndex: number, commentIndex: number, opts?: { behavior?: "auto" | "smooth" }): Promise<boolean>', desc: 'Reveal and highlight one entry from presentation.getComments(slideIndex). Resolves after modern element bounds or the authored slide point has been selected; returns false for an invalid locator or unresolved target.' },
         ...findMethods('PptxMatchLocation'),
+        markMethod('PptxPlace', 'PptxMatchLocation', 'a shape or table cell on a slide, by the ids in the file, and optionally a quote of its text; the `place` of a find match and the `places` of a text selection are such places'),
         { sig: 'setScale(scale: number): void', desc: 'Set the absolute zoom scale at runtime (clamped to the effective zoom range, which includes a width fit below zoomMin). Flicker-free. View-only.' },
         ...scrollZoomMethods('slide'),
         { sig: 'relayout(): void', desc: 'Force a re-fit + re-mount of the visible window. Called automatically after load / resize / zoom; use it when the container resizes in a way a ResizeObserver cannot observe (e.g. a late web-font load). Idempotent.' },
@@ -584,6 +591,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'setShowTrackedChanges(value: boolean): Promise<void>', desc: 'Switch between the final view (false, default) and the tracked-change markup view (true) at runtime, re-rendering the current page against the selected layout variant.' },
         ...zoomMethods(true),
         ...findMethods('DocxMatchLocation'),
+        markMethod('DocxPlace', 'DocxMatchLocation', 'a paragraph, by its `w14:paraId` or structural source, and optionally a quote of its text; the `place` of a find match and the `places` of a text selection are such places'),
         { sig: 'get pageCount(): number', desc: 'Pages available so far (0 until loaded); authoritative only when layoutComplete is true.' },
         { sig: 'get currentPage(): number', desc: 'Current page index.' },
         { sig: 'get layoutComplete(): boolean', desc: 'True only after the authoritative document layout succeeds. It is false while progressive layout is publishing pages and remains false if background pagination fails; waitUntilLayoutComplete() reports that failure.' },
@@ -696,6 +704,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'goToComment(commentId: string, opts?: { pageIndex?: number; behavior?: "auto" | "smooth" }): Promise<boolean>', desc: 'Reveal and highlight a top-level DOCX comment. Omit pageIndex for its first rendered occurrence, or pass the page returned by getCommentThreads() to select that specific occurrence. Returns false when the locator has no rendered anchor. While the document is still loading, a comment that the pages laid out so far do not show is awaited until the complete layout; the call rejects if that layout fails or the viewer is destroyed.' },
         { sig: 'setShowTrackedChanges(value: boolean): Promise<void>', desc: 'Switch between the final view (false, default) and the tracked-change markup view (true) at runtime. Resolves after matching layout geometry is ready and mounted pages have been refreshed.' },
         ...findMethods('DocxMatchLocation'),
+        markMethod('DocxPlace', 'DocxMatchLocation', 'a paragraph, by its `w14:paraId` or structural source, and optionally a quote of its text; the `place` of a find match and the `places` of a text selection are such places'),
         { sig: 'setScale(scale: number): void', desc: 'Set the absolute zoom scale at runtime (clamped to the effective zoom range, which includes a width fit below zoomMin). Flicker-free. View-only.' },
         ...scrollZoomMethods('page'),
         { sig: 'relayout(): void', desc: 'Force a re-fit + re-mount of the visible window. Called automatically after load / resize / zoom; use it when the container resizes in a way a ResizeObserver cannot observe (e.g. a late web-font load). Idempotent.' },
@@ -789,9 +798,10 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'fitWidth(): void', desc: 'Fit the used data range WIDTH (row header + used columns) to the canvas area (routes through setScale). Defers when unloaded / unlaid-out.' },
         { sig: 'fitPage(): void', desc: 'Fit the used data range WIDTH and HEIGHT inside the canvas area so the whole used range is visible without scrolling — takes the tighter of the two fits. Defers when unloaded / unlaid-out.' },
         ...findMethods('XlsxMatchLocation', XLSX_FIND_NOTE),
+        markMethod('XlsxPlace', 'XlsxMatchLocation', 'a cell, a range, whole rows or whole columns of a sheet, by the name of the sheet and an A1 reference; the `place` of a find match and the `places` of a range selection are such places'),
         { sig: 'setSelectionColor(color: string): void', desc: 'Change the selection accent color at runtime (any CSS color).' },
         { sig: 'get hiddenSheetMode(): "show" | "skip" | "dim"', desc: 'The current hidden-sheet mode.' },
-        { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime: restyle the tabs and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet. Entering or leaving `skip` clears the current search (matches and highlights); call findText again.' },
+        { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime: restyle the tabs and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet. Entering or leaving `skip` clears the current search (matches and highlights); call findText again. Mark sessions keep their marks.' },
         { sig: 'get visibleSheetCount(): number', desc: 'Number of sheets that are not hidden; sheetCount stays the absolute count.' },
         { sig: 'getCellAt(clientX: number, clientY: number): CellAddress | null', desc: 'Hit-test a viewport coordinate to a cell address.' },
         { sig: 'get canvasElement(): HTMLCanvasElement', desc: 'The underlying canvas the grid is drawn on.' },
@@ -867,9 +877,10 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'relayout(): Promise<void>', desc: 'Re-read the canvas CSS box and repaint the current viewport.' },
         ...zoomMethods(false),
         ...findMethods('XlsxMatchLocation', XLSX_FIND_NOTE),
+        markMethod('XlsxPlace', 'XlsxMatchLocation', 'a cell, a range, whole rows or whole columns of a sheet, by the name of the sheet and an A1 reference; the `place` of a find match and the `places` of a range selection are such places'),
         { sig: 'setSelectionColor(color: string): void', desc: 'Change the selection accent color at runtime (any CSS color); the current selection repaints immediately.' },
         { sig: 'get hiddenSheetMode(): "show" | "skip" | "dim"', desc: 'The current hidden-sheet mode.' },
-        { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet. Entering or leaving `skip` clears the current search (matches and highlights); call findText again.' },
+        { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet. Entering or leaving `skip` clears the current search (matches and highlights); call findText again. Mark sessions keep their marks.' },
         { sig: 'get visibleSheetCount(): number', desc: 'Number of sheets that are not hidden; sheetCount stays the absolute count.' },
         { sig: 'get selectionState(): XlsxSelectionState | null', desc: 'Detached canonical state for the current selection.' },
         { sig: 'setSelection(input: string | XlsxSelectionState | null): void', desc: 'Set an A1 area, a complete canonical state, or clear the selection.' },

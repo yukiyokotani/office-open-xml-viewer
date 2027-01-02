@@ -1,6 +1,8 @@
 //! Values of VML attributes and of the VML `style` list: lengths, colours,
 //! strokes, fills, insets and text paths.
 use super::*;
+pub(super) use ooxml_common::vml::css_value as vml_css_str;
+use ooxml_common::vml::length_pt;
 
 pub(super) fn vml_decoration_attr<'a>(
     shape: roxmltree::Node<'a, '_>,
@@ -31,6 +33,10 @@ pub(super) struct ResolvedVmlFill {
     pub(super) opacity: Option<f64>,
     pub(super) incomplete: bool,
 }
+
+/// Width of an outline that states no weight: `word-vml-default-stroke-weight`
+/// (Part 4 §19.1.2.19 says 1pt).
+const VML_DEFAULT_STROKE_PT: f64 = 0.75;
 
 /// Resolve the Part 4 §19.1.2.19/§19.1.2.21 stroke cascade as one cohesive
 /// value. Instance properties override the referenced shapetype; within either
@@ -92,7 +98,7 @@ pub(super) fn resolve_vml_stroke(
                     .and_then(|node| node.attribute("strokeweight"))
                     .and_then(parse_vml_stroke_weight_pt)
             })
-            .unwrap_or(1.0)
+            .unwrap_or(VML_DEFAULT_STROKE_PT)
     } else {
         0.0
     };
@@ -137,7 +143,7 @@ pub(super) fn resolve_vml_stroke(
     let opacity = shape_stroke
         .and_then(|n| n.attribute("opacity"))
         .or_else(|| type_stroke.and_then(|n| n.attribute("opacity")))
-        .and_then(parse_vml_opacity);
+        .and_then(parse_vml_fraction);
     let color = color.map(|color| vml_color_alpha(color, opacity));
     ResolvedVmlStroke {
         color,
@@ -166,8 +172,8 @@ pub(super) fn parse_vml_true_false(raw: &str) -> Option<bool> {
 }
 
 /// Part 4 §19.1.2.19 `strokeweight`: explicit CSS units convert normally, but
-/// a bare number is EMU (not points). The caller supplies the specified 1pt
-/// default when no valid value is present.
+/// a bare number is EMU (not points). The caller supplies
+/// [`VML_DEFAULT_STROKE_PT`] when no valid value is present.
 pub(super) fn parse_vml_stroke_weight_pt(raw: &str) -> Option<f64> {
     let value = raw.trim().to_ascii_lowercase();
     let has_unit = ["pt", "in", "cm", "mm", "pc", "px"]
@@ -246,37 +252,21 @@ impl VmlStyleCoordinates {
     }
 
     fn length(self, value: &str) -> Option<f64> {
-        let value = value.trim().to_ascii_lowercase();
-        let (number, scale) = if let Some(number) = value.strip_suffix("pt") {
-            (number, 1.0)
-        } else if let Some(number) = value.strip_suffix("in") {
-            (number, 72.0)
-        } else if let Some(number) = value.strip_suffix("cm") {
-            (number, 72.0 / 2.54)
-        } else if let Some(number) = value.strip_suffix("mm") {
-            (number, 72.0 / 25.4)
-        } else if let Some(number) = value.strip_suffix("pc") {
-            (number, 12.0)
-        } else if let Some(number) = value.strip_suffix("px") {
-            (number, 72.0 / 96.0)
-        } else if matches!(self, Self::Parent) {
+        match self {
+            Self::Points => length_pt(value),
             // CSS relative length units are also ignored inside a group;
             // resolving em/ex against a font would invent a physical scale.
-            (
-                value
-                    .strip_suffix("em")
-                    .or_else(|| value.strip_suffix("ex"))
-                    .unwrap_or(&value),
-                1.0,
-            )
-        } else {
-            (value.as_str(), 1.0)
-        };
-        let scale = match self {
-            Self::Points => scale,
-            Self::Parent => 1.0,
-        };
-        number.trim().parse::<f64>().ok().map(|n| n * scale)
+            Self::Parent => {
+                let value = value.trim().to_ascii_lowercase();
+                ["pt", "in", "cm", "mm", "pc", "px", "em", "ex"]
+                    .iter()
+                    .find_map(|unit| value.strip_suffix(unit))
+                    .unwrap_or(&value)
+                    .trim()
+                    .parse()
+                    .ok()
+            }
+        }
     }
 }
 
@@ -424,24 +414,6 @@ pub(super) fn vml_css_rotation_deg(style: &str) -> f64 {
     }
 }
 
-/// Return the last authored declaration for a VML style property. VML uses a
-/// CSS declaration list, and Word follows the CSS cascade for duplicates:
-/// MS-OE376 §2.1.1692(eee) ignores every declaration except the last one.
-pub(super) fn vml_css_str<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
-    for decl in style.split(';').rev() {
-        let mut kv = decl.splitn(2, ':');
-        let k = kv.next()?.trim();
-        let v = match kv.next() {
-            Some(v) => v.trim(),
-            None => continue,
-        };
-        if k.eq_ignore_ascii_case(prop) {
-            return Some(v);
-        }
-    }
-    None
-}
-
 /// Resolve a VML color value (ECMA-376 Part 4 §19.1.2 — `fillcolor` /
 /// `strokecolor`, or a CSS color word) to the renderer's 6-hex form WITHOUT a
 /// leading `#`. Accepts `#rrggbb` / `rrggbb` hex, the forms Office adds in
@@ -524,21 +496,6 @@ fn vml_system_color(name: &str) -> Option<&'static str> {
         "windowframe" => "646464",
         _ => return None,
     })
-}
-
-/// Parse a VML `<v:fill opacity>` value (§19.1.2.5). The opacity is a number in
-/// [0.0, 1.0] (default 1.0). Per the spec it may ALSO be written in 1/65536-ths
-/// with a trailing `f` (e.g. `52429f` = 52429/65536 ≈ 0.8). Returns the decoded
-/// fraction, or `None` when unparseable.
-pub(super) fn parse_vml_opacity(raw: &str) -> Option<f64> {
-    let raw = raw.trim();
-    if let Some(num) = raw.strip_suffix('%') {
-        return num.trim().parse::<f64>().ok().map(|n| n / 100.0);
-    }
-    if let Some(num) = raw.strip_suffix('f') {
-        return num.trim().parse::<f64>().ok().map(|n| n / 65536.0);
-    }
-    raw.parse::<f64>().ok()
 }
 
 /// Resolve `<v:textpath>` text and controls (Part 4 §19.1.2.23), including

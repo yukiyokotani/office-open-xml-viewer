@@ -1523,6 +1523,17 @@ export interface DocxPartFailure {
     readonly kind: 'document';
     readonly message: string;
 }
+export type DocxPlace = ({
+    paragraphId: string;
+    story?: Pick<DocxStorySource, 'story' | 'storyInstance'>;
+    source?: never;
+} | {
+    source: DocxStorySource;
+    paragraphId?: never;
+    story?: never;
+}) & {
+    quote?: TextQuote;
+};
 export interface DocxRunBorder {
     style: string;
     color?: string | null;
@@ -1558,11 +1569,12 @@ export class DocxScrollViewer implements ZoomableViewer {
         pageIndex?: number;
         behavior?: 'auto' | 'smooth';
     }): Promise<boolean>;
-    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<DocxMatchLocation>[]>;
-    findNext(): Promise<FindMatch<DocxMatchLocation> | null>;
-    findPrev(): Promise<FindMatch<DocxMatchLocation> | null>;
+    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<DocxMatchLocation, DocxPlace>[]>;
+    findNext(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null>;
+    findPrev(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null>;
     clearFind(): void;
-    createFindSession(): FindSession<DocxMatchLocation>;
+    createFindSession(): FindSession<DocxMatchLocation, DocxPlace>;
+    createMarkSession(): MarkSession<DocxPlace, DocxMatchLocation>;
     get topVisiblePage(): number;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     getSelectionContext(options?: DocxSelectionContextOptions): DocxSelectionContext | null;
@@ -1716,6 +1728,7 @@ export interface DocxTextSelectionContext {
     readonly pageIndexes: readonly number[];
     readonly paragraphIds: readonly string[];
     readonly runs: readonly DocxSelectionRunLocator[];
+    readonly places: readonly DocxPlace[];
     readonly truncated: boolean;
     readonly truncationReasons: readonly ('text' | 'runs')[];
     readonly textCharacters: number;
@@ -1741,11 +1754,12 @@ export class DocxViewer implements ZoomableViewer {
     zoomOut(): Promise<void>;
     fitWidth(): Promise<void>;
     fitPage(): Promise<void>;
-    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<DocxMatchLocation>[]>;
-    findNext(): Promise<FindMatch<DocxMatchLocation> | null>;
-    findPrev(): Promise<FindMatch<DocxMatchLocation> | null>;
+    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<DocxMatchLocation, DocxPlace>[]>;
+    findNext(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null>;
+    findPrev(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null>;
     clearFind(): void;
-    createFindSession(): FindSession<DocxMatchLocation>;
+    createFindSession(): FindSession<DocxMatchLocation, DocxPlace>;
+    createMarkSession(): MarkSession<DocxPlace, DocxMatchLocation>;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     getSelectionContext(options?: DocxSelectionContextOptions): DocxSelectionContext | null;
     destroy(): void;
@@ -1823,10 +1837,11 @@ export interface FindHighlightColors {
     match?: string;
     active?: string;
 }
-export interface FindMatch<Loc = unknown> {
+export interface FindMatch<Loc = unknown, Place = unknown> {
     matchIndex: number;
     text: string;
     location: Loc;
+    place?: Place;
     term: number;
     color?: string;
 }
@@ -1835,10 +1850,10 @@ export interface FindMatchesOptions {
     wholeWord?: boolean;
 }
 export type FindQuery = string | readonly (string | FindTerm)[];
-export interface FindSession<Loc = unknown> {
-    find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc>[]>;
-    next(): Promise<FindMatch<Loc> | null>;
-    prev(): Promise<FindMatch<Loc> | null>;
+export interface FindSession<Loc = unknown, Place = unknown> {
+    find(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<Loc, Place>[]>;
+    next(): Promise<FindMatch<Loc, Place> | null>;
+    prev(): Promise<FindMatch<Loc, Place> | null>;
     clear(): void;
     dispose(): void;
 }
@@ -2092,6 +2107,32 @@ interface LoadOptions__emitterCollision1 {
 export interface LoadSignalOptions {
     readonly signal?: AbortSignal;
 }
+export interface Mark<Place> {
+    place: Place;
+    color?: string | null;
+}
+export interface MarkBox {
+    index: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+export interface MarkMatch<Place, Loc> {
+    markIndex: number;
+    place: Place;
+    status: MarkStatus;
+    location?: Loc;
+    boxes?: readonly MarkBox[];
+}
+export interface MarkSession<Place, Loc> {
+    show(marks: readonly (Place | Mark<Place>)[]): Promise<MarkMatch<Place, Loc>[]>;
+    reveal(markIndex: number): Promise<MarkMatch<Place, Loc> | null>;
+    getClientRects(markIndex: number): DOMRect[];
+    clear(): void;
+    dispose(): void;
+}
+export type MarkStatus = 'shown' | 'not-drawn' | 'not-found' | 'ambiguous';
 export interface MatchRunSlice {
     runIndex: number;
     start: number;
@@ -2930,6 +2971,12 @@ export interface TextPath {
     fontFamily?: string | null;
     bold?: boolean;
     italic?: boolean;
+}
+export interface TextQuote {
+    text: string;
+    occurrence?: number;
+    before?: string;
+    after?: string;
 }
 export interface TextSelectionContextOptions {
     readonly maxTextCharacters?: number;

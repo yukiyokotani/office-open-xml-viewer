@@ -1,6 +1,6 @@
 import { openExternalHyperlink, PT_TO_PX } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
-import type { FindMatch, FindMatchesOptions, FindQuery, FindSession, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindMatch, FindMatchesOptions, FindQuery, FindSession, MarkSession, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   computeVisibleWindow,
   createVirtualScrollGeometry,
@@ -45,11 +45,13 @@ import type { DocxTextRunInfo } from './renderer';
 import type { DocxScrollSlot as PageSlot } from './scroll-slot';
 import { buildDocxTextLayer } from './text-layer';
 import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
+import type { DocxPlace } from './types';
+import { createDocxMarkSession } from './mark-session';
 import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
 import { buildDocxHighlightLayer } from './find-highlight-layer';
 import {
   createDocxCommentSelectionContext,
-  readDocxTextSelectionContext,
+  docxTextSelectionContext,
   type DocxElementContext,
   type DocxSelectionContext,
   type DocxSelectionContextOptions,
@@ -261,8 +263,8 @@ export class DocxScrollViewer implements ZoomableViewer {
     destroyed: () => this._destroyed,
     textSelectionEnabled: () => this._opts.enableTextSelection === true,
     elementSelectionEnabled: () => this._opts.enableElementSelection === true,
-    textSelected: () => readDocxTextSelectionContext(
-      this._wrapper, this._wrapper.ownerDocument?.getSelection?.() ?? null,
+    textSelected: () => docxTextSelectionContext(
+      this._wrapper, this._wrapper.ownerDocument?.getSelection?.() ?? null, undefined, false,
     ) !== null,
     getContext: () => this.getSelectionContext(),
     hitTest: (doc, pageIndex, xRatio, yRatio) => {
@@ -527,14 +529,15 @@ export class DocxScrollViewer implements ZoomableViewer {
     () => this.pageCount,
     (page) => this._collectPageRuns(page),
   );
+  private readonly _runWidths = new WeakMap<readonly DocxTextRunInfo[], number>();
   private readonly _highlights = new HighlightLayerController<PageSlot, DocxTextRunInfo, DocxMatchLocation>({
     slots: () => this._slots,
     active: () => this._find.anyEngaged,
-    runs: (unit) => this._find.pageRuns(unit),
+    runs: (unit) => this._find.drawnRuns(unit),
     setRuns: (unit, runs) => this._find.setPageRuns(unit, runs),
     paint: (unit, slot, runs, measure) => buildDocxHighlightLayer(
       slot.highlightLayer, runs, this._find.pageHighlights(unit),
-      this._pageWidthPx(unit), this._pageHeightPx(unit),
+      this._runsSize(unit, runs).width, this._runsSize(unit, runs).height,
       measure, this._opts.findHighlightColors,
     ),
     reveal: (unit) => this.scrollToPage(unit),
@@ -1056,7 +1059,10 @@ export class DocxScrollViewer implements ZoomableViewer {
           this._hyperlinkHandler(), (font) => this._highlights.measure(font), page);
       }
     }
-    if (wantedRuns) this._highlights.refreshRuns(page, runs);
+    if (wantedRuns && this._find.anyEngaged) {
+      this._runWidths.set(runs, this._canvasCssPx(canvas).width);
+      this._highlights.refreshRuns(page, runs);
+    }
     this._commitCommentRuns(page, slot, runs);
     this._highlights.redrawSlot(page, slot);
   }
@@ -1184,7 +1190,7 @@ export class DocxScrollViewer implements ZoomableViewer {
   async findText(
     query: FindQuery,
     opts: FindMatchesOptions = {},
-  ): Promise<FindMatch<DocxMatchLocation>[]> {
+  ): Promise<FindMatch<DocxMatchLocation, DocxPlace>[]> {
     return this._findIn(this._find, query, opts);
   }
 
@@ -1192,7 +1198,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     session: DocxFindSession,
     query: FindQuery,
     opts: FindMatchesOptions,
-  ): Promise<FindMatch<DocxMatchLocation>[]> {
+  ): Promise<FindMatch<DocxMatchLocation, DocxPlace>[]> {
     const doc = this._doc;
     if (!doc) return [];
     const request = session.begin();
@@ -1225,12 +1231,12 @@ export class DocxScrollViewer implements ZoomableViewer {
   }
 
   /** Activate and reveal the next match, wrapping at the end. */
-  async findNext(): Promise<FindMatch<DocxMatchLocation> | null> {
+  async findNext(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null> {
     return this._highlights.activate(this._find.next());
   }
 
   /** Activate and reveal the previous match, wrapping at the beginning. */
-  async findPrev(): Promise<FindMatch<DocxMatchLocation> | null> {
+  async findPrev(): Promise<FindMatch<DocxMatchLocation, DocxPlace> | null> {
     return this._highlights.activate(this._find.prev());
   }
 
@@ -1242,7 +1248,7 @@ export class DocxScrollViewer implements ZoomableViewer {
 
   /** Create a further search beside {@link findText}, with its own query,
    *  matches, highlights and position (see {@link FindSession}). */
-  createFindSession(): FindSession<DocxMatchLocation> {
+  createFindSession(): FindSession<DocxMatchLocation, DocxPlace> {
     return findSessionHandle(this._find.fork(), {
       find: (session, query, opts) => this._findIn(session, query, opts),
       activate: (match) => this._highlights.activate(match),
@@ -1251,13 +1257,46 @@ export class DocxScrollViewer implements ZoomableViewer {
     });
   }
 
+  /** Create a list of marks: places of the document that the application names
+   *  and this viewer highlights, with their own position beside
+   *  {@link findText} (see {@link MarkSession}). */
+  createMarkSession(): MarkSession<DocxPlace, DocxMatchLocation> {
+    return createDocxMarkSession(this._find, {
+      document: () => this._destroyed ? null : this._doc,
+      errors: this._errorRouter,
+      mounted: () => [...this._slots.keys()],
+      layer: (page) => this._slots.get(page)?.highlightLayer,
+      size: (page, runs) => this._runsSize(page, runs),
+      measure: (font) => this._highlights.measure(font),
+      redraw: () => this._highlights.redrawAll(),
+      reveal: async (at, current, markStart) => {
+        // The runs that find keeps can be those of an earlier zoom.
+        const point = markStart(await this._collectPageRuns(at.unit), at.slices);
+        if (!current()) return;
+        if (point) this._navigation.scrollToPoint(at.unit, point.x, point.y);
+        else this.scrollToPage(at.unit);
+      },
+    });
+  }
+
   private async _collectPageRuns(page: number): Promise<DocxTextRunInfo[]> {
     if (!this._doc) return [];
-    return this._doc.collectPageRuns(page, {
-      width: this._pageWidthPx(page),
+    const width = this._pageWidthPx(page);
+    const runs = await this._doc.collectPageRuns(page, {
+      width,
       currentDate: this._currentDate,
       ...(this._showTrackedChanges ? { showTrackedChanges: true } : {}),
     });
+    this._runWidths.set(runs, width);
+    return runs;
+  }
+
+  /** The CSS size that `page` had when `runs` were collected, which stay those
+   *  of an earlier zoom until the page is rendered again. */
+  private _runsSize(page: number, runs: readonly DocxTextRunInfo[]): { width: number; height: number } {
+    const now = this._pageWidthPx(page);
+    const width = this._runWidths.get(runs) ?? now;
+    return { width, height: this._pageHeightPx(page) * (width / now) };
   }
 
   private _commitCommentRuns(
@@ -1347,7 +1386,7 @@ export class DocxScrollViewer implements ZoomableViewer {
       : null;
     if (comment) return comment;
     const text = this._opts.enableTextSelection
-      ? readDocxTextSelectionContext(
+      ? docxTextSelectionContext(
           this._wrapper,
           this._wrapper.ownerDocument?.getSelection?.() ?? null,
           options,

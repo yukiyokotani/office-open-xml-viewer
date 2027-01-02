@@ -50,7 +50,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
-import type { DocxDocumentModel, DocxOutlineEntry, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
+import type { DocxDocumentModel, DocxOutlineEntry, DocxPlace, RenderPageOptions, WorkerRequest, WorkerResponse, DocComment, DocNote, DocRevision } from './types';
 import { renderLayoutSourceToCanvas, documentHasMath, prepareMathRuns, type DocxTextRunInfo } from './renderer';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { mainThreadFallbackWarning } from './main-thread-fallback.js';
@@ -65,8 +65,10 @@ import {
   layoutVariantStoreOf,
   textAdvanceLookupOf,
 } from './layout/runtime-state.js';
+import { blocksBackOf } from './layout/paragraph-parts.js';
 import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
 import { documentOutlineForView } from './outline.js';
+import type { LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
 import {
   type LayoutSourceStore,
 } from './layout/layout-source-store.js';
@@ -80,6 +82,7 @@ import type {
   WireRenderPageOptions,
 } from './worker-protocol';
 import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
+import { placeLayoutAccess, type PlaceLayoutAccess } from './place-layout-access.js';
 import { textRunsForPage, textRunsForSelectedPage } from './text-run-projection.js';
 import {
   reviewProjectionIndexForDocument,
@@ -123,6 +126,7 @@ import {
   publishDocxLayoutView,
 } from './document-layout-view.js';
 import { deferred, type Deferred } from '@silurus/ooxml-core/internal/deferred';
+import { warnCustomWorkerRenderers } from '@silurus/ooxml-core/internal/custom-renderer-warning';
 import {
   prepareErrorPlaceholder,
   resolveErrorPlaceholderFor,
@@ -609,6 +613,7 @@ export class DocxDocument {
     this._worker = lease ? lease.worker : worker as Worker;
     this._mode = mode;
     attachDocumentLayoutRuntime(this, defaultCurrentDateMs);
+    documentLayoutRuntimeOf(this).locatePlaces = (places, read) => this._locatePlaces(places, read);
     this._bridge = new WorkerBridge<WorkerResponse | RenderWorkerResponse>(this._worker, {
       ...(lease ? { firstRequestId: lease.firstRequestId } : {}),
       correlate: (res) =>
@@ -806,41 +811,15 @@ export class DocxDocument {
         metrics.setMode('main');
         console.warn(mainThreadFallbackWarning(doc._mainThreadFallbackReason));
       }
-      if (opts.math && doc._mode === 'worker' && !rendererDescriptors?.math) {
-        console.warn(
-          "[ooxml] a custom math renderer cannot cross the worker boundary; equations will be skipped in mode: 'worker'. Use the math renderer from @silurus/ooxml/math.",
-        );
-      }
-      if (opts.threeD && doc._mode === 'worker' && !rendererDescriptors?.threeD) {
-        console.warn(
-          "[ooxml] a custom 3-D chart renderer cannot cross the worker boundary; charts use their 2-D family fallback in mode: 'worker'. Use the renderer from @silurus/ooxml/three-d.",
-        );
-      }
+      if (doc._mode === 'worker') warnCustomWorkerRenderers(opts, rendererDescriptors);
       doc._threeD = doc._mode === 'worker' ? undefined : opts.threeD;
-      if (opts.regionMap && doc._mode === 'worker' && !rendererDescriptors?.regionMap) {
-        console.warn(
-          "[ooxml] a custom Region Map renderer cannot cross the worker boundary; geospatial charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/region-map.",
-        );
-      }
       doc._regionMap = doc._mode === 'worker' ? undefined : opts.regionMap;
-      if (opts.chartEx && doc._mode === 'worker' && !rendererDescriptors?.chartEx) {
-        console.warn(
-          "[ooxml] a custom ChartEx renderer cannot cross the worker boundary; ChartEx charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/chart-ex.",
-        );
-      }
       doc._chartEx = doc._mode === 'worker' ? undefined : opts.chartEx;
-      if (opts.tiff && doc._mode === 'worker' && !rendererDescriptors?.tiff) {
-        console.warn(
-          "[ooxml] a custom TIFF codec cannot cross the worker boundary; recognized TIFF images will use an unavailable-image placeholder in mode: 'worker'. Use the codec from @silurus/ooxml/tiff to display them.",
-        );
-      }
       doc._tiff = doc._mode === 'worker' ? undefined : opts.tiff;
       // ECMA-376 §17.8.1 / §17.8.3 — register the document's embedded fonts (via
       // the worker's zip-entry extraction) before the lazy first pagination, so
       // text measures/draws with the authored typeface. Worker mode does this
       // inside the worker (before it paginates); here it runs on the main thread.
-      let embeddedMetrics: Awaited<ReturnType<typeof loadEmbeddedFonts>>['metrics'] | undefined;
-      let embeddedRoutes: Awaited<ReturnType<typeof loadEmbeddedFonts>>['routes'] | undefined;
       // Absent authored faces (native-route-line-metrics.ts): native family
       // lists do not depend on which resources load, so the document-realm
       // measurement starts here and overlaps the font loading below; admission
@@ -859,40 +838,9 @@ export class DocxDocument {
             return measured;
           }, () => null)
         : null;
-      if (doc._mode === 'main' && doc._document?.embeddedFonts?.length) {
-        const loadingDocument = doc;
-        const openingSource = doc._source;
-        // Captured now: destroy() clears the field while fonts are prepared.
-        const loadingModel = doc._document;
-        const loadedEmbedded = await loadEmbeddedFonts(
-          loadingModel,
-          (p) => loadingDocument.getFontBytes(p),
-          resourceOptions.policy.internalLimitScale,
-          // Opened inside this load, which also waits for its faces. The
-          // document holds the session from then on, so destroy() releases
-          // it while registration is still pending
-          // (vert-feature-alias-load.ts).
-          openingSource
-            ? documentVertAliasOpener(openingSource, loadingModel, {
-                cancelled: () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
-                hold: (session) => { loadingDocument._vertFeatureAliases = session; },
-              })
-            : undefined,
-          () => !!signal?.aborted || loadingDocument._nativeRouteFacesReleased,
-        );
-        // destroy() may have run while FontFace.load() was pending. A late
-        // acquisition is not in the document's arrays that destroy() drained.
-        if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          doc._vertFeatureAliases?.release();
-          doc._vertFeatureAliases = null;
-          unregisterEmbeddedFonts(loadedEmbedded.faces);
-          throw new PaginationAbortError();
-        }
-        recordResourceDiagnostics(doc, loadedEmbedded.diagnostics);
-        doc._embeddedFontFaces = loadedEmbedded.faces;
-        embeddedMetrics = loadedEmbedded.metrics;
-        embeddedRoutes = loadedEmbedded.routes;
-      }
+      const embedded = doc._mode === 'main' && doc._document?.embeddedFonts?.length
+        ? await doc._registerEmbeddedFonts(doc._document, resourceOptions.policy.internalLimitScale, signal)
+        : undefined;
       // Which authored families the host has installed (they paint as
       // themselves and are never demanded from a font source).
       const presence: DocxFontPresence = doc._mode === 'main' && doc._document
@@ -910,15 +858,14 @@ export class DocxDocument {
       }
       checkAbort();
       if (doc._mode === 'main' && doc._document && doc._source) {
-        const layoutDocument = doc;
         const runtime = documentLayoutRuntimeOf(doc);
         const serviceOptions = {
           internalLimitScale: resourceOptions.policy.internalLimitScale,
           allowFootnoteContinuation: doc._allowFootnoteContinuation,
-          fontMetrics: embeddedMetrics,
+          fontMetrics: embedded?.metrics,
           fontSubstitutes: declaredFontSubstitutions(optionFontSources(opts.fonts)),
           cjkFallback,
-          embeddedRoutes,
+          embeddedRoutes: embedded?.routes,
           sourceFonts,
           installedSubstituteFamilies,
           installedFamilies: presence.installed,
@@ -931,24 +878,9 @@ export class DocxDocument {
         // authored families, are measured here (served-face-lines.ts).
         // Bounded and abortable: destroy() or the load's signal ends the wait
         // and releases every probe registration.
-        const probe = new AbortController();
-        const onLoadAbort = () => probe.abort();
-        signal?.addEventListener('abort', onLoadAbort, { once: true });
-        doc._servedFaceProbe = probe;
-        let servedFaceLines: Awaited<ReturnType<typeof prepareServedFaceLines>>;
-        try {
-          servedFaceLines = await prepareServedFaceLines(
-            sourceFonts?.loaded, activeFontSet(), documentFontFaceFamilies(doc._source), undefined, probe.signal,
-          );
-        } finally {
-          signal?.removeEventListener('abort', onLoadAbort);
-          if (doc._servedFaceProbe === probe) doc._servedFaceProbe = null;
-        }
-        if (signal?.aborted || doc._nativeRouteFacesReleased) {
-          releaseFontFaces(servedFaceLines.faces);
-          throw new PaginationAbortError();
-        }
-        doc._nativeRouteFaces.push(servedFaceLines.faces);
+        const servedFaceLines = await doc._measureServedFaces(doc._source, sourceFonts?.loaded, signal);
+        // An abort may land between that method's own check and its return.
+        checkAbort();
         runtime.services = createLayoutServices(doc._source, {
           ...serviceOptions,
           vertAliases: doc._vertFeatureAliases ?? undefined,
@@ -958,237 +890,7 @@ export class DocxDocument {
             ? admitDocxNativeRouteLines(nativeRoutes.lines, activeFontSet())
             : undefined,
         });
-        const services = runtime.services;
-        const retained = retainRenderWorkerDocumentLayout(
-          doc._source,
-          services,
-          runtime.defaultCurrentDateMs,
-        );
-        // Worker mode must build this layout to return parsedMeta. Main mode does
-        // the same work here so layout failures reject load() in both modes.
-        //
-        // Sliced by default in main mode: the same pagination generator, drained across
-        // event-loop turns instead of in one blocking call, then deposited in
-        // the variant store so every later synchronous render selects it
-        // normally. The layout is identical either way.
-        // A fatally-unparseable document is served a synthetic error page by the
-        // variant store's builder rather than being paginated at all; neither
-        // slicing nor previewing may route around that substitution.
-        const deferrable = doc._source.fatalParse === null;
-        // The variant the caller will actually render, recorded as the active
-        // view above BEFORE any geometry read (the metrics snapshot below
-        // reads `pageCount`), so that priming, the store lookup on first
-        // render, and every geometry accessor all agree on one key.
-        const layoutOptions = runtime.activeLayoutOptions;
-        if (!layoutOptions) throw new Error('Active layout view was not recorded at load');
-        // A caller-signal load (#2674) whose document was destroyed (its
-        // abort, or destroy()) publishes and notifies nothing more. Other
-        // loads keep the previous behaviour.
-        const dropped = () => !!control?.cancellation && layoutDocument._lifetimeSignal().aborted;
-        const scheduler = {
-          suspension: layoutDocument._layoutSuspension,
-          onProgress: opts.onLayoutProgress
-            ? (committedPages: number) => {
-              if (!dropped()) {
-                layoutDocument._layoutObservers.notify(
-                  'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
-                );
-              }
-            }
-            : undefined,
-        };
-        if (deferrable && opts.progressiveLayout) {
-          const store = retained.layoutVariants;
-          // Narrowed once: the closures below outlive this block's control flow.
-          const progressiveDocument = doc;
-          const abort = new AbortController();
-          progressiveDocument._layoutAbort = abort;
-          // The opening checkpoint is itself laid out in scheduler slices, so the
-          // first publication arrives asynchronously — this deferred is what
-          // load() resolves on, exactly as the worker path's firstPublication.
-          const firstPublication = deferred<void>();
-          let publishedLayout: DeepReadonly<DocumentLayout> | null = null;
-          let ownsPublication = true;
-          const full = layoutDocumentProgressively(
-            doc._source.bodyLayoutInput,
-            services,
-            layoutOptions,
-            {
-              scheduler: { ...scheduler, signal: abort.signal },
-              onPreview: (preview) => {
-                if (!ownsPublication || dropped()) return;
-                const first = publishedLayout === null;
-                const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
-                const retainedPreview = progressiveDocument._replaceMainLayoutPublication(
-                  store,
-                  layoutOptions,
-                  publishedLayout,
-                  preview.layout,
-                  true,
-                );
-                if (retainedPreview === null) {
-                  // A view change may evict this variant and a later geometry
-                  // read may rebuild it authoritatively. The old drain has then
-                  // lost its publication token and must never overwrite it.
-                  ownsPublication = false;
-                  return;
-                }
-                publishedLayout = retainedPreview;
-                if (!first) {
-                  // This background session still owns its store entry, but a
-                  // runtime view switch may have selected a different entry.
-                  // Never describe the inactive session as current document
-                  // geometry; switching back reads its latest primed prefix.
-                  if (!progressiveDocument._isLayoutViewActive(layoutOptions)) return;
-                  // A later checkpoint: more pages are now available.
-                  publishDocxLayout(progressiveDocument, {
-                    pageCount: preview.layout.pages.length,
-                    exact: preview.exact,
-                    complete: false,
-                    unchangedPages,
-                  });
-                  progressiveDocument._layoutObservers.notify('onLayoutPartial', opts.onLayoutPartial, {
-                    availableUnits: preview.layout.pages.length,
-                    exact: preview.exact,
-                  });
-                } else {
-                  progressiveDocument._layoutLifecycle.begin();
-                  publishDocxLayout(progressiveDocument, {
-                    pageCount: preview.layout.pages.length,
-                    exact: preview.exact,
-                    complete: false,
-                  });
-                  firstPublication.resolve();
-                }
-              },
-            },
-          ).then((layout) => {
-            // A load() still waiting on a dropped drain rejects; one already
-            // resolved ignores this.
-            if (dropped()) {
-              progressiveDocument._layoutLifecycle.succeed();
-              firstPublication.reject(new PaginationAbortError());
-              return;
-            }
-            // Replace only the exact prefix this drain last published. A newer
-            // synchronous rebuild of the same variant owns the key otherwise.
-            let unchangedPages: number | undefined;
-            if (ownsPublication) {
-              unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, layout.pages);
-              const authoritative = progressiveDocument._replaceMainLayoutPublication(
-                store,
-                layoutOptions,
-                publishedLayout,
-                layout,
-                false,
-              );
-              if (authoritative === null) ownsPublication = false;
-            }
-            progressiveDocument._layoutLifecycle.succeed();
-            publishDocxLayout(progressiveDocument, {
-              // A runtime view switch can complete before this original
-              // session. Publish the geometry the document actually exposes,
-              // not the just-finished inactive session's page count.
-              pageCount: progressiveDocument.pageCount,
-              exact: true,
-              complete: true,
-              // Only this session's own publications were on screen.
-              ...(ownsPublication && progressiveDocument._isLayoutViewActive(layoutOptions)
-                && unchangedPages !== undefined ? { unchangedPages } : {}),
-            });
-            // The terminal success callback fires exactly once per load,
-            // whether or not any partial was published — consumers must not
-            // have to infer completion from document speed.
-            progressiveDocument._layoutObservers.notifyTerminal(
-              'onLayoutComplete', opts.onLayoutComplete,
-            );
-            // Nothing was published: there was nothing to show early, so
-            // load() resolves here, on the layout that would have been built
-            // anyway. Resolving an already-resolved deferred is a no-op.
-            firstPublication.resolve();
-          });
-          // Never awaited raw: once a publication resolves load(), a later
-          // failure can no longer reject it and must surface through
-          // waitUntilLayoutComplete() instead of as an unhandled rejection.
-          progressiveDocument._layoutCompletion = full.catch((error: unknown) => {
-            if (publishedLayout === null) {
-              // Nothing was shown early, so this is still load()'s own
-              // rejection — including an abort, which for an un-resolved
-              // load() means the caller's await must not hang forever.
-              firstPublication.reject(error);
-              return;
-            }
-            // An aborted drain means the document was destroyed or replaced,
-            // not that layout failed. Settle quietly: there is nobody left to
-            // tell, and `waitUntilLayoutComplete` must not reject for it.
-            if (error instanceof PaginationAbortError) {
-              progressiveDocument._layoutLifecycle.succeed();
-              return;
-            }
-            const layoutError = progressiveDocument._layoutLifecycle.fail(error);
-            publishDocxLayout(progressiveDocument, {
-              pageCount: progressiveDocument.pageCount,
-              exact: false,
-              complete: false,
-              error: layoutError,
-            });
-            progressiveDocument._layoutObservers.notifyTerminal(
-              'onLayoutComplete', opts.onLayoutComplete, layoutError,
-            );
-          });
-          await firstPublication.promise;
-        } else if (deferrable && (opts.sliceLayout !== false || opts.onLayoutProgress)) {
-          // Vertical OpenType glyph selection can force worker mode back to
-          // main-thread measurement, but it does not require one-shot layout:
-          // the canonical paginator's suspension points retain identical
-          // geometry for vertical and horizontal page frames.
-          // An in-flight viewer toggle invalidates this variant. Cancel at the
-          // next paginator suspension point and restart against the same parsed
-          // source; the original load promise still resolves only for the
-          // authoritative requested view.
-          for (;;) {
-            checkAbort();
-            const requestedView = control?.requestedView();
-            const currentOptions = requestedView === undefined
-              ? layoutOptions
-              : normalizeLayoutOptions(opts.currentDate, runtime.defaultCurrentDateMs, requestedView);
-            runtime.activeLayoutOptions = currentOptions;
-            const abort = new AbortController();
-            let viewChanged = false;
-            const unsubscribe = control?.subscribeViewChange(() => {
-              // Viewer callbacks may re-apply their setting on every progress
-              // update. Only a different view invalidates this in-flight
-              // pagination; repeated notifications must not restart it.
-              const requested = control.requestedView();
-              if (viewChanged || requested === undefined
-                || (requested === true) === (currentOptions.showTrackedChanges === true)) return;
-              viewChanged = true;
-              abort.abort();
-            });
-            doc._layoutAbort = abort;
-            try {
-              const layout = await layoutDocumentInputAsync(
-                doc._source.bodyLayoutInput,
-                services,
-                currentOptions,
-                { ...scheduler, signal: abort.signal },
-              );
-              checkAbort();
-              if (viewChanged) continue;
-              retained.layoutVariants.prime(currentOptions, layout);
-              break;
-            } catch (error) {
-              if (error instanceof PaginationAbortError && viewChanged && !signal?.aborted) continue;
-              throw error;
-            } finally {
-              unsubscribe?.();
-              doc._layoutAbort = null;
-            }
-          }
-        } else {
-          // Build the variant that will be rendered, not the default one.
-          retained.layoutVariants.layoutFor(layoutOptions);
-        }
+        await doc._layoutLoaded(doc._source, runtime.services, opts, control);
       }
       // This final snapshot includes eager embedded-font extraction performed
       // after the parse response. Telemetry is strictly best-effort: a worker
@@ -1234,6 +936,313 @@ export class DocxDocument {
    * failed to parse (#2248). Only such a document reads it. */
   private _lifetimeSignal(): AbortSignal {
     return (this._probeLifetime ??= new AbortController()).signal;
+  }
+
+  /** Main mode: register the document's embedded fonts (§17.8.1, §17.8.3) and
+   * keep their faces for {@link destroy}. */
+  private async _registerEmbeddedFonts(
+    model: DocxDocumentModel,
+    limitScale: number,
+    signal: AbortSignal | undefined,
+  ): Promise<Awaited<ReturnType<typeof loadEmbeddedFonts>>> {
+    // destroy() clears the field while fonts are prepared.
+    const source = this._source;
+    const loadedEmbedded = await loadEmbeddedFonts(
+      model,
+      (p) => this.getFontBytes(p),
+      limitScale,
+      // Opened inside this load, which also waits for its faces. The
+      // document holds the session from then on, so destroy() releases
+      // it while registration is still pending
+      // (vert-feature-alias-load.ts).
+      source
+        ? documentVertAliasOpener(source, model, {
+            cancelled: () => !!signal?.aborted || this._nativeRouteFacesReleased,
+            hold: (session) => { this._vertFeatureAliases = session; },
+          })
+        : undefined,
+      () => !!signal?.aborted || this._nativeRouteFacesReleased,
+    );
+    // destroy() may have run while FontFace.load() was pending. A late
+    // acquisition is not in the document's arrays that destroy() drained.
+    if (signal?.aborted || this._nativeRouteFacesReleased) {
+      this._vertFeatureAliases?.release();
+      this._vertFeatureAliases = null;
+      unregisterEmbeddedFonts(loadedEmbedded.faces);
+      throw new PaginationAbortError();
+    }
+    recordResourceDiagnostics(this, loadedEmbedded.diagnostics);
+    this._embeddedFontFaces = loadedEmbedded.faces;
+    return loadedEmbedded;
+  }
+
+  /** Main mode: measure the line boxes of faces that `prepareServedFaceLines`
+   * names, and keep the probe faces for {@link destroy}. */
+  private async _measureServedFaces(
+    source: LayoutSourceStore,
+    loaded: Parameters<typeof prepareServedFaceLines>[0],
+    signal: AbortSignal | undefined,
+  ): Promise<Awaited<ReturnType<typeof prepareServedFaceLines>>> {
+    const probe = new AbortController();
+    const onLoadAbort = () => probe.abort();
+    signal?.addEventListener('abort', onLoadAbort, { once: true });
+    this._servedFaceProbe = probe;
+    let servedFaceLines: Awaited<ReturnType<typeof prepareServedFaceLines>>;
+    try {
+      servedFaceLines = await prepareServedFaceLines(
+        loaded, activeFontSet(), documentFontFaceFamilies(source), undefined, probe.signal,
+      );
+    } finally {
+      signal?.removeEventListener('abort', onLoadAbort);
+      if (this._servedFaceProbe === probe) this._servedFaceProbe = null;
+    }
+    if (signal?.aborted || this._nativeRouteFacesReleased) {
+      releaseFontFaces(servedFaceLines.faces);
+      throw new PaginationAbortError();
+    }
+    this._nativeRouteFaces.push(servedFaceLines.faces);
+    return servedFaceLines;
+  }
+
+  /** Main mode: lay the parsed document out as the load options ask, in one
+   * call, in slices, or publishing prefixes. */
+  private async _layoutLoaded(
+    source: LayoutSourceStore,
+    services: NonNullable<ReturnType<typeof documentLayoutRuntimeOf>['services']>,
+    opts: LoadOptions,
+    control: DocxViewerLoadControl | undefined,
+  ): Promise<void> {
+    const signal = control?.signal;
+    const checkAbort = () => { if (signal?.aborted) throw new PaginationAbortError(); };
+    const runtime = documentLayoutRuntimeOf(this);
+    const retained = retainRenderWorkerDocumentLayout(
+      source,
+      services,
+      runtime.defaultCurrentDateMs,
+    );
+    // Worker mode must build this layout to return parsedMeta. Main mode does
+    // the same work here so layout failures reject load() in both modes.
+    //
+    // Sliced by default in main mode: the same pagination generator, drained across
+    // event-loop turns instead of in one blocking call, then deposited in
+    // the variant store so every later synchronous render selects it
+    // normally. The layout is identical either way.
+    // A fatally-unparseable document is served a synthetic error page by the
+    // variant store's builder rather than being paginated at all; neither
+    // slicing nor previewing may route around that substitution.
+    const deferrable = source.fatalParse === null;
+    // The variant the caller will actually render, recorded as the active
+    // view by the caller BEFORE any geometry read (its metrics snapshot
+    // reads `pageCount`), so that priming, the store lookup on first
+    // render, and every geometry accessor all agree on one key.
+    const layoutOptions = runtime.activeLayoutOptions;
+    if (!layoutOptions) throw new Error('Active layout view was not recorded at load');
+    // A caller-signal load (#2674) whose document was destroyed (its
+    // abort, or destroy()) publishes and notifies nothing more. Other
+    // loads keep the previous behaviour.
+    const dropped = () => !!control?.cancellation && this._lifetimeSignal().aborted;
+    const scheduler = {
+      suspension: this._layoutSuspension,
+      onProgress: opts.onLayoutProgress
+        ? (committedPages: number) => {
+          if (!dropped()) {
+            this._layoutObservers.notify(
+              'onLayoutProgress', opts.onLayoutProgress, { committedUnits: committedPages },
+            );
+          }
+        }
+        : undefined,
+    };
+    if (deferrable && opts.progressiveLayout) {
+      const store = retained.layoutVariants;
+      const abort = new AbortController();
+      this._layoutAbort = abort;
+      // The opening checkpoint is itself laid out in scheduler slices, so the
+      // first publication arrives asynchronously — this deferred is what
+      // load() resolves on, exactly as the worker path's firstPublication.
+      const firstPublication = deferred<void>();
+      let publishedLayout: DeepReadonly<DocumentLayout> | null = null;
+      let ownsPublication = true;
+      const full = layoutDocumentProgressively(
+        source.bodyLayoutInput,
+        services,
+        layoutOptions,
+        {
+          scheduler: { ...scheduler, signal: abort.signal },
+          onPreview: (preview) => {
+            if (!ownsPublication || dropped()) return;
+            const first = publishedLayout === null;
+            const unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, preview.layout.pages);
+            const retainedPreview = this._replaceMainLayoutPublication(
+              store,
+              layoutOptions,
+              publishedLayout,
+              preview.layout,
+              true,
+            );
+            if (retainedPreview === null) {
+              // A view change may evict this variant and a later geometry
+              // read may rebuild it authoritatively. The old drain has then
+              // lost its publication token and must never overwrite it.
+              ownsPublication = false;
+              return;
+            }
+            publishedLayout = retainedPreview;
+            if (!first) {
+              // This background session still owns its store entry, but a
+              // runtime view switch may have selected a different entry.
+              // Never describe the inactive session as current document
+              // geometry; switching back reads its latest primed prefix.
+              if (!this._isLayoutViewActive(layoutOptions)) return;
+              // A later checkpoint: more pages are now available.
+              publishDocxLayout(this, {
+                pageCount: preview.layout.pages.length,
+                exact: preview.exact,
+                complete: false,
+                unchangedPages,
+              });
+              this._layoutObservers.notify('onLayoutPartial', opts.onLayoutPartial, {
+                availableUnits: preview.layout.pages.length,
+                exact: preview.exact,
+              });
+            } else {
+              this._layoutLifecycle.begin();
+              publishDocxLayout(this, {
+                pageCount: preview.layout.pages.length,
+                exact: preview.exact,
+                complete: false,
+              });
+              firstPublication.resolve();
+            }
+          },
+        },
+      ).then((layout) => {
+        // A load() still waiting on a dropped drain rejects; one already
+        // resolved ignores this.
+        if (dropped()) {
+          this._layoutLifecycle.succeed();
+          firstPublication.reject(new PaginationAbortError());
+          return;
+        }
+        // Replace only the exact prefix this drain last published. A newer
+        // synchronous rebuild of the same variant owns the key otherwise.
+        let unchangedPages: number | undefined;
+        if (ownsPublication) {
+          unchangedPages = unchangedLeadingPageCount(publishedLayout?.pages, layout.pages);
+          const authoritative = this._replaceMainLayoutPublication(
+            store,
+            layoutOptions,
+            publishedLayout,
+            layout,
+            false,
+          );
+          if (authoritative === null) ownsPublication = false;
+        }
+        this._layoutLifecycle.succeed();
+        publishDocxLayout(this, {
+          // A runtime view switch can complete before this original
+          // session. Publish the geometry the document actually exposes,
+          // not the just-finished inactive session's page count.
+          pageCount: this.pageCount,
+          exact: true,
+          complete: true,
+          // Only this session's own publications were on screen.
+          ...(ownsPublication && this._isLayoutViewActive(layoutOptions)
+            && unchangedPages !== undefined ? { unchangedPages } : {}),
+        });
+        // The terminal success callback fires exactly once per load,
+        // whether or not any partial was published — consumers must not
+        // have to infer completion from document speed.
+        this._layoutObservers.notifyTerminal(
+          'onLayoutComplete', opts.onLayoutComplete,
+        );
+        // Nothing was published: there was nothing to show early, so
+        // load() resolves here, on the layout that would have been built
+        // anyway. Resolving an already-resolved deferred is a no-op.
+        firstPublication.resolve();
+      });
+      // Never awaited raw: once a publication resolves load(), a later
+      // failure can no longer reject it and must surface through
+      // waitUntilLayoutComplete() instead of as an unhandled rejection.
+      this._layoutCompletion = full.catch((error: unknown) => {
+        if (publishedLayout === null) {
+          // Nothing was shown early, so this is still load()'s own
+          // rejection — including an abort, which for an un-resolved
+          // load() means the caller's await must not hang forever.
+          firstPublication.reject(error);
+          return;
+        }
+        // An aborted drain means the document was destroyed or replaced,
+        // not that layout failed. Settle quietly: there is nobody left to
+        // tell, and `waitUntilLayoutComplete` must not reject for it.
+        if (error instanceof PaginationAbortError) {
+          this._layoutLifecycle.succeed();
+          return;
+        }
+        const layoutError = this._layoutLifecycle.fail(error);
+        publishDocxLayout(this, {
+          pageCount: this.pageCount,
+          exact: false,
+          complete: false,
+          error: layoutError,
+        });
+        this._layoutObservers.notifyTerminal(
+          'onLayoutComplete', opts.onLayoutComplete, layoutError,
+        );
+      });
+      await firstPublication.promise;
+    } else if (deferrable && (opts.sliceLayout !== false || opts.onLayoutProgress)) {
+      // Vertical OpenType glyph selection can force worker mode back to
+      // main-thread measurement, but it does not require one-shot layout:
+      // the canonical paginator's suspension points retain identical
+      // geometry for vertical and horizontal page frames.
+      // An in-flight viewer toggle invalidates this variant. Cancel at the
+      // next paginator suspension point and restart against the same parsed
+      // source; the original load promise still resolves only for the
+      // authoritative requested view.
+      for (;;) {
+        checkAbort();
+        const requestedView = control?.requestedView();
+        const currentOptions = requestedView === undefined
+          ? layoutOptions
+          : normalizeLayoutOptions(opts.currentDate, runtime.defaultCurrentDateMs, requestedView);
+        runtime.activeLayoutOptions = currentOptions;
+        const abort = new AbortController();
+        let viewChanged = false;
+        const unsubscribe = control?.subscribeViewChange(() => {
+          // Viewer callbacks may re-apply their setting on every progress
+          // update. Only a different view invalidates this in-flight
+          // pagination; repeated notifications must not restart it.
+          const requested = control.requestedView();
+          if (viewChanged || requested === undefined
+            || (requested === true) === (currentOptions.showTrackedChanges === true)) return;
+          viewChanged = true;
+          abort.abort();
+        });
+        this._layoutAbort = abort;
+        try {
+          const layout = await layoutDocumentInputAsync(
+            source.bodyLayoutInput,
+            services,
+            currentOptions,
+            { ...scheduler, signal: abort.signal },
+          );
+          checkAbort();
+          if (viewChanged) continue;
+          retained.layoutVariants.prime(currentOptions, layout);
+          break;
+        } catch (error) {
+          if (error instanceof PaginationAbortError && viewChanged && !signal?.aborted) continue;
+          throw error;
+        } finally {
+          unsubscribe?.();
+          this._layoutAbort = null;
+        }
+      }
+    } else {
+      // Build the variant that will be rendered, not the default one.
+      retained.layoutVariants.layoutFor(layoutOptions);
+    }
   }
 
   /**
@@ -2339,6 +2348,27 @@ export class DocxDocument {
     });
   }
 
+  /** Places in the pages that this document has now (DocxViewer marks). */
+  private async _locatePlaces(
+    places: readonly DocxPlace[], read: PlaceLayoutAccess['containerText'],
+  ): Promise<readonly LocatedPlace[]> {
+    // Loaded by the first mark, before the state of the document is read.
+    const locateDocxPlaces = this._mode === 'worker' ? undefined : (await import('./places.js')).locateDocxPlaces;
+    const { currentDateMs, showTrackedChanges } = this._layoutOptionsOfView(this._withActiveView({}));
+    const wanted = { places, pageCount: this.pageCount, complete: this.layoutComplete };
+    if (!locateDocxPlaces) {
+      const res = await this._bridge.request((id) => ({
+        type: 'locatePlaces', id, ...wanted, currentDateMs, showTrackedChanges: showTrackedChanges === true,
+      }) satisfies RenderWorkerRequest);
+      return (res as Extract<RenderWorkerResponse, { type: 'placesLocated' }>).located;
+    }
+    const { services, defaultCurrentDateMs } = documentLayoutRuntimeOf(this);
+    if (!this._document || !services) throw new Error('Document not loaded');
+    return locateDocxPlaces(
+      services, { currentDate: currentDateMs, showTrackedChanges, defaultCurrentDateMs }, wanted,
+      { ...placeLayoutAccess, containerText: read });
+  }
+
   /**
    * ECMA-376 §17.6.13 / §17.6.11 — the page size (pt) of page `pageIndex`, per
    * section (a mixed portrait/landscape document returns different sizes per page).
@@ -2566,6 +2596,7 @@ export class DocxDocument {
         width: wireOpts.width,
         showTrackedChanges: wireOpts.showTrackedChanges,
         textAdvances: textAdvanceLookupOf(services),
+        blocksBack: blocksBackOf(services),
       });
       anchors = this._isActiveView(produced)
         ? this.commentAnchorRanges()

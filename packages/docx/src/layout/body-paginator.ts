@@ -1,3 +1,4 @@
+import { pageStoryOccurrence } from './shared-page-story.js';
 import { finalViewLayout } from './authored-locations.js';
 import { translateTableLayout } from './retained-geometry-translation.js';
 import { bodiesAtStoryTables } from './story-table-attempts.js';
@@ -5369,6 +5370,10 @@ function* paginateBodyPassSteps(
           // are upright, as the lists each paragraph gives, and put
           // together once, for the table.
           const collectsKeepSetDrawings = activeRegion(state).writingMode !== 'horizontal-tb';
+          // The floats the keep set's paragraphs anchor, not committed yet: a
+          // member wraps around those of the members before it, and so may
+          // start on the next page.
+          const keepSetFloats = [...acquired.flowRegistryDelta?.floats?.entries ?? []];
           const keepSetDrawings: Array<readonly LayoutRect[]> = [];
           if (collectsKeepSetDrawings) {
             const own = uprightPrecedingDrawings(acquired.flowRegistryDelta?.floats?.entries, acquired.layout);
@@ -5436,6 +5441,12 @@ function* paginateBodyPassSteps(
             // Advance by each continuing member's full measured extent, then
             // fold the next paragraph gap as ordinary placement does.
             const followingLocation = locationAfter(location, keepSetExtentPt);
+            // A float that ends above this member leaves its lines alone.
+            // Passing it would make a long run cost its length per member.
+            const precedingFloats = collectsKeepSetDrawings
+              ? (nextBlock.kind === 'paragraph' ? [...keepSetFloats] : [])
+              : keepSetFloats.filter(({ exclusionBounds }) =>
+                exclusionBounds.yPt + exclusionBounds.heightPt > followingLocation.cursorPt.yPt);
             const following = session.measureFollowingBlock({
               input: nextBlock,
               location: followingLocation,
@@ -5445,6 +5456,7 @@ function* paginateBodyPassSteps(
               lastColumnOfPage: inLastColumn(state),
               ...(nextBlock.kind !== 'paragraph' && keepSetDrawings.length > 0
                 ? { precedingDrawings: Object.freeze(keepSetDrawings.flat()) } : {}),
+              ...(precedingFloats.length > 0 ? { precedingFloats: Object.freeze(precedingFloats) } : {}),
               // The notes the keep set refers to take their reserve before
               // the table is placed, as when the flow reaches it.
               ...(nextBlock.kind !== 'paragraph' && keepSetReferenceIds.size > 0
@@ -5455,6 +5467,7 @@ function* paginateBodyPassSteps(
                   }
                 : {}),
             });
+            if (following.floats) keepSetFloats.push(...following.floats);
             if (collectsKeepSetDrawings && following.precedingDrawings) {
               keepSetDrawings.push(following.precedingDrawings);
             }
@@ -8096,6 +8109,7 @@ function measurePageHeaderFooterReserve(
       : Number.POSITIVE_INFINITY;
     const { story, translation, extentPt } = layoutBandStory((request) => truncateStoryToDisplayedExtent(layoutStory({
       source,
+      acrossPages: true,
       pageStoryOwner: owner.sectionOccurrenceId,
       pageIndex,
       pageNumber: { displayNumber: pageNumber.displayNumber, format: pageNumber.format },
@@ -8315,6 +8329,7 @@ function composePageStories(
       const displayedExtentPt = headerFooterDisplayedExtentPt(geometry.pageHeight, headerFooterDisplayedExtent);
       const { story, translation } = layoutBandStory((request) => truncateStoryToDisplayedExtent(session.layoutStory!({
         source,
+        acrossPages: true,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
         pageNumber: { displayNumber: page.pageNumber.displayNumber, format: page.pageNumber.format },
@@ -8334,7 +8349,7 @@ function composePageStories(
         ...request,
         ...(references ? { references: storyReferencesOf(references, pageIndex)! } : {}),
       }), displayedExtentPt), kind, pageStorySection, headerFooterDisplayedExtent, { source });
-      return translateStoryLayout(story, translation);
+      return translateStoryLayout(pageStoryOccurrence(story, source, `story:${kind}:page:${page.pageIndex}`), translation);
     };
     const header = page.parityBlank ? null : acquire('header');
     const footer = page.parityBlank ? null : acquire('footer');

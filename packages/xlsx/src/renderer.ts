@@ -18,7 +18,7 @@ import { beginCfPass, type CfResult, evaluateCf } from './conditional-format.js'
 import { cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1 } from './a1.js';
 import { setCoordinateIndexValue } from './renderer-coordinate-index.js';
-import type { GridAxisGeometry } from './internal/grid-axis-geometry.js';
+import type { SheetAxis } from './internal/grid-axis-geometry.js';
 import { drawingPanes, type DrawingPane } from './internal/drawing-panes.js';
 import { drawingsInPaintOrder } from './internal/drawing-order.js';
 import {
@@ -57,6 +57,7 @@ import {
   resolveMergeBorder, mergeBorders, renderBorder, pickStrongerEdge,
 } from './render/cell-border.js';
 import { renderHeaders } from './render/headers.js';
+import type { SheetFrame } from './render/sheet-frame.js';
 import { renderImages } from './render/picture.js';
 import { setDrawingPassFaces } from './render/shape-text.js';
 import { renderShape } from './render/shape.js';
@@ -112,6 +113,52 @@ function drawAutoFilterArrow(ctx: CanvasRenderingContext2D, cx: number, cy: numb
   ctx.restore();
 }
 
+/** The grid lines of a cell: its bottom edge, and the others as asked. */
+function strokeGridLines(
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, dpr: number,
+  right: boolean, top: boolean, left: boolean,
+): void {
+  ctx.strokeStyle = '#d0d0d0';
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  if (right) {
+    const rx = x + w + crispOffset(x + w, 0.5, dpr);
+    ctx.moveTo(rx, y);
+    ctx.lineTo(rx, y + h);
+  }
+  const by = y + h + crispOffset(y + h, 0.5, dpr);
+  ctx.moveTo(x, by);
+  ctx.lineTo(x + w, by);
+  if (top) {
+    const ty = y + crispOffset(y, 0.5, dpr);
+    ctx.moveTo(x, ty);
+    ctx.lineTo(x + w, ty);
+  }
+  if (left) {
+    const lx = x + crispOffset(x, 0.5, dpr);
+    ctx.moveTo(lx, y);
+    ctx.lineTo(lx, y + h);
+  }
+  ctx.stroke();
+}
+
+/** The rows and columns outside a pane in which merges begin that reach into it. */
+function anchorsOutside(
+  worksheet: Worksheet, rowIndices: readonly number[], colIndices: readonly number[],
+): { rows: number[]; cols: number[] } {
+  const own = { rows: new Set(rowIndices), cols: new Set(colIndices) };
+  const rows = new Set<number>(), cols = new Set<number>();
+  const meets = (indices: readonly number[], first: number, last: number): boolean =>
+    indices.length > 0 && first <= indices[indices.length - 1] && last >= indices[0]
+    && indices.some((index) => index >= first && index <= last);
+  for (const { top, left, bottom, right } of worksheet.mergeCells ?? []) {
+    if (!meets(rowIndices, top, bottom) || !meets(colIndices, left, right)) continue;
+    if (!own.rows.has(top)) rows.add(top);
+    if (!own.cols.has(left)) cols.add(left);
+  }
+  return { rows: [...rows], cols: [...cols] };
+}
+
 // ────────────────────────────────────────────────────────────────
 // Render one rectangular region of cells
 // ────────────────────────────────────────────────────────────────
@@ -132,6 +179,18 @@ function renderQuadrant(
   // One numFmt index, built at the first formatted cell, for the rest of
   // this pass (`styles` is library-owned parsed data; see indexStyleNumFmts).
   let numFmtIndex: StyleNumFmtIndex | undefined;
+  const page = rc.pageLines;
+  // The row and the column of a merge that began outside the pane are painted too, so
+  // that its anchor is an ordinary one. They stand before the others in the lists and
+  // need not be next to them.
+  const anchors = anchorsOutside(rc.worksheet, rowIndices, colIndices);
+  const ownRow = anchors.rows.length, ownCol = anchors.cols.length;
+  if (ownRow || ownCol) {
+    colWidths = [...anchors.cols.map((col) => rc.colAxis.sizeOf(col)), ...colWidths];
+    rowHeights = [...anchors.rows.map((row) => rc.rowAxis.sizeOf(row)), ...rowHeights];
+    colIndices = [...anchors.cols, ...colIndices];
+    rowIndices = [...anchors.rows, ...rowIndices];
+  }
   const numCols = colWidths.length;
   const numRows = rowHeights.length;
   const visibleRows = new Set(rowIndices);
@@ -147,10 +206,23 @@ function renderQuadrant(
   // cell-level left/right alignment physical.
   const mirrorX = (x: number, w: number): number => rc.rtl ? rtlMirrorX(x, w, rc.canvasW) : x;
 
+  const pane = { x: mirrorX(clipX, clipW), y: clipY, w: clipW, h: clipH };
+  // `left` and `right` of a border are sides of the painted cell (ECMA-376 §18.8.6):
+  // in a right-to-left sheet the column before lies across the right edge.
+  const [before, next] = rc.rtl ? ['right', 'left'] as const : ['left', 'right'] as const;
+  const gridLines = page ? page.gridLines : rc.worksheet.isChartSheet !== true && rc.worksheet.showGridlines !== false;
+  const strokeGrid: typeof strokeGridLines = page
+    ? (...args) => page.lines(ctx, pane, { x: args[1], y: args[2], w: args[3], h: args[4] }, () => strokeGridLines(...args))
+    : strokeGridLines;
+  const strokeBorder: typeof renderBorder = page
+    ? (...args) => page.lines(ctx, pane, { x: args[2], y: args[3], w: args[4], h: args[5] }, () => renderBorder(...args))
+    : renderBorder;
+
   // Canvas x for each column
   const colXs: number[] = [];
   let x = -pixOffsetX;
-  for (let ci = 0; ci < numCols; ci++) {
+  for (let ci = 0; ci < ownCol; ci++) colXs.push(x + rc.colAxis.offsetOf(colIndices[ci]) - rc.colAxis.offsetOf(startCol));
+  for (let ci = ownCol; ci < numCols; ci++) {
     colXs.push(x);
     x += colWidths[ci];
   }
@@ -158,14 +230,15 @@ function renderQuadrant(
   // Canvas y for each row
   const rowYs: number[] = [];
   let y = -pixOffsetY;
-  for (let ri = 0; ri < numRows; ri++) {
+  for (let ri = 0; ri < ownRow; ri++) rowYs.push(y + rc.rowAxis.offsetOf(rowIndices[ri]) - rc.rowAxis.offsetOf(startRow));
+  for (let ri = ownRow; ri < numRows; ri++) {
     rowYs.push(y);
     y += rowHeights[ri];
   }
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(mirrorX(clipX, clipW), clipY, clipW, clipH);
+  ctx.rect(pane.x, pane.y, pane.w, pane.h);
   ctx.clip();
 
   // Deferred text drawing. Excel renders cell text on top of *all* cell
@@ -244,211 +317,6 @@ function renderQuadrant(
     return facing?.style ? pickStrongerEdge(own, facing) : edge;
   };
 
-  // Pre-pass: merge cells whose anchor lies outside this viewport quadrant but whose
-  // span overlaps it (e.g. scrolled past the anchor row/col, or the anchor is in a
-  // frozen quadrant while we are rendering the scrollable quadrant).
-  for (const mc of rc.worksheet.mergeCells ?? []) {
-    const aRow = mc.top, aCol = mc.left;
-    // If anchor is within the main loop range, skip — handled normally below.
-    if (visibleRows.has(aRow) && visibleCols.has(aCol)) continue;
-    // Skip if merge span has no overlap with this viewport.
-    if (!rowIndices.some((row) => row >= mc.top && row <= mc.bottom)) continue;
-    if (!colIndices.some((col) => col >= mc.left && col <= mc.right)) continue;
-
-    const info = rc.mergeAnchorMap.get(`${aRow}:${aCol}`);
-    if (!info) continue;
-
-    // Sparse cumulative axes keep far off-screen anchors O(log custom bands)
-    // instead of walking every intervening row/column.
-    let aCx = originX - pixOffsetX
-      + rc.colAxis.offsetOf(aCol) - rc.colAxis.offsetOf(startCol);
-    let aCy = originY - pixOffsetY
-      + rc.rowAxis.offsetOf(aRow) - rc.rowAxis.offsetOf(startRow);
-
-    const cW = info.totalW, cH = info.totalH;
-    // Cull by the full merge rectangle, as the main loop culls merge anchors.
-    // A merge wholly outside the clip contributes nothing visible; its shared
-    // edge is left to the first-column edge handling of the visible cell.
-    if (aCx + cW <= clipX || aCx >= clipX + clipW || aCy + cH <= clipY || aCy >= clipY + clipH) {
-      continue;
-    }
-    aCx = mirrorX(aCx, cW);
-    const key = `${aRow}:${aCol}`;
-    const cell = rc.cellMap.get(key);
-    const { font, fill, border, xf } = resolveXf(
-      styles, effectiveCellStyleIndex(rc.worksheet, cell, aCol),
-    );
-    const cf = cfOf(aRow, aCol);
-    const effectiveFill = cf.fill ?? fill;
-    // Same layers as the main path's merged anchor: the Table / PivotTable
-    // style fill under the cell's own fill, and its font beneath CF.
-    const styleFormat = rc.structuredStyleMap.get(key);
-
-    if (!paintCellPatternFill(ctx, effectiveFill, aCx, aCy, cW, cH) && styleFormat?.fill) {
-      paintCellPatternFill(ctx, styleFormat.fill, aCx, aCy, cW, cH);
-    }
-    paintDataBar(ctx, cf.dataBar, aCx, aCy, cW, cH);
-    // Defer this off-screen-anchored merge's border too: its in-viewport span
-    // is exposed to the same gridline overpaint (left-column cells in the
-    // covered rows stroke their right gridline over it in the main loop). Note
-    // this pre-pass draws its own text *inline* below (the main loop defers
-    // text via `textTasks`), so the deferred border ends up above this cell's
-    // text rather than below it — visible only if a *thick* border grazed the
-    // padding-inset, clipped text of an off-screen-anchored merge. Routing this
-    // pre-pass text through `textTasks` for full gridline<border<text parity is
-    // a follow-up; the current order is visually inert.
-    const mergedBorder = resolveMergeBorder(border, aRow, aCol, info.right, info.bottom, rc.cellMap, styles);
-    const preBorder = mergeBorders(mergedBorder, cf.border);
-    mergeBorderTasks.push(() => renderBorder(ctx, preBorder, aCx, aCy, cW, cH, dpr));
-
-    if (!cell) continue;
-    const unfitted = formatCellValueWithColor(cell, styles, cf.numFmt, rc.worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), rc.regionalFormat);
-    if (!unfitted.text || (unfitted.text === '0' && rc.worksheet.showZeros === false)) continue;
-    if (cf.hideValue) {
-      paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, cellIconPad(cf.iconSet, font.size, cs), xf, true);
-      continue;
-    }
-
-    const fontForDraw = layeredCellFont(font, cf, styleFormat);
-    const fontCss = ctx.font = buildFont(ctx, fontForDraw, cs, cjkFallback, unfitted.text);
-    const hyperlinkUrl = rc.hyperlinkMap.get(key);
-    // Colour precedence (as the main path): hyperlink theme colour >
-    // conditional-formatting font colour > number-format section colour
-    // ([Red] etc., §18.8.30) > Table / PivotTable style colour > the cell's
-    // own font colour (a cell's own colour beats the style's; see
-    // styleFontColor).
-    const tableFontColor = styleFontColor(styleFormat, xf);
-    const textColor = hyperlinkUrl
-      ? '#0563C1'
-      : (cf.fontColor ?? unfitted.color ?? tableFontColor ?? font.color);
-    ctx.fillStyle = textColor ? hexToRgba(textColor) : '#000000';
-
-    const paddingX = 3, paddingY = 2;
-    const alignH = cellHorizontalAlignment(cell, xf, unfitted);
-    const alignV = xf.alignV ?? 'bottom';
-    const indent = cellInsets(ctx, xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs), unfitted);
-    // The icon of an icon set is painted and its width reserved as in the
-    // main loop, so neither the icon nor the text changes when the anchor
-    // scrolls out of view.
-    const iconW = cellIconPad(cf.iconSet, font.size, cs);
-    paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH, iconW, xf);
-    const leftPad = paddingX + indent.left + iconW;
-    // The cell less the indent of a right-aligned value: what its text is
-    // placed in.
-    const textCellW = cW - indent.right;
-    // A General number shortens to the merged width (issue #2179) exactly as
-    // in the main loop.
-    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, fontCss, alignH, cW, iconW, indent.authored, cjkFallback);
-    const formatted = fit.formatted;
-    // The value as it paints: one line unless it breaks lines, in its painted
-    // form (symbol-encoded faces, symbol-paint.ts).
-    const breaksLines = cellBreaksLines(cell, xf);
-    const isStacked = xf.textRotation === 255;
-    const keepsLineFeeds = breaksLines || isStacked;
-    const text = keepsLineFeeds ? formatted.text : unwrappedLineText(formatted.text);
-    const painted = cellSymbolPaint(ctx, fontForDraw, text, cs, cjkFallback);
-    if (painted.font !== fontForDraw) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(aCx, aCy, cW, cH);
-    ctx.clip();
-
-    if (formatted.fill) {
-      drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
-        ? undefined : { count: fit.hashCount, x: aCx, width: cW, iconW });
-      ctx.restore();
-      continue;
-    }
-
-    let textX: number;
-    if (alignH === 'right') { textX = aCx + textCellW - paddingX; ctx.textAlign = 'right'; }
-    else if (alignH === 'center') { textX = aCx + cW / 2; ctx.textAlign = 'center'; }
-    else { textX = aCx + leftPad; ctx.textAlign = 'left'; }
-    if (!isStacked && !text.includes('\n')) {
-      condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, textCellW, leftPad - paddingX, paddingX), textX);
-    }
-
-    // Text layout mirrors the main loop's merged-anchor path (see the
-    // `breaksLines` branches below): such cells split into lines via
-    // wrapTextLines / layoutRichTextLines and flow vertically per alignV.
-    // Using the same code keeps the off-screen-anchor pre-pass and the
-    // in-viewport-anchor path identical, so a merged cell renders the same
-    // text whether or not its top-left anchor cell is scrolled out of view.
-    // Rich runs take the table style's font color by the measured run rule
-    // (richRunsWithTableColor); runs without <rPr> through the base font.
-    const tableRunColor = tableRunFontColor(styleFormat, xf);
-    const rawRuns = paintedCellRuns(cell, keepsLineFeeds);
-    const richBaseFont = tableRunColor != null ? { ...fontForDraw, color: tableRunColor } : fontForDraw;
-    const colouredRuns = rawRuns && richRunsWithTableColor(rawRuns, tableRunColor);
-    // A plain value in two faces paints as runs (symbolRichRuns), as in the
-    // main loop.
-    const symbolRuns = symbolRichRuns(ctx, colouredRuns, richBaseFont, cs, cjkFallback, painted);
-    const runBase = symbolRuns && !colouredRuns?.length
-      ? { ...fontForDraw, color: textColor, underline: fontForDraw.underline || !!hyperlinkUrl } : richBaseFont;
-    const runs = symbolRuns ?? colouredRuns;
-    const hasRichText = runs && runs.length > 0;
-
-    if (isStacked) {
-      drawStackedText(
-        ctx, stackedSlots(ctx, hasRichText ? paintedSlots(runs, runBase) : plainSlots(text, painted, textColor)),
-        stackedBreaks(cell, xf),
-        { x: aCx, y: aCy, width: cW, height: cH, alignH: xf.alignH ?? 'general', alignV,
-          leftPad: paddingX + iconW, paddingX, paddingY,
-          ...stackedRoom(ctx, rc.worksheet, xf, cs, aRow, mc.bottom) },
-        cs, hasRichText ? cf.fontColor : undefined, cjkFallback,
-      );
-      ctx.restore();
-      continue;
-    }
-
-    const geom: RichCellGeom = {
-      alignH, alignV, cx: aCx, cy: aCy, cellW: textCellW, cellH: cH, leftPad, paddingX, paddingY,
-      lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
-    };
-    if (shrinksToFit(cell, xf)) {
-      const width = symbolRuns
-        ? richRunSegments(ctx, symbolRuns, runBase, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
-        : ctx.measureText(painted.text).width;
-      ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
-      shrinkToCell(ctx, width, textCellW - leftPad - paddingX, textX, geom);
-    }
-    if (breaksLines && hasRichText) {
-      // Same helper as the in-viewport wrap path so an off-screen-anchored merge
-      // renders identical wrapped rich text — per-run fonts, super/subscript,
-      // underline/strike, and bidi (previously this pre-pass drew only plain
-      // per-segment fonts).
-      drawWrappedRichText(
-        ctx, runs, runBase,
-        geom,
-        cs, dpr, { fontColor: cf.fontColor, readingOrder: xf.readingOrder }, cjkFallback
-      );
-    } else if (breaksLines) {
-      drawWrappedPlainText(
-        ctx,
-        painted.text,
-        textX,
-        painted.font,
-        geom,
-        cs,
-      );
-    } else if (hasRichText) {
-      // Non-wrap rich text — same helper as the in-viewport path so an
-      // off-screen-anchored merge renders identical per-run text on one line
-      // instead of joined base-font text.
-      drawNonWrapRichText(
-        ctx, runs, runBase,
-        geom,
-        cs, dpr, { fontColor: cf.fontColor, readingOrder: xf.readingOrder }, cjkFallback
-      );
-    } else {
-      const { baseline, textY } = singleLineVerticalAnchor(geom);
-      ctx.textBaseline = baseline;
-      ctx.fillText(painted.text, textX, textY);
-    }
-    ctx.restore();
-  }
-
   for (let ri = 0; ri < numRows; ri++) {
     const rowIndex = rowIndices[ri];
     const cy = originY + rowYs[ri];
@@ -479,15 +347,17 @@ function renderQuadrant(
     // mean two adjacent runs, with the border between them visible.
     const suppressRightGridCol = new Set<number>();
     const suppressLeftGridCol = new Set<number>();
+    const [towardsNext, towardsBefore] = rc.rtl
+      ? [suppressLeftGridCol, suppressRightGridCol] : [suppressRightGridCol, suppressLeftGridCol];
     let runStart = -1;
     const closeRun = (endExclusive: number) => {
       if (runStart >= 0 && endExclusive - runStart >= 2) {
-        for (let k = runStart; k < endExclusive - 1; k++) suppressRightGridCol.add(k);
-        for (let k = runStart + 1; k < endExclusive; k++) suppressLeftGridCol.add(k);
+        for (let k = runStart; k < endExclusive - 1; k++) towardsNext.add(k);
+        for (let k = runStart + 1; k < endExclusive; k++) towardsBefore.add(k);
       }
       runStart = -1;
     };
-    for (let ci = 0; ci <= numCols; ci++) {
+    for (let ci = ownCol; ci <= numCols; ci++) {
       let isCC = false;
       let hasValue = false;
       if (ci < numCols && colIndices[ci] <= rc.selectionLastCol) {
@@ -526,8 +396,14 @@ function renderQuadrant(
       // Cull against the (un-mirrored) clip band — visibility is preserved
       // by the mirror, so the LTR test is correct for both directions.
       const key = `${rowIndex}:${colIndex}`;
+      // Of a row or column that is here for a merge only the anchors are painted, and
+      // of these not the ones that are hidden as a whole. It may be a hidden one.
+      if (ci < ownCol || ri < ownRow) {
+        const merge = mergeAnchorMap.get(key);
+        if (!merge || merge.totalW === 0 || merge.totalH === 0) continue;
+      }
       if (mergeSkipSet.has(key)) {
-        // A covered cell is painted (by its anchor or the pre-pass) only
+        // A covered cell is painted (by its anchor) only
         // where its own band reaches the clip.
         leftNeighbourCulled = ltrCx + cw <= clipX || ltrCx >= clipX + clipW;
         continue;
@@ -549,7 +425,8 @@ function renderQuadrant(
         leftNeighbourCulled = true;
         continue;
       }
-      leftNeighbourCulled = false;
+      // On a page a cell outside gives only its text, and no line.
+      leftNeighbourCulled = ci < ownCol || (page !== undefined && horizontallyOutside);
       // Mirror the cell's canvas x for RTL. Uses the *full* drawn width
       // (merge span included) so the rect lands at the correct mirror band.
       const cx = mirrorX(ltrCx, cellW);
@@ -592,33 +469,12 @@ function renderQuadrant(
       // shared cell boundaries). crispOffset snaps each line onto the device
       // pixel grid so we get a crisp 1-device-pixel result at any dpr (a fixed
       // 0.5/dpr offset blurs at even device widths, e.g. dpr=3).
+      // In a right-to-left sheet the right edge is the one towards the column before.
       // Skipped when the sheet has `<sheetView showGridLines="0">` (View →
       // Gridlines unchecked; ECMA-376 §18.3.1.83).
-      if (rc.worksheet.isChartSheet !== true
-          && rc.worksheet.showGridlines !== false
-          && !hasCellBackground) {
-        ctx.strokeStyle = '#d0d0d0';
-        ctx.lineWidth = 0.5;
-        ctx.beginPath();
-        if (!suppressRightGridCol.has(ci)) {
-          const rx = cx + cellW + crispOffset(cx + cellW, 0.5, dpr);  // right edge
-          ctx.moveTo(rx, cy);
-          ctx.lineTo(rx, cy + cellH);
-        }
-        const by = cy + cellH + crispOffset(cy + cellH, 0.5, dpr);    // bottom edge
-        ctx.moveTo(cx, by);
-        ctx.lineTo(cx + cellW, by);
-        if (ri === 0) {                            // top edge for first row
-          const ty = cy + crispOffset(cy, 0.5, dpr);
-          ctx.moveTo(cx, ty);
-          ctx.lineTo(cx + cellW, ty);
-        }
-        if (leftCulled) {                          // left edge for first column
-          const lx = cx + crispOffset(cx, 0.5, dpr);
-          ctx.moveTo(lx, cy);
-          ctx.lineTo(lx, cy + cellH);
-        }
-        ctx.stroke();
+      if (gridLines && !hasCellBackground) {
+        strokeGrid(ctx, cx, cy, cellW, cellH, dpr, !suppressRightGridCol.has(ci), ri === ownRow,
+          page ? cx === pane.x && !suppressLeftGridCol.has(ci) : leftCulled && !rc.rtl);
       }
 
       // Cell borders (base + any CF borders overlaid via per-edge merge).
@@ -678,28 +534,31 @@ function renderQuadrant(
       // iterated and never strokes its own facing edge. There we adopt the
       // neighbour's edge even when our own side is unset, so a boundary authored
       // only as the neighbour's bottom/right still shows at the viewport edge.
-      if (ri === 0 || mergedBorder.top?.style) {
+      // A merge that began outside the pane adopts that of the neighbour in the pane.
+      if (ri === ownRow || mergedBorder.top?.style) {
+        const over = ri === ownRow ? Math.max(colIndex, colIndices[ownCol]) : colIndex;
         mergedBorder = {
-          ...mergedBorder, top: sharedEdge(mergedBorder.top, cf.border?.top, rowIndex - 1, colIndex, 'bottom', true),
+          ...mergedBorder, top: sharedEdge(mergedBorder.top, cf.border?.top, rowIndex - 1, over, 'bottom', true),
         };
       }
-      // Skip when the left edge was deliberately suppressed for a
-      // centerContinuous run (ECMA-376 §18.18.40) — otherwise the
-      // neighbour's xf.right re-introduces the internal vertical we just hid.
-      if (!suppressLeftGridCol.has(ci) && (leftCulled || mergedBorder.left?.style)) {
+      // Skip when the edge towards the column before was deliberately suppressed
+      // for a centerContinuous run (ECMA-376 §18.18.40) — otherwise the
+      // neighbour's edge re-introduces the internal vertical we just hid.
+      if (!towardsBefore.has(ci) && (leftCulled || mergedBorder[before]?.style)) {
+        const beside = leftCulled ? Math.max(rowIndex, rowIndices[ownRow]) : rowIndex;
         mergedBorder = {
-          ...mergedBorder, left: sharedEdge(mergedBorder.left, cf.border?.left, rowIndex, colIndex - 1, 'right', true),
+          ...mergedBorder, [before]: sharedEdge(mergedBorder[before], cf.border?.[before], beside, colIndex - 1, next, true),
         };
       }
-      // The neighbours to the right and below draw their own edges; only what a
+      // The neighbours after it and below draw their own edges; only what a
       // conditional format gives or clears there reaches this cell's. Those
       // that a scrolled frozen pane leaves out draw none.
       const right = mergeInfo?.right ?? colIndex, bottom = mergeInfo?.bottom ?? rowIndex;
-      if (formatsEdges && mergedBorder.right?.style) {
+      if (formatsEdges && mergedBorder[next]?.style) {
         mergedBorder = {
           ...mergedBorder,
-          right: sharedEdge(
-            mergedBorder.right, cf.border?.right, rowIndex, right + 1, 'left', right >= colIndices[numCols - 1]),
+          [next]: sharedEdge(
+            mergedBorder[next], cf.border?.[next], rowIndex, right + 1, before, right >= colIndices[numCols - 1]),
         };
       }
       if (formatsEdges && mergedBorder.bottom?.style) {
@@ -713,7 +572,7 @@ function renderQuadrant(
       // The AutoFilter arrow paints above the cell border, whether this runs
       // deferred (non-merged) or inline (merged anchor).
       const paintArrow = () => {
-        if (drawArrow) drawAutoFilterArrow(ctx, cx, cy, cw, cellH);
+        if (drawArrow && cw > 0) drawAutoFilterArrow(ctx, cx, cy, cw, cellH);
       };
 
       if (mergeInfo) {
@@ -724,7 +583,7 @@ function renderQuadrant(
         // cellH are already block `const` and safe to capture directly. The
         // arrow paints inline (pass 1) here, below the deferred merge border.
         const mb = mergedBorder;
-        mergeBorderTasks.push(() => renderBorder(ctx, mb, cx, cy, cellW, cellH, dpr));
+        mergeBorderTasks.push(() => strokeBorder(ctx, mb, cx, cy, cellW, cellH, dpr));
         paintArrow();
       } else {
         // Non-merged borders are deferred to pass 2 (after every fill) so a
@@ -732,7 +591,7 @@ function renderQuadrant(
         // arrow rides in the SAME closure, after the border.
         const mb = mergedBorder;
         borderTasks.push(() => {
-          renderBorder(ctx, mb, cx, cy, cellW, cellH, dpr);
+          strokeBorder(ctx, mb, cx, cy, cellW, cellH, dpr);
           paintArrow();
         });
       }
@@ -796,6 +655,7 @@ function renderQuadrant(
           centerContinuousW += colWidths[oci];
           centerContinuousLastCi = oci;
         }
+        if (rc.selectionWidth) centerContinuousW = rc.selectionWidth(rowIndex, colIndex);
       }
       const centerContinuousX = rc.rtl
         ? cx - (centerContinuousW - cellW)
@@ -974,7 +834,7 @@ function renderQuadrant(
       const isRotated = rotation > 0 && !isStacked;
 
       const reportTextRun = (): void => {
-        if (formatted.text && rc.textRuns) {
+        if (formatted.text && rc.textRuns && (page || (ri >= ownRow && ci >= ownCol))) {
           const owned = colIndex >= rc.textRunPane.first && colIndex <= rc.textRunPane.last;
           const runs = owned ? rc.textRuns.owned : rc.textRuns.foreign;
           if (!runs.has(key)) {
@@ -1021,7 +881,7 @@ function renderQuadrant(
           { x: alignH === 'centerContinuous' ? centerContinuousX : cx, y: cy,
             width: alignH === 'centerContinuous' ? centerContinuousW : cellW, height: cellH,
             alignH: xf.alignH ?? 'general', alignV, leftPad: paddingX + iconPad, paddingX, paddingY,
-            ...stackedRoom(ctx, rc.worksheet, xf, cs, rowIndex, mergeInfo?.bottom ?? rowIndex) },
+            ...stackedRoom(ctx, rc, xf, cs, rowIndex, mergeInfo?.bottom ?? rowIndex) },
           cs, rich ? cf.fontColor : undefined, cjkFallback,
         );
         ctx.restore();
@@ -1088,7 +948,7 @@ function renderQuadrant(
         : cellGeom;
 
       if (breaksLines && richRuns) {
-        // Rich text with wrapping — shared with the off-screen pre-pass.
+        // Rich text with wrapping.
         drawWrappedRichText(
           ctx, richRuns, runBase,
           runGeom,
@@ -1104,9 +964,7 @@ function renderQuadrant(
           cs,
         );
       } else if (richRuns) {
-        // Non-wrap rich text: per-run fonts on one alignV-anchored line. The
-        // shared helper keeps this in-viewport path and the off-screen-anchor
-        // pre-pass identical.
+        // Non-wrap rich text: per-run fonts on one alignV-anchored line.
         drawNonWrapRichText(
           ctx, richRuns, runBase,
           runGeom,
@@ -1251,10 +1109,10 @@ function renderQuadrant(
 /** The indent of a stacked value in rows `top` to `bottom`, and the height its
  *  columns have room in (drawStackedText). */
 function stackedRoom(
-  ctx: CanvasRenderingContext2D, worksheet: Worksheet, xf: CellXf, cs: number, top: number, bottom: number,
+  ctx: CanvasRenderingContext2D, rc: RenderContext, xf: CellXf, cs: number, top: number, bottom: number,
 ): { indent: number; unzoomedHeight: number } {
-  const indent = stackedIndentPx(xf, cellIndentPx(ctx, worksheet, xf, 1));
-  const { row } = getGridGeometryForWorksheet(worksheet);
+  const indent = stackedIndentPx(xf, cellIndentPx(ctx, rc.worksheet, xf, 1));
+  const row = rc.unzoomedRowAxis;
   return { indent: indent * cs, unzoomedHeight: row.offsetOf(bottom + 1) - row.offsetOf(top) - indent };
 }
 
@@ -1269,7 +1127,6 @@ export function renderViewport(
   opts: RenderViewportOptions = {},
   cjkFallback?: CjkLang,
 ): void {
-  const regionalFormat = opts.regionalFormat ?? resolveRegionalFormat();
   bindXlsxCanvasFonts(ctx, worksheet, opts.installedFontFamilies, opts.fontSources, opts.symbolFaces);
   pinXlsxGridGeometry(worksheet, opts.authoritativeMdw);
   const dpr = opts.dpr ?? 1;
@@ -1316,30 +1173,115 @@ export function renderViewport(
     chartSheet ? 0 : (opts.freezeRows ?? 0),
     Math.max(0, canvasH - hh),
   );
-  const freezeRows = frozenRowBands.at(-1)?.index ?? 0;
-  const freezeCols = frozenColBands.at(-1)?.index ?? 0;
+  const endRow = Math.min(1_048_576, startRow + numRows - 1);
+  const endCol = Math.min(16_384, startCol + numCols - 1);
+  const frame: SheetFrame = {
+    cols: {
+      axis: colAxis,
+      // Ownership follows the authored freeze: columns frozen but beyond the
+      // canvas still belong to the frozen pane.
+      lead: { first: 1, bands: frozenColBands, last: chartSheet ? 0 : Math.max(0, Math.trunc(opts.freezeCols ?? 0)) },
+      first: startCol, last: endCol, bands: colAxis.bandsToCover(startCol, endCol),
+      scrollOffset: scrollOffsetX, origin: hw, length: canvasW,
+    },
+    rows: {
+      axis: rowAxis,
+      lead: { first: 1, bands: frozenRowBands, last: chartSheet ? 0 : Math.max(0, Math.trunc(opts.freezeRows ?? 0)) },
+      first: startRow, last: endRow, bands: rowAxis.bandsToCover(startRow, endRow),
+      scrollOffset: scrollOffsetY, origin: hh, length: canvasH,
+    },
+    unzoomedRowAxis: geometry.row, cs, dpr, mdw, pixel: 1,
+  };
+  paintSheetFrame(ctx, worksheet, styles, frame, opts, cjkFallback);
+  const frozenW = frozenColBands.reduce((s, { size }) => s + size, 0);
+  const frozenH = frozenRowBands.reduce((s, { size }) => s + size, 0);
 
-  // ── Compute frozen area pixel sizes (scaled) ─────────────────
-  const frozenColIndices = frozenColBands.map(({ index }) => index);
-  const frozenRowIndices = frozenRowBands.map(({ index }) => index);
-  const frozenColWidths = frozenColBands.map(({ size }) => size);
-  const frozenRowHeights = frozenRowBands.map(({ size }) => size);
+  // ── Row/col headers (drawn last, always on top) ──────────────
+  if (!chartSheet) {
+    renderHeaders(ctx, canvasW, canvasH,
+      startRow, startCol, numRows, numCols,
+      frame.cols.bands.map(({ size }) => size), frame.rows.bands.map(({ size }) => size),
+      frame.cols.bands.map(({ index }) => index), frame.rows.bands.map(({ index }) => index),
+      scrollOffsetX, scrollOffsetY,
+      frozenColBands.map(({ size }) => size), frozenRowBands.map(({ size }) => size),
+      frozenColBands.map(({ index }) => index), frozenRowBands.map(({ index }) => index),
+      frozenW, frozenH,
+      hw, hh, cs, dpr,
+      opts.selectedRowRange ?? null,
+      opts.selectedColRange ?? null,
+      worksheet.rightToLeft === true,
+      opts.chromeColors,
+    );
+  }
+
+  // ── Freeze pane separator lines ──────────────────────────────
+  // RTL mirrors the vertical freeze divider to the left edge of the frozen
+  // band (which now anchors at the right). The horizontal divider is
+  // unaffected by the x-mirror but its row-header end moves to the right.
+  const rtl = worksheet.rightToLeft === true;
+  // crispOffset snaps the 0.5-px divider onto the device grid (same convention
+  // as gridlines/headers). A fixed 0.5/dpr offset blurred at even device
+  // widths (e.g. dpr=3).
+  const scrollAreaX = hw + frozenW;
+  const scrollAreaY = hh + frozenH;
+  if (frozenRowBands.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = FREEZE_LINE_COLOR;
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    const dy = scrollAreaY + crispOffset(scrollAreaY, 0.5, dpr);
+    // Excel carries the separator through the row-number header so the frozen
+    // boundary stays visible at the left (LTR) or right (RTL) edge as well as
+    // across the cell area.
+    ctx.moveTo(0, dy);
+    ctx.lineTo(canvasW, dy);
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (frozenColBands.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = FREEZE_LINE_COLOR;
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    // Divider sits between the frozen band and the scroll band. In LTR that
+    // is at scrollAreaX = hw + frozenW; mirrored that becomes
+    // canvasW - scrollAreaX.
+    const dividerBase = rtl ? canvasW - scrollAreaX : scrollAreaX;
+    const dividerX = dividerBase + crispOffset(dividerBase, 0.5, dpr);
+    ctx.moveTo(dividerX, hh);
+    ctx.lineTo(dividerX, canvasH);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** Paint the cells, drawings and slicers of a frame, without the chrome around
+ *  them. The caller has bound the fonts of the canvas (bindXlsxCanvasFonts). */
+export function paintSheetFrame(
+  ctx: CanvasRenderingContext2D,
+  worksheet: Worksheet,
+  styles: Styles,
+  frame: SheetFrame,
+  opts: RenderViewportOptions = {},
+  cjkFallback?: CjkLang,
+): void {
+  const regionalFormat = opts.regionalFormat ?? resolveRegionalFormat();
+  const chartSheet = worksheet.isChartSheet === true;
+  const { cs, dpr, mdw, page } = frame;
+  const { axis: colAxis, lead: leadCols, first: startCol, scrollOffset: scrollOffsetX, origin: hw, length: canvasW } = frame.cols;
+  const { axis: rowAxis, lead: leadRows, first: startRow, scrollOffset: scrollOffsetY, origin: hh, length: canvasH } = frame.rows;
+  const freezeRows = leadRows.bands.at(-1)?.index ?? 0;
+  const freezeCols = leadCols.bands.at(-1)?.index ?? 0;
+
+  const frozenColIndices = leadCols.bands.map(({ index }) => index);
+  const frozenRowIndices = leadRows.bands.map(({ index }) => index);
+  const frozenColWidths = leadCols.bands.map(({ size }) => size);
+  const frozenRowHeights = leadRows.bands.map(({ size }) => size);
   const frozenW = frozenColWidths.reduce((s, w) => s + w, 0);
   const frozenH = frozenRowHeights.reduce((s, h) => s + h, 0);
-
-  // ── Scrollable col/row pixel widths (scaled) ─────────────────
-  const scrollColBands = colAxis.bandsToCover(
-    startCol,
-    Math.min(16_384, startCol + numCols - 1),
-  );
-  const scrollRowBands = rowAxis.bandsToCover(
-    startRow,
-    Math.min(1_048_576, startRow + numRows - 1),
-  );
-  const scrollColIndices = scrollColBands.map(({ index }) => index);
-  const scrollRowIndices = scrollRowBands.map(({ index }) => index);
-  const scrollColWidths = scrollColBands.map(({ size }) => size);
-  const scrollRowHeights = scrollRowBands.map(({ size }) => size);
+  const scrollColIndices = frame.cols.bands.map(({ index }) => index);
+  const scrollRowIndices = frame.rows.bands.map(({ index }) => index);
+  const scrollRowHeights = frame.rows.bands.map(({ size }) => size);
 
   // ── Viewport-independent lookups (memoized per Worksheet) ────
   const {
@@ -1382,9 +1324,10 @@ export function renderViewport(
   // renderScrollColBands add only the measured spill anchors and the empty
   // columns through which they paint.
   const visibleStartCol = scrollColIndices[0] ?? startCol;
-  const visibleEndCol = scrollColIndices.at(-1) ?? Math.min(16_384, startCol + numCols - 1);
+  const visibleEndCol = scrollColIndices.at(-1) ?? frame.cols.last;
   const overflowRows = [...new Set([...frozenRowIndices, ...scrollRowIndices])];
-  const overflowOverscan = virtualizedTextOverflowOverscan(
+  const selections = page?.selections(worksheet, styles);
+  const textOverscan = virtualizedTextOverflowOverscan(
     ctx,
     worksheet,
     styles,
@@ -1399,11 +1342,12 @@ export function renderViewport(
     visibleStartCol,
     visibleEndCol,
     cs,
-    worksheet.rightToLeft === true, cjkFallback, regionalFormat
+    worksheet.rightToLeft === true, cjkFallback, regionalFormat, selections?.width
   );
-  // The frozen pane has the same rule on its own fixed band 1..freezeCols:
+  const overflowOverscan = selections?.widen(textOverscan, overflowRows, visibleStartCol, visibleEndCol) ?? textOverscan;
+  // The frozen pane has the same rule on its own fixed band:
   // only values to its right can reach it, through leftward or centred spill.
-  const frozenOverflowOverscan = freezeCols > 0
+  const frozenTextOverscan = freezeCols > 0
     ? virtualizedTextOverflowOverscan(
       ctx,
       worksheet,
@@ -1416,15 +1360,20 @@ export function renderViewport(
       colAxis,
       rowAxis,
       overflowRows,
-      1,
+      leadCols.first,
       freezeCols,
       cs,
-      worksheet.rightToLeft === true, cjkFallback, regionalFormat
+      worksheet.rightToLeft === true, cjkFallback, regionalFormat, selections?.width
     )
-    : { startCol: 1, endCol: 0, anchorKeys: new Set<string>() };
-  const renderFrozenColBands = frozenOverflowOverscan.endCol > freezeCols
-    ? colAxis.bandsToCover(1, frozenOverflowOverscan.endCol)
-    : frozenColBands;
+    : { startCol: leadCols.first, endCol: 0, anchorKeys: new Set<string>() };
+  const frozenOverflowOverscan = (freezeCols > 0
+    && selections?.widen(frozenTextOverscan, overflowRows, leadCols.first, freezeCols)) || frozenTextOverscan;
+  // Nothing stands left of frozen columns, but something may left of repeated ones.
+  const frozenStartCol = frozenOverflowOverscan.startCol;
+  const renderFrozenColBands = frozenOverflowOverscan.endCol > freezeCols || frozenStartCol < leadCols.first
+    ? colAxis.bandsToCover(frozenStartCol, frozenOverflowOverscan.endCol)
+    : leadCols.bands;
+  const renderFrozenOffsetX = colAxis.offsetOf(leadCols.first) - colAxis.offsetOf(frozenStartCol);
   const renderFrozenColIndices = renderFrozenColBands.map(({ index }) => index);
   const renderFrozenColWidths = renderFrozenColBands.map(({ size }) => size);
   const renderScrollColBands = colAxis.bandsToCover(
@@ -1444,14 +1393,16 @@ export function renderViewport(
     rowHeights: scrollRowHeights,
     colAxis,
     rowAxis,
+    unzoomedRowAxis: frame.unzoomedRowAxis,
     frozenColWidths, frozenRowHeights,
     frozenW, frozenH,
     startRow, startCol,
     cs,
     dpr,
-    autoFilterCells,
+    // Filter buttons and comment markers do not print.
+    autoFilterCells: page ? new Set() : autoFilterCells,
     hyperlinkMap,
-    commentCells,
+    commentCells: page ? new Set() : commentCells,
     structuredStyleMap,
     sparklineMap,
     overflowTextAnchors: overflowOverscan.anchorKeys,
@@ -1460,6 +1411,8 @@ export function renderViewport(
     selectionLastCol: Number.POSITIVE_INFINITY,
     textRuns: opts.onTextRun ? { owned: new Map(), foreign: new Map() } : undefined,
     mdw,
+    pixel: frame.pixel,
+    pageLines: page,
     numberFonts: new Map(),
     rtl: worksheet.rightToLeft === true,
     canvasW,
@@ -1476,15 +1429,13 @@ export function renderViewport(
 
   // Un-mirrored canvas x of sheet offset 0 in each pane; their difference maps
   // a cell painted as cross-pane overflow back to its owning pane.
-  const frozenPaneOrigin = cellAreaX - colAxis.offsetOf(1);
+  const frozenPaneOrigin = cellAreaX - colAxis.offsetOf(leadCols.first);
   const scrollPaneOrigin = scrollAreaX - scrollOffsetX - colAxis.offsetOf(visibleStartCol);
-  // Ownership follows the authored freeze: columns frozen but beyond the
-  // canvas still belong to the frozen pane.
-  const authoredFreezeCols = chartSheet ? 0 : Math.max(0, Math.trunc(opts.freezeCols ?? 0));
   const scrollRc: RenderContext = {
     ...rc,
+    selectionWidth: selections?.width,
     textRunPane: {
-      first: authoredFreezeCols + 1,
+      first: leadCols.last + 1,
       last: Number.POSITIVE_INFINITY,
       ownerShiftX: frozenPaneOrigin - scrollPaneOrigin,
     },
@@ -1494,19 +1445,20 @@ export function renderViewport(
     overflowTextAnchors: frozenOverflowOverscan.anchorKeys,
     textRunPane: {
       first: 1,
-      last: authoredFreezeCols,
+      last: leadCols.last,
       ownerShiftX: scrollPaneOrigin - frozenPaneOrigin,
     },
-    firstViewportCol: frozenColIndices[0] ?? 1,
-    selectionLastCol: freezeCols,
+    firstViewportCol: frozenColIndices[0] ?? leadCols.first,
+    selectionWidth: selections?.width,
+    selectionLastCol: page ? Number.POSITIVE_INFINITY : freezeCols,
   };
 
   // ── Q1: frozen rows × frozen cols ───────────────────────────
   if (freezeRows > 0 && freezeCols > 0) {
     renderQuadrant(ctx, frozenRc,
-      1, 1, renderFrozenColWidths, frozenRowHeights,
+      leadRows.first, frozenStartCol, renderFrozenColWidths, frozenRowHeights,
       renderFrozenColIndices, frozenRowIndices,
-      0, 0,
+      renderFrozenOffsetX, 0,
       cellAreaX, cellAreaY,
       cellAreaX, cellAreaY, frozenW, frozenH, cjkFallback
     );
@@ -1515,7 +1467,7 @@ export function renderViewport(
   // ── Q2: frozen rows × scrollable cols ───────────────────────
   if (freezeRows > 0) {
     renderQuadrant(ctx, scrollRc,
-      1, overflowOverscan.startCol, renderScrollColWidths, frozenRowHeights,
+      leadRows.first, overflowOverscan.startCol, renderScrollColWidths, frozenRowHeights,
       renderScrollColIndices, frozenRowIndices,
       renderScrollOffsetX, 0,
       scrollAreaX, cellAreaY,
@@ -1526,9 +1478,9 @@ export function renderViewport(
   // ── Q3: scrollable rows × frozen cols ───────────────────────
   if (freezeCols > 0) {
     renderQuadrant(ctx, frozenRc,
-      startRow, 1, renderFrozenColWidths, scrollRowHeights,
+      startRow, frozenStartCol, renderFrozenColWidths, scrollRowHeights,
       renderFrozenColIndices, scrollRowIndices,
-      0, scrollOffsetY,
+      renderFrozenOffsetX, scrollOffsetY,
       cellAreaX, scrollAreaY,
       cellAreaX, scrollAreaY, frozenW, scrollAreaH, cjkFallback
     );
@@ -1558,12 +1510,14 @@ export function renderViewport(
   const panes = drawingPanes({
     startRow, startCol, scrollOffsetX, scrollOffsetY,
     headerW: hw, headerH: hh, frozenW, frozenH, canvasW, canvasH,
+    frozenStartRow: leadRows.first, frozenStartCol: leadCols.first,
   });
   setDrawingPassFaces(shapePaintingFaces());
   try {
     renderAnchoredDrawings(
       ctx, worksheet, colAxis, rowAxis, opts.loadedImages, cs, panes,
-      worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback, regionalFormat
+      worksheet.rightToLeft === true, canvasW, opts.threeD, opts.regionMap, opts.chartEx, cjkFallback, regionalFormat,
+      page !== undefined,
     );
   } finally {
     setDrawingPassFaces(undefined);
@@ -1582,70 +1536,14 @@ export function renderViewport(
       );
     }
   }
-
-  // ── Row/col headers (drawn last, always on top) ──────────────
-  if (!chartSheet) {
-    renderHeaders(ctx, canvasW, canvasH,
-      startRow, startCol, numRows, numCols,
-      scrollColWidths, scrollRowHeights,
-      scrollColIndices, scrollRowIndices,
-      scrollOffsetX, scrollOffsetY,
-      frozenColWidths, frozenRowHeights,
-      frozenColIndices, frozenRowIndices,
-      frozenW, frozenH,
-      hw, hh, cs, dpr,
-      opts.selectedRowRange ?? null,
-      opts.selectedColRange ?? null,
-      worksheet.rightToLeft === true,
-      opts.chromeColors,
-    );
-  }
-
-  // ── Freeze pane separator lines ──────────────────────────────
-  // RTL mirrors the vertical freeze divider to the left edge of the frozen
-  // band (which now anchors at the right). The horizontal divider is
-  // unaffected by the x-mirror but its row-header end moves to the right.
-  const rtl = worksheet.rightToLeft === true;
-  // crispOffset snaps the 0.5-px divider onto the device grid (same convention
-  // as gridlines/headers). A fixed 0.5/dpr offset blurred at even device
-  // widths (e.g. dpr=3).
-  if (freezeRows > 0) {
-    ctx.save();
-    ctx.strokeStyle = FREEZE_LINE_COLOR;
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    const dy = scrollAreaY + crispOffset(scrollAreaY, 0.5, dpr);
-    // Excel carries the separator through the row-number header so the frozen
-    // boundary stays visible at the left (LTR) or right (RTL) edge as well as
-    // across the cell area.
-    ctx.moveTo(0, dy);
-    ctx.lineTo(canvasW, dy);
-    ctx.stroke();
-    ctx.restore();
-  }
-  if (freezeCols > 0) {
-    ctx.save();
-    ctx.strokeStyle = FREEZE_LINE_COLOR;
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    // Divider sits between the frozen band and the scroll band. In LTR that
-    // is at scrollAreaX = hw + frozenW; mirrored that becomes
-    // canvasW - scrollAreaX.
-    const dividerBase = rtl ? canvasW - scrollAreaX : scrollAreaX;
-    const dividerX = dividerBase + crispOffset(dividerBase, 0.5, dpr);
-    ctx.moveTo(dividerX, hh);
-    ctx.lineTo(dividerX, canvasH);
-    ctx.stroke();
-    ctx.restore();
-  }
 }
 
 /** Paint worksheet drawing objects in their DrawingML document order. */
 function renderAnchoredDrawings(
   ctx: CanvasRenderingContext2D,
   ws: Worksheet,
-  colAxis: GridAxisGeometry,
-  rowAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
+  rowAxis: SheetAxis,
   loadedImages: Map<string, CanvasImageSource | null> | undefined,
   cs: number,
   panes: readonly DrawingPane[],
@@ -1656,6 +1554,7 @@ function renderAnchoredDrawings(
   chartEx?: ChartExRenderer,
   cjkFallback?: CjkLang,
   regionalFormat?: string,
+  printed = false,
 ): void {
   for (const drawing of drawingsInPaintOrder(ws)) {
     if (drawing.kind === 'image' && !loadedImages) continue;
@@ -1663,7 +1562,7 @@ function renderAnchoredDrawings(
       renderShape(
         ctx, ws, colAxis, rowAxis, cs, panes,
         loadedImages, rtl, canvasW,
-        drawing.anchor, drawing.shape, cjkFallback,
+        drawing.anchor, drawing.shape, cjkFallback, printed,
       );
       continue;
     }

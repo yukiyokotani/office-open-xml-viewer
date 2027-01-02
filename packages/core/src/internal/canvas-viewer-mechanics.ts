@@ -19,6 +19,8 @@ export interface BoundedNativeTextSelection<TLocator> {
   readonly textCharacters: number;
   readonly maxTextCharacters: number;
   readonly maxLocators: number;
+  /** What `text` has of each located run element, as offsets in its text. */
+  readonly slices: readonly { readonly run: HTMLElement; readonly start: number; readonly end: number }[];
 }
 
 function boundedSelectionLimit(value: number | undefined, maximum: number, name: string): number {
@@ -43,20 +45,25 @@ function* descendantTextNodes(root: Node): Iterable<Text> {
   }
 }
 
-/** Append only the selected slice of one tagged run, never the full Selection. */
+/** Append only the selected slice of one tagged run, never the full Selection.
+ * `onSlice` receives each piece of it as offsets in the run's text. */
 function appendSelectedRunText(
   chunks: string[],
   length: number,
   run: HTMLElement,
   ranges: readonly Range[],
   retainThrough: number,
+  onSlice: (start: number, end: number) => void,
 ): number {
   for (const range of ranges) {
     let intersects = false;
     try { intersects = range.intersectsNode(run); } catch { /* different DOM root */ }
     if (!intersects) continue;
+    let nodeStart = 0;
     for (const node of descendantTextNodes(run)) {
       const value = node.data;
+      const offset = nodeStart;
+      nodeStart += value.length;
       let start: number | null;
       let end: number | null;
       if (range.startContainer === node) start = range.startOffset;
@@ -75,6 +82,7 @@ function appendSelectedRunText(
         Math.min(value.length, end, Math.max(0, start) + available),
       );
       chunks.push(chunk);
+      onSlice(offset + Math.max(0, start), offset + Math.max(0, start) + chunk.length);
       length += chunk.length;
       if (length >= retainThrough) return length;
     }
@@ -130,6 +138,7 @@ export function readBoundedNativeTextSelection<TLocator>(
   const retainThrough = maxChars + 2;
   const textChunks: string[] = [];
   let retainedTextLength = 0;
+  const pieces: { run: HTMLElement; start: number; end: number; located: boolean }[] = [];
   for (const candidate of root.querySelectorAll<HTMLElement>('[data-ooxml-selection-run]')) {
     const selected = ranges.some((range) => {
       try { return range.intersectsNode(candidate); } catch { return false; }
@@ -138,9 +147,13 @@ export function readBoundedNativeTextSelection<TLocator>(
     const locator = locatorForRun(candidate);
     if (locator === null) continue;
     const key = options.locatorKey?.(locator);
+    let located = true;
     if (key !== undefined && seenLocatorKeys.has(key)) {
       // Another piece of a located run: its text only.
-    } else if (locators.length >= maxLocators) locatorOverflow = true;
+    } else if (locators.length >= maxLocators) {
+      locatorOverflow = true;
+      located = false;
+    }
     else {
       if (key !== undefined) seenLocatorKeys.add(key);
       locators.push(structuredClone(locator));
@@ -148,6 +161,7 @@ export function readBoundedNativeTextSelection<TLocator>(
     if (retainedTextLength < retainThrough) {
       retainedTextLength = appendSelectedRunText(
         textChunks, retainedTextLength, candidate, ranges, retainThrough,
+        (start, end) => pieces.push({ run: candidate, start, end, located }),
       );
     }
     if (locatorOverflow && retainedTextLength >= retainThrough) break;
@@ -157,6 +171,13 @@ export function readBoundedNativeTextSelection<TLocator>(
   if (retainedText.length === 0) return null;
   const text = safeUtf16Prefix(retainedText, maxChars);
   const textOverflow = retainedText.length > maxChars;
+  // The look-ahead is not part of the text.
+  let left = text.length;
+  const slices = pieces.flatMap(({ run, start, end, located }) => {
+    const length = Math.min(end - start, left);
+    left -= length;
+    return located && length > 0 ? [{ run, start, end: start + length }] : [];
+  });
   return {
     text,
     locators,
@@ -168,6 +189,7 @@ export function readBoundedNativeTextSelection<TLocator>(
     textCharacters: text.length,
     maxTextCharacters: maxChars,
     maxLocators,
+    slices,
   };
 }
 
@@ -575,6 +597,8 @@ export class CanvasViewerErrorRouter {
    * This is deliberately narrower than all Viewer promises: an unrelated find
    * or render operation must never suppress a terminal layout notification. */
   private backgroundLifecycleOwners = 0;
+  /** A background failure that the owners claimed and none has delivered. */
+  private claimed: Error | undefined;
 
   constructor(
     private readonly viewerName: string,
@@ -623,8 +647,17 @@ export class CanvasViewerErrorRouter {
     this.backgroundLifecycleOwners++;
     try {
       return await this.ownAwaitable(operation);
+    } catch (error) {
+      if (error === this.claimed) this.claimed = undefined;
+      throw error;
     } finally {
-      this.backgroundLifecycleOwners--;
+      // An operation can end without the lifecycle, for example when its caller
+      // replaced it. What the last owner leaves behind is for onError again.
+      if (--this.backgroundLifecycleOwners === 0 && this.claimed) {
+        const { claimed } = this;
+        this.claimed = undefined;
+        this.reportUndelivered(claimed);
+      }
     }
   }
 
@@ -634,6 +667,7 @@ export class CanvasViewerErrorRouter {
     const normalized = error instanceof Error ? error : new Error(String(error));
     if (explicitCallbackOwner || this.backgroundLifecycleOwners > 0) {
       this.markHandled(normalized);
+      if (!explicitCallbackOwner && error === normalized) this.claimed = normalized;
       return;
     }
     this.report(normalized);

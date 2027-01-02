@@ -110,6 +110,18 @@ pub struct GradientFill {
     pub rot_with_shape: Option<bool>,
 }
 
+/// The one color a model keeps beside a gradient for consumers that paint no
+/// gradient: the last stop that is not fully transparent, else the last stop.
+#[inline]
+pub fn gradient_fallback_color(stops: &[GradStop]) -> Option<&str> {
+    stops
+        .iter()
+        .rev()
+        .find(|stop| !stop.color.ends_with("00"))
+        .or_else(|| stops.last())
+        .map(|stop| stop.color.as_str())
+}
+
 /// A parsed `<a:pattFill>`: its preset pattern name and fg/bg colors.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatternFill {

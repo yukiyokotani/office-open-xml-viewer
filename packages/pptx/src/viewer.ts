@@ -8,8 +8,10 @@ import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
 import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
+import { createPptxMarkSession } from './mark-session';
+import type { PptxPlace } from './types';
 import { PptxFindController, type PptxFindSession, type PptxMatchLocation } from './find';
-import { elementContextAtRender, PptxPresentation, viewerRenders, type LoadOptions } from './presentation';
+import { elementContextAtRender, PptxPresentation, slidesOf, viewerRenders, type LoadOptions } from './presentation';
 import { renderExtentsOf, type TableExtents } from './table-hit-extents';
 import type { PresentationHandle } from './presentation-handle';
 import { countVisible, resolveHiddenSlideDim, type HiddenSlideMode } from './hidden';
@@ -19,7 +21,7 @@ import {
   type FindHighlightColors,
   type FindMatch,
   type FindMatchesOptions,
-  type FindQuery, type FindSession,
+  type FindQuery, type FindSession, type MarkSession,
   type OoxmlResourceMetrics,
   type ViewerContextMenuEvent,
   type ZoomableViewer,
@@ -42,7 +44,7 @@ import {
   TerminalResourceOwner,
 } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import {
-  readPptxTextSelectionContext,
+  pptxTextSelectionContext,
 } from './selection-context';
 import type {
   PptxElementContext,
@@ -337,6 +339,7 @@ export class PptxViewer implements ZoomableViewer {
       // 'skip' never draws a hidden slide, so find neither scans nor matches
       // it, unless every slide is hidden and the deck behaves as in 'show'.
       (slide) => !(this._findSkipsHidden && this.engine?.isHidden(slide)),
+      (slide) => this._slideId(slide),
     );
     if (borrowedPresentation) this._bindLayoutPresentation(borrowedPresentation);
   }
@@ -567,7 +570,7 @@ export class PptxViewer implements ZoomableViewer {
     const generation = this._beginNavigation();
     // Entering or leaving 'skip' changes which slides find may match, so the
     // current find (and its highlights) is cleared; call findText again.
-    if ((this._hiddenMode === 'skip') !== (mode === 'skip')) this._find.invalidate(true);
+    if ((this._hiddenMode === 'skip') !== (mode === 'skip')) this._find.invalidate(true, false);
     this._hiddenMode = mode;
     let next = this.currentSlide;
     if (mode === 'skip' && this.engine) {
@@ -824,14 +827,16 @@ export class PptxViewer implements ZoomableViewer {
         if (!this.renderDispatcher.isCurrent(generation)) return;
         commitBase(renderExtentsOf(this.canvas));
       }
-      this._emitSlideChange(true);
       // IX6 — identical overlay build for both modes: the run geometry the worker
       // shipped is the same shape `onTextRun` emits in main mode.
       if (this.textLayer) this._buildTextLayer(this.textLayer, runs, targetWidth, cssHeight);
       // Feed the just-rendered slide's runs to the find controller (geometry
       // matches what was drawn) and (re)draw its highlights.
+      this._find.noteWidth(runs, targetWidth);
       this._find.setSlideRuns(slide, runs);
       this._buildHighlightLayer(runs, targetWidth, cssHeight);
+      // Last: the overlays are those of the slide whatever the callback does.
+      this._emitSlideChange(true);
     } catch (err) {
       // Superseded paint failures are stale, but a same-presentation terminal
       // layout failure still belongs to the public navigation Promise that was
@@ -994,7 +999,14 @@ export class PptxViewer implements ZoomableViewer {
     if (!this.engine) return [];
     // IX9 — collect at the zoom-aware width so the harvested geometry matches
     // what a navigation to that slide would draw at the current scale.
-    return this.engine.collectSlideRuns(slide, this._targetWidth());
+    const width = this._targetWidth();
+    const runs = await this.engine.collectSlideRuns(slide, width);
+    this._find.noteWidth(runs, width);
+    return runs;
+  }
+
+  private _slideId(slide: number): number | undefined {
+    return this.engine ? slidesOf(this.engine)[slide]?.slideId : undefined;
   }
 
   /**
@@ -1013,7 +1025,7 @@ export class PptxViewer implements ZoomableViewer {
   async findText(
     query: FindQuery,
     opts: FindMatchesOptions = {},
-  ): Promise<FindMatch<PptxMatchLocation>[]> {
+  ): Promise<FindMatch<PptxMatchLocation, PptxPlace>[]> {
     return this._findIn(this._find, query, opts);
   }
 
@@ -1021,7 +1033,7 @@ export class PptxViewer implements ZoomableViewer {
     session: PptxFindSession,
     query: FindQuery,
     opts: FindMatchesOptions,
-  ): Promise<FindMatch<PptxMatchLocation>[]> {
+  ): Promise<FindMatch<PptxMatchLocation, PptxPlace>[]> {
     const engine = this.engine;
     if (!engine) return [];
     const request = session.begin();
@@ -1050,12 +1062,12 @@ export class PptxViewer implements ZoomableViewer {
    * needed, and draw it in the active-match colour. Returns the now-active
    * match, or `null` when there are none. Call {@link findText} first.
    */
-  async findNext(): Promise<FindMatch<PptxMatchLocation> | null> {
+  async findNext(): Promise<FindMatch<PptxMatchLocation, PptxPlace> | null> {
     return this._activateMatch(this._find.next());
   }
 
   /** IX2 — move to the previous match (wrap-around). */
-  async findPrev(): Promise<FindMatch<PptxMatchLocation> | null> {
+  async findPrev(): Promise<FindMatch<PptxMatchLocation, PptxPlace> | null> {
     return this._activateMatch(this._find.prev());
   }
 
@@ -1067,7 +1079,7 @@ export class PptxViewer implements ZoomableViewer {
 
   /** Create a further search beside {@link findText}, with its own query,
    *  matches, highlights and position (see {@link FindSession}). */
-  createFindSession(): FindSession<PptxMatchLocation> {
+  createFindSession(): FindSession<PptxMatchLocation, PptxPlace> {
     return findSessionHandle(this._find.fork(), {
       find: (session, query, opts) => this._findIn(session, query, opts),
       activate: (match) => this._activateMatch(match),
@@ -1076,9 +1088,29 @@ export class PptxViewer implements ZoomableViewer {
     });
   }
 
+  /** Create a list of marks: places of the presentation that the application
+   *  names and this viewer highlights, with their own position beside
+   *  {@link findText} (see {@link MarkSession}). */
+  createMarkSession(): MarkSession<PptxPlace, PptxMatchLocation> {
+    return createPptxMarkSession(this._find, {
+      presentation: () => this.destroyed ? null : this.engine,
+      errors: this.errorRouter,
+      mounted: () => [this.currentSlide],
+      // The slide that is navigated to can be known, and not displayed yet.
+      layer: () => this._lastReportedSlide === this.currentSlide ? this.highlightLayer : null,
+      hidden: (slide) => this._hiddenMode === 'skip' && this.visibleSlideCount > 0
+        && this.engine!.isHidden(slide),
+      measure: (font) => this._measureForFont(font),
+      redraw: () => this._redrawHighlights(),
+      reveal: async ({ unit }) => {
+        if (unit !== this.currentSlide) await this.goToSlide(unit);
+      },
+    });
+  }
+
   private async _activateMatch(
-    match: FindMatch<PptxMatchLocation> | null,
-  ): Promise<FindMatch<PptxMatchLocation> | null> {
+    match: FindMatch<PptxMatchLocation, PptxPlace> | null,
+  ): Promise<FindMatch<PptxMatchLocation, PptxPlace> | null> {
     if (!match) {
       this._redrawHighlights();
       return null;
@@ -1092,10 +1124,16 @@ export class PptxViewer implements ZoomableViewer {
     return match;
   }
 
-  /** Rebuild the highlight overlay for the current slide from cached runs. */
+  /** Rebuild the highlight overlay for the displayed slide from cached runs. */
   private _redrawHighlights(): void {
-    const runs = this._find.slideRuns(this.currentSlide) ?? [];
-    const targetWidth = this._targetWidth();
+    // None for a slide that is navigated to and not displayed yet; its render
+    // builds them.
+    const runs = this._lastReportedSlide === this.currentSlide ? this._find.drawnRuns(this.currentSlide) : undefined;
+    if (!runs) {
+      this.highlightLayer?.replaceChildren();
+      return;
+    }
+    const targetWidth = this._find.runsWidth(runs) ?? this._targetWidth();
     const cssHeight = this.engine
       ? Math.round(this.engine.slideHeight * (targetWidth / this.engine.slideWidth))
       : 0;
@@ -1182,10 +1220,11 @@ export class PptxViewer implements ZoomableViewer {
   getSelectionContext(options: PptxSelectionContextOptions = {}): PptxSelectionContext | null {
     if (this.destroyed) throw new Error('PptxViewer is destroyed');
     const text = this.textLayer
-      ? readPptxTextSelectionContext(
+      ? pptxTextSelectionContext(
           this.wrapper,
           this.wrapper.ownerDocument?.getSelection?.() ?? null,
           options,
+          (slide) => this._slideId(slide),
         )
       : null;
     return text ?? (this.elementContext
@@ -1256,9 +1295,11 @@ export class PptxViewer implements ZoomableViewer {
   private async _resolveContextAt(event: MouseEvent): Promise<PptxSelectionContext | null> {
     const engine = this.engine;
     if (this.destroyed || !engine) return null;
-    if (this.textLayer && readPptxTextSelectionContext(
+    if (this.textLayer && pptxTextSelectionContext(
       this.wrapper,
       this.wrapper.ownerDocument?.getSelection?.() ?? null,
+      undefined,
+      null,
     )) {
       // selectionchange is task-delivered and may not have run yet. Establish
       // text precedence synchronously so an older pending element hit cannot

@@ -9,6 +9,17 @@ the corresponding minor release.
 
 ### New
 
+- **Marks in Word files:** `createMarkSession()` on `DocxViewer` and
+  `DocxScrollViewer` highlights places that the application names: a paragraph,
+  by its `w14:paraId` or its place in the file, or a quote of its text. The
+  session says which places were found, brings one into view and tells where it
+  is on the screen. The text that a user selects or that find returns comes as
+  such places as well: `places` in the selection context and `place` on a find
+  match.
+- **Marks in PowerPoint files:** `PptxViewer` and `PptxScrollViewer` have
+  `createMarkSession()`, `places` and `place` too, for shapes and table cells.
+- **Marks in Excel files:** `XlsxViewer` and `XlsxSheetViewer` have them for
+  cells, ranges, whole rows and whole columns, named as in `{ sheet: 'Q3', ref: 'B2:D5' }`.
 - **Ids from the file:** `docId` on `DocxDocument` and its model is the
   `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
   `p:sldId` id, which stays with the slide when the deck is reordered.
@@ -30,6 +41,8 @@ the corresponding minor release.
   with `gpu: false`. Version 2 still works. Version 4 measures
   and draws text and effects as a browser does, so lines can break elsewhere, and images
   that your tests compare to the pixel need renewing. The README has the steps.
+- **Print settings of a worksheet:** `printSettings` on the worksheet model has
+  the paper, scaling, margins, page breaks, headers and footers of the sheet.
 
 ### Changes to check when upgrading
 
@@ -67,6 +80,84 @@ the corresponding minor release.
 - **Word: line numbers that are turned off:** a section whose line numbers count by 0
   was drawn with a number beside every line. It now has none, as in Word (#3243,
   thanks to @isCopyman).
+- **PowerPoint: find after a zoom:** at another zoom the text of a slide can wrap
+  at other words. The highlights of find then lay on wrong words, and the next
+  match could be lost. Matches now stay on their text, the active one too.
+- **PowerPoint: find in right-to-left text:** a match that is a part of a
+  right-to-left word was highlighted at the other end of the word.
+- **PowerPoint: blank SmartArt:** a SmartArt graphic whose saved drawing holds no
+  shape, as some producers write it, was drawn as nothing. Its text
+  now shows as a list, as for SmartArt without a saved drawing (#3244, thanks to
+  @isCopyman).
+- **PowerPoint: SmartArt in nested groups and on layouts:** shapes in a group
+  within a group of the saved drawing were missing. SmartArt on a slide layout
+  showed its text as a list, or the drawing of another diagram, although it has a
+  saved drawing. Text in a turned or flipped group could be out of place.
+- **PowerPoint: WordArt effects and shrunk text in table cells:** PowerPoint
+  ignored both in the table cells that we measured, one with the "Inflate" effect
+  and one with text shrunk to 50 %. Such text is now flat and at its own size, and
+  rows of horizontal text grow for it.
+- **PowerPoint:** a shape filled with a cropped picture keeps the margin that an
+  inset (`a:fillRect`) leaves on the cropped side. It used to show the cropped
+  part of the picture there.
+- **PowerPoint:** a placeholder whose slide, layout and master shapes all leave
+  out the geometry has no outline, as in PowerPoint. Its text is unchanged.
+- **Charts:** equal parts of a sunburst chart stand in the order of Excel, the
+  last one first.
+- **Charts:** the outline of a data table leaves out the empty corner above the
+  series names, so it no longer crosses the lowest label of the value axis.
+- **Charts:** data labels of a treemap, waterfall and other newer chart types
+  without a separator of their own read `Q3, 92` instead of `Q3 92`.
+- **Charts:** category names in the data labels of a 2-D column or bar chart
+  follow the category axis where a series has a category list of its own.
+- **Charts:** treemap labels stand as near to the edge of their tile as in
+  Excel, so more of them fit on one line, and wrapped lines are centred.
+- **Charts:** value labels of histogram and Pareto charts stand directly on
+  their bars, as waterfall labels do.
+- **Charts:** region maps draw the outline their series states around every
+  region, which keeps a region with a white value visible.
+- **Charts:** the side wall of 3-D pies and round columns no longer shows fine
+  light lines between its facets.
+
+### Word layout against Word's PDFs
+
+- **Underlines and strikes:** in Chromium on Linux the lines of small text were up
+  to four times too thick, and everywhere an underline moved down to clear letters
+  such as g and p. It now lies where the font puts it, as in Word.
+- **Line ends on a character grid:** the last character that exactly fills a line
+  no longer moves to the next one because of a rounding error of the browser.
+- **Keep with next:** a heading and the paragraph it is kept with now move to the
+  next page together where a picture of that paragraph leaves no room for the
+  text after it.
+- **EMF pictures:** letters with authored distances keep their shape and stand at
+  those distances, where they were stretched or squeezed. Text whose font is missing
+  on the host is still fitted as a whole.
+- **Text frames of an exact height:** borders and shading cover the whole frame and
+  the side borders are drawn.
+- **Text beside a bordered frame:** the distance starts at the border and not at the
+  frame behind it.
+- **Highlight on exact line heights:** it stays inside the line and no longer covers
+  the letters of the line above.
+- **Horizontal digits in vertical text:** digits set side by side stand upright in
+  vertical text boxes too, and take the height of their line along the column
+  there and in vertical sections. Vertical table cells stay as they were.
+- **Table styles that clear the sides of a header:** the rule that the first column
+  has beside the first header cell stays where the style clears only the ends of the row.
+- **Double and triple table borders:** the lines join at the corners and crossings as in
+  Word, and the cells between them are closed boxes.
+- **Tables and the margin:** in documents of Word 2013 and later a table with side
+  borders starts half a border further in, and its text keeps clear of the borders.
+  Text that only just fitted a cell may wrap. Tables placed by an offset or at the
+  left move as well.
+- **Cells taller than a page:** the frame of a cell now encloses a nested row that runs
+  past the end of the page.
+- **Lists in right-to-left paragraphs:** bullets and numbers have the complex-script
+  size.
+- **VML shapes:** an outline that states no width is 0.75pt wide.
+- **Dot leaders:** the dots of neighbouring lines, as in a table of contents, stand below
+  each other.
+- **Thin and thick paragraph borders:** their lines have the widths, gaps and order that
+  Word gives them.
 
 ## 0.92.2 — 2027-01-02
 

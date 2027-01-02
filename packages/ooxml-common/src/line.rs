@@ -5,9 +5,10 @@
 //! preserves `Option` presence: inheritance needs to distinguish an absent
 //! property from an explicit `<a:noFill>` or `<a:tailEnd type="none">`.
 
-use crate::color::{parse_color_node, ThemeResolver, TintMode};
+use crate::color::{parse_color_node, StyleMatrixColorResolver, ThemeResolver, TintMode};
 use crate::fill::{parse_grad_fill, parse_patt_fill, GradientFill, PatternFill};
 use crate::ns::is_a_ns;
+use crate::theme::{StyleMatrixLookup, ThemeFormatScheme};
 use roxmltree::Node;
 
 /// Availability ceiling for one DrawingML custom dash list. The schema leaves
@@ -71,7 +72,64 @@ pub struct LineProperties {
     pub tail_end: Option<LineEnd>,
 }
 
+impl LineEnd {
+    /// The `(type, width, length)` of a line end that draws something, with
+    /// the schema's `med` for an absent size; `None` for type `none`.
+    pub fn drawn<T>(&self, end: impl Fn(String, String, String) -> T) -> Option<T> {
+        let kind = self.kind.as_deref().filter(|kind| *kind != "none")?;
+        let size = |value: &Option<String>| value.clone().unwrap_or_else(|| "med".to_owned());
+        Some(end(kind.to_owned(), size(&self.width), size(&self.length)))
+    }
+}
+
 impl LineProperties {
+    /// The cap in the Canvas vocabulary of the wire models (`round`, `square`,
+    /// `butt`); `None` for a value outside ST_LineCap.
+    pub fn canvas_cap(&self) -> Option<String> {
+        let cap = match self.cap.as_deref()? {
+            "rnd" => "round",
+            "sq" => "square",
+            "flat" => "butt",
+            _ => return None,
+        };
+        Some(cap.to_owned())
+    }
+
+    /// The join in the Canvas vocabulary, and the miter limit as a multiple of
+    /// the line width.
+    pub fn canvas_join(&self) -> (Option<String>, Option<f64>) {
+        let (join, limit) = match self.join.as_ref() {
+            Some(LineJoin::Round) => ("round", None),
+            Some(LineJoin::Bevel) => ("bevel", None),
+            Some(LineJoin::Miter { limit }) => ("miter", *limit),
+            None => return (None, None),
+        };
+        (
+            Some(join.to_owned()),
+            limit.map(|value| value as f64 / 100_000.0),
+        )
+    }
+
+    /// The preset dash, unless it is the solid line.
+    pub fn preset_dash(&self) -> Option<String> {
+        match self.dash.as_ref() {
+            Some(LineDash::Preset(Some(value))) if value != "solid" => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    /// The stops of a custom dash, in multiples of the line width
+    /// (CT_DashStop gives them as percentages of it); empty without one.
+    pub fn custom_dash<T>(&self, segment: impl Fn(f64, f64) -> T) -> Vec<T> {
+        match self.dash.as_ref() {
+            Some(LineDash::Custom(stops)) => stops
+                .iter()
+                .map(|stop| segment(stop.dash / 100_000.0, stop.space / 100_000.0))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Overlay authored local properties over a style-matrix recipe. Each
     /// property inherits independently, so a local width does not discard the
     /// recipe's paint/dash and a local `noFill` does suppress its paint.
@@ -199,6 +257,36 @@ pub fn parse_line_properties(
         head_end: a_child(line, "headEnd").map(parse_end),
         tail_end: a_child(line, "tailEnd").map(parse_end),
     }
+}
+
+/// Resolve a shape style's `a:lnRef` to the line recipe of the theme's format
+/// scheme. `idx` is one-based and zero means no style (ECMA-376 §20.1.4.2.19,
+/// §20.1.10.57). The optional color child of the reference replaces only
+/// `phClr`; a recipe with a fixed color is valid without it, and a recipe
+/// without paint takes the reference color.
+pub fn resolve_line_ref(
+    line_ref: Node<'_, '_>,
+    format_scheme: &ThemeFormatScheme,
+    resolver: &dyn ThemeResolver,
+    tint_mode: TintMode,
+) -> Option<LineProperties> {
+    let index = line_ref.attribute("idx")?.parse::<usize>().ok()?;
+    let StyleMatrixLookup::Entry(entry) = format_scheme.lookup_line_ref(index) else {
+        return None;
+    };
+    let entry_xml = entry.to_xml().ok()?;
+    let document = roxmltree::Document::parse(&entry_xml).ok()?;
+    let line = a_child(document.root_element(), "ln")?;
+    let reference_color = parse_color_node(line_ref, resolver, tint_mode);
+    let mut properties = parse_line_properties(
+        line,
+        &StyleMatrixColorResolver::new(resolver, reference_color.as_deref()),
+        tint_mode,
+    );
+    if properties.paint.is_none() {
+        properties.paint = reference_color.map(|color| LinePaint::Solid { color: Some(color) });
+    }
+    Some(properties)
 }
 
 #[cfg(test)]
@@ -392,5 +480,75 @@ mod tests {
             panic!("expected bounded custom dash list");
         };
         assert_eq!(stops.len(), MAX_LINE_DASH_STOPS);
+    }
+
+    #[test]
+    fn projects_a_line_onto_the_wire_vocabulary() {
+        let line = LineProperties {
+            cap: Some("sq".into()),
+            join: Some(LineJoin::Miter {
+                limit: Some(800_000),
+            }),
+            dash: Some(LineDash::Custom(vec![LineDashStop {
+                dash: 300_000.0,
+                space: 100_000.0,
+            }])),
+            ..Default::default()
+        };
+        assert_eq!(line.canvas_cap().as_deref(), Some("square"));
+        assert_eq!(line.canvas_join(), (Some("miter".into()), Some(8.0)));
+        assert_eq!(line.preset_dash(), None);
+        assert_eq!(line.custom_dash(|dash, space| (dash, space)), [(3.0, 1.0)]);
+
+        let empty = LineProperties {
+            cap: Some("other".into()),
+            dash: Some(LineDash::Preset(Some("solid".into()))),
+            ..Default::default()
+        };
+        assert_eq!(empty.canvas_cap(), None);
+        assert_eq!(empty.canvas_join(), (None, None));
+        assert_eq!(empty.preset_dash(), None);
+        assert!(empty.custom_dash(|dash, _| dash).is_empty());
+    }
+
+    #[test]
+    fn a_line_end_without_a_shape_draws_nothing() {
+        let end = |kind: Option<&str>| LineEnd {
+            kind: kind.map(str::to_owned),
+            width: Some("lg".into()),
+            length: None,
+        };
+        let parts = |end: LineEnd| end.drawn(|kind, width, length| [kind, width, length]);
+        assert_eq!(parts(end(None)), None);
+        assert_eq!(parts(end(Some("none"))), None);
+        assert_eq!(
+            parts(end(Some("oval"))),
+            Some(["oval".into(), "lg".into(), "med".into()])
+        );
+    }
+
+    #[test]
+    fn a_gradient_falls_back_to_its_last_visible_stop() {
+        let stops = |colors: &[&str]| -> Vec<crate::fill::GradStop> {
+            colors
+                .iter()
+                .map(|color| crate::fill::GradStop {
+                    position: 0.0,
+                    color: (*color).into(),
+                })
+                .collect()
+        };
+        let color = |colors: &[&str]| {
+            crate::fill::gradient_fallback_color(&stops(colors)).map(str::to_owned)
+        };
+        assert_eq!(
+            color(&["FF0000", "00FF0080", "0000FF00"]).as_deref(),
+            Some("00FF0080")
+        );
+        assert_eq!(
+            color(&["FF000000", "0000FF00"]).as_deref(),
+            Some("0000FF00")
+        );
+        assert_eq!(color(&[]), None);
     }
 }

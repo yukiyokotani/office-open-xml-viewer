@@ -24,6 +24,7 @@ const root = process.cwd();
 const formats = [
   {
     label: 'DOCX',
+    place: 'DocxPlace',
     baseline: 'packages/docx/api/public-api-baseline.d.ts',
     engine: 'DocxDocument',
     borrowedOption: 'document',
@@ -40,6 +41,7 @@ const formats = [
   },
   {
     label: 'PPTX',
+    place: 'PptxPlace',
     baseline: 'packages/pptx/api/public-api-baseline.d.ts',
     engine: 'PptxPresentation',
     borrowedOption: 'presentation',
@@ -56,6 +58,7 @@ const formats = [
   },
   {
     label: 'XLSX',
+    place: 'XlsxPlace',
     baseline: 'packages/xlsx/api/public-api-baseline.d.ts',
     engine: 'XlsxWorkbook',
     borrowedOption: 'workbook',
@@ -261,14 +264,17 @@ function checkViewer(api, className, targetType, navigation) {
   for (const method of navigation) requireMethod(api, className, method);
 }
 
-/** The default find session's methods and the factory of further ones. */
-function checkFind(api, className, location) {
-  const match = `FindMatch<${location}>`;
+/** The default find session's methods and the factories of further ones and of
+ * mark sessions. `place` is what a match can also be given as. */
+function checkFind(api, className, location, place) {
+  const found = place ? `${location}, ${place}` : location;
+  const match = `FindMatch<${found}>`;
   requireMethodParameters(api, className, 'findText', ['FindQuery', 'FindMatchesOptions']);
   requireMethod(api, className, 'findText', `Promise<${match}[]>`);
   for (const method of ['findNext', 'findPrev']) requireMethod(api, className, method, `Promise<${match} | null>`);
   requireMethod(api, className, 'clearFind', 'void');
-  requireMethod(api, className, 'createFindSession', `FindSession<${location}>`);
+  requireMethod(api, className, 'createFindSession', `FindSession<${found}>`);
+  if (place) requireMethod(api, className, 'createMarkSession', `MarkSession<${place}, ${location}>`);
 }
 
 for (const format of formats) {
@@ -283,7 +289,7 @@ for (const format of formats) {
   checkViewer(api, format.canvasViewer, 'HTMLCanvasElement', format.canvasNavigation);
   checkViewer(api, format.containerViewer, 'HTMLElement', format.containerNavigation);
   for (const viewer of [format.canvasViewer, format.containerViewer]) {
-    checkFind(api, viewer, `${format.label[0]}${format.label.slice(1).toLowerCase()}MatchLocation`);
+    checkFind(api, viewer, `${format.label[0]}${format.label.slice(1).toLowerCase()}MatchLocation`, format.place);
   }
   requireProperty(api, format.canvasViewer, format.count);
   requireProperty(api, format.containerViewer, format.count);

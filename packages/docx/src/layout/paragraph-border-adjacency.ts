@@ -3,6 +3,7 @@ import type { ParagraphBorders, ParaBorderEdge } from '../types.js';
 import type { ParagraphLayoutSource } from './text.js';
 import { paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import {
+  WORD_COMPOUND_BORDER_LINES,
   WORD_PARAGRAPH_BOX_GAP,
   WORD_PARAGRAPH_BORDER_FLOW_RESERVATION,
   WORD_PARAGRAPH_NONE_BORDER_SPACE,
@@ -33,21 +34,34 @@ export interface ParagraphBorderSegment {
   y2: number;
 }
 
+/** WORD_COMPOUND_BORDER_LINES: the lines of a thin/thick border of authored
+ * stroke width `width` (w:sz / 8) and the gaps between them, in points, line
+ * first, from the top or the left: the one the token names last comes first.
+ * Undefined for any other style. */
+export function wordCompoundBorderLinesPt(style: string, width: number): readonly number[] | undefined {
+  void WORD_COMPOUND_BORDER_LINES;
+  const match = /^(thinThick|thickThin|thinThickThin)(Small|Medium|Large)Gap$/.exec(style);
+  if (!match) return undefined;
+  const w = Math.max(0, width);
+  const [thin, gap, thick] = match[2] === 'Small' ? [0.75, 0.75, w]
+    : match[2] === 'Medium' ? [w / 2, w / 2, w]
+      : [0.75, w, 1.5];
+  return match[1] === 'thinThick' ? [thick, gap, thin]
+    : match[1] === 'thickThin' ? [thin, gap, thick]
+      : [thin, gap, thick, gap, thin];
+}
+
 /** WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: the total thickness of a
  * paragraph border of ST_Border style `style` (§17.18.2) and authored stroke
  * width `width` (w:sz / 8): the sum of its strokes and the gaps between them. */
 export function wordParagraphBorderThicknessPt(style: string, width: number): number {
   void WORD_PARAGRAPH_BORDER_FLOW_RESERVATION;
   const w = Math.max(0, width);
+  const lines = wordCompoundBorderLinesPt(style, w);
+  if (lines) return lines.reduce((sum, part) => sum + part, 0);
   switch (style) {
     case 'double': return 3 * w;
     case 'triple': return 5 * w;
-    case 'thinThickSmallGap': case 'thickThinSmallGap': return w + 1.5;
-    case 'thinThickThinSmallGap': return w + 3;
-    case 'thinThickMediumGap': case 'thickThinMediumGap': return 2 * w;
-    case 'thinThickThinMediumGap': return 3 * w;
-    case 'thinThickLargeGap': case 'thickThinLargeGap': return w + 2.25;
-    case 'thinThickThinLargeGap': return 2 * w + 3;
     case 'threeDEmboss': case 'threeDEngrave': return w + 2 * Math.min(1.5, Math.max(0.75, w / 2));
     case 'wave': return w === 1.5 ? 3.75 : 3;
     case 'doubleWave': return 5.25;

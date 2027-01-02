@@ -10,6 +10,7 @@ use crate::conditional_format::{
     x14_cf_containers, x14_formula_phases, x14_formula_rule, X14DataBarFacts, X14_CF_NS, XM_CF_NS,
 };
 use crate::package::XlsxZip;
+use crate::print_settings::parse_print_settings;
 use crate::rels::parse_rels_map;
 use crate::shared_formula::SharedFormulaCell;
 use crate::shared_strings::parse_si_node;
@@ -1144,6 +1145,7 @@ pub(crate) fn parse_projected_worksheet(
     }
 
     let data_validations = parse_data_validations(doc.root_element());
+    let print_settings = parse_print_settings(doc.root_element());
 
     let worksheet = Worksheet {
         name: name.to_string(),
@@ -1173,6 +1175,7 @@ pub(crate) fn parse_projected_worksheet(
         show_gridlines,
         right_to_left,
         outline_pr,
+        print_settings,
         tab_color,
         auto_filter,
         active_filters: (!filter_mode || !active_filters.is_empty()).then_some(active_filters),

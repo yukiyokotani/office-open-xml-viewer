@@ -54,7 +54,7 @@ describe('readBoundedNativeTextSelection', () => {
   }
 
   it('returns bounded text and detached run locators', () => {
-    const { root, selection } = fixture();
+    const { root, runs, selection } = fixture();
     expect(readBoundedNativeTextSelection(
       root,
       selection,
@@ -68,7 +68,10 @@ describe('readBoundedNativeTextSelection', () => {
       textCharacters: 8,
       maxTextCharacters: 8,
       maxLocators: 1,
+      slices: [{ run: runs[0], start: 0, end: 8 }],
     });
+    expect(readBoundedNativeTextSelection(root, selection, () => ({}), { maxChars: 11 })?.slices)
+      .toEqual([{ run: runs[0], start: 0, end: 9 }, { run: runs[1], start: 0, end: 2 }]);
   });
 
   it('rejects a range crossing outside the Viewer root', () => {
@@ -269,6 +272,26 @@ describe('CanvasViewerErrorRouter', () => {
 
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledWith(repeated);
+  });
+
+  it('reports a claimed background failure that no owner delivers', async () => {
+    const onError = vi.fn();
+    const router = new CanvasViewerErrorRouter('Viewer', onError);
+    const error = new Error('layout');
+    let end!: () => void;
+    const replaced = router.ownBackgroundLifecycle(() => new Promise<void>((resolve) => { end = resolve; }));
+    const delivered = router.ownBackgroundLifecycle(async () => { throw error; });
+    router.reportBackground(error);
+    await expect(delivered).rejects.toBe(error);
+    end();
+    await replaced;
+    expect(onError).not.toHaveBeenCalled();
+    const alone = router.ownBackgroundLifecycle(() => new Promise<void>((resolve) => { end = resolve; }));
+    const other = new Error('later layout');
+    router.reportBackground(other);
+    end();
+    await alone;
+    expect(onError.mock.calls).toEqual([[other]]);
   });
 
   it('keeps a terminal failure on the active Promise channel', async () => {

@@ -176,6 +176,7 @@ export type RenderWorkerRequest =
       slideIndex: number;
       elementIds: readonly string[];
     }
+  | { kind: 'findPlaces'; id: number; slideIndex: number; shapeIds: readonly string[] }
   | {
       kind: 'collectElements';
       id: number;
@@ -216,4 +217,5 @@ export type RenderWorkerResponse =
   | { kind: 'runsCollected'; id: number; runs: PptxTextRunInfo[] }
   | { kind: 'elementHit'; id: number; context: PptxElementContext | null }
   | { kind: 'elementBoundsResolved'; id: number; bounds: readonly PptxElementBounds[] }
+  | { kind: 'placesFound'; id: number; elements: import('./place-lookup').PptxPlacedElement[] }
   | { kind: 'elementsCollected'; id: number; contexts: PptxElementContext[] };
