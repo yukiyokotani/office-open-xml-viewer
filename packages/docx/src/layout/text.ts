@@ -1528,7 +1528,14 @@ export function textRouteOrdinalTableSize(service: TextLayoutService): number | 
   return routeOrdinalTableSizes.get(service)?.();
 }
 
-/** @internal Exported for the linear-work test only. Boundaries are read
+/** Library resource policy: a prefix of up to this many UTF-16 units is
+ * measured from the start of its span. A longer one (no Office line holds
+ * it) is measured from a boundary at most {@link PREFIX_WINDOW_UNITS} back,
+ * which keeps the work linear in the length of the span. */
+const WHOLE_PREFIX_UNITS = 1024;
+const PREFIX_WINDOW_UNITS = 256;
+
+/** @internal Exported for the linear-work tests only. Boundaries are read
  * in ascending order (each cluster's start, then its end), so the whole
  * spans before a boundary are summed once through a cursor that only moves
  * forward: a line of many spans (one per admitted-language stretch) costs
@@ -1547,6 +1554,10 @@ export function contextualPrefixReader(
   // advances sum to wholeAdvancePt.
   let wholeCount = 0;
   let wholeAdvancePt = 0;
+  // Where the prefix measurements of a span start, and the advance before it.
+  let window: { span: TextShapeSpan; kerning: boolean | undefined; start: number; advancePt: number;
+    /** The next start: the first boundary read in the window's second half. */
+    next?: number; last: number; lastAdvancePt: number } | undefined;
   const prefixAdvance = (boundary: number): number => {
     if (request.measure === false || boundary <= 0) return 0;
     const retained = prefixAdvances.get(boundary);
@@ -1562,19 +1573,38 @@ export function contextualPrefixReader(
     let advancePt = wholeAdvancePt;
     const span = spans[wholeCount];
     if (span && boundary > span.start) {
-      const prefixRequest: Readonly<GlyphMeasureRequest> = {
-        text: span.text.slice(0, boundary - span.start),
+      if (window?.span !== span || boundary < window.last) {
+        window = { span, kerning: wordArabicTextKerned(span.text) ? true : request.kerning,
+          start: span.start, advancePt: 0, last: span.start, lastAdvancePt: 0 };
+      }
+      const { kerning } = window;
+      const requestFrom = (start: number, end: number): Readonly<GlyphMeasureRequest> => ({
+        text: span.text.slice(start - span.start, end - span.start),
         fontRoute: span.fontRoute,
         fontSizePt: request.fontSizePt,
         weight: span.font.weight,
         style: span.font.style,
         letterSpacingPt: request.letterSpacingPt ?? 0,
-        kerning: wordArabicTextKerned(span.text) ? true : request.kerning,
+        kerning,
         ...(request.baseDirection !== undefined ? { baseDirection: request.baseDirection } : {}),
-      };
+      });
+      const limit = window.start === span.start ? WHOLE_PREFIX_UNITS : PREFIX_WINDOW_UNITS;
+      if (boundary - window.start > limit) {
+        // The text between the new start and the last boundary stays in both
+        // measurements, so it gives the same context and cancels out.
+        const start = window.next ?? window.last;
+        window.advancePt = window.lastAdvancePt
+          - (start < window.last ? measureContextualPrefix(requestFrom(start, window.last)).advancePt : 0);
+        window.start = start;
+        window.next = undefined;
+      }
+      const prefixRequest = requestFrom(window.start, boundary);
       const measuredPrefix = measureContextualPrefix(prefixRequest);
-      advancePt += measuredPrefix.advancePt;
-      onMeasured?.(boundary, span, prefixRequest, measuredPrefix);
+      if (window.start === span.start) onMeasured?.(boundary, span, prefixRequest, measuredPrefix);
+      window.last = boundary;
+      window.lastAdvancePt = window.advancePt + measuredPrefix.advancePt;
+      if (window.next === undefined && boundary - window.start >= limit - PREFIX_WINDOW_UNITS / 2) window.next = boundary;
+      advancePt += window.lastAdvancePt;
     }
     // One boundary is the trailing edge of one cluster and the leading
     // edge of the next. Keep one contextual fact for this shape call.
