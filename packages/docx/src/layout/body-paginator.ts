@@ -2072,8 +2072,10 @@ function* paginateBodyPassSteps(
     page: -1,
     pins: new Map<string, Readonly<{
       sourceIndex: number;
-      /** Placed from its anchor paragraph, which must start on the page too. */
+      /** Placed from its anchor paragraph. */
       withAnchor: boolean;
+      /** That paragraph must start on the page too. */
+      needsAnchor: boolean;
       anchor: PinnedTextTable['anchor'];
     }>>(),
     /** The pinned tables that this layout of the page placed. */
@@ -2106,8 +2108,8 @@ function* paginateBodyPassSteps(
     throw new PinnedTablePageReplay();
   };
   /** Whether a page or column break, and no text, follows the table of the
-   * live entry and the floating tables after it. Its anchor is unmeasured
-   * there, so a table placed from it does not move other columns. */
+   * live entry and the floating tables after it. The anchor then leaves the
+   * page by that break, not for want of room, and the table stays. */
   const breakFollowsTable = (entryIndex: number): boolean => {
     for (let at = entryIndex + 1; at < input.sequence.length; at += 1) {
       const entry = input.sequence[at]!;
@@ -2143,7 +2145,7 @@ function* paginateBodyPassSteps(
       if (tables.moved.has(key)) releasePageTable(key);
       tables.moved.add(key);
     } else {
-      if (tables.dropped || (node.sectionFlowOwnership !== 'page' && breakFollowsTable(entryIndex))) return;
+      if (tables.dropped) return;
       const meets = ({ xPt, yPt, widthPt, heightPt }: LayoutRect): boolean => (
         yPt < box.yPt + box.heightPt + distances.bottomPt && yPt + heightPt > box.yPt - distances.topPt
         && xPt < box.xPt + box.widthPt + distances.rightPt && xPt + widthPt > box.xPt - distances.leftPt
@@ -2162,6 +2164,7 @@ function* paginateBodyPassSteps(
     tables.pins.set(key, Object.freeze({
       sourceIndex: table.path[0]!,
       withAnchor: node.sectionFlowOwnership !== 'page',
+      needsAnchor: node.sectionFlowOwnership !== 'page' && !breakFollowsTable(entryIndex),
       anchor: Object.freeze({
         kind: 'floating-table' as const,
         occurrenceId: bodyRootFloatingTablePlacementKey(table, state.flow.pageIndex, 0, 0),
@@ -2179,7 +2182,7 @@ function* paginateBodyPassSteps(
       layer === 'body' && (node.kind === 'paragraph' || node.kind === 'table') && node.ordinaryFlow
         ? Math.max(end, node.source.path[0]!) : end), -1);
     const last = [...pageTables.pins]
-      .filter(([key, pin]) => !pageTables.reached.has(key) || (pin.withAnchor && flowed < pin.sourceIndex))
+      .filter(([key, pin]) => !pageTables.reached.has(key) || (pin.needsAnchor && flowed < pin.sourceIndex))
       .sort(([, left], [, right]) => right.sourceIndex - left.sourceIndex)[0];
     if (last) releasePageTable(last[0]);
   };

@@ -157,7 +157,7 @@ describe('table rows over balanced columns', () => {
     expect(text.some(({ x }) => x > 156 && x < 158)).toBe(page === 0);
   });
 
-  // Unmeasured: the table stays where its page has it, without a page more.
+  // Windows Word PDFs, modes 14 and 15: the table stays, and the text wraps.
   const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
   const breakFirst = words(600, 90).replace('<w:r>', `${pageBreak}<w:r>`);
   const breakBefore = words(600, 90).replace('<w:pPr>', '<w:pPr><w:pageBreakBefore/>');
@@ -170,12 +170,23 @@ describe('table rows over balanced columns', () => {
     ['a break and text, under a section', underSection, breakFirst, 1],
     ['page break before, under a section', underSection, breakBefore, 1],
   ])('adds no page for a margin table whose anchor starts with a page break: %s', async (_, before, after, columns) => {
-    const { layout } = await lineStarts(before
+    const { text, layout } = await lineStarts(before
       + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1200"') + after + sectionEnd(columns),
     columns === 2 ? 'nextPage' : 'continuous');
     const tables = layout.pages.map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length);
     expect(tables).toEqual(columns === 2 ? [1, 0, 0] : [1, 0]);
+    expect(text.some(({ x }) => x > 156 && x < 158)).toBe(true);
   });
+
+  // Windows Word PDFs, mode 15: the table alone opens the next page.
+  it.each([['a break', breakFirst], ['page break before', breakBefore]])(
+    'moves a margin table on where the text before it has no room around it, with %s after it', async (_, after) => {
+      const before = Array.from({ length: 10 }, (__, index) => words(index * 90, 90)).join('').replaceAll('w0', 'x0') + words(900, 70);
+      const { text, layout } = await lineStarts(before
+        + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-6000"') + after + sectionEnd(2), 'nextPage');
+      expect(layout.pages.slice(0, 3).map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length)).toEqual([0, 1, 0]);
+      expect(text.some(({ x }) => x > 156 && x < 158)).toBe(false);
+    });
 
   // Windows Word PDF, mode 15. The line that ends at the table's top stays.
   it('wraps the text of a section above around a margin table placed from its anchor', async () => {
