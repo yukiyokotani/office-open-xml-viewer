@@ -53,7 +53,7 @@ export interface FindAdapterHost {
   /** The offset the grid is drawn at. */
   scrollOffset(): { x: number; y: number };
   /** Run `read` with a sheet as the viewer shows it, hidden rows included. */
-  withSheet<T>(index: number, read: (worksheet: Worksheet) => T): Promise<T>;
+  withSheet(index: number, read: (worksheet: Worksheet) => void): Promise<void>;
   /** Whether scrolling can bring any of the cells into view. */
   reachable(worksheet: Worksheet, area: CellBounds): boolean;
   /** Bring cells into view, on another sheet too, unless `signal` aborts. */
@@ -78,7 +78,7 @@ export class FindAdapter {
   /** The default session, and through it all others; survives sheet switches. */
   readonly controller: XlsxFindController;
 
-  constructor(private readonly host: FindAdapterHost) {
+  constructor(readonly host: FindAdapterHost) {
     this.controller = new XlsxFindController(
       () => host.sheetCount(),
       (sheet) => host.workbook()?.sheetNames[sheet] ?? '',
@@ -295,24 +295,23 @@ export class FindAdapter {
 
   /** A list of marks (see XlsxViewer.createMarkSession). */
   createMarkSession(): MarkSession<XlsxPlace, XlsxMatchLocation> {
-    return createXlsxMarkSession(this.controller, {
-      sheetNames: () => this.host.workbook()?.sheetNames ?? [],
-      skipsSheet: (sheet) => this.host.skipsSheet(sheet),
-      withSheet: (sheet, read) => {
-        this.searchedWorkbook = this.host.workbook();
-        return this.host.withSheet(sheet, read);
-      },
-      reachable: (worksheet, area) => this.host.reachable(worksheet, area),
-      redraw: () => this.updateOverlay(),
-      reveal: async (sheet, area) => {
-        await this.host.revealCells(sheet, area, this.beginActivation().signal);
-        this.updateOverlay();
-      },
-      clientRects: (sheet, area) => this.clientRects(sheet, area),
-    });
+    return createXlsxMarkSession(this.controller, this);
   }
 
-  private clientRects(sheet: number, area: CellBounds): DOMRect[] {
+  /** Run `read` with a sheet that marks are on, as the viewer shows it. */
+  withSheet(sheet: number, read: (worksheet: Worksheet) => void): Promise<void> {
+    this.searchedWorkbook = this.host.workbook();
+    return this.host.withSheet(sheet, read);
+  }
+
+  /** Bring cells into view, unless another navigation replaces this one. */
+  async reveal(sheet: number, area: CellBounds): Promise<void> {
+    await this.host.revealCells(sheet, area, this.beginActivation().signal);
+    this.updateOverlay();
+  }
+
+  /** Where the panes show some cells now. */
+  clientRects(sheet: number, area: CellBounds): DOMRect[] {
     const ws = this.host.worksheet();
     if (!ws || sheet !== this.host.currentSheet()) return [];
     const { canvasArea } = this.host;

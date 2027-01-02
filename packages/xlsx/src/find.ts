@@ -112,8 +112,8 @@ export interface XlsxResolvedMatch {
   text: string;
   term: number;
   color?: string;
-  /** For a mark: its index, and the cells that its box goes around. */
-  mark?: { index: number; area: CellBounds };
+  /** For a mark, whose index is the `term`: the cells that its box goes around. */
+  area?: CellBounds;
 }
 
 /** One matched cell to box. */
@@ -125,6 +125,10 @@ export interface XlsxCellHighlight {
   color?: string;
   /** The marked cells, of which `row` and `col` are the first. */
   area?: CellBounds;
+}
+
+export function cellLocation(sheet: number, sheetName: string, row: number, col: number): XlsxMatchLocation {
+  return { sheet, sheetName, ref: formatA1(row, col), row, col };
 }
 
 export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchLocation, XlsxPlace> {
@@ -151,10 +155,10 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
     return this._paintOrder((matches, active, out) => {
       let last: XlsxCellHighlight | undefined;
       for (let i = 0; i < matches.length; i++) {
-        const { sheet: on, row, col, color, mark } = matches[i];
+        const { sheet: on, row, col, color, area, term } = matches[i];
         if (on !== sheet) continue;
-        if (mark) {
-          out.push(withFindColor({ row, col, area: mark.area, active: mark.index === active }, color));
+        if (area) {
+          out.push(withFindColor({ row, col, area, active: term === active }, color));
           continue;
         }
         // A cell's matches are consecutive.
@@ -171,14 +175,7 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
 
   private _locationAt(index: number): XlsxMatchLocation | null {
     const m = this._matches[index];
-    if (!m) return null;
-    return {
-      sheet: m.sheet,
-      sheetName: m.sheetName,
-      ref: formatA1(m.row, m.col),
-      row: m.row,
-      col: m.col,
-    };
+    return m ? cellLocation(m.sheet, m.sheetName, m.row, m.col) : null;
   }
 
   /** Run a fresh query across every sheet, resetting the cursor. Matches are in

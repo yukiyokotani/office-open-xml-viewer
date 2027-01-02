@@ -1584,6 +1584,32 @@ export interface LoadSignalOptions {
     readonly signal?: AbortSignal;
 }
 const loadXlsxViewerSource: unique symbol;
+export interface Mark<Place> {
+    place: Place;
+    color?: string | null;
+}
+export interface MarkBox {
+    index: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+export interface MarkMatch<Place, Loc> {
+    markIndex: number;
+    place: Place;
+    status: MarkStatus;
+    location?: Loc;
+    boxes?: readonly MarkBox[];
+}
+export interface MarkSession<Place, Loc> {
+    show(marks: readonly (Place | Mark<Place>)[]): Promise<MarkMatch<Place, Loc>[]>;
+    reveal(markIndex: number): Promise<MarkMatch<Place, Loc> | null>;
+    getClientRects(markIndex: number): DOMRect[];
+    clear(): void;
+    dispose(): void;
+}
+export type MarkStatus = 'shown' | 'not-drawn' | 'not-found' | 'ambiguous';
 export interface MathAccent {
     kind: 'accent';
     char: string;
@@ -2726,12 +2752,17 @@ export interface XlsxMatchLocation {
     col: number;
 }
 export type XlsxPartFailure = XlsxSheetPartFailure | XlsxWorkbookPartFailure;
+export interface XlsxPlace {
+    sheet: string;
+    ref: string;
+}
 export interface XlsxRangeSelectionContext {
     readonly format: 'xlsx';
     readonly kind: 'range';
     readonly sheetIndex: number;
     readonly sheetName: string;
     readonly selection: XlsxSelectionState;
+    readonly places: readonly XlsxPlace[];
     readonly coordinateCountUpperBound: number;
     readonly cells: readonly XlsxSelectionContextCell[];
     readonly truncated: boolean;
@@ -2858,11 +2889,12 @@ export class XlsxSheetViewer implements ZoomableViewer {
     setHiddenSheetMode(mode: HiddenSheetMode): Promise<void>;
     get hiddenSheetMode(): HiddenSheetMode;
     get visibleSheetCount(): number;
-    findText(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<XlsxMatchLocation>[]>;
-    findNext(): Promise<FindMatch<XlsxMatchLocation> | null>;
-    findPrev(): Promise<FindMatch<XlsxMatchLocation> | null>;
+    findText(query: FindQuery, options?: FindMatchesOptions): Promise<FindMatch<XlsxMatchLocation, XlsxPlace>[]>;
+    findNext(): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null>;
+    findPrev(): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null>;
     clearFind(): void;
-    createFindSession(): FindSession<XlsxMatchLocation>;
+    createFindSession(): FindSession<XlsxMatchLocation, XlsxPlace>;
+    createMarkSession(): MarkSession<XlsxPlace, XlsxMatchLocation>;
     getResourceMetrics(): Promise<OoxmlResourceMetrics>;
     destroy(): void;
     private __privatePresence;
@@ -2937,11 +2969,12 @@ class XlsxViewerEngine implements ZoomableViewer {
     get hiddenSheetMode(): HiddenSheetMode;
     get visibleSheetCount(): number;
     copySelection(): Promise<XlsxCopyResult>;
-    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<XlsxMatchLocation>[]>;
-    findNext(): Promise<FindMatch<XlsxMatchLocation> | null>;
-    findPrev(): Promise<FindMatch<XlsxMatchLocation> | null>;
+    findText(query: FindQuery, opts?: FindMatchesOptions): Promise<FindMatch<XlsxMatchLocation, XlsxPlace>[]>;
+    findNext(): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null>;
+    findPrev(): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null>;
     clearFind(): void;
-    createFindSession(): FindSession<XlsxMatchLocation>;
+    createFindSession(): FindSession<XlsxMatchLocation, XlsxPlace>;
+    createMarkSession(): MarkSession<XlsxPlace, XlsxMatchLocation>;
     setScale(scale: number): void;
     getScale(): number;
     zoomIn(): void;

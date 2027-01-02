@@ -2259,12 +2259,12 @@ class XlsxViewerEngine implements ZoomableViewer {
 
   /** Run `read` with a sheet as this viewer shows it: with its resized and
    *  hidden rows and columns. */
-  private async withSheetView<T>(index: number, read: (worksheet: Worksheet) => T): Promise<T> {
+  private async withSheetView(index: number, read: (worksheet: Worksheet) => void): Promise<void> {
     const lease = await acquireXlsxWorksheet(this.workbook, index);
     try {
       const view = this.createVisibleSheetView(lease.worksheet);
       this.viewEdits.restoreSheetViewState(index, view);
-      return read(view);
+      read(view);
     } finally {
       lease.release();
     }

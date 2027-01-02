@@ -58,6 +58,7 @@ const formats = [
   },
   {
     label: 'XLSX',
+    place: 'XlsxPlace',
     baseline: 'packages/xlsx/api/public-api-baseline.d.ts',
     engine: 'XlsxWorkbook',
     borrowedOption: 'workbook',
