@@ -866,8 +866,8 @@ impl LayoutPlaceholders {
         })
     }
 
-    /// Whether the layout slot and its master placeholder exist and state no
-    /// geometry. PowerPoint draws no outline on a slide placeholder that states
+    /// Whether the layout slot states no geometry and neither does the master
+    /// placeholder of its type, which has to exist. PowerPoint draws no outline on a slide placeholder that states
     /// none either, even with an `a:ln` of its own; its text stays (corpus
     /// specimen pptx-034, Windows and Mac). A type that the master lacks, such
     /// as `pic` or `chart`, was not measured and keeps its outline.

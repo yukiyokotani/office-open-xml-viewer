@@ -285,8 +285,9 @@ function* paintBarChart(
   const catNumericAt = (index: number): boolean | undefined => categoryNumericAt(cats, catsNumeric, index);
   const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
   // Series on the chart's category axis whose own list differs from that axis.
-  // Every point label of such a series has the text and the format of the axis
-  // (Excel's PDFs for Windows and Mac, corpus specimen xlsx-018, sheet 4).
+  // Every point label of such a series has the text of the axis (Excel's PDFs
+  // for Windows and Mac, corpus specimen xlsx-018, sheet 4). The specimen has no
+  // number format; that the text comes in the format of the axis is not measured.
   const namedByAxis = new Set(chartModelIsChartEx(chart) ? [] : chart.series.filter(series =>
     !isSecondarySeries(series) && series.categories?.some((label, index) => label !== cats[index])));
   // Another point label's category: the series' own entry, else the chart's,
