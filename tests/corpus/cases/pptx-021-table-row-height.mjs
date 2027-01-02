@@ -283,6 +283,10 @@ const EQUATION = `<a:p><mc:AlternateContent xmlns:mc="${MC}"><mc:Choice xmlns:a1
 const WARP = '<a:bodyPr><a:prstTxWarp prst="textInflate"><a:avLst/></a:prstTxWarp></a:bodyPr>';
 const COLUMNS = `<a:bodyPr${attrs({ lIns: 0, tIns: 0, rIns: 0, bIns: 0, numCol: 2, spcCol: PPTX.GUTTER })}/>`;
 const SHRINK = '<a:bodyPr><a:normAutofit fontScale="50000"/></a:bodyPr>';
+// The reference PDFs (Windows and Mac) record W1 24, 24, 24 pt, flat text, and W3
+// 24, 72, 24 pt, text at 20 pt: PowerPoint ignores the warp and the autofit of a
+// cell, and so does the viewer. The slide still says otherwise; its text changes
+// with the next export of the PDFs, which are bound to the bytes of the file.
 const slideOther = () => [
   head(8, 'Row height: other earlier-rule cells', [
     'Verify: warped, shrink-to-fit and equation cells keep the authored 24 pt rows in the viewer. W2: a table cell',

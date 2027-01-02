@@ -1,5 +1,6 @@
 //! SmartArt fallback: render a diagram from its data model when PowerPoint did
-//! **not** persist a prebaked drawing part (`drawingN.xml` / `dsp:spTree`).
+//! **not** persist a prebaked drawing part (`drawingN.xml` / `dsp:spTree`), or
+//! the part holds no shape.
 //!
 //! The canonical path (`shape::parse_smartart_drawing`) replays the cached
 //! `dsp:spTree` that Office bakes next to the data. Some producers — and any
@@ -29,7 +30,8 @@
 //!   shape filling the frame, paragraphs = nodes in tree order, `lvl` = depth.
 //! * **S (placeholder):** the data part is readable but yields no displayable
 //!   text (no `ptLst`, or only structural/empty points) → a bordered box with
-//!   a "SmartArt" label, so a readable-but-empty diagram is still visible.
+//!   a "SmartArt" label, so a readable-but-empty diagram is still visible. Only
+//!   without a drawing part: an empty one says that nothing is to be seen.
 //!
 //! A missing `r:dm` relationship, a missing data part, or unparsable XML emits
 //! **nothing** (same as before this fallback existed): a broken reference is
@@ -126,7 +128,11 @@ fn walk(
 /// read/parsed — the caller then leaves the frame empty exactly as before, so
 /// a non-diagram graphicData or a broken rel is never turned into output.
 ///
-/// Returns `true` when it produced at least one element.
+/// `placeholder` allows the S stage. Returns `true` when it produced at least one
+/// element.
+// The frame, the relationship context, the archive and the output are
+// independent inputs of one call.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_smartart_fallback(
     dm_rid: &str,
     gf_xfrm: &Transform,
@@ -135,6 +141,7 @@ pub(crate) fn emit_smartart_fallback(
     theme: &HashMap<String, String>,
     zip: &mut PptxZip,
     out: &mut Vec<SlideElement>,
+    placeholder: bool,
 ) -> bool {
     let Some(data_target) = rels.get(dm_rid) else {
         return false;
@@ -154,7 +161,7 @@ pub(crate) fn emit_smartart_fallback(
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "ptLst")
     else {
-        return emit_placeholder(gf_xfrm, out);
+        return placeholder && emit_placeholder(gf_xfrm, out);
     };
     let mut points: HashMap<String, roxmltree::Node> = HashMap::new();
     let mut doc_root_id: Option<String> = None;
@@ -249,7 +256,7 @@ pub(crate) fn emit_smartart_fallback(
     }
 
     if paragraphs.is_empty() {
-        return emit_placeholder(gf_xfrm, out);
+        return placeholder && emit_placeholder(gf_xfrm, out);
     }
 
     // M stage: one synthetic bulleted-list shape filling the graphicFrame box.
@@ -672,6 +679,7 @@ mod tests {
             &theme,
             &mut zip,
             &mut out,
+            true,
         );
         assert!(produced);
         assert_eq!(out.len(), 1, "one synthetic text-list shape");
@@ -736,6 +744,7 @@ mod tests {
             &theme,
             &mut zip,
             &mut out,
+            true,
         );
         let SlideElement::Shape(shape) = &out[0] else {
             panic!("expected a shape");
@@ -788,6 +797,7 @@ mod tests {
             &theme,
             &mut zip,
             &mut out,
+            true,
         );
         let SlideElement::Shape(shape) = &out[0] else {
             panic!("expected a shape");
@@ -826,6 +836,7 @@ mod tests {
             &theme,
             &mut zip,
             &mut out,
+            true,
         );
         let SlideElement::Shape(shape) = &out[0] else {
             panic!("expected a shape");
@@ -867,6 +878,7 @@ mod tests {
             &theme,
             &mut zip,
             &mut out,
+            true,
         );
         assert!(produced);
         let SlideElement::Shape(shape) = &out[0] else {
@@ -897,6 +909,7 @@ mod tests {
             &theme,
             &mut zip,
             &mut out,
+            true,
         );
         assert!(!produced);
         assert!(out.is_empty());

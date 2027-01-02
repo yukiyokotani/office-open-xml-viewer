@@ -281,7 +281,7 @@ fn preset_dash(line: &LineProperties) -> Option<String> {
     }
 }
 
-pub(crate) fn custom_dash(line: &LineProperties) -> Vec<StrokeDashSegment> {
+fn custom_dash(line: &LineProperties) -> Vec<StrokeDashSegment> {
     match line.dash.as_ref() {
         Some(LineDash::Custom(stops)) => stops
             .iter()
@@ -294,7 +294,7 @@ pub(crate) fn custom_dash(line: &LineProperties) -> Vec<StrokeDashSegment> {
     }
 }
 
-pub(crate) fn line_join(line: &LineProperties) -> (Option<String>, Option<f64>) {
+fn line_join(line: &LineProperties) -> (Option<String>, Option<f64>) {
     match line.join.as_ref() {
         Some(LineJoin::Round) => (Some("round".to_owned()), None),
         Some(LineJoin::Bevel) => (Some("bevel".to_owned()), None),

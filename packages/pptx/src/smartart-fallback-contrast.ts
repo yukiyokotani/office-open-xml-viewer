@@ -1,7 +1,7 @@
 // Contrast-aware default text colour for the synthetic SmartArt fallback
 // (issue #805).
 //
-// When a pptx stores no prebaked SmartArt drawing part, the Rust parser
+// When a pptx stores no prebaked SmartArt drawing, the Rust parser
 // (`smartart_fallback.rs`) synthesizes a bulleted-list shape from the diagram
 // data model (`ppt/diagrams/dataN.xml`). That data model rarely carries run
 // colours — the real colours live in `colors*.xml` / `quickStyle*.xml`, which
