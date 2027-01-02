@@ -95,16 +95,16 @@ export interface StackedLayoutOptions<T, G extends StackedGlyph<T> = StackedGlyp
   sameStyle?(a: T, b: T): boolean;
 }
 
-/** A host glyph with its place: column axis x and the top of its cell. */
-export type StackedPlacedGlyph<G> = G & { axisX: number; cellTop: number; column: number };
+/** A host glyph with its place: column axis x and the top of its cell.
+ * `afterGap`: its text does not go on from the glyph before: a paragraph or
+ * break ends there, or a tab, an object or a dropped space stands between. */
+export type StackedPlacedGlyph<G> = G & { axisX: number; cellTop: number; column: number; afterGap?: true };
 
 export interface StackedColumn {
   axisX: number;
   /** Natural thickness (largest cell). */
   thickness: number;
   paragraph: number;
-  /** A manual line break ends the column before this one. */
-  afterBreak?: true;
   /** Start of an authored first-column marker, after indent and alignment. */
   prefixTop?: number;
 }
@@ -117,7 +117,7 @@ export interface StackedLayout<G> {
 }
 
 interface Line<G> {
-  glyphs: G[];
+  glyphs: (G & { afterGap?: true })[];
   paragraph: number;
   lastInParagraph: boolean;
   endsWithBreak: boolean;
@@ -156,8 +156,15 @@ export function layoutStackedText<T, G extends StackedGlyph<T> = StackedGlyph<T>
       eastAsianLineBreak: para.eastAsianLineBreak,
     });
     const paraLines: Line<G>[] = broken.map((line, i) => {
-      const glyphs = line.segments.flatMap((seg) => {
-        if (seg.type === 'text') return options.glyphs(seg.text, seg.style);
+      let gap = i === 0 || !broken[i - 1].continues;
+      const glyphs = line.segments.flatMap((seg): Line<G>['glyphs'] => {
+        if (seg.type === 'text') {
+          const text = options.glyphs(seg.text, seg.style);
+          if (!gap || text.length === 0) return text;
+          gap = false;
+          return [{ ...text[0], afterGap: true }, ...text.slice(1)];
+        }
+        gap = true;
         if (seg.type === 'object') {
           if (!options.objectGlyph) throw new Error('Stacked inline objects require a host object adapter');
           const glyph = options.objectGlyph(seg);
@@ -278,7 +285,6 @@ export function layoutStackedText<T, G extends StackedGlyph<T> = StackedGlyph<T>
       start = columnTop + extra;
     }
     columns.push({ axisX, thickness: line.thickness, paragraph: line.paragraph,
-      ...(lines[column - 1]?.endsWithBreak ? { afterBreak: true as const } : {}),
       ...(prefix ? { prefixTop: start - prefixAdvance } : {}),
     });
     let y = start;

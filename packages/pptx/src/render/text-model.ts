@@ -116,6 +116,8 @@ export interface LayoutLine {
    *  left-aligned, not stretched — like the paragraph's last line (§20.1.10.59).
    *  `dist`/`thaiDist` still fill every line, including these. */
   endsWithBreak?: boolean;
+  /** The text goes on in the next line (DrawingMlBrokenLine). */
+  continues?: true;
   /** The a:br / endParaRPr marks that size this line with text (see
    * `followingMark`). They take part in the line metrics only: they draw
    * nothing and are not layout pieces. */

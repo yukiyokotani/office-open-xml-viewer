@@ -90,6 +90,18 @@ describe('find sessions over one document', () => {
     expect(root.anyEngaged).toBe(true);
   });
 
+  it('drops the geometry that a failed search leaves behind', async () => {
+    const root = new UnitFindController(() => 2, async (unit): Promise<{ text: string }[]> => {
+      if (unit === 1) throw new Error('no runs');
+      return [{ text: 'alpha' }];
+    }, (unit) => ({ unit }));
+    const pending = root.find('alpha');
+    // A mounted unit renders while the search runs.
+    root.setUnitRuns(0, [{ text: 'alpha' }]);
+    await expect(pending).rejects.toThrow('no runs');
+    expect(root.unitRuns(0)).toBeUndefined();
+  });
+
   it('paints no active match once the session that moved last searched again', async () => {
     const root = over(collected(), 1);
     const created = root.fork();

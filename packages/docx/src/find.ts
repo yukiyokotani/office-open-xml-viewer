@@ -37,9 +37,10 @@ function lineOffset(before: DocxTextRunInfo, after: DocxTextRunInfo): { along: n
 /** Whether a word may run from one run into the next. The index joins a page's
  * runs without a separator, so a paragraph end, a tab, an inline object, a
  * list label (text of no source run), a note's number and a manual line break
- * between them each end a word here. A word that layout wrapped or hyphenated
- * goes on: both of its parts come from one source run or from two that follow
- * each other, where a manual break is a source run between them. So does one
+ * between them each end a word here. A word that layout wrapped goes on: both of
+ * its parts come from one source run or from two that follow each other, where
+ * a manual break is a source run between them. (An authored soft hyphen or a
+ * hidden deletion is one too, so a word wrapped right there ends.) So does one
  * that a paragraph without an end of its own (a deleted paragraph mark, a
  * dropped capital) shares with the paragraph it abuts on the line. */
 function runsAdjoin(runs: InternalDocxTextRunInfo[], left: number, right: number): boolean {

@@ -172,8 +172,8 @@ export interface PptxTextRunInfo {
 /** `__upright`: digits side by side across a line of turned text, which take
  *  `w` along it whatever their widths. Only the overlays read it.
  *  `__afterGap`: the text does not go on from the run before: a tab, an
- *  equation, a manual line break or a paragraph end stands between them. Only
- *  find reads it. */
+ *  equation, a manual line break, a paragraph end or a space that wrapping
+ *  dropped stands between them. Only find reads it. */
 export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true; __afterGap?: true }>;
 
 export type TextRunCallback = (run: PptxTextRunInfo) => void;

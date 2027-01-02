@@ -25,8 +25,9 @@ function matchStaysWithinSearchContainer(runs: PptxTextRunInfo[], slices: TextMa
 }
 
 /** Whether a word may run from one run into the next: the renderer marks the
- * runs that a tab, an equation, a manual line break or a paragraph end
- * separates from the text before. An automatic wrap does not end a word. */
+ * runs that a tab, an equation, a manual line break, a paragraph end or a
+ * space that wrapping dropped separates from the text before. An automatic wrap
+ * inside a word does not end it. */
 function runsAdjoin(runs: InternalTextRunInfo[], left: number, right: number): boolean {
   return !runs[right].__afterGap && sameSearchContainer(runs[left], runs[right]);
 }

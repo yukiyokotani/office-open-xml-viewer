@@ -1657,12 +1657,10 @@ export function renderTextBody(
     }
 
     const segCount = segs.length;
-    // Text goes on over an automatic wrap only. (The runs of a line with a
+    // Text goes on only where an automatic wrap drops no space. (The runs of a line with a
     // right-to-left part are listed as they stand, so its first is not where
     // the text before it goes on.)
-    const before = allLines[entryIdx - 1];
-    afterGap ||= before !== undefined
-      && (before.para !== entry.para || before.line.endsWithBreak === true || visual !== null);
+    afterGap ||= entryIdx > 0 && (!allLines[entryIdx - 1].line.continues || visual !== null);
     for (let vi = 0; vi < segCount; vi++) {
       const li = visual ? visual.order[vi] : vi;
       const seg = segs[li];

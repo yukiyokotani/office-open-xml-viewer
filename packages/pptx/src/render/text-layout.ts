@@ -931,6 +931,7 @@ export function layoutParagraph(
       segments: [...content, ...(!hasText && breakStyle ? [{ ...breakStyle, text: '' }] : [])],
       ...(metricMarks.length > 0 ? { metricMarks } : {}),
       ...(line.endsWithBreak ? { endsWithBreak: true } : {}),
+      ...(line.continues ? { continues: true } : {}),
     };
   });
 }

@@ -31,6 +31,9 @@ export interface DrawingMlBrokenLine<T> {
   width: number;
   /** The line ended at an authored `<a:br>` or LF, not a soft wrap. */
   endsWithBreak?: boolean;
+  /** The text goes on in the next line: a soft wrap between two characters,
+   * with no space dropped there and no tab or object beside it. */
+  continues?: true;
   /**
    * Indexes of input text runs that paint nothing (empty, or only trimmed or
    * wrapped spaces) but sit on this line. Their run properties (for example
@@ -1087,6 +1090,9 @@ export function breakDrawingMlText<T>(
       markLine(start, split);
       start = split;
       while (start < end && isSpace(atoms[start])) start++;
+      if (start === split && atoms[split - 1].type === 'text' && atoms[split]?.type === 'text') {
+        lines[lines.length - 1].continues = true;
+      }
     }
   }
 

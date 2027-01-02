@@ -272,6 +272,14 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
       ['a paragraph and a manual break of stacked text, not at a wrap',
         sp(2, `<a:p>${ar('AB')}<a:br/>${ar('CD')}</a:p><a:p>${ar('EFGHIJKLMNOP')}</a:p>`, STACKED),
         ['AB', 'CD', 'EFGHIJKLMNOP'], ['abcd', 'cdefghijklmnop', 'E', 'P']],
+      // Wrapping drops the space that no longer fits. Some widths do that here.
+      ...[1000000, 1200000, 1400000, 1600000, 1800000, 2400000].map((cx) => [
+        `a wrap between words in a shape of ${cx}`,
+        sp(2, `<a:p>${ar('one two three four five six seven eight nine ten')}</a:p>`, '<a:bodyPr/>', cx),
+        'one two three four five six seven eight nine ten'.split(' '), ['onetwo', 'threefour', 'fivesix']] as const),
+      ...['ABC DEF GHI', 'ABCDEF GHI', 'AB\tCD', 'A\tB'].map((text) => [
+        `a space or a tab of stacked text: ${JSON.stringify(text)}`,
+        sp(2, `<a:p>${ar(text)}</a:p>`, STACKED), text.split(/\s/), [text.replace(/\s/g, '')]] as const),
     ])('ends a whole word at %s', async (_where, shapes, words, parts) => {
       const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
       const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';

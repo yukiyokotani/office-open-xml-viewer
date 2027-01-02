@@ -296,7 +296,7 @@ const scrollZoomMethods = (unit: 'page' | 'slide'): ApiMethod[] => [
   { sig: 'fitPage(): void', desc: `Zoom so a whole ${unit} fits inside the container.` },
 ];
 
-const XLSX_FIND_NOTE = ' With several terms, the matches of a cell come from the first of its texts (the full number, then the shorter forms a narrow cell can show) that has any match: for 0.6666666666 shown as 0.67, `["0.67", "0.6"]` finds only 0.6.';
+const XLSX_FIND_NOTE = ' With several terms, the matches of each term in a cell come from the first of the cell\'s texts (the full number, then the shorter forms a narrow cell can show) that has any: for 0.6666666666 shown as 0.67, `["0.67", "0.6"]` finds both.';
 
 // Shared find methods (IX2) — identical shape across all three viewers; only the
 // match location type differs (docx page / pptx slide / xlsx sheet+cell).
