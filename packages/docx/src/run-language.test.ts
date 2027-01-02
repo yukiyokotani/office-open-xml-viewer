@@ -810,6 +810,25 @@ describe('linear and allocation-free paths around language ranges', () => {
     expect(work(20_000)).toBeLessThan(work(5_000) * 5);
   });
 
+  it('tells where the letters of joined Arabic words end as drawn', () => {
+    // A letter is 20 wide at the end of a word and 5 before one that it joins to.
+    const advance = (text: string) => [...text].reduce((total, letter, index) =>
+      total + (letter === ' ' ? 3 : text[index + 1] !== undefined && text[index + 1] !== ' ' ? 5 : 20), 0);
+    const text = '\u0628\u0628\u0628 '.repeat(500);
+    const exact = advance(text);
+    const span = { text, start: 0, end: text.length, advancePt: exact, fontRoute: {},
+      font: { weight: 400, style: 'normal' } } as unknown as TextShapeSpan;
+    const shifts = new Map<number, number>();
+    const prefix = contextualPrefixReader({ text, fontSizePt: 10, fonts: {} }, [span], exact,
+      request => ({ advancePt: advance(request.text), ascentPt: 8, descentPt: 2 }), undefined, shifts);
+    for (let word = 0; word < 500; word += 1) {
+      const ends = [0, 1, 2, 3, 4].map(letter => word * 4 + letter);
+      // Lines are fitted with the prefixes as cut.
+      expect(ends.map(end => prefix(end) - word * 33)).toEqual([0, 20, 25, 30, 33]);
+      expect(ends.map(end => prefix(end) - word * 33 + (shifts.get(end) ?? 0))).toEqual([0, 5, 10, 30, 33]);
+    }
+  });
+
   it('builds untagged requests without language keys and shapes them without a Han table', () => {
     const text = createTextLayoutService({
       fonts: createFontResolver([{ requestedFamily: 'Face', resolvedFamily: 'Face', source: 'local' }]),

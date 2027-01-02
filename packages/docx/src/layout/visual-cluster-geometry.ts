@@ -237,6 +237,24 @@ export interface ClusterBox {
   readonly glyphCrossWidthPt?: number;
 }
 
+/** `placement` with the letters of its joined words where paint draws them
+ * (joinedShiftPt), for readers that look text up by position. Two letters that
+ * separate operations draw are not joined in paint, and keep their pens. */
+export function joinedPlacement<T extends ClusteredText>(placement: T): T {
+  const { clusters } = placement;
+  const shifts = clusters.map(({ joinedShiftPt, range }) => joinedShiftPt
+    && operationAt(placement, range.start)?.range.start !== range.start ? joinedShiftPt : 0);
+  if (!shifts.some((shiftPt) => shiftPt !== 0)) return placement;
+  return { ...placement, clusters: clusters.map((cluster, index) => {
+    const shiftPt = shifts[index]!;
+    const widerPt = (shifts[index + 1] ?? 0) - shiftPt;
+    return { ...cluster, joinedShiftPt: undefined,
+      offset: { ...cluster.offset, xPt: cluster.offset.xPt + shiftPt },
+      advancePt: cluster.advancePt + widerPt,
+      ...(cluster.glyphAdvancePt !== undefined ? { glyphAdvancePt: cluster.glyphAdvancePt + widerPt } : {}) };
+  }) };
+}
+
 /** The painted boxes of `clusters[first, last)`, with text offsets from
  * `textStart` (clipped to `textEnd`) and positions from `originXPt`. */
 export function clusterBoxes(

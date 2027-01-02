@@ -26,6 +26,7 @@ describe('collectFontDemandScalars', () => {
     // Arabic letters demand the presentation forms a fallback shaper substitutes, ligatures only with all their letters.
     const arabic = new Set(collectFontDemandScalars(['بلا'], { budget: BUDGET }) as number[]);
     for (const cp of [0xfe8f, 0xfe90, 0xfe91, 0xfe92, 0xfedd, 0xfe8d, 0xfefb, 0xfefc]) expect(arabic.has(cp), cp.toString(16)).toBe(true);
+    expect(arabic.has(0x640)).toBe(true); // what parts of a joined word are measured with
     expect(arabic.has(0xfef5)).toBe(false); // lam with alef madda: no madda demanded
     // A letter with a compatibility decomposition: U+0677 = U+06C7 U+0674, isolated form U+FBDD.
     expect(collectFontDemandScalars(['\u0677'], { budget: BUDGET })).toContain(0xfbdd);

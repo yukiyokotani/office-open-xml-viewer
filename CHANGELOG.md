@@ -58,6 +58,11 @@ the corresponding minor release.
   match could be lost. Matches now stay on their text, the active one too.
 - **PowerPoint: find in right-to-left text:** a match that is a part of a
   right-to-left word was highlighted at the other end of the word.
+- **Find in Arabic text:** the highlight of a match in Word and PowerPoint files
+  could be too wide or cover the next letters, because letters inside a joined word
+  were measured in the form that they have at its end.
+- **Word: selected right-to-left text:** the frame of a selected word with a space
+  after it stood one space too far left.
 - **PowerPoint: blank SmartArt:** a SmartArt graphic whose saved drawing holds no
   shape, as some producers write it, was drawn as nothing. Its text
   now shows as a list, as for SmartArt without a saved drawing (#3244, thanks to

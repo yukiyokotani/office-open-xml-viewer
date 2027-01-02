@@ -86,6 +86,15 @@ describe('buildDocxTextLayer (extracted from DocxViewer._buildTextLayer)', () =>
     expect(plain!.lang).toBeUndefined();
   });
 
+  it('sets a right-to-left run in its own direction', () => {
+    vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
+    const layer = makeEl('div');
+    buildDocxTextLayer(layer as unknown as HTMLDivElement, [run({ text: '\u05e9\u05dc ', direction: 'rtl' }), run({ text: 'x', direction: 'ltr' })], 700, 900);
+    const [right, left] = layer.children as unknown as Array<FakeEl & { dir?: string }>;
+    expect(right!.dir).toBe('rtl');
+    expect(left!.dir).toBeUndefined();
+  });
+
   it('lays one absolutely-positioned span per run with the shipped inline styles', () => {
     vi.stubGlobal('document', { createElement: (t: string) => makeEl(t) });
     const layer = makeEl('div');

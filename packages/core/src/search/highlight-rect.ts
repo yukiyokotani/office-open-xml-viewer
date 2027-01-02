@@ -1,3 +1,5 @@
+import { joinedPrefixAdvance } from '../text/joined-prefix';
+
 /**
  * Turn a matched run-slice (from {@link findMatches}) into the horizontal extent
  * of the highlight box within its run, using a caller-supplied text-measurer.
@@ -16,7 +18,8 @@
  * summing) is deliberate: it accounts for kerning between the run's leading
  * glyphs and keeps the highlight edges flush with where the canvas actually drew
  * those characters, exactly as the selection overlay relies on `measureText`
- * matching `fillText`.
+ * matching `fillText`. A prefix that ends inside a joined Arabic word is measured
+ * with the letter form that the word has there ({@link joinedPrefixAdvance}).
  *
  * @param runText   the full text of the run the slice belongs to.
  * @param start     slice start offset within `runText` (inclusive).
@@ -30,8 +33,9 @@ export function sliceHorizontalExtent(
   end: number,
   measure: (s: string) => number,
 ): { x: number; width: number } {
-  const x = start <= 0 ? 0 : measure(runText.slice(0, start));
-  const endX = end >= runText.length ? measure(runText) : measure(runText.slice(0, end));
+  const advance = (to: number) => joinedPrefixAdvance(runText, to, measure) ?? measure(runText.slice(0, to));
+  const x = start <= 0 ? 0 : advance(start);
+  const endX = advance(end);
   return { x, width: Math.max(0, endX - x) };
 }
 
