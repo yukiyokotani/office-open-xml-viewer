@@ -94,6 +94,7 @@ impl WorksheetCursor {
         shared_strings: Rc<[SharedString]>,
         theme_colors: Rc<[String]>,
         shared_formulas: SharedFormulas,
+        date1904: bool,
     ) -> Result<Self, String> {
         let entry = archive.active_operation()?.open_entry(part)?;
         let reporter = entry.limit_reporter()?;
@@ -104,6 +105,7 @@ impl WorksheetCursor {
             shared_strings,
             theme_colors,
             Some(shared_formulas),
+            date1904,
         );
         Ok(Self {
             projector: Some(projector),
@@ -264,6 +266,7 @@ impl XlsxZip {
                 shared_strings,
                 theme_colors,
                 None,
+                false,
             );
             match projector.next_item().map_err(|error| error.to_string())? {
                 WorksheetProjectorItem::Finished(projected) => {
@@ -298,6 +301,7 @@ impl XlsxZip {
             Rc::clone(&shared.shared_strings),
             Rc::clone(&shared.theme_colors),
             formulas,
+            shared.date1904,
         )
     }
 }
@@ -801,6 +805,7 @@ mod tests {
             Rc::from([]),
             Rc::from([]),
             SharedFormulas::default(),
+            false,
         )
     }
 

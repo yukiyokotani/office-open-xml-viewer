@@ -334,6 +334,10 @@ pub(crate) struct WorksheetReferenceSession {
     /// Chart source-linked number formats read the style of a reference's
     /// first cell; the value index above deliberately keeps no styles.
     pub(crate) chart_source_styles: crate::chart::ChartSourceStyleCache,
+    /// Workbook date system (`<workbookPr date1904>`, ECMA-376 §18.2.28),
+    /// threaded into cross-sheet `t="d"` parsing so source sheets match the
+    /// workbook epoch.
+    date1904: bool,
     /// Other-sheet indexes an earlier session of the same worksheet cursor
     /// built (#2138). A source part is immutable for the archive's lifetime,
     /// so its index is a function of the part alone: a lookup here replaces a
@@ -461,12 +465,19 @@ impl Default for WorksheetReferenceSession {
                 HardResourceLimitKind::WorksheetReferenceIndexStringBytes
                     .limit_usize(MAX_TOTAL_INDEXED_STRING_BYTES),
             chart_source_styles: Default::default(),
+            date1904: false,
             reusable_sources: HashMap::new(),
         }
     }
 }
 
 impl WorksheetReferenceSession {
+    pub(crate) fn for_date_system(date1904: bool) -> Self {
+        Self {
+            date1904,
+            ..Self::default()
+        }
+    }
     /// Move out the other-sheet indexes this session built and its chart
     /// source-style answers. The current sheet's entry is never exported: the
     /// preview resolves it without rows, the terminal with all of them.
@@ -559,6 +570,7 @@ impl WorksheetReferenceSession {
             shared_strings,
             max_cells,
             max_string_bytes,
+            self.date1904,
             &mut styles,
         );
         if let (LookupBuildResult::Built(_), Some(styles)) = (&result, styles) {
@@ -910,6 +922,7 @@ fn parse_package_worksheet_cells(
     shared_strings: &[SharedString],
     max_cells: usize,
     max_string_bytes: usize,
+    date1904: bool,
     styles: &mut Option<CellStyleRuns>,
 ) -> LookupBuildResult {
     #[cfg(test)]
@@ -920,7 +933,7 @@ fn parse_package_worksheet_cells(
     let Ok(entry) = operation.open_entry(part) else {
         return LookupBuildResult::Unavailable;
     };
-    let Ok(mut projector) = WorksheetRowProjector::cached_cells(entry) else {
+    let Ok(mut projector) = WorksheetRowProjector::cached_cells(entry, date1904) else {
         return LookupBuildResult::Unavailable;
     };
     let mut builder = WorksheetCellLookupBuilder::new(max_cells, max_string_bytes);
