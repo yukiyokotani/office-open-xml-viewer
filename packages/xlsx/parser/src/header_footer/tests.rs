@@ -1,5 +1,6 @@
 use super::*;
 use ooxml_common::blip::SrcRect;
+use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -25,7 +26,7 @@ fn load(header: &str, shapes: &str) -> HeaderFooter {
     let vml_rels = relationships(&[
         ("rId1", "image", "../media/image1.png"),
         ("rId2", "image", "../media/missing.png"),
-        ("rId3", "oleObject", "../media/image1.png"),
+        ("rId3", "oleObject", "../embeddings/object1.bin"),
     ]);
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (path, text) in [
@@ -33,6 +34,7 @@ fn load(header: &str, shapes: &str) -> HeaderFooter {
         ("xl/drawings/vmlDrawing2.vml", vml.as_str()),
         ("xl/drawings/_rels/vmlDrawing2.vml.rels", vml_rels.as_str()),
         ("xl/media/image1.png", "picture"),
+        ("xl/embeddings/object1.bin", "object"),
     ] {
         writer
             .start_file(path, zip::write::SimpleFileOptions::default())
@@ -69,7 +71,10 @@ const SIZE: &str = "position:absolute;width:60pt;height:0.5in";
 
 #[test]
 fn theme_codes_give_colours() {
-    let colors = load("&L&K01+000a&k04-050b&K00FF00c&K99+000d&K04+0é0&K04", "").theme_colors;
+    let colors: BTreeMap<_, _> = load("&L&K01+000a&k04-050b&K00FF00c&K99+000d&K04+0é0&K04", "")
+        .theme_colors
+        .into_iter()
+        .collect();
     // Theme 1 is the dark text colour, as in a cell.
     assert_eq!(colors.get("01+000").map(String::as_str), Some("#000000"));
     assert!(colors.contains_key("04-050"));
@@ -104,7 +109,7 @@ fn shapes_of_the_sections_give_pictures() {
         shape("RF", SIZE, r#"o:relid="rId3""#),
     ]
     .concat();
-    let pictures = load("&L&G", &shapes).pictures;
+    let pictures: BTreeMap<_, _> = load("&L&G", &shapes).pictures.into_iter().collect();
     assert_eq!(
         pictures.keys().collect::<Vec<_>>(),
         ["CFEVEN", "LH", "RHFIRST"]

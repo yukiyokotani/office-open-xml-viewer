@@ -98,7 +98,24 @@ pub(crate) fn parse_print_settings(root: Node) -> Option<PrintSettings> {
             _ => {}
         }
     }
-    (settings != PrintSettings::default()).then_some(settings)
+    // Not by comparison with the default: that takes the code to compare every field.
+    let PrintSettings {
+        fit_to_page,
+        print_options,
+        page_margins,
+        page_setup,
+        row_breaks,
+        col_breaks,
+        header_footer,
+    } = &settings;
+    let empty = fit_to_page.is_none()
+        && print_options.is_none()
+        && page_margins.is_none()
+        && page_setup.is_none()
+        && row_breaks.is_empty()
+        && col_breaks.is_empty()
+        && header_footer.is_none();
+    (!empty).then_some(settings)
 }
 
 fn is_sheet_element(node: &Node) -> bool {

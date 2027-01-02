@@ -142,8 +142,18 @@ fn vml_ole_preview<'a>(
     Some((media_path, client_data))
 }
 
-/// Resolve the sheet's legacy VML drawing part (`<legacyDrawing r:id>`,
-/// §18.3.1.55 → the sheet rels `vmlDrawing` relationship), read it, and return
+/// The targets of the relationships of a part, by id.
+pub(crate) fn part_rels(archive: &mut crate::XlsxZip, part: &str) -> HashMap<String, String> {
+    part.rsplit_once('/')
+        .and_then(|(folder, file)| {
+            read_zip_string(archive, &format!("{folder}/_rels/{file}.rels")).ok()
+        })
+        .map(|xml| parse_rels_map(&xml))
+        .unwrap_or_default()
+}
+
+/// Resolve the sheet's legacy VML drawing part (`element` is `legacyDrawing`,
+/// §18.3.1.55, or `legacyDrawingHF`, §18.3.1.56 → the sheet rels `vmlDrawing` relationship), read it, and return
 /// its XML + its own rels map. Read once per sheet and only when there is at
 /// least one `<oleObject>` to place (so a comments-only sheet pays no extra zip
 /// read). `None` when there is no legacyDrawing, the part is missing, or it
@@ -151,15 +161,16 @@ fn vml_ole_preview<'a>(
 /// by producer; either way it is well-formed XML, so roxmltree parses it as-is
 /// (the declaration-less case is verified against real Excel output — see the
 /// `roxmltree_parses_declarationless_vml` test); no preprocessing is needed.
-fn load_legacy_vml_drawing(
+pub(crate) fn load_legacy_vml_drawing(
     doc: &roxmltree::Document,
+    element: &str,
     sheet_rels: &HashMap<String, String>,
     sheet_path: &str,
     archive: &mut crate::XlsxZip,
 ) -> Option<(String, HashMap<String, String>, String)> {
     let legacy = doc
         .descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "legacyDrawing")?;
+        .find(|n| n.is_element() && n.tag_name().name() == element)?;
     let rid = attr_ns(
         &legacy,
         relationships::TRANSITIONAL,
@@ -169,13 +180,7 @@ fn load_legacy_vml_drawing(
     let target = sheet_rels.get(rid)?;
     let vml_path = resolve_zip_path(sheet_path, target); // e.g. xl/drawings/vmlDrawing1.vml
     let vml_xml = read_zip_string(archive, &vml_path).ok()?;
-    // Directory + file split for the VML part's own rels.
-    let (vml_part, vml_file) = vml_path.rsplit_once('/')?;
-    let vml_rels_path = format!("{vml_part}/_rels/{vml_file}.rels");
-    let vml_rels = read_zip_string(archive, &vml_rels_path)
-        .ok()
-        .map(|xml| parse_rels_map(&xml))
-        .unwrap_or_default();
+    let vml_rels = part_rels(archive, &vml_path);
     Some((vml_xml, vml_rels, vml_path))
 }
 
@@ -242,7 +247,7 @@ pub(crate) fn parse_ole_object_anchors(
     // Lazily load the sheet's legacy VML drawing (once) — only reached because
     // there is at least one oleObject to place. `vml` owns the XML string; the
     // parsed document borrows from it, so both live to the end of the function.
-    let vml = load_legacy_vml_drawing(&doc, sheet_rels, sheet_path, archive);
+    let vml = load_legacy_vml_drawing(&doc, "legacyDrawing", sheet_rels, sheet_path, archive);
     let vml_parsed = vml
         .as_ref()
         .and_then(|(xml, rels, dir)| parse_guarded(xml).ok().map(|d| (d, rels, dir)));
@@ -379,18 +384,11 @@ pub(crate) fn load_sheet_ole_images(
     sheet_path: &str, // e.g. "worksheets/sheet1.xml"
     sheet_xml: &str,
 ) -> Vec<ImageAnchor> {
-    let Some((sheet_dir, sheet_file)) = sheet_path.rsplit_once('/') else {
-        return Vec::new();
-    };
-    let sheet_rels_path = format!("xl/{}/_rels/{}.rels", sheet_dir, sheet_file);
-    let sheet_rels = read_zip_string(archive, &sheet_rels_path)
-        .ok()
-        .map(|xml| parse_rels_map(&xml))
-        .unwrap_or_default();
+    let source_part = format!("xl/{sheet_path}");
+    let sheet_rels = part_rels(archive, &source_part);
     if sheet_rels.is_empty() {
         return Vec::new();
     }
-    let source_part = format!("xl/{sheet_path}");
     parse_ole_object_anchors(sheet_xml, &sheet_rels, &source_part, archive)
 }
 

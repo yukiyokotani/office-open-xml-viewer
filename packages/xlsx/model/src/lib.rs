@@ -2165,13 +2165,34 @@ pub struct HeaderFooter {
     pub align_with_margins: Option<bool>,
     /// Colours (`#RRGGBB`) of the theme codes in the texts, by what follows `&K`
     /// (`04+039`). Internal channel to the renderer, not part of the public model type.
-    #[serde(rename = "__themeColors", skip_serializing_if = "BTreeMap::is_empty")]
-    pub theme_colors: BTreeMap<String, String>,
+    #[serde(
+        rename = "__themeColors",
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "as_map"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, String>"))]
+    pub theme_colors: Vec<(String, String)>,
     /// Pictures of the `&G` codes, by the id of their shape in the
     /// `legacyDrawingHF` part (§18.3.1.56): `L`, `C` or `R` for the section, `H` or `F`
     /// for header or footer, and nothing, `EVEN` or `FIRST`. Internal as above.
-    #[serde(rename = "__pictures", skip_serializing_if = "BTreeMap::is_empty")]
-    pub pictures: BTreeMap<String, HeaderFooterPicture>,
+    #[serde(
+        rename = "__pictures",
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "as_map"
+    )]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "BTreeMap<String, HeaderFooterPicture>")
+    )]
+    pub pictures: Vec<(String, HeaderFooterPicture)>,
+}
+
+/// Pairs on the wire as an object, without the code of a map for a few entries.
+fn as_map<T: Serialize, S: serde::Serializer>(
+    pairs: &[(String, T)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(pairs.iter().map(|(key, value)| (key, value)))
 }
 
 /// A picture of a header or footer. Its place follows from the text, not from its
