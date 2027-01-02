@@ -534,6 +534,27 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
     }
   });
 
+  // Excel's PDFs: 8 pt beside Arial and Noto Sans (xlsx-016, xlsx-020), 10 and 20 pt beside Arial.
+  it.each([[800, 4], [1000, 6], [2000, 12]])('cuts a marker beside %i text at %i pt whatever the height of the line', (legendFontSizeHpt, size) => {
+    for (const lineHeight of [1.15, 1.36]) {
+      const arcs: number[] = [];
+      const state: Record<string, unknown> = { font: '10px sans-serif' };
+      const calls: Record<string, unknown> = {
+        measureText: (text: string) => {
+          const px = Number(/([\d.]+)px/.exec(String(state.font))?.[1] ?? 10);
+          return { width: text.length * 6, fontBoundingBoxAscent: px * (lineHeight - 0.25), fontBoundingBoxDescent: px * 0.25 };
+        },
+        arc: (_x: number, _y: number, r: number) => { arcs.push(r); }, getLineDash: () => [],
+      };
+      const ctx = new Proxy(state, { get: (_, key: string) => calls[key] ?? state[key] ?? (() => {}) });
+      renderChart(ctx as unknown as CanvasRenderingContext2D, barModel({
+        chartType: 'line', legendPos: 'b', showLegend: true, legendFontSizeHpt,
+        series: [{ name: 'Revenue', color: '4f81bd', values: [], categories: ['A'], markerSymbol: 'circle', markerSize: 30, showMarker: true }],
+      }, []), RECT, PT_TO_PX);
+      expect(arcs.map(r => r * 2 / PT_TO_PX)).toEqual([expect.closeTo(size, 5)]);
+    }
+  });
+
   it('keeps marker-only keys of a narrow side legend at full size (r1)', () => {
     // 8 pt at 4/3: a 26 px column holds the 25.6 px line key but no text, so
     // each entry is 4 px tall. Marker keys keep their size.

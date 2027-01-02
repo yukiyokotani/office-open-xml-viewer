@@ -1091,6 +1091,8 @@ function officeLegendKey(
   return key;
 }
 
+const OFFICE_LEGEND_MARKER_EM = 0.6;
+
 /** Lay out the legend of a classic 2-D chart as Office does. */
 function measureOfficeLegend(
   ctx: CanvasRenderingContext2D,
@@ -1105,12 +1107,16 @@ function measureOfficeLegend(
   return {
     ...layoutClassicLegend(ctx, chart, texts, lineHeights, key, { w, h, titleH }, ptToPx),
     keyHeights: lineHeights.map(lineH => lineH * OFFICE_LEGEND_KEY_EM),
-    // Office cuts markers at 4, 6 and 12 pt beside 8, 10 and 20 pt Arial. A
-    // bubble has no size of its own and gets that of a filled key.
-    markerPts: entries.map((entry, index) => Math.min(
-      entry.marker?.sizePt ?? Infinity,
-      lineHeights[index] * (entry.marker?.sizePt == null ? OFFICE_LEGEND_KEY_EM : 0.5) / ptToPx,
-    )),
+    // Office cuts markers at 4, 6 and 12 pt beside 8, 10 and 20 pt Arial, and at
+    // 4 pt beside 8 pt Noto Sans with its taller line (corpus specimens xlsx-016
+    // and xlsx-020): whole points of 0.6 of the font size. A bubble has no size
+    // of its own and gets that of a filled key.
+    markerPts: entries.map((entry, index) => entry.marker?.sizePt == null
+      ? lineHeights[index] * OFFICE_LEGEND_KEY_EM / ptToPx
+      : Math.min(
+        entry.marker.sizePt,
+        Math.max(1, Math.floor(texts[index].fontPx / ptToPx * OFFICE_LEGEND_MARKER_EM + 1e-6)),
+      )),
   };
 }
 

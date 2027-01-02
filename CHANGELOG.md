@@ -63,6 +63,8 @@ the corresponding minor release.
   region, which keeps a region with a white value visible.
 - **Charts:** the side wall of 3-D pies and round columns no longer shows fine
   light lines between its facets.
+- **Charts:** markers in legend keys follow the size of the text, not the
+  height of its line, so they are no longer too large beside some fonts.
 
 ## 0.92.2 — 2027-01-02
 
