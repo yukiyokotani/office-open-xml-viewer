@@ -2105,8 +2105,23 @@ function* paginateBodyPassSteps(
     pageTables.released = key;
     throw new PinnedTablePageReplay();
   };
+  /** Whether a page or column break, and no text, follows the table of the
+   * live entry and the floating tables after it. Its anchor is unmeasured
+   * there, so a table placed from it does not move other columns. */
+  const breakFollowsTable = (entryIndex: number): boolean => {
+    for (let at = entryIndex + 1; at < input.sequence.length; at += 1) {
+      const entry = input.sequence[at]!;
+      if (entry.kind === 'authored-break') return true;
+      if (entry.kind === 'consume-source') continue;
+      if (entry.kind !== 'body-block') return false;
+      const { block } = entry;
+      if (block.kind === 'paragraph') return block.pageBreakBefore;
+      if (!block.textAnchoredFloatingTable && !block.pageOwnedFloatingTable) return false;
+    }
+    return false;
+  };
   /** The page-placed table that the flow just placed. */
-  const settlePlacedPageTable = (table: SourceRef): void => {
+  const settlePlacedPageTable = (table: SourceRef, entryIndex: number): void => {
     const key = sourceKey(table);
     const distances = placedTables.get(key);
     if (!distances || !canRecoverOnPage) return;
@@ -2128,7 +2143,7 @@ function* paginateBodyPassSteps(
       if (tables.moved.has(key)) releasePageTable(key);
       tables.moved.add(key);
     } else {
-      if (tables.dropped) return;
+      if (tables.dropped || (node.sectionFlowOwnership !== 'page' && breakFollowsTable(entryIndex))) return;
       const meets = ({ xPt, yPt, widthPt, heightPt }: LayoutRect): boolean => (
         yPt < box.yPt + box.heightPt + distances.bottomPt && yPt + heightPt > box.yPt - distances.topPt
         && xPt < box.xPt + box.widthPt + distances.rightPt && xPt + widthPt > box.xPt - distances.leftPt
@@ -7058,7 +7073,7 @@ function* paginateBodyPassSteps(
           if (pin) pin.consumed = true;
         }
         if (fragmentStartKey === tableFragmentStartKey(undefined)) {
-          settlePlacedPageTable(block.source);
+          settlePlacedPageTable(block.source, entryIndex);
           settlePlacedTextTable(block.source, acquired.nextCursor != null);
         }
         cursor = acquired.nextCursor ?? undefined;

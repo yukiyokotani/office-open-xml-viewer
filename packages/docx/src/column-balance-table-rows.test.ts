@@ -157,6 +157,26 @@ describe('table rows over balanced columns', () => {
     expect(text.some(({ x }) => x > 156 && x < 158)).toBe(page === 0);
   });
 
+  // Unmeasured: the table stays where its page has it, without a page more.
+  const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
+  const breakFirst = words(600, 90).replace('<w:r>', `${pageBreak}<w:r>`);
+  const breakBefore = words(600, 90).replace('<w:pPr>', '<w:pPr><w:pageBreakBefore/>');
+  const inColumnTwo = words(0, 300) + words(300, 300);
+  const underSection = words(0, 180) + sectionEnd(1) + words(180, 10);
+  it.each([
+    ['a break alone, second column', inColumnTwo, `<w:p>${pageBreak}</w:p>${words(600, 90)}`, 2],
+    ['a break and text, second column', inColumnTwo, breakFirst, 2],
+    ['page break before, second column', inColumnTwo, breakBefore, 2],
+    ['a break and text, under a section', underSection, breakFirst, 1],
+    ['page break before, under a section', underSection, breakBefore, 1],
+  ])('adds no page for a margin table whose anchor starts with a page break: %s', async (_, before, after, columns) => {
+    const { layout } = await lineStarts(before
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1200"') + after + sectionEnd(columns),
+    columns === 2 ? 'nextPage' : 'continuous');
+    const tables = layout.pages.map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length);
+    expect(tables).toEqual(columns === 2 ? [1, 0, 0] : [1, 0]);
+  });
+
   // Windows Word PDF, mode 15. The line that ends at the table's top stays.
   it('wraps the text of a section above around a margin table placed from its anchor', async () => {
     const { text, layout } = await lineStarts(words(0, 180) + sectionEnd(1) + words(180, 10)
