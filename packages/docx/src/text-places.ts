@@ -59,15 +59,16 @@ export function paragraphTextsOf(
 function textFrom({ source, paragraphId, __textFollows: follows }: PlacedRun, page: number): OpenText {
   const { story, storyInstance, path } = source!;
   const runs: OpenText['runs'] = [];
+  const indices = new Map<PlacedRun, number>();
   let write: ReturnType<typeof textQuoteWriter> | undefined;
   return {
     runs, starts: new Set(), page, block: 0,
     places: (slices) => {
       if (!write) {
         runs.sort((left, right) => left.block - right.block || left.start - right.start);
+        for (const [runIndex, { run }] of runs.entries()) indices.set(run, runIndex);
         write = textQuoteWriter(runs.map(({ run }) => run), follows === undefined);
       }
-      const indices = new Map(runs.map(({ run }, runIndex) => [run, runIndex]));
       return write(slices.map(({ run, start, end }) => ({ runIndex: indices.get(run)!, start, end }))).map((quote) => ({
         ...(paragraphId === undefined ? { source: { story, storyInstance, path: [...path] } }
           : { paragraphId, story: { story, storyInstance } }),

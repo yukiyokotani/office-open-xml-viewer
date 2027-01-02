@@ -137,6 +137,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     const lines = Array.from({ length: 16 }, () => '<w:r><w:br/></w:r>').join('');
     const body = `<w:p w14:paraId="00000001">${run('one two one two ')}${run('bold words', '<w:b/>')}${run(' that wrap after one line, and one two again')}</w:p>`
       + `<w:p>${run('ab ')}${run('\u05e9\u05dc\u05d5\u05dd', '<w:rtl/>')}${run(' cd last')}</w:p>`
+      + '<w:tbl><w:tblPr><w:tblW w:w="1700" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1700"/></w:tblGrid>'
+      + `<w:tr><w:tc><w:tcPr><w:tcW w:w="1700" w:type="dxa"/></w:tcPr><w:p w14:paraId="0000000C"><w:pPr><w:jc w:val="both"/></w:pPr>${run('cells can wrap their text as well you see')}</w:p></w:tc></w:tr></w:tbl>`
       + `<w:p w14:paraId="00000003">${run('start')}${lines}${run('end')}</w:p>`;
     const modes = [];
     for (const mode of ['main', 'worker'] as const) {
@@ -189,14 +191,14 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
           const marked = linesOf(places.flatMap((_, index) => session.getClientRects(index)));
           const wanted = linesOf(selected);
           return {
-            text: context.text, places, statuses: shown.map(({ status }) => status), lines: [marked.length, wanted.length],
+            text: context.text, hidden: host.querySelectorAll('[data-clipped-away]').length, places, statuses: shown.map(({ status }) => status), lines: [marked.length, wanted.length],
             off: Math.max(...marked.flat().map((value, index) => Math.abs(value - wanted.flat()[index]))),
           };
         };
         const placeOf = async (query: string) => (await viewer.findText(query)).map(({ place }) => place);
         await wait(() => spans().length > 4);
         const first = spans().find((span) => span.textContent!.includes('bold'))!.textContent!;
-        const trips = [await roundTrip('bold', first.indexOf('bold') + 1, 'bold', first.indexOf('bold') + 3), await roundTrip('bold', 0, 'last', 3)];
+        const trips = [await roundTrip('bold', first.indexOf('bold') + 1, 'bold', first.indexOf('bold') + 3), await roundTrip('bold', 0, 'last', 3), await roundTrip('cells', 0, 'see', 2)];
         const found = await placeOf('one two');
         viewer.clearFind();
         if (viewer instanceof api.DocxScrollViewer) {
@@ -224,8 +226,11 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     ]);
     expect(main.trips[0].places).toMatchObject([{ paragraphId: '00000001', quote: { text: 'ol' } }]);
     expect(main.trips[1].places.at(-1)).toMatchObject({ source: { ...story, path: [1] } });
+    // The spaces where it wraps hang out of the cell.
+    expect(main.trips[2].hidden).toBeGreaterThan(0);
+    expect(main.trips[2].places).toMatchObject([{ paragraphId: '0000000C', quote: { text: expect.stringMatching(/^cells can wrap their text as well/) } }]);
     if (name === 'DocxScrollViewer') {
-      expect(main.trips[2].places).toMatchObject([{ paragraphId: '00000003', quote: { text: 'arten', occurrence: 0 } }]);
+      expect(main.trips[3].places).toMatchObject([{ paragraphId: '00000003', quote: { text: 'arten', occurrence: 0 } }]);
       expect(main.end.places).toMatchObject([{ quote: { text: 'nd', occurrence: 0 } }]);
     } else {
       // The page before is not there to count from.

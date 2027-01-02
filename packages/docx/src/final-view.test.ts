@@ -28,6 +28,10 @@ import { prepareMathRuns } from './renderer.js';
 import { renderWorkerLayoutMeta } from './render-worker-metadata.js';
 import { paginateRenderWorkerDocumentProgressively } from './render-worker-progressive.js';
 import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
+import { containerText } from '@silurus/ooxml-core';
+import { placeLayoutAccess } from './place-layout-access.js';
+import { locateDocxPlaces } from './places.js';
+import { paragraphTextsOf } from './text-places.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import init, { DocxArchive } from './wasm/docx_parser.js';
 
@@ -865,5 +869,41 @@ describe('final view of deleted paragraph marks and rows', () => {
   it('keeps one source for a document without such a deletion', async () => {
     const { source } = await load(p(run('a') + deleted('b')) + p(run('c')));
     expect(finalViewSourceOf(source)).toBeUndefined();
+  });
+
+  it('names shown text by the paragraphs of the document', async () => {
+    const lines = '<w:r><w:br/></w:r>'.repeat(60);
+    for (const [body, pageCount, starts] of [
+      [p(run('one'), MARK) + p(run('one one')), 1, []],
+      // The joined paragraph goes on, the second paragraph only begins here.
+      [p(run('one') + lines, MARK) + p(run('one one')), 2, [1]],
+      [p(run('x'), MARK) + p(run('one') + lines + run('one'), MARK) + p(run('one')), 2, [2]],
+    ] as const) {
+      const { source } = await load(body);
+      const services = createLayoutServices(source, { measureContext: measureContext() });
+      retainRenderWorkerDocumentLayout(source, services, 0);
+      const view = { currentDate: 0, defaultCurrentDateMs: 0, showTrackedChanges: false };
+      const pages = Array.from({ length: pageCount }, (_, page) => [page, textRunsForSelectedPage(services, page, view)] as const);
+      const last = pages.slice(-1);
+      for (const shown of [pages, last]) {
+        const texts = paragraphTextsOf(shown);
+        for (const [page, runs] of shown) for (const [runIndex, each] of runs.entries()) {
+          const text = texts.get(each);
+          if (!text || each.source?.story !== 'body') continue;
+          for (const start of each.text.trimEnd().length > 2 ? [0, each.text.trimEnd().length - 2] : [0]) {
+            const [place, ...more] = text.places([{ run: each, start, end: start + 1 }]);
+            expect(more).toEqual([]);
+            const block = (each.source.path as readonly number[])[0];
+            const counted = shown === pages || pageCount === 1 || (starts as readonly number[]).includes(block);
+            expect(place.quote!.occurrence !== undefined).toBe(counted);
+            const [found] = locateDocxPlaces(services, view, { places: [place], pageCount, complete: true }, { ...placeLayoutAccess, containerText });
+            if (counted) expect(found.status).toBe('shown');
+            if (found.status === 'shown') {
+              expect(found.units).toMatchObject([{ unit: page, slices: [{ runIndex, start, end: start + 1 }] }]);
+            }
+          }
+        }
+      }
+    }
   });
 });

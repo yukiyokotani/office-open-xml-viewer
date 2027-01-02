@@ -64,13 +64,17 @@ function containerOf(slideRuns: readonly PlacedRun[], shapeId: string, cell: Cel
     return texts;
   };
   let resolve: ReturnType<typeof textQuoteResolver> | undefined;
+  const positions = new Map<number, number>();
   let write: ReturnType<typeof textQuoteWriter> | undefined;
   return {
     shapeId, ...(cell ? { cell } : {}), runs,
     resolver: (make) => resolve ??= make(ordered(), containerText),
     quotes: (slices) => {
-      write ??= textQuoteWriter(ordered());
-      return write(slices.map((slice) => ({ ...slice, runIndex: runs.indexOf(slice.runIndex) })));
+      if (!write) {
+        write = textQuoteWriter(ordered());
+        for (const [at, runIndex] of runs.entries()) positions.set(runIndex, at);
+      }
+      return write(slices.map((slice) => ({ ...slice, runIndex: positions.get(slice.runIndex)! })));
     },
   };
 }

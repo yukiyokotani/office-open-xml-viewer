@@ -181,8 +181,7 @@ function selectedPlaces(
   for (const { run } of selected) for (const page of [pageIndexFor(run)! - 1, pageIndexFor(run)!]) {
     if (!pages.has(page)) pages.set(page, new Map());
   }
-  /** A run that a clip edge splits is in several elements. */
-  const offsets = new Map<HTMLElement, { run: PlacedRun; offset: number }>();
+  const elements: { element: HTMLElement; run: PlacedRun; offset: number }[] = [];
   for (const element of root.querySelectorAll<HTMLElement>('[data-ooxml-selection-run]')) {
     const runs = pages.get(pageIndexFor(element) ?? -1);
     const runIndex = nonNegativeInteger(element.dataset.runIndex);
@@ -195,20 +194,33 @@ function selectedPlaces(
         __textFollows: nonNegativeInteger(element.dataset.textFollows) ?? undefined,
       });
     }
-    offsets.set(element, { run, offset: run.text.length });
+    // A run that a clip edge splits is in several elements.
+    elements.push({ element, run, offset: run.text.length });
     run.text += element.textContent ?? '';
   }
   const texts = paragraphTextsOf([...pages].sort(([left], [right]) => left - right)
     .map(([page, runs]) => [page, runs.values()] as const));
+  const positions = new Map(elements.map(({ element }, at) => [element, at]));
   const touched = new Map<ParagraphText, PlacedSlice[]>();
+  let last = -1;
   for (const { run: element, start, end } of selected) {
-    const { run, offset } = offsets.get(element)!;
+    const at = positions.get(element)!;
+    const { run, offset } = elements[at];
     const text = texts.get(run);
+    // The space where a line wraps can hang out of its table cell. It is not
+    // selected, and it does not part the text around it.
+    const hidden = text && texts.get(elements[last]?.run) === text ? elements.slice(last + 1, at) : [];
+    last = at;
     if (!text) continue;
-    const slices = touched.get(text);
-    const slice = { run, start: start + offset, end: end + offset };
-    if (slices) slices.push(slice);
-    else touched.set(text, [slice]);
+    const slices = touched.get(text) ?? [];
+    touched.set(text, slices);
+    for (const between of hidden) {
+      const { dataset, textContent } = between.element;
+      if (dataset.clippedAway !== undefined && texts.get(between.run) === text && !textContent?.trim()) {
+        slices.push({ run: between.run, start: between.offset, end: between.offset + (textContent?.length ?? 0) });
+      }
+    }
+    slices.push({ run, start: start + offset, end: end + offset });
   }
   return [...touched].flatMap(([text, slices]) => text.places(slices));
 }

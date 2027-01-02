@@ -377,7 +377,6 @@ describe('places of shown text', () => {
     ['a list label and a note number', para(`${run('a1')}<w:r><w:footnoteReference w:id="1"/></w:r>${run('1b')}`, ID, '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>')],
     ['a deletion and an insertion', para(`${run('ab')}<w:del w:id="1" w:author="A"><w:r><w:delText>cd</w:delText></w:r></w:del><w:ins w:id="2" w:author="A">${run('ab')}</w:ins>`, ID)],
     ['a shown deletion', para(`${run('ab')}<w:del w:id="1" w:author="A"><w:r><w:delText>ab</w:delText></w:r></w:del>${run('ab')}`, ID), true],
-    ['a deleted paragraph mark', para(run('ab'), ID).replace('<w:pPr>', '<w:pPr><w:rPr><w:del w:id="1" w:author="A"/></w:rPr>') + para(run('ab'), '00000002')],
     ['a table cell', table(row(para(run('one one'), ID)))],
   ])('name %s so that it is found again', (_name, content, showTrackedChanges) => {
     roundTrip(content, showTrackedChanges);

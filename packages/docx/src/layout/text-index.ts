@@ -1115,6 +1115,23 @@ function joinedStarts(layout: DocumentLayout, pageIndex: number, own: JoinedText
   return known.starts.get(pageIndex)!;
 }
 
+/** Where the document as written has the runs of a page. */
+function runLocator(
+  layout: DocumentLayout, pageIndex: number, page: JoinedTextPage, locations: AuthoredLocations,
+): (geometry: TextRunGeometry | InlineContentGeometry) => ReturnType<AuthoredLocations['locate']> {
+  const { joinedText } = page;
+  const starts = joinedText.size > 0 ? joinedStarts(layout, pageIndex, page) : undefined;
+  return (geometry) => {
+    const placed = 'placement' in geometry ? geometry.placement : geometry;
+    let offset = 0;
+    if ('range' in placed && placed.sourceRunIndex !== undefined) {
+      const run = joinedTextKey(sourceKey(geometry.source), placed.sourceRunIndex);
+      if (joinedText.has(run)) offset = placed.range.start - starts!.get(run)!;
+    }
+    return locations.locate(geometry.source, placed.sourceRunIndex, offset);
+  };
+}
+
 /** The text runs of a page; with `'line-content'`, also the tabs and inline
  * objects between them, in the order their lines hold them. */
 export function textRunGeometryForPage(layout: DocumentLayout, pageIndex: number): readonly Authored<TextRunGeometry>[];
@@ -1134,22 +1151,43 @@ export function textRunGeometryForPage(
     collectCompletedParagraphSources: true,
     collectDrawings: false,
   });
-  const { runs, locations, joinedText } = page;
+  const { runs, locations } = page;
   const wanted = content === 'line-content' ? runs : runs.filter((geometry) => 'placement' in geometry);
   if (!locations) return Object.freeze(wanted);
-  const starts = joinedText.size > 0 ? joinedStarts(layout, pageIndex, page) : undefined;
-  return Object.freeze(wanted.map((geometry) => {
-    const placed = 'placement' in geometry ? geometry.placement : geometry;
-    let offset = 0;
-    if ('range' in placed && placed.sourceRunIndex !== undefined) {
-      const key = sourceKey(geometry.source);
-      const run = joinedTextKey(key, placed.sourceRunIndex);
-      if (joinedText.has(run)) offset = placed.range.start - starts!.get(run)!;
+  const locate = runLocator(layout, pageIndex, page, locations);
+  const begun = new Map<string, boolean>();
+  /** Whether a paragraph of the document, which the view joined to those before
+   * it, has text before this page, not only they. */
+  const beganBefore = (joined: SourceRef, source: SourceRef): boolean => {
+    const key = sourceKey(source);
+    let known = begun.get(key);
+    if (known === undefined) {
+      const first = locations.locate(joined, 0)?.source;
+      known = pageIndex === 0 || (first !== undefined && sourceKey(first) === key);
+      if (!known) {
+        const before = pageGeometryIndex(layout, pageIndex - 1, {
+          collectTextRuns: true, collectTextRunSources: false, collectCompletedParagraphSources: true, collectDrawings: false,
+        });
+        const locateBefore = runLocator(layout, pageIndex - 1, before, locations);
+        const texts = before.runs.filter((run) => 'placement' in run && run.placement.sourceRunIndex !== undefined
+          && sourceKey(run.source) === sourceKey(joined));
+        known = texts.length === 0 || texts.some((run) => {
+          const place = locateBefore(run)?.source;
+          return place !== undefined && sourceKey(place) === key;
+        });
+      }
+      begun.set(key, known);
     }
-    const place = locations.locate(geometry.source, placed.sourceRunIndex, offset);
+    return known;
+  };
+  return Object.freeze(wanted.map((geometry) => {
+    const place = locate(geometry);
     const paragraph = { source: place?.source, paragraphId: place?.paragraphId };
     return 'placement' in geometry
-      ? { ...geometry, ...paragraph, placement: { ...geometry.placement, sourceRunIndex: place?.runIndex } }
+      ? {
+          ...geometry, ...paragraph, placement: { ...geometry.placement, sourceRunIndex: place?.runIndex },
+          ...(geometry.continues && place && !beganBefore(geometry.source, place.source) ? { continues: undefined } : {}),
+        }
       : { ...geometry, ...paragraph, sourceRunIndex: place?.runIndex };
   }));
 }
