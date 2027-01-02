@@ -48,9 +48,7 @@ describe('values', () => {
     expect(texts('&LA&&B&&&A')[0]).toBe('A&B&Data & more');
   });
   it('take date and time from a clock that is given', () => {
-    const now = new Date(2027, 0, 2, 15, 4);
-    expect(clockFacts(now, 'en-US')).toEqual({ date: '1/2/2027', time: '3:04 PM' });
-    expect(clockFacts(now, 'de-DE')).toEqual({ date: '2.1.2027', time: '15:04' });
+    expect(clockFacts(new Date('2027-01-02T23:04:59+09:00'))).toEqual({ date: '2027-01-02', time: '14:04' });
   });
   it('offset the page number', () => {
     expect(texts('&L&P-5|&P+10|&P+|&P-&N|&P5')[0]).toBe('-4|11|1+|1-12|15');

@@ -1,4 +1,3 @@
-import { formatLocalizedExcelBuiltinDate } from '@silurus/ooxml-core';
 import type { HeaderFooter, PageSetup, Run, RunFont } from '../../types.js';
 
 /** What the codes of a header or footer stand for on one page. */
@@ -60,17 +59,12 @@ export function headerFooterOfPage(
   return { header: settings.oddHeader, footer: settings.oddFooter, pages: '' };
 }
 
-/** `&D` and `&T` at a moment of the local clock: the short date, as number format 14
- *  writes it, and the short time. A document takes the moment once, when its export
- *  starts, so that all its pages agree; a test passes a fixed one. Without a code for
- *  them the output does not depend on the clock. */
-export function clockFacts(now: Date, regionalFormat: string): Pick<PageFacts, 'date' | 'time'> {
-  const serial = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000 + 25_569;
-  return {
-    date: formatLocalizedExcelBuiltinDate(14, serial, false, regionalFormat) ?? '',
-    // Intl puts a narrow no-break space, which few fonts have, before AM and PM.
-    time: new Intl.DateTimeFormat([regionalFormat, 'en-US'], { timeStyle: 'short' }).format(now).replace(/\u202f/g, ' '),
-  };
+/** `&D` and `&T` at a moment, in UTC and as ISO 8601 writes them: the output depends
+ *  neither on the time zone nor on the language of the machine. A document takes the
+ *  moment once, when its export starts, so that all its pages agree. */
+export function clockFacts(now: Date): Pick<PageFacts, 'date' | 'time'> {
+  const [date, time] = now.toISOString().split('T');
+  return { date, time: time.slice(0, 5) };
 }
 
 /** Reads the codes of a header or footer. A section given more than once goes on with
