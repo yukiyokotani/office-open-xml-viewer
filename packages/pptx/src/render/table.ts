@@ -201,8 +201,9 @@ export function renderTableWithLayoutMemo(
   // - a warped body (a:prstTxWarp other than textNoShape, ECMA-376
   //   §20.1.9.19, `hasTextWarp`): measureOnly lays it out as wrapped flat
   //   text, while paint (renderWarpedText) fits the unwrapped lines into the
-  //   warp envelope, so the flat measure is not its extent either. How
-  //   PowerPoint sizes a row for warped cell text is not measured.
+  //   warp envelope, so the flat measure is not its extent either. No
+  //   parser here produces one (PowerPoint ignores the warp of a cell), but
+  //   a caller's own model can.
   const authoredRowsTotalEmu = el.rows.reduce((sum, row) => sum + row.height, 0);
   const frameHasSlack = el.height > authoredRowsTotalEmu;
   const keepsEarlierRule = (body: TextBody): boolean =>
