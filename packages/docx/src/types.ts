@@ -351,7 +351,7 @@ export interface PageBorderEdge {
  *  (`lineNumbering` undefined) ⇒ line numbering off. */
 export interface LineNumbering {
   /** `@w:countBy` — only lines whose number is a multiple of this display a
-   *  number. Required (absent ⇒ the whole struct is absent per §17.6.8). */
+   *  number. Never 0 (absent or 0 ⇒ the whole struct is absent per §17.6.8). */
   countBy: number;
   /** `@w:start` — the starting number after each restart. Default 1. */
   start: number;
