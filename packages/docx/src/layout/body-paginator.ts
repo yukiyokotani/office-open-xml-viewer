@@ -5440,6 +5440,12 @@ function* paginateBodyPassSteps(
             // Advance by each continuing member's full measured extent, then
             // fold the next paragraph gap as ordinary placement does.
             const followingLocation = locationAfter(location, keepSetExtentPt);
+            // A float that ends above this member leaves its lines alone.
+            // Passing it would make a long run cost its length per member.
+            const precedingFloats = collectsKeepSetDrawings
+              ? (nextBlock.kind === 'paragraph' ? [...keepSetFloats] : [])
+              : keepSetFloats.filter(({ exclusionBounds }) =>
+                exclusionBounds.yPt + exclusionBounds.heightPt > followingLocation.cursorPt.yPt);
             const following = session.measureFollowingBlock({
               input: nextBlock,
               location: followingLocation,
@@ -5449,8 +5455,7 @@ function* paginateBodyPassSteps(
               lastColumnOfPage: inLastColumn(state),
               ...(nextBlock.kind !== 'paragraph' && keepSetDrawings.length > 0
                 ? { precedingDrawings: Object.freeze(keepSetDrawings.flat()) } : {}),
-              ...(keepSetFloats.length > 0 && (nextBlock.kind === 'paragraph' || !collectsKeepSetDrawings)
-                ? { precedingFloats: Object.freeze([...keepSetFloats]) } : {}),
+              ...(precedingFloats.length > 0 ? { precedingFloats: Object.freeze(precedingFloats) } : {}),
               // The notes the keep set refers to take their reserve before
               // the table is placed, as when the flow reaches it.
               ...(nextBlock.kind !== 'paragraph' && keepSetReferenceIds.size > 0
