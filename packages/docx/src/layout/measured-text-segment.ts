@@ -740,6 +740,7 @@ export function textPlanSegment(
       // The glyph as paint draws it: its font advance, scaled, without the
       // spacing, justification or padding added between glyphs.
       glyphAdvancePt: cluster.advancePt * scaleX,
+      ...(cluster.joinedShiftPt ? { joinedShiftPt: cluster.joinedShiftPt * scaleX } : {}),
       advancePt:
         cluster.advancePt * scaleX
         + clusterSpacingPt

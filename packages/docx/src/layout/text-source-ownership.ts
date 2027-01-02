@@ -1,6 +1,6 @@
 import { sliceSemanticSlotSpans } from './text.js';
 import type { TextPlacement } from './types.js';
-import { clusterBoxes, visualClusters, visuallyContiguousGroups, type ClusterBox } from './visual-cluster-geometry.js';
+import { clusterBoxes, joinedPlacement, visualClusters, visuallyContiguousGroups, type ClusterBox } from './visual-cluster-geometry.js';
 
 /** Project original ownership from retained clusters; never reshape or repaint
  * source fragments. The full sequence remains the only paint authority. This
@@ -14,7 +14,8 @@ export type SourceOwnedTextGeometry = Omit<TextPlacement, 'paintOps'> & Readonly
   clusterBoxes: readonly ClusterBox[];
 }>;
 
-export function sourceOwnedTextPlacements(placement: TextPlacement): readonly SourceOwnedTextGeometry[] {
+export function sourceOwnedTextPlacements(retained: TextPlacement): readonly SourceOwnedTextGeometry[] {
+  const placement = joinedPlacement(retained);
   const { paintOps, trailingSpaceCompressionPt, ...geometry } = placement;
   // A floored single-cluster operation (WORD_CONDENSED_SPACING_ADVANCE_FLOOR)
   // paints without pitch; the run's tracking is that of its other operations.

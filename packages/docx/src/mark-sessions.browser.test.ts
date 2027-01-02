@@ -137,7 +137,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
       ['\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd Microsoft Office tools 2024 \u05d8\u05d5\u05d1', true,
         ['\u05e9', '\u05d5\u05dd', '\u05e2\u05d5\u05dc', 'Microsoft', 'tools', '2024', 'ols 20', '\u05d8', '\u05d5\u05d1', '\u05dc\u05dd Micro']],
       ['\u05de\u05d7\u05d9\u05e8 1,234.56 (\u05d1\u05e2\u05e8\u05da) 7-8!', true, ['1,234', '234.56', '(', '\u05d1\u05e2', ')', '7-8', '!']],
-      ['\u0645\u0631\u062d\u0628\u0627 \u0627\u0644\u0639\u0627\u0644\u0645 Word 2024', true, ['\u0627\u0644\u0639\u0627\u0644\u0645', 'Word', '2024']],
+      ['\u0645\u0631\u062d\u0628\u0627 \u0627\u0644\u0639\u0627\u0644\u0645 Word 2024', true, ['\u0645\u0631\u062d\u0628\u0627', '\u0645\u0631\u062d', '\u0627\u0644\u0639\u0627\u0644\u0645', 'Word', '2024']],
       ['say \u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd one 12 \u05d8\u05d5\u05d1 end', false, ['say', '\u05e9\u05dc', '\u05dd \u05e2', 'one', '12', '\u05d5\u05d1', 'end']],
     ];
     const bytes = specimen(lines.map(([text, rtl], index) => para(`0000000${index + 1}`, text, rtl ? '<w:bidi/>' : '')
@@ -212,6 +212,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
       + `<w:p>${run('ab ')}${run('\u05e9\u05dc\u05d5\u05dd', '<w:rtl/>')}${run(' cd last')}</w:p>`
       + '<w:tbl><w:tblPr><w:tblW w:w="1700" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1700"/></w:tblGrid>'
       + `<w:tr><w:tc><w:tcPr><w:tcW w:w="1700" w:type="dxa"/></w:tcPr><w:p w14:paraId="0000000C"><w:pPr><w:jc w:val="both"/></w:pPr>${run('cells can wrap their text as well you see')}</w:p></w:tc></w:tr></w:tbl>`
+      + `<w:p w14:paraId="0000000D"><w:pPr><w:bidi/></w:pPr>${run('\u0645\u0631\u062d\u0628\u0627 \u0628\u064a\u062a \u05e9\u05dc\u05d5\u05dd', '<w:rtl/>')}</w:p>`
       + `<w:p w14:paraId="00000003">${run('start')}${lines}${run('end')}</w:p>`
       + `<w:p w14:paraId="00000004">${run('split')}<w:r><w:br w:type="page"/></w:r>${run('split')}</w:p>`;
     const modes = [];
@@ -272,7 +273,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
         const placeOf = async (query: string) => (await viewer.findText(query)).map(({ place }) => place);
         await wait(() => spans().length > 4);
         const first = spans().find((span) => span.textContent!.includes('bold'))!.textContent!;
-        const trips = [await roundTrip('bold', first.indexOf('bold') + 1, 'bold', first.indexOf('bold') + 3), await roundTrip('bold', 0, 'last', 3), await roundTrip('cells', 0, 'see', 2)];
+        const trips = [await roundTrip('bold', first.indexOf('bold') + 1, 'bold', first.indexOf('bold') + 3), await roundTrip('bold', 0, 'last', 3), await roundTrip('cells', 0, 'see', 2),
+          // The space after a right-to-left word lies on its left.
+          await roundTrip('\u0645\u0631\u062d\u0628\u0627', 0, '\u0645\u0631\u062d\u0628\u0627', 5), await roundTrip('\u0628\u064a\u062a', 0, '\u0628\u064a\u062a', 3)];
         const found = await placeOf('one two');
         const split = await placeOf('split');
         viewer.clearFind();
@@ -309,7 +312,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     expect(main.trips[2].hidden).toBeGreaterThan(0);
     expect(main.trips[2].places).toMatchObject([{ paragraphId: '0000000C', quote: { text: expect.stringMatching(/^cells can wrap their text as well/) } }]);
     if (name === 'DocxScrollViewer') {
-      expect(main.trips[3].places).toMatchObject([{ paragraphId: '00000003', quote: { text: 'arten', occurrence: 0 } }]);
+      expect(main.trips[5].places).toMatchObject([{ paragraphId: '00000003', quote: { text: 'arten', occurrence: 0 } }]);
       expect(main.end.places).toMatchObject([{ quote: { text: 'nd', occurrence: 0 } }]);
     } else {
       // The page before is not there to count from.

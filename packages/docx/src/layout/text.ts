@@ -44,6 +44,7 @@ import type {
 import { containsHanScript, fallbackScriptsOf, type FallbackScript } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { fontTableFact } from '../line-breaker/font-routes.js';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
+import { joinedPrefixAdvance } from '@silurus/ooxml-core/internal/joined-prefix';
 import { joiningType, joinsToFollowing, joinsToPreceding } from '@silurus/ooxml-core/internal/joining-type';
 import type { TextBoxAcquisitionInput } from './textbox-input.js';
 import type { AnchorAcquisitionInput } from './anchor-input.js';
@@ -973,6 +974,8 @@ export interface TextShapeResult extends GlyphMeasurement {
     range: Readonly<{ start: number; end: number }>;
     offsetPt: number;
     advancePt: number;
+    /** See TextClusterLayout.joinedShiftPt. */
+    joinedShiftPt?: number;
   }>[];
   readonly diagnostics: readonly LayoutDiagnostic[];
 }
@@ -1540,11 +1543,15 @@ const PREFIX_WINDOW_UNITS = 256;
  * spans before a boundary are summed once through a cursor that only moves
  * forward: a line of many spans (one per admitted-language stretch) costs
  * one visit per span, not one per span per cluster. A boundary behind the
- * cursor restarts it, with the same left-to-right summation. */
+ * cursor restarts it, with the same left-to-right summation.
+ * `joinedShifts` receives, for each boundary inside a joined Arabic word, how
+ * far the letters as drawn end from the prefix as cut, whose last letter has
+ * the form of a word's end. */
 export function contextualPrefixReader(
   request: Readonly<TextShapeRequest>, spans: readonly TextShapeSpan[], totalAdvancePt: number,
   measureContextualPrefix: (request: Readonly<GlyphMeasureRequest>) => GlyphMeasurement,
   onMeasured?: (boundary: number, span: TextShapeSpan, request: Readonly<GlyphMeasureRequest>, measured: GlyphMeasurement) => void,
+  joinedShifts?: Map<number, number>,
 ): (boundary: number) => number {
   const prefixAdvances = new Map<number, number>([
     [0, 0],
@@ -1557,7 +1564,9 @@ export function contextualPrefixReader(
   // Where the prefix measurements of a span start, and the advance before it.
   let window: { span: TextShapeSpan; kerning: boolean | undefined; start: number; advancePt: number;
     /** The next start: the first boundary read in the window's second half. */
-    next?: number; last: number; lastAdvancePt: number } | undefined;
+    next?: number; last: number; lastAdvancePt: number;
+    /** The advance of U+0640 in the span's font, once one is needed. */
+    tatweelPt?: number } | undefined;
   const prefixAdvance = (boundary: number): number => {
     if (request.measure === false || boundary <= 0) return 0;
     const retained = prefixAdvances.get(boundary);
@@ -1601,6 +1610,13 @@ export function contextualPrefixReader(
       const prefixRequest = requestFrom(window.start, boundary);
       const measuredPrefix = measureContextualPrefix(prefixRequest);
       if (window.start === span.start) onMeasured?.(boundary, span, prefixRequest, measuredPrefix);
+      if (joinedShifts) {
+        const open = window;
+        const measured = (text: string) => measureContextualPrefix({ ...prefixRequest, text }).advancePt;
+        const joinedPt = joinedPrefixAdvance(span.text, boundary - span.start,
+          measured, () => open.tatweelPt ??= measured('\u0640'), open.start - span.start);
+        if (joinedPt !== undefined) joinedShifts.set(boundary, joinedPt - measuredPrefix.advancePt);
+      }
       window.last = boundary;
       window.lastAdvancePt = window.advancePt + measuredPrefix.advancePt;
       if (window.next === undefined && boundary - window.start >= limit - PREFIX_WINDOW_UNITS / 2) window.next = boundary;
@@ -2782,6 +2798,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     const clusters = request.clusterGeometry === false
       ? undefined
       : (() => {
+          const joinedShifts = new Map<number, number>();
           const prefixAdvance = contextualPrefixReader(request, spans, totalAdvancePt,
             measureContextualPrefix, nativePrefixEnd === undefined ? undefined : (boundary, span, prefixRequest, measuredPrefix) => {
               // This exact native request already supplied the contextual
@@ -2808,7 +2825,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
                   }),
                 });
               }
-            });
+            }, joinedShifts);
           const selected: Array<{ start: number; end: number }> = [];
           if (request.clusterGeometry === 'spaces') {
             // Scalar spaces need not start a grapheme (Prepend + SPACE).
@@ -2825,10 +2842,13 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
           }
           return Object.freeze(selected.map(({ start, end }) => {
             const offsetPt = prefixAdvance(start);
+            const advancePt = prefixAdvance(end) - offsetPt;
+            const joinedShiftPt = joinedShifts.get(start);
             return Object.freeze({
               range: Object.freeze({ start, end }),
               offsetPt,
-              advancePt: prefixAdvance(end) - offsetPt,
+              advancePt,
+              ...(joinedShiftPt ? { joinedShiftPt } : {}),
             });
           }));
         })();

@@ -172,6 +172,9 @@ export function buildDocxTextLayer(
       // The Canvas language the run was drawn in shapes the span alike, so its
       // native selection and hit geometry follow the drawn advances.
       if (run.lang !== undefined) span.lang = run.lang;
+      // In the page's direction, the space after a right-to-left word would lie
+      // on its right and move the word off the painted one.
+      if (run.direction === 'rtl') span.dir = 'rtl';
       const pieceLink = piece.hidden ? undefined : link;
       // A span lies where its clusters are painted (scaled or fitted glyphs
       // included): scaled along the run so its glyph advances, and with them

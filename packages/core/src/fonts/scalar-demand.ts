@@ -328,6 +328,8 @@ export class FontDemandScalarCollector {
    * for the demanded Arabic letters (see the module notes). */
   private closeArabicForms(): boolean {
     if (!this.arabic) return true;
+    // Parts of joined words are measured before a tatweel (text/joined-prefix.ts).
+    if (!this.admitScalar(0x640)) return false;
     for (const cp of ARABIC_FALLBACK_PUA) if (!this.admitScalar(cp)) return false;
     // A letter's own compatibility decomposition counts as present (U+0677
     // is U+06C7 U+0674, whose isolated form U+FBDD a fallback shaper paints;

@@ -343,6 +343,7 @@ export interface LayoutTextSeg extends LayoutSegSource {
     range: Readonly<{ start: number; end: number }>;
     offsetPt: number;
     advancePt: number;
+    joinedShiftPt?: number;
   }>[];
   /** Same-line native boundary advance, and the blank a mark gives before its
    * ink (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND); also shifts retained

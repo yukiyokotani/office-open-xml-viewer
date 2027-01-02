@@ -401,6 +401,11 @@ export interface TextClusterLayout {
    * its cells and whose `advancePt` is the cells. Absent where `offset` is
    * the pen. */
   readonly glyphOffsetPt?: number;
+  /** For a letter that the one before it joins to: how far the two meet from
+   * `offset`, along the text. Offsets come from prefixes of the text, in which the
+   * last letter has the form of a word's end. Lines are fitted and painted with
+   * them; only where text is looked up by position is this added. */
+  readonly joinedShiftPt?: number;
 }
 
 /** One joined form of a tracked cursive operation (trackedCursivePieces). */
