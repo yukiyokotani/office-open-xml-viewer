@@ -2391,6 +2391,8 @@ function* paginateBodyPassSteps(
     let changedTopPt = Number.POSITIVE_INFINITY;
     if (pins.size > 0) {
       const placed = placedHostDrawings(nodes);
+      const columns = finalizeLayoutPage(state.pages.at(-1)!.accumulator, CLOSED_PAGE_NUMBER, false)
+        .sectionRegions.flatMap(({ flowDomainIds }) => flowDomainIds);
       const pushed = [...pins.keys()].filter((key) => !placed.has(key)).sort((left, right) => compareDrawingSourceOrder(
         left, pins.get(left)!.paragraphSource, right, pins.get(right)!.paragraphSource,
       ));
@@ -2405,7 +2407,10 @@ function* paginateBodyPassSteps(
       }
       for (const [key, pin] of pins) {
         const at = placed.get(key);
-        if (at ? sameRect(at.bounds, pin.carry.bounds) && (defers || at.flowDomainId === pin.flowDomainId)
+        // The lines it moved can take its anchor to a later column. In an
+        // earlier one it has another place.
+        if (at ? sameRect(at.bounds, pin.carry.bounds)
+          && (defers ? columns.indexOf(at.flowDomainId) >= columns.indexOf(pin.flowDomainId) : at.flowDomainId === pin.flowDomainId)
           : defers) continue;
         pins.delete(key);
         lost.add(key);
