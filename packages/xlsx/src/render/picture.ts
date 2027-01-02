@@ -5,7 +5,7 @@ import {
   drawImageCropped, EMU_PER_PT,
 } from '@silurus/ooxml-core';
 import type { Worksheet, ShapeInfo, ImageAnchor, Duotone } from '../types.js';
-import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
+import type { SheetAxis } from '../internal/grid-axis-geometry.js';
 import { resolveWorksheetAnchorRect } from '../internal/initial-anchor-sizes.js';
 import { isOptionalImageUnavailable } from '../internal/optional-image-fallback.js';
 import { rotatedImageBounds } from '../internal/image-anchor-transform.js';
@@ -152,8 +152,8 @@ export function imagePixelTransform(image: {
 export function renderImages(
   ctx: CanvasRenderingContext2D,
   ws: Worksheet,
-  colAxis: GridAxisGeometry,
-  rowAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
+  rowAxis: SheetAxis,
   loadedImages: Map<string, CanvasImageSource | null>,
   cs: number,
   startRow: number,

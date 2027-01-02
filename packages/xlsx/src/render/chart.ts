@@ -7,7 +7,7 @@ import {
   chartFontSubstitutions, withChartFontSubstitutions,
 } from '@silurus/ooxml-core/internal/chart-font-sources';
 import type { Worksheet, ChartAnchor } from '../types.js';
-import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
+import type { SheetAxis } from '../internal/grid-axis-geometry.js';
 import { fontSourcesByContext } from './cell-fonts.js';
 import { sheetAnchoredRectX, sheetXForCol, sheetYForRow } from './sheet-position.js';
 
@@ -24,8 +24,8 @@ import { sheetAnchoredRectX, sheetXForCol, sheetYForRow } from './sheet-position
 export function renderCharts(
   ctx: CanvasRenderingContext2D,
   ws: Worksheet,
-  colAxis: GridAxisGeometry,
-  rowAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
+  rowAxis: SheetAxis,
   cs: number,
   startRow: number,
   startCol: number,

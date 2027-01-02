@@ -7,7 +7,7 @@ import {
   formatCellValueWithColor, indexStyleNumFmts, type StyleNumFmtIndex,
 } from '../number-format.js';
 import { MAX_WORKSHEET_COL } from '../internal/grid-geometry.js';
-import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
+import type { SheetAxis } from '../internal/grid-axis-geometry.js';
 import type { RenderContext } from './context.js';
 import { buildFont, cellIndentPx, cellInsets } from './cell-fonts.js';
 import {
@@ -17,7 +17,7 @@ import {
 import { cellIconPad } from './conditional-format-visuals.js';
 import { resolveXf } from './cell-xf.js';
 
-interface OverflowColumnOverscan {
+export interface OverflowColumnOverscan {
   startCol: number;
   endCol: number;
   anchorKeys: Set<string>;
@@ -29,13 +29,13 @@ interface OverflowColumnOverscan {
 // depend only on the (memoized, per-scale) axis, so they are filtered once per
 // row and axis and only when the nearest value is actually hidden.
 const visibleValueColsByAxis = new WeakMap<
-  GridAxisGeometry,
+  SheetAxis,
   WeakMap<readonly number[], readonly number[]>
 >();
 
 function visibleValueCols(
   cols: readonly number[],
-  colAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
 ): readonly number[] {
   let byRow = visibleValueColsByAxis.get(colAxis);
   if (!byRow) {
@@ -75,7 +75,7 @@ function followingIndex(cols: readonly number[], boundary: number): number {
 function precedingColumn(
   cols: readonly number[],
   boundary: number,
-  colAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
 ): number | undefined {
   const nearest = cols[precedingIndex(cols, boundary)];
   if (nearest == null || colAxis.sizeOf(nearest) > 0) return nearest;
@@ -86,7 +86,7 @@ function precedingColumn(
 function followingColumn(
   cols: readonly number[],
   boundary: number,
-  colAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
 ): number | undefined {
   const nearest = cols[followingIndex(cols, boundary)];
   if (nearest == null || colAxis.sizeOf(nearest) > 0) return nearest;
@@ -99,7 +99,7 @@ function mergeBlocksOverflow(
   row: number,
   left: number,
   right: number,
-  colAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
 ): boolean {
   return (worksheet.mergeCells ?? []).some((merge) => {
     if (row < merge.top || row > merge.bottom) return false;
@@ -142,8 +142,8 @@ export function virtualizedTextOverflowOverscan(
   cfOf: RenderContext['cfOf'],
   structuredStyleMap: Map<string, StructuredCellFormat>,
   mergeAnchorMap: Map<string, { totalW: number; totalH: number; right: number; bottom: number }>,
-  colAxis: GridAxisGeometry,
-  rowAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
+  rowAxis: SheetAxis,
   rowIndices: readonly number[],
   visibleStartCol: number,
   visibleEndCol: number,
@@ -151,6 +151,9 @@ export function virtualizedTextOverflowOverscan(
   rtl: boolean,
   cjkFallback?: CjkLang,
   regionalFormat?: string,
+  /** Width of the `centerContinuous` selection that a cell begins. Only a printed
+   *  page regards it. */
+  selectionWidth?: (row: number, col: number) => number,
 ): OverflowColumnOverscan {
   let startCol = visibleStartCol;
   let endCol = visibleEndCol;
@@ -204,7 +207,8 @@ export function virtualizedTextOverflowOverscan(
     const textPx = (symbolRuns
       ? richRunSegments(ctx, symbolRuns, effectiveFont, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
       : ctx.measureText(painted.text).width) + leftPad + paddingX + indent.right;
-    const overflow = Math.max(0, textPx - cellW);
+    const beyondCell = selectionWidth && alignH === 'centerContinuous' ? selectionWidth(row, col) - cellW : 0;
+    const overflow = Math.max(0, textPx - cellW - beyondCell);
     if (overflow <= 0) return false;
 
     const physicalDirection = rtl
@@ -215,7 +219,7 @@ export function virtualizedTextOverflowOverscan(
       : (physicalDirection === 'left' ? alignH === 'right' : alignH !== 'right')
         ? overflow
         : 0;
-    return extension > distanceToViewport;
+    return extension > distanceToViewport - (logicalDirection === 'higher' ? beyondCell : 0);
   };
 
   for (const row of rowIndices) {
