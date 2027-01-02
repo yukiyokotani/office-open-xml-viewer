@@ -180,9 +180,9 @@ export {
   type RevisionAnchorGeometryFallback,
   type RevisionAnchorRange,
 } from './revisions';
-export type { DocxOutlineEntry, DocxStorySource } from './types';
+export type { DocxOutlineEntry, DocxPlace, DocxStorySource } from './types';
 export type { DocxMatchLocation } from './find';
-export type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery, FindSession, FindTerm } from '@silurus/ooxml-core';
+export type { FindHighlightColors, FindMatch, FindMatchesOptions, FindQuery, FindSession, FindTerm, Mark, MarkBox, MarkMatch, MarkSession, MarkStatus, TextQuote } from '@silurus/ooxml-core';
 export { autoResize, type AutoResizeOptions } from '@silurus/ooxml-core';
 // IX1 — the shared hyperlink target shape surfaced by `DocxViewerOptions.
 // onHyperlinkClick`, `DocxTextRunInfo.hyperlink`, and the 5th arg of

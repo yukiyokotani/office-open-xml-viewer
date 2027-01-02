@@ -166,7 +166,7 @@ impl Drop for InternalLimitsOverride {
 
 /// Build an empty in-memory zip — enough for parse_* functions that take a
 /// `&mut PptxZip` but whose input declares no `<a:buBlip>` / blipFill parts.
-fn empty_zip_bytes() -> Vec<u8> {
+pub(crate) fn empty_zip_bytes() -> Vec<u8> {
     let mut buf = Vec::new();
     {
         let cursor = Cursor::new(&mut buf);
@@ -513,6 +513,90 @@ fn build_smartart_drawings_falls_back_to_filenumber_without_datamodelext() {
         "fallback must pair data1↔drawing1 by file number, got {:?}",
         map.get("rIdData1")
     );
+}
+
+/// SmartArt of a layout or master takes the drawing that its own part relates
+/// to, also where the slide uses the same relationship id for another diagram.
+#[test]
+fn inherited_smartart_uses_the_drawing_of_its_own_part() {
+    use std::io::Read;
+    const NS: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram""#;
+    let frame = format!(
+        r#"<p:graphicFrame {NS}><p:nvGraphicFramePr><p:cNvPr id="9" name=""/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="rId8"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#
+    );
+    let rels = |n: u8| {
+        format!(
+            r#"<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data{n}.xml"/><Relationship Id="rId9" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="../diagrams/drawing{n}.xml"/></Relationships>"#
+        )
+    };
+    let text = |text: &str| format!("<a:bodyPr/><a:p><a:r><a:t>{text}</a:t></a:r></a:p>");
+    for part in [
+        "slideLayouts/slideLayout1.xml",
+        "slideMasters/slideMaster1.xml",
+    ] {
+        for slide_has_one in [false, true] {
+            let mut source =
+                zip::ZipArchive::new(Cursor::new(build_align_pptx("", "", ""))).unwrap();
+            let mut parts: Vec<(String, String)> = (0..source.len())
+                .map(|index| {
+                    let mut file = source.by_index(index).unwrap();
+                    let mut body = String::new();
+                    file.read_to_string(&mut body).unwrap();
+                    (file.name().unwrap().into_owned(), body)
+                })
+                .collect();
+            let mut add = |part: &str, n: u8| {
+                let (dir, file) = part.split_once('/').unwrap();
+                for (name, end, with) in [
+                    (format!("ppt/{part}"), "</p:spTree>", frame.clone()),
+                    (
+                        format!("ppt/{dir}/_rels/{file}.rels"),
+                        "</Relationships>",
+                        rels(n),
+                    ),
+                ] {
+                    let entry = parts.iter_mut().find(|(part, _)| *part == name).unwrap();
+                    entry.1 = entry.1.replace(end, &with);
+                }
+                parts.push((
+                    format!("ppt/diagrams/data{n}.xml"),
+                    format!(
+                        r#"<dgm:dataModel {NS}><dgm:ptLst><dgm:pt modelId="0" type="doc"/><dgm:pt modelId="1"><dgm:t>{}</dgm:t></dgm:pt></dgm:ptLst><dgm:cxnLst><dgm:cxn modelId="2" srcId="0" destId="1" srcOrd="0" destOrd="0"/></dgm:cxnLst></dgm:dataModel>"#,
+                        text("list")
+                    ),
+                ));
+                parts.push((
+                    format!("ppt/diagrams/drawing{n}.xml"),
+                    format!(
+                        r#"<dsp:drawing {NS}><dsp:spTree><dsp:sp><dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="10" cy="10"/></a:xfrm><a:prstGeom prst="rect"/></dsp:spPr><dsp:txBody>{}</dsp:txBody></dsp:sp></dsp:spTree></dsp:drawing>"#,
+                        text(&format!("drawing {n}"))
+                    ),
+                ));
+            };
+            add(part, 1);
+            if slide_has_one {
+                add("slides/slide1.xml", 2);
+            }
+            let parts: Vec<(&str, &[u8])> = parts
+                .iter()
+                .map(|(name, body)| (name.as_str(), body.as_bytes()))
+                .collect();
+            let json = parse_pptx_native(&zip_with_parts(&parts)).unwrap();
+            let model: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let texts: Vec<&str> = model["slides"][0]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|el| el["textBody"]["paragraphs"][0]["runs"][0]["text"].as_str())
+                .collect();
+            let expected: &[&str] = if slide_has_one {
+                &["drawing 1", "drawing 2"]
+            } else {
+                &["drawing 1"]
+            };
+            assert_eq!(texts, expected, "{part}");
+        }
+    }
 }
 
 #[test]

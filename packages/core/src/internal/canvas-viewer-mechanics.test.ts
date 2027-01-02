@@ -271,6 +271,26 @@ describe('CanvasViewerErrorRouter', () => {
     expect(onError).toHaveBeenCalledWith(repeated);
   });
 
+  it('reports a claimed background failure that no owner delivers', async () => {
+    const onError = vi.fn();
+    const router = new CanvasViewerErrorRouter('Viewer', onError);
+    const error = new Error('layout');
+    let end!: () => void;
+    const replaced = router.ownBackgroundLifecycle(() => new Promise<void>((resolve) => { end = resolve; }));
+    const delivered = router.ownBackgroundLifecycle(async () => { throw error; });
+    router.reportBackground(error);
+    await expect(delivered).rejects.toBe(error);
+    end();
+    await replaced;
+    expect(onError).not.toHaveBeenCalled();
+    const alone = router.ownBackgroundLifecycle(() => new Promise<void>((resolve) => { end = resolve; }));
+    const other = new Error('later layout');
+    router.reportBackground(other);
+    end();
+    await alone;
+    expect(onError.mock.calls).toEqual([[other]]);
+  });
+
   it('keeps a terminal failure on the active Promise channel', async () => {
     const onError = vi.fn();
     const router = new CanvasViewerErrorRouter('TestViewer', onError);

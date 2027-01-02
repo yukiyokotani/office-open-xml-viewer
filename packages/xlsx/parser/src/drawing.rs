@@ -411,19 +411,6 @@ fn parse_drawing_doc_anchors(
     anchors
 }
 
-// ─── Shape group parsing ────────────────────────────────────────────────────
-//
-// ECMA-376 §20.5.2.17 `<xdr:grpSp>` / §20.1.9 DrawingML shapes. Each
-// top-level grpSp inside a twoCellAnchor has its own coordinate system:
-//   - grpSpPr/xfrm/off,ext     : group's position/size in parent coords
-//   - grpSpPr/xfrm/chOff,chExt : origin/extent of the group's child coords
-//
-// A child sp at child coord (cx, cy) maps to parent coord:
-//   parent.x = off.x + (cx - chOff.x) / chExt.cx * ext.cx
-//
-// For rendering, we chain these transforms down to the top-level grpSp and
-// then normalize each leaf shape's rect into [0,1] of the top-level ext.
-
 #[derive(Clone, Copy)]
 pub(crate) struct Xfrm {
     pub(crate) off_x: f64,
