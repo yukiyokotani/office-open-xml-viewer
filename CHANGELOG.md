@@ -26,6 +26,8 @@ the corresponding minor release.
   a line, it was missing from the text, so a phrase over that wrap was not
   found and the two words were copied as one. The text run that ends the line
   now has the space, in `onTextRun` too; its width does not change.
+  Such a phrase is still missed in stacked text and in lines with right-to-left
+  text.
 
 ## 0.92.2 — 2027-01-02
 
