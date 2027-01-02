@@ -29,6 +29,12 @@ the corresponding minor release.
   Such a phrase is still missed in stacked text and in lines with right-to-left
   text.
 
+### Fixed
+
+- **Word: line numbers that are turned off:** a section whose line numbers count by 0
+  was drawn with a number beside every line. It now has none, as in Word (#3243,
+  thanks to @isCopyman).
+
 ## 0.92.2 — 2027-01-02
 
 Compatible patch release. No migration is required.
