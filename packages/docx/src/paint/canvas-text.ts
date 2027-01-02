@@ -442,7 +442,7 @@ function paintLineContents(
           else ctx.scale(op.scaleX, op.scaleY ?? 1);
         }
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
+        ctx.textBaseline = op.glyphBaseline ?? 'middle';
         ctx.letterSpacing = `${op.letterSpacingPt}px`;
         const draw = (): void => drawText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
         if (op.verticalFeature) {

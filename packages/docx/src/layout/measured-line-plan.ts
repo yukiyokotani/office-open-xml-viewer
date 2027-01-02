@@ -35,7 +35,7 @@ import { LIST_LABEL_PICTURE_INSET_PT } from './text.js';
 import { runRules, trackChangeMarkup } from './track-changes.js';
 import { segmentsHaveRtl } from '../bidi-line.js';
 import { imageResourceKey } from './source-key.js';
-import { clampedRuleProbe } from './retained-typography.js';
+import { ruleProbe } from './retained-typography.js';
 import type { ParagraphAcquisitionInput, ParagraphShapeRun } from './text.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import type {
@@ -462,11 +462,11 @@ export function planMeasuredLines(
           underlineStyle?: string | null;
           underlineColor?: string | null;
         }>) | undefined;
-        const shapeTabGlyph = (glyph: string) => {
+        const shapeTabGlyph = (glyph: string, fontSizePt = tab.fontSize) => {
           if (!textService) throw new Error('Formatted tab acquisition requires TextLayoutService');
           return textService.shape({
             text: glyph,
-            fontSizePt: tab.fontSize,
+            fontSizePt,
             fonts: richRun?.fontSlots?.direct
               ?? (textSource?.fontFamily ? { ascii: textSource.fontFamily } : {}),
             themeFonts: richRun?.fontSlots?.theme,
@@ -476,8 +476,8 @@ export function planMeasuredLines(
             measure: true,
           });
         };
-        const selectedMetric = (glyph: string): RetainedInkMetric => {
-          const shaped = shapeTabGlyph(glyph);
+        const selectedMetric = (glyph: string, fontSizePt?: number): RetainedInkMetric => {
+          const shaped = shapeTabGlyph(glyph, fontSizePt);
           const span = shaped.spans[0];
           if (!span || shaped.spans.length !== 1 || span.start !== 0 || span.end !== glyph.length) {
             throw new Error('Formatted tab probe requires one selected-face span');
@@ -493,7 +493,7 @@ export function planMeasuredLines(
           markup?.color ?? (textSource?.color ? `#${textSource.color}` : '#000000'));
         if (rules.underline) {
           underline = { base: selectedMetric('M'), ...rules.underline,
-            probe: clampedRuleProbe('_', selectedMetric('_'), () => selectedMetric('-'), tab.fontSize) };
+            probe: ruleProbe('_', selectedMetric, tab.fontSize) };
         }
         if (leader !== 'none') {
           if (!textService) {

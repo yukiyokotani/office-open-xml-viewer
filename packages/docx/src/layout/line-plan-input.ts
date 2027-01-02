@@ -86,7 +86,7 @@ export interface PaintSpanPlan {
   readonly background?: string;
   /** The background is a highlight (§17.3.2.15), not run shading. */
   readonly highlight?: true;
-  /** The decoration geometry of the stretch: `base` holds its own ink. */
+  /** The decoration geometry of the stretch. */
   readonly geometry?: Pick<RetainedTextGeometryPlan, 'base' | 'underline' | 'strike'>;
   /** `word-snap-to-chars-terminal-underline` for an underlined stretch that
    * another follows: the advance from the segment's origin through the ink
@@ -105,7 +105,8 @@ export type RetainedInkMetric = Pick<
 >;
 
 export interface RetainedTextGeometryPlan {
-  readonly base: RetainedInkMetric;
+  /** The font box of the text. */
+  readonly base: Pick<RetainedInkMetric, 'ascentPt' | 'descentPt'>;
   readonly underline?: Readonly<{
     authoredStyle?: string;
     color: string;

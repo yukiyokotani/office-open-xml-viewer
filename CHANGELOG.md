@@ -81,6 +81,29 @@ the corresponding minor release.
 - **Charts:** the side wall of 3-D pies and round columns no longer shows fine
   light lines between its facets.
 
+### Word layout against Word's PDFs
+
+- **Underlines and strikes:** in Chromium on Linux the lines of small text were up
+  to four times too thick, and everywhere an underline moved down to clear letters
+  such as g and p. It now lies where the font puts it, as in Word.
+- **Line ends on a character grid:** the last character that exactly fills a line
+  no longer moves to the next one because of a rounding error of the browser.
+- **Keep with next:** a heading and the paragraph it is kept with now move to the
+  next page together where a picture of that paragraph leaves no room for the
+  text after it.
+- **EMF pictures:** letters with authored distances keep their shape and stand at
+  those distances, where they were stretched or squeezed. Text whose font is missing
+  on the host is still fitted as a whole.
+- **Text frames of an exact height:** borders and shading cover the whole frame and
+  the side borders are drawn.
+- **Text beside a bordered frame:** the distance starts at the border and not at the
+  frame behind it.
+- **Highlight on exact line heights:** it stays inside the line and no longer covers
+  the letters of the line above.
+- **Horizontal digits in vertical text:** digits set side by side stand upright in
+  vertical text boxes too, and take the height of their line along the column
+  there and in vertical sections. Vertical table cells stay as they were.
+
 ## 0.92.2 — 2027-01-02
 
 Compatible patch release. No migration is required.

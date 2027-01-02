@@ -5,7 +5,6 @@ import { segmentsHaveRtl } from '../bidi-line.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
 import { wordKerningApplies } from '../layout/line-compatibility.js';
 import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from '../layout/text.js';
-import { fitsLineWidth } from './fit-search.js';
 import type { BalancedRunSpacingDoubles } from './balanced-run-spacing.js';
 import { segmentPiece } from './east-asian-autospace.js';
 import { segmentPunctuationRange } from './language-parts.js';
@@ -75,8 +74,11 @@ function ordinary(segment: LayoutSeg | undefined): segment is LayoutTextSeg {
 const kerned = (segment: LayoutTextSeg): boolean =>
   segment.textShapeRequest!.kerning ?? wordKerningApplies(segment.fontSize, segment.kerning);
 
-const equal = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b)
-  && fitsLineWidth(a, b) && fitsLineWidth(b, a);
+/** Equal up to round-off. The slack of a line fit (lineFitSlackPx) is too wide
+ * here: it grows with the width, so a cell Canvas measures as 9.00006px would
+ * equal one of 9px while the difference of the two is no zero adjustment, and
+ * an adjusted mark is painted apart from the pair the platform closes. */
+const equal = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-9;
 
 /** The w:eastAsia language of the mark at `offset`. */
 const markLanguage = (segment: LayoutTextSeg, offset: number): string | null | undefined =>

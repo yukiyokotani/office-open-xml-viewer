@@ -9,8 +9,9 @@ import type { DocxTextRunInfo } from './renderer';
  * The 縦中横 draw path lays a run's glyphs out horizontally, side by side,
  * COMPRESSED into ONE em cell of the vertical column (see `drawTateChuYokoRun`):
  * the digits "２９" whose natural advance is ~2 em are drawn inside a single
- * ~1 em cell. `onTextRun` reports that drawn cell as `run.w` (pinned to one em by
- * `segAdvanceWidth`'s 縦中横 branch), but the overlays otherwise size themselves
+ * ~1 em cell. `onTextRun` reports that drawn cell as `run.w` (the cell of
+ * `segAdvanceWidth`'s 縦中横 branch: one em, or the line of the face for digits
+ * such as 29, WORD_TATE_CHU_YOKO_LINE_CELL), but the overlays otherwise size themselves
  * from the run's NATURAL glyph width — so a find / selection box over "２９"
  * overshoots ~2× into the following cell (#836).
  *

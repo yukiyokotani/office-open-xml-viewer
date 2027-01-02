@@ -3142,7 +3142,7 @@ function withWholeTablesMeasuredOnce(
 ): MeasureFollowingBlock {
   const measured = new WeakMap<object, Readonly<{ request: Parameters<MeasureFollowingBlock>[0]; result: ReturnType<MeasureFollowingBlock> }>>();
   return (request) => {
-    if (request.input.kind === 'paragraph' || pageHasFloats()) return measure(request);
+    if (request.input.kind === 'paragraph' || request.precedingFloats || pageHasFloats()) return measure(request);
     const fits = (extentPt: number) => extentPt
       <= request.location.availableBounds.heightPt - (request.precedingFootnoteReservePt ?? 0);
     const known = measured.get(request.input);
@@ -3168,9 +3168,11 @@ function measureFollowingBodyBlock(
     sessionState,
     effectiveTablePositioning,
   } = context;
+  const precedingFloats = request.precedingFloats ?? [];
   const candidate: BodyAcquisitionState = {
     ...state,
-    floats: [...state.floats],
+    floats: [...state.floats, ...precedingFloats.map(registeredFloatRect)],
+    floatParaSeq: state.floatParaSeq + precedingFloats.length,
     // A paragraph acquires no body table: only a table needs its own index.
     ...(request.input.kind === 'paragraph' ? {}
       : { retainedTablesBySourceIndex: new Map(state.retainedTablesBySourceIndex) }),
@@ -3361,6 +3363,10 @@ function measureFollowingBodyBlock(
       ...(() => {
         const precedingDrawings = keptParagraphDrawings(context, layout, publicFloats);
         return precedingDrawings.length > 0 ? { precedingDrawings: Object.freeze(precedingDrawings) } : {};
+      })(),
+      ...(() => {
+        const floats = [...publicFloats, ...retainedBodyParagraphFloatEntries(sessionState, layout)];
+        return floats.length > 0 ? { floats: Object.freeze(floats) } : {};
       })(),
     });
   }
@@ -4001,6 +4007,68 @@ function bodyFlowRegistrySnapshot(
   });
 }
 
+/** The float a paragraph wraps around, of a registry entry. */
+function registeredFloatRect(entry: FloatRegistryEntryPt): FloatRect {
+  const left = entry.wrapDistances?.leftPt ?? entry.bounds.xPt - entry.exclusionBounds.xPt;
+  const top = entry.wrapDistances?.topPt ?? entry.bounds.yPt - entry.exclusionBounds.yPt;
+  const right =
+    entry.wrapDistances?.rightPt ??
+    entry.exclusionBounds.xPt +
+      entry.exclusionBounds.widthPt -
+      entry.bounds.xPt -
+      entry.bounds.widthPt;
+  const bottom =
+    entry.wrapDistances?.bottomPt ??
+    entry.exclusionBounds.yPt +
+      entry.exclusionBounds.heightPt -
+      entry.bounds.yPt -
+      entry.bounds.heightPt;
+  const core = {
+    mode: (entry.kind === 'frame' && entry.exclusionMode
+      ? entry.exclusionMode
+      : entry.wrap === 'topAndBottom' ? 'topAndBottom' : 'square') as FloatRect['mode'],
+    ...(entry.kind === 'shape'
+      ? {
+          anchorOccurrenceId: entry.occurrenceId,
+          acquisitionOccurrenceId: entry.occurrenceId,
+        }
+      : {}),
+    ...(entry.wrap
+      ? {
+          authoredWrap: entry.wrap,
+          wrapPolygon: entry.wrapPolygon,
+        }
+      : {}),
+    imageKey:
+      entry.exclusionId ?? (entry.kind === 'table' ? `body:float:${entry.paragraphId}` : ''),
+    imageX: entry.bounds.xPt,
+    imageY: entry.bounds.yPt,
+    imageW: entry.bounds.widthPt,
+    imageH: entry.bounds.heightPt,
+    xLeft: entry.exclusionBounds.xPt,
+    xRight: entry.exclusionBounds.xPt + entry.exclusionBounds.widthPt,
+    yTop: entry.exclusionBounds.yPt,
+    yBottom: entry.exclusionBounds.yPt + entry.exclusionBounds.heightPt,
+    side: entry.wrapSide ?? 'bothSides',
+    distLeft: left,
+    distRight: right,
+    distTop: top,
+    distBottom: bottom,
+    paraId: entry.paragraphId,
+    ...(entry.topEdgeInclusiveFromYPt === undefined
+      ? {} : { topEdgeInclusiveFromYPt: entry.topEdgeInclusiveFromYPt }),
+    ...(entry.anchorLineExemptTopPt === undefined
+      ? {} : { exemptLineTopPt: entry.anchorLineExemptTopPt }),
+  };
+  return entry.kind === 'table'
+    ? {
+        ...core,
+        kind: 'table',
+        tableOverlap: entry.overlap,
+      }
+    : { ...core, kind: entry.kind, ...(entry.kind === 'frame' && entry.dropCap ? { dropCap: true as const } : {}) };
+}
+
 function commitBodyFlowRegistryDelta(
   context: BodySessionDependencies,
   delta: Parameters<NonNullable<BodyLayoutSession['commitFlowRegistryDelta']>>[0],
@@ -4032,68 +4100,8 @@ function commitBodyFlowRegistryDelta(
         delta.drawingCollisions,
       )
     : sessionState.drawingCollisionRegistry;
-  const retainedFloats = (delta.floats?.entries ?? []).map((entry): FloatRect => {
-    const left = entry.wrapDistances?.leftPt ?? entry.bounds.xPt - entry.exclusionBounds.xPt;
-    const top = entry.wrapDistances?.topPt ?? entry.bounds.yPt - entry.exclusionBounds.yPt;
-    const right =
-      entry.wrapDistances?.rightPt ??
-      entry.exclusionBounds.xPt +
-        entry.exclusionBounds.widthPt -
-        entry.bounds.xPt -
-        entry.bounds.widthPt;
-    const bottom =
-      entry.wrapDistances?.bottomPt ??
-      entry.exclusionBounds.yPt +
-        entry.exclusionBounds.heightPt -
-        entry.bounds.yPt -
-        entry.bounds.heightPt;
-    const core = {
-      mode: (entry.kind === 'frame' && entry.exclusionMode
-        ? entry.exclusionMode
-        : entry.wrap === 'topAndBottom' ? 'topAndBottom' : 'square') as FloatRect['mode'],
-      ...(entry.kind === 'shape'
-        ? {
-            anchorOccurrenceId: entry.occurrenceId,
-            acquisitionOccurrenceId: entry.occurrenceId,
-          }
-        : {}),
-      ...(entry.wrap
-        ? {
-            authoredWrap: entry.wrap,
-            wrapPolygon: entry.wrapPolygon,
-          }
-        : {}),
-      imageKey:
-        entry.exclusionId ?? (entry.kind === 'table' ? `body:float:${entry.paragraphId}` : ''),
-      imageX: entry.bounds.xPt,
-      imageY: entry.bounds.yPt,
-      imageW: entry.bounds.widthPt,
-      imageH: entry.bounds.heightPt,
-      xLeft: entry.exclusionBounds.xPt,
-      xRight: entry.exclusionBounds.xPt + entry.exclusionBounds.widthPt,
-      yTop: entry.exclusionBounds.yPt,
-      yBottom: entry.exclusionBounds.yPt + entry.exclusionBounds.heightPt,
-      side: entry.wrapSide ?? 'bothSides',
-      distLeft: left,
-      distRight: right,
-      distTop: top,
-      distBottom: bottom,
-      paraId: entry.paragraphId,
-      ...(entry.topEdgeInclusiveFromYPt === undefined
-        ? {} : { topEdgeInclusiveFromYPt: entry.topEdgeInclusiveFromYPt }),
-      ...(entry.anchorLineExemptTopPt === undefined
-        ? {} : { exemptLineTopPt: entry.anchorLineExemptTopPt }),
-    };
-    return entry.kind === 'table'
-      ? {
-          ...core,
-          kind: 'table',
-          tableOverlap: entry.overlap,
-        }
-      : { ...core, kind: entry.kind, ...(entry.kind === 'frame' && entry.dropCap ? { dropCap: true as const } : {}) };
-  });
   if (delta.floats) {
-    state.floats.push(...retainedFloats);
+    state.floats.push(...delta.floats.entries.map(registeredFloatRect));
     sessionState.floatRegistry = Object.freeze({
       ...sessionState.floatRegistry,
       entries: Object.freeze([...sessionState.floatRegistry.entries, ...delta.floats.entries]),

@@ -1,4 +1,5 @@
 // Places the measured segments of one line.
+import { wordExactLineHighlightBand } from './paint-compatibility.js';
 import { visualClusters } from './visual-cluster-geometry.js';
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
 import { wordAlignedLineOffsetPt, wordLineEndJustification } from './line-compatibility.js';
@@ -623,7 +624,6 @@ export function planLine(input: PlanLineInput): LineLayout {
         ? retainedTextDecorations({
             origin: { xPt, yPt: baselinePt },
             advancePt: segment.measuredWidthPt,
-            base: segment.underline.base,
             color: segment.underline.color,
             underline: segment.underline,
           })
@@ -764,7 +764,6 @@ export function planLine(input: PlanLineInput): LineLayout {
         ? retainedTextDecorations({
             origin: geometryOrigin,
             advancePt: widthPt + ownedTrailingSlackPt,
-            base: retainedGeometry.base,
             color: retainedColorString(style.color),
             ...(retainedGeometry.underline ? { underline: retainedGeometry.underline } : {}),
             ...(retainedGeometry.strike ? { strike: retainedGeometry.strike } : {}),
@@ -819,6 +818,11 @@ export function planLine(input: PlanLineInput): LineLayout {
         widthPt: widthPt + ownedTrailingSlackPt,
         heightPt: line.advancePt,
       };
+      const fillBand = (highlighted: boolean) => {
+        if (!input.exactLineSpacing) return { yPt: highlightBounds.yPt, heightPt: highlightBounds.heightPt };
+        if (!highlighted) return { yPt: line.topPt, heightPt: line.advancePt };
+        return wordExactLineHighlightBand(highlightBounds, line);
+      };
       const penOrdered: TextPlacement = {
         ...style,
         kind: 'text',
@@ -841,14 +845,10 @@ export function planLine(input: PlanLineInput): LineLayout {
             // Word for Mac PDF run shading (§17.3.2.32) follows the selected
             // font box for auto and atLeast spacing, centered inside any
             // larger line-grid allocation. With exact spacing it fills the
-            // fixed line box. Highlighting
-            // (§17.3.2.15) always hugs the selected font box.
-            rect: style.highlight || !input.exactLineSpacing ? highlightBounds : {
-              xPt,
-              yPt: line.topPt,
-              widthPt: widthPt + ownedTrailingSlackPt,
-              heightPt: line.advancePt,
-            },
+            // fixed line box. Highlighting (§17.3.2.15) hugs the selected
+            // font box and stays inside the line box of exact spacing
+            // (WORD_EXACT_LINE_HIGHLIGHT).
+            rect: { ...highlightBounds, ...fillBand(style.highlight != null) },
             color: style.highlight ?? style.background!,
           }],
         } : {}),
@@ -897,8 +897,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         for (const stretch of stretches) {
           const span = paintPlan[stretch.span]!;
           const rect = {
-            ...(span.highlight || !input.exactLineSpacing ? highlightBounds
-              : { yPt: line.topPt, heightPt: line.advancePt }),
+            ...fillBand(span.highlight != null),
             xPt: xPt + stretch.fromPt, widthPt: stretch.toPt - stretch.fromPt,
           };
           if (span.background) fragments.push({ rect, color: span.background });
@@ -906,7 +905,6 @@ export function planLine(input: PlanLineInput): LineLayout {
           for (const decoration of retainedTextDecorations({
             origin: { xPt: xPt + stretch.fromPt, yPt: geometryOrigin.yPt },
             advancePt: stretch.toPt - stretch.fromPt,
-            base: span.geometry.base,
             color: retainedColorString(span.color),
             ...(span.geometry.underline ? { underline: span.geometry.underline } : {}),
             ...(span.geometry.strike ? { strike: span.geometry.strike } : {}),

@@ -199,8 +199,7 @@ it('uses owned word-only ink for a projected RTL suffix on cold and warm shape c
       .flatMap(piece => piece.decorations).filter(decoration => decoration.kind === 'underline'
         && decoration.from.xPt <= word!.origin.xPt
         && decoration.to.xPt >= word!.origin.xPt + word!.advancePt);
-    expect(underlines.length).toBeGreaterThan(0);
-    expect(underlines.map(underline => underline.from.yPt)).toEqual([(word?.origin.yPt ?? 0) + 7]);
+    expect(underlines).toHaveLength(1);
     expect(space?.text).toBe(' ');
     expect(space?.advancePt).toBe(5);
     expect(space?.paintOps.every(op => !op.text.trim())).toBe(true);

@@ -1083,6 +1083,29 @@ describe('paintParagraphLayout', () => {
     ]);
   });
 
+  it.each([[undefined, 'middle'], ['alphabetic', 'alphabetic']] as const)(
+    'paints an upright operation of glyph baseline %s on the %s baseline', (glyphBaseline, expected) => {
+      const layout = node();
+      const placement = layout.lines[0]!.placements[0]!;
+      if (placement.kind !== 'text') throw new Error('fixture must contain text');
+      const upright: ParagraphLayout = {
+        ...layout,
+        lines: [{ ...layout.lines[0]!, placements: [{
+          ...placement,
+          paintOps: [{ ...placement.paintOps[0]!, glyphOrientation: 'upright', ...(glyphBaseline ? { glyphBaseline } : {}) }],
+        }] }],
+      };
+      const baselines: string[] = [];
+      const ctx = {
+        fillStyle: '', font: '', textAlign: 'left', textBaseline: 'alphabetic', direction: 'ltr',
+        save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setLineDash() {}, fillRect() {},
+        strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+        fillText(this: { textBaseline: string }) { baselines.push(this.textBaseline); },
+      } as unknown as CanvasRenderingContext2D;
+      paintParagraphLayout(upright, { ctx, scale: 1, dpr: 1, resources: noPaintResources });
+      expect(baselines).toEqual([expected]);
+    });
+
   it.each([
     ['missing cluster coverage', {
       clusters: [{ range: { start: 0, end: 2 }, offset: { xPt: 0, yPt: 0 }, advancePt: 10 }],
