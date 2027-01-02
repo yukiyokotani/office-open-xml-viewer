@@ -363,8 +363,8 @@ export function presetReach(width: number, height: number, adj: readonly (number
 }
 
 /** Whether a shape shows something at a point of its own unturned frame: its
- * fill, its line (solid; with two extra logical pixels per side where the shape
- * has no filled area), its text rectangle when it has text, or its picture. A
+ * fill, its line (solid; with two extra logical pixels per side for a line or
+ * until a path shows the fill), its text rectangle when it has text, or its picture. A
  * fill counts whatever its opacity. Elsewhere what lies below is seen. */
 export function hitSpreadsheetShape(
   ctx: CanvasRenderingContext2D, shape: ShapeInfo,
