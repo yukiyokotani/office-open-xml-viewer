@@ -94,10 +94,12 @@ describe('table rows over balanced columns', () => {
   };
   const sectionEnd = (columns: number, type = 'continuous') => `<w:p><w:pPr><w:sectPr><w:type w:val="${type}"/>${page}<w:cols w:num="${columns}" w:space="300"/></w:sectPr></w:pPr></w:p>`;
   /** The left edge of each text line on the first page, by column. */
-  async function lineStarts(body: string, type = 'continuous') {
-    const { runs } = await paintedDocument(`${body}<w:p><w:r><w:t>n</w:t></w:r></w:p>`, { section: `<w:type w:val="${type}"/>` });
+  async function lineStarts(body: string, type = 'continuous', compatibilityMode?: number) {
+    const { runs, layout } = await paintedDocument(`${body}<w:p><w:r><w:t>n</w:t></w:r></w:p>`, {
+      section: `<w:type w:val="${type}"/>`, ...(compatibilityMode ? { compatibilityMode } : {}),
+    });
     const text = runs.filter((run) => run.text.includes('w'));
-    return { text, starts: [0, 1].map((column) => {
+    return { text, layout, starts: [0, 1].map((column) => {
       const starts = new Map<number, number>();
       for (const { x, y } of text) if ((x > 310) === (column === 1)) starts.set(y, Math.min(x, starts.get(y) ?? x));
       return [...starts].sort(([a], [b]) => a - b).map(([, x]) => x);
@@ -128,6 +130,128 @@ describe('table rows over balanced columns', () => {
     expect(text.find((run) => run.text.includes(afterTable))!.x).toBeGreaterThan(310);
     expect(starts[0]!.filter((x) => x > 156)).toHaveLength(7);
     expect(new Set(starts[1]).size).toBe(1);
+  });
+
+  // Windows Word PDFs, mode 15: the table keeps the place it has beside the
+  // text that does not wrap yet, also when the anchor then moves down.
+  it.each([1, 600, -1200])('wraps the first column around a margin table placed %d from its anchor in the second', async (offset) => {
+    const { text, layout } = await lineStarts(words(0, 90) + words(90, 90)
+      + floatingTable(`w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="${offset}"`) + words(180, 90) + sectionEnd(2));
+    const box = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds;
+    expect([box.xPt, box.yPt - offset / 20]).toEqual([expect.closeTo(72, 0), expect.closeTo(108, 5)]);
+    expect(text.find((run) => run.text.includes('w180'))!.y).toBeGreaterThan(108);
+    const first = text.filter(({ x }) => x < 310);
+    for (const y of new Set(first.map((run) => run.y))) {
+      const beside = y + 12 > box.yPt + 0.01 && y < box.yPt + box.heightPt - 0.01;
+      expect([y, Math.min(...first.filter((run) => run.y === y).map(({ x }) => x)) > 156]).toEqual([y, beside]);
+    }
+  });
+
+  // Windows Word PDFs, modes 14 and 15: the paragraph after the table anchors
+  // it. Where that no longer starts on the page around the table, both go to
+  // the next page, and this one is laid out without the table.
+  it.each([[0, 0], [45, 1]])('takes a margin table along with its anchor (%d words before it in its column)', async (more, page) => {
+    const before = Array.from({ length: 10 }, (_, index) => words(index * 90, 90)).join('').replaceAll('w0', 'x0');
+    const { text, layout } = await lineStarts(before + (more > 0 ? words(900, more) : '')
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-6000"') + words(900 + more, 90) + sectionEnd(2), 'nextPage');
+    expect(layout.pages.slice(0, 2).map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length))
+      .toEqual(page === 0 ? [1, 0] : [0, 1]);
+    expect(text.some(({ x }) => x > 156 && x < 158)).toBe(page === 0);
+  });
+
+  // Windows Word PDFs, modes 14 and 15: the table stays, and the text wraps.
+  const pageBreak = '<w:r><w:br w:type="page"/></w:r>';
+  const breakFirst = words(600, 90).replace('<w:r>', `${pageBreak}<w:r>`);
+  const breakBefore = words(600, 90).replace('<w:pPr>', '<w:pPr><w:pageBreakBefore/>');
+  const inColumnTwo = words(0, 300) + words(300, 300);
+  const underSection = words(0, 180) + sectionEnd(1) + words(180, 10);
+  it.each([
+    ['a break alone, second column', inColumnTwo, `<w:p>${pageBreak}</w:p>${words(600, 90)}`, 2],
+    ['a break and text, second column', inColumnTwo, breakFirst, 2],
+    ['page break before, second column', inColumnTwo, breakBefore, 2],
+    ['a break and text, under a section', underSection, breakFirst, 1],
+    ['page break before, under a section', underSection, breakBefore, 1],
+  ])('adds no page for a margin table whose anchor starts with a page break: %s', async (_, before, after, columns) => {
+    const { text, layout } = await lineStarts(before
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1200"') + after + sectionEnd(columns),
+    columns === 2 ? 'nextPage' : 'continuous');
+    const tables = layout.pages.map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length);
+    expect(tables).toEqual(columns === 2 ? [1, 0, 0] : [1, 0]);
+    expect(text.some(({ x }) => x > 156 && x < 158)).toBe(true);
+  });
+
+  // Windows Word PDFs, mode 15: the table alone opens the next page.
+  it.each([['a break', breakFirst], ['page break before', breakBefore]])(
+    'moves a margin table on where the text before it has no room around it, with %s after it', async (_, after) => {
+      const before = Array.from({ length: 10 }, (__, index) => words(index * 90, 90)).join('').replaceAll('w0', 'x0') + words(900, 70);
+      const { text, layout } = await lineStarts(before
+        + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-6000"') + after + sectionEnd(2), 'nextPage');
+      expect(layout.pages.slice(0, 3).map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length)).toEqual([0, 1, 0]);
+      expect(text.some(({ x }) => x > 156 && x < 158)).toBe(false);
+    });
+
+  // The anchor takes its place in the flow whether or not it paints anything.
+  const revision = 'w:id="9" w:author="A" w:date="2026-01-01T00:00:00Z"';
+  const vanish = '<w:rPr><w:vanish/></w:rPr>';
+  const unpainted = (columns: number): [string, string][] => [
+    ['an empty section mark', sectionEnd(columns)],
+    ['a hidden section mark', sectionEnd(columns).replace('<w:sectPr>', `${vanish}<w:sectPr>`)],
+    ['an empty paragraph', `<w:p/>${sectionEnd(columns)}`],
+    ['a hidden paragraph', `<w:p><w:pPr>${vanish}</w:pPr><w:r>${vanish}<w:t>h</w:t></w:r></w:p>${words(900, 10)}${sectionEnd(columns)}`],
+    ['a deleted paragraph', `<w:p><w:pPr><w:rPr><w:del ${revision}/></w:rPr></w:pPr><w:del ${revision}><w:r><w:delText>d</w:delText></w:r></w:del></w:p>${words(900, 10)}${sectionEnd(columns)}`],
+  ];
+  const unpaintedCases = [12, 14, 15].flatMap((mode) => [2, 3].flatMap((columns) => (
+    unpainted(columns).map(([kind, anchor]) => [kind, columns, mode, anchor] as const))));
+  it.each(unpaintedCases)('adds no page for a margin table anchored to %s (%d columns, mode %d)', async (_, columns, mode, anchor) => {
+    for (const offset of [1, -1200]) {
+      const { layout } = await lineStarts(words(500, 90) + sectionEnd(1) + words(0, 110) + words(110, 110) + words(220, 110) + (columns === 2 ? words(330, 110) : '')
+        + floatingTable(`w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="${offset}"`) + anchor + words(600, 90), 'continuous', mode);
+      expect(layout.pages.map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length)).toEqual([1]);
+    }
+  });
+
+  // The columns above the table's section are first filled unbalanced, which
+  // puts the anchor far down the page. That place does not count.
+  it('places a margin table from its anchor below balanced columns', async () => {
+    const { text, layout } = await lineStarts([0, 90, 180, 270].map((from) => words(from, 90)).join('') + sectionEnd(2)
+      + words(360, 20) + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1200"') + words(380, 20));
+    const box = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds;
+    const anchor = text.find((run) => run.text.includes('w380'))!;
+    expect(anchor.y - box.yPt).toBeGreaterThan(60);
+    expect(anchor.y - box.yPt).toBeLessThan(120);
+    // The columns are balanced again around the table.
+    const ends = [0, 1].map((column) => Math.max(...text.filter(({ x, y }) => y < anchor.y - 24 && (x > 310) === (column === 1)).map(({ y }) => y)));
+    expect(Math.abs(ends[0]! - ends[1]!)).toBeLessThan(25);
+  });
+
+  // Windows Word PDFs, modes 14 and 15: in columns filled one after the other
+  // the table stands over the text before it, far down the first column.
+  it.each([[14, false], [15, true]])('places a margin table before or after its columns are balanced (mode %d)', async (mode, afterBalance) => {
+    const { text, layout } = await lineStarts([0, 90, 180, 270].map((from) => words(from, 90)).join('')
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1200"') + words(360, 90) + sectionEnd(2), 'continuous', mode);
+    const top = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds.yPt;
+    expect(top > Math.max(...text.map(({ y }) => y))).toBe(!afterBalance);
+    expect(text.some(({ x }) => x > 156 && x < 158)).toBe(afterBalance);
+  });
+
+  // Windows Word PDFs, modes 14 and 15.
+  it('does not cut a floating table where its balanced columns end', async () => {
+    const { layout } = await lineStarts(words(0, 30) + sectionEnd(2, 'nextPage')
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="1"') + `<w:p/>${sectionEnd(2, 'nextPage')}${words(30, 90)}`);
+    expect(layout.pages.map(({ layers }) => layers.body.flatMap((node) => (node.kind === 'table' ? [node.rows.length] : []))))
+      .toEqual([[], [6]]);
+  });
+
+  // Windows Word PDF, mode 15. The line that ends at the table's top stays.
+  it('wraps the text of a section above around a margin table placed from its anchor', async () => {
+    const { text, layout } = await lineStarts(words(0, 180) + sectionEnd(1) + words(180, 10)
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1920"') + words(190, 90));
+    const top = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds.yPt;
+    const starts = new Map<number, number>();
+    for (const { x, y } of text) starts.set(y, Math.min(x, starts.get(y) ?? x));
+    const beside = [...starts].filter(([, x]) => x > 156).map(([y]) => y - top);
+    expect(beside).toHaveLength(6);
+    expect(beside[0]).toBeCloseTo(0, 4);
   });
 
   // Windows Word PDFs, mode 15: the margins are those of the table's section,
