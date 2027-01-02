@@ -1718,8 +1718,8 @@ mod footnote_tests {
     }
 
     /// ECMA-376 §17.9.2/§17.9.22/§17.9.11 — MULTILEVEL heading numbering resolved
-    /// PURELY through the paragraph-style chain, the way real templates (e.g. the
-    /// MSR journal template, sample-13) author it: the heading paragraphs carry
+    /// PURELY through the paragraph-style chain, the way real templates (e.g. a
+    /// journal template, sample-13) author it: the heading paragraphs carry
     /// ONLY `<w:pStyle>` (no direct `<w:numPr>`), each heading style's `pPr/numPr`
     /// supplies `<w:ilvl>` + `<w:numId>` (Heading3 inherits the numId from its
     /// `basedOn` Heading2), and the shared abstractNum composes cross-level markers

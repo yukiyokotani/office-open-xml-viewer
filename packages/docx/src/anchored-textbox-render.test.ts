@@ -61,13 +61,13 @@ function makeRecordingCanvas(): { canvas: HTMLCanvasElement; fillTexts: FillText
  *  "Journal homepage: URL" line as a single rich-text block. */
 function homepageTextbox(): ShapeRun {
   const block: ShapeText = {
-    text: '     Journal homepage:  https://reference-global.com/journal/MSR',
+    text: '     Journal homepage:  https://example.com/journal',
     fontSizePt: 11,
     alignment: 'left',
     runs: [
       { text: '     ', fontSizePt: 11 },
       { text: 'Journal homepage:  ', fontSizePt: 11 },
-      { text: 'https://reference-global.com/journal/MSR', fontSizePt: 11, color: '1F4E79' },
+      { text: 'https://example.com/journal', fontSizePt: 11, color: '1F4E79' },
     ],
   };
   return {
@@ -123,6 +123,6 @@ describe('anchored text box on the first paragraph (sample-13 journal masthead)'
     ]);
     const ink = fillTexts.map((c) => c.text).join('').replace(/\s/g, '');
     expect(ink).toContain('Journalhomepage:');
-    expect(ink).toContain('https://reference-global.com/journal/MSR');
+    expect(ink).toContain('https://example.com/journal');
   });
 });

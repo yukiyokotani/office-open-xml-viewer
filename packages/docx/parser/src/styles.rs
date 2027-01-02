@@ -1757,7 +1757,7 @@ impl StyleMap {
     /// Word's "Define Multilevel List → Link level to style" authoring stores
     /// the level on the NUMBERING side: the style's `numPr` carries only a
     /// `<w:numId>` (no `<w:ilvl>`), and the abstractNum's `<w:lvl>` names the
-    /// style back via `<w:pStyle>` (sample-28's KPMGHeading1/2/3 →
+    /// style back via `<w:pStyle>` (sample-28's CustomHeading1/2/3 →
     /// abstractNum 67 levels 0/1/2). §17.9.23: paragraphs of that style "shall
     /// automatically utilize this numbering level", and "any numbering level
     /// defined by the numPr element [of the style] shall be ignored" — so the

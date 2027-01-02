@@ -1064,7 +1064,7 @@ mod numbering_marker_color_tests {
 // abstractNum level names a paragraph style, and paragraphs of that style must
 // use THAT level — even when the style's own numPr carries no <w:ilvl> (the
 // authoring Word's "Define Multilevel List → Link level to style" UI emits,
-// e.g. sample-28's KPMGHeading1/2/3 → abstractNum 67 levels 0/1/2).
+// e.g. sample-28's CustomHeading1/2/3 → abstractNum 67 levels 0/1/2).
 #[cfg(test)]
 mod lvl_pstyle_backlink_tests {
     use super::*;
