@@ -1060,10 +1060,7 @@ export function drawHashFill(
  * Draw rich text (mixed-font runs, ECMA-376 §18.4.4 r) in a NON-wrapped cell:
  * one line with per-run fonts, line feeds included ({@link unwrappedLineRuns}),
  * anchored by the cell's alignV-dependent baseline (`'top'` at the top padding,
- * `'middle'` at the cell centre, `'bottom'` at the bottom padding). Shared by
- * the in-viewport draw path and the off-screen-anchor merge pre-pass so a
- * merged rich cell renders identically whether or not its anchor is scrolled
- * out of view.
+ * `'middle'` at the cell centre, `'bottom'` at the bottom padding).
  */
 export function drawNonWrapRichText(
   ctx: CanvasRenderingContext2D,
@@ -1081,9 +1078,7 @@ export function drawNonWrapRichText(
 
 /** Lay out and draw a plain wrap-enabled cell value. A value that does not
  *  actually wrap remains a single line and uses the ordinary cell-height
- *  anchor; only two or more produced lines use the design line-box block. This
- *  helper is shared by visible cells and off-screen merged anchors so scrolling
- *  cannot select a different vertical-placement algorithm. */
+ *  anchor; only two or more produced lines use the design line-box block. */
 export function drawWrappedPlainText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -1130,9 +1125,6 @@ export function drawWrappedPlainText(
  * direction from its OWN first strong character (UAX#9 P1–P3). Explicit LTR/RTL
  * (1/2) is cell-wide, so only Context varies between paragraphs. Each line carries
  * its paragraph index ({@link RichLine.para}) to pick the matching direction.
- *
- * Drives both the in-viewport draw path and the off-screen-anchor merge pre-pass
- * so a merged wrapped cell renders identically regardless of anchor visibility.
  */
 export function drawWrappedRichText(
   ctx: CanvasRenderingContext2D,
