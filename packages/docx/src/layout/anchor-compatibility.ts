@@ -726,7 +726,7 @@ export function wordGridPictureLineOriginPt(lineTop: number, paragraphTop: numbe
   return lineTop - (contentStart - paragraphTop);
 }
 
-/** Applied by the parser (parser.rs `vml_word_anchor_wrap`). */
+/** Applied by the parser (parser/vml_anchor.rs `vml_word_anchor_wrap`). */
 export const WORD_VML_UNTYPED_WRAP_NONE = defineCompatibilityRule({
   id: 'word-vml-untyped-wrap-none',
   evidence: {
