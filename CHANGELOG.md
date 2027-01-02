@@ -28,6 +28,15 @@ the corresponding minor release.
 - **Find in hidden sheets:** with `hiddenSheetMode: 'skip'`, find no longer
   matches hidden sheets, unless every sheet is hidden. Entering or leaving
   `'skip'` clears the current search. PowerPoint slides already worked so.
+- **Clicks on Excel drawings:** with `enableElementSelection`, a click now finds what
+  is drawn at that point, so `getSelectionContext()` and `onContextMenu` can name another
+  element than before:
+  - Inside a shape without fill and text, it finds what is below: another drawing
+    or the cell. Only the outline of such a shape finds the shape.
+  - Between the outline of a shape and the box around it, as at the corner of an ellipse,
+    it finds what is there and no longer the shape.
+  - Where charts, shapes and pictures overlap, it finds the one drawn on top. Charts used
+    to come first, then shapes, then pictures.
 - **PowerPoint text over a line wrap:** where a space did not fit at the end of
   a line, it was missing from the text, so a phrase over that wrap was not
   found and the two words were copied as one. The text run that ends the line
