@@ -22,6 +22,8 @@ const cellsOf = (worksheet: Worksheet, i = 0) => formulaSheetsOf(worksheet)[i]!.
 function book(maxCells: number, sizes: Record<string, [rows: number, cols: number]>, lent = false, damaged = '') {
   const cells = new FormulaCells({ maxCells, maxOwnedUtf8Bytes: 1000 }, lent);
   const reads: string[] = [];
+  /** The number of cells of each reading. */
+  const taken: number[] = [];
   const formulaCells = (...[name, areas, all, room]: FormulaCellsRequest): unknown => {
     reads.push(name);
     if (!sizes[name] || (all && name === damaged)) return null;
@@ -37,10 +39,14 @@ function book(maxCells: number, sizes: Record<string, [rows: number, cols: numbe
   };
   const load = (worksheet: Worksheet): number => {
     const before = reads.length;
-    for (let request; (request = cells.request(worksheet));) cells.add(worksheet, new TextEncoder().encode(JSON.stringify(formulaCells(...request))));
+    for (let request; (request = cells.request(worksheet));) {
+      const answer = formulaCells(...request) as { cells?: unknown[] } | null;
+      taken.push(answer?.cells?.length ?? 0);
+      cells.add(worksheet, new TextEncoder().encode(JSON.stringify(answer)));
+    }
     return reads.length - before;
   };
-  return { load, reads };
+  return { load, reads, taken };
 }
 
 describe('the cells of other sheets that formulas name', () => {
@@ -57,18 +63,42 @@ describe('the cells of other sheets that formulas name', () => {
     expect(JSON.stringify(sheets[0])).not.toContain('textBytes');
   });
 
-  it('are read a second and last time for a worksheet that names others', () => {
-    const { load } = book(1000, { Data: [30, 3] });
+  it('are read again together for a worksheet that names others', () => {
+    const { load, taken } = book(1000, { Data: [30, 3] });
     const one = sheet('A', 'COUNTA(Data!$A$1:$A$10)=10', named('Data', area(1, 1, 10, 1)));
     const two = sheet('B', 'COUNTA(Data!$A$1:$B$30)=60', named('Data', area(1, 1, 30, 2)));
     const three = sheet('C', 'COUNTA(Data!$C$1:$C$30)=30', named('Data', area(1, 3, 30, 3)));
     expect(load(one)).toBe(1);
     expect(red(one)).toBe(true);
-    expect([load(two), load(three), load(one)]).toEqual([1, 0, 0]);
+    expect([load(two), load(three), load(one), load(two)]).toEqual([1, 1, 0, 0]);
+    expect(taken).toEqual([10, 60, 90]);
     expect([one, two, three].map(red)).toEqual([true, true, true]);
     // What others name changes no formula that does not name it.
     one.conditionalFormats[0]!.rules[0] = { ...one.conditionalFormats[0]!.rules[0]!, formula: 'COUNTA(Data!$A$1:$B$30)=60' } as never;
     expect(evaluateCf(one.rows[0]!.cells[0]!, 1, 1, compileCf(one, undefined, []), []).fill).toBeUndefined();
+  });
+
+  it('leave out what no worksheet names, and give up nothing for it', () => {
+    const { load, taken } = book(250, { Data: [20, 12], Other: [20, 1] });
+    const one = sheet('S1', 'COUNTIF(Other!$A$1:$A$20,A1)>Data!$A$1', named('Other', area(1, 1, 20, 1)), named('Data', area(1, 1, 1, 1)));
+    const two = sheet('S2', 'A1>Data!$B$1', named('Data', area(1, 2, 1, 2)));
+    expect([load(one), load(two)]).toEqual([2, 1]);
+    expect(taken).toEqual([20, 1, 2]);
+    // Painted in turn.
+    expect([load(one), load(two), load(one), load(two)]).toEqual([0, 0, 0, 0]);
+    const cellOf = (col: number) => sheet('S', 'TRUE', named('Data', area(1, col, 1, col)));
+    expect([load(cellOf(3)), load(cellOf(4))]).toEqual([1, 1]);
+    // The whole sheet has no room beside `Other`, and is not tried again.
+    for (let col = 5; col <= 12; col += 1) expect(load(cellOf(col))).toBe(1);
+    expect([load(one), load(two)]).toEqual([0, 0]);
+    expect(Math.max(...taken)).toBe(20);
+  });
+
+  it('are read at most five times, whatever number of worksheets names other parts', () => {
+    const { load, reads, taken } = book(250, { Data: [20, 12] });
+    for (let col = 1; col <= 12; col += 1) load(sheet('S', 'TRUE', named('Data', area(1, col, 20, col))));
+    expect(reads).toHaveLength(5);
+    expect(taken).toEqual([20, 40, 60, 80, 240]);
   });
 
   it('are compiled in again when they arrive, and when they are given up', () => {
@@ -128,9 +158,9 @@ describe('the cells of other sheets that formulas name', () => {
   });
 
   it('are read on demand where the sheet can only be read in part', () => {
-    const { load } = book(100, { Data: [10, 3] }, false, 'Data');
+    const { load } = book(100, { Data: [10, 7] }, false, 'Data');
     const of = (name: string, col: number) => sheet('S', `COUNTA(Data!$${name}$1:$${name}$9)=9`, named('Data', area(1, col, 9, col)));
-    for (const worksheet of [of('A', 1), of('B', 2), of('A', 1)]) {
+    for (const worksheet of [...'ABCDEFGA'].map((name) => of(name, 'ABCDEFG'.indexOf(name) + 1))) {
       load(worksheet);
       expect(red(worksheet)).toBe(true);
     }

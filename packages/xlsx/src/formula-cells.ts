@@ -18,7 +18,7 @@ export interface FormulaSheet {
   source?: FormulaSource;
 }
 
-interface Kept extends FormulaSource { ranges: readonly WorksheetCellRange[]; all: boolean }
+interface Kept extends FormulaSource { ranges: readonly WorksheetCellRange[]; all: boolean; readings: number }
 
 /** What to read of a sheet, as the parser's `formula_cells` takes it: its name, four
  * numbers for each area, whether to take all its cells if there is room for them, and the
@@ -30,6 +30,10 @@ type Answer = { cells?: Cell[]; textBytes: number; all: boolean } | null;
 
 /** Every cell read is looked up in the areas. The parser sends at most as many. */
 const MAX_AREAS = 32;
+
+/** After as many readings for ever more areas of a sheet, the next one takes the whole
+ * sheet, so that no number of worksheets makes it be read more often. */
+const MAX_PARTIAL_READINGS = 4;
 
 /** The areas that the worksheet names, if any. Not part of the public model. */
 export const formulaSheetsOf = (worksheet: Worksheet): readonly FormulaSheet[] => (worksheet as { formulaSheets?: FormulaSheet[] }).formulaSheets ?? [];
@@ -44,8 +48,9 @@ const keyOf = (sheets: readonly FormulaSheet[], { name }: FormulaSheet) => (
 /**
  * The cached cells of other sheets that conditional-formatting formulas need. They are
  * read when the rules of a worksheet are first evaluated, once for each sheet, whatever
- * number of worksheets names it: a worksheet that names cells not read yet makes the
- * second and last reading take the whole sheet, if there is room for it.
+ * number of worksheets names it. For a worksheet that names cells not read yet, all areas
+ * named so far are read again together. Cells that no worksheet names are taken only
+ * instead of many such readings, and only where nothing has to be given up for them.
  *
  * All of them together take at most what one worksheet may (`maxCells`,
  * `maxOwnedUtf8Bytes`), in addition to the worksheets retained. Without room the sheets
@@ -56,6 +61,8 @@ const keyOf = (sheets: readonly FormulaSheet[], { name }: FormulaSheet) => (
 export class FormulaCells {
   /** In the order of their last use. */
   private kept = new Map<string, Kept>();
+  /** The sheets that do not fit, or cannot be read, as a whole. */
+  private partial = new Set<string>();
   /** What cannot be read, or has no room. */
   private failed = new Set<string>();
   /** Nothing is kept but what the worksheet names, and that alone is read. */
@@ -73,12 +80,9 @@ export class FormulaCells {
   request(worksheet: Worksheet): FormulaCellsRequest | undefined {
     const sheets = formulaSheetsOf(worksheet);
     const wanted = this.wanted(sheets);
-    let { maxCells, maxOwnedUtf8Bytes } = this.limits;
     for (const sheet of sheets) {
       const source = this.kept.get(sheet.name);
       if (!covers(source, sheet.ranges)) continue;
-      maxCells -= source.cells?.length ?? 0;
-      maxOwnedUtf8Bytes -= source.textBytes;
       attach(sheet, this.lent ? namedPart(source, sheet.ranges) : source, this.lent);
       this.kept.delete(sheet.name);
       this.kept.set(sheet.name, source);
@@ -87,8 +91,16 @@ export class FormulaCells {
       this.exact = false;
       return undefined;
     }
+    const whole = this.takesWhole(wanted);
+    let { maxCells, maxOwnedUtf8Bytes } = this.limits;
+    for (const [name, source] of this.kept) {
+      // The others that the worksheet needs stay, and for the whole sheet all do.
+      if (name === wanted.name || !(whole || sheets.some((sheet) => sheet.name === name && covers(source, sheet.ranges)))) continue;
+      maxCells -= source.cells?.length ?? 0;
+      maxOwnedUtf8Bytes -= source.textBytes;
+    }
     const areas = this.areasToRead(wanted).flatMap(({ top, left, bottom, right }) => [top, left, bottom, right]);
-    return [wanted.name, new Uint32Array(areas), this.kept.has(wanted.name), maxCells, maxOwnedUtf8Bytes];
+    return [wanted.name, new Uint32Array(areas), whole, maxCells, maxOwnedUtf8Bytes];
   }
 
   /** Takes the answer to the request that was made last. */
@@ -96,8 +108,11 @@ export class FormulaCells {
     const sheets = formulaSheetsOf(worksheet);
     const wanted = this.wanted(sheets)!;
     const answer = JSON.parse(new TextDecoder().decode(json)) as Answer;
+    const whole = this.takesWhole(wanted);
+    if (whole && !answer?.all) this.partial.add(wanted.name);
     if (!answer?.cells) {
-      // Reading the whole sheet may fail behind the areas.
+      // The areas alone may have room, or end before what cannot be read.
+      if (whole) return;
       if (this.exact || (!answer && !this.kept.has(wanted.name))) this.failed.add(keyOf(sheets, wanted));
       else {
         this.clear();
@@ -105,8 +120,8 @@ export class FormulaCells {
       }
       return;
     }
-    const source = { ...answer, ranges: this.areasToRead(wanted) } as Kept;
     const before = this.kept.get(wanted.name);
+    const source = { ...answer, ranges: this.areasToRead(wanted), readings: (before?.readings ?? 0) + 1 } as Kept;
     if (before && covers(source, before.ranges)) {
       // Worksheets that use the cells read before get the new ones too.
       if (before.cells) dropGrids(before.cells);
@@ -139,9 +154,20 @@ export class FormulaCells {
     return sheets.find((sheet) => !covers(this.kept.get(sheet.name), sheet.ranges) && !this.failed.has(keyOf(sheets, sheet)));
   }
 
-  private areasToRead({ name, ranges }: FormulaSheet): readonly WorksheetCellRange[] {
-    const more = this.kept.get(name)?.ranges.filter((area) => !ranges.some((range) => contains(range, area))) ?? [];
-    return more.length + ranges.length > MAX_AREAS ? ranges : [...ranges, ...more];
+  /** Those that the worksheet names, and those read before. */
+  private areas({ name, ranges }: FormulaSheet): readonly WorksheetCellRange[] {
+    return [...ranges, ...this.kept.get(name)?.ranges.filter((area) => !ranges.some((range) => contains(range, area))) ?? []];
+  }
+
+  private areasToRead(wanted: FormulaSheet): readonly WorksheetCellRange[] {
+    const areas = this.areas(wanted);
+    return areas.length > MAX_AREAS ? wanted.ranges : areas;
+  }
+
+  private takesWhole(wanted: FormulaSheet): boolean {
+    const before = this.kept.get(wanted.name);
+    return !!before && !this.partial.has(wanted.name)
+      && (before.readings >= MAX_PARTIAL_READINGS || this.areas(wanted).length > MAX_AREAS);
   }
 
   private giveUp(name: string, source: Kept): void {
