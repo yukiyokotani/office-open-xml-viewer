@@ -15,7 +15,7 @@ import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import type { ParagraphGapFold } from './paragraph-spacing.js';
 import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable, measureTableCellBlockFlowHeightPt, tableRowRuleInsetsPt } from './table.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
-import { wordAtLeastRowMinimumPt, wordMode15BorderShiftPt, wordRowCellMargins, wordTableBorderBand } from './table-compatibility.js';
+import { wordAtLeastRowMinimumPt, wordMode15BorderShiftPt, wordMode15CellSideInsetsPt, wordRowCellMargins, wordTableBorderBand } from './table-compatibility.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import { snapshotPlainData } from './plain-data.js';
 import { paragraphInSplitRow } from './paragraph-slice.js';
@@ -821,8 +821,7 @@ export function acquireRetainedTable<State>(
       const omittedPt = rowFormat?.cells[cellIndex]?.horizontalMarginsOmitted === true ? 0.5 : 0;
       const formatMargins = insetRules ? {
         ...authoredMargins,
-        left: Math.max(authoredMargins.left, omittedPt, insetRules.leftPt / 2),
-        right: Math.max(authoredMargins.right, omittedPt, insetRules.rightPt / 2),
+        ...wordMode15CellSideInsetsPt(authoredMargins, omittedPt, insetRules),
       } : authoredMargins;
       const currentColumnStart = columnStart;
       const columnSpan = Math.min(

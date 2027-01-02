@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { stableFingerprint } from './fingerprint.js';
 import {
-  centeredLeaderGlyphOrigins,
+  leaderGlyphOrigins,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
   retainedTextDecorations,
@@ -157,7 +157,7 @@ describe('retained typography geometry', () => {
   });
 
   it('centers a shaped tab-leader sequence inside the authored tab interval', () => {
-    expect(centeredLeaderGlyphOrigins({
+    expect(leaderGlyphOrigins({
       interval: { xPt: 10, yPt: 4, widthPt: 23, heightPt: 12 },
       baselinePt: 14,
       glyph: '.',
@@ -173,6 +173,17 @@ describe('retained typography geometry', () => {
       expect.objectContaining({ text: '.', origin: { xPt: 21.5, yPt: 14 } }),
       expect.objectContaining({ text: '.', origin: { xPt: 26.5, yPt: 14 } }),
     ]);
+  });
+
+  it.each([
+    [{ xPt: 10.5, widthPt: 23 }, [15, 20, 25]],
+    [{ xPt: 12, widthPt: 23 }, [15, 20, 25, 30]],
+    [{ xPt: 11, widthPt: 6 }, []],
+  ])('stands the tab leader at whole advances from the page edge in %o (WORD_TAB_LEADER_GRID)', (interval, expected) => {
+    expect(leaderGlyphOrigins({
+      interval: { yPt: 4, heightPt: 12, ...interval }, baselinePt: 14, glyph: '.', advancePt: 5, onGrid: true,
+      fontRoute, fontSizePt: 10, fontWeight: 400, fontStyle: 'normal', color: { kind: 'default' },
+    }).map(({ origin }) => origin.xPt)).toEqual(expected);
   });
 
   it('groups visually adjacent equal run borders and includes owned justification slack', () => {

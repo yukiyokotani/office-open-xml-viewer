@@ -128,6 +128,23 @@ describe('a line of tabs alone', () => {
   });
 });
 
+// WORD_TAB_LEADER_GRID: dots of 6 pt from the page edge at 0, text from 20.
+describe('where the leader characters stand', () => {
+  const origins = (text: string, leader: string, extra: object = {}) => {
+    const [line] = lines(para([run(`${text}\tz`)], { tabStops: [{ pos: 103, alignment: 'left', leader }], ...extra }));
+    return line!.placements.flatMap((placement) => placement.kind === 'tab'
+      ? placement.leaderGlyphs!.map(({ origin }) => origin.xPt) : []);
+  };
+  it('puts dots at whole advances from the page edge', () => {
+    expect(origins('ab', 'dot')).toEqual(Array.from({ length: 14 }, (_, index) => 36 + 6 * index));
+    expect(origins('abc', 'dot')).toEqual(Array.from({ length: 13 }, (_, index) => 42 + 6 * index));
+  });
+  it('keeps other characters and right-to-left paragraphs centred in the tab', () => {
+    expect(origins('ab', 'underscore')[0]).toBeCloseTo(32 + 0.5, 6);
+    expect(origins('ab', 'dot', { bidi: true })[0]! % 6).not.toBeCloseTo(0, 3);
+  });
+});
+
 // A float that a line passes on both sides splits it into fragments, which
 // share one baseline and one advance.
 describe('a line split by a float', () => {

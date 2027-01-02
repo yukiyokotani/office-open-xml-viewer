@@ -855,6 +855,11 @@ export interface BorderSegment {
    * outside the box edge. Paint fills this band, centred on the segment,
    * instead of a pattern of total span `widthPt`. */
   readonly paragraphBandPt?: number;
+  /** The lines of a thin/thick border that fill `paragraphBandPt` and the
+   * gaps between them, line first, from the top or the left
+   * (WORD_COMPOUND_BORDER_LINES). Without it the authored token gives paint
+   * the relative widths. */
+  readonly compoundLinesPt?: readonly number[];
   /** A paragraph wave border (`wordParagraphWaveBorder`): `rows` hairline
    * zigzags of `hairlinePt` filling a band of `bandPt` centred on the
    * segment, in place of a stroke of `widthPt`. */
@@ -1904,7 +1909,8 @@ export interface FloatingTablePositionInput {
   readonly yPt: number;
   readonly xAlign?: string;
   readonly yAlign?: string;
-  /** WORD_POSITIONED_TABLE_MARGIN_HANG, added to the resolved left edge. */
+  /** WORD_POSITIONED_TABLE_MARGIN_HANG or, in mode 15,
+   * WORD_TABLE_SIDE_RULE_SHIFT, added to the resolved left edge. */
   readonly hangPt?: number;
 }
 

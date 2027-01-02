@@ -16,23 +16,32 @@ export interface ShapedLeaderInput extends Omit<RetainedGlyphPaintOperation, 'te
   readonly baselinePt: number;
   readonly glyph: string;
   readonly advancePt: number;
+  /** WORD_TAB_LEADER_GRID: the glyphs stand at whole advances from x 0. */
+  readonly onGrid?: boolean;
 }
 
 /** ECMA-376 §17.3.1.37 requires the selected leader character to repeat through
  * the tab interval. The selected-face advance is acquired before this function;
- * the unoccupied residual is split evenly at both ends. */
-export function centeredLeaderGlyphOrigins(
+ * the unoccupied residual is split evenly at both ends, unless the glyphs
+ * stand on the grid of {@link WORD_TAB_LEADER_GRID}. */
+export function leaderGlyphOrigins(
   input: ShapedLeaderInput,
 ): readonly RetainedGlyphPaintOperation[] {
   if (!Number.isFinite(input.advancePt) || input.advancePt <= 0) {
     throw new RangeError('Tab leader glyph advance must be finite and positive');
   }
-  const count = Math.floor(input.interval.widthPt / input.advancePt);
-  const residualPt = input.interval.widthPt - count * input.advancePt;
+  const { xPt, widthPt } = input.interval;
+  let count = Math.floor(widthPt / input.advancePt);
+  let firstPt = xPt + (widthPt - count * input.advancePt) / 2;
+  if (input.onGrid) {
+    const first = Math.ceil(xPt / input.advancePt - 1e-6);
+    count = Math.max(0, Math.floor((xPt + widthPt) / input.advancePt + 1e-6) - first);
+    firstPt = first * input.advancePt;
+  }
   return Array.from({ length: count }, (_, index) => ({
     text: input.glyph,
     origin: {
-      xPt: input.interval.xPt + residualPt / 2 + index * input.advancePt,
+      xPt: firstPt + index * input.advancePt,
       yPt: input.baselinePt,
     },
     fontRoute: input.fontRoute,

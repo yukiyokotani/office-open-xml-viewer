@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { wordCompoundBorderLinesPt } from '../layout/paragraph-border-adjacency.js';
 import type { BorderSegment, TextDecorationLayout } from '../layout/types.js';
 import type {
   CanvasPaintContext,
@@ -181,6 +182,32 @@ describe('retained Canvas border paint', () => {
   });
 });
 
+describe('compound paragraph borders (WORD_COMPOUND_BORDER_LINES)', () => {
+  // docx-082: offsets and heights of the lines, from the top of the band.
+  it.each([
+    ['thinThickSmallGap', 3, 4.5, [[0, 3], [3.75, 0.75]]],
+    ['thickThinMediumGap', 1.5, 3, [[0, 0.75], [1.5, 1.5]]],
+    ['thinThickMediumGap', 3, 6, [[0, 3], [4.5, 1.5]]],
+    ['thickThinLargeGap', 3, 5.25, [[0, 0.75], [3.75, 1.5]]],
+    ['thinThickThinLargeGap', 0.5, 4, [[0, 0.75], [1.25, 1.5], [3.25, 0.75]]],
+    ['thinThickThinSmallGap', 1.5, 4.5, [[0, 0.75], [1.5, 1.5], [3.75, 0.75]]],
+  ] as const)('paints %s of %dpt as Word does', (authoredStyle, widthPt, paragraphBandPt, lines) => {
+    for (const edge of ['top', 'between', 'bottom'] as const) {
+      const operations: unknown[] = [];
+      paintParagraphBorders([{
+        edge, from: { xPt: 0, yPt: 10 }, to: { xPt: 100, yPt: 10 },
+        color: '#000000', widthPt, paragraphBandPt, authoredStyle, style: 'compound', dashPatternPt: [],
+        compoundLinesPt: wordCompoundBorderLinesPt(authoredStyle, widthPt),
+      }], { ctx: recordingContext(operations), scale: 1, dpr: 4, resources: { paint() {} } });
+      const fills = operations.filter((operation): operation is ['fillRect', ...number[]] =>
+        Array.isArray(operation) && operation[0] === 'fillRect');
+      const top = Math.min(...fills.map((fill) => fill[2]!));
+      expect(fills.map((fill) => [fill[2]! - top, fill[4]])).toEqual(lines);
+      expect(Math.abs(top - (10 - paragraphBandPt / 2))).toBeLessThanOrEqual(0.25);
+    }
+  });
+});
+
 describe('paragraph wave borders (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION)', () => {
   const tracePoints = (segment: BorderSegment, surface?: {
     width: number; height: number; transform: DOMMatrix2DInit;
@@ -275,7 +302,7 @@ describe('paragraph double and compound rails fill the reserved band (#2406)', (
     authoredStyle,
     style: authoredStyle === 'double' ? 'double' : authoredStyle === 'single' ? 'solid' : 'compound',
     dashPatternPt: [],
-    ...(bandPt !== undefined ? { paragraphBandPt: bandPt } : {}),
+    ...(bandPt !== undefined ? { paragraphBandPt: bandPt, compoundLinesPt: wordCompoundBorderLinesPt(authoredStyle, widthPt) } : {}),
   });
   // A double box of w:sz 24 (w = 3 pt) on the box 0..100: every side paints
   // a 3w = 9 pt band. Flow reserves the top and bottom bands (centred at y 10
@@ -346,15 +373,10 @@ describe('paragraph double and compound rails fill the reserved band (#2406)', (
     expect(operations).toContainEqual(['stroke', 1]);
   });
 
-  it('fills the band of a compound edge in the same order as an unjoined rule', () => {
+  it('fills the band of a compound edge with the widths of Word', () => {
     const joined: unknown[] = [];
     paintParagraphBorders([edge('top', [0, 10], [100, 10], 3, 'thinThickSmallGap', 4.5)], context(joined, 4));
-    const alone: unknown[] = [];
-    paintStrokeSegment(edge('top', [0, 10], [100, 10], 4.5, 'thinThickSmallGap'), context(alone, 4));
-    expect(fills(joined)).toEqual(fills(alone));
-    const span = fills(joined);
-    // The band spans the reserved 4.5 pt to within one device pixel per band.
-    expect(Math.abs(span.at(-1)![2]! + span.at(-1)![4]! - span[0]![2]! - 4.5)).toBeLessThanOrEqual(3 / 4);
+    expect(fills(joined).map((fill) => fill.slice(1))).toEqual([[0, 7.75, 100, 3], [0, 11.5, 100, 0.75]]);
   });
 
   it('leaves single-rule boxes to the ordinary stroke painter', () => {

@@ -270,7 +270,8 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
       ['right-aligned', { jc: 'right' }, 238.5],
       ['leading bidiVisual', { bidi: true }, 237],
       ['mode 14', { mode: 14 }, 72],
-      ['floating', { floating: true }, 72],
+      ['floating', { floating: true }, 73.5],
+      ['floating mode 14', { floating: true, mode: 14 }, 72],
     ] as [string, Options, number][])('places a %s table', (_name, options, expected) => {
       expect(collapsed(options).xPt).toBeCloseTo(expected, 6);
     });
@@ -278,6 +279,7 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
       ['half the rule over zero margins', {}, 1.5],
       ['the larger margin', { margin: 100 }, 5],
       ['half a point without a margin', { margin: null, border: 4 }, 0.5],
+      ['half the rule in a floating table', { floating: true }, 1.5],
       ['nothing in mode 14', { mode: 14 }, 0],
     ] as [string, Options, number][])('keeps the text clear by %s', (_name, options, expected) => {
       expect(collapsed(options).insetPt).toBeCloseTo(expected, 6);

@@ -49,6 +49,7 @@ import { retainedBorderTreatment } from './border-treatment.js';
 import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import {
   paragraphBorderStrokeOutsetPt,
+  wordCompoundBorderLinesPt,
   wordParagraphWaveBorder,
 } from './paragraph-border-adjacency.js';
 import {
@@ -2755,6 +2756,8 @@ function projectAcquiredParagraph(
         const bandPt = !options.frameGroupMember
           && (treatment.style === 'double' || treatment.style === 'compound')
           ? paragraphBorderStrokeOutsetPt(edge) : undefined;
+        const compoundLinesPt = bandPt === undefined
+          ? undefined : wordCompoundBorderLinesPt(edge.style, edge.width);
         const outer = side === 'top' || side === 'bottom';
         const coordinate = horizontal
           ? atEnd
@@ -2775,6 +2778,7 @@ function projectAcquiredParagraph(
           widthPt: edge.width,
           ...treatment,
           ...(bandPt !== undefined && bandPt > edge.width ? { paragraphBandPt: bandPt } : {}),
+          ...(compoundLinesPt ? { compoundLinesPt } : {}),
           ...(wave ? { wave } : {}),
         }];
       })

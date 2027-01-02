@@ -120,12 +120,17 @@ the corresponding minor release.
   Word, and the cells between them are closed boxes.
 - **Tables and the margin:** in documents of Word 2013 and later a table with side
   borders starts half a border further in, and its text keeps clear of the borders.
-  Text that only just fitted a cell may wrap.
+  Text that only just fitted a cell may wrap. Tables placed by an offset or at the
+  left move as well.
 - **Cells taller than a page:** the frame of a cell now encloses a nested row that runs
   past the end of the page.
 - **Lists in right-to-left paragraphs:** bullets and numbers have the complex-script
   size.
 - **VML shapes:** an outline that states no width is 0.75pt wide.
+- **Dot leaders:** the dots of neighbouring lines, as in a table of contents, stand below
+  each other.
+- **Thin and thick paragraph borders:** their lines have the widths, gaps and order that
+  Word gives them.
 
 ## 0.92.2 — 2027-01-02
 

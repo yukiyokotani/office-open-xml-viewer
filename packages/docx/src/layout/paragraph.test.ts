@@ -725,6 +725,7 @@ describe('layoutParagraph', () => {
     const top = node.borders.find((border) => border.edge === 'top');
     expect(left).toMatchObject({
       authoredStyle: 'thinThickSmallGap', style: 'compound', widthPt: 3, paragraphBandPt: 4.5,
+      compoundLinesPt: [3, 0.75, 0.75],
     });
     // The dotDash top reaches the outer edge of the band.
     expect(left!.from.xPt).toBeCloseTo(top!.from.xPt + 2.25, 6);

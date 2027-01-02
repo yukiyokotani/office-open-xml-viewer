@@ -192,7 +192,7 @@ import {
 } from './anchor-resolved-geometry.js';
 import { engineContinuation, sliceParagraphLayout } from './paragraph-slice.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
-import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
+import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow, wordMode15CellSideInsetsPt } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph-acquisition-options.js';
 import type { UprightDrawingPin } from './body-layout-kernel.js';
 import type { AnchorFloatRegistrationState, BodyAcquisitionState, BodyMeasurementContext, CompleteTextBoxStoryOwner, PhysicalAnchorFrame, RetainedTableRecord } from './acquisition-context.js';
@@ -5208,10 +5208,7 @@ function acquireTableColumnInput(
           return;
         }
         const omittedPt = cellFormat?.horizontalMarginsOmitted === true ? 0.5 : 0;
-        ownerMargins.set(cell, {
-          left: Math.max(margins.left, omittedPt, rules.leftPt / 2),
-          right: Math.max(margins.right, omittedPt, rules.rightPt / 2),
-        });
+        ownerMargins.set(cell, wordMode15CellSideInsetsPt(margins, omittedPt, rules));
       });
     });
     return (cell, preferredWidth) => {

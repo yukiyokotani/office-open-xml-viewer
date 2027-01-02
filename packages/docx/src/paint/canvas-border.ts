@@ -16,14 +16,27 @@ import type { CanvasPaintContext } from './types.js';
 
 type CompoundBand = Readonly<{ offsetDev: number; widthDev: number }>;
 
-/** ECMA-376 §17.18.2 names the ordered thin/thick rails and gap class. The
- * token supplies relative band weights; device-pixel flooring keeps every
+type CompoundBorder = Pick<BorderSegment, 'authoredStyle' | 'widthPt' | 'compoundLinesPt'>;
+
+/** ECMA-376 §17.18.2 names the ordered thin/thick rails and gap class.
+ * Layout gives the lines of a paragraph border (`compoundLinesPt`); elsewhere
+ * the token supplies relative band weights. Device-pixel flooring keeps every
  * authored rail and gap visible at small zoom levels. */
 function compoundBorderBands(
-  authoredStyle: string,
-  widthDev: number,
-  dpr: number,
+  border: CompoundBorder,
+  scaleDev: number,
 ): Readonly<{ bands: readonly CompoundBand[]; spanDev: number }> | null {
+  const { authoredStyle, widthPt, compoundLinesPt } = border;
+  if (compoundLinesPt) {
+    let cursorDev = 0;
+    const bands: CompoundBand[] = [];
+    for (const [index, partPt] of compoundLinesPt.entries()) {
+      const partDev = Math.max(1, Math.round(partPt * scaleDev));
+      if (index % 2 === 0) bands.push({ offsetDev: cursorDev, widthDev: partDev });
+      cursorDev += partDev;
+    }
+    return { bands, spanDev: cursorDev };
+  }
   const triple = authoredStyle === 'triple';
   const match = /^(thinThick|thickThin|thinThickThin)(Small|Medium|Large)Gap$/.exec(authoredStyle);
   if (!triple && !match) return null;
@@ -35,9 +48,9 @@ function compoundBorderBands(
     : match?.[2] === 'Medium' ? 2 : 3;
   const totalWeight = railWeights.reduce((sum, weight) => sum + weight, 0)
     + gapWeight * (railWeights.length - 1);
-  const unitDev = widthDev / totalWeight;
-  const railsDev = railWeights.map((weight) => Math.max(1, Math.round(unitDev * weight * dpr)));
-  const gapDev = Math.max(1, Math.round(unitDev * gapWeight * dpr));
+  const unitDev = widthPt * scaleDev / totalWeight;
+  const railsDev = railWeights.map((weight) => Math.max(1, Math.round(unitDev * weight)));
+  const gapDev = Math.max(1, Math.round(unitDev * gapWeight));
   let cursorDev = 0;
   const bands = railsDev.map((railDev, index) => {
     const band = { offsetDev: cursorDev, widthDev: railDev };
@@ -61,9 +74,8 @@ export function paintJoinedTableRules(
   const x = { scaleDev: pointToCss.a * dpr, originDev: pointToCss.e * dpr };
   const y = { scaleDev: pointToCss.d * dpr, originDev: pointToCss.f * dpr };
   const bandsOf = (scaleDev: number): readonly CompoundBand[] | null => {
-    const widthCss = border.widthPt * scaleDev / dpr;
-    if (border.style === 'compound') return compoundBorderBands(border.authoredStyle, widthCss, dpr)?.bands ?? null;
-    const { railDev, gapDev } = doubleRailGeometry(widthCss, dpr);
+    if (border.style === 'compound') return compoundBorderBands(border, scaleDev)?.bands ?? null;
+    const { railDev, gapDev } = doubleRailGeometry(border.widthPt * scaleDev / dpr, dpr);
     return [{ offsetDev: 0, widthDev: railDev }, { offsetDev: railDev + gapDev, widthDev: railDev }];
   };
   // A horizontal rule is as thick as the y scale makes it.
@@ -147,7 +159,7 @@ function paragraphBorderRails(
     ];
   }
   if (border.style === 'compound') {
-    const compound = compoundBorderBands(border.authoredStyle, thicknessCss, dpr);
+    const compound = compoundBorderBands(border, scale * dpr);
     if (!compound) return null;
     const startDev = Math.round(acrossCss * dpr - compound.spanDev / 2);
     return compound.bands.map((band) => ({
@@ -406,7 +418,7 @@ export function paintStrokeSegment(
     return;
   }
   const compound = segment.style === 'compound' && axisAligned && normalScale > 0
-    ? compoundBorderBands(segment.authoredStyle, segment.widthPt * normalScale, context.dpr)
+    ? compoundBorderBands(segment, normalScale * context.dpr)
     : null;
   if (compound) {
     ctx.fillStyle = segment.color;

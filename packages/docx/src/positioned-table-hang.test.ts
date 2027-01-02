@@ -52,6 +52,18 @@ describe('horizontal place of a positioned table', () => {
     expect(tableX(14, { tblpXSpec: 'right' }, { tblInd: 7 })).toBeCloseTo(107);
   });
 
+  // WORD_TABLE_SIDE_RULE_SHIFT: half the left rule, as for a table in the text.
+  it('moves by half its left rule in mode 15, where it stands at an offset or on the left', () => {
+    const rule = { width: 3, color: '000000', style: 'single' };
+    const borders = { ...none, left: rule, right: rule };
+    expect(tableX(15, {}, { borders })).toBeCloseTo(21.5);
+    expect(tableX(15, { tblpX: 30 }, { borders })).toBeCloseTo(51.5);
+    expect(tableX(15, { tblpXSpec: 'left' }, { borders })).toBeCloseTo(21.5);
+    expect(tableX(15, { tblpXSpec: 'right' }, { borders })).toBeCloseTo(100);
+    expect(tableX(15, { tblpXSpec: 'center' }, { borders })).toBeCloseTo(60);
+    expect(tableX(14, {}, { borders })).toBeCloseTo(13);
+  });
+
   it('keeps a table that runs right to left', () => {
     expect(tableX(14, {}, { bidiVisual: true })).toBeCloseTo(20);
   });

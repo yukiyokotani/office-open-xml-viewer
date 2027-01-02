@@ -2524,6 +2524,24 @@ export const WORD_POSITIONED_RUN_LINE_BOX = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.2.24 raises or lowers a run by w:position and §17.3.1.33 sizes the line; neither says how the two meet. Word moves the whole box of the run and makes the line from the largest ascent and descent of the moved boxes above and below the baseline, which cannot go below zero. Text that is raised as a whole line therefore stands as if it were not raised, and the line grows below it by max(0, raise - descent); a line lowered as a whole stays as it is. What the positions add to the box the same runs make unmoved is not multiplied by an automatic multiple. An at-least height is compared with the sum and stands above it, a lines grid counts its cells from the sum and centres it. An exact line does not grow, so its text moves by the whole position. A tab\'s leader stands at the position of the tab, but the tab adds nothing to the line of its text (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). A run with ruby moves with its guide and counts in the line as if it were not moved, so a raised guide can reach into the line above. Windows Word controls, modes 14 and 15 with equal results, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt, three lines per case, off the grid and on an 18pt lines grid: 10 and 16pt Arial, 72 cases per document; Segoe UI Symbol before Arial, Arial before Times New Roman, 10 before 16pt, text before superscript, and an unmoved 10pt run before a moved one of 10 or 16pt, 216 cases per document. 10pt Arial lines take 11.5, 12.4, 15.4 and 21.4pt for a raise of 1.5, 3, 6 and 12pt and 17.1pt at 1.15 with 6pt; beside unmoved text a raise of 3pt takes 14.5pt, and 16.3 and 26pt at 1.15 and 2. 44 cases per mode of tab leaders and ruby, positions -6 to 12pt of the text, the tab and the ruby run, together and apart. Word for Mac 16.112.4 gave the same heights under automatic multiples for Arial, Calibri and Times New Roman of 8, 10 and 16pt. Library scope: horizontal lines; vertical sections have their own rule (word-vertical-line-centred-box).',
 });
 
+export const WORD_TAB_LEADER_GRID = defineCompatibilityRule({
+  id: 'word-tab-leader-grid',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-046-lists-contents-dropcap',
+    application: 'Microsoft Word',
+    version: '16',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.37 and §17.18.72 fill the room of a tab with its leader character and do not say where the characters stand. Word counts the dots of a dot leader from the left edge of the page: each stands at a whole number of its own advances, from the first that is not before the tab to the last that ends within it, so the dots of lines of one size stand below each other. All eight contents lines of docx-046 and docx-184 show it in the PDFs of Word for Windows (advance 2.40pt) and Word for Mac (2.41pt), each within 0.05 of an advance, where the left margin is no whole number of advances. Measured with one face, size and margin in left-to-right paragraphs of the body. Right-to-left paragraphs and the other leader characters were not measured and keep the characters centred in the tab. Also not measured: a tab of less than two advances, which has no dot where the grid leaves no whole one in it; headers, text boxes and vertical sections, which count from the same origin of their line; and text that is laid out apart from the page and moved into place, as in a table cell, which counts from the origin it was laid out with.',
+});
+
+/** {@link WORD_TAB_LEADER_GRID} for a leader in a paragraph of this direction. */
+export function wordTabLeaderStandsOnGrid(leader: string, baseRtl: boolean | undefined): boolean {
+  void WORD_TAB_LEADER_GRID;
+  return leader === 'dot' && baseRtl !== true;
+}
+
 /** ECMA-376 §17.3.2.10 sets a run with w:vert across the vertical line; how
  * much of the line it takes is not stated. */
 export const WORD_TATE_CHU_YOKO_LINE_CELL = defineCompatibilityRule({
