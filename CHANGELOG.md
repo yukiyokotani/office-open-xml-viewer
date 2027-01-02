@@ -112,8 +112,8 @@ the corresponding minor release.
 - **Horizontal digits in vertical text:** digits set side by side stand upright in
   vertical text boxes too, and take the height of their line along the column
   there and in vertical sections. Vertical table cells stay as they were.
-- **Table styles that clear the sides of a header:** the rule beside the first header
-  cell stays where the style clears only the ends of the row.
+- **Table styles that clear the sides of a header:** the rule that the first column
+  has beside the first header cell stays where the style clears only the ends of the row.
 - **Double and triple table borders:** the lines join at the corners and crossings as in
   Word, and the cells between them are closed boxes.
 - **Tables and the margin:** in documents of Word 2013 and later a table with side

@@ -559,7 +559,8 @@ pub(super) fn parse_table_with_diagnostics(
             // The left and right borders of a row condition are the ends of
             // the row (docx-179 B: a header that clears only those keeps the
             // rule of the first column beside its first cell); between its
-            // cells the row speaks through insideV.
+            // cells the row speaks through insideV. Only the corner cells
+            // follow this: the other cells of the row are not measured.
             for key in ["firstRow", "lastRow"] {
                 if let Some(cond) = keys.contains(&key).then(|| tstyle.cond.get(key)).flatten() {
                     let mut borders = cond.borders.clone();
