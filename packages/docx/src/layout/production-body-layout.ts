@@ -94,6 +94,9 @@ import { NoteStack } from './note-stack.js';
 import { FlowCapacityExceededError } from './flow.js';
 import { projectBodyOccurrence } from './occurrence-projection.js';
 import {
+  SHARED_PAGE_STORY_DOMAIN, pageStoryWork, sharedPageStoryLayout, sharedPageStoryOf, sharedReferenceTexts,
+} from './shared-page-story.js';
+import {
   noteSeparatorOccurrence,
   placeNoteSeparatorOccurrence,
   reservedNoteSeparatorRole,
@@ -1014,6 +1017,32 @@ function acquireBodyStoryLayout(
       request.pageStoryOwner ?? sourceKey(request.source), request.pageIndex, [request.source],
     );
   }
+  if (pageStoryCache && runtime && requested.acrossPages) {
+    const shared = sharedPageStoryOf(source, request.source, root);
+    if (shared) {
+      const {
+        source: _source, pageIndex: _pageIndex, pageNumber: _pageNumber, pageStoryOwner: _owner,
+        references: _references, container: { id: _id, ...container }, ...placed
+      } = request;
+      // The key names every input of the layout but the page, whose field texts
+      // are all that a story of plain flow content takes from it.
+      const key = JSON.stringify([
+        'shared', dependencies.headerFooterContext, placed, container,
+        shared.showsPageNumber ? [
+          request.pageNumber?.displayNumber ?? pageField?.displayPageNumber ?? request.pageIndex + 1,
+          request.pageNumber?.format ?? pageField?.pageNumberFormat ?? dependencies.state.pageNumberFormat ?? null,
+        ] : null,
+        shared.showsPageCount ? field.totalPages : null,
+        sharedReferenceTexts(shared, request.references
+          ? joinReferenceResults(field.references, request.references) : field.references),
+      ]);
+      return sharedPageStoryLayout(runtime, shared, key, () => pageStoryCache.layout({
+        occurrence: `shared:${runtime.objectIdentity(shared)}:${key}`, placement: '', trial: false, retention: 'session',
+      }, () => layoutBodyStory(dependencies, {
+        ...request, source: shared.source, container: { ...request.container, id: SHARED_PAGE_STORY_DOMAIN },
+      }, shared.root, false)));
+    }
+  }
   // Source identity fixes settings/styles/revisions, numbering definitions,
   // resources and the anchor bridge. Context fixes options, exact service
   // generations and note facts; request preserves every section/container/band/
@@ -1102,6 +1131,7 @@ function layoutBodyStory(
   settledTables?: ReadonlyMap<string, PlacedStoryTable>,
 ): StoryLayout {
   const { source, state, services, publicAnchorBridge } = dependencies;
+  if (request.source.story === 'header' || request.source.story === 'footer') pageStoryWork.layouts += 1;
   const start = request.sourceStart;
   if (start && (separatorRoot || (request.source.story !== 'footnote' && request.source.story !== 'endnote')
     || !Number.isSafeInteger(start.blockIndex) || start.blockIndex < 0
@@ -1978,16 +2008,20 @@ function layoutBodyStory(
   // (hostFlowPageTranslationPt above).
   const textBoxBandDependent = acquired.blocks.some((block) => block.kind === 'paragraph'
     && block.textBoxes.some((textBox) => textBox.story.bandDependent === true));
+  const acrossPages = request.container.id === SHARED_PAGE_STORY_DOMAIN;
   const retained = deepFreezePlainData({
     ...acquired,
     ...(bandDependent || textBoxBandDependent ? { bandDependent: true as const } : {}),
     ...(pagePlacedFrames ? { pagePlacedFrames: true as const } : {}),
     ...(pagePlacedDrawings ? { pagePlacedDrawings: true as const } : {}),
+    ...(acrossPages ? { sharedSource: request.source } : {}),
     blocks: Object.freeze(
       acquired.blocks.map((block, index) => {
         if (block.kind !== 'paragraph' && block.kind !== 'table') {
           throw new Error(`Shared story emitted unsupported node: ${block.kind}`);
         }
+        // Its pages project the blocks (pageStoryOccurrence).
+        if (acrossPages) return block;
         return projectBodyOccurrence(block, {
           occurrenceId: `${request.container.id}:block:${index}`,
           destination: {

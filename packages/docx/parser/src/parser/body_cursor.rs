@@ -375,6 +375,7 @@ impl DocxBodyCursor {
         let mut body_headers = HeadersFooters::default();
         let mut body_footers = HeadersFooters::default();
         let mut story_diagnostics = Vec::new();
+        let mut parsed_parts = HeaderFooterParts::default();
         for (index, fact) in preflight.sections.iter().enumerate() {
             let (headers, footers) = with_character_grid_delta(fact.character_grid_delta, || {
                 let headers = load_header_footer_set(
@@ -386,6 +387,7 @@ impl DocxBodyCursor {
                     &environment.style_map,
                     &mut environment.num_map,
                     &environment.theme,
+                    &mut parsed_parts,
                     &mut story_diagnostics,
                 );
                 let footers = load_header_footer_set(
@@ -397,6 +399,7 @@ impl DocxBodyCursor {
                     &environment.style_map,
                     &mut environment.num_map,
                     &environment.theme,
+                    &mut parsed_parts,
                     &mut story_diagnostics,
                 );
                 (headers, footers)

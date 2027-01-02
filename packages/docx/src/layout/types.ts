@@ -1334,6 +1334,10 @@ export interface StoryLayout {
   /** @internal The text of this header or footer wraps around a drawing placed
    * on the page (WORD_HEADER_ANCHOR_WRAP). */
   readonly pagePlacedDrawings?: true;
+  /** @internal The layout serves every page that shows this content: the story
+   * that it was laid out for. The page gives its blocks their ids
+   * (shared-page-story.ts pageStoryOccurrence). */
+  readonly sharedSource?: SourceRef;
 }
 
 /** Page-owned occurrence of one reserved separator story: the separator or

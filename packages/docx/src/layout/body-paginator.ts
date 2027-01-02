@@ -1,3 +1,4 @@
+import { pageStoryOccurrence } from './shared-page-story.js';
 import { finalViewLayout } from './authored-locations.js';
 import { translateTableLayout } from './retained-geometry-translation.js';
 import { bodiesAtStoryTables } from './story-table-attempts.js';
@@ -8096,6 +8097,7 @@ function measurePageHeaderFooterReserve(
       : Number.POSITIVE_INFINITY;
     const { story, translation, extentPt } = layoutBandStory((request) => truncateStoryToDisplayedExtent(layoutStory({
       source,
+      acrossPages: true,
       pageStoryOwner: owner.sectionOccurrenceId,
       pageIndex,
       pageNumber: { displayNumber: pageNumber.displayNumber, format: pageNumber.format },
@@ -8315,6 +8317,7 @@ function composePageStories(
       const displayedExtentPt = headerFooterDisplayedExtentPt(geometry.pageHeight, headerFooterDisplayedExtent);
       const { story, translation } = layoutBandStory((request) => truncateStoryToDisplayedExtent(session.layoutStory!({
         source,
+        acrossPages: true,
         pageStoryOwner: owner.sectionOccurrenceId,
         pageIndex: page.pageIndex,
         pageNumber: { displayNumber: page.pageNumber.displayNumber, format: page.pageNumber.format },
@@ -8334,7 +8337,7 @@ function composePageStories(
         ...request,
         ...(references ? { references: storyReferencesOf(references, pageIndex)! } : {}),
       }), displayedExtentPt), kind, pageStorySection, headerFooterDisplayedExtent, { source });
-      return translateStoryLayout(story, translation);
+      return translateStoryLayout(pageStoryOccurrence(story, source, `story:${kind}:page:${page.pageIndex}`), translation);
     };
     const header = page.parityBlank ? null : acquire('header');
     const footer = page.parityBlank ? null : acquire('footer');
