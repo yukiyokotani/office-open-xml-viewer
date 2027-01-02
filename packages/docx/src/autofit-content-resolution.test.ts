@@ -413,7 +413,9 @@ describe('AutoFit column widths from content and preferred widths', () => {
       ['2 pt margins, 3 pt rules', rules(24) + margins(2), [82.75, 14.5]],
       // docx-168 B: the left margin holds the half rules of both sides.
       ['a 7.1 pt left and no right margin, 1 pt rules', rules(8) + margins(7.1, 0), [85.85, 17.6]],
-      ['a 1 pt left and no right margin, 3 pt rules', rules(24) + margins(1, 0), [81.75, 13.5]],
+      // Taken from the same rule, not measured.
+      ['a 2 pt left and no right margin, 3 pt rules', rules(24) + margins(2, 0), [81.75, 13.5]],
+      ['a 2.6 pt left and no right margin, 3 pt rules', rules(24) + margins(2.6, 0), [81.75, 13.5]],
       ['5.4 pt margins, 0.5 pt rules', BORDERS + margins(5.4), [89.55, 21.3]],
       ['5.4 pt margins, 3 pt rules', rules(24) + margins(5.4), [89.55, 21.3]],
     ])('adds to content what keeps it clear of the cell sides: %s', (_name, properties, expected) => {

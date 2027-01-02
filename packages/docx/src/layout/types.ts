@@ -1909,7 +1909,8 @@ export interface FloatingTablePositionInput {
   readonly yPt: number;
   readonly xAlign?: string;
   readonly yAlign?: string;
-  /** WORD_POSITIONED_TABLE_MARGIN_HANG, added to the resolved left edge. */
+  /** WORD_POSITIONED_TABLE_MARGIN_HANG or, in mode 15,
+   * WORD_TABLE_SIDE_RULE_SHIFT, added to the resolved left edge. */
   readonly hangPt?: number;
 }
 

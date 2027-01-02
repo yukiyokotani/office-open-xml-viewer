@@ -567,14 +567,16 @@ export function decideLogicalTable(
       && row.cells.every((cell) => cell.dxaHorizontalMarginsOnly === true))
     && hasContentResolutionStructure(input);
   // WORD_TABLE_SIDE_RULE_SHIFT and WORD_FIXED_TABLE_CONTENT_INSET: collapsed
-  // mode 15 tables of the body, top-level or nested once.
+  // mode 15 tables of the body, top-level or nested once. A positioned table
+  // takes the shift with its position (measureBodyTableEntry).
+  const flowTable = format.ordinaryFlow && format.positioning == null;
   const collapsedBodyTable = environment.compat.tableMode15Geometry && environment.story === 'body'
-    && (environment.topLevel || environment.tableCellDepth === 1) && !vertical
-    && environment.quarterTurnedStory !== true && format.ordinaryFlow && format.positioning == null
+    && (environment.topLevel || (environment.tableCellDepth === 1 && flowTable)) && !vertical
+    && environment.quarterTurnedStory !== true
     && format.outerEdgeIndent !== true && format.rows.every((row) => row.cellSpacingPt === 0);
   const extensions: MemberScopeExtensions = Object.freeze({ marginHang, nestedNegativeIndentIgnored, contentFitted, spacingGeometry,
     spacedPreferredSized: preferredSized, contentResolution,
-    sideRuleShift: collapsedBodyTable && (environment.topLevel || (table.bidiVisual !== true && origin.tableIndentPt === 0
+    sideRuleShift: collapsedBodyTable && flowTable && (environment.topLevel || (table.bidiVisual !== true && origin.tableIndentPt === 0
       && (table.jc == null || table.jc === 'left' || table.jc === 'start'))),
     fixedContentInset: collapsedBodyTable });
   const logical = memberContext(table, source, origin, measuredOrigin, contentWidthPt, environment,
