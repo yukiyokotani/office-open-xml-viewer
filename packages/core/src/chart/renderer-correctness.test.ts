@@ -9814,17 +9814,22 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
     expect(count()).toEqual([3, 3, 0, 0]);
   });
 
-  it('writes the date of the axis in the format of the series that supplies it', () => {
+  // `first` stands without a list, as the parser leaves it.
+  it.each([
+    [{ authoredCode: 'm/d/yyyy', sourceLinked: true }, ['45700', '45659', '45702'], ['1/1/2025', '1/2/2025', '1/3/2025']],
+    [{ authoredCode: 'yyyy', sourceLinked: false }, ['x', 'y', 'z'], ['2025', '2025', '2025']],
+  ])('takes the text and the format of all its names from the axis (%o)', (catAxisNumberFormat, list, names) => {
     const labels = { showVal: false, showCatName: true, showSerName: false, showPercent: false };
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
-      chartType: 'clusteredBar', categories: ['45658', '45659'], catAxisHidden: true,
-      catAxisNumberFormat: { authoredCode: 'm/d/yyyy', sourceLinked: true },
-      series: [undefined, ['45658', '45660']].map((categories, index) => series({
-        name: `s${index}`, categories, values: [1, 2], catFormatCode: 'm/d/yyyy', seriesDataLabels: labels,
-      })),
-    } as Partial<ChartModel>), RECT, 1);
-    expect(rec.texts.map(({ text }) => text).filter(text => !/^[\d.]+$/.test(text)).sort()).toEqual(['1/1/2025', '1/1/2025', '1/2/2025', '1/2/2025']);
+      chartType: 'clusteredBar', categories: ['45658', '45659', '45660'], catAxisHidden: true, valAxisHidden: true,
+      catAxisFormatCode: catAxisNumberFormat.authoredCode, catAxisNumberFormat,
+      series: [
+        series({ name: 'first', values: [1, 2, 3], catFormatCode: 'm/d/yyyy' }),
+        series({ name: 'second', categories: list, values: [1, 2, 3], catFormatCode: 'yyyy-mm-dd', seriesDataLabels: labels }),
+      ],
+    }), RECT, 1);
+    expect(rec.texts.map(({ text }) => text)).toEqual(names);
   });
 
   it('does not bring back the label of a waterfall bar that ends outside the plot', () => {

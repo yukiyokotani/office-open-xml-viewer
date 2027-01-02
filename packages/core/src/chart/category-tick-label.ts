@@ -150,13 +150,9 @@ export function categoryNameLabel(
   const raw = list[index] ?? '';
   const authored = series.useSecondaryAxis === true && chart.secondaryCatAxis
     ? chart.secondaryCatAxis.numberFormat : chart.catAxisNumberFormat;
-  const linked = authored != null && authored.sourceLinked !== false;
-  // The text of the axis may come from the list of another series. The parser
-  // keeps the list of the first series on the chart alone.
-  const source = !linked ? undefined
-    : series.categories == null || series.categories[index] === raw ? series
-      : chart.series.find(entry => (entry.categories ?? chart.categories)[index] === raw);
-  const code = source ? source.catFormatCodes?.[index] ?? source.catFormatCode : null;
+  const own = series.categories == null || series.categories[index] === raw;
+  const code = own && authored != null && authored.sourceLinked !== false
+    ? series.catFormatCodes?.[index] ?? series.catFormatCode : null;
   return formatCategoryLabelText(
     raw, code ? sourceFormatCode(code) : null, chart.date1904, undefined, numeric, chart.regionalFormat,
   );

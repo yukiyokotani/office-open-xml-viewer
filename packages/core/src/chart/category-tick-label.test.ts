@@ -175,9 +175,7 @@ describe('category labels as in the control category-formats', () => {
     const name = (own: Partial<ChartSeries>, list = CATEGORIES) => categoryNameLabel(model, { ...series, ...own }, list, 0, true).text;
     expect(name({})).toBe('first 2027');
     expect(name({ useSecondaryAxis: true })).toBe('45000');
-    // Another list than its own: the format of the series that supplies the text, as on the axis.
-    expect(name({ categories: ['1'] })).toBe('first 2027');
-    expect(name({ categories: ['1'] }, ['45001'])).toBe('45001');
+    expect(name({ categories: ['1'] })).toBe('45000');
   });
 
   it('have the axis format in a data table under an axis that is not linked (c15)', () => {

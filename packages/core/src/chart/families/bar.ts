@@ -284,14 +284,16 @@ function* paintBarChart(
   // each label's own provenance (derived-category-labels.ts).
   const catNumericAt = (index: number): boolean | undefined => categoryNumericAt(cats, catsNumeric, index);
   const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
-  // A point label's category: of the series on the chart's category axis the
-  // text that axis names the slot with, even where the series has a list of its
-  // own (Excel's PDFs for Windows and Mac, corpus specimen xlsx-018, sheet 4);
-  // elsewhere the series' own entry, else the chart's. The text has the
-  // provenance of the list that supplied it.
+  // Series on the chart's category axis whose own list differs from that axis.
+  // Every point label of such a series has the text and the format of the axis
+  // (Excel's PDFs for Windows and Mac, corpus specimen xlsx-018, sheet 4).
+  const namedByAxis = new Set(chartModelIsChartEx(chart) ? [] : chart.series.filter(series =>
+    !isSecondarySeries(series) && series.categories?.some((label, index) => label !== cats[index])));
+  // Another point label's category: the series' own entry, else the chart's,
+  // with the provenance of whichever list supplied it.
   const pointCategoryText = (series: ChartSeries, index: number): ChartLabelSource => {
-    const own = !chartModelIsChartEx(chart) && !isSecondarySeries(series) && cats[index] != null
-      ? undefined : series.categories?.[index];
+    if (namedByAxis.has(series) && cats[index] != null) return withDerivedHeldBreaks(cats, index, categoryLabelAt(index));
+    const own = series.categories?.[index];
     // A derived list (histogram bin labels) also carries the positions of
     // the separators its labels were generated with.
     if (own == null && primaryCategoryOwner && independentSeries.has(series)) {
