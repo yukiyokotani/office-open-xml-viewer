@@ -284,19 +284,24 @@ export class SelectionOverlay {
         boundary.setAttribute('stroke-linejoin', 'miter');
         svg.appendChild(boundary);
       }
-      if (isMultipleAreaSelection) {
-        for (const { x, y, x2, y2 } of activeParts) {
-          const focus = this.host.ownerDocument.createElementNS(svgNamespace, 'rect');
-          focus.setAttribute('data-xlsx-active-cell-border', '');
-          focus.setAttribute('x', String(this.host.screenX(x, x2 - x)));
-          focus.setAttribute('y', String(y));
-          focus.setAttribute('width', String(x2 - x));
-          focus.setAttribute('height', String(y2 - y));
-          focus.setAttribute('fill', 'none');
-          focus.setAttribute('stroke', selectionColor);
-          focus.setAttribute('stroke-width', '1');
-          svg.appendChild(focus);
-        }
+      if (isMultipleAreaSelection && activeParts.length > 0) {
+        const rects = activeParts.map(({ x, y, x2, y2, top, bottom, left, right }): SelectionOverlayRect => {
+          // One part has all its sides; several are open where they meet.
+          const one = activeParts.length === 1;
+          const [start, end] = this.host.isRtl() ? [right, left] : [left, right];
+          return {
+            x: this.host.screenX(x, x2 - x), y, width: x2 - x, height: y2 - y,
+            top: one || top, bottom: one || bottom, left: one || start, right: one || end,
+          };
+        });
+        const focus = this.host.ownerDocument.createElementNS(svgNamespace, 'path');
+        focus.setAttribute('data-xlsx-active-cell-border', '');
+        focus.setAttribute('d', selectionBoundaryPath(rects));
+        focus.setAttribute('fill', 'none');
+        focus.setAttribute('stroke', selectionColor);
+        focus.setAttribute('stroke-width', '1');
+        focus.setAttribute('stroke-linecap', 'square');
+        svg.appendChild(focus);
       }
       this.host.overlayHost.appendSelection(svg);
     }

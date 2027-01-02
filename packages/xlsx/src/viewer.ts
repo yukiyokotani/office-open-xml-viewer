@@ -55,7 +55,6 @@ import {
 import {
   normalizeSelectionState,
   selectionStateFromReference,
-  selectionStatesEqual,
 } from './selection.js';
 export type { CellAddress } from './selection.js';
 import type { XlsxMatchLocation } from './find.js';
@@ -82,7 +81,7 @@ import {
 } from './internal/viewer/comment-popup.js';
 import type { OutlineAxis } from './outline.js';
 import { GridGeometry, MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW, type GridAxisGeometry } from './internal/grid-geometry.js';
-import { visiblePanes, type AxisPane } from './internal/viewer/area-fragments.js';
+import { areaFragments, visiblePanes, type AxisPane } from './internal/viewer/area-fragments.js';
 import { mergedCellAt, type CellBounds } from './internal/merged-cells.js';
 import {
   SheetAcquisition,
@@ -1948,12 +1947,20 @@ class XlsxViewerEngine implements ZoomableViewer {
     });
   }
 
-  /** The bounds of a cell with those it is merged with. */
+  /** The bounds of a cell, or of what is in view of the merged one it is in,
+   *  which can begin in a frozen pane and go on in one that is scrolled. */
   private _mergedCellRect(row: number, col: number): ReturnType<XlsxViewerEngine['_cellRect']> {
-    const { top, left, bottom, right } = mergedCellAt(row, col, this.currentWorksheet?.mergeCells);
-    const from = this._cellRect(top, left);
-    const to = this._cellRect(bottom, right);
-    return from && to && { x: from.x, y: from.y, w: to.x + to.w - from.x, h: to.y + to.h - from.y };
+    const ws = this.currentWorksheet;
+    if (!ws) return null;
+    const cells = mergedCellAt(row, col, ws.mergeCells);
+    if (cells.top === cells.bottom && cells.left === cells.right) return this._cellRect(row, col);
+    const { clientWidth, clientHeight } = this.canvasArea;
+    const parts = areaFragments(
+      cells, visiblePanes(ws, this.viewport.scale, clientWidth, clientHeight), (r, c) => this._cellRect(r, c));
+    if (parts.length === 0) return null;
+    const x = Math.min(...parts.map((part) => part.x));
+    const y = Math.min(...parts.map((part) => part.y));
+    return { x, y, w: Math.max(...parts.map(({ x2 }) => x2)) - x, h: Math.max(...parts.map(({ y2 }) => y2)) - y };
   }
 
   /** Return one cell's viewport-relative CSS-pixel bounds. This is the forward
@@ -2049,8 +2056,9 @@ class XlsxViewerEngine implements ZoomableViewer {
    * Set an A1 area (`B2:D5`, `2:4`, `B:D`), a complete canonical state, or
    * `null`. A string describes selection geometry only; its normalized
    * upper-left cell becomes ActiveCell and the Shift-extension anchor. As in
-   * Excel, a range widens until it cuts no merged cell, and the first cell of a
-   * merged one stands for it.
+   * Excel, cells that cut a merged area widen until they cut none, so they read
+   * back wider than they were set, and the first cell of a merged area stands
+   * for it. Whole rows and columns stay as they are.
    */
   setSelection(input: XlsxSelectionInput): void {
     if (this._destroyed) throw new Error('XlsxViewer has been destroyed');

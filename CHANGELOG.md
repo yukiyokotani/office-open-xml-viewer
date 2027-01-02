@@ -41,11 +41,18 @@ the corresponding minor release.
 - **Find in hidden sheets:** with `hiddenSheetMode: 'skip'`, find no longer
   matches hidden sheets, unless every sheet is hidden. Entering or leaving
   `'skip'` clears the current search. PowerPoint slides already worked so.
-- **Merged cells in an Excel selection:** a click, a tap, the arrow keys, a drag
-  and `setSelection()` now select merged cells as a whole, as in Excel, and a
-  range widens until it cuts none. The areas in `selectionState`, in the
-  selection context and in its `places` have those bounds, and the first merged
-  cell is the active one. With `C3:E6` merged, a click in D4 gave the area `D4`.
+- **Merged cells in an Excel selection:** the grid selected one cell, or a part,
+  of a merged area. It now selects all of it, as Excel does, for a click, a tap,
+  a drag, the arrow keys and `setSelection()`, and a range widens until it cuts
+  no merged area. Whole rows and columns stay as they are. With `C3:E6` merged,
+  a click in D4 gives other values than before:
+
+  | Value | Before | Now |
+  | --- | --- | --- |
+  | `areas` and `places` | `D4` | `C3:E6` |
+  | `activeCell` and `extensionAnchor` | D4 | C3 |
+  | `cells` of the selection context | none | C3 with its content |
+  | `copySelection()` | an empty text | 4 rows of 3 cells, the first with the content |
 - **PowerPoint text over a line wrap:** where a space did not fit at the end of
   a line, it was missing from the text, so a phrase over that wrap was not
   found and the two words were copied as one. The text run that ends the line

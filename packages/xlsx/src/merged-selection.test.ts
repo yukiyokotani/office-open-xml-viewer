@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { XlsxRangeSelectionContext, XlsxSelectionState } from './selection.js';
 import type { Worksheet } from './types.js';
 import { installDom, makeContainer, makeEl, type FakeEl } from './viewer-destroy-test-dom.js';
+import { GridGeometry } from './internal/grid-geometry.js';
 import { XlsxSheetViewer } from './viewer.js';
 
 afterEach(() => {
@@ -25,6 +26,7 @@ function open(change: Partial<Worksheet> = {}) {
     currentWorksheet: Worksheet; canvasArea: FakeEl; scrollHost: FakeEl; overlayHost: { selection: FakeEl };
     _cellRect(row: number, col: number): { x: number; y: number; w: number; h: number };
     screenX(x: number, w: number): number;
+    displayedViewportOffset(): { x: number; y: number };
   } }).engine;
   engine.currentWorksheet = {
     name: 'Merged', colWidths: {}, rowHeights: {}, defaultColWidth: 8, defaultRowHeight: 15,
@@ -153,6 +155,15 @@ describe('selecting merged cells', () => {
     });
     header('pointermove', 4);
     expect(viewer.selectionState).toMatchObject({ areas: [{ kind: 'rows', firstRow: 4, lastRow: 4 }] });
+    send('pointerup', 4, 1);
+    const columns = (type: string, col: number) => send(type, 1, col, { clientY: 3 });
+    for (const [type, col] of [['pointerdown', 4], ['pointermove', 6], ['pointermove', 4]] as const) columns(type, col);
+    expect(viewer.selectionState).toMatchObject({ areas: [{ kind: 'columns', firstColumn: 4, lastColumn: 4 }] });
+    // A whole row as cells is one too.
+    engine.currentWorksheet.mergeCells = [{ top: 3, left: 3, bottom: 6, right: 5 }];
+    const row = { areas: [cells(4, 1, 4, 16_384)], activeAreaIndex: 0, activeCell: { row: 4, col: 4 }, extensionAnchor: { row: 4, col: 4 } };
+    viewer.setSelection(row);
+    expect(viewer.selectionState).toEqual(row);
   });
 
   it('copies all of it, and sets what the application names', async () => {
@@ -175,8 +186,24 @@ describe('selecting merged cells', () => {
       dataValidations: [{ sqref: 'C3:E6', validationType: 'list', formula1: '"a,b"' }],
     });
     viewer.setSelection('D5');
-    const last = engine._cellRect(3, 5);
-    expect(svg('data-xlsx-validation-dropdown')[0].style.cssText).toContain(`left:${last.x + last.w}px;top:${last.y}px;`);
+    const beside = () => {
+      const last = engine._cellRect(3, 5);
+      expect(svg('data-xlsx-validation-dropdown')[0].style.cssText).toContain(`left:${last.x + last.w}px;top:${last.y}px;`);
+    };
+    beside();
+    // Column C stays in view while D and E scroll away behind it.
+    Object.assign(engine.currentWorksheet, { freezeCols: 3, freezeRows: 3 });
+    GridGeometry.invalidate(engine.currentWorksheet);
+    const scrolled = (x: number) => {
+      engine.displayedViewportOffset = () => ({ x, y: 0 });
+      viewer.setSelection(null);
+      viewer.setSelection('D5');
+    };
+    scrolled(30);
+    beside();
+    scrolled(2_000);
+    const first = engine._cellRect(3, 3);
+    expect(svg('data-xlsx-validation-dropdown')[0].style.cssText).toContain(`left:${first.x + first.w}px;top:${first.y}px;`);
   });
 
   it('outlines and leaves unshaded all of it, across frozen panes and from right to left', () => {
@@ -199,6 +226,11 @@ describe('selecting merged cells', () => {
           x2: Math.max(...points.map(([x]) => x)), y2: Math.max(...points.map(([, y]) => y)),
         }).toEqual(box);
       }
+      // Among several areas the line around it does not run along the seams.
+      viewer.setSelection({ ...merged, areas: [cells(3, 3), cells(1, 1)] });
+      const [line, ...more] = svg('data-xlsx-active-cell-border');
+      expect(more).toEqual([]);
+      expect(line.getAttribute('d')!.match(/[HV]/g)!.sort().join('')).toBe('HHVV');
     }
   });
 });
