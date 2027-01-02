@@ -7,6 +7,7 @@ import {
   wordLineEndSpaceHangs,
   wordRtlLineEndSpaceHangs,
   wordSoftLineJustifiesAtSpacesOnly,
+  wordTabLeaderStandsOnGrid,
 } from './line-compatibility.js';
 import { distributeLineSlack as distributeProportionalSlack } from '@silurus/ooxml-core';
 import {
@@ -25,7 +26,7 @@ import {
 import { computeKashidaDistribution } from '../kashida-justify.js';
 import { deepFreezePlainData } from './plain-data.js';
 import {
-  centeredLeaderGlyphOrigins,
+  leaderGlyphOrigins,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
   retainedTextDecorations,
@@ -643,9 +644,10 @@ export function planLine(input: PlanLineInput): LineLayout {
         leader: segment.leader,
         ...(decorations?.length ? { decorations } : {}),
         ...(segment.leader === 'none' ? {} : segment.leaderShape ? {
-          leaderGlyphs: centeredLeaderGlyphOrigins({
+          leaderGlyphs: leaderGlyphOrigins({
             interval: bounds,
             baselinePt,
+            onGrid: wordTabLeaderStandsOnGrid(segment.leader, input.baseRtl),
             ...segment.leaderShape,
           }),
         } : {}),
