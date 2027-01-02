@@ -78,7 +78,7 @@ describe.skipIf(!skia)('DOCX toPdf()', () => {
     const pdf = await session.toPdf();
     expect(texts(pdf)).toEqual(['One', 'Two', 'Three']);
     expect(sizes(pdf)).toEqual([[595.3, 841.9], [841.9, 595.3], [419.55, 595.3]]);
-    expect(pdf.constructor).toBe(Uint8Array);
+    expect(Object.getPrototypeOf(pdf)).toBe(Uint8Array.prototype);
     await session.close();
   });
 
