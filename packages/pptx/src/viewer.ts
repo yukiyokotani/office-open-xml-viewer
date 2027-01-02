@@ -1290,6 +1290,8 @@ export class PptxViewer implements ZoomableViewer {
     if (this.textLayer && pptxTextSelectionContext(
       this.wrapper,
       this.wrapper.ownerDocument?.getSelection?.() ?? null,
+      undefined,
+      null,
     )) {
       // selectionchange is task-delivered and may not have run yet. Establish
       // text precedence synchronously so an older pending element hit cannot

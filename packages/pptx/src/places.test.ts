@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { TextQuote } from '@silurus/ooxml-core';
 import { PptxFindController } from './find.js';
+import { sliceRect } from './find-highlight-layer.js';
 import { findPptxPlacedElements, resolvePptxPlace } from './place-lookup.js';
-import { textContainersOf } from './places.js';
+import { pptxPlacesOf, textContainersOf } from './places.js';
 import { renderSlide, type PptxTextRunInfo } from './renderer.js';
 import { deck, para, run } from './test-support/synthetic-deck.js';
 import { initSync, PptxArchive } from './wasm/pptx_parser.js';
@@ -155,6 +156,22 @@ describe('places in a slide', () => {
     const across = await find(`${more} abc`);
     expect(across).toHaveLength(1);
     expect(across[0].place).toBeUndefined();
+  });
+
+  it('names parts that other text lies between one by one', async () => {
+    const [hebrew, more] = ['\u05d0\u05d1\u05d2', '\u05d3\u05d4\u05d5'];
+    const { runs } = await open(shape('7', para(`${run('abc ')}${run(hebrew)}${run(' ')}${run(more)}${run(' def')}`)));
+    const at = (text: string) => ({ runIndex: runs.findIndex((each) => each.text === text), start: 0, end: text.length });
+    const places = (...texts: string[]) => pptxPlacesOf(0, 256, textContainersOf(runs).byRun[0]!, texts.map(at)).map(({ quote }) => quote!.text);
+    expect(places('abc ', more)).toEqual(['abc ', more]);
+    expect(places('abc ', more, ' ', hebrew)).toEqual([`abc ${hebrew} ${more}`]);
+  });
+
+  it('measures a clipped cell to its side', () => {
+    const cell = { text: 'WWW', inShapeX: 5, inShapeY: 0, w: 30, h: 10, shapeW: 20, font: '', cellHorzOverflow: 'clip' } as PptxTextRunInfo;
+    const measure = () => (text: string) => text.length * 10;
+    expect(sliceRect(cell, { start: 0, end: 3 }, measure)).toEqual({ x: 0, y: 0, w: 15, h: 10 });
+    expect(sliceRect(cell, { start: 2, end: 3 }, measure)).toBeUndefined();
   });
 
   it('gives every match of find a place that marks it', async () => {

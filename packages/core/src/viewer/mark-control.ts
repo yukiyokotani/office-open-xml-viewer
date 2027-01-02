@@ -21,6 +21,8 @@ export interface MarkViewer<Place, Location> {
    *  each page or slide, it may answer for some of them, and for the place
    *  `first` before others; the rest is not settled. */
   locate(places: readonly Place[], first?: number): Promise<readonly LocatedPlace[]>;
+  /** Whether the last answer of `locate` left out places that it can find now. */
+  more?(): boolean;
   location(unit: number): Location;
   /** Resolves when places that are not settled should be looked up again, or
    *  with `change`, whichever is first; a failure of the layout rejects. */
@@ -43,7 +45,7 @@ export interface MarkViewer<Place, Location> {
  *  leaves the modules of the entry where they are. */
 export class MarkControl<Place, Location> {
   private _places: readonly LocatedPlace[] | undefined;
-  /** Those before, which stay drawn until the marks are found again. */
+  /** Those before, which stay drawn until all marks are found again. */
   private _earlier?: readonly LocatedPlace[];
   private _failure?: { error: unknown };
   /** The mark that the last `reveal` asked for. */
@@ -54,10 +56,9 @@ export class MarkControl<Place, Location> {
   /** The lookup that is under way. */
   private _locating?: Promise<void>;
 
-  constructor(private readonly _cursor: MarkCursor<Place, Location>, private readonly _viewer: MarkViewer<Place, Location>) {}
+  constructor(private readonly _cursor: Pick<MarkCursor<Place, Location>, 'marks' | 'paint'>, private readonly _viewer: MarkViewer<Place, Location>) {}
 
   async show(current: () => boolean): Promise<MarkMatch<Place, Location>[]> {
-    this._cursor.engage();
     void this._locate();
     const marks = this._cursor.marks;
     const places = await this._settled(current, marks.keys());
@@ -86,12 +87,12 @@ export class MarkControl<Place, Location> {
   }
 
   getClientRects(markIndex: number): DOMRect[] {
-    const units = (this._places ?? this._earlier)?.[markIndex]?.units;
+    const units = (this._earlier ?? this._places)?.[markIndex]?.units;
     return units?.length ? this._viewer.clientRects(units) : [];
   }
 
   relocate(): void {
-    this._earlier = this._places ?? this._earlier;
+    this._earlier ??= this._places;
     this._places = undefined;
     this._scan++;
     // The viewer adopts the layout that made it drop its matches first.
@@ -118,25 +119,34 @@ export class MarkControl<Place, Location> {
     const scan = ++this._scan;
     this._failure = undefined;
     try {
-      const places = await this._viewer.locate(this._cursor.marks.map((mark) => mark.place), this._first);
-      if (scan !== this._scan) return;
-      this._places = places;
-      this._earlier = undefined;
-      this._cursor.paint(places.flatMap(({ units }, mark) => units.map((unit) => ({ ...unit, mark }))));
-      // The marks are found all the same when they cannot be painted.
-      await this._viewer.collect().catch((error) => { if (scan === this._scan) this._viewer.report(error); });
-      if (scan !== this._scan) return;
-      this._viewer.redraw();
+      do {
+        const places = await this._viewer.locate(this._cursor.marks.map((mark) => mark.place), this._first);
+        if (scan !== this._scan) return;
+        this._places = places;
+        if (!this._earlier || !this._viewer.more?.()) {
+          this._paint();
+          // The marks are found all the same when they cannot be painted.
+          await this._viewer.collect().catch((error) => { if (scan === this._scan) this._viewer.report(error); });
+          if (scan !== this._scan) return;
+          this._viewer.redraw();
+        }
+        this._notify();
+      } while (this._viewer.more?.());
     } catch (error) {
       if (scan !== this._scan) return;
       // What was drawn for the marks before is not theirs.
-      this._earlier = undefined;
-      this._cursor.paint([]);
+      this._paint();
       this._viewer.redraw();
       if (this._change) this._failure = { error };
       else this._viewer.report(error);
+      this._notify();
     }
-    if (scan === this._scan) this._notify();
+  }
+
+  /** Draw the marks that are found, and no longer those from before. */
+  private _paint(): void {
+    this._earlier = undefined;
+    this._cursor.paint((this._places ?? []).flatMap(({ units }, mark) => units.map((unit) => ({ ...unit, mark }))));
   }
 
   /** What the marks `indices` are once they are settled; nothing once not

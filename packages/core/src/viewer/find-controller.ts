@@ -70,6 +70,9 @@ export class UnitFindController<Run extends SearchRun, Location, Place = unknown
     this._runs = new Map();
   }
 
+  /** Once no session needs them any more. */
+  forgetReleased(): void { if (!this.relocating) this._cache._released = undefined; }
+
   knownRuns(): ReadonlyMap<number, Run[]> { return this._cache._runs; }
 
   /** The runs of what is on the screen: until a changed unit is rendered, those

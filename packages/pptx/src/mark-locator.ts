@@ -16,7 +16,7 @@ interface Resolved {
   readonly boxes?: readonly MarkBox[];
 }
 
-export type PptxMarkLocator = Pick<MarkViewer<PptxPlace, PptxMatchLocation>, 'locate' | 'layout'>;
+export type PptxMarkLocator = Pick<MarkViewer<PptxPlace, PptxMatchLocation>, 'locate' | 'layout' | 'more'>;
 
 /** Finds the places of one mark session. */
 export function createPptxMarkLocator(
@@ -67,7 +67,8 @@ export function createPptxMarkLocator(
         });
       }
     }
-    more = open().length > 0;
+    // Without runs the lookup was replaced meanwhile.
+    more = open().length > 0 && open().length < waiting.length;
     return places.map(({ slideId }, index): LocatedPlace => {
       const slide = slides[index];
       if (slide < 0) return { status: 'not-found', settled: true, units: [] };
@@ -86,7 +87,8 @@ export function createPptxMarkLocator(
   const layout = async (change: Promise<void>): Promise<void> => {
     const presentation = host.presentation();
     if (!presentation) return change;
-    if (more || presentation.availableSlideCount !== available) return;
+    if (more) return change;
+    if (presentation.availableSlideCount !== available) return;
     let stop: (() => void) | undefined;
     const published = new Promise<void>((resolve) => {
       let initial = true;
@@ -105,7 +107,7 @@ export function createPptxMarkLocator(
     }
   };
 
-  return { locate, layout };
+  return { locate, layout, more: () => more };
 }
 
 /** The point of the slide at `x`, `y` of the run's shape, as
@@ -146,17 +148,14 @@ function markBoxes(
     const run = runs[slice.runIndex];
     const rect = rectOf(run, slice, measure);
     if (!rect) return [];
-    // A cell that clips does so at its sides (createPptxRunFrame).
-    const inFrame = (x: number) => run.cellHorzOverflow === 'clip' ? Math.min(run.shapeW, Math.max(0, x)) : x;
-    const left = inFrame(run.inShapeX + rect.x);
-    const right = inFrame(run.inShapeX + rect.x + rect.w);
+    const left = run.inShapeX + rect.x;
     const top = run.inShapeY + rect.y;
-    const points = [left, right].flatMap((x) => [top, top + rect.h].map((y) => slidePoint(run, x, y)));
+    const points = [left, left + rect.w].flatMap((x) => [top, top + rect.h].map((y) => slidePoint(run, x, y)));
     const share = (values: number[], whole: number) => values.map((value) => Math.min(1, Math.max(0, value / whole)));
     const xs = share(points.map(({ x }) => x), width);
     const ys = share(points.map(({ y }) => y), height);
     const [x, y] = [Math.min(...xs), Math.min(...ys)];
     const box = { index, x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-    return right > left && box.width > 0 && box.height > 0 ? [box] : [];
+    return box.width > 0 && box.height > 0 ? [box] : [];
   });
 }

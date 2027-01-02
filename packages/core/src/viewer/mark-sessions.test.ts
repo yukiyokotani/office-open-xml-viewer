@@ -1,0 +1,87 @@
+import { expect, it, vi } from 'vitest';
+import { UnitFindController } from './find-controller';
+import { MarkControl, type LocatedPlace } from './mark-control';
+import { createMarkSession } from './mark-sessions';
+
+const runs = () => [{ text: 'alpha' }];
+const shown = (unit: number): LocatedPlace => ({ status: 'shown', settled: true, units: [{ unit, slices: [{ runIndex: 0, start: 0, end: 5 }] }] });
+const open: LocatedPlace = { status: 'not-drawn', settled: false, units: [] };
+
+/** A session whose places are units, which are looked up one at a time. */
+function setUp() {
+  const find = new UnitFindController<{ text: string }, number>(() => 3, async () => runs(), (unit) => unit);
+  let known = new Map<number, LocatedPlace>();
+  let more = false;
+  const read = vi.fn(async (_unit: number): Promise<void> => {});
+  const load = vi.fn(async () => {});
+  const report = vi.fn();
+  const session = createMarkSession<number, number, { text: string }>(find, {
+    ready: () => true, redraw() {}, own: (wait) => wait(),
+    load: async (cursor) => {
+      await load();
+      return new MarkControl<number, number>(cursor, {
+        locate: async (places) => {
+          const next = places.find((unit) => !known.has(unit));
+          if (next !== undefined) {
+            await read(next);
+            await find.ensureRuns([next]);
+            if (find.unitRuns(next)) known.set(next, shown(next));
+          }
+          more = places.some((unit) => !known.has(unit));
+          return places.map((unit) => known.get(unit) ?? open);
+        },
+        more: () => more,
+        location: (unit) => unit, layout: (change) => change, collect: async () => {}, redraw() {},
+        reveal: async () => {}, clientRects: () => [], report,
+      });
+    },
+  });
+  return {
+    find, session, load, read, report,
+    painted: () => [0, 1, 2].filter((unit) => find.unitHighlights(unit).length > 0),
+    relayout: () => { known = new Map(); find.invalidate(true, false); },
+  };
+}
+
+it('finds all marks again after a change of layout that nobody waits for', async () => {
+  const { find, session, painted, relayout, read } = setUp();
+  await session.show([0, 1, 2]);
+  let go!: () => void;
+  read.mockImplementationOnce(() => new Promise<void>((resolve) => { go = resolve; }));
+  relayout();
+  await vi.waitFor(() => expect(go).toBeDefined());
+  expect(painted()).toEqual([0, 1, 2]);
+  // A unit with other text is not marked before all of them are found.
+  find.setUnitRuns(2, [{ text: 'other' }]);
+  expect(painted()).toEqual([0, 1]);
+  go();
+  await vi.waitFor(() => expect(painted()).toEqual([0, 1, 2]));
+  expect(find.relocating).toBe(false);
+});
+
+it('loads again for a reveal when loading has failed', async () => {
+  const { session, load, painted } = setUp();
+  load.mockRejectedValueOnce(new Error('load'));
+  await expect(session.show([0, 1])).rejects.toThrow('load');
+  expect(await session.reveal(1)).toMatchObject({ status: 'shown' });
+  await vi.waitFor(() => expect(painted()).toEqual([0, 1]));
+});
+
+it('resolves a call that was replaced before loading failed', async () => {
+  const { session, load } = setUp();
+  load.mockRejectedValue(new Error('load'));
+  const pending = session.show([0]);
+  const revealed = session.reveal(0);
+  session.dispose();
+  expect(await pending).toEqual([]);
+  expect(await revealed).toBeNull();
+});
+
+it('keeps the marks that were found when another cannot be looked up', async () => {
+  const { session, read, painted } = setUp();
+  read.mockImplementation(async (unit) => { if (unit === 2) throw new Error('unit'); });
+  await expect(session.show([0, 1, 2])).rejects.toThrow('unit');
+  expect(painted()).toEqual([0, 1]);
+  expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
+  expect(painted()).toEqual([0, 1]);
+});

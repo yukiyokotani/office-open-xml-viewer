@@ -16,8 +16,9 @@ export interface PptxTextContainer {
   readonly runs: number[];
   /** A reader of its quotes, for which `make` is `textQuoteResolver`. */
   resolver(make: typeof textQuoteResolver): ReturnType<typeof textQuoteResolver>;
-  /** The quote from the first to the last of `slices` of the slide's runs. */
-  quote(slices: readonly MatchRunSlice[]): TextQuote | undefined;
+  /** The text of `slices` of the slide's runs, one quote for each part that is
+   * without a gap in reading order. */
+  quotes(slices: readonly MatchRunSlice[]): TextQuote[];
 }
 
 export interface PptxTextContainers {
@@ -67,9 +68,22 @@ function containerOf(slideRuns: readonly PlacedRun[], shapeId: string, cell: Cel
   return {
     shapeId, ...(cell ? { cell } : {}), runs,
     resolver: (make) => resolve ??= make(ordered(), containerText),
-    quote: (slices) => {
-      write ??= textQuoteWriter(ordered());
-      return write(slices.map((slice) => ({ ...slice, runIndex: runs.indexOf(slice.runIndex) })));
+    quotes: (slices) => {
+      const all = ordered();
+      const quote = write ??= textQuoteWriter(all);
+      const parts: MatchRunSlice[][] = [];
+      let last: MatchRunSlice | undefined;
+      for (const slice of slices.map((each) => ({ ...each, runIndex: runs.indexOf(each.runIndex) }))
+        .sort((left, right) => left.runIndex - right.runIndex)) {
+        const from = last?.runIndex ?? 0;
+        const gap = last && all.slice(from, slice.runIndex + 1).map(({ text }, at) =>
+          text.slice(at === 0 ? last!.end : 0, from + at === slice.runIndex ? slice.start : undefined)).join('');
+        // Quotes leave tabs and breaks out.
+        if (gap === undefined || /[^\t\n\v\r]/.test(gap)) parts.push([]);
+        parts.at(-1)!.push(slice);
+        last = slice;
+      }
+      return parts.flatMap((part) => quote(part) ?? []);
     },
   };
 }
@@ -87,15 +101,15 @@ function toReadingOrder(runs: number[], slideRuns: readonly PlacedRun[]): void {
   }
 }
 
-/** `slices` of one slide's runs as a place, unless the text has none. */
-export function pptxPlaceOf(
+/** `slices` of one slide's runs as places: one, unless the order of reading has
+ * other text between them. */
+export function pptxPlacesOf(
   slideIndex: number, slideId: number | undefined, container: PptxTextContainer, slices: readonly MatchRunSlice[],
-): PptxPlace | undefined {
-  const quote = container.quote(slices);
-  return quote && {
+): PptxPlace[] {
+  return container.quotes(slices).map((quote) => ({
     ...(slideId === undefined ? { slideIndex } : { slideId }),
     shapeId: container.shapeId,
     ...(container.cell ? { cell: { ...container.cell } } : {}),
     quote,
-  };
+  }));
 }

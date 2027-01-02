@@ -115,8 +115,8 @@ export function buildPptxHighlightLayer(
   }
 }
 
-/** What a slice of `run` covers, from the run's own corner; nothing when it has
- * no width. */
+/** What a slice of `run` covers, from the run's own corner; nothing when none
+ * of it is visible. */
 export function sliceRect(
   run: PptxTextRunInfo, { start, end }: Pick<MatchRunSlice, 'start' | 'end'>,
   measureForFont: (font: string) => (s: string) => number,
@@ -124,8 +124,16 @@ export function sliceRect(
   const measure = measureForFont(run.font);
   const { x, width } = sliceHorizontalExtent(run.text, start, end, measure);
   if (width <= 0) return undefined;
-  if (!(run as InternalTextRunInfo).__upright) return { x, y: 0, w: width, h: run.h };
-  // Upright digits lie across the line: the first one above the second.
-  const across = run.h / measure(run.text);
-  return { x: 0, y: run.h - (x + width) * across, w: run.w, h: width * across };
+  let rect = { x, y: 0, w: width, h: run.h };
+  if ((run as InternalTextRunInfo).__upright) {
+    // Upright digits lie across the line: the first one above the second.
+    const across = run.h / measure(run.text);
+    rect = { x: 0, y: run.h - (x + width) * across, w: run.w, h: width * across };
+  }
+  if (run.cellHorzOverflow === 'clip') {
+    // The frame clips at its sides (createPptxRunFrame).
+    const left = Math.max(rect.x, -run.inShapeX);
+    rect = { ...rect, x: left, w: Math.min(rect.x + rect.w, run.shapeW - run.inShapeX) - left };
+  }
+  return rect.w > 0 ? rect : undefined;
 }

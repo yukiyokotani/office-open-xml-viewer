@@ -5,7 +5,7 @@ import type {
 } from '@silurus/ooxml-core';
 import { boundedViewerCommentThreadContext } from '@silurus/ooxml-core/internal/comment-context';
 import type { PptxComment, PptxPlace, SlideElementOrigin } from './types.js';
-import { pptxPlaceOf, textContainersOf, type PlacedRun, type PptxTextContainer } from './places.js';
+import { pptxPlacesOf, textContainersOf, type PlacedRun, type PptxTextContainer } from './places.js';
 import { readBoundedNativeTextSelection } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
 import { nonNegativeInteger } from '@silurus/ooxml-core/internal/selection-data';
 
@@ -26,7 +26,8 @@ export interface PptxTextSelectionContext {
   readonly shapeIds: readonly string[];
   readonly runs: readonly PptxSelectionRunLocator[];
   /** The selected text as places for a mark session (`createMarkSession`), one
-   *  for each shape or table cell, as far as `text` and `runs` have it. Text
+   *  for each shape or table cell, or more where mixed text directions put other
+   *  text between its parts, as far as `text` and `runs` have it. Text
    *  from the layout or master and text without a `shapeId` has none. */
   readonly places: readonly PptxPlace[];
   readonly truncated: boolean;
@@ -136,7 +137,7 @@ function selectedPlaces(
       else touched.set(container, [{ runIndex, start, end }]);
     }
     return [...touched].flatMap(([container, slices]) =>
-      pptxPlaceOf(slideIndex, slideId(slideIndex), container, slices) ?? []);
+      pptxPlacesOf(slideIndex, slideId(slideIndex), container, slices));
   });
 }
 
@@ -155,7 +156,8 @@ export function pptxTextSelectionContext(
   root: HTMLElement,
   selection: Selection | null,
   options: TextSelectionContextOptions = {},
-  slideId: (slideIndex: number) => number | undefined = () => undefined,
+  /** `null` leaves the places out, for a caller that does not read them. */
+  slideId: ((slideIndex: number) => number | undefined) | null = () => undefined,
 ): PptxTextSelectionContext | null {
   const bounded = readBoundedNativeTextSelection(root, selection, (run) => {
     const slideIndex = slideIndexFor(run);
@@ -186,7 +188,7 @@ export function pptxTextSelectionContext(
     slideIndexes: [...new Set(runs.map((run) => run.slideIndex))],
     shapeIds: [...new Set(runs.flatMap((run) => run.shapeId ? [run.shapeId] : []))],
     runs,
-    places: selectedPlaces(root, bounded.slices, slideId),
+    places: slideId ? selectedPlaces(root, bounded.slices, slideId) : [],
     truncated: bounded.truncated,
     truncationReasons: bounded.truncationReasons,
     textCharacters: bounded.textCharacters,

@@ -2,7 +2,7 @@ import { UnitFindController } from '@silurus/ooxml-core/internal/find-controller
 import type { TextMatch } from '@silurus/ooxml-core';
 import type { PptxTextRunInfo } from './renderer';
 import type { InternalTextRunInfo } from './render/context';
-import { pptxPlaceOf, textContainersOf } from './places.js';
+import { pptxPlacesOf, textContainersOf } from './places.js';
 import type { PptxPlace } from './types';
 
 export interface PptxMatchLocation { slide: number; }
@@ -49,11 +49,12 @@ export class PptxFindController extends UnitFindController<PptxTextRunInfo, Pptx
     super(count, collectRuns, (slide) => ({ slide }), matchStaysWithinSearchContainer, includeSlide, runsAdjoin,
       (slide, runs, slices) => {
         const container = textContainersOf(runs).byRun[slices[0].runIndex];
-        const place = container && pptxPlaceOf(slide, slideId(slide), container, slices);
+        // The slide can have been rendered again since the search.
+        if (!container || slices.some(({ runIndex }) => !runs[runIndex])) return undefined;
         // Runs are searched from left to right. Where a line also has text in
         // the other direction, a match can have parts that no quote names alone.
-        const text = slices.map(({ runIndex, start, end }) => runs[runIndex].text.slice(start, end)).join('');
-        return place?.quote?.text.length === text.replace(/[\t\n\v\r]/g, '').length ? place : undefined;
+        const places = pptxPlacesOf(slide, slideId(slide), container, slices);
+        return places.length === 1 ? places[0] : undefined;
       });
   }
 

@@ -320,7 +320,7 @@ export class PptxScrollViewer implements ZoomableViewer {
     textSelectionEnabled: () => this._opts.enableTextSelection === true,
     elementSelectionEnabled: () => this._opts.enableElementSelection === true,
     textSelected: () => pptxTextSelectionContext(
-      this._wrapper, this._wrapper.ownerDocument?.getSelection?.() ?? null,
+      this._wrapper, this._wrapper.ownerDocument?.getSelection?.() ?? null, undefined, null,
     ) !== null,
     getContext: () => this.getSelectionContext(),
     hitTest: (presentation, slideIndex, xRatio, yRatio, canvasWidth) => {

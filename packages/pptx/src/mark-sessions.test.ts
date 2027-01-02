@@ -135,6 +135,18 @@ describe.each([
     expect(await session.reveal(0)).toMatchObject({ status: 'not-drawn' });
   });
 
+  it('finds the marks of all slides again when the hidden slides change', async () => {
+    const { viewer, boxes } = await open({ hidden: [2] });
+    await viewer.createMarkSession().show([place(0), place(1), place(3)]);
+    await viewer.setHiddenSlideMode('skip');
+    await tick();
+    for (const slide of [1, 3]) {
+      if (viewer instanceof PptxViewer) await viewer.goToSlide(slide);
+      else viewer.scrollToSlide(slide);
+      await vi.waitFor(() => expect(boxes(slide)).toEqual(['plain']));
+    }
+  });
+
   it('shows the marks of a deck whose slides are all hidden', async () => {
     const { viewer } = await open({ hidden: [0, 1, 2, 3], skip: true });
     expect(await viewer.createMarkSession().show([place(0)])).toMatchObject([{ status: 'shown' }]);

@@ -15,6 +15,7 @@ export function createPptxMarkControl(
   return new MarkControl(cursor, {
     locate: locator.locate,
     location: (slide) => ({ slide }),
+    more: locator.more,
     layout: locator.layout,
     // The slides with marks are known from looking them up.
     collect: async () => {},

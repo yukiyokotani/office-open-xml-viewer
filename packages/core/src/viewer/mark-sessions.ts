@@ -48,9 +48,11 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
       return [];
     }
     this.marks = wanted;
+    this.engage();
     return this._host.own(async () => {
-      const control = await this._loaded();
-      return this.isCurrent(request) ? control.show(() => this.isCurrent(request)) : [];
+      const current = () => this.isCurrent(request);
+      const control = await this._loaded(current);
+      return control && current() ? control.show(current) : [];
     });
   }
 
@@ -60,8 +62,8 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
     const current = () => !this.disposed && reveal === this._reveals && this._isLastMove(move);
     if (!this.marks[markIndex]) return null;
     return this._host.own(async () => {
-      const control = await this._loaded();
-      return current() ? control.reveal(markIndex, current, () => this._makeActive(markIndex, move)) : null;
+      const control = await this._loaded(current);
+      return control && current() ? control.reveal(markIndex, current, () => this._makeActive(markIndex, move)) : null;
     });
   }
 
@@ -90,6 +92,7 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
   /** What to paint for the marks. */
   paint(found: readonly { unit: number; slices: MatchRunSlice[]; mark: number }[]): void {
     this._before = undefined;
+    this._units.forgetReleased();
     this._matches = found.flatMap(({ unit, slices, mark }) => {
       const { color } = this.marks[mark];
       return color === null ? [] : [withFindColor({ unit, text: '', slices, term: mark, mark }, color)];
@@ -124,9 +127,16 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
     this._control?.drop();
   }
 
-  private async _loaded(): Promise<MarkControl<Place, Location>> {
-    const control = this._control ?? await this._host.load(this);
-    return this._control ??= control;
+  /** Nothing when that fails for a call that is no longer `current`: the one
+   *  that replaced it loads again. */
+  private async _loaded(current: () => boolean): Promise<MarkControl<Place, Location> | undefined> {
+    try {
+      const control = this._control ?? await this._host.load(this);
+      return this._control ??= control;
+    } catch (error) {
+      if (current()) throw error;
+      return undefined;
+    }
   }
 }
 
