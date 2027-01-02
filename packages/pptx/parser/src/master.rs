@@ -6,9 +6,8 @@
 //! `MasterBundle` → `ParsedMaster` type rename (fields unchanged).
 
 use crate::fill::{parse_background, parse_cust_geom_with_paint, parse_fill, parse_xfrm};
-use crate::shape::{
-    extract_decorative_shapes, resolve_picture_shape_properties, PictureShapeProperties,
-};
+use crate::picture::{resolve_picture_shape_properties, PictureShapeProperties};
+use crate::shape::extract_decorative_shapes;
 use crate::text::{
     complete_level_sizes, empty_level_bullets, extract_level_bullets, extract_level_colors,
     extract_level_faces, extract_level_font_sizes, extract_level_indents,
@@ -260,7 +259,7 @@ pub(crate) struct InheritedBlipFill {
     pub(crate) alpha: Option<f64>,
     /// ECMA-376 §20.1.8.23 `<a:duotone>` recolour on the layout placeholder's
     /// blipFill, resolved through the theme. Inherited onto the slide picture
-    /// placeholder that omits its own blipFill (see `shape.rs`).
+    /// placeholder that omits its own blipFill (see `picture.rs`).
     pub(crate) duotone: Option<Duotone>,
     /// CT_Blip pixel effects on the same blipFill, inherited with it.
     pub(crate) blip_effects: Vec<ooxml_common::blip::BlipEffect>,

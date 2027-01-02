@@ -9,7 +9,8 @@
 import { elideToWidth } from './text-elide.js';
 
 const BREAK = /\r\n|\r|\n/;
-const OUTER_BREAKS = /^(?:\r\n|\r|\n)+|(?:\r\n|\r|\n)+$/g;
+// One way to read each run, and no second start inside it: linear work.
+const OUTER_BREAKS = /^[\r\n]+|(?<![\r\n])[\r\n]+$/g;
 
 /** Line pitch for stacked axis tick-label lines: the pitch the wrapped column
  *  and ChartEx category labels already use (font size + 2 px). */

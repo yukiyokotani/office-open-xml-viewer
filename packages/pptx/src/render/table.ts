@@ -143,7 +143,7 @@ export function renderTableWithLayoutMemo(
   // Spanned width starting at column `ci` for `span` columns.
   const spannedWidth = (ci: number, span: number): number => {
     let w = 0;
-    for (let s = 0; s < span; s++) w += colWidths[ci + s] ?? 0;
+    for (let c = ci; c < Math.min(ci + span, colWidths.length); c++) w += colWidths[c];
     return w;
   };
 
@@ -424,7 +424,7 @@ export function renderTableWithLayoutMemo(
       const rspan = cell.rowSpan || 1;
       const cellW = spannedWidth(ci, span);
       let cellH = 0;
-      for (let s = 0; s < rspan; s++) cellH += rowHeights[ri + s] ?? 0;
+      for (let r = ri; r < Math.min(ri + rspan, rowHeights.length); r++) cellH += rowHeights[r];
       const colX = spannedLeft(ci, span);
       const lastRi = Math.min(ri + rspan - 1, el.rows.length - 1);
       const jobIndex = jobs.length;

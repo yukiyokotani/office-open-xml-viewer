@@ -27,6 +27,48 @@ the corresponding minor release.
   found and the two words were copied as one. The text run that ends the line
   now has the space, in `onTextRun` too; its width does not change.
 
+## 0.92.2 — 2027-01-02
+
+Compatible patch release. No migration is required.
+
+- **Security: crafted files:** a small crafted file could keep a page or a Node.js
+  process busy for a very long time, through line breaks in chart labels, very long
+  number formats, huge column counts and similar input. Such files are now read in a
+  bounded time. Applications that open files from others should update. Thanks to
+  @UMAR-YULDOSHEV (GHSA-2mcg-7x2j-8fxc) and @Premshay (GHSA-6xc3-7wqc-ccq6,
+  GHSA-v7r2-f3fw-v839) for the reports.
+- **New limits:** a number format longer than 1,024 characters is shown as General. A
+  Word section has at most 45 columns, and a table row at most 1,000 grid columns.
+- **Excel: drawings over frozen rows and columns:** the part of a picture, shape,
+  chart or slicer over the frozen cells was not drawn, so a logo in a frozen
+  header was missing. It now shows, and can be clicked (#3200, thanks to
+  @hannnnn-l).
+- **Excel and charts: minutes in date formats:** `m` and `mm` showed the month in
+  formats with text between hours and minutes, such as `h"時"mm"分"`. They now show
+  the minutes wherever Excel does.
+- **Excel: turned objects:** shapes, pictures, connectors and groups turned by about a
+  quarter turn were drawn with width and height exchanged and outside their cells.
+- **XLS:** a workbook with a turned or grouped line without width or height now opens.
+- **PowerPoint, Word and Excel:** a turned shape in a group that is stretched more in
+  one direction now keeps the proportions that Office gives it.
+- **PowerPoint:** tables in the seven Dark Style 1 styles now have the fills and rules
+  that PowerPoint draws.
+- **Word: documents that did not open:** a section that ends exactly at the page edge,
+  and about 80 or more continuous sections with columns, no longer stop a document
+  from opening. Documents with many such sections also open faster.
+- **Word: text around drawings and tables:** text no longer runs over
+  - a drawing of the header that body text is to wrap around,
+  - a drawing of the same header or footer,
+  - a table placed from the page or its margins in a section with columns,
+  - a drawing on the same page that is anchored in a later section.
+- **Word: drawings that cross the bottom of the page** were cut, and a text box could
+  lose all its text. In documents of Word 2010 and earlier, and in vertical text,
+  they are now raised as in Word.
+- **Word: a table that may not overlap a text frame** stays on the page when neither the
+  room above nor below the frame is large enough.
+- **Word and ODT: ruby text and note numbers** now use the letter forms of their own
+  language, for example Chinese forms in a Japanese document.
+
 ## 0.92.1 — 2027-01-01
 
 Compatible patch release. No migration is required.

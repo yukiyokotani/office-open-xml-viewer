@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 pub(super) fn extract_chartex_style_text_props(
     style_node: Option<Node>,
@@ -438,6 +439,7 @@ pub(super) fn parse_chartex_series_labels(
         })
         .count();
     let mut overrides = Vec::with_capacity(override_count);
+    let mut override_positions = HashMap::<u32, usize>::new();
     let point_limit = chart_cache_points_limit();
     for label in labels
         .children()
@@ -479,6 +481,9 @@ pub(super) fn parse_chartex_series_labels(
         let body_style = chart_label_body_style(tx_pr.and_then(|tx| child(tx, "bodyPr")));
         let label_visibility = child(label, "visibility");
 
+        override_positions
+            .entry(index as u32)
+            .or_insert(overrides.len());
         overrides.push(ChartDataLabelOverride {
             idx: index as u32,
             text: if let Some(runs) = rich_runs.as_ref() {
@@ -553,9 +558,10 @@ pub(super) fn parse_chartex_series_labels(
         {
             continue;
         }
-        if let Some(position) = overrides.iter().position(|override_| override_.idx == idx) {
+        if let Some(&position) = override_positions.get(&idx) {
             overrides[position].deleted = Some(true);
         } else {
+            override_positions.insert(idx, overrides.len());
             overrides.push(ChartDataLabelOverride {
                 idx,
                 text: ("").to_owned(),
@@ -998,7 +1004,8 @@ fn parse_chartex_impl(
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "data")
         .count();
-    let mut data_by_id = Vec::with_capacity(data_count);
+    let mut data_blocks = Vec::with_capacity(data_count);
+    let mut data_positions = HashMap::<&str, usize>::new();
     for data in root
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "data")
@@ -1006,26 +1013,19 @@ fn parse_chartex_impl(
         let Some(id) = data.attribute("id") else {
             continue;
         };
-        if let Some((_, existing)) = data_by_id
-            .iter_mut()
-            .find(|(known, _): &&mut (String, Node)| known == id)
-        {
-            *existing = data;
-        } else {
-            let id = (id).to_owned();
-            data_by_id.push((id, data));
-        }
+        data_positions.insert(id, data_blocks.len());
+        data_blocks.push(data);
     }
     // Width validation is host-neutral and monotonic. Even a series that a
     // host later hides or discards owns an authored cache, so an oversized
     // declaration or sparse maximum index must produce the same verdict in
     // Word, Excel, PowerPoint, and the standalone shared parser.
     let mut referenced_data_ids = Vec::with_capacity(all_series_nodes.len());
+    let mut known_data_ids = HashMap::<&str, usize>::new();
     let mut uses_implicit_data = false;
     for series in &all_series_nodes {
         if let Some(id) = child(*series, "dataId").and_then(|node| node.attribute("val")) {
-            if !referenced_data_ids.iter().any(|known| known == id) {
-                let id = (id).to_owned();
+            if known_data_ids.insert(id, 0).is_none() {
                 referenced_data_ids.push(id);
             }
         } else {
@@ -1035,10 +1035,9 @@ fn parse_chartex_impl(
     for data in referenced_data_ids
         .iter()
         .filter_map(|id| {
-            data_by_id
-                .iter()
-                .find(|(known, _)| known == id)
-                .map(|(_, data)| *data)
+            data_positions
+                .get(id)
+                .map(|position| data_blocks[*position])
         })
         .chain(uses_implicit_data.then_some(root))
     {
@@ -1261,10 +1260,9 @@ fn parse_chartex_impl(
     let data_for_series = |series: Node| -> Option<Node> {
         let data_id = child(series, "dataId").and_then(|node| node.attribute("val"));
         match data_id {
-            Some(id) => data_by_id
-                .iter()
-                .find(|(known, _)| known == id)
-                .map(|(_, data)| *data),
+            Some(id) => data_positions
+                .get(id)
+                .map(|position| data_blocks[*position]),
             // Retain compatibility with early ChartEx producers that placed a
             // single data block in chartSpace but omitted CT_Series.dataId.
             None => Some(root),
@@ -2736,10 +2734,12 @@ pub(super) fn parse_chartex_boxwhisker(
         .map(Vec::len)
         .fold(0usize, usize::saturating_add);
     let mut categories = chartex_vector_buffer(category_capacity)?;
+    let mut category_positions = HashMap::<&str, usize>::new();
     for pts in &per_series_points {
         for (cat, _) in pts {
             if let Some(cat) = cat {
-                if !categories.iter().any(|existing| existing == cat) {
+                if !category_positions.contains_key(cat.as_str()) {
+                    category_positions.insert(cat, categories.len());
                     categories.push((cat).to_owned());
                 }
             }
@@ -2769,7 +2769,7 @@ pub(super) fn parse_chartex_boxwhisker(
             if one_box_per_series {
                 values_by_category[si].push(*v);
             } else if let Some(cat) = cat {
-                if let Some(ci) = categories.iter().position(|value| value == cat) {
+                if let Some(&ci) = category_positions.get(cat.as_str()) {
                     values_by_category[ci].push(*v);
                 }
             }
@@ -3007,6 +3007,7 @@ fn aggregate_chartex_data(
     // Compute it in the same grouping pass; never clone categories/raw caches.
     let mut frequencies = use_frequencies.then(|| Vec::<u32>::with_capacity(capacity));
     let mut categories = Vec::with_capacity(capacity);
+    let mut category_positions = HashMap::<&str, usize>::new();
     let mut sums: Vec<Option<f64>> = Vec::with_capacity(capacity);
     for index in 0..category_slots.len().max(values.len()) {
         let value = values
@@ -3020,7 +3021,7 @@ fn aggregate_chartex_data(
         }
         let category = category.unwrap_or_default();
         let category_frequency = u32::from(index < category_slots.len());
-        if let Some(index) = categories.iter().position(|value| value == category) {
+        if let Some(&index) = category_positions.get(category) {
             if let Some(frequencies) = &mut frequencies {
                 // Source widths are below the shared ChartEx element ceiling.
                 frequencies[index] = frequencies[index].checked_add(category_frequency)?;
@@ -3033,6 +3034,7 @@ fn aggregate_chartex_data(
                 sums[index] = Some(sum);
             }
         } else {
+            category_positions.insert(category, categories.len());
             categories.push((category).to_owned());
             sums.push(value);
             if let Some(frequencies) = &mut frequencies {
