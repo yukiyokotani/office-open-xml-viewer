@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { PT_TO_PX } from '@silurus/ooxml-core';
-import { drawShapeText } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
 import type { ShapeParagraph, ShapeText, ShapeTextRun } from './types.js';
 
 // ECMA-376 §21.1.2.2.5 <a:lnSpc> + §21.1.2.1.3 normAutofit lnSpcReduction for

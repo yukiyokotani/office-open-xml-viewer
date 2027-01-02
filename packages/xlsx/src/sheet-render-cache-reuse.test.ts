@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { getSheetRenderCache, inheritSheetRenderCache, renderViewport } from './renderer.js';
+import { getSheetRenderCache, inheritSheetRenderCache } from './render/sheet-render-cache.js';
+import { renderViewport } from './renderer.js';
 import { createSheetViewModel } from './internal/sheet-viewer-runtime.js';
 import type { CellFont, Styles, Worksheet } from './types.js';
 

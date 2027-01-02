@@ -1,6 +1,6 @@
 import { normalizeXlsxWorksheetPolicy } from './internal/worksheet-policy.js';
 import { describe, expect, it } from 'vitest';
-import { getSheetRenderCache } from './renderer.js';
+import { getSheetRenderCache } from './render/sheet-render-cache.js';
 import { WorksheetViewProjectionCache } from './worker-protocol.js';
 import { bindWorksheetPolicy, getWorksheetPolicy } from './worksheet-policy-context.js';
 import type { InitialAnchorSizeReference } from './internal/initial-anchor-sizes.js';

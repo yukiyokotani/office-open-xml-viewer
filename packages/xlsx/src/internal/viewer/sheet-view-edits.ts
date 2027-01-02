@@ -1,6 +1,6 @@
 import type { Worksheet } from '../../types.js';
 import type { WireSizeOverrides } from '../../worker-protocol.js';
-import { derivedAutoRowHeights } from '../../renderer.js';
+import { derivedAutoRowHeights } from '../../render/auto-row-height.js';
 import type { OutlineAxis } from '../../outline.js';
 import { getColumnCssWidth, setColumnCssWidth } from '../column-css-overrides.js';
 import { GridGeometry } from '../grid-geometry.js';

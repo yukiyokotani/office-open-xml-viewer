@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OoxmlResourceLimitError } from '@silurus/ooxml-core';
 import { buildMergeCoverageIndex } from './merge-coverage-index.js';
-import { getSheetRenderCache } from './renderer.js';
+import { getSheetRenderCache } from './render/sheet-render-cache.js';
 import type { MergeCell, Worksheet } from './types.js';
 
 function worksheet(mergeCells: MergeCell[]): Worksheet {

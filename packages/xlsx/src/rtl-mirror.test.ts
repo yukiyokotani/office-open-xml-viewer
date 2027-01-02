@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { rtlMirrorX, sheetAnchoredRectX, HEADER_W } from './renderer.js';
+import { rtlMirrorX, sheetAnchoredRectX } from './render/sheet-position.js';
+import { HEADER_W } from './renderer.js';
 
 /**
  * Regression tests for the RTL selection / hit-testing bug (ECMA-376
