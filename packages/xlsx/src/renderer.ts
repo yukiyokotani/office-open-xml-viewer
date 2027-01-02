@@ -62,6 +62,7 @@ import { rowResizeRanges, rowResizeContains } from './internal/worksheet-size-co
 import type { GridAxisGeometry } from './internal/grid-axis-geometry.js';
 import { resolveWorksheetAnchorRect } from './internal/initial-anchor-sizes.js';
 import { drawingPanes, type DrawingPane } from './internal/drawing-panes.js';
+import { drawingsInPaintOrder } from './internal/drawing-order.js';
 import { isOptionalImageUnavailable } from './internal/optional-image-fallback.js';
 import { getWorksheetPolicy, inheritWorksheetPolicy } from './worksheet-policy-context.js';
 import { rotatedImageBounds, type ImageTransformRect } from './internal/image-anchor-transform.js';
@@ -3167,23 +3168,11 @@ function renderHeaders(
 // Image anchors  (ECMA-376 §20.5, <xdr:twoCellAnchor>)
 // ────────────────────────────────────────────────────────────────
 
-type AnchoredDrawing =
-  | { kind: 'image'; zOrder: number; fallbackOrder: number; anchor: ImageAnchor }
-  | { kind: 'shape'; zOrder: number; fallbackOrder: number; anchor: ShapeAnchor; shape: ShapeInfo }
-  | { kind: 'chart'; zOrder: number; fallbackOrder: number; anchor: ChartAnchor };
-
 /** The painting faces of the shapes of one drawing pass. The pass is
  * synchronous, so the faces of the document cannot change during it. */
 let drawingPassFaces: ReturnType<typeof shapePaintingFaces> | undefined;
 
-/** Paint worksheet drawing objects in their DrawingML document order.
- *
- * ECMA-376 §20.5.2.35 defines the worksheet drawing as an ordered sequence;
- * later objects are visually above earlier objects. A grouped chart can contain
- * a chart frame followed by title/footer text boxes, so rendering by object type
- * (all shapes, then all charts) incorrectly covered those text boxes with the
- * chart background. Parser-emitted `zOrder` values are byte positions in the
- * selected drawing-part XML and therefore preserve that authored order. */
+/** Paint worksheet drawing objects in their DrawingML document order. */
 function renderAnchoredDrawings(
   ctx: CanvasRenderingContext2D,
   ws: Worksheet,
@@ -3200,24 +3189,8 @@ function renderAnchoredDrawings(
   cjkFallback?: CjkLang,
   regionalFormat?: string,
 ): void {
-  const drawings: AnchoredDrawing[] = [];
-  let fallbackOrder = 0;
-  if (loadedImages) {
-    for (const anchor of ws.images ?? []) {
-      drawings.push({ kind: 'image', zOrder: anchor.zOrder ?? Number.MAX_SAFE_INTEGER, fallbackOrder: fallbackOrder++, anchor });
-    }
-  }
-  for (const anchor of ws.shapeGroups ?? []) {
-    for (const shape of anchor.shapes) {
-      drawings.push({ kind: 'shape', zOrder: shape.zOrder ?? Number.MAX_SAFE_INTEGER, fallbackOrder: fallbackOrder++, anchor, shape });
-    }
-  }
-  for (const anchor of ws.charts ?? []) {
-    drawings.push({ kind: 'chart', zOrder: anchor.zOrder ?? Number.MAX_SAFE_INTEGER, fallbackOrder: fallbackOrder++, anchor });
-  }
-  drawings.sort((a, b) => a.zOrder - b.zOrder || a.fallbackOrder - b.fallbackOrder);
-
-  for (const drawing of drawings) {
+  for (const drawing of drawingsInPaintOrder(ws)) {
+    if (drawing.kind === 'image' && !loadedImages) continue;
     if (drawing.kind === 'shape') {
       renderShape(
         ctx, ws, colAxis, rowAxis, cs, panes,

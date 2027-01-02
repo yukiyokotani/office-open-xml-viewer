@@ -190,6 +190,36 @@ describe('hitTestXlsxElementContext', () => {
     expect(hitTestXlsxElementContext(ws, 0, { x: 20, y: 10 }, viewport)).toBeNull();
   });
 
+  // The picture, the chart and the shape cover the point (100, 80) in the
+  // pane that freezes it as in the one that scrolls.
+  it.each([
+    [['image', 'shape', 'chart'], 'chart'],
+    [['shape', 'chart', 'image'], 'image'],
+    [['chart', 'image', 'shape'], 'shape'],
+    [['shape', 'image'], 'image'],
+    [['chart', 'shape'], 'shape'],
+    [['chart', undefined, 'image'], 'shape'],
+  ] as const)('returns the drawing painted last of %j', (order, top) => {
+    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'rect' } }, 200, 200);
+    const all = worksheet();
+    const zOrder = (kind: 'image' | 'shape' | 'chart') => order.indexOf(kind as never) + 1 || undefined;
+    if (order.includes('image' as never)) ws.images = [{ ...all.images[0], zOrder: zOrder('image') }];
+    if (order.includes('chart' as never)) ws.charts = [{ ...all.charts[0], zOrder: zOrder('chart') }];
+    ws.shapeGroups![0].shapes[0].zOrder = zOrder('shape');
+    for (const freeze of [0, 6]) {
+      expect(hitTestXlsxElementContext(ws, 0, { x: 100, y: 80 }, {
+        ...viewport, viewport: { ...viewport.viewport, row: freeze + 1, col: freeze + 1 },
+        freezeRows: freeze, freezeCols: freeze,
+      })?.elementType).toBe(top);
+    }
+  });
+
+  it('returns the shape painted last of two groups', () => {
+    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'rect' }, zOrder: 2 }, 200, 200);
+    ws.shapeGroups!.push({ ...ws.shapeGroups![0], shapes: [{ ...ws.shapeGroups![0].shapes[0], zOrder: 1 }] });
+    expect(hitTestXlsxElementContext(ws, 0, { x: 100, y: 80 }, viewport)).toMatchObject({ elementIndex: 0 });
+  });
+
   it('hit-tests the rotated picture footprint rather than its unrotated box', () => {
     const ws = worksheet();
     ws.charts = [];
