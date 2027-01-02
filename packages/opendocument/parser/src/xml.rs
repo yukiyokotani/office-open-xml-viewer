@@ -95,7 +95,8 @@ fn preflight(text: &str) -> Result<(), String> {
                 text_start = i;
             }
             Some(b'!') if bytes[i..].starts_with(b"!--") => {
-                i = find(i, b"-->");
+                // The search starts past `<!--`, as in the parser.
+                i = find(i + 3, b"-->");
                 text_start = i;
             }
             Some(b'!') if bytes[i..].starts_with(b"![CDATA[") => {
@@ -486,6 +487,11 @@ mod tests {
             "</e>".repeat(MAX_XML_DEPTH + 1)
         );
         assert_eq!(parse(&deep).unwrap_err(), XML_LIMIT);
+        // A short comment does not hide what follows it.
+        for comment in ["<!-->", "<!--->"] {
+            let hidden = format!("<r>{comment}<![CDATA[-->{deep}<!--]]>--></r>");
+            assert_eq!(preflight(&hidden).unwrap_err(), XML_LIMIT);
+        }
         // Aggregate work: many elements at the per-element cap.
         let heavy = format!("<r>{}</r>", attrs(MAX_ATTRIBUTES_PER_ELEMENT).repeat(9000));
         assert_eq!(preflight(&heavy).unwrap_err(), XML_LIMIT);

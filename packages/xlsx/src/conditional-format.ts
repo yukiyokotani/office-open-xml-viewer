@@ -6,6 +6,7 @@ import {
   beginFormulaPass, cellValueToEval, compileRuleFormula, evaluateRule, type FormulaEvaluation, formulaEvaluationToBool, type RuleFormula,
   type SheetCtx, sheetContext,
 } from './formula.js';
+import { formulaSheetsOf } from './formula-cells.js';
 import { applyCmp, EvalArray, type EvalCtx, FormulaErrorValue, FormulaFailure, type PlainScalar } from './formula-values.js';
 import { buildCellCoordinateIndex } from './renderer-coordinate-index.js';
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
@@ -37,11 +38,10 @@ interface BarAxisRule {
 interface OwnFormatRule {
   dxf?: Dxf;
 }
-/** What formulas need of a worksheet beside its public model: the other sheets
- *  they name, and the ranges of the filters with a condition. Sent in the same
- *  way, as are the names of its tables. */
+/** What formulas need of a worksheet beside its public model and the areas of other
+ *  sheets (`formulaSheetsOf`): the ranges of the filters with a condition. Sent in
+ *  the same way, as are the names of its tables. */
 interface FormulaSources {
-  formulaSheets?: EvalCtx['sheets'];
   activeFilters?: WorksheetCellRange[];
 }
 /** The bar of a cell, in fractions of the width there is for bars. */
@@ -95,6 +95,8 @@ export interface CfContext {
   definedNames: Map<string, DefinedName>;
   /** Absent on a sheet without rules. */
   sheet?: SheetCtx;
+  /** What was read of each of its `formulaSheetsOf` when it was compiled. */
+  formulaCells?: (readonly Cell[] | undefined)[];
 }
 
 /** Starts a render pass or a sweep over the sheet: a viewport paint, the
@@ -102,6 +104,11 @@ export interface CfContext {
 export function beginCfPass(cfCtx: CfContext): void {
   if (cfCtx.sheet) beginFormulaPass(cfCtx.sheet);
 }
+
+/** Whether cells of other sheets have been read or given up since the rules were
+ *  compiled, so that they have to be compiled again. */
+export const formulaCellsChanged = ({ worksheet, formulaCells }: CfContext): boolean => (
+  formulaSheetsOf(worksheet).some(({ source }, i) => source?.cells !== formulaCells?.[i]));
 
 const formatOf = (rule: CfRule, dxfs: Dxf[]): Dxf | undefined => (
   'dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : (rule as OwnFormatRule).dxf);
@@ -117,6 +124,10 @@ function changesText(rule: CfRule, dxfs: Dxf[]): boolean {
   const dxf = formatOf(rule, dxfs);
   return !!dxf && (!!dxf.numFmt || DXF_FONT_TOGGLES.some((key) => dxfFontToggle(dxf, key) !== undefined));
 }
+
+/** Whether any rule of the sheet changes texts or their size. */
+export const hasTextRules = ({ conditionalFormats = [] }: Worksheet, dxfs: Dxf[] = []): boolean => (
+  conditionalFormats.some(({ rules }) => rules.some((rule) => changesText(rule, dxfs))));
 
 /** The rules a pass over the whole sheet needs for the texts and their size:
  *  those that change them, and before the last of these the ones that stop
@@ -323,10 +334,12 @@ export function compileCf(
   const context: CfContext = { compiled, worksheet, cellIndex, definedNames };
   const blocks = worksheet.conditionalFormats ?? [];
   if (!blocks.length) return context;
-  const { formulaSheets, activeFilters } = worksheet as Worksheet & FormulaSources;
+  const { activeFilters } = worksheet as Worksheet & FormulaSources;
+  const formulaSheets = formulaSheetsOf(worksheet);
+  context.formulaCells = formulaSheets.map(({ source }) => source?.cells);
   const sheet = context.sheet = sheetContext({
     cellIndex, definedNames, date1904: worksheet.date1904, sheetName: worksheet.name, tables: worksheet.tables as EvalCtx['tables'],
-    sheets: formulaSheets, hiddenRows: hiddenRows(worksheet), filters: activeFilters,
+    sheets: formulaSheets.flatMap(({ name, ranges, source }) => (source?.cells ? { name, ranges, cells: source.cells, areas: JSON.stringify(ranges) } : [])), hiddenRows: hiddenRows(worksheet), filters: activeFilters,
   });
   const rules = blocks.flatMap((cf, block) => {
     const threshold = (cfv: CfValue | CfStop) => resolveCfvo(cfv, (formula) => {

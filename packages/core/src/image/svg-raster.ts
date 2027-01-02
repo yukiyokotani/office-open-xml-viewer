@@ -155,8 +155,10 @@ const scalingBlobs = new WeakMap<Blob, boolean>();
 export async function svgScalesWithTarget(blob: Blob): Promise<boolean> {
   const known = scalingBlobs.get(blob);
   if (known !== undefined) return known;
-  const source = (await blob.slice(0, 1 << 16).text()).replace(/<!--[\s\S]*?-->/g, '');
-  const root = /<(?:[\w.-]+:)?svg(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>/.exec(source)?.[0] ?? '';
+  // A comment without an end takes the rest of the slice.
+  const source = (await blob.slice(0, 1 << 16).text()).replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+  // No attribute value holds a `<`, so a tag ends before the next one.
+  const root = /<(?:[\w.-]+:)?svg(?=[\s/>])(?:"[^"<]*"|'[^'<]*'|[^<>"'])*>/.exec(source)?.[0] ?? '';
   const states = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*[\\d.+-][^%"']*\\1`).test(root);
   const scales = states('viewBox') || (states('width') && states('height'));
   scalingBlobs.set(blob, scales);

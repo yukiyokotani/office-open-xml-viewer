@@ -112,6 +112,15 @@ describe('parseEncryptionInfo — §2.3.4.10', () => {
     expect(dataIntegrity).not.toBeNull();
   });
 
+  it.each([[10_000_000, 'agile'], [10_000_001, 'unknown'], ['1e300', 'unknown'], [-1, 'unknown']])(
+    'reads a spin count of %s as %s', (spinCount, kind) => {
+      const info = readCfbStream(encryptedDocxSpin0(), 'EncryptionInfo') as Uint8Array;
+      const xml = new TextDecoder().decode(info.subarray(8)).replace('spinCount="0"', `spinCount="${spinCount}"`);
+      const bytes = new Uint8Array([...info.subarray(0, 8), ...new TextEncoder().encode(xml)]);
+      expect(parseEncryptionInfo(bytes).kind).toBe(kind);
+    },
+  );
+
   it('classifies a Standard-encryption header (v3.2) as unsupported', () => {
     const header = new Uint8Array(8);
     new DataView(header.buffer).setUint16(0, 3, true); // vMajor 3
@@ -190,4 +199,9 @@ describe('AgileDecryptError — unsupported cipher / hash', () => {
     };
     await expect(verifyPassword('x', p)).rejects.toBeInstanceOf(AgileDecryptError);
   });
+});
+
+it('reads a descriptor of many tags without an end in one pass', () => {
+  const bytes = new TextEncoder().encode(`\x04\0\x04\0\0\0\0\0${'<keyData '.repeat(50_000)}`);
+  expect(parseEncryptionInfo(bytes).kind).toBe('unknown');
 });

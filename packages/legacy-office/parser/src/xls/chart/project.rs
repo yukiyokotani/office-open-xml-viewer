@@ -221,7 +221,7 @@ fn xml_paint(xml: &str, palette: &Palette<'_>) -> Option<Paint> {
             line_dash: None,
         });
     }
-    let document = roxmltree::Document::parse(xml).ok()?;
+    let document = ooxml_common::depth::parse_guarded(xml).ok()?;
     let root = document.root_element();
     if root.tag_name().name() != "spPr" {
         return None;

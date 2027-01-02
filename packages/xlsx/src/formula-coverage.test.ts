@@ -101,8 +101,33 @@ describe('functions', () => {
     ['SUM(XLOOKUP(2,A1:A3,B1:B3),1)', 1], ['SUM(IFS(TRUE,B1),1)', 1], ['SUM(IFERROR(A4,0),1)', 1], ['SUM(XLOOKUP(2,A1:A3,B1:B3,0),1)', 1], ['SUM(IFERROR(B1,""),1)', '#VALUE!'], ['SUM(IFERROR(A1,0),1)', 2], ['SUM(IFERROR(VLOOKUP(20,D1:E4,2,0),0),1)', 1], ['IFERROR(VLOOKUP(20,D1:E4,2,0),0)+1', 1], ['IFERROR(A4,0)=""', true], ['SUM(IF(TRUE,B1,A1*2),1)', 1], ['SUM("x")', '#VALUE!'], ['MAX(TRUE,0)', 1], ['AVERAGE(TRUE,3)', 2], ['COUNT(TRUE,"3","x",A1:C1)', 3],
     ['PRODUCT(A1>0,A2>0)', 1], ['PRODUCT("3",2)', 6], ['TYPE(A1:A2)', 64], ['TYPE(A1)', 1],     ['CEILING.MATH(-5.5,,1)', -6], ['CEILING.MATH(-5.5,1,1)', -6],
     ['TEXT("2024-01-05","yyyy")', '2024'], ['TEXT("$5","0.00")', 'unsupported'], ['TEXT("Jan 5","d")', 'unsupported'], ['TEXT("A12","@")', 'A12'], ['TEXT(-5,"yyyy")', '#VALUE!'],
-    ['ADDRESS(C2,2)', '#VALUE!'], ['ADDRESS(1,C2)', '#VALUE!'],     ['HOUR("10:30")', 10], ['MINUTE("10:30")', 30], ['HOUR("noon")', '#VALUE!'],     ["COUNTIFS($A:$A,1,'My lists'!$A:$A,\"x\")", 'unsupported'], ["COUNTIFS($A$1:$A$3,2,'My lists'!$A$1:$A$3,\"q\")", 1],
+    ['ADDRESS(C2,2)', '#VALUE!'], ['ADDRESS(1,C2)', '#VALUE!'],     ['HOUR("10:30")', 10], ['MINUTE("10:30")', 30], ['HOUR("noon")', '#VALUE!'],     ["COUNTIFS($A:$A,1,'My lists'!$A:$A,\"x\")", 1], ["COUNTIFS($A$1:$A$3,2,'My lists'!$A$1:$A$3,\"q\")", 1],
           ]);
+
+  // Whole columns keep the rows down to the last value of their own sheet.
+  describe('whole columns of sheets with data of different lengths', () => {
+    const sheets = (data: Raw[][], more: Raw[][] = []) => {
+      const cells = [...cellsOf(data), ...cellsOf(more).map((cell) => ({ ...cell, col: cell.col + 3 }))];
+      const ranges = [{ top: 1, left: 1, bottom: 1_048_576, right: 6 }];
+      return { ...context(), sheetName: 'Main', cellIndex: new Map(cellsOf([[1, 10], [2, 20], [3, 30]]).map((cell) => [`${cell.row}:${cell.col}`, cell])), sheets: [{ name: 'Data', ranges, cells }] };
+    };
+    const SHORT: Raw[][] = [[1, 100]];
+    const LONG: Raw[][] = [[1, 100], [1, 200], [null, 300], [4, 400], [1, 500]];
+    it.each<[string, unknown, unknown]>([
+      ['COUNTIFS($A:$A,1,Data!$A:$A,1)', 1, 1], ['COUNTIFS(Data!$A:$A,1,$A:$A,"<>2")', 1, 2],
+      ['COUNTIFS($A:$A,"",Data!$A:$A,"")', 1_048_573, 1_048_571],
+      ['SUMIF($A:$A,">1",Data!$B:$B)', 0, 500], ['SUMIF(Data!$A:$A,1,$B:$B)', 10, 30], ['SUMIF(Data!$A:$A,1,$B$1)', 10, 30],
+      ['AVERAGEIF($A:$A,"<3",Data!$B:$B)', 100, 150], ['AVERAGEIF(Data!$A:$A,1,$B:$B)', 10, 15],
+      ['SUMIFS(Data!$B:$B,$A:$A,"<3")', 100, 300], ['SUMIFS($B:$B,Data!$A:$A,1,$A:$A,">1")', 0, 20], ['AVERAGEIFS($B:$B,Data!$A:$A,1)', 10, 15],
+      ['MAXIFS(Data!$B:$B,$A:$A,">0")', 100, 300], ['SUMIF(INDEX(Data!$A:$B,0,1),1,INDEX($A:$B,0,2))', 10, 30],
+      ['SUMIF(INDIRECT("Data!A:A"),1,INDIRECT("B1"))', 10, 30], ['SUMIF($A:$A*1,1,Data!$B:$B)', 100, 100],
+    ])('%s', (formula, short, long) => {
+      expect([result(formula, sheets(SHORT)), result(formula, sheets(LONG))]).toEqual([short, long]);
+      // Nor does it matter what else is loaded of the other sheet.
+      const more = Array.from({ length: 9 }, () => [7]);
+      expect([result(formula, sheets(SHORT, more)), result(formula, sheets(LONG, more))]).toEqual([short, long]);
+    });
+  });
 
   it('leaves the cells that are subtotals themselves out of SUBTOTAL', () => {
     const ctx = { ...context(), hiddenRows: [] };
@@ -127,10 +152,10 @@ describe('rules of a worksheet', () => {
   };
 
   it('applies the own format of an x14 rule that refers to another sheet', () => {
-    const sources = { formulaSheets: [LISTS] };
+    const sources = { formulaSheets: [{ name: LISTS.name, ranges: LISTS.ranges, source: { cells: LISTS.cells, grids: new Map(), textBytes: 0 } }] };
     expect(fills({ type: 'expression', formula: "COUNTIF('My lists'!$A$1:$A$3,B1)>0", dxf: RED }, sources)).toEqual([1, 3]);
     expect(fills({ type: 'cellIs', operator: 'lessThan', formulas: ["'My lists'!$A$3-5"], dxf: RED }, sources)).toEqual([1, 4]);
-    // Its cells were not sent.
+    // Its cells were not read.
     expect(fills({ type: 'expression', formula: "COUNTIF('My lists'!$A$1:$A$3,B1)=0", dxf: RED })).toEqual([]);
   });
 

@@ -868,7 +868,7 @@ fn documented_style(
     let xml = format!(
         r#"<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{definition}</a:tblStyleLst>"#
     );
-    crate::shape::parse_table_styles_xml(&xml, theme_source)
+    crate::table::parse_table_styles_xml(&xml, theme_source)
         .remove(base_id)
         .unwrap_or_default()
 }
@@ -1048,7 +1048,9 @@ mod tests {
         };
         (0..5)
             .map(|row| {
-                [0, 1, 2].map(|col| crate::resolve_table_cell_style(&style, flags, row, col, 5, 3))
+                [0, 1, 2].map(|col| {
+                    crate::table::resolve_table_cell_style(&style, flags, row, col, 5, 3)
+                })
             })
             .collect()
     }

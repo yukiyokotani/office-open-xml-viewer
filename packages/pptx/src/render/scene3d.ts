@@ -254,6 +254,10 @@ export function projectScene3dPaint(
   let originX = padDev, originY = padDev;
   let ow = Math.max(1, Math.ceil(w * devScale) + 2 * padDev);
   let oh = Math.max(1, Math.ceil(h * devScale) + 2 * padDev);
+  // Of a body only the padding is bounded, which its depth and contour set. The
+  // body itself grows with the canvas of the slide.
+  let boundedArea = ow * oh - Math.ceil(w * devScale) * Math.ceil(h * devScale);
+  let boundedSide = 2 * padDev;
   if (opts.measureOverflow) {
     // ECMA-376 §21.1.2.1.1 bodyPr defaults horzOverflow/vertOverflow to
     // overflow; §21.1.2.1.2 noAutofit does not scale text into its box.
@@ -279,10 +283,10 @@ export function projectScene3dPaint(
       originX = -x0; originY = -y0;
       ow = x1 - x0; oh = y1 - y0;
     }
+    boundedArea = ow * oh;
+    boundedSide = Math.max(ow, oh);
   }
-  if (opts.measureOverflow && (!Number.isFinite(ow * oh)
-    || ow > MAX_CANVAS_DIMENSION || oh > MAX_CANVAS_DIMENSION
-    || ow * oh > MAX_CANVAS_AREA)) return false;
+  if (!(boundedArea <= MAX_CANVAS_AREA && boundedSide <= MAX_CANVAS_DIMENSION)) return false;
   const aux = createAuxCanvas(ow, oh);
   if (!aux) return false;
   const octx = aux.getContext('2d') as CanvasRenderingContext2D | null;

@@ -369,12 +369,18 @@ fn shape_xml_is_used_only_when_its_checksum_matches_the_biff_formats() {
     let area = area_format(0, 10);
     data.extend(checksum::interior_properties(&area, &area).unwrap());
     let valid = checksum::crc(&data);
+    let deep = xml.replace(
+        "</a:spPr>",
+        &format!("{}{}</a:spPr>", "<a:x>".repeat(300), "</a:x>".repeat(300)),
+    );
     // A verified empty stream is an empty spPr: automatic formatting, which
     // takes the theme accent instead of the explicit BIFF palette color.
     for (stored, xml, expected) in [
         (valid, xml, "4472C4"),
         (valid ^ 1, xml, "FF0000"),
         (valid, "", "4472C4"),
+        // XML nested past the depth limit is not read.
+        (valid, &deep, "FF0000"),
     ] {
         let owned = bar_chart(true, Some((stored, xml)));
         let raw = read(&as_records(&owned)).unwrap();

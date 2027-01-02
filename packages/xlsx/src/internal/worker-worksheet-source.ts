@@ -8,6 +8,7 @@ import {
 } from '@silurus/ooxml-core/internal/model-source';
 import { WorkerModelSourceOwner } from '@silurus/ooxml-core/internal/worker-model-source';
 import type { WorksheetCursorArchive } from '../worksheet-pull-source-worker.js';
+import type { FormulaCellsRequest } from '../formula-cells.js';
 import {
   configureHostLayout,
   isHostLayoutResult,
@@ -20,6 +21,8 @@ export interface WorkerWorksheetArchive extends WorksheetCursorArchive {
   assert_healthy(): void;
   parse(): Uint8Array;
   extract_image(path: string): Uint8Array;
+  /** An archive whose worksheets name no other sheets in `formulaSheets` omits it. */
+  formula_cells?(...request: FormulaCellsRequest): Uint8Array;
 }
 
 /**

@@ -1117,7 +1117,7 @@ impl ooxml_common::chart::ColorResolver for XlsxColorResolver<'_> {
 
     fn resolve_scheme_color(&self, name: &str) -> Option<String> {
         ooxml_common::color::ThemeResolver::resolve_scheme_color(
-            &crate::drawing::XlsxSchemeResolver {
+            &crate::drawing_style::XlsxSchemeResolver {
                 theme_colors: self.theme_colors,
             },
             name,
@@ -1203,7 +1203,7 @@ pub(crate) fn extract_solid_fill_in_drawingml(
 fn parse_drawingml_color(solid_fill: roxmltree::Node, theme_colors: &[String]) -> Option<String> {
     ooxml_common::color::parse_color_node(
         solid_fill,
-        &crate::drawing::XlsxSchemeResolver { theme_colors },
+        &crate::drawing_style::XlsxSchemeResolver { theme_colors },
         ooxml_common::color::TintMode::PowerPointLinear,
     )
 }
@@ -1549,7 +1549,7 @@ mod solid_fill_color_tests {
 
 /// §20.1.2.2.8 — an `<xdr:cNvPr hidden="1">` graphicFrame is not rendered.
 /// `load_sheet_charts` walks `<xdr:graphicFrame>` independently of the shared
-/// shape walker in `drawing.rs::collect_shapes`, so it needs its own hidden
+/// shape walker in `shape.rs::collect_shapes`, so it needs its own hidden
 /// check — this covers that walk specifically (full sheet → drawing → chart
 /// zip round trip, since `load_sheet_charts` reads from the archive).
 #[cfg(test)]
