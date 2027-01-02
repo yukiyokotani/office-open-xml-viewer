@@ -5369,6 +5369,10 @@ function* paginateBodyPassSteps(
           // are upright, as the lists each paragraph gives, and put
           // together once, for the table.
           const collectsKeepSetDrawings = activeRegion(state).writingMode !== 'horizontal-tb';
+          // The floats the keep set's paragraphs anchor, not committed yet: a
+          // member wraps around those of the members before it, and so may
+          // start on the next page.
+          const keepSetFloats = [...acquired.flowRegistryDelta?.floats?.entries ?? []];
           const keepSetDrawings: Array<readonly LayoutRect[]> = [];
           if (collectsKeepSetDrawings) {
             const own = uprightPrecedingDrawings(acquired.flowRegistryDelta?.floats?.entries, acquired.layout);
@@ -5445,6 +5449,8 @@ function* paginateBodyPassSteps(
               lastColumnOfPage: inLastColumn(state),
               ...(nextBlock.kind !== 'paragraph' && keepSetDrawings.length > 0
                 ? { precedingDrawings: Object.freeze(keepSetDrawings.flat()) } : {}),
+              ...(keepSetFloats.length > 0 && (nextBlock.kind === 'paragraph' || !collectsKeepSetDrawings)
+                ? { precedingFloats: Object.freeze([...keepSetFloats]) } : {}),
               // The notes the keep set refers to take their reserve before
               // the table is placed, as when the flow reaches it.
               ...(nextBlock.kind !== 'paragraph' && keepSetReferenceIds.size > 0
@@ -5455,6 +5461,7 @@ function* paginateBodyPassSteps(
                   }
                 : {}),
             });
+            if (following.floats) keepSetFloats.push(...following.floats);
             if (collectsKeepSetDrawings && following.precedingDrawings) {
               keepSetDrawings.push(following.precedingDrawings);
             }

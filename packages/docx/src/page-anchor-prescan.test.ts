@@ -361,6 +361,27 @@ describe('canonical page-owned anchor prescan (§20.4.2.3/.17/.20)', () => {
     );
   });
 
+  it.each([
+    { keepNext: true, pages: [[0], [1, 2, 3]] },
+    { keepNext: false, pages: [[0, 1, 2], [3]] },
+  ])('keeps paragraphs with a successor that the float of one of them pushes off the page (keepNext=$keepNext)', ({
+    keepNext, pages,
+  }) => {
+    // The body ends at y=180. The float of paragraph 2 covers y=140-170.
+    const below = parserAnchor('keep-next-float-below', {
+      xPt: 0, yPt: 20, widthPt: 150, heightPt: 30, verticalRelativeFrom: 'paragraph', wrap: 'topAndBottom',
+    });
+    const exactLine = (value: number) => ({ rule: 'exact' as const, value });
+    const layout = canonicalLayout([
+      { ...para({ text: 'A' }), lineSpacing: exactLine(80) } as BodyElement,
+      { ...para({ text: 'H' }), lineSpacing: exactLine(20), keepNext } as BodyElement,
+      { ...paraWith([...parserAnchoredImage(below), textRun('P', 10)]), lineSpacing: exactLine(20), keepNext } as BodyElement,
+      { ...para({ text: 'S' }), lineSpacing: exactLine(20) } as BodyElement,
+    ]);
+    expect(layout.pages.map((page) => page.layers.body.flatMap((node) =>
+      node.kind === 'paragraph' ? [node.source.path[0]] : []))).toEqual(pages);
+  });
+
   it('uses the collapsed paragraph gap to locate a keepNext successor', () => {
     const picture = parserAnchor('keep-next-collapsed-gap', {
       xPt: 0,
