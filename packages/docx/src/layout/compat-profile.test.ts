@@ -79,6 +79,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
     justifiedInterwordCompression: mode === 15,
+    cellAnchorsAlwaysInCell: mode === 15 && s.__plainTableRowPagination !== true,
     mode14TightAnchor: mode === 14,
     mode14ColumnLineStartOrigin: mode === 14,
     throughWrapStepsLines: mode === 15,

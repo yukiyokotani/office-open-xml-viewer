@@ -336,6 +336,8 @@ describe('retained table acquisition with cell anchors', () => {
         }],
       };
     });
+    // In mode 15 the attribute is not read (word-mode15-layout-in-cell-always).
+    if (!layoutInCell) document.settings = { ...document.settings, compatibilityMode: 14 };
     return layoutDocument(
       document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 },
     ).pages;

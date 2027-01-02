@@ -434,6 +434,11 @@ export interface DocxCompatProfile {
    */
   readonly mode14TightAnchor: boolean;
   /**
+   * Compatibility mode 15.
+   * @compatRule word-mode15-layout-in-cell-always
+   */
+  readonly cellAnchorsAlwaysInCell: boolean;
+  /**
    * Compatibility mode 14.
    * @compatRule word-mode14-column-line-start-origin
    */
@@ -731,6 +736,7 @@ export function buildDocxCompatProfile(
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,
     justifiedInterwordCompression: mode15,
+    cellAnchorsAlwaysInCell: mode15 && settings?.__plainTableRowPagination !== true,
     mode14TightAnchor: mode14,
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
