@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'rolldown';
 
 // The same immutable main revision used by the original pixel digests. Render
-// it with the current host Canvas instead: Skia 2.0.2's native pixels differ
+// it with the current host Canvas instead: Skia's native pixels differ
 // between macOS and Linux, even for text-free patterns and curves. CI checks
 // out full history; a missing revision fails closed rather than skipping.
 const revision = '71c3e209692b73173b5a8d8037182fb2e76b4d07';

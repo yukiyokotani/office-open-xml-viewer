@@ -63,7 +63,7 @@ it('retains a surviving sub-cell glyph component when simplification would colla
   vi.stubGlobal('OffscreenCanvas', Canvas);
   const contours = acquireCanvasGlyphContours({...request,
     spans: [{...request.spans[0]!, text: '■'}],
-    ink: {xMinPt: 0, xMaxPt: 30, ascentPt: 40, descentPt: 0}, maximumScale: .0016,
+    ink: {xMinPt: 0, xMaxPt: 30, ascentPt: 40, descentPt: 0}, maximumScale: .002,
   });
   expect(contours?.length).toBeGreaterThan(0);
   expect(contours?.every(contour => Math.abs(contour.reduce((area, p, i) => {

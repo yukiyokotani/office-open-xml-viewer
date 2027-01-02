@@ -228,7 +228,7 @@ import { openDocxDocument } from '@silurus/ooxml/node';
 
 Object.assign(globalThis, { Path2D });
 const factory = {
-  createCanvas: (width, height) => new Canvas(width, height),
+  createCanvas: (width, height) => new Canvas(width, height, { gpu: false }),
   loadImage: (bytes) => loadImage(Buffer.from(bytes)),
 };
 const session = await openDocxDocument(bytes, { factory, math });
@@ -236,10 +236,28 @@ const canvas = await session.renderPage(0, { width: 800 });
 await session.close();
 ```
 
-In TypeScript, such a factory type-checks with `@napi-rs/canvas` 1.2 and `skia-canvas`
-2.0 and 3.0. `skia-canvas` 4.0, which a plain `npm install` gives, also works, but its
-context type differs: write `const factory = { … } as NodeCanvasFactory;`, with the type
-from `@silurus/ooxml/node`.
+In TypeScript, such a factory type-checks with `@napi-rs/canvas` 1.2 and with
+`skia-canvas` 2.0, 3.0 and 4.0, if the bytes are passed as
+`Buffer.from(bytes as Uint8Array)`.
+
+The project tests with `skia-canvas` 4. A factory of version 2 still works, but version 4
+measures and draws text and effects as a browser does where version 2 does not. Text that
+Word sets without kerning is drawn without it, marks in Japanese lines close up by their
+ink, and glows, shadows of shapes and soft edges have their full width instead of half of
+it (measured on Linux). Lines can therefore break elsewhere. To move from version 2:
+
+- Install `skia-canvas@4`. Its dependencies need Node.js 20 or later.
+- It takes its binary from an optional package `@skia-canvas/<platform>` and runs no
+  install script. Do not install with `--omit=optional` or `--no-optional`, and remove
+  `skia-canvas` from the build scripts you allow (`allowBuilds` or
+  `onlyBuiltDependencies` in pnpm).
+- Renew images that your tests compare to the pixel: almost every page with text changes.
+
+Keep `gpu: false` with `skia-canvas` 4. Where there is a GPU, as on every Mac, version 4
+draws on it by default, with four samples per pixel. Lines thinner than a quarter of a
+pixel can then disappear, and with them the whole glow of a thin line, also from a PDF.
+The CPU draws them, and its pixels do not depend on the GPU of the machine. Leave
+the option out for another canvas package or an older version.
 
 Without `math`, equations are not drawn and the engine is not loaded, as in the browser.
 With `math` but without a global `Path2D`, nothing fails: the place of an equation stays

@@ -1343,7 +1343,7 @@ export function drawLegend(
   // key + gap + text + padding; recovering the text width by subtraction can
   // land one ULP short (107.99627685546874 for a 107.99627685546875 label)
   // and elide or wrap the widest label. There the measured text width of the
-  // widest-key entries is known to fit. The tolerance covers skia-canvas, whose
+  // widest-key entries is known to fit. The tolerance covers skia-canvas 2, whose
   // widths change by about 0.0002 px with `textAlign`. Manual boxes and capped
   // columns keep the strict slot.
   const widestKey = Math.max(...swatches, 0);

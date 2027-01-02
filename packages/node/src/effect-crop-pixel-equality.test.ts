@@ -375,13 +375,18 @@ describe.skipIf(!skia)('A4 effect crop — byte-exact vs full-canvas oracle (rea
     };
     applyGlow(live.ctx as never, paint, bbox, { color: '000000', alpha: 1, radius: radius * 9525 }, SCALE, DEVICE_W, DEVICE_H);
     const data = pixels(live.ctx);
-    const coverage = (part: number) => 1 - data[(120 * DEVICE_W + Math.round(bbox.x - part * radius)) * 4] / 255;
-    // The native canvas blurs by half the CSS deviation, so probe where the band
-    // ends rather than the slope.
-    expect(coverage(0.25)).toBeGreaterThan(0.9);
-    expect(coverage(0.4)).toBeGreaterThan(0.6);
-    expect(coverage(0.6)).toBeLessThan(0.4);
-    expect(coverage(0.75)).toBeLessThan(0.1);
+    // The share of a Gaussian of deviation radius / 6 around radius / 2 that lies
+    // beyond the middle of a pixel.
+    const expected = (distance: number) => {
+      const from = (distance - radius / 2) / (radius / 6), step = 0.01;
+      let share = 0;
+      for (let z = from + step / 2; z < 6; z += step) share += step * Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI);
+      return share;
+    };
+    for (let pixel = 1; pixel <= radius; pixel++) {
+      const coverage = 1 - data[(120 * DEVICE_W + bbox.x - pixel) * 4] / 255;
+      expect(Math.abs(coverage - expected(pixel - 0.5)), `${pixel} px beside the shape`).toBeLessThan(0.05);
+    }
   });
 
   // PowerPoint's soft edge crosses one half 0.9 of its radius inside the shape and
