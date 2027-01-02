@@ -11,7 +11,7 @@ import type { MediaElement } from './types';
 /**
  * RB1 (poster path): a `<p:pic>` media element's poster image is attacker-
  * controllable bytes (`posterPath` / `posterMimeType` come from the
- * `<a:blip>` in shape.rs). `getPosterBitmap` used to hand the raw poster blob
+ * `<a:blip>` in media.rs). `getPosterBitmap` used to hand the raw poster blob
  * straight to `createImageBitmap`, which sizes its decoded RGBA surface from the
  * image HEADER — so a tiny PNG declaring 60000×60000 forces a ~14 GB allocation
  * (a decompression bomb) that OOMs the tab, bypassing the RB1 guard that already

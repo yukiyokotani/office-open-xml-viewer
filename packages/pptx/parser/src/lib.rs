@@ -11,9 +11,14 @@ mod fill;
 #[cfg(test)]
 mod lib_tests;
 mod limits;
+mod line_style;
 mod markdown;
 mod master;
+mod media;
+mod non_visual;
+mod ole_preview;
 mod package;
+mod picture;
 mod presentation;
 mod rels;
 // Theme font tokens resolved per run language (issue #1627).
@@ -23,6 +28,7 @@ mod slide;
 mod smartart;
 mod smartart_fallback;
 mod standalone;
+mod table;
 mod table_style;
 mod table_style_presets;
 mod text;
