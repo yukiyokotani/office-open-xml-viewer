@@ -103,8 +103,9 @@ export function buildSunburstTree(
 }
 
 /** Assign each node's angular span from its children's relative weights. The
- * largest child comes first and equal ones keep the source order, at every
- * level, as in Excel and PowerPoint; the extension does not specify an order.
+ * largest child comes first and of equal ones the last in the source, at every
+ * level, as in Excel's PDFs for Windows and Mac (corpus specimen xlsx-017); the
+ * extension does not specify an order.
  * `children` itself keeps the source order, which labels and colours index. */
 export function layoutSunburstAngles(root: SunburstNode): void {
   const pending = [root];
@@ -114,7 +115,7 @@ export function layoutSunburstAngles(root: SunburstNode): void {
     for (const child of node.children) total += child.layoutWeight;
     if (total <= 0) continue;
     let angle = node.a0;
-    const ordered = [...node.children].sort((a, b) => b.layoutWeight - a.layoutWeight);
+    const ordered = [...node.children].reverse().sort((a, b) => b.layoutWeight - a.layoutWeight);
     for (const child of ordered) {
       const sweep = ((node.a1 - node.a0) * child.layoutWeight) / total;
       child.a0 = angle;

@@ -25909,7 +25909,7 @@ describe('CH15 — chartEx sunburst', () => {
     expect(sweeps[0] / sweeps[1]).toBeCloseTo(2, 1);
   });
 
-  it('ignores non-positive and non-finite hierarchy weights without changing source order', () => {
+  it('ignores non-positive and non-finite hierarchy weights', () => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, sunburstModel({
       chartexSunburst: {
@@ -25931,8 +25931,8 @@ describe('CH15 — chartEx sunburst', () => {
     expect(sweeps).toHaveLength(2);
     expect(sweeps[0]).toBeCloseTo(Math.PI, 5);
     expect(sweeps[1]).toBeCloseTo(Math.PI, 5);
-    expect(branchArcs[0].a0).toBeCloseTo(-Math.PI / 2, 5);
-    expect(branchArcs[1].a0).toBeCloseTo(branchArcs[0].a1, 5);
+    expect(branchArcs[1].a0).toBeCloseTo(-Math.PI / 2, 5);
+    expect(branchArcs[0].a0).toBeCloseTo(branchArcs[1].a1, 5);
   });
 
   it('keeps proportional finite angles when positive hierarchy sums exceed Number.MAX_VALUE', () => {
