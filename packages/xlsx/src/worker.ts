@@ -111,7 +111,7 @@ const handleMessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<
       return;
     }
     if (req.type === 'parse') await worksheetPull.reset();
-    await (req.type === 'extractImage' ? worksheetPull.runDuringPull : worksheetPull.run).call(worksheetPull, async () => {
+    await (req.type === 'extractImage' || req.type === 'readFormulaCells' ? worksheetPull.runDuringPull : worksheetPull.run).call(worksheetPull, async () => {
     await host.ensureReady();
     if (req.type !== 'parse' && host.archive) {
       const retained = host.archive;
@@ -150,14 +150,15 @@ const handleMessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<
 
     const archive = host.archive;
 
-    if (req.type === 'extractImage') {
+    if (req.type === 'extractImage' || req.type === 'readFormulaCells') {
       if (!archive) throw archiveUnavailableError('No xlsx loaded');
       // wasm-bindgen already hands back a fresh, standalone Uint8Array here (its
       // glue does `getArrayU8FromWasm0(ptr,len).slice()` then frees the Rust Vec),
       // so `.buffer` is a full-span, non-WASM-backed ArrayBuffer we own outright —
       // transfer it directly. A second `new Uint8Array(bytes).slice()` would just
       // re-copy the whole entry for nothing.
-      const out = host.run(() => archive.extract_image(req.path).buffer as ArrayBuffer);
+      const out = host.run(() => (req.type === 'extractImage'
+        ? archive.extract_image(req.path) : archive.formula_cells(...req.request)).buffer as ArrayBuffer);
       const res: WorkerResponse = { type: 'imageExtracted', id, bytes: out };
       (self.postMessage as (message: unknown, transfer: Transferable[]) => void)(res, [out]);
       return;

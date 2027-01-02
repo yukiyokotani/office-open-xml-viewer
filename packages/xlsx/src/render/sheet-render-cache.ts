@@ -4,7 +4,7 @@ import type { SparklineModel } from '@silurus/ooxml-core';
 import { buildStructuredStyleMap, type StructuredCellFormat } from '../pivot-style.js';
 import { buildMergeCoverageIndex } from '../merge-coverage-index.js';
 import type { Worksheet, Styles, Cell, Dxf } from '../types.js';
-import { type CfContext, compileCf } from '../conditional-format.js';
+import { type CfContext, compileCf, formulaCellsChanged } from '../conditional-format.js';
 import { parseA1 } from '../a1.js';
 import {
   addCoordinateIndexEntry, assertCoordinateRangeArea, buildCellCoordinateIndex,
@@ -139,6 +139,7 @@ export function getSheetRenderCache(worksheet: Worksheet, styles?: Styles): Shee
     cached &&
     cached.rowCount === worksheet.rows.length &&
     cached.coordinateIndexLimit === coordinateIndexLimit &&
+    !formulaCellsChanged(cached.cfContext) &&
     (styles === undefined || cached.styleDxfs === styles.dxfs)
   ) {
     return cached;

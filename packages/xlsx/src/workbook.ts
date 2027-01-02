@@ -67,7 +67,7 @@ import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
 import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
 import { cellDisplayTexts, formatCellValue, indexStyleNumFmts } from './number-format.js';
-import { beginCfPass, type CfResult, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { beginCfPass, type CfResult, compileCf, evaluateCf, formulaCellsChanged, hasTextRules, textRules } from './conditional-format.js';
 import {
   addWorksheetUsage,
   addWorksheetCacheUsage,
@@ -80,6 +80,7 @@ import {
   type WorksheetCacheUsage,
   type WorksheetModelUsage,
 } from './worksheet-resource-limits.js';
+import { FormulaCells, formulaSheetsOf } from './formula-cells.js';
 import {
   parseListFormula,
   resolveListValues,
@@ -317,6 +318,7 @@ export class XlsxWorkbook {
   private worksheetLimitScale = 1;
   private worksheetPullClient: XlsxWorksheetPullClient | null = null;
   private workerTimeoutMs: number | undefined;
+  private formulaCells?: FormulaCells;
   private retainedSheetUsage: WorksheetCacheUsage = {
     rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0,
   };
@@ -627,6 +629,7 @@ export class XlsxWorkbook {
     this.retainedSheetUsage = { rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0 };
     this.sheetCache.clear();
     this.sheetCacheUsage.clear();
+    this.formulaCells = undefined;
     this.sheetLeases.clear();
     this.completePendingEvictions();
     await this.worksheetPullClient?.cancelAll('closed');
@@ -1131,6 +1134,29 @@ export class XlsxWorkbook {
     return worksheet;
   }
 
+  /** Reads the cells of other sheets that the rules of a worksheet need, unless
+   * they are there: within an archive operation (`runArchiveOperation`). */
+  private async readFormulaCells(worksheet: Worksheet): Promise<void> {
+    if (!formulaSheetsOf(worksheet).length) return;
+    const cells = this.formulaCells ??= new FormulaCells(this.worksheetPolicy.worksheet);
+    for (let request; (request = cells.request(worksheet));) {
+      const wanted = request;
+      const response = await this.requireArchiveBridge().request(
+        (id) => ({ type: 'readFormulaCells', id, request: wanted }) satisfies WorkerRequest,
+      );
+      cells.add(worksheet, new Uint8Array((response as Extract<WorkerResponse, { type: 'imageExtracted' }>).bytes));
+    }
+  }
+
+  /** The same for a worksheet whose texts are about to be read or measured, which
+   * only few rules change. */
+  private async readFormulaCellsForTexts(worksheet: Worksheet): Promise<Worksheet> {
+    if (formulaSheetsOf(worksheet).length && hasTextRules(worksheet, this.parsedWorkbook?.styles.dxfs)) {
+      await this.runArchiveOperation(() => this.readFormulaCells(worksheet));
+    }
+    return worksheet;
+  }
+
   private touchWorksheet(sheetIndex: number, worksheet: Worksheet): void {
     this.sheetCache.delete(sheetIndex);
     this.sheetCache.set(sheetIndex, worksheet);
@@ -1166,7 +1192,7 @@ export class XlsxWorkbook {
     }
     const release = this.pinWorksheet(sheetIndex);
     try {
-      return { worksheet: await this.getWorksheet(sheetIndex), release };
+      return { worksheet: await this.readFormulaCellsForTexts(await this.getWorksheet(sheetIndex)), release };
     } catch (error) {
       release();
       throw error;
@@ -1192,15 +1218,18 @@ export class XlsxWorkbook {
     const releasePin = this.pinWorksheet(sheetIndex);
     const release = () => { releasePin(); };
     try {
-      const completion = this.getOrLoadWorksheet(sheetIndex);
+      const loaded = this.getOrLoadWorksheet(sheetIndex);
+      const completion = loaded.then((worksheet) => this.readFormulaCellsForTexts(worksheet));
       // Preview readiness can reject before this lease exposes completion (for
       // example, on destroy). Observe both promises immediately; callers still
       // receive failures through ready or the original completion promise.
       void completion.catch(() => undefined);
       const progress = this.sheetPreviews?.get(sheetIndex);
-      const worksheet = progress ? await progress.ready : await completion;
+      const ready = progress ? await progress.ready : await completion;
+      const partial = !!progress?.worksheet && !progress.complete;
+      const worksheet = partial ? ready : await completion;
       return {
-        worksheet, release, partial: !!progress?.worksheet && !progress.complete, completion,
+        worksheet, release, partial, completion,
         waitForRows: (row) => progress ? progress.waitFor(row) : Promise.resolve(),
       };
     } catch (error) {
@@ -1633,13 +1662,19 @@ export class XlsxWorkbook {
     if (!parsed) return () => ({ text: '' });
     const styles = parsed.styles;
     const dxfs = styles.dxfs ?? [];
-    const cf = ws.conditionalFormats?.length ? compileCf(ws, undefined, dxfs) : null;
-    if (cf) beginCfPass(cf);
-    const rules = cf ? textRules(cf, dxfs) : [];
+    const compile = () => {
+      const compiled = compileCf(ws, undefined, dxfs);
+      beginCfPass(compiled);
+      return compiled;
+    };
+    let cf = ws.conditionalFormats?.length ? compile() : null;
+    let rules = cf ? textRules(cf, dxfs) : [];
     // One lookup table for the whole sheet: a search per cell would cost
     // cells × number formats.
     const numFmtIndex = indexStyleNumFmts(styles.numFmts);
     return (cell) => {
+      // The search takes its time, in which another sheet may take their room.
+      if (cf && formulaCellsChanged(cf)) rules = textRules(cf = compile(), dxfs);
       const { numFmt, hideValue } = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules) : {} as CfResult;
       if (hideValue) return { text: '' };
       return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat, numFmtIndex);
@@ -1726,8 +1761,11 @@ export class XlsxWorkbook {
       );
       return;
     }
-    return this.withWorksheetArchiveOperation(sheetIndex, (source) => {
+    return this.withWorksheetArchiveOperation(sheetIndex, async (source) => {
       const ws = extracted.worksheet ?? createSizeOverriddenWorksheet(source, sizeOverrides);
+      // The viewer's may be of a model that was evicted since.
+      await this.readFormulaCells(source);
+      await this.readFormulaCells(ws);
       if (ws !== source) inheritSheetRenderCache(source, ws, styles);
       const errorPlaceholderText = this.sheetErrorPlaceholderText(preparedPlaceholder, sheetIndex, ws);
       // The render bind may invalidate a geometry snapshot made in another
@@ -1954,6 +1992,7 @@ export class XlsxWorkbook {
     this.parsedWorkbook = null;
     this.sheetCache.clear();
     this.sheetCacheUsage.clear();
+    this.formulaCells = undefined;
     this.sheetLeases.clear();
     this.completePendingEvictions();
     this.retainedSheetUsage = { rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0 };

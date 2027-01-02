@@ -26,7 +26,9 @@ import {
   assertWorksheetModelUsage,
   bindWorksheetPolicy,
   completeWorksheetUsage,
+  FormulaCells,
   measureRows,
+  shareWorksheetCells,
   XlsxWorksheetPullClient,
   WorksheetPullWorker,
   type WorksheetCacheUsage,
@@ -171,6 +173,11 @@ type ActiveWorksheetOperation = {
 /** Realm-local, non-public per-session normalized worksheet policy binding. */
 const sessionWorksheetPolicies = new WeakMap<object, NormalizedXlsxWorksheetPolicy>();
 
+/** By session, what gives a worksheet the cells of other sheets that its formulas need. */
+const formulaCellReaders = new WeakMap<object, (worksheet: Worksheet) => void>();
+/** The sessions whose worksheets get them from each other, once all are there. */
+const readsWholeWorkbook = new WeakSet<object>();
+
 function sessionWorksheetPolicy(session: object): NormalizedXlsxWorksheetPolicy {
   return sessionWorksheetPolicies.get(session) ?? DEFAULT_XLSX_WORKSHEET_POLICY;
 }
@@ -206,6 +213,12 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   ) {
     this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     sessionWorksheetPolicies.set(this, policy);
+    const cells = new FormulaCells(policy.worksheet, true);
+    formulaCellReaders.set(this, (worksheet) => {
+      for (let request; (request = cells.request(worksheet));) {
+        cells.add(worksheet, this.archive.formula_cells!(...request));
+      }
+    });
     this.workbookIndex = freezeRecursively(workbook);
     this.sheetNames = Object.freeze(this.workbookIndex.workbook.sheets.map((sheet) => sheet.name));
     this.sheetCount = this.sheetNames.length;
@@ -289,6 +302,8 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
           continue;
         }
         bindWorksheetPolicy(unit.worksheet, sessionWorksheetPolicy(this));
+        // The caller may paint the worksheet after the session is closed.
+        if (!readsWholeWorkbook.has(this)) formulaCellReaders.get(this)!(unit.worksheet);
         yield {
           kind: 'finished',
           worksheet: unit.worksheet,
@@ -463,6 +478,7 @@ export async function materializeXlsxWorkbook(
       let retainedUsage: WorksheetCacheUsage = {
         rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0,
       };
+      readsWholeWorkbook.add(session);
       for (let sheetIndex = 0; sheetIndex < session.sheetCount; sheetIndex += 1) {
         const materialized = await materializeWorksheetFromSession(session, sheetIndex);
         const nextUsage = addWorksheetCacheUsage(retainedUsage, materialized.usage, {}, policy);
@@ -476,6 +492,7 @@ export async function materializeXlsxWorkbook(
         retainedUsage = nextUsage;
         worksheets.push(materialized.worksheet);
       }
+      shareWorksheetCells(worksheets, formulaCellReaders.get(session)!);
       return {
         workbookIndex: structuredClone(session.workbookIndex) as ParsedWorkbook,
         worksheets: Object.freeze(worksheets),

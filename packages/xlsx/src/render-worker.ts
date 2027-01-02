@@ -72,6 +72,7 @@ import {
 import type { ParsedWorkbook, Worksheet } from './types.js';
 import { bindWorksheetPolicy } from './worksheet-policy-context.js';
 import { WorksheetViewProjectionCache } from './worker-protocol.js';
+import { FormulaCells } from './formula-cells.js';
 import { evictWorkerWorksheets } from './internal/worksheet-cache.js';
 import { readXlsxArchiveBootstrap, type XlsxArchiveBootstrap } from './internal/archive-bootstrap-source.js';
 import type { RenderWorkerRequest, RenderWorkerResponse } from './worker-protocol.js';
@@ -159,6 +160,7 @@ const sheetCache = new Map<number, Worksheet>();
 const provisionalSheets = new Map<number, Worksheet>();
 const viewProjectionCache = new WorksheetViewProjectionCache();
 const sheetCacheUsage = new Map<number, WorksheetCacheUsage>();
+let formulaCells = new FormulaCells(worksheetPolicy.worksheet);
 let retainedSheetUsage: WorksheetCacheUsage = {
   rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0,
 };
@@ -285,6 +287,7 @@ function dropWorkbook(): void {
   provisionalSheets.clear();
   viewProjectionCache.clear();
   sheetCacheUsage.clear();
+  formulaCells = new FormulaCells(worksheetPolicy.worksheet);
   retainedSheetUsage = { rows: 0, cells: 0, ownedUtf8Bytes: 0, jsonBytes: 0 };
   dropDecodedBitmapCache(getImage);
   dropSvgImageCache(getImage);
@@ -442,6 +445,7 @@ self.onmessage = (e: MessageEvent<
         rawParts.clear();
         rawParts = BoundedRawPartCache.forPackage(worksheetLimitScale);
         if (requestPolicy) worksheetPolicy = requestPolicy;
+        formulaCells = new FormulaCells(worksheetPolicy.worksheet);
         renderers = await loadWorkerRenderers(req.renderers);
         if (req.type === 'parseDelimitedText') {
           source?.closeModelSource();
@@ -577,6 +581,10 @@ self.onmessage = (e: MessageEvent<
         // viewers may share this worker cache while retaining different outline
         // and resize state, so the cached worksheet itself must stay unchanged.
         const { sizeOverrides, ...renderOpts } = req.opts;
+        for (let request; (request = formulaCells.request(ws));) {
+          const wanted = request;
+          formulaCells.add(ws, executeArchive((current) => current.formula_cells!(...wanted)));
+        }
         const projected = viewProjectionCache.resolve(
           ws,
           req.sheetIndex,
@@ -630,6 +638,11 @@ self.onmessage = (e: MessageEvent<
         const bytes = executeArchive((current) => source
           ? source.copyBytes(current.extract_image(req.path))
           : current.extract_image(req.path).buffer as ArrayBuffer);
+        post({ type: 'imageExtracted', id, bytes }, [bytes]);
+        return;
+      }
+      if (req.type === 'readFormulaCells') {
+        const bytes = executeArchive((current) => current.formula_cells!(...req.request).buffer as ArrayBuffer);
         post({ type: 'imageExtracted', id, bytes }, [bytes]);
         return;
       }

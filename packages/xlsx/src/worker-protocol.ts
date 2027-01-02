@@ -319,6 +319,8 @@ export type RenderWorkerRequest =
   // never hangs). The render worker reads bytes straight from its retained
   // archive.
   | { type: 'extractImage'; id: number; path: string }
+  /** For the text search and the row heights, which main works out. */
+  | { type: 'readFormulaCells'; id: number; request: import('./formula-cells.js').FormulaCellsRequest }
   | { type: 'resourceUsage'; id: number }
   | { type: 'toMarkdown'; id: number };
 
