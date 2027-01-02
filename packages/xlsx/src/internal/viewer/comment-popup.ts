@@ -3,6 +3,7 @@ import type { CellAddress } from '../../selection.js';
 import type { ReadOnlyCommentThread } from '@silurus/ooxml-core/internal/read-only-comment-contract';
 import { parseA1 } from '../../a1.js';
 import { computeCommentPopupPosition } from '../../comment-popup.js';
+import { valueOfMergedCell, type CellBounds } from '../merged-cells.js';
 import type { SheetOverlayHost } from '../sheet-surface.js';
 
 type XlsxCommentUiRuntime = typeof import('../../comment-ui-runtime.js');
@@ -45,6 +46,8 @@ export interface CommentPopupHost {
   currentSheet(): number;
   isRtl(): boolean;
   isDestroyed(): boolean;
+  mergedCells(): readonly CellBounds[] | undefined;
+  /** The bounds of a cell, or of the merged one it is in. */
   cellRect(row: number, col: number): CellRect | null;
   screenX(logicalX: number, width: number): number;
   reportError(error: unknown): void;
@@ -61,7 +64,7 @@ export class CommentPopup {
   readonly popup: HTMLDivElement;
   /** `"row:col"` → comment for the displayed sheet, rebuilt on every show. */
   commentMap = new Map<string, XlsxComment>();
-  /** `"row:col"` of the cell whose popup is currently shown (or pending), so a
+  /** `cellRef` of the comment whose popup is currently shown (or pending), so a
    *  pointermove within the same cell doesn't restart the show timer. */
   private popupKey: string | null = null;
   /** Pending show timer (see {@link COMMENT_POPUP_DELAY_MS}). */
@@ -89,9 +92,9 @@ export class CommentPopup {
     this.commentMap = createCommentMap(comments);
   }
 
-  /** The comment on `cell`, if any. */
+  /** The comment on `cell` or on the merged one it is in, if any. */
   commentAt(cell: CellAddress): XlsxComment | undefined {
-    return this.commentMap.get(`${cell.row}:${cell.col}`);
+    return valueOfMergedCell(this.commentMap, cell, this.host.mergedCells());
   }
 
   /** Whether the popup is currently displayed. */
@@ -108,12 +111,12 @@ export class CommentPopup {
    *  the cell's current on-screen rect. No-op when the cell carries no comment.
    *  Re-hovering the same cell does not restart the timer. */
   scheduleForCell(cell: CellAddress): void {
-    const key = `${cell.row}:${cell.col}`;
-    const comment = this.commentMap.get(key);
+    const comment = this.commentAt(cell);
     if (!comment) {
       this.hide();
       return;
     }
+    const key = comment.cellRef;
     if (this.popupKey === key) return; // already shown / pending here
     this.hide();
     this.popupKey = key;

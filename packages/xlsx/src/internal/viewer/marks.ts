@@ -2,9 +2,8 @@ import type { Mark, MarkMatch, MarkSession, MarkStatus } from '@silurus/ooxml-co
 import { FindCursor, withFindColor } from '@silurus/ooxml-core/internal/find-controller';
 import { cellLocation, type XlsxFindController, type XlsxMatchLocation, type XlsxResolvedMatch } from '../../find.js';
 import { selectionStateFromReference, type XlsxPlace, type XlsxSelectionArea } from '../../selection.js';
-import type { Worksheet } from '../../types.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
-import type { CellBounds } from './area-fragments.js';
+import { withMergedCells, type CellBounds } from '../merged-cells.js';
 import type { FindAdapter } from './find-adapter.js';
 
 /** A place as the viewer finds it. */
@@ -27,28 +26,6 @@ function areaBounds(area: XlsxSelectionArea): CellBounds {
     case 'columns': return { ...sheet, left: area.firstColumn, right: area.lastColumn };
     case 'sheet': return sheet;
   }
-}
-
-/** The cells of `area` with every merged cell that they touch, which the grid
- *  shows as one, also through another merged cell. Whole rows and columns stay as they are, as Excel selects them. */
-function withMergedCells(area: CellBounds, merges: Worksheet['mergeCells']): CellBounds {
-  const out = { ...area };
-  const wholeRows = area.left === 1 && area.right === MAX_WORKSHEET_COL;
-  const wholeColumns = area.top === 1 && area.bottom === MAX_WORKSHEET_ROW;
-  if (wholeRows || wholeColumns) return out;
-  for (let grown = true; grown;) {
-    grown = false;
-    for (const merge of merges) {
-      if (merge.top > out.bottom || merge.bottom < out.top || merge.left > out.right || merge.right < out.left
-        || (merge.top >= out.top && merge.bottom <= out.bottom && merge.left >= out.left && merge.right <= out.right)) continue;
-      out.top = Math.min(out.top, merge.top);
-      out.left = Math.min(out.left, merge.left);
-      out.bottom = Math.max(out.bottom, merge.bottom);
-      out.right = Math.max(out.right, merge.right);
-      grown = true;
-    }
-  }
-  return out;
 }
 
 /** One mark session among the sessions of the viewer's find root, which paints

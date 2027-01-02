@@ -55,7 +55,6 @@ import {
 import {
   normalizeSelectionState,
   selectionStateFromReference,
-  selectionStatesEqual,
 } from './selection.js';
 export type { CellAddress } from './selection.js';
 import type { XlsxMatchLocation } from './find.js';
@@ -82,7 +81,8 @@ import {
 } from './internal/viewer/comment-popup.js';
 import type { OutlineAxis } from './outline.js';
 import { GridGeometry, MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW, type GridAxisGeometry } from './internal/grid-geometry.js';
-import { visiblePanes, type AxisPane, type CellBounds } from './internal/viewer/area-fragments.js';
+import { areaFragments, visiblePanes, type AxisPane } from './internal/viewer/area-fragments.js';
+import { mergedCellAt, type CellBounds } from './internal/merged-cells.js';
 import {
   SheetAcquisition,
   SheetRenderDispatcher,
@@ -602,7 +602,7 @@ class XlsxViewerEngine implements ZoomableViewer {
   } | null = null;
 
   // Selection state
-  private readonly selectionController = new SelectionController();
+  private readonly selectionController = new SelectionController(() => this.currentWorksheet?.mergeCells);
   /** onSelectionStateChange / onSelectionContextChange delivery. */
   private readonly notifier: SelectionNotifier;
   /** Bounded range-context extraction for getSelectionContext(). */
@@ -742,13 +742,15 @@ class XlsxViewerEngine implements ZoomableViewer {
       currentSheet: () => this.currentSheet,
       isRtl: () => this.isRtl,
       isDestroyed: () => this._destroyed,
-      cellRect: (row, col) => this._cellRect(row, col),
+      mergedCells: () => this.currentWorksheet?.mergeCells,
+      cellRect: (row, col) => this._mergedCellRect(row, col) ?? this._cellRect(row, col),
       screenX: (x, w) => this.screenX(x, w),
       reportError: (error) => this._reportRenderError(error),
     });
     this.hyperlinks = new HyperlinkDispatcher({
       hostWindow: this.hostWindow,
       enabled: () => this.opts.enableHyperlinks !== false,
+      mergedCells: () => this.currentWorksheet?.mergeCells,
       onHyperlinkClick: () => this.opts.onHyperlinkClick,
       currentSheet: () => this.currentSheet,
       sheetNames: () => this.sheetNames,
@@ -770,7 +772,7 @@ class XlsxViewerEngine implements ZoomableViewer {
       scale: () => this.viewport.scale,
       isRtl: () => this.isRtl,
       isDestroyed: () => this._destroyed,
-      cellRect: (row, col) => this._cellRect(row, col),
+      cellRect: (row, col) => this._mergedCellRect(row, col),
       screenX: (x, w) => this.screenX(x, w),
     });
     this.outlineGutter = new OutlineGutter({
@@ -1947,6 +1949,21 @@ class XlsxViewerEngine implements ZoomableViewer {
     });
   }
 
+  /** The bounds of a cell, or of what is in view of the merged one it is in,
+   *  which can begin in a frozen pane and go on in one that is scrolled. */
+  private _mergedCellRect(row: number, col: number): ReturnType<XlsxViewerEngine['_cellRect']> {
+    const ws = this.currentWorksheet;
+    const cells = mergedCellAt(row, col, ws?.mergeCells);
+    if (!ws || (cells.top === cells.bottom && cells.left === cells.right)) return this._cellRect(row, col);
+    const { clientWidth, clientHeight } = this.canvasArea;
+    const parts = areaFragments(
+      cells, visiblePanes(ws, this.viewport.scale, clientWidth, clientHeight), (r, c) => this._cellRect(r, c));
+    if (parts.length === 0) return null;
+    const x = Math.min(...parts.map((part) => part.x));
+    const y = Math.min(...parts.map((part) => part.y));
+    return { x, y, w: Math.max(...parts.map(({ x2 }) => x2)) - x, h: Math.max(...parts.map(({ y2 }) => y2)) - y };
+  }
+
   /** Return one cell's viewport-relative CSS-pixel bounds. This is the forward
    * geometry primitive for application-owned comment or annotation overlays.
    * In worker mode these bounds follow the last presented frame while
@@ -2039,7 +2056,10 @@ class XlsxViewerEngine implements ZoomableViewer {
   /**
    * Set an A1 area (`B2:D5`, `2:4`, `B:D`), a complete canonical state, or
    * `null`. A string describes selection geometry only; its normalized
-   * upper-left cell becomes ActiveCell and the Shift-extension anchor.
+   * upper-left cell becomes ActiveCell and the Shift-extension anchor. As in
+   * Excel, cells that cut a merged area widen until they cut none, so they read
+   * back wider than they were set, and the first cell of a merged area stands
+   * for it. Whole rows and columns stay as they are.
    */
   setSelection(input: XlsxSelectionInput): void {
     if (this._destroyed) throw new Error('XlsxViewer has been destroyed');
@@ -2081,10 +2101,8 @@ class XlsxViewerEngine implements ZoomableViewer {
 
   private commitSelection(next: XlsxSelectionState | null): void {
     this.setElementContext(null);
-    const current = this.selectionState;
-    if (selectionStatesEqual(current, next)) return;
+    if (!this.selectionController.setState(next)) return;
     this.hideValidationPanel();
-    this.selectionController.setState(next);
     this.updateSelectionOverlay();
     if (this.wb) this.scheduleRender();
     this.emitSelectionChange();

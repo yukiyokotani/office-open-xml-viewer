@@ -1,11 +1,12 @@
 import { inheritCellFontLanguage } from './cell-font-language.js';
-import type { Worksheet } from '../types.js';
+import type { MergeCell, Worksheet } from '../types.js';
+import { mergedCellAt, withMergedCells } from './merged-cells.js';
 import { inheritWorksheetPreviewBounds } from './worksheet-content-bounds.js';
 import { inheritWorksheetPolicy } from '../worksheet-policy-context.js';
 import { inheritWorksheetSizeContext } from './worksheet-size-context.js';
 import type { XlsxWorkbook } from '../workbook.js';
 import type { CellAddress, XlsxSelectionArea, XlsxSelectionState } from '../selection.js';
-import { areaContainsCell, MAX_SELECTION_AREAS, normalizeSelectionState } from '../selection.js';
+import { areaContainsCell, MAX_SELECTION_AREAS, normalizeSelectionState, selectionStatesEqual } from '../selection.js';
 import {
   StaticCanvasRenderDispatcher,
   TerminalResourceOwner,
@@ -245,6 +246,9 @@ export class SelectionController {
   private state: XlsxSelectionState | null = null;
   private dragPointerId: number | null = null;
 
+  /** `mergedCells` gives those of the displayed sheet. */
+  constructor(private readonly mergedCells: () => readonly MergeCell[] | undefined = () => undefined) {}
+
   get anchor(): CellAddress | null {
     return this.state ? { ...this.state.extensionAnchor } : null;
   }
@@ -278,8 +282,31 @@ export class SelectionController {
     this.dragPointerId = null;
   }
 
-  setState(state: XlsxSelectionState | null): void {
-    this.state = state ? normalizeSelectionState(state) : null;
+  /** Every change ends here. As in Excel a merged cell is selected as a whole,
+   *  and its first cell, which holds the content, stands for it. Returns whether
+   *  the selection is another one now. */
+  setState(state: XlsxSelectionState | null): boolean {
+    const previous = this.state;
+    this.state = state ? this.wholeMergedCells(normalizeSelectionState(state)) : null;
+    return !selectionStatesEqual(previous, this.state);
+  }
+
+  private wholeMergedCells(state: XlsxSelectionState): XlsxSelectionState {
+    const merges = this.mergedCells();
+    if (!merges?.length) return state;
+    const areas = state.areas.map((area): XlsxSelectionArea =>
+      area.kind === 'cells' ? { kind: 'cells', ...withMergedCells(area, merges) } : area);
+    const active = areas[state.activeAreaIndex];
+    const first = (cell: CellAddress): CellAddress => {
+      // A whole row or column can cut a merged cell, and extends from itself.
+      if (active.kind !== 'cells') return cell;
+      const { top, left } = mergedCellAt(cell.row, cell.col, merges);
+      const start = { row: top, col: left };
+      return areaContainsCell(active, start) ? start : cell;
+    };
+    return normalizeSelectionState({
+      ...state, areas, activeCell: first(state.activeCell), extensionAnchor: first(state.extensionAnchor),
+    });
   }
 
   select(cell: CellAddress, mode: SheetSelectionMode = 'cells'): void {
@@ -290,9 +317,7 @@ export class SelectionController {
         : mode === 'all'
           ? { kind: 'sheet' }
           : { kind: 'cells', top: cell.row, left: cell.col, bottom: cell.row, right: cell.col };
-    this.state = normalizeSelectionState({
-      areas: [area], activeAreaIndex: 0, activeCell: cell, extensionAnchor: cell,
-    });
+    this.setState({ areas: [area], activeAreaIndex: 0, activeCell: cell, extensionAnchor: cell });
   }
 
   /** Add one Ctrl/Cmd-started selection area and make it active. A coordinate
@@ -318,7 +343,7 @@ export class SelectionController {
       // A selected coordinate is already represented by this area. Keep one
       // canonical area instead of appending duplicates until the resource cap;
       // make it active so activeCell/activeAreaIndex still follow the pointer.
-      this.state = normalizeSelectionState({
+      this.setState({
         ...this.state,
         activeAreaIndex: existingIndex,
         activeCell: cell,
@@ -335,7 +360,7 @@ export class SelectionController {
           ? { kind: 'sheet' }
           : { kind: 'cells', top: cell.row, left: cell.col, bottom: cell.row, right: cell.col };
     const areas = [...this.state.areas, area];
-    this.state = normalizeSelectionState({
+    this.setState({
       areas,
       activeAreaIndex: areas.length - 1,
       activeCell: cell,
@@ -344,11 +369,12 @@ export class SelectionController {
     return true;
   }
 
-  extend(cell: CellAddress): void {
-    if (!this.state) { this.select(cell); return; }
+  /** Returns whether the selection is another one now. */
+  extend(cell: CellAddress): boolean {
+    if (!this.state) { this.select(cell); return true; }
     const anchor = this.state.extensionAnchor;
     const area = this.activeArea;
-    if (!area) return;
+    if (!area) return false;
     const extended: XlsxSelectionArea = area.kind === 'rows'
       ? { kind: 'rows', firstRow: Math.min(anchor.row, cell.row), lastRow: Math.max(anchor.row, cell.row) }
       : area.kind === 'columns'
@@ -366,7 +392,7 @@ export class SelectionController {
     // extent follows the pointer. The opposite corner is already encoded by
     // the normalized Area, so moving activeCell here would conflate focus with
     // the range endpoint and paint the focus border on the wrong cell.
-    this.state = normalizeSelectionState({ ...this.state, areas });
+    return this.setState({ ...this.state, areas });
   }
 
   snapshot(): XlsxSelectionState | null {

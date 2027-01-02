@@ -1,9 +1,9 @@
 import type { Worksheet } from '../../types.js';
 import { HEADER_W, HEADER_H, getGridGeometryForWorksheet } from '../../renderer.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
+import type { CellBounds } from '../merged-cells.js';
 
 export type CellRect = { x: number; y: number; w: number; h: number };
-export interface CellBounds { top: number; left: number; bottom: number; right: number }
 
 /** The bands of one axis that the frozen or the scrolling part shows, and
  * where it is, along the axis of the sheet (before an RTL mirror). */

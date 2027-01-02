@@ -30,7 +30,7 @@ import {
 } from '@silurus/ooxml-core/internal/find-controller';
 import { formatA1 } from './a1.js';
 import type { XlsxPlace } from './selection.js';
-import type { CellBounds } from './internal/viewer/area-fragments.js';
+import type { CellBounds } from './internal/merged-cells.js';
 
 /** One cell's searchable content (1-based row/col + its rendered text). */
 export interface FindCell {
