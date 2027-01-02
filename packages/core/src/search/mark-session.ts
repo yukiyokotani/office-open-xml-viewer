@@ -77,7 +77,9 @@ export interface MarkSession<Place, Loc> {
   reveal(markIndex: number): Promise<MarkMatch<Place, Loc> | null>;
   /** Where a shown mark is now, in CSS pixels of the browser's client area.
    *  Only what is drawn at the moment of the call is measured, so the list is
-   *  empty for a mark on a page that is out of view or not rendered yet. */
+   *  empty for a mark on a page that is out of view or not rendered yet. While
+   *  marks are looked up again in a new layout, they stay drawn and measured
+   *  where the page is as before. */
   getClientRects(markIndex: number): DOMRect[];
   /** Drop the marks and their highlights, the active one included. */
   clear(): void;

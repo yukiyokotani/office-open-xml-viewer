@@ -183,7 +183,9 @@ export function locateDocxPlaces(
   const texts = shownTexts(layout, pageCount, new Set(candidates.flat()), access);
   // One per paragraph, for all of its quotes.
   const resolvers = new Map([...texts].map(([container, shown]) => [
-    container, (shown.length > 0 ? shown : [[]]).map((fragments) => ({ fragments, resolve: textQuoteResolver(fragments) })),
+    container, (shown.length > 0 ? shown : [[]]).map((fragments) => ({
+      fragments, resolve: textQuoteResolver(fragments, access.containerText),
+    })),
   ] as const));
 
   const pageRuns = new Map<number, DocxTextRunInfo[]>();

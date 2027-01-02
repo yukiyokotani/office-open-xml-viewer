@@ -10,6 +10,7 @@ import { attachDocumentLayoutVariants } from './layout/document-layout-variants.
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
+import { containerText } from '@silurus/ooxml-core';
 import { placeLayoutAccess } from './place-layout-access.js';
 import { locateDocxPlaces } from './places.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
@@ -93,7 +94,8 @@ function open(body: string, header = para(run('Head'), 'AAAA0001')) {
   });
   const locate = (place: DocxPlace, { complete = true, pageCount = Infinity, showTrackedChanges = false, boxes = false } = {}) => {
     const view = { defaultCurrentDateMs: 0, showTrackedChanges };
-    const [located] = locateDocxPlaces(services, view, { places: [place], complete, pageCount }, placeLayoutAccess);
+    const [located] = locateDocxPlaces(services, view, { places: [place], complete, pageCount },
+      { ...placeLayoutAccess, containerText });
     return {
       status: located.status,
       settled: located.settled,

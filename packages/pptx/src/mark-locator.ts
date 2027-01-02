@@ -1,8 +1,8 @@
-import type { LocatedPlace, MarkViewer } from '@silurus/ooxml-core/internal/find-controller';
+import type { LocatedPlace, MarkViewer } from '@silurus/ooxml-core/internal/mark-control';
 import type { MarkBox, MarkStatus, MatchRunSlice } from '@silurus/ooxml-core';
 import type { PptxFindController, PptxMatchLocation } from './find';
 import type { sliceRect } from './find-highlight-layer';
-import type { PptxMarkAccess, PptxMarkHost } from './mark-viewer';
+import type { PptxMarkAccess, PptxMarkHost } from './mark-session';
 import { findPptxPlacedElements, resolvePptxPlace } from './place-lookup.js';
 import type { PptxPresentation } from './presentation';
 import type { PptxTextRunInfo } from './renderer';
@@ -18,8 +18,7 @@ interface Resolved {
 
 export type PptxMarkLocator = Pick<MarkViewer<PptxPlace, PptxMatchLocation>, 'locate' | 'layout'>;
 
-/** Finds the places of one mark session. This module is loaded with the first
- *  marks. */
+/** Finds the places of one mark session. */
 export function createPptxMarkLocator(
   find: PptxFindController, host: PptxMarkHost,
   { findPlacedElements, sliceRect: rectOf, slidesOf, subscribePptxLayout, textContainersOf }: PptxMarkAccess,
@@ -122,6 +121,11 @@ function slidePoint(run: PptxTextRunInfo, x: number, y: number): { x: number; y:
 }
 
 type SliceRect = typeof sliceRect;
+
+/** Where the marked text starts, in the coordinates of `runs`. */
+export type MarkStart = (
+  runs: readonly PptxTextRunInfo[], slices: readonly MatchRunSlice[],
+) => { x: number; y: number } | undefined;
 
 /** The middle of the start of the marked text, in the coordinates of `runs`. */
 export function markStart(

@@ -1,4 +1,4 @@
-import { textQuoteWriter, type MatchRunSlice, type TextQuote } from '@silurus/ooxml-core';
+import { containerText, textQuoteWriter, type MatchRunSlice, type TextQuote, type textQuoteResolver } from '@silurus/ooxml-core';
 import type { InternalTextRunInfo } from './render/context.js';
 import type { PptxPlace } from './types.js';
 
@@ -14,8 +14,8 @@ export interface PptxTextContainer {
   readonly cell?: Cell;
   /** Indices of its runs in reading order. */
   readonly runs: number[];
-  /** These runs. */
-  texts(): readonly PlacedRun[];
+  /** A reader of its quotes, for which `make` is `textQuoteResolver`. */
+  resolver(make: typeof textQuoteResolver): ReturnType<typeof textQuoteResolver>;
   /** The quote from the first to the last of `slices` of the slide's runs. */
   quote(slices: readonly MatchRunSlice[]): TextQuote | undefined;
 }
@@ -62,9 +62,11 @@ function containerOf(slideRuns: readonly PlacedRun[], shapeId: string, cell: Cel
     }
     return texts;
   };
+  let resolve: ReturnType<typeof textQuoteResolver> | undefined;
   let write: ReturnType<typeof textQuoteWriter> | undefined;
   return {
-    shapeId, ...(cell ? { cell } : {}), runs, texts: ordered,
+    shapeId, ...(cell ? { cell } : {}), runs,
+    resolver: (make) => resolve ??= make(ordered(), containerText),
     quote: (slices) => {
       write ??= textQuoteWriter(ordered());
       return write(slices.map((slice) => ({ ...slice, runIndex: runs.indexOf(slice.runIndex) })));

@@ -8,7 +8,7 @@ import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
 import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
-import { createPptxMarkSession } from './mark-viewer';
+import { createPptxMarkSession } from './mark-session';
 import type { PptxPlace } from './types';
 import { PptxFindController, type PptxFindSession, type PptxMatchLocation } from './find';
 import { elementContextAtRender, PptxPresentation, slidesOf, viewerRenders, type LoadOptions } from './presentation';
@@ -1124,7 +1124,7 @@ export class PptxViewer implements ZoomableViewer {
 
   /** Rebuild the highlight overlay for the current slide from cached runs. */
   private _redrawHighlights(): void {
-    const runs = this._find.slideRuns(this.currentSlide) ?? [];
+    const runs = this._find.drawnRuns(this.currentSlide) ?? [];
     const targetWidth = this._find.runsWidth(runs) ?? this._targetWidth();
     const cssHeight = this.engine
       ? Math.round(this.engine.slideHeight * (targetWidth / this.engine.slideWidth))

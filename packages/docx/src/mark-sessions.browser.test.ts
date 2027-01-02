@@ -108,9 +108,12 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
           return list(session.getClientRects(2));
         };
         const revealed = await after();
+        // While the marks are looked up again in a new layout.
+        (viewer as unknown as { _find: { invalidate(): void } })._find.invalidate();
+        const kept = list(session.getClientRects(2));
         const area = host.getBoundingClientRect();
         viewer.destroy();
-        return { ...before, zoom, revealed, inView: revealed.every(([, y]) => y >= area.top && y < area.bottom) };
+        return { ...before, zoom, revealed, kept, inView: revealed.every(([, y]) => y >= area.top && y < area.bottom) };
       }, { name, mode, bytes: specimen() }));
     }
     const [main, worker] = modes;
@@ -125,6 +128,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     expect(main.boxes[2]).toMatchObject([{ index: 1 }]);
     expect(main.zoom.at(-1)).toEqual(main.zoom[0]);
     expect(main.revealed).toHaveLength(1);
+    expect(main.kept).toEqual(main.revealed);
     expect(main.inView).toBe(true);
     expect(worker).toEqual(main);
   }, 60_000);

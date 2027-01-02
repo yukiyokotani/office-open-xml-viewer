@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { textQuoteWriter, type TextQuote } from './text-quote';
+import { containerText, textQuoteWriter, type TextQuote } from './text-quote';
 import { textQuoteResolver } from './text-quote-resolver';
 
 /** Where a quote is in the joined text of `runs`, as `start-end`. */
 function at(runs: string | string[], quote: TextQuote): string {
   const list = (typeof runs === 'string' ? [runs] : runs).map((text) => ({ text }));
-  const found = textQuoteResolver(list)(quote);
+  const found = textQuoteResolver(list, containerText)(quote);
   if (typeof found === 'string') return found;
   const offset = (run: number) => list.slice(0, run).reduce((sum, { text }) => sum + text.length, 0);
   const last = found[found.length - 1];
@@ -79,7 +79,7 @@ describe('textQuoteResolver', () => {
 
   it('gives the slices of the runs, empty runs left out', () => {
     const runs = [{ text: 'on' }, { text: 'e\tt' }, { text: '' }, { text: 'wo' }];
-    const resolve = textQuoteResolver(runs);
+    const resolve = textQuoteResolver(runs, containerText);
     expect(resolve({ text: 'netw' })).toEqual([
       { runIndex: 0, start: 1, end: 2 }, { runIndex: 1, start: 0, end: 3 }, { runIndex: 3, start: 0, end: 1 },
     ]);
@@ -89,8 +89,8 @@ describe('textQuoteResolver', () => {
   });
 
   it('gives nothing for the whole of a container without text', () => {
-    expect(textQuoteResolver([])()).toEqual([]);
-    for (const text of ['', '\t\n']) expect(textQuoteResolver([{ text }])()).toEqual([]);
+    expect(textQuoteResolver([], containerText)()).toEqual([]);
+    for (const text of ['', '\t\n']) expect(textQuoteResolver([{ text }], containerText)()).toEqual([]);
   });
 });
 
@@ -117,7 +117,7 @@ describe('textQuoteWriter', () => {
 
   it('writes what the resolver finds', () => {
     const runs = ['ab\ta', 'bab', '', 'a\nbab'].map((text) => ({ text }));
-    const resolve = textQuoteResolver(runs);
+    const resolve = textQuoteResolver(runs, containerText);
     const write = textQuoteWriter(runs);
     const offsets = runs.flatMap(({ text }, runIndex) => [...text].flatMap((char, start) => /\s/.test(char) ? [] : [{ runIndex, start }]));
     for (const [from, first] of offsets.entries()) for (const last of offsets.slice(from)) {

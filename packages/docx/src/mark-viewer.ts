@@ -1,37 +1,31 @@
-import {
-  createMarkSession, measureBoxes, type LocatedPlace,
-} from '@silurus/ooxml-core/internal/find-controller';
-import type { MarkSession } from '@silurus/ooxml-core';
-import type { CanvasViewerErrorRouter } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
-import type { DocxDocument } from './document';
-import { buildDocxHighlightLayer } from './find-highlight-layer.js';
+import { MarkControl, measureBoxes, type LocatedPlace } from '@silurus/ooxml-core/internal/mark-control';
+import type { MarkCursor } from '@silurus/ooxml-core/internal/find-controller';
 import type { DocxFindController, DocxMatchLocation } from './find';
-import { documentLayoutRuntimeOf } from './layout/runtime-state.js';
-import { placeRunRect, runGlyphRects } from './overlay-geometry.js';
+import type { DocxMarkAccess, DocxMarkHost } from './mark-session';
 import type { DocxPlace, DocxTextRunInfo } from './types';
 
-interface DocxMarkHost {
-  /** The document, unless the viewer is destroyed. */
-  document(): DocxDocument | null;
-  errors: CanvasViewerErrorRouter;
-  mounted(): number[];
-  layer(page: number): HTMLDivElement | null | undefined;
-  /** The CSS size of the page that `runs` were collected at. */
-  size(page: number, runs: readonly DocxTextRunInfo[]): { width: number; height: number };
-  measure(font: string, lang?: string): (text: string) => number;
-  redraw(): void;
-  reveal(at: LocatedPlace['units'][number], current: () => boolean): Promise<void>;
-}
+/** Where the marked text starts on its page, in the coordinates of `runs`. */
+export type MarkStart = (
+  runs: readonly DocxTextRunInfo[], slices: LocatedPlace['units'][number]['slices'],
+) => { x: number; y: number } | undefined;
 
-/** The mark sessions that both DOCX viewers create. */
-export function createDocxMarkSession(
-  find: DocxFindController, host: DocxMarkHost,
-): MarkSession<DocxPlace, DocxMatchLocation> {
-  return createMarkSession<DocxPlace, DocxMatchLocation>(find, {
-    ready: () => host.document() !== null,
-    locate: (places) => documentLayoutRuntimeOf(host.document()!).locatePlaces!(places),
+/** What the marks of both DOCX viewers need. This module is loaded with the
+ * first ones. */
+export function createDocxMarkControl(
+  cursor: MarkCursor<DocxPlace, DocxMatchLocation, DocxTextRunInfo>, find: DocxFindController, host: DocxMarkHost, access: DocxMarkAccess,
+): MarkControl<DocxPlace, DocxMatchLocation> {
+  /** Where the marked text starts on its page. */
+  const markStart: MarkStart = (runs, slices) => {
+    for (const { runIndex, start, end } of slices) {
+      const run = runs[runIndex];
+      const rect = run && access.runGlyphRects(run, start, end)[0];
+      if (rect) return access.placeRunRect(run, rect);
+    }
+    return undefined;
+  };
+  return new MarkControl(cursor, {
+    locate: (places) => access.documentLayoutRuntimeOf(host.document()!).locatePlaces!(places, access.containerText),
     location: (page) => ({ page }),
-    own: (wait) => host.errors.ownBackgroundLifecycle(wait),
     layout: (change) => Promise.race([change, host.document()?.waitUntilLayoutComplete() ?? change]),
     async collect() {
       const document = host.document();
@@ -40,27 +34,15 @@ export function createDocxMarkSession(
       }
     },
     redraw: () => { if (host.document()) host.redraw(); },
-    reveal: (at, current) => host.reveal(at, current),
+    reveal: (at, current) => host.reveal(at, current, markStart),
     clientRects: (units) => units.flatMap(({ unit, slices }) => {
       const layer = host.mounted().includes(unit) ? host.layer(unit) : undefined;
-      const runs = find.pageRuns(unit);
+      const runs = cursor.drawnRuns(unit);
       if (!layer || !runs) return [];
       const { width, height } = host.size(unit, runs);
-      return measureBoxes(layer, (into) => buildDocxHighlightLayer(
+      return measureBoxes(layer, (into) => access.buildDocxHighlightLayer(
         into, runs, [{ slices, active: false }], width, height, (font, lang) => host.measure(font, lang)));
     }),
     report: (error) => host.errors.report(error),
   });
-}
-
-/** Where the marked text starts on its page, in the coordinates of `runs`. */
-export function markStart(
-  runs: readonly DocxTextRunInfo[], slices: LocatedPlace['units'][number]['slices'],
-): { x: number; y: number } | undefined {
-  for (const { runIndex, start, end } of slices) {
-    const run = runs[runIndex];
-    const rect = run && runGlyphRects(run, start, end)[0];
-    if (rect) return placeRunRect(run, rect);
-  }
-  return undefined;
 }

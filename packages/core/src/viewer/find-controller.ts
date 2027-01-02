@@ -33,6 +33,9 @@ export class UnitFindController<Run extends SearchRun, Location, Place = unknown
   private readonly _cache: UnitFindController<Run, Location, Place>;
   /** Read and written on `_cache` only. */
   private _runs = new Map<number, Run[]>();
+  /** What `_runs` had before a change of layout, for the marks that stay drawn
+   *  until they are found again. */
+  private _released?: Map<number, Run[]>;
   /** Runs that a scan asked for and has not committed. Other sessions' scans
    *  take them while that scan is `live`; one that replaces it asks again. */
   private readonly _collecting = new Map<number, { runs: Promise<Run[]>; live: () => boolean }>();
@@ -62,7 +65,18 @@ export class UnitFindController<Run extends SearchRun, Location, Place = unknown
       this._acceptMatch, this._includeUnit, this._runsAdjoin, this._place, this._cache);
   }
 
-  protected override _release(): void { this._runs = new Map(); }
+  protected override _release(): void {
+    this._released = this.relocating ? new Map([...this._released ?? [], ...this._runs]) : undefined;
+    this._runs = new Map();
+  }
+
+  knownRuns(): ReadonlyMap<number, Run[]> { return this._cache._runs; }
+
+  /** The runs of what is on the screen: until a changed unit is rendered, those
+   *  from before, which a search does not read. */
+  drawnRuns(unit: number): Run[] | undefined {
+    return this.unitRuns(unit) ?? (this.relocating ? this._cache._released?.get(unit) : undefined);
+  }
 
   unitRuns(unit: number): Run[] | undefined { return this._cache._runs.get(unit); }
 

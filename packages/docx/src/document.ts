@@ -81,7 +81,7 @@ import type {
   WireRenderPageOptions,
 } from './worker-protocol';
 import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
-import { placeLayoutAccess } from './place-layout-access.js';
+import { placeLayoutAccess, type PlaceLayoutAccess } from './place-layout-access.js';
 import { textRunsForPage, textRunsForSelectedPage } from './text-run-projection.js';
 import {
   reviewProjectionIndexForDocument,
@@ -611,7 +611,7 @@ export class DocxDocument {
     this._worker = lease ? lease.worker : worker as Worker;
     this._mode = mode;
     attachDocumentLayoutRuntime(this, defaultCurrentDateMs);
-    documentLayoutRuntimeOf(this).locatePlaces = (places) => this._locatePlaces(places);
+    documentLayoutRuntimeOf(this).locatePlaces = (places, read) => this._locatePlaces(places, read);
     this._bridge = new WorkerBridge<WorkerResponse | RenderWorkerResponse>(this._worker, {
       ...(lease ? { firstRequestId: lease.firstRequestId } : {}),
       correlate: (res) =>
@@ -2343,7 +2343,9 @@ export class DocxDocument {
   }
 
   /** Places in the pages that this document has now (DocxViewer marks). */
-  private async _locatePlaces(places: readonly DocxPlace[]): Promise<readonly LocatedPlace[]> {
+  private async _locatePlaces(
+    places: readonly DocxPlace[], read: PlaceLayoutAccess['containerText'],
+  ): Promise<readonly LocatedPlace[]> {
     // Loaded by the first mark, before the state of the document is read.
     const locateDocxPlaces = this._mode === 'worker' ? undefined : (await import('./places.js')).locateDocxPlaces;
     const { currentDateMs, showTrackedChanges } = this._layoutOptionsOfView(this._withActiveView({}));
@@ -2357,7 +2359,8 @@ export class DocxDocument {
     const { services, defaultCurrentDateMs } = documentLayoutRuntimeOf(this);
     if (!this._document || !services) throw new Error('Document not loaded');
     return locateDocxPlaces(
-      services, { currentDate: currentDateMs, showTrackedChanges, defaultCurrentDateMs }, wanted, placeLayoutAccess);
+      services, { currentDate: currentDateMs, showTrackedChanges, defaultCurrentDateMs }, wanted,
+      { ...placeLayoutAccess, containerText: read });
   }
 
   /**

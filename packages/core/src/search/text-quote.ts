@@ -1,4 +1,4 @@
-import type { MatchRunSlice, SearchRun } from './text-index';
+import { sliceRange, type MatchRunSlice, type SearchRun } from './text-index';
 
 /**
  * Text inside one container: a paragraph, a text body or a table cell.
@@ -22,9 +22,9 @@ export interface TextQuote {
   after?: string;
 }
 
-export const MAX_GUARD_UNITS = 32;
+const MAX_GUARD_UNITS = 32;
 
-export const flatten = (text: string): string => text.replace(/[\t\n\v\r]/g, '');
+const flatten = (text: string): string => text.replace(/[\t\n\v\r]/g, '');
 
 /** The text of a container with these `runs`, which share it out. */
 export function containerText(runs: readonly SearchRun[]) {
@@ -35,8 +35,11 @@ export function containerText(runs: readonly SearchRun[]) {
     text += run.text;
   }
   const flat = flatten(text);
+  const index = { text, runStart, runCount: runs.length };
   return {
-    index: { text, runStart, runCount: runs.length }, flat,
+    runStart, flat, guardUnits: MAX_GUARD_UNITS,
+    /** The slices of the runs from one offset of the joined text to another. */
+    slices: (from: number, to: number = text.length): MatchRunSlice[] => from < to ? sliceRange(index, from, to) : [],
     // Where each character of `flat` is in `text`, when some were left out.
     offsets: flat.length === text.length ? undefined
       : Array.from(text.matchAll(/[^\t\n\v\r]/g), (match) => match.index),
@@ -51,7 +54,7 @@ export function containerText(runs: readonly SearchRun[]) {
 export function textQuoteWriter(
   runs: readonly SearchRun[],
 ): (slices: readonly MatchRunSlice[]) => TextQuote | undefined {
-  const { index: { runStart }, flat, offsets } = containerText(runs);
+  const { runStart, flat, offsets } = containerText(runs);
   /** The number of characters of `flat` before the offset `at` of the text. */
   const flatOffset = (at: number): number => {
     if (!offsets) return at;

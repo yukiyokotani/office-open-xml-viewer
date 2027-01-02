@@ -32,10 +32,10 @@ import type { PptxScrollSlot as SlideSlot } from './scroll-slot';
 import { invalidatePptxRenderTarget, type PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
 import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
-import { createPptxMarkSession } from './mark-viewer';
+import { createPptxMarkSession } from './mark-session';
 import type { PptxPlace } from './types';
 import { PptxFindController, type PptxFindSession, type PptxMatchLocation } from './find';
-import { buildPptxHighlightLayer, sliceRect } from './find-highlight-layer';
+import { buildPptxHighlightLayer } from './find-highlight-layer';
 import {
   createPptxCommentSelectionContext,
   pptxTextSelectionContext,
@@ -513,7 +513,7 @@ export class PptxScrollViewer implements ZoomableViewer {
   private readonly _highlights = new HighlightLayerController<SlideSlot, PptxTextRunInfo, PptxMatchLocation>({
     slots: () => this._slots,
     active: () => this._find.anyEngaged,
-    runs: (unit) => this._find.slideRuns(unit),
+    runs: (unit) => this._find.drawnRuns(unit),
     setRuns: (unit, runs) => this._find.setSlideRuns(unit, runs),
     paint: (unit, slot, runs, measure) => buildPptxHighlightLayer(
       slot.highlightLayer, runs, this._find.slideHighlights(unit),
@@ -1409,11 +1409,9 @@ export class PptxScrollViewer implements ZoomableViewer {
       hidden: (slide) => this._positionOf(slide) < 0,
       measure: (font) => this._highlights.measure(font),
       redraw: () => this._highlights.redrawAll(),
-      reveal: async ({ unit, slices }, current) => {
-        const { markStart } = await import('./mark-locator.js');
-        if (!current()) return;
+      reveal: async ({ unit, slices }, _current, markStart) => {
         const runs = this._find.slideRuns(unit) ?? [];
-        const point = markStart(runs, slices, (font) => this._highlights.measure(font), sliceRect);
+        const point = markStart(runs, slices);
         const zoom = this._runsZoom(runs);
         if (point) this._navigation.scrollToPoint(this._positionOf(unit), point.x * zoom, point.y * zoom);
         else this.scrollToSlide(unit);

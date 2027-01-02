@@ -27,12 +27,8 @@ export function findPptxPlacedElements(slide: Slide, shapeIds: readonly string[]
 const within = (index: number, count: number | undefined): boolean =>
   Number.isInteger(index) && index >= 0 && index < (count ?? 0);
 
-const RESOLVERS = new WeakMap<PptxTextContainer, ReturnType<typeof textQuoteResolver>>();
-
 function resolveIn(container: PptxTextContainer, quote: TextQuote | undefined): MatchRunSlice[] | 'not-found' | 'ambiguous' {
-  let resolve = RESOLVERS.get(container);
-  if (!resolve) RESOLVERS.set(container, resolve = textQuoteResolver(container.texts()));
-  const slices = resolve(quote);
+  const slices = container.resolver(textQuoteResolver)(quote);
   return typeof slices === 'string' ? slices
     : slices.map((slice) => ({ ...slice, runIndex: container.runs[slice.runIndex] }));
 }

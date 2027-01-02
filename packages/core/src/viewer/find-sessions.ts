@@ -44,11 +44,13 @@ export abstract class FindCursor<Match, Location, Place = unknown> {
    *  geometry of their text. */
   get anyEngaged(): boolean { return this._root._sessions().some((session) => session._engaged); }
 
-  /** Whether a session still looks for what it had on the previous layout, so
-   *  that the highlights drawn for that one can stay a moment longer. */
+  /** Whether a session still looks for what it had on the previous layout. */
   get relocating(): boolean { return this._root._sessions().some((session) => session._pending); }
 
   protected get _pending(): boolean { return false; }
+
+  /** The matches that can be painted now. */
+  protected _paintable(): readonly Match[] { return this._matches; }
 
   /** Start a request on this session, replacing the one that is pending. */
   begin(): number { return ++this._request; }
@@ -122,7 +124,7 @@ export abstract class FindCursor<Match, Location, Place = unknown> {
     const root = this._root;
     const out: Highlight[] = [];
     for (const session of root._sessions()) {
-      collect(session._matches, session === root._painted ? session._active : -1, out);
+      collect(session._paintable(), session === root._painted ? session._active : -1, out);
     }
     const active = root._created ? out.findIndex((highlight) => highlight.active) : -1;
     if (active >= 0) out.push(...out.splice(active, 1));
