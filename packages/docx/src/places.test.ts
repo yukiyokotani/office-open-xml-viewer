@@ -187,7 +187,7 @@ describe('places in a paragraph', () => {
     const body = { story: 'body', storyInstance: 'body' };
     for (const place of [null, 5, {}, { source: {} }, { source: body }, { source: { ...body, path: 0 } },
       { source: { ...body, storyInstance: '\ud800', path: [0] } }, { paragraphId: ID, story: {} },
-      { paragraphId: ID, story: { ...body, storyInstance: '\ud800' } }, { paragraphId: ID, quote: 5 }, { paragraphId: ID, quote: { text: null } }]) {
+      { paragraphId: ID, story: { ...body, storyInstance: '\ud800' } }, { paragraphId: ID, quote: 5 }, { paragraphId: ID, quote: '' }, { paragraphId: ID, quote: { text: null } }]) {
       expect(locate(place as unknown as DocxPlace)).toEqual(none('not-found'));
     }
   });

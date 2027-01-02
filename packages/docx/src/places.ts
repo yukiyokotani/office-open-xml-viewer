@@ -229,11 +229,11 @@ export function locateDocxPlaces(
     [...pieces.keys()].every((key) => ended.has(key) && (index.sourcePages.get(key)?.at(-1) ?? 0) < pageCount));
   return input.places.map((place, at) => {
     const containers = candidates[at];
-    const settled = input.complete || containers.length === 0 || (!place.quote && containers.length > 1)
+    const settled = input.complete || containers.length === 0 || (place.quote == null && containers.length > 1)
       || (containers.every(({ source }) => source.story === 'body') && laidOut(containers, index.completedSourceKeys));
     const without = (status: MarkStatus): LocatedPlace => ({ status, settled, units: [] });
     if (containers.length === 0) return without('not-found');
-    if (!place.quote && containers.length > 1) return without('ambiguous');
+    if (place.quote == null && containers.length > 1) return without('ambiguous');
 
     const qualified = containers.flatMap((container) => {
       const resolved = resolvers.get(container)!.map(({ fragments, resolve }) => ({
@@ -261,7 +261,7 @@ export function locateDocxPlaces(
     if (units.size === 0) return without('not-drawn');
     // Another paragraph with the id, or the rest of this one, can have the
     // quote as well.
-    if (!settled && place.quote
+    if (!settled && place.quote != null
       && (containers.length > 1 || (place.quote.occurrence == null && !inPageMargin(containers[0].source)))
       && !laidOut(containers, index.endedSourceKeys)) {
       return { status: 'shown', settled, units: [] };

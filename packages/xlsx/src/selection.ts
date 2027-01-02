@@ -1,4 +1,4 @@
-import { parseA1 } from './a1.js';
+import { formatA1, parseA1 } from './a1.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from './internal/grid-geometry.js';
 import type { ViewerCommentThreadContext } from '@silurus/ooxml-core';
 
@@ -31,6 +31,15 @@ export interface XlsxSelectionState {
   readonly activeAreaIndex: number;
   readonly activeCell: CellAddress;
   readonly extensionAnchor: CellAddress;
+}
+
+/** Cells of a workbook, for a mark session or to name them outside the viewer. */
+export interface XlsxPlace {
+  /** The name of the sheet, as in the file. */
+  sheet: string;
+  /** A cell (`"B7"`), a range (`"B2:D9"`), whole rows (`"2:4"`) or whole
+   *  columns (`"B:D"`), without the name of the sheet. */
+  ref: string;
 }
 
 /** One selection-setting entry point: an A1 area, full canonical state, or null. */
@@ -69,6 +78,9 @@ export interface XlsxRangeSelectionContext {
   readonly sheetIndex: number;
   readonly sheetName: string;
   readonly selection: XlsxSelectionState;
+  /** The selected cells as places for a mark session (`createMarkSession`),
+   *  one for each area. */
+  readonly places: readonly XlsxPlace[];
   /** Sum of area sizes before overlap removal; always safe to compute. */
   readonly coordinateCountUpperBound: number;
   /** Populated cells only, in worksheet order. */
@@ -302,6 +314,21 @@ export function selectionStateFromReference(reference: string): XlsxSelectionSta
   // upper-left deterministically; structured state expresses another ActiveCell.
   const upperLeft = { row: area.top, col: area.left };
   return { areas: [area], activeAreaIndex: 0, activeCell: upperLeft, extensionAnchor: upperLeft };
+}
+
+/** An area as {@link selectionStateFromReference} reads it. */
+export function selectionAreaReference(area: XlsxSelectionArea): string {
+  const column = (col: number) => formatA1(1, col).slice(0, -1);
+  switch (area.kind) {
+    case 'cells': {
+      const first = formatA1(area.top, area.left);
+      const last = formatA1(area.bottom, area.right);
+      return first === last ? first : `${first}:${last}`;
+    }
+    case 'rows': return `${area.firstRow}:${area.lastRow}`;
+    case 'columns': return `${column(area.firstColumn)}:${column(area.lastColumn)}`;
+    case 'sheet': return `1:${MAX_WORKSHEET_ROW}`;
+  }
 }
 
 export function selectionStatesEqual(a: XlsxSelectionState | null, b: XlsxSelectionState | null): boolean {

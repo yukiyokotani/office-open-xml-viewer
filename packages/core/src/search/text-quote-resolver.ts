@@ -34,7 +34,7 @@ export function textQuoteResolver(
   const { flat, offsets, slices, guardUnits } = read(runs);
   const flatten = (text: string | undefined): string => text ? read([{ text }]).flat : '';
   return (quote) => {
-    if (!quote) return flat === '' ? [] : slices(0);
+    if (quote == null) return flat === '' ? [] : slices(0);
     const needle = flatten(quote.text);
     const start = quoteStart(flat, quote, needle,
       flatten(quote.before).slice(-guardUnits), flatten(quote.after).slice(0, guardUnits));

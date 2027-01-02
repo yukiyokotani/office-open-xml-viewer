@@ -43,11 +43,11 @@ export function resolvePptxPlace(
   const named = elements.filter((element) => element.shapeId === shapeId && (cell
     ? within(cell.column, element.cells?.[cell.row]) : !element.cells));
   if (named.length === 0) return without('not-found');
-  if (!quote && named.length > 1) return without('ambiguous');
+  if (quote == null && named.length > 1) return without('ambiguous');
   const found = named
     .map(({ elementIndex }) => {
       const container = containers.at(elementIndex, cell);
-      return container ? resolveIn(container, quote ?? undefined) : quote ? 'not-found' : [];
+      return container ? resolveIn(container, quote ?? undefined) : quote == null ? [] : 'not-found';
     })
     .filter((slices) => slices !== 'not-found');
   if (found.length === 0) return without('not-found');

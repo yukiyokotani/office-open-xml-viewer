@@ -9,6 +9,7 @@ import type {
 import {
   MAX_SELECTION_CONTEXT_CELLS,
   MAX_SELECTION_CONTEXT_TEXT_CHARACTERS,
+  selectionAreaReference,
   selectionCoordinateCountUpperBound,
 } from '../../selection.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
@@ -242,6 +243,7 @@ export class SelectionContextReader {
       sheetIndex,
       sheetName: worksheet.name,
       selection,
+      places: selection.areas.map((area) => ({ sheet: worksheet.name, ref: selectionAreaReference(area) })),
       coordinateCountUpperBound: selectionCoordinateCountUpperBound(selection),
       cells,
       truncated: truncationReasons.length > 0,
