@@ -139,7 +139,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
       + `<w:p>${run('ab ')}${run('\u05e9\u05dc\u05d5\u05dd', '<w:rtl/>')}${run(' cd last')}</w:p>`
       + '<w:tbl><w:tblPr><w:tblW w:w="1700" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1700"/></w:tblGrid>'
       + `<w:tr><w:tc><w:tcPr><w:tcW w:w="1700" w:type="dxa"/></w:tcPr><w:p w14:paraId="0000000C"><w:pPr><w:jc w:val="both"/></w:pPr>${run('cells can wrap their text as well you see')}</w:p></w:tc></w:tr></w:tbl>`
-      + `<w:p w14:paraId="00000003">${run('start')}${lines}${run('end')}</w:p>`;
+      + `<w:p w14:paraId="00000003">${run('start')}${lines}${run('end')}</w:p>`
+      + `<w:p w14:paraId="00000004">${run('split')}<w:r><w:br w:type="page"/></w:r>${run('split')}</w:p>`;
     const modes = [];
     for (const mode of ['main', 'worker'] as const) {
       modes.push(await page.evaluate(async ({ name, mode, bytes }) => {
@@ -200,6 +201,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
         const first = spans().find((span) => span.textContent!.includes('bold'))!.textContent!;
         const trips = [await roundTrip('bold', first.indexOf('bold') + 1, 'bold', first.indexOf('bold') + 3), await roundTrip('bold', 0, 'last', 3), await roundTrip('cells', 0, 'see', 2)];
         const found = await placeOf('one two');
+        const split = await placeOf('split');
         viewer.clearFind();
         if (viewer instanceof api.DocxScrollViewer) {
           await wait(() => spans().some((span) => span.textContent === 'end'));
@@ -210,7 +212,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
         }
         const end = await roundTrip('end', 1, 'end', 3);
         viewer.destroy();
-        return { trips, found, end };
+        return { trips, found, split, end };
       }, { name, mode, bytes: specimen(body) }));
     }
     const [main, worker] = modes;
@@ -224,6 +226,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     expect(main.found).toMatchObject([
       { paragraphId: '00000001', story, quote }, { paragraphId: '00000001', story, quote: { occurrence: 1 } }, { quote: { occurrence: 2 } },
     ]);
+    // The parser splits this paragraph at its page break. Find reads each page
+    // alone, so it does not count the second part as the first occurrence.
+    expect(main.split).toMatchObject([{ paragraphId: '00000004', quote: { occurrence: 0 } }, { paragraphId: '00000004' }]);
+    expect(main.split[1]!.quote).toEqual({ text: 'split', before: '', after: '' });
     expect(main.trips[0].places).toMatchObject([{ paragraphId: '00000001', quote: { text: 'ol' } }]);
     expect(main.trips[1].places.at(-1)).toMatchObject({ source: { ...story, path: [1] } });
     // The spaces where it wraps hang out of the cell.

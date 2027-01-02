@@ -10,6 +10,7 @@ import { attachDocumentLayoutVariants } from './layout/document-layout-variants.
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
+import { blocksBackOf } from './layout/paragraph-parts.js';
 import { paragraphTextsOf } from './text-places.js';
 import { containerText } from '@silurus/ooxml-core';
 import { placeLayoutAccess } from './place-layout-access.js';
@@ -110,7 +111,7 @@ function open(body: string, header = para(run('Head'), 'AAAA0001')) {
   };
   /** The pages with their runs, as a viewer has them. */
   const shownPages = (showTrackedChanges = false) => {
-    const view = { defaultCurrentDateMs: 0, showTrackedChanges };
+    const view = { defaultCurrentDateMs: 0, showTrackedChanges, blocksBack: blocksBackOf(services) };
     const first = textRunsForSelectedPage(services, 0, view);
     return Array.from({ length: pages }, (_, page) => [page, page ? textRunsForSelectedPage(services, page, view) : first] as const);
   };

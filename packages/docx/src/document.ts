@@ -65,6 +65,7 @@ import {
   layoutVariantStoreOf,
   textAdvanceLookupOf,
 } from './layout/runtime-state.js';
+import { blocksBackOf } from './layout/paragraph-parts.js';
 import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
 import { documentOutlineForView } from './outline.js';
 import type { LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
@@ -2590,6 +2591,7 @@ export class DocxDocument {
         width: wireOpts.width,
         showTrackedChanges: wireOpts.showTrackedChanges,
         textAdvances: textAdvanceLookupOf(services),
+        blocksBack: blocksBackOf(services),
       });
       anchors = this._isActiveView(produced)
         ? this.commentAnchorRanges()

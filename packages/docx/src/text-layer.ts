@@ -2,7 +2,7 @@ import { OverlayClipFrames } from './run-clip.js';
 import { runClusterVisibility, runTextVisible } from './overlay-geometry.js';
 import { countSpacingCharacters } from './character-spacing.js';
 import type { DocxTextRunInfo } from './renderer';
-import type { InternalTextRunInfo } from './text-run-projection';
+import type { InternalTextRunInfo } from './text-places';
 import { overlayPercent, type HyperlinkTarget } from '@silurus/ooxml-core';
 import { tateChuYokoOverlayScale } from './tate-chu-yoko-overlay';
 import { runOverlayMeasure } from './run-overlay-measure';

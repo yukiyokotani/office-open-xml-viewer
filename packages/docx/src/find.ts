@@ -2,7 +2,7 @@ import { UnitFindController } from '@silurus/ooxml-core/internal/find-controller
 import { runGlyphRects, runRectVisible } from './overlay-geometry.js';
 import type { DocxTextRunInfo } from './renderer';
 import { paragraphTextsOf } from './text-places.js';
-import type { InternalTextRunInfo } from './text-run-projection';
+import type { InternalTextRunInfo } from './text-places';
 import type { DocxPlace } from './types';
 
 export interface DocxMatchLocation { page: number; }

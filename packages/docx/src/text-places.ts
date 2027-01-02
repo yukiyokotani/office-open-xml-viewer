@@ -1,6 +1,17 @@
 import { textQuoteWriter } from '@silurus/ooxml-core';
-import type { InternalTextRunInfo } from './text-run-projection.js';
 import type { DocxPlace, DocxTextRunInfo } from './types.js';
+
+/** What a run of the package's own readers has besides the public fields. */
+export interface InternalTextRunInfo {
+  /** The number of a footnote or endnote (find.ts). */
+  readonly __noteReference?: true;
+  /** Of the text of a paragraph: where the run starts in its block
+   * (text-places.ts). Runs of a line are listed from left to right. */
+  readonly __textStart?: number;
+  /** How many blocks back the paragraph goes on from: none where it has text
+   * before this page or column, more where the parser split it. */
+  readonly __textFollows?: number;
+}
 
 /** What a rendered run tells about the paragraph that it belongs to. */
 export type PlacedRun = Pick<DocxTextRunInfo & InternalTextRunInfo,
