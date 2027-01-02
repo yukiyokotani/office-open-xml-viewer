@@ -53,7 +53,7 @@ import { plannedCellOwners } from './vertical-glyph-orientation.js';
 import { runRules, trackChangeMarkup } from './track-changes.js';
 import { wordAutoTextColor, wordRunTextEffects } from './paint-compatibility.js';
 import type { DocRun } from '../types.js';
-import { clampedRuleProbe, type RetainedEmphasisClusterInk } from './retained-typography.js';
+import { ruleProbe, type RetainedEmphasisClusterInk } from './retained-typography.js';
 import type { RunTypographyAcquisitionInput } from './typography-input.js';
 import { paginationFieldDependency } from './pagination-fields.js';
 import {
@@ -498,9 +498,6 @@ function retainedGeometryPlan(
   segment: LayoutTextSeg,
   sourceOffset: number,
   color: TextPlacement['color'],
-  /** The stretch of the segment's text whose ink an underline clears (a
-   * paint span's own, as a run's own); absent, the whole text's. */
-  ink?: Readonly<{ start: number; end: number }>,
 ): RetainedTextGeometryPlan | undefined {
   if (!(segment.highlight || segment.underline || segment.strikethrough
     || segment.doubleStrikethrough || segment.emphasisMark || segment.trackChangesMarkup)) return undefined;
@@ -513,7 +510,7 @@ function retainedGeometryPlan(
   // Rules take the size raised or lowered text is painted at
   // (`word-strike-geometry`, `word-shifted-underline-geometry`).
   const fontSizePt = calcEffectiveFontPx({ fontSize: request.fontSizePt, vertAlign: segment.vertAlign }, 1);
-  const glyphProbe = (text: string): RetainedInkMetric => {
+  const glyphProbe = (text: string, fontSizePt: number): RetainedInkMetric => {
     const measured = service.shape({ ...independentTextShapeRequest(request, text), fontSizePt, measure: true });
     const span = measured.spans[0];
     if (!span || measured.spans.length !== 1 || span.start !== 0 || span.end !== text.length) {
@@ -525,25 +522,20 @@ function retainedGeometryPlan(
       ...(span.inkBounds ? { inkBounds: span.inkBounds } : {}),
     };
   };
-  const ruleProbe = (glyph: '_' | '-') =>
-    clampedRuleProbe(glyph, glyphProbe(glyph), () => glyphProbe('-'), fontSizePt);
   const fontBox = segment.selectedFaceFontBox;
-  if (!fontBox || !segment.selectedFaceInkBounds) {
+  if (!fontBox) {
     throw new Error('Retained typography geometry requires authoritative selected-face metrics');
   }
   const base: RetainedInkMetric = {
     ascentPt: fontBox.ascentPt,
     descentPt: fontBox.descentPt,
-    inkBounds: ink && segment.underline
-      ? completeInkBounds(service.shape({ ...sliceTextShapeRequest(request, ink.start, ink.end), fontSizePt, measure: true }))
-      : segment.selectedFaceInkBounds,
   };
   const underline = rules.underline ? {
     ...rules.underline,
-    probe: ruleProbe('_'),
+    probe: ruleProbe('_', glyphProbe, fontSizePt),
     ...(segment.vertAlign ? { vertAlign: segment.vertAlign } : {}),
   } : undefined;
-  const strike = rules.strike ? { ...rules.strike, probe: ruleProbe('-') } : undefined;
+  const strike = rules.strike ? { ...rules.strike, probe: ruleProbe('-', glyphProbe, fontSizePt) } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);
     // The mark is generated text that is painted: its route language is
@@ -633,8 +625,7 @@ export function textPlanSegment(
     // (The emphasis mark is the segment's, planned once below.)
     const span: LayoutTextSeg = { ...segment, ...runPaint(stretch.run, view), emphasisMark: undefined };
     const color = retainedTextColor(span, retainedTypographyInput(stretch.run));
-    const geometry = retainedGeometryPlan(span, sourceOffset, color,
-      { start: stretch.start - sourceOffset, end: stretch.end - sourceOffset });
+    const geometry = retainedGeometryPlan(span, sourceOffset, color);
     const background = span.highlight ? retainedHighlightColor(span.highlight)
       : span.background ? `#${span.background}` : undefined;
     return {

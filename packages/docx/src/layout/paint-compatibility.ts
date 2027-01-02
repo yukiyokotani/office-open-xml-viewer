@@ -75,6 +75,19 @@ export const WORD_STRIKE_GEOMETRY = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.2.37 strike and §17.3.2.9 dstrike put one or two horizontal lines through the centre of the text and give no geometry. In the PDF exports of Windows Word 16.0.20625 both lines of a double strike have the thickness of the single one and lie one thickness above and one below its centre. Calibri 14pt: 0.96pt thick, centre 3.00pt above the baseline, double 2.04 and 3.96pt. Its superscript, painted at 9pt: 0.60pt thick, centre 1.98pt above the raised baseline, double 1.38 and 2.58pt, so the lines take the size of the raised text. Public specimen docx-037 section E (9pt text of another face): 0.48pt thick, centre 2.64pt, double 2.16 and 3.12pt. Calibri 12 and 24pt and Times New Roman 12 and 24pt, alone and inside a struck sequence of any colour: superscript and subscript have the same lines, those of their painted size (Calibri 12pt, painted at 8.04pt: 0.48pt thick, centre 1.80pt), and each part of the sequence keeps its own. Library reading: thickness and centre are those of the hyphen of the selected face at the size a superscript or subscript is painted at (Word follows the strikeout metrics of the font, which Canvas does not give: Times New Roman 24pt is 1.20pt thick with its centre at 5.64pt, its hyphen 1.77 and 5.39pt); small capitals keep the size of the run, so that one word is struck at one height.',
 });
 
+/** Applied by retainedTextDecorations. */
+export const WORD_UNDERLINE_FACE_POSITION = defineCompatibilityRule({
+  id: 'word-underline-face-position',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-037-run-decoration',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.40 u does not say how far below the text an underline lies. Windows Word 16.0.20625 (PDF export) draws it at the distance from the baseline and with the thickness that the face gives, through the descenders of the text: under 9pt Noto Sans, in words with p and g and in words without (public specimens docx-037 section D, docx-013 and docx-011), the line is 0.48pt thick with its centre 1.08pt below the baseline, and the descenders reach 2pt. Calibri 14pt gives 0.96 and 2.04pt (WORD_SHIFTED_UNDERLINE_GEOMETRY), where a descender reaches 2.6pt. Word for macOS gives 0.48 and 1.20pt for the Noto Sans lines. The library takes both values from the low line of the selected face, because Canvas does not give the underline metrics of a font.',
+});
+
 export const WORD_SHIFTED_UNDERLINE_GEOMETRY = defineCompatibilityRule({
   id: 'word-shifted-underline-geometry',
   evidence: {
@@ -96,7 +109,7 @@ export const WORD_THICK_UNDERLINE_GEOMETRY = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.18.99 ST_Underline thick is a single thick line without a given size. In the PDF exports of Windows Word 16.0.20625 its upper edge lies half as far below the baseline as that of the single line, and its thickness is half the single thickness plus that half distance, or plus 1pt where the distance is smaller. Thickness and upper edge: Calibri 14pt 1.44 and 0.84pt (single 0.96 and 1.56pt), painted at 9pt 1.32 and 0.48pt (0.60 and 0.96pt); Times New Roman 24pt 1.92 and 1.32pt (1.20 and 2.64pt), painted at 15.48pt 1.32 and 0.84pt (0.72 and 1.68pt). The library applies this to the low line of the selected face, and keeps the line below the ink of the text as for every underline. The heavy dotted, dashed and wavy styles have no control and keep the single thickness.',
+  description: 'ECMA-376 §17.18.99 ST_Underline thick is a single thick line without a given size. In the PDF exports of Windows Word 16.0.20625 its upper edge lies half as far below the baseline as that of the single line, and its thickness is half the single thickness plus that half distance, or plus 1pt where the distance is smaller. Thickness and upper edge: Calibri 14pt 1.44 and 0.84pt (single 0.96 and 1.56pt), painted at 9pt 1.32 and 0.48pt (0.60 and 0.96pt); Times New Roman 24pt 1.92 and 1.32pt (1.20 and 2.64pt), painted at 15.48pt 1.32 and 0.84pt (0.72 and 1.68pt). The library applies this to the low line of the selected face (WORD_UNDERLINE_FACE_POSITION). The heavy dotted, dashed and wavy styles have no control and keep the single thickness.',
 });
 
 export const WORD_LINE_BACKGROUND_ORDER = defineCompatibilityRule({

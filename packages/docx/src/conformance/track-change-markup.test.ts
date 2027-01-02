@@ -25,8 +25,9 @@ const INK: Readonly<Record<string, readonly [ascent: number, descent: number]>> 
 function measureContext(): CanvasRenderingContext2D {
   return {
     font: '', letterSpacing: '0px', fontKerning: 'auto',
-    measureText: (text: string) => {
-      const [ascent, descent] = INK[text] ?? [8, 0];
+    measureText(this: { font: string }, text: string) {
+      const em = Number(/([\d.]+)px/u.exec(this.font)![1]) / 10;
+      const [ascent, descent] = (INK[text] ?? [8, 0]).map((value) => value * em);
       return {
         // U+0628 is half as wide after another, as joined forms are: text
         // shaped in pieces is wider than whole.

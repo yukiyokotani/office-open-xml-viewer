@@ -29,6 +29,12 @@ the corresponding minor release.
   Such a phrase is still missed in stacked text and in lines with right-to-left
   text.
 
+### Word layout against Word's PDFs
+
+- **Underlines and strikes:** in Chromium on Linux the lines of small text were up
+  to four times too thick, and everywhere an underline moved down to clear letters
+  such as g and p. It now lies where the font puts it, as in Word.
+
 ## 0.92.2 — 2027-01-02
 
 Compatible patch release. No migration is required.

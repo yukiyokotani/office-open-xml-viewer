@@ -3707,8 +3707,8 @@ describe('planLine visual geometry', () => {
         // shape union so this test requires the selected probe span itself.
         const spanInkBounds = {
           xMinPt: 0, xMaxPt: advancePt,
-          ascentPt: lowLine ? -2.5 : request.fontSizePt * 0.7,
-          descentPt: lowLine ? 3 : request.fontSizePt * 0.2,
+          ascentPt: request.fontSizePt * (lowLine ? -0.25 : 0.7),
+          descentPt: request.fontSizePt * (lowLine ? 0.3 : 0.2),
         };
         const inkBounds = lowLine ? { ...spanInkBounds, ascentPt: 0 } : spanInkBounds;
         return {

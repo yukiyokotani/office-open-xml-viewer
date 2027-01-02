@@ -623,7 +623,6 @@ export function planLine(input: PlanLineInput): LineLayout {
         ? retainedTextDecorations({
             origin: { xPt, yPt: baselinePt },
             advancePt: segment.measuredWidthPt,
-            base: segment.underline.base,
             color: segment.underline.color,
             underline: segment.underline,
           })
@@ -764,7 +763,6 @@ export function planLine(input: PlanLineInput): LineLayout {
         ? retainedTextDecorations({
             origin: geometryOrigin,
             advancePt: widthPt + ownedTrailingSlackPt,
-            base: retainedGeometry.base,
             color: retainedColorString(style.color),
             ...(retainedGeometry.underline ? { underline: retainedGeometry.underline } : {}),
             ...(retainedGeometry.strike ? { strike: retainedGeometry.strike } : {}),
@@ -906,7 +904,6 @@ export function planLine(input: PlanLineInput): LineLayout {
           for (const decoration of retainedTextDecorations({
             origin: { xPt: xPt + stretch.fromPt, yPt: geometryOrigin.yPt },
             advancePt: stretch.toPt - stretch.fromPt,
-            base: span.geometry.base,
             color: retainedColorString(span.color),
             ...(span.geometry.underline ? { underline: span.geometry.underline } : {}),
             ...(span.geometry.strike ? { strike: span.geometry.strike } : {}),

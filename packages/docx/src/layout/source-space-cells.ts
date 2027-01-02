@@ -222,12 +222,6 @@ function materializeSourceSpaceCells(
         ...(parent.retainedGeometry && prefixAuthority ? {
           retainedGeometry: { ...parent.retainedGeometry, base: prefix ? {
             ascentPt: prefix.measurement.ascentPt, descentPt: prefix.measurement.descentPt,
-            inkBounds: prefix.measurement.inkBounds,
-          } : part.spaceOnly ? {
-            ...parent.retainedGeometry.base,
-            // The charged source cell paints no visible glyph. Keep its font
-            // box for rules, but do not borrow the neighboring word's ink.
-            inkBounds: { xMinPt: 0, xMaxPt: 0, ascentPt: 0, descentPt: 0 },
           } : parent.retainedGeometry.base },
         } : {}),
         ...(sourceRuns ? { sourceRuns } : {}),
