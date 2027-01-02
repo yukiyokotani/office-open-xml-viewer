@@ -433,14 +433,14 @@ function renderStackedTextBody(
           x: frame.top - top, y: baselineX - frame.right, w: frame.length, h: frame.thickness,
         })
         : style.color;
-      paintRunUnderline(ctx, style, 0, 0, width, glyphPaint, scale, rc.dpr, columnSizePx);
+      paintRunUnderline(ctx, style, 0, 0, width, glyphPaint, scale, rc.lineDpr ?? rc.dpr, columnSizePx);
     },
     sameUnderline: (a, b) => a.underline === b.underline && a.underlineStyle === b.underlineStyle
       && a.underlineColor === b.underlineColor && a.underlineFill === b.underlineFill
       && a.underlineLine === b.underlineLine && a.underlineLineNoFill === b.underlineLineNoFill
       && a.color === b.color && a.noFill === b.noFill && a.gradientFill === b.gradientFill,
     drawStrike: (style, x, baseline, width, target) => {
-      paintRunStrike(target ?? ctx, style, x, baseline, width, target ? target.fillStyle : style.color, rc.dpr);
+      paintRunStrike(target ?? ctx, style, x, baseline, width, target ? target.fillStyle : style.color, rc.lineDpr ?? rc.dpr);
     },
     drawObject: (style, x, y) => {
       paintEquation(ctx, style, x, y);
@@ -449,11 +449,11 @@ function renderStackedTextBody(
   if (!onTextRun) return;
   for (const run of runs) {
     const info: InternalTextRunInfo = {
-      __stacked: true,
       text: run.text, inShapeX: run.x - bx, inShapeY: run.y - by, w: run.w, h: run.h,
       fontSize: run.fontSize, font: run.font, shapeX: bx, shapeY: by, shapeW: bw, shapeH: bh,
       rotation: shapeRotation,
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
+      ...(run.afterGap ? { __afterGap: true } : {}),
     };
     onTextRun(info);
   }
@@ -1347,6 +1347,7 @@ export function renderTextBody(
     ? (bw - lPad - rPad - (numCol - 1) * spcColPx) / numCol + spcColPx
     : 0;
   let colIdx = 0;
+  let afterGap = false;
 
   for (const [entryIdx, entry] of allLines.entries()) {
     const { linePx, lineHeight, topGapPx, textXOffset, bulletLabel, bulletFont, bulletColor, bulletFollowsText, bulletImage, alignment, isLastLine, useResolvedFontMetrics, metricAscent } = entry;
@@ -1656,7 +1657,10 @@ export function renderTextBody(
     }
 
     const segCount = segs.length;
-    let afterGap = false;
+    // Text goes on only where an automatic wrap drops no space. (The runs of a line with a
+    // right-to-left part are listed as they stand, so its first is not where
+    // the text before it goes on.)
+    afterGap ||= entryIdx > 0 && (!allLines[entryIdx - 1].line.continues || visual !== null);
     for (let vi = 0; vi < segCount; vi++) {
       const li = visual ? visual.order[vi] : vi;
       const seg = segs[li];
@@ -1981,8 +1985,13 @@ export function renderTextBody(
       }
 
       if (onTextRun && seg.text) {
+        // The spaces a wrap dropped end the run, as those that fit do, so that
+        // find and a copied selection keep the words apart. Not in a line with
+        // a right-to-left part, where they would move the text, nor after
+        // upright digits, whose box is filled by their text.
+        const spaces = li === segCount - 1 && !visual && !seg.uprightDigits ? entry.line.droppedSpaces ?? '' : '';
         const info: InternalTextRunInfo = {
-          text: seg.text,
+          text: seg.text + spaces,
           inShapeX: penX - bx,
           inShapeY: lineTop - by,
           w: segW + jext,
@@ -2002,7 +2011,7 @@ export function renderTextBody(
         afterGap = false;
       }
 
-      paintRunDecorations(ctx, seg, penX, segBaseline, segW + jext, glyphPaint, scale, rc.dpr);
+      paintRunDecorations(ctx, seg, penX, segBaseline, segW + jext, glyphPaint, scale, rc.lineDpr ?? rc.dpr);
       penX += segW;
       penX += jext;
     }

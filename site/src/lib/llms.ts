@@ -5,6 +5,7 @@
 // text cannot drift from the human-facing reference.
 import {
   apiReference,
+  nodeApiReference,
   formatRenderModeGuidance,
   optionalRenderers,
   type ApiClass,
@@ -97,7 +98,7 @@ export function apiMarkdown(format: LlmsFormat): string {
     ...examples[format].flatMap(({ title, code }) => [`### ${title}`, '', '```ts', code.trim(), '```', '']),
     '## Classes',
     '',
-    ...apiReference[format].map(classMarkdown),
+    ...[...apiReference[format], ...nodeApiReference[format]].map(classMarkdown),
   ].join('\n');
 }
 

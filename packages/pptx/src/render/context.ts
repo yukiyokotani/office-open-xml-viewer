@@ -77,6 +77,9 @@ export interface RenderContext {
    * `?? 1` fallback (aligns with docx's required `RenderState.dpr`).
    */
   dpr: number;
+  /** The grid that those lines are aligned to where it is not `dpr`: the page of
+   *  a vector file (`InternalSlideRenderOptions.vectorGrid`). */
+  lineDpr?: number;
   /**
    * Contrast-aware default text colour for THIS slide's synthetic SmartArt
    * fallback shape (issue #805), pre-derived by `renderSlide` from the
@@ -171,10 +174,10 @@ export interface PptxTextRunInfo {
 
 /** `__upright`: digits side by side across a line of turned text, which take
  *  `w` along it whatever their widths. Only the overlays read it.
- *  `__stacked`: one character of a line that runs down a column
- *  (`wordArtVert`). `__afterGap`: a tab or an equation stands between the run
- *  before it on the line and this one. Only find reads these two. */
-export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true; __stacked?: true; __afterGap?: true }>;
+ *  `__afterGap`: the text does not go on from the run before: a tab, an
+ *  equation, a manual line break, a paragraph end or a space that wrapping
+ *  dropped stands between them. Only find reads it. */
+export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true; __afterGap?: true }>;
 
 export type TextRunCallback = (run: PptxTextRunInfo) => void;
 

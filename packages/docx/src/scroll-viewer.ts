@@ -1,4 +1,4 @@
-import { openExternalHyperlink, PT_TO_PX, copyFindQuery, normalizeFindQuery } from '@silurus/ooxml-core';
+import { openExternalHyperlink, PT_TO_PX } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import type { FindMatch, FindMatchesOptions, FindQuery, FindSession, HyperlinkTarget, OoxmlResourceMetrics, ZoomableViewer } from '@silurus/ooxml-core';
 import {
@@ -44,7 +44,7 @@ import {
 import type { DocxTextRunInfo } from './renderer';
 import type { DocxScrollSlot as PageSlot } from './scroll-slot';
 import { buildDocxTextLayer } from './text-layer';
-import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
+import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
 import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
 import { buildDocxHighlightLayer } from './find-highlight-layer';
 import {
@@ -1193,28 +1193,33 @@ export class DocxScrollViewer implements ZoomableViewer {
     query: FindQuery,
     opts: FindMatchesOptions,
   ): Promise<FindMatch<DocxMatchLocation>[]> {
-    if (!this._doc) return [];
+    const doc = this._doc;
+    if (!doc) return [];
     const request = session.begin();
     query = copyFindQuery(query);
     opts = { ...opts };
+    if (normalizeFindQuery(query).length === 0) {
+      // Clear without waiting for pages that are not laid out yet.
+      session.clear();
+      this._highlights.redrawAll();
+      return [];
+    }
     // Search spans every page, so a progressively-loaded document has to finish
     // laying out first — otherwise the search silently covers only the pages
     // that happen to exist yet. Guarded on the document actually being
     // incomplete so that an ordinary document still starts its find
     // synchronously: `findText()` followed immediately by `clearFind()` must
     // cancel the find, which it cannot do if the find has not begun.
-    if (this._doc.layoutComplete === false) {
-      const doc = this._doc;
+    if (doc.layoutComplete === false) {
       await this._errorRouter.ownBackgroundLifecycle(
         () => session.orDisposed(doc.waitUntilLayoutComplete()),
       );
-      if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) {
-        return [];
-      }
+      if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) return [];
     }
     const matches = await this._errorRouter.ownAwaitable(
       () => session.find(query, opts),
     );
+    if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) return [];
     this._highlights.redrawAll();
     return matches;
   }

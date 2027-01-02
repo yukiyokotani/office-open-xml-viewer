@@ -8,6 +8,7 @@ import { testOdtSource } from '../test-sources.js';
 import { materializeDocxDocument, openDocxDocument } from './node-facade.js';
 import type { NodeCanvasFactory } from '../../../node/src/render.ts';
 import { loadSkiaForTests } from '../../../node/src/test-imports.ts';
+import { readPdf } from '../../../node/src/test-pdf-reader.ts';
 
 const skia = await loadSkiaForTests();
 
@@ -19,7 +20,7 @@ const open = async (bytes: Uint8Array) =>
   (await materializeDocxDocument(bytes, { odt: testOdtSource() })) as unknown as Model;
 
 describe('ODT through the DOCX Node session', () => {
-  it.skipIf(!skia)('lists the headings with the pages of the session', async () => {
+  it.skipIf(!skia)('lists the headings with the pages of the session and writes them as a PDF file', async () => {
     const { Canvas, loadImage } = skia!;
     const factory: NodeCanvasFactory = {
       createCanvas: (w, h) => new Canvas(w, h) as unknown as ReturnType<NodeCanvasFactory['createCanvas']>,
@@ -32,6 +33,11 @@ describe('ODT through the DOCX Node session', () => {
     }), { odt: testOdtSource(), factory });
     expect((await session.getOutline()).map(({ level, text, pageIndex }) => [level, text, pageIndex]))
       .toEqual([[1, 'First', 0], [3, 'Second', 1]]);
+    const pdf = readPdf(await session.toPdf());
+    expect(pdf.map((page) => page.text)).toEqual(['Firsttext', 'Second']);
+    const { widthPt, heightPt } = session.pageSize(0);
+    expect(pdf[0]!.box[2]).toBeCloseTo(widthPt, 3);
+    expect(pdf[0]!.box[3]! - pdf[0]!.box[1]!).toBeCloseTo(heightPt, 3);
     await session.close();
     await expect(session.getOutline()).rejects.toThrow('closed');
   });

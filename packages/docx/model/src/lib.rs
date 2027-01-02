@@ -1009,7 +1009,7 @@ pub struct LineNumbering {
 /// No `Default` derive on purpose: zeros ≠ spec defaults; a derived default is an
 /// all-zeros geometry (0×0 page, zero margins), which is NOT the ECMA-376 spec
 /// default (US Letter portrait, 1" margins, 0.5" header/footer). Use
-/// `spec_default_geom()` (parser.rs) when a spec-default geometry is needed.
+/// `spec_default_geom()` (parser/sections.rs) when a spec-default geometry is needed.
 #[derive(Serialize, Debug, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -4138,7 +4138,7 @@ pub struct ShapeText {
     /// When set, Word suppresses `space_before`/`space_after` between this
     /// text-box paragraph and an ADJACENT paragraph that shares its `style_id`
     /// and also sets the toggle — identical to the body paragraph's
-    /// `contextual_spacing` (parser.rs `resolve_para` / renderer `contextualSuppressed`).
+    /// `contextual_spacing` (parser/paragraph.rs / renderer `contextualSuppressed`).
     /// Without it a `<w:contextualSpacing/>` ListParagraph list inside a fixed
     /// text box kept inheriting the docDefault `after=160` (8 pt) gap, which
     /// inflated its line pitch and clipped the trailing line (sample-32).
@@ -4147,7 +4147,7 @@ pub struct ShapeText {
     /// Resolved paragraph style id of this text-box paragraph: the explicit
     /// `<w:pStyle w:val>` when present, else the document default paragraph style
     /// (`w:default="1"`), else "Normal" — the SAME stable id the body path stamps
-    /// (parser.rs ~2578) so §17.3.1.9 `contextual_spacing` can group adjacent
+    /// (parser/paragraph.rs) so §17.3.1.9 `contextual_spacing` can group adjacent
     /// same-style paragraphs even under locale-specific default style ids.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style_id: Option<String>,

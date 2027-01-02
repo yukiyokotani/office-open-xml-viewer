@@ -5,6 +5,30 @@ semantic versioning. While the major version is zero, minor releases may contain
 explicitly documented breaking changes; patch releases remain compatible with
 the corresponding minor release.
 
+## 0.93.0 — unreleased
+
+### Changes to check when upgrading
+
+- **`FindMatch.term`:** every match that `findText` returns now names the term
+  that found it, and the field is required in the type. Code that builds a
+  `FindMatch` itself, such as a test double, needs one more property: add
+  `term: 0`.
+- **Find across shapes and cells:** in Word and PowerPoint files a match no
+  longer runs from one text into another: from one shape, text box or table
+  cell into the next, or between a table and the text around it. Searching
+  `totalcost` used to find the end of a box `Total` and the start of a box
+  `cost`. PowerPoint table cells were kept apart already. Within one text a
+  match can still run from one paragraph into the next.
+- **Find in hidden sheets:** with `hiddenSheetMode: 'skip'`, find no longer
+  matches hidden sheets, unless every sheet is hidden. Entering or leaving
+  `'skip'` clears the current search. PowerPoint slides already worked so.
+- **PowerPoint text over a line wrap:** where a space did not fit at the end of
+  a line, it was missing from the text, so a phrase over that wrap was not
+  found and the two words were copied as one. The text run that ends the line
+  now has the space, in `onTextRun` too; its width does not change.
+  Such a phrase is still missed in stacked text and in lines with right-to-left
+  text.
+
 ## 0.92.2 — 2027-01-02
 
 Compatible patch release. No migration is required.

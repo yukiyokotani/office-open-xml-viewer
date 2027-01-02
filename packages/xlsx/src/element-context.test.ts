@@ -146,6 +146,98 @@ describe('XLSX shape hit testing', () => {
     expect(hit(ws, 120, 60)).toBe('shape');
     expect(hit(ws, 175, 60)).toBeUndefined();
   });
+
+  it.each(['line', 'straightConnector1'])('hits a %s with a fill value as easily as one without', (name) => {
+    for (const fillColor of [undefined, '#ffffff']) {
+      const ws = shapeWorksheet({ geom: { type: 'preset', name }, fillColor, strokeWidth: EMU_PER_PX }, 100, 0);
+      const hits = [-4, -2, 0, 2, 4].map((dy) => hit(ws, 120, 32 + dy));
+      expect(hits).toEqual([undefined, 'shape', 'shape', 'shape', undefined]);
+    }
+  });
+
+  it('keeps the tolerance where no path shows the fill', () => {
+    const closed = (fill?: string) => shapeWorksheet({
+      fillColor: '#ffffff', strokeWidth: EMU_PER_PX,
+      geom: { type: 'custom', paths: [{ w: 1, h: 1, ...(fill ? { fill } : {}), commands: [
+        { op: 'moveTo', x: 0, y: 0 }, { op: 'lineTo', x: 1, y: 0 }, { op: 'lineTo', x: 1, y: 1 },
+        { op: 'lineTo', x: 0, y: 1 }, { op: 'close' },
+      ] }] } as ShapeInfo['geom'],
+    });
+    expect(hit(closed('none'), 120, 30)).toBe('shape');
+    expect(hit(closed(), 120, 30)).toBeUndefined();
+  });
+
+  it('hits the tail of a callout far from its box', () => {
+    const ws = shapeWorksheet({
+      geom: { type: 'preset', name: 'wedgeRectCallout', adj: [200000, 150000] }, fillColor: '#ffffff',
+    }, 40, 40);
+    // Box centre (90, 52), tail tip (170, 112).
+    expect(hit(ws, 166, 109)).toBe('shape');
+    expect(hit(ws, 166, 60)).toBeUndefined();
+  });
+
+  // The frame spans (70, 32) to (270, 232), over the chart and the picture.
+  describe.each([[0], [6]])('a frame without fill and text, with %i frozen rows and columns', (freeze) => {
+    const below = () => {
+      const { charts, images } = worksheet();
+      return { charts: [{ ...charts[0], zOrder: 1 }], images: [{ ...images[0], zOrder: 1 }] };
+    };
+    const frame = (shape: Partial<ShapeInfo> = {}, drawings: Partial<Worksheet> = {}) => Object.assign(
+      shapeWorksheet({ geom: { type: 'preset', name: 'rect' }, zOrder: 9, ...shape }, 200, 200), drawings);
+    const hitFrame = (ws: Worksheet, x: number, y: number) => hitTestXlsxElementContext(ws, 0, { x, y }, {
+      ...viewport, viewport: { ...viewport.viewport, row: freeze + 1, col: freeze + 1 },
+      freezeRows: freeze, freezeCols: freeze,
+    })?.elementType;
+
+    it('leaves a click inside it to what lies below', () => {
+      const { charts, images } = below();
+      expect(hitFrame(frame({}, { charts }), 100, 80)).toBe('chart');
+      expect(hitFrame(frame({}, { images }), 100, 80)).toBe('image');
+      expect(hitFrame(frame(), 100, 80)).toBeUndefined();
+      expect(hitFrame(frame({ geom: { type: 'preset', name: 'ellipse' } }, { charts }), 100, 80)).toBe('chart');
+      expect(hitFrame(frame({ strokeColor: undefined }, { charts }), 100, 80)).toBe('chart');
+      expect(hitFrame(frame({}, { charts }), 72, 80)).toBe('shape');
+    });
+
+    it('leaves a click where a filled shape paints nothing to what lies below', () => {
+      const { charts } = below();
+      const filled = (geom: unknown, shape: Partial<ShapeInfo> = {}) =>
+        frame({ geom: geom as ShapeInfo['geom'], fillColor: '#ffffff', strokeColor: undefined, ...shape }, { charts });
+      const at = (ws: Worksheet, x: number, y: number) => hitFrame(ws, 70 + x, 32 + y);
+      for (const name of ['frame', 'donut']) {
+        expect(at(filled({ type: 'preset', name }), 100, 100)).toBe('chart');
+        expect(at(filled({ type: 'preset', name }), 100, 8)).toBe('shape');
+      }
+      expect(at(filled({ type: 'preset', name: 'ellipse' }), 8, 8)).toBe('chart');
+      expect(at(filled({ type: 'preset', name: 'ellipse' }), 100, 100)).toBe('shape');
+      // A turned ellipse, wide and low: its ends move up and down.
+      expect(at(filled({ type: 'preset', name: 'ellipse' }, { y: 0.4, h: 0.2, rot: 90 }), 100, 20)).toBe('shape');
+      expect(at(filled({ type: 'preset', name: 'ellipse' }, { y: 0.4, h: 0.2, rot: 90 }), 20, 100)).toBe('chart');
+      const square = (fill?: string) => ({
+        type: 'custom', paths: [{
+          w: 10, h: 10, ...(fill ? { fill } : {}), commands: [
+            { op: 'moveTo', x: 0, y: 0 }, { op: 'lineTo', x: 10, y: 0 }, { op: 'lineTo', x: 10, y: 10 },
+            { op: 'lineTo', x: 0, y: 10 }, { op: 'close' },
+          ],
+        }],
+      });
+      expect(at(filled(square('none')), 100, 100)).toBe('chart');
+      expect(at(filled(square('none'), { strokeColor: '#000000' }), 1, 100)).toBe('shape');
+      expect(at(filled(square()), 100, 100)).toBe('shape');
+    });
+
+    it('is hit inside once it has a fill, text or a picture', () => {
+      const run = { type: 'text', text: 'Note' };
+      const text = (value: string) => ({ paragraphs: [{ runs: [{ ...run, text: value }] }] }) as unknown as ShapeInfo['text'];
+      const { charts } = below();
+      expect(hitFrame(frame({ fillColor: '#ffffff' }, { charts }), 100, 80)).toBe('shape');
+      expect(hitFrame(frame({ text: text('Note') }, { charts }), 100, 80)).toBe('shape');
+      expect(hitFrame(frame({ text: text(' ') }, { charts }), 100, 80)).toBe('chart');
+      expect(hitFrame(frame({
+        geom: { type: 'image', imagePath: 'a.png', mimeType: 'image/png' } as ShapeInfo['geom'],
+      }, { charts }), 100, 80)).toBe('shape');
+    });
+  });
 });
 
 it('uses the connector box when a scratch canvas is unavailable', async () => {
@@ -188,6 +280,37 @@ describe('hitTestXlsxElementContext', () => {
       mimeType: 'image/png',
     });
     expect(hitTestXlsxElementContext(ws, 0, { x: 20, y: 10 }, viewport)).toBeNull();
+  });
+
+  // The picture, the chart and the shape cover the point (100, 80) in the
+  // pane that freezes it as in the one that scrolls.
+  it.each([
+    [['image', 'shape', 'chart'], 'chart'],
+    [['shape', 'chart', 'image'], 'image'],
+    [['chart', 'image', 'shape'], 'shape'],
+    [['shape', 'image'], 'image'],
+    [['chart', 'shape'], 'shape'],
+    [['chart', undefined, 'image'], 'shape'],
+  ] as const)('returns the drawing painted last of %j', (order, top) => {
+    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'rect' }, fillColor: '#ffffff' }, 200, 200);
+    const all = worksheet();
+    const zOrder = (kind: 'image' | 'shape' | 'chart') => order.indexOf(kind as never) + 1 || undefined;
+    if (order.includes('image' as never)) ws.images = [{ ...all.images[0], zOrder: zOrder('image') }];
+    if (order.includes('chart' as never)) ws.charts = [{ ...all.charts[0], zOrder: zOrder('chart') }];
+    ws.shapeGroups![0].shapes[0].zOrder = zOrder('shape');
+    for (const freeze of [0, 6]) {
+      expect(hitTestXlsxElementContext(ws, 0, { x: 100, y: 80 }, {
+        ...viewport, viewport: { ...viewport.viewport, row: freeze + 1, col: freeze + 1 },
+        freezeRows: freeze, freezeCols: freeze,
+      })?.elementType).toBe(top);
+    }
+  });
+
+  it('returns the shape painted last of two groups', () => {
+    const ws = shapeWorksheet(
+      { geom: { type: 'preset', name: 'rect' }, fillColor: '#ffffff', zOrder: 2 }, 200, 200);
+    ws.shapeGroups!.push({ ...ws.shapeGroups![0], shapes: [{ ...ws.shapeGroups![0].shapes[0], zOrder: 1 }] });
+    expect(hitTestXlsxElementContext(ws, 0, { x: 100, y: 80 }, viewport)).toMatchObject({ elementIndex: 0 });
   });
 
   it('hit-tests the rotated picture footprint rather than its unrotated box', () => {

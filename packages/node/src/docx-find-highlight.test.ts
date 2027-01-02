@@ -344,6 +344,14 @@ describe.skipIf(!skia || !docxMod || !rendererMod || !findMod || !highlightMod |
         ['שלום', 'alpha', 'beta', 'עולם', 'טוב', 'abc', 'יפה'], []],
       ['a right-to-left run that starts with a space', p(r('שלום ', RTL) + r('עו', RTL) + r('לם', `<w:b/>${RTL}`) + r(' טוב', RTL), BIDI),
         ['שלום', 'טוב'], []],
+      ['a manual break, a cell and a paragraph, none of which a term joins',
+        p('<w:r><w:t>Total</w:t><w:br/><w:t>cost</w:t></w:r>')
+          + `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr>${['Red', 'green'].map((text) => `<w:tc>${p(r(text))}</w:tc>`).join('')}</w:tr></w:tbl>`
+          + p(r('Blue')) + p(r('sky')),
+        ['Total', 'cost', 'Red', 'green', 'Blue', 'sky'], ['Totalcost', 'Redgreen', 'Bluesky']],
+      ['no deleted paragraph mark',
+        `<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="a"/></w:rPr></w:pPr>${r('Total')}</w:p>${p(r('cost'))}`,
+        ['Totalcost'], ['Total', 'cost']],
     ])('ends a whole word at %s', async (_where, body, words, parts) => {
       const runs = await runsOf(body);
       const { DocxFindController } = findMod as {
@@ -354,6 +362,25 @@ describe.skipIf(!skia || !docxMod || !rendererMod || !findMod || !highlightMod |
       const matches = await new DocxFindController(() => 1, async () => runs)
         .find([...words, ...parts], { wholeWord: true });
       expect(matches.map((m) => m.text).sort()).toEqual([...words].sort());
+    });
+
+    it('does not end a whole word at an automatic wrap where the formatting changes', async () => {
+      // Narrow the paragraph until the wrap falls on the change.
+      let runs: Run[] = [];
+      for (let right = 7800; right < 8600 && !(runs.length === 2 && runs[1].y > runs[0].y); right += 25) {
+        runs = await runsOf(p(r('international') + r('ization', '<w:b/>'),
+          `<w:wordWrap w:val="0"/><w:ind w:right="${right}"/>`));
+      }
+      expect(runs.map((run) => run.text)).toEqual(['international', 'ization']);
+      expect(runs[1].y).toBeGreaterThan(runs[0].y);
+      const { DocxFindController } = findMod as {
+        DocxFindController: new (count: () => number, collect: () => Promise<Run[]>) => {
+          find: (q: unknown, o?: unknown) => Promise<{ text: string }[]>;
+        };
+      };
+      const find = new DocxFindController(() => 1, async () => runs);
+      expect(await find.find(['international', 'ization'], { wholeWord: true })).toEqual([]);
+      expect(await find.find('internationalization', { wholeWord: true })).toHaveLength(1);
     });
   },
 );

@@ -124,6 +124,8 @@ export interface StackedGlyphRun {
   w: number;
   h: number;
   hyperlink?: HyperlinkTarget;
+  /** The text does not go on from the glyph before (see StackedPlacedGlyph). */
+  afterGap?: true;
 }
 
 type Ctx2D = CanvasRenderingContext2D;
@@ -294,7 +296,7 @@ export function renderStackedText<T extends StackedSegmentStyle>(
   const runs: StackedGlyphRun[] = [];
   const prevAlign = ctx.textAlign;
   const prevBaseline = ctx.textBaseline;
-  const paintGlyph = (g: Measured<T>, axisX: number, cellTop: number, column: number, markerParagraph?: number) => {
+  const paintGlyph = (g: Measured<T> & { afterGap?: true }, axisX: number, cellTop: number, column: number, markerParagraph?: number) => {
     const marker = markerParagraph !== undefined;
     const { style, box } = g;
     if (style.math) {
@@ -306,6 +308,7 @@ export function renderStackedText<T extends StackedSegmentStyle>(
       text: g.text, font: style.font, fontSize: size,
       x: axisX - g.thickness / 2, y: cellTop, w: g.thickness, h: g.advance,
       ...(style.hyperlink ? { hyperlink: style.hyperlink } : {}),
+      ...(g.afterGap ? { afterGap: true } : {}),
     });
     if (style.noFill) return;
     ctx.font = style.font;

@@ -1,3 +1,4 @@
+import { Canvas } from 'skia-canvas';
 import { HEADER_W, HEADER_H } from './renderer.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { XlsxSheetViewer } from './viewer.js';
@@ -519,6 +520,45 @@ describe('XlsxSheetViewer canvas mount', () => {
     engine.scrollHost.dispatch('pointerup', pointerEvent({ clientX: 700, clientY: 500 }));
     expect(viewer.getSelectionContext()?.kind).toBe('range');
     expect(engine.overlayHost.selection.querySelector('[data-xlsx-element-context-outline]')).toBeNull();
+    viewer.destroy();
+  });
+
+  it.each(['main', 'worker'] as const)('selects what a frame without fill surrounds in %s mode', (mode) => {
+    vi.stubGlobal('OffscreenCanvas', Canvas);
+    installDom();
+    const parent = makeContainer();
+    const canvas = makeEl('canvas');
+    parent.appendChild(canvas);
+    const viewer = new XlsxSheetViewer(canvas as unknown as HTMLCanvasElement, { enableElementSelection: true, mode });
+    const engine = (viewer as unknown as { engine: {
+      currentWorksheet: Worksheet; canvasArea: FakeEl; scrollHost: FakeEl;
+    } }).engine;
+    for (const element of [engine.canvasArea, engine.scrollHost]) {
+      element.clientWidth = 800;
+      element.clientHeight = 600;
+    }
+    const chart = worksheetWithChart('Objects');
+    const anchor = chart.charts[0] = { ...chart.charts[0], zOrder: 1 };
+    const frame = {
+      ...anchor, chart: undefined, shapes: [{
+        x: 0, y: 0, w: 1, h: 1, rot: 0, zOrder: 9, strokeColor: '#FF0000', strokeWidth: 9525 * 4,
+        geom: { type: 'preset', name: 'rect' },
+      }],
+    } as unknown as NonNullable<Worksheet['shapeGroups']>[number];
+    const picture = { ...anchor, chart: undefined, imagePath: 'a.png', mimeType: 'image/png' } as unknown as
+      Worksheet['images'][number];
+    const click = () => {
+      engine.scrollHost.dispatch('pointerdown', pointerEvent({ clientX: 100, clientY: 80 }));
+      engine.scrollHost.dispatch('pointerup', pointerEvent({ clientX: 100, clientY: 80 }));
+      const context = viewer.getSelectionContext();
+      return context?.kind === 'element' ? context.elementType : context?.kind;
+    };
+    engine.currentWorksheet = { ...chart, shapeGroups: [frame] };
+    expect(click()).toBe('chart');
+    engine.currentWorksheet = { ...chart, charts: [], images: [picture], shapeGroups: [frame] };
+    expect(click()).toBe('image');
+    engine.currentWorksheet = { ...chart, charts: [], shapeGroups: [frame] };
+    expect(click()).toBe('range');
     viewer.destroy();
   });
 

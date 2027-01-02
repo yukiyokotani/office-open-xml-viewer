@@ -39,16 +39,17 @@ it("carries each term's colour into the matches and the highlights", async () =>
 // and line, and no character for what ends a word between two of them.
 it.each([
   ['a paragraph end', [{}, { source: 1, y: 20 }], true],
-  ['a cell end on the same line', [{}, { source: 1 }], true],
+  ['a paragraph that abuts on the same line', [{}, { source: 1, x: 5 }], false],
   ['a manual line break', [{}, { sourceRunIndex: 2, y: 20 }], true],
   ['a tab', [{}, { sourceRunIndex: 1, inlineContent: 'tab' }, { sourceRunIndex: 2 }], true],
   ['a list label', [{ sourceRunIndex: undefined }, {}], true],
   ['a change of direction', [{ direction: 'ltr' }, { direction: 'rtl' }], true],
   ['a formatting change', [{}, { sourceRunIndex: 1 }], false],
   ['a wrap inside the word', [{}, { y: 20 }], false],
+  ['a wrap at a formatting change', [{}, { sourceRunIndex: 1, y: 20 }], false],
   ['a formatting change on a turned page', [{ transform: 'rotate(90deg)' }, { sourceRunIndex: 1, y: 20, transform: 'rotate(90deg)' }], false],
   ['a formatting change in a turned text box', [{ transform: 'matrix(0.6, 0.8, -0.8, 0.6, 0, 0)' }, { sourceRunIndex: 1, x: 6, y: 8, transform: 'matrix(0.6, 0.8, -0.8, 0.6, 0, 0)' }], false],
-  ['a line break in a turned text box', [{ transform: 'matrix(-1, 0, 0, -1, 0, 0)' }, { sourceRunIndex: 1, y: 20, transform: 'matrix(-1, 0, 0, -1, 0, 0)' }], true],
+  ['a line break in a turned text box', [{ transform: 'matrix(-1, 0, 0, -1, 0, 0)' }, { sourceRunIndex: 2, y: 20, transform: 'matrix(-1, 0, 0, -1, 0, 0)' }], true],
 ] as const)('ends a whole word at %s: %#', async (_seam, seams, ends) => {
   const runs = seams.map((seam, index) => {
     const { source = 0, ...rest } = seam as { source?: number } & Partial<DocxTextRunInfo>;
@@ -58,6 +59,23 @@ it.each([
   });
   const find = new DocxFindController(() => 1, async () => runs);
   expect(await find.find(['total', 'cost'], { wholeWord: true })).toHaveLength(ends ? 2 : 0);
+});
+
+it.each([
+  ['cells', { path: [0, 0, 0, 0] }, { path: [0, 0, 1, 0] }, 0],
+  ['a cell and the paragraph after its table', { path: [0, 0, 0, 0] }, { path: [1] }, 0],
+  ['text boxes', { story: 'textbox', storyInstance: 'a' }, { story: 'textbox', storyInstance: 'b' }, 0],
+  ['paragraphs of one text', { path: [0] }, { path: [1] }, 1],
+] as const)('keeps the words of separate %s when a term joins them', async (_what, first, second, across) => {
+  const source = { story: 'body', storyInstance: 'body', path: [0] } as const;
+  const runs = [
+    textRun('Total', { sourceRunIndex: 0, source: { ...source, ...first } }),
+    textRun('cost', { sourceRunIndex: 0, y: 20, source: { ...source, ...second } }),
+  ];
+  const find = new DocxFindController(() => 1, async () => runs);
+  expect((await find.find(['total', 'cost', 'totalcost'], { wholeWord: true })).map((m) => m.text))
+    .toEqual(['Total', 'cost']);
+  expect(await find.find('totalcost')).toHaveLength(across);
 });
 
 /** One run at x 100, 10px per UTF-16 unit unless `widths` says otherwise,

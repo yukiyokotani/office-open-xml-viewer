@@ -214,7 +214,7 @@ describe('noBreakHyphen (§17.3.3.18) and softHyphen (§17.3.3.29)', () => {
   });
 
   // End-to-end companion: run the exact single-token text a same-formatting
-  // noBreakHyphen merge produces (`text_runs_mergeable`/parser.rs — see the
+  // noBreakHyphen merge produces (`text_runs_mergeable`/parser/run.rs — see the
   // spec's own §17.3.3.18 example, "999-99-9999" split into three <w:r> at
   // the hyphen positions and merged back into one DocRun::Text) through the
   // REAL tokenizer (`buildSegments`, which calls `splitTextForLayout`) and

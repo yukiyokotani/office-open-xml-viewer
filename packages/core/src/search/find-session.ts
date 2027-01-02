@@ -6,6 +6,8 @@ import type { FindMatchesOptions, FindQuery } from './text-index';
  * highlights and one position among them. `findText`, `findNext`, `findPrev`
  * and `clearFind` work on the viewer's default session; `createFindSession`
  * adds a further one, which searches and moves independently of the others.
+ * Pass an array for terms that are navigated and cleared together; create a
+ * session for a search that lives independently.
  *
  * All sessions paint at once: created sessions in the order they were created,
  * the default session above them. Each session keeps its own position, and the
@@ -15,9 +17,10 @@ import type { FindMatchesOptions, FindQuery } from './text-index';
  * `find` waits until the document is completely laid out and returns the whole
  * list. Every session loses its matches and its position, and the query is not
  * run again, when a document is loaded, when a layout is published, when the
- * display of tracked changes changes (DOCX), when `setHiddenSlideMode` enters
- * or leaves `'skip'` (PPTX), and when the viewer is destroyed. The session
- * itself stays usable with the new document; destroying the viewer disposes it.
+ * display of tracked changes changes (DOCX), when `setHiddenSlideMode` (PPTX)
+ * or `setHiddenSheetMode` (XLSX) enters or leaves `'skip'`, and when the viewer
+ * is destroyed. The session itself stays usable with the new document;
+ * destroying the viewer disposes it.
  */
 export interface FindSession<Loc = unknown> {
   /** Replace the session's query, highlight the matches and reset its position.
