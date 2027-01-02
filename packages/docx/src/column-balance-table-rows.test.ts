@@ -146,4 +146,20 @@ describe('table rows over balanced columns', () => {
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 3)).toEqual([3, 2]);
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 0)).toEqual([3, 2]);
   });
+
+  // word-page-table-page-registration, §17.18.77. Two columns of `above`
+  // lines, `below` lines of one column, a table `topPt` below the top margin.
+  it.each([
+    ['stays where the balance above makes room for it', 30, 20, 360, [15, 15], 1],
+    ['leaves the columns balanced without it when it moves on', 8, 46, 0, [4, 4], 2],
+  ])('a margin table at the page end %s', async (_, above, below, topPt, columns, pages) => {
+    const lines = (count: number) => Array.from({ length: count }, (__, index) => words(index, 1)).join('');
+    const wide = floatingTable(`w:vertAnchor="margin" w:horzAnchor="margin" w:tblpX="1" w:tblpY="${topPt * 20 || 1}"`).replaceAll('1600', '9200');
+    const { layout } = await paintedDocument(lines(above - 1) + sectionEnd(2).replace('<w:pPr>', '<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>')
+      .replace('</w:p>', '<w:r><w:t>m</w:t></w:r></w:p>') + lines(below) + wide + words(0, 1), { section: '<w:type w:val="continuous"/>' });
+    const inColumn = (column: number) => layout.pages[0]!.layers.body.slice(0, above)
+      .filter(({ flowDomainId }) => flowDomainId.endsWith(`column:${column}`)).length;
+    expect([inColumn(0), inColumn(1)]).toEqual(columns);
+    expect(layout.pages.length).toBe(pages);
+  });
 });

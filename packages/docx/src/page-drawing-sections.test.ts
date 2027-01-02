@@ -78,6 +78,26 @@ describe('a page drawing anchored in a section that starts on the page', () => {
     expect(beside(starts, 255)).toEqual([[72, 255], [72, 255], [72, 255]]);
   });
 
+  // word-later-anchor-earlier-line-wrap: six lines, and the drawing 72pt above
+  // its anchor below them.
+  it.each([
+    ['a larger left margin', 3400, 'margin', 255], ['the same margins', 1440, 'margin', 157],
+    ['the same margins, placed from the column', 1440, 'column', 157],
+  ] as const)('is wrapped by the section above when its anchor places it there: %s', async (_, above, from, expected) => {
+    const { starts, layout } = await lines(Array.from({ length: 6 }, (__, index) => words(index, 1)).join('') + ended(section(above))
+      + words(100, 1, drawing(from, -84, 'paragraph')) + words(101, 1) + ended(section(1440)));
+    const drawings = layout.pages[0]!.layers.body.flatMap((node) => node.kind === 'paragraph' ? node.drawings : []);
+    expect(drawings.map(({ flowBounds }) => [flowBounds.xPt, flowBounds.yPt])).toEqual([[expected - 85, 72]]);
+    expect(starts.map(([x]) => x)).toEqual([expected, expected, expected, expected, expected, expected, 72, 72]);
+  });
+
+  it('is wrapped by the first column when it is placed from its anchor in the second', async () => {
+    const { runs, starts } = await lines(words(0, 20) + ended(section(1440))
+      + words(100, 180) + words(280, 90, drawing('margin', -24, 'paragraph')) + ended(section(1440, 2)));
+    expect(runs.find(({ text }) => text.includes('w280'))!.x).toBeGreaterThan(310);
+    expect(starts.filter(([x]) => x === 157).length).toBeGreaterThanOrEqual(6);
+  });
+
   it('takes the column of its own section', async () => {
     const { starts } = await lines(words(0, 20) + ended(section(3400))
       + words(100, 90) + words(190, 90, drawing('column', 72)) + ended(section(1440)));

@@ -1472,6 +1472,9 @@ type PlacedHostDrawing = Readonly<{
   occurrenceId: string;
   paragraphSource: SourceRef;
   flowDomainId: string;
+  /** The flow domain that its exclusion is registered in: its own, or the
+   * first one of the page where it stands over the text of another. */
+  registeredIn: string;
   carry: CarriedHostAnchor;
 }>;
 
@@ -1656,6 +1659,17 @@ function* paginateBodyPassSteps(
   const balanceTargetFor = (target: BodyPaginationState): number | null => {
     const planned = balances.get(target.flow.section.sectionOccurrenceId);
     return planned?.pageIndex === target.flow.pageIndex ? planned.targetPt : null;
+  };
+  /** Whether the columns above `incoming` are balanced. */
+  const balancedBefore = (incoming: PageSectionRegionInput | undefined): boolean => (
+    owners.get(incoming?.sectionOccurrenceId ?? '')?.startType === 'continuous');
+  /** The sections of the live page whose columns are still to be balanced. */
+  const unbalancedRegions = (): readonly PageSectionRegionInput[] => {
+    if (!settlesBalances) return [];
+    const regions = state.pages.at(-1)?.accumulator.sectionRegions ?? [];
+    return regions.filter(({ sectionOccurrenceId, section, columnIndexes }, index) => (
+      section.columns.length > 1 && (columnIndexes?.length ?? section.columns.length) === section.columns.length
+      && !balances.has(sectionOccurrenceId) && balancedBefore(regions[index + 1])));
   };
   state = setBodyBalanceTarget(state, balanceTargetFor(state));
   const factory = transitionFactory(owners, reserveForOpening);
@@ -2063,6 +2077,8 @@ function* paginateBodyPassSteps(
   // page, so a page is laid out at most twice per such table on it, plus
   // twice. Only the live page is read, so closed pages never change. A layout
   // that holds pins and fails is repeated without any (dropPageTablePins).
+  // No table is released while columns on the page are still to be balanced:
+  // that makes room.
   const placedTables = pagePlacedTables(input);
   const pageTables = {
     page: -1,
@@ -2084,16 +2100,27 @@ function* paginateBodyPassSteps(
     }
     return pageTables;
   };
+  /** The columns of the live page were balanced around a table that leaves it:
+   * they are balanced again without it. */
+  const forgetPageBalances = (): void => {
+    if (!settlesBalances) return;
+    const regions = state.pages.at(-1)!.accumulator.sectionRegions;
+    regions.forEach(({ sectionOccurrenceId }, index) => {
+      if (balancedBefore(regions[index + 1])) balances.delete(sectionOccurrenceId);
+    });
+  };
   const dropPageTablePins = (): boolean => {
     const tables = pageTablesOf(state.flow.pageIndex);
     if (tables.pins.size === 0 || tables.dropped) return false;
     tables.pins.clear();
+    forgetPageBalances();
     tables.dropped = true;
     return true;
   };
   const releasePageTable = (key: string): never => {
     pageTables.pins.delete(key);
     pageTables.released = key;
+    forgetPageBalances();
     throw new PinnedTablePageReplay();
   };
   /** The page-placed table that the flow just placed. */
@@ -2141,7 +2168,8 @@ function* paginateBodyPassSteps(
   /** Before the live page closes: releases the last pinned table that the flow
    * did not reach on it. */
   const settlePageTablesBeforePageClose = (): void => {
-    if (pageTables.page !== state.flow.pageIndex) return;
+    if (pageTables.page !== state.flow.pageIndex || pageTables.pins.size === 0) return;
+    if (unbalancedRegions().length > 0) return;
     const last = [...pageTables.pins].filter(([key]) => !pageTables.reached.has(key))
       .sort(([, left], [, right]) => right.sourceIndex - left.sourceIndex)[0];
     if (last) releasePageTable(last[0]);
@@ -2244,10 +2272,10 @@ function* paginateBodyPassSteps(
   const hostAnchorsDeferredHere = (source: SourceRef): readonly string[] => (
     hostDrawings.page !== state.flow.pageIndex || hostDrawings.deferred.size === 0 ? []
       : [...hostDrawings.deferred].filter(([, paragraph]) => sourceKey(paragraph) === sourceKey(source)).map(([key]) => key));
-  /** The drawings pinned in the column that `at` is in, as page-start anchors. */
+  /** The pinned drawings registered in the column that `at` is in, as page-start anchors. */
   const hostDrawingAnchorsAt = (at: BodyAcquisitionLocation): PageStartAnchors => (
     hostDrawings.page !== at.pageIndex ? []
-      : [...hostDrawings.pins.values()].filter((pin) => pin.flowDomainId === at.flowDomainId)
+      : [...hostDrawings.pins.values()].filter((pin) => pin.registeredIn === at.flowDomainId)
         .map(({ occurrenceId, paragraphSource, carry }) => Object.freeze({
           kind: 'host-drawing' as const, occurrenceId, paragraphSource, carry,
         }))
@@ -2298,7 +2326,9 @@ function* paginateBodyPassSteps(
     }
     // A pin that ended shaped this layout: the next one finds the places.
     if (!changed) {
-      for (const drawing of hostDrawingsOverEarlierLines(nodes)) {
+      const horizontal = state.pages.at(-1)!.accumulator.sectionRegions
+        .every(({ section }) => sectionWritingMode(section) === 'horizontal-tb');
+      for (const drawing of hostDrawingsOverEarlierLines(nodes, horizontal)) {
         const key = drawing.occurrenceId;
         if (pins.has(key) || lost.has(key) || deferred.has(key)) continue;
         pins.set(key, drawing);
@@ -2326,7 +2356,8 @@ function* paginateBodyPassSteps(
    * page depends on it, so the page is laid out again from its start with the
    * target. One boundary is settled per layout, in source order: the sections
    * after it then lie where the balanced columns leave them. A section is
-   * balanced once, so the page ends after at most one layout per boundary. */
+   * balanced once, and again after each table released on the page, so the page
+   * ends after at most one layout per boundary and released table. */
   const settleBalanceBeforePageClose = (): void => {
     if (!settlesBalances) return;
     const { accumulator } = state.pages.at(-1)!;
@@ -2336,7 +2367,7 @@ function* paginateBodyPassSteps(
       const { sectionOccurrenceId, section } = regions[index]!;
       const incoming = regions[index + 1]!.sectionOccurrenceId;
       if (section.columns.length < 2 || balances.has(sectionOccurrenceId)
-        || owners.get(incoming)?.startType !== 'continuous') continue;
+        || !balancedBefore(regions[index + 1])) continue;
       page ??= finalizeLayoutPage(accumulator, CLOSED_PAGE_NUMBER, false);
       const target = continuousBalanceTarget(input, { layout: { pages: [page], diagnostics: [] }, allocations },
         { outgoingSectionOccurrenceId: sectionOccurrenceId, incomingSectionOccurrenceId: incoming });
@@ -7640,7 +7671,7 @@ function layoutBandStory(
     const story = layoutWith(request);
     const settled = displayedExtentMode !== 'mode15' ? [] : hostDrawingsOverEarlierLines(story.blocks.filter(
       (block): block is ParagraphLayout => block.kind === 'paragraph' && block.ordinaryFlow,
-    ));
+    ), false);
     return settled.length === 0 ? story : layoutWith({
       ...request,
       settledDrawings: settled.map(({ occurrenceId, carry }) => ({
@@ -8677,7 +8708,11 @@ function pageStartAnchorsIdentity(anchors: PageStartAnchors): string {
  * first line could not be placed there. Each carries the geometry resolved in
  * this layout of the page (its first placement).
  */
-function hostDrawingsOverEarlierLines(nodes: readonly ParagraphLayout[]): PlacedHostDrawing[] {
+function hostDrawingsOverEarlierLines(
+  nodes: readonly ParagraphLayout[],
+  /** All columns of `nodes` share one coordinate space. */
+  crossesColumns: boolean,
+): PlacedHostDrawing[] {
   const found: PlacedHostDrawing[] = [];
   if (!nodes.some((node) => node.drawings.length > 0)) return found;
   // Exclusions of drawings anchored in earlier paragraphs of this page, with
@@ -8685,16 +8720,18 @@ function hostDrawingsOverEarlierLines(nodes: readonly ParagraphLayout[]): Placed
   const earlier: Array<Readonly<{ paragraphTopPt: number; bounds: LayoutRect }>> = [];
   // Line bands of the paragraphs already laid out on this page: a carry
   // that meets none of them cannot change the page.
-  const earlierBands: Array<Readonly<{ topPt: number; bottomPt: number }>> = [];
+  const earlierBands: Array<Readonly<{ topPt: number; bottomPt: number; node: ParagraphLayout }>> = [];
   for (const node of nodes) {
     const bands = node.lines.length > 0
       ? node.lines.map((line) => Object.freeze({
         topPt: line.bounds.yPt,
         bottomPt: line.bounds.yPt + line.bounds.heightPt,
+        node,
       }))
       : [Object.freeze({
         topPt: node.flowBounds.yPt,
         bottomPt: node.flowBounds.yPt + node.flowBounds.heightPt,
+        node,
       })];
     if (node.drawings.length === 0) {
       earlierBands.push(...bands);
@@ -8767,13 +8804,24 @@ function hostDrawingsOverEarlierLines(nodes: readonly ParagraphLayout[]): Placed
           ? {} : { anchorLineExemptTopPt: exclusion.anchorLineExemptTopPt }),
       });
       // The line check's own predicate, so a carry is kept exactly when it
-      // can change an earlier line.
+      // can change an earlier line. The text of another column or section of
+      // the page counts where the drawing stands over it.
       const meets = createFloatLineBandPredicate(carriedFloatRect(carry));
-      if (!earlierBands.some((band) => meets(band.topPt, band.bottomPt - band.topPt))) continue;
+      const { xPt, widthPt } = exclusion.bounds;
+      let own = false;
+      let other = false;
+      for (const { topPt: bandTopPt, bottomPt, node: { flowDomainId, flowBounds, ordinaryFlow } } of earlierBands) {
+        if (!meets(bandTopPt, bottomPt - bandTopPt)) continue;
+        if (flowDomainId === node.flowDomainId) own = true;
+        else if (ordinaryFlow && crossesColumns && flowBounds.xPt < xPt + widthPt
+          && flowBounds.xPt + flowBounds.widthPt > xPt) other = true;
+      }
+      if (!own && !other) continue;
       const occurrenceId = acquisitionIds.get(collision.occurrenceId);
       if (occurrenceId === undefined) continue;
       found.push(Object.freeze({
-        occurrenceId, paragraphSource: node.source, flowDomainId: node.flowDomainId, carry,
+        occurrenceId, paragraphSource: node.source, flowDomainId: node.flowDomainId,
+        registeredIn: other ? nodes[0]!.flowDomainId : node.flowDomainId, carry,
       }));
     }
     pending();
