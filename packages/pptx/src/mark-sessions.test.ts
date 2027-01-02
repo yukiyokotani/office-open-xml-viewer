@@ -121,7 +121,7 @@ describe.each([
     const { viewer } = await open();
     const malformed = [null, 5, {}, { slideId: 256 }, { slideId: {}, shapeId: '7' }, { slideId: 256, shapeId: null },
       { slideId: 256, shapeId: '7', cell: 5 }, { slideId: 256, shapeId: '7', cell: {} }, { slideId: 256, shapeId: '7', quote: 5 },
-      { slideId: 256, shapeId: '7', quote: { text: null } }] as unknown as PptxPlace[];
+      { slideId: 256, shapeId: '7', quote: '' }, { slideId: 256, shapeId: '7', quote: { text: null } }] as unknown as PptxPlace[];
     const found = await viewer.createMarkSession().show([...malformed, place(0)]);
     expect(found.map(({ status }) => status)).toEqual([...malformed.map(() => 'not-found'), 'shown']);
   });

@@ -1,0 +1,261 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { XlsxSheetViewer, XlsxViewer } from './viewer.js';
+import { GridGeometry } from './internal/grid-geometry.js';
+import { selectionAreaReference, selectionStateFromReference, type XlsxPlace, type XlsxRangeSelectionContext } from './selection.js';
+import type { Worksheet } from './types.js';
+import { installDom, makeContainer, makeEl, type FakeEl } from './viewer-destroy-test-dom.js';
+import { XlsxWorkbook, loadXlsxSheetSource, xlsxCellDisplayTexts } from './workbook.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const findHighlightColors = { match: 'plain', active: 'active' };
+
+interface Specimen { hidden?: readonly string[]; names?: readonly string[]; change?(sheets: Worksheet[]): void }
+
+/** Sheets with 'alpha beta' in A1, a merged cell C3:D5 and a hidden row 8. */
+function workbook({ hidden = [], names = ['One', 'Two', 'Three'], change }: Specimen = {}) {
+  const sheets = names.map((name) => ({
+    name, colWidths: {}, rowHeights: { 8: 0 }, defaultColWidth: 8, defaultRowHeight: 15,
+    mergeCells: [{ top: 3, left: 3, bottom: 5, right: 4 }],
+    freezeRows: 0, freezeCols: 0, conditionalFormats: [], charts: [], images: [], shapeGroups: [],
+    rows: [{ index: 1, cells: [{ row: 1, col: 1, value: { type: 'text', text: 'alpha beta' } }] }],
+  }) as unknown as Worksheet);
+  change?.(sheets);
+  const read = vi.fn(async (sheet: number) => ({ worksheet: sheets[sheet], release: vi.fn() }));
+  return {
+    read,
+    workbook: {
+      mode: 'main', sheetNames: names, sheetCount: names.length, tabColors: [],
+      isHidden: (sheet: number) => hidden.includes(names[sheet]),
+      acquireWorksheetLease: read,
+      acquireWorksheetPreviewLease: async (sheet: number) => ({
+        worksheet: sheets[sheet], release: vi.fn(), partial: false, completion: Promise.resolve(sheets[sheet]),
+      }),
+      retainWorksheetReference: async () => vi.fn(),
+      [xlsxCellDisplayTexts]: () => (cell: { value: { text: string } }) => ({ text: cell.value.text }),
+      destroy: vi.fn(),
+    } as unknown as XlsxWorkbook,
+  };
+}
+
+const at = (ref: string, sheet = 'One'): XlsxPlace => ({ sheet, ref });
+
+describe.each(['XlsxViewer', 'XlsxSheetViewer'] as const)('mark sessions in %s', (name) => {
+  async function open(specimen?: Specimen) {
+    installDom();
+    vi.stubGlobal('DOMRect', class { constructor(readonly x: number, readonly y: number, readonly width: number, readonly height: number) {} });
+    const canvas = makeEl('canvas');
+    makeContainer().appendChild(canvas);
+    const viewer = name === 'XlsxViewer'
+      ? new XlsxViewer(makeContainer() as unknown as HTMLElement, { findHighlightColors })
+      : new XlsxSheetViewer(canvas as unknown as HTMLCanvasElement, { findHighlightColors });
+    const engine = ((viewer as unknown as { engine?: unknown }).engine ?? viewer) as Record<string, unknown> & {
+      setBandHidden(axis: 'row' | 'col', index: number, hidden: boolean): void;
+      finder: { host: { overlayHost: { find: FakeEl } } };
+    };
+    for (const method of [
+      'updateSelectionOverlay', 'buildCommentMap', 'buildHyperlinkMap', 'buildOutline', 'layoutGutters',
+    ]) engine[method] = vi.fn();
+    engine.renderCurrentSheet = vi.fn(async () => {
+      engine.firstPreviewRender = false;
+      engine.committedFrameCount = Number(engine.committedFrameCount) + 1;
+    });
+    engine.scheduleRender = vi.fn();
+    for (const element of [engine.canvasArea, engine.scrollHost] as FakeEl[]) {
+      element.clientWidth = 800;
+      element.clientHeight = 600;
+      element.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 });
+    }
+    let read!: ReturnType<typeof workbook>['read'];
+    const load = async () => {
+      const made = workbook(specimen);
+      read = made.read;
+      vi.spyOn(XlsxWorkbook, loadXlsxSheetSource).mockResolvedValue(made.workbook);
+      await viewer.load(new ArrayBuffer(0));
+    };
+    await load();
+    return {
+      viewer: viewer as XlsxViewer, engine, load, read: () => read,
+      boxes: () => engine.finder.host.overlayHost.find.children.map((box) => box.style.background),
+    };
+  }
+
+  it('paints the marks beside find and reports every one in the order given', async () => {
+    const { viewer, boxes, read } = await open();
+    const session = viewer.createMarkSession();
+    expect(read()).not.toHaveBeenCalled();
+    const marks = [
+      { place: at('B2:D2'), color: 'red' }, at('$a$1'), { place: at('A1'), color: null }, at('D4'), at('C2:C3'), at('A8'), at('7:9'),
+      at('B:D', 'Three'), at('A1', 'one'), at('A0'), at('Z99999'), at('A1:B2:C3'), at('XFE1'), at('B9000'),
+    ];
+    const found = await session.show(marks);
+    expect(found.map(({ markIndex }) => markIndex)).toEqual(marks.map((_, index) => index));
+    expect(found.map(({ status, location }) => [status, location && `${location.sheet}!${location.ref}`])).toEqual([
+      ['shown', '0!B2'], ['shown', '0!A1'], ['shown', '0!A1'],
+      // A merged cell is marked as a whole.
+      ['shown', '0!C3'], ['shown', '0!C2'],
+      // Hidden, and partly hidden.
+      ['not-drawn', undefined], ['shown', '0!A7'], ['shown', '2!B1'],
+      ['not-found', undefined], ['not-found', undefined], ['not-drawn', undefined], ['not-found', undefined], ['not-found', undefined],
+      // Beyond what the grid scrolls over.
+      ['not-drawn', undefined],
+    ]);
+    expect(found[3]).toEqual({
+      markIndex: 3, place: at('D4'), status: 'shown', location: { sheet: 0, sheetName: 'One', ref: 'C3', row: 3, col: 3 },
+    });
+    expect(boxes()).toEqual(['red', 'plain', 'plain', 'plain', 'plain']);
+    // Only the sheets that the marks name are read, each once.
+    expect(read().mock.calls.map(([sheet]) => sheet)).toEqual([0, 2]);
+    await viewer.findText('alpha');
+    expect(boxes()).toHaveLength(6);
+    expect(await session.show([])).toEqual([]);
+    expect(boxes()).toEqual(['plain']);
+  });
+
+  it('boxes the cells of a mark, merged ones as a whole', async () => {
+    const { viewer, engine } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([at('D4'), at('C3:D5'), at('C2'), at('B3:C3')]);
+    const [merged, same, above, partly] = [0, 1, 2, 3].map((index) => session.getClientRects(index));
+    expect(merged).toEqual(same);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].y).toBe(above[0].y + above[0].height);
+    expect(merged[0]).toMatchObject({ x: above[0].x, width: above[0].width * 2, height: above[0].height * 3 });
+    expect(partly[0].width).toBe(above[0].width * 3);
+    const box = engine.finder.host.overlayHost.find.children[0].style;
+    expect(box.cssText).toContain(`left:${merged[0].x}px;top:${merged[0].y}px;width:${merged[0].width}px;height:${merged[0].height}px;`);
+    expect([box.borderTop, box.borderRight, box.borderBottom, box.borderLeft]).toEqual(Array(4).fill('2px solid plain'));
+  });
+
+  it('shares one active match with find', async () => {
+    const { viewer, boxes } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([{ place: at('A1'), color: null }, { place: at('B2'), color: 'red' }, at('A8')]);
+    await viewer.findText('alpha');
+    expect(await session.reveal(1)).toMatchObject({ status: 'shown', markIndex: 1 });
+    expect(boxes()).toEqual(['plain', 'active']);
+    expect(await session.reveal(2)).toMatchObject({ status: 'not-drawn' });
+    expect(boxes()).toEqual(['plain', 'active']);
+    await viewer.findNext();
+    expect(boxes()).toEqual(['red', 'active']);
+    // Never painted, also when it is the active one.
+    await session.reveal(0);
+    expect(boxes()).toEqual(['red', 'plain']);
+    expect(await session.reveal(3)).toBeNull();
+  });
+
+  it('brings a mark on another sheet into view', async () => {
+    const { viewer, boxes } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([at('T60:U61', 'Two')]);
+    expect(boxes()).toEqual([]);
+    expect(session.getClientRects(0)).toEqual([]);
+    expect(await session.reveal(0)).toMatchObject({ status: 'shown', location: { sheet: 1, ref: 'T60' } });
+    expect(viewer.sheetIndex).toBe(1);
+    expect(boxes()).toEqual(['active']);
+    const [{ x, y, width, height }] = session.getClientRects(0);
+    expect([x > 50, y > 20, x + width <= 800, y + height <= 600]).toEqual([true, true, true, true]);
+  });
+
+  it('marks what find and a selection name', async () => {
+    const { viewer, boxes } = await open();
+    const [match] = await viewer.findText('beta');
+    expect(match.place).toEqual(at('A1'));
+    viewer.clearFind();
+    viewer.setSelection('B2:C3');
+    const context = viewer.getSelectionContext();
+    expect(context).toMatchObject({ kind: 'range', places: [at('B2:C3')] });
+    const session = viewer.createMarkSession();
+    await session.show([match.place!, ...(context as XlsxRangeSelectionContext).places]);
+    expect(boxes()).toEqual(['plain', 'plain']);
+  });
+
+  it('follows rows that the viewer hides', async () => {
+    const { viewer, engine, boxes } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([at('A2'), at('A1:A2')]);
+    const hide = (hidden: boolean) => {
+      engine.setBandHidden('row', 2, hidden);
+      GridGeometry.invalidate(engine.currentWorksheet as Worksheet);
+    };
+    hide(true);
+    expect(await session.reveal(0)).toMatchObject({ status: 'not-drawn' });
+    expect(boxes()).toEqual(['plain']);
+    expect(session.getClientRects(0)).toEqual([]);
+    hide(false);
+    expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
+  });
+
+  it('keeps the marks while hidden sheets are left out', async () => {
+    const { viewer, boxes } = await open({ hidden: ['One', 'Two'] });
+    const session = viewer.createMarkSession();
+    expect((await session.show([at('A1', 'Two'), at('A1', 'Three'), at('A1')])).map(({ status }) => status)).toEqual(Array(3).fill('shown'));
+    expect(boxes()).toEqual(['plain']);
+    await viewer.setHiddenSheetMode('skip');
+    expect(viewer.sheetIndex).toBe(2);
+    expect(boxes()).toEqual(['plain']);
+    expect(await session.reveal(0)).toMatchObject({ status: 'not-drawn' });
+    expect(viewer.sheetIndex).toBe(2);
+    expect((await session.show([at('A1')]))[0]).toEqual({ markIndex: 0, place: at('A1'), status: 'not-drawn' });
+    await viewer.setHiddenSheetMode('show');
+    expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
+    expect(viewer.sheetIndex).toBe(0);
+  });
+
+  it('finds the other places beside malformed ones', async () => {
+    const { viewer } = await open({ names: ['One', 'Same', 'Same', 'Chart'], change: (sheets) => { sheets[3].isChartSheet = true; } });
+    const malformed = [null, 5, {}, { sheet: 'One' }, { ref: 'A1' }, { sheet: 'One', ref: 5 }, { sheet: null, ref: 'A1' }, at('A1', 'Chart')];
+    const found = await viewer.createMarkSession().show([...malformed as XlsxPlace[], at('A1', 'Same'), at('A1')]);
+    expect(found.map(({ status }) => status)).toEqual([...malformed.map(() => 'not-found'), 'ambiguous', 'shown']);
+  });
+
+  it('answers only the last call', async () => {
+    const { viewer, boxes, load } = await open();
+    const session = viewer.createMarkSession();
+    const replaced = session.show([at('A1')]);
+    const last = session.show([at('B1'), at('C1', 'Two')]);
+    expect(await replaced).toEqual([]);
+    expect(await last).toHaveLength(2);
+    const earlier = session.reveal(1);
+    expect(await session.reveal(0)).toMatchObject({ location: { ref: 'B1' } });
+    expect(await earlier).toBeNull();
+    expect(viewer.sheetIndex).toBe(0);
+    const moved = session.reveal(1);
+    await viewer.findText('alpha');
+    await viewer.findNext();
+    expect(await moved).toBeNull();
+    viewer.clearFind();
+
+    const dropped = session.show([at('A1')]);
+    await load();
+    expect(await dropped).toEqual([]);
+    expect(boxes()).toEqual([]);
+    expect(await session.reveal(0)).toBeNull();
+    await session.show([at('A1')]);
+    session.clear();
+    expect(boxes()).toEqual([]);
+    await session.show([at('A1')]);
+    session.dispose();
+    expect([boxes(), await session.show([at('A1')]), await session.reveal(0), session.getClientRects(0)]).toEqual([[], [], null, []]);
+    const other = viewer.createMarkSession();
+    await other.show([at('A1')]);
+    viewer.destroy();
+    expect([await other.show([at('A1')]), await other.reveal(0), other.getClientRects(0)]).toEqual([[], null, []]);
+  });
+
+  it('rejects when a sheet cannot be read, and looks it up again', async () => {
+    const { viewer, read } = await open();
+    const session = viewer.createMarkSession();
+    read().mockRejectedValueOnce(new Error('broken'));
+    await expect(session.show([at('A1')])).rejects.toThrow('broken');
+    expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
+  });
+});
+
+it.each(['B7', 'B2:D9', '2:4', '3:3', 'B:D', 'AA:AA', '1:1048576'])('names the area %s as it reads it', (ref) => {
+  expect(selectionAreaReference(selectionStateFromReference(ref)!.areas[0])).toBe(ref);
+});
+it('names a whole sheet', () => expect(selectionAreaReference({ kind: 'sheet' })).toBe('1:1048576'));

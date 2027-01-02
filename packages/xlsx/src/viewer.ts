@@ -8,10 +8,11 @@ import {
   prepareXlsxViewerRowHeights,
   releaseXlsxViewerProjection,
   retainXlsxViewerFonts,
+  acquireXlsxWorksheet,
 } from './workbook.js';
 import type { LoadOptions } from './workbook.js';
 import type { ViewportRange, Worksheet, XlsxChromeColors, XlsxComment } from './types.js';
-import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
+import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, MarkSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
 import { nextVisibleIndex, resolveVisibleIndex, countVisible, anchoredZoomOffset, openExternalHyperlink, nextZoomStep, prevZoomStep, fitScale } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
@@ -44,6 +45,7 @@ import type {
   XlsxElementContext,
   XlsxSelectionInput,
   XlsxSelectionState,
+  XlsxPlace,
 } from './selection.js';
 import {
   hitTestXlsxElementContext,
@@ -79,7 +81,8 @@ import {
   createCommentMap,
 } from './internal/viewer/comment-popup.js';
 import type { OutlineAxis } from './outline.js';
-import { GridGeometry } from './internal/grid-geometry.js';
+import { GridGeometry, type GridAxisGeometry } from './internal/grid-geometry.js';
+import type { CellBounds } from './internal/viewer/area-fragments.js';
 import {
   SheetAcquisition,
   SheetRenderDispatcher,
@@ -949,6 +952,7 @@ class XlsxViewerEngine implements ZoomableViewer {
     this.finder = new FindAdapter({
       ownerDocument: this.hostDocument,
       overlayHost: this.overlayHost,
+      canvasArea: this.canvasArea,
       workbook: () => this.wb,
       sheetCount: () => this.sheetCount,
       worksheet: () => this.currentWorksheet,
@@ -960,7 +964,11 @@ class XlsxViewerEngine implements ZoomableViewer {
       highlightColors: () => this.opts.findHighlightColors,
       cellRect: (row, col) => this._cellRect(row, col),
       screenX: (x, w) => this.screenX(x, w),
+      scrollOffset: () => this.displayedViewportOffset(),
       goToSheet: (index, signal) => this.navigateToSheet(index, signal),
+      withSheet: (index, read) => this.withSheetView(index, read),
+      reachable: (ws, area) => this.canReach(ws, area),
+      revealCells: (index, area, signal) => this.revealCells(index, area, signal),
       reportError: (error) => this._reportRenderError(error),
       scrollCellIntoView: (row, col) => this._scrollCellIntoView(row, col),
     });
@@ -2135,10 +2143,11 @@ class XlsxViewerEngine implements ZoomableViewer {
    * Entering `'skip'` while on a hidden sheet advances to the nearest visible.
    * Entering or leaving `'skip'` changes which sheets find may match, so it
    * clears every search (matches and highlights); call {@link findText} again.
+   * Marks stay, and are drawn on the sheets that are shown.
    */
   async setHiddenSheetMode(mode: HiddenSheetMode): Promise<void> {
     // Find leaves hidden sheets out in 'skip' only, as PPTX does with slides.
-    if ((this._hiddenSheetMode === 'skip') !== (mode === 'skip')) this.finder.invalidate();
+    if ((this._hiddenSheetMode === 'skip') !== (mode === 'skip')) this.finder.invalidate(false);
     this._hiddenSheetMode = mode;
     this.finder.updateOverlay();
     this.buildTabs();
@@ -2206,7 +2215,7 @@ class XlsxViewerEngine implements ZoomableViewer {
   async findText(
     query: FindQuery,
     opts: FindMatchesOptions = {},
-  ): Promise<FindMatch<XlsxMatchLocation>[]> {
+  ): Promise<FindMatch<XlsxMatchLocation, XlsxPlace>[]> {
     return this.finder.find(query, opts);
   }
 
@@ -2220,13 +2229,13 @@ class XlsxViewerEngine implements ZoomableViewer {
    * still resolves `null`, but leaves that sheet shown. Call {@link findText}
    * first.
    */
-  async findNext(): Promise<FindMatch<XlsxMatchLocation> | null> {
+  async findNext(): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null> {
     return this.finder.next();
   }
 
   /** IX2 — move to the previous match (wrap-around). Resolves like
    *  {@link findNext}, including `null` for a cancelled activation. */
-  async findPrev(): Promise<FindMatch<XlsxMatchLocation> | null> {
+  async findPrev(): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null> {
     return this.finder.prev();
   }
 
@@ -2237,8 +2246,57 @@ class XlsxViewerEngine implements ZoomableViewer {
 
   /** Create a further search beside {@link findText}, with its own query,
    *  matches, highlights and position (see {@link FindSession}). */
-  createFindSession(): FindSession<XlsxMatchLocation> {
+  createFindSession(): FindSession<XlsxMatchLocation, XlsxPlace> {
     return this.finder.createSession();
+  }
+
+  /** Create a list of marks: cells of the workbook that the application names
+   *  and this viewer highlights, with their own position beside
+   *  {@link findText} (see {@link MarkSession}). */
+  createMarkSession(): MarkSession<XlsxPlace, XlsxMatchLocation> {
+    return this.finder.createMarkSession();
+  }
+
+  /** Run `read` with a sheet as this viewer shows it: with its resized and
+   *  hidden rows and columns. */
+  private async withSheetView<T>(index: number, read: (worksheet: Worksheet) => T): Promise<T> {
+    const lease = await acquireXlsxWorksheet(this.workbook, index);
+    try {
+      const view = this.createVisibleSheetView(lease.worksheet);
+      this.viewEdits.restoreSheetViewState(index, view);
+      return read(view);
+    } finally {
+      lease.release();
+    }
+  }
+
+  /** Whether scrolling can show any of the cells: not those that are hidden, or
+   *  that begin beyond what the grid scrolls over. */
+  private canReach(ws: Worksheet, { top, left, bottom, right }: CellBounds): boolean {
+    const geometry = getGridGeometryForWorksheet(ws);
+    const { maxRow, maxCol } = worksheetContentBounds(ws, this.gridExtent, geometry);
+    const extent = geometry.logicalContentExtent(
+      maxRow + this.gridExtent.marginRows, maxCol + this.gridExtent.marginCols, 0, 0);
+    const shows = (axis: GridAxisGeometry, first: number, last: number, end: number) =>
+      axis.offsetOf(first) < Math.min(end, axis.offsetOf(last + 1));
+    const { scale } = this.viewport;
+    return shows(geometry.row, top, bottom, Math.max(extent.height, this.canvasArea.clientHeight / scale - HEADER_H))
+      && shows(geometry.col, left, right, Math.max(extent.width, this.canvasArea.clientWidth / scale - HEADER_W));
+  }
+
+  private async revealCells(index: number, { top, left, bottom, right }: CellBounds, signal: AbortSignal): Promise<void> {
+    if (index !== this.currentSheet || !this.currentWorksheet) await this.navigateToSheet(index, signal);
+    if (this.previewCompletion && !signal.aborted) await this.previewCompletion;
+    if (signal.aborted || !this.currentWorksheet) return;
+    const { row, col } = getGridGeometryForWorksheet(this.currentWorksheet);
+    const firstShown = (axis: GridAxisGeometry, band: number) => axis.indexAt(axis.offsetOf(band)).index;
+    const lastShown = (axis: GridAxisGeometry, band: number) => axis.indexAt(axis.offsetOf(band + 1) - 0.01).index;
+    // The far end first: the start stays in view where not all of them fit.
+    this._scrollCellIntoView(lastShown(row, bottom), lastShown(col, right));
+    this._scrollCellIntoView(firstShown(row, top), firstShown(col, left));
+    await this.renderCurrentSheet();
+    this.updateSelectionOverlay();
+    this.emitViewportChange();
   }
 
   /**
@@ -3058,14 +3116,14 @@ export class XlsxSheetViewer implements ZoomableViewer {
   async findText(
     query: FindQuery,
     options?: FindMatchesOptions,
-  ): Promise<FindMatch<XlsxMatchLocation>[]> {
+  ): Promise<FindMatch<XlsxMatchLocation, XlsxPlace>[]> {
     this.assertOpen();
     const matches = await this.engine.findText(query, options);
     this.assertOpen();
     return matches;
   }
 
-  async findNext(): Promise<FindMatch<XlsxMatchLocation> | null> {
+  async findNext(): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null> {
     this.assertOpen();
     const match = await this.engine.findNext();
     this.assertOpen();
@@ -3073,7 +3131,7 @@ export class XlsxSheetViewer implements ZoomableViewer {
     return match;
   }
 
-  async findPrev(): Promise<FindMatch<XlsxMatchLocation> | null> {
+  async findPrev(): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null> {
     this.assertOpen();
     const match = await this.engine.findPrev();
     this.assertOpen();
@@ -3085,12 +3143,12 @@ export class XlsxSheetViewer implements ZoomableViewer {
 
   /** Create a further search beside {@link findText}, with its own query,
    *  matches, highlights and position (see {@link FindSession}). */
-  createFindSession(): FindSession<XlsxMatchLocation> {
+  createFindSession(): FindSession<XlsxMatchLocation, XlsxPlace> {
     this.assertOpen();
     const session = this.engine.createFindSession();
     const moved = async (
-      move: Promise<FindMatch<XlsxMatchLocation> | null>,
-    ): Promise<FindMatch<XlsxMatchLocation> | null> => {
+      move: Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null>,
+    ): Promise<FindMatch<XlsxMatchLocation, XlsxPlace> | null> => {
       const match = await move;
       if (!this.destroyed) this.captureSnapshot();
       return match;
@@ -3099,6 +3157,22 @@ export class XlsxSheetViewer implements ZoomableViewer {
       ...session,
       next: () => moved(session.next()),
       prev: () => moved(session.prev()),
+    };
+  }
+
+  /** Create a list of marks: cells of the workbook that the application names
+   *  and this viewer highlights, with their own position beside
+   *  {@link findText} (see {@link MarkSession}). */
+  createMarkSession(): MarkSession<XlsxPlace, XlsxMatchLocation> {
+    this.assertOpen();
+    const session = this.engine.createMarkSession();
+    return {
+      ...session,
+      reveal: async (markIndex) => {
+        const match = await session.reveal(markIndex);
+        if (!this.destroyed) this.captureSnapshot();
+        return match;
+      },
     };
   }
 
