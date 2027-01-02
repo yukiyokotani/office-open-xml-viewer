@@ -20,8 +20,8 @@
  *   only for Arabic text. An Arabic charset puts them first in DOCX for any
  *   text, drops the other script groups of a PPTX Arabic run, and is not read
  *   by XLSX.
- * - Fixed-pitch face: DOCX and XLSX go straight to Courier New, PPTX tries the
- *   Latin Noto face first and keeps the Hebrew, Thai and Devanagari groups.
+ * - Fixed-pitch face: all three go straight to Courier New. PPTX keeps the
+ *   Latin Noto face and the Hebrew, Thai and Devanagari groups after the generic.
  *   Arabic text adds its faces in PPTX and XLSX, not in DOCX. A fixed-pitch CJK
  *   face takes `monospace` in DOCX and PPTX and `sans-serif` in XLSX.
  * - Sans generic: DOCX adds `system-ui`.

@@ -116,7 +116,9 @@ export function cssFontStack(
   const arabic: ScriptFallbackGroup[] = arabicText ? [arabicFallbackGroup(generic === 'serif')] : [];
   // Only the families that may draw the face's own text precede the generic:
   // its substitute, then the Arabic Notos of an Arabic face, the CJK chain of
-  // a CJK face, or the Latin Noto. Every other script's fallback follows the
+  // a CJK face, or the Latin Noto. The Latin Noto is proportional, so a face
+  // recorded as monospaced (font-class.ts) goes to the generic's own Latin face
+  // and keeps the Noto after it. Every other script's fallback follows the
   // generic, and fallbackFamilyList moves those of the scripts this run
   // holds ahead of it again, so a host's script face never draws or sizes a
   // Latin run while a script run still reaches the library face first.
@@ -130,8 +132,12 @@ export function cssFontStack(
     const cjk = authoredCjk ?? fallback;
     const cjkFamilies = cjk ? cjkFallbackChain(cjk, variant).filter((name) => name !== sub) : [];
     const cjkGroup: ScriptFallbackGroup = { script: 'cjk', families: cjkFamilies };
-    lead = authoredCjk ? cjkFamilies : latin!.families;
-    after = authoredCjk ? [latin!, ...otherScripts, ...arabic] : [...otherScripts, cjkGroup, ...arabic];
+    const latinLeads = !authoredCjk && latinClass !== 'mono';
+    lead = authoredCjk ? cjkFamilies : latinLeads ? latin!.families : [];
+    after = [
+      ...(latinLeads ? [] : [latin!]), ...otherScripts,
+      ...(authoredCjk ? [] : [cjkGroup]), ...arabic,
+    ];
   }
   return fallbackFamilyList(
     { lead: [normalized, ...(sub ? [sub] : []), ...lead], latin: latinClass, generic, after },
