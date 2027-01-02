@@ -972,6 +972,45 @@ mod tests {
     }
 
     #[test]
+    fn many_distinct_categories_are_grouped_in_one_pass() {
+        let count = 40_000;
+        let points: String = (0..count)
+            .map(|index| format!(r#"<cx:pt idx="{index}">{index:08}</cx:pt>"#))
+            .collect();
+        for (layout, properties) in [
+            ("boxWhisker", ""),
+            (
+                "clusteredColumn",
+                "<cx:layoutPr><cx:aggregation/></cx:layoutPr>",
+            ),
+        ] {
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}"><cx:chartData><cx:data id="0">
+                  <cx:strDim type="cat"><cx:lvl ptCount="{count}">{points}</cx:lvl></cx:strDim>
+                  <cx:numDim type="val"><cx:lvl ptCount="{count}">{points}</cx:lvl></cx:numDim>
+                </cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion>
+                  <cx:series layoutId="{layout}"><cx:dataId val="0"/>{properties}</cx:series>
+                </cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#
+            );
+            let document = chart_space_of(&xml);
+            let model = parse_chartex_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("the chart parses");
+            let categories = match &model.chartex_box {
+                Some(boxes) => &boxes.categories,
+                None => &model.categories,
+            };
+            assert_eq!(categories.len(), count, "{layout}");
+            assert_eq!(categories[count - 1], "00039999");
+        }
+    }
+
+    #[test]
     fn parse_chartex_style_distinguishes_no_style_from_explicit_no_fill() {
         let xml = format!(
             r#"<cx:chartSpace xmlns:cx="{CX_NS}"><cx:chart><cx:plotArea><cx:plotAreaRegion>
