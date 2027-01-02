@@ -59,6 +59,8 @@ the corresponding minor release.
   Excel, so more of them fit on one line, and wrapped lines are centred.
 - **Charts:** value labels of histogram and Pareto charts stand directly on
   their bars, as waterfall labels do.
+- **Charts:** region maps draw the outline their series states around every
+  region, which keeps a region with a white value visible.
 
 ## 0.92.2 — 2027-01-02
 
