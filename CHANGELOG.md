@@ -45,6 +45,8 @@ the corresponding minor release.
   the side borders are drawn.
 - **Text beside a bordered frame:** the distance starts at the border and not at the
   frame behind it.
+- **Highlight on exact line heights:** it stays inside the line and no longer covers
+  the letters of the line above.
 
 ## 0.92.2 — 2027-01-02
 

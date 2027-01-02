@@ -1022,6 +1022,22 @@ describe('paragraphLayoutFromMeasurement retained authorities', () => {
       expect(line.advancePt).toBeCloseTo(16, 10);
     });
 
+    it('keeps a highlight inside its exact line (WORD_EXACT_LINE_HIGHLIGHT)', () => {
+      const run = paragraph.runs[0]! as Extract<DocParagraph['runs'][number], { type: 'text' }>;
+      const fills = (format: object, exactPt?: number) => measureInlineParagraph([
+        { ...run, ...format }, { ...run, ...format, fontSize: 24 },
+      ] as DocParagraph['runs'], 1, exactPt === undefined ? {} : { exactPt }).lines.flatMap((line) =>
+        line.placements.flatMap((placement) => (placement.kind === 'text' ? placement.highlightFragments ?? [] : [])
+          .map(({ rect }) => [rect.yPt - line.bounds.yPt, rect.heightPt].map((value) => Math.round(value * 1e6) / 1e6))));
+      const highlight = { highlight: 'yellow' };
+      const natural = fills(highlight).map(([, heightPt]) => heightPt!);
+      expect(Math.min(...natural)).toBeGreaterThan(8);
+      // Lower than both font boxes, then higher than both.
+      expect(fills(highlight, 8).every(([topPt, heightPt]) => topPt! >= 0 && topPt! + heightPt! <= 8)).toBe(true);
+      expect(fills(highlight, 60).map(([, heightPt]) => heightPt)).toEqual(natural);
+      expect(fills({ background: 'D9D9D9' }, 60).every(([topPt, heightPt]) => topPt === 0 && heightPt === 60)).toBe(true);
+    });
+
     it('stands objects on the four-fifths baseline of an exact line and clips only DrawingML (WORD_INLINE_OBJECT_EXACT_LINE)', () => {
       for (const origin of ['drawingml', undefined] as const) {
         const node = measureInlineParagraph([paragraph.runs[0]!, picture(30, -5, origin)], 1, { exactPt: 24 });

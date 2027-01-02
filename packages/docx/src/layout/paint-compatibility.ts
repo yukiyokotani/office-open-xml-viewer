@@ -246,6 +246,27 @@ export function wordExactFrameBox(
   };
 }
 
+export const WORD_EXACT_LINE_HIGHLIGHT = defineCompatibilityRule({
+  id: 'word-exact-line-highlight',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-037-run-decoration',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.15 colours the background of a highlighted run and does not give its height. Word for Windows and Word for Mac (public specimen docx-037 A) end the highlight at the box of a line with exact spacing: on exact 12pt lines the highlights of 9pt and of 12pt runs, whose font boxes are taller, are the same 12pt band, and the bands of consecutive lines meet without covering each other. On an exact line taller than the font box, which was not measured, the highlight keeps the font box.',
+});
+
+/** `word-exact-line-highlight`: the font box of a run inside its exact line. */
+export function wordExactLineHighlightBand(
+  fontBox: Readonly<{ yPt: number; heightPt: number }>, line: Readonly<{ topPt: number; advancePt: number }>,
+): { yPt: number; heightPt: number } {
+  const topPt = Math.max(fontBox.yPt, line.topPt);
+  const endPt = Math.min(fontBox.yPt + fontBox.heightPt, line.topPt + line.advancePt);
+  return endPt > topPt ? { yPt: topPt, heightPt: endPt - topPt } : fontBox;
+}
+
 export const WORD_BORDERED_FRAME_TEXT_CLEARANCE = defineCompatibilityRule({
   id: 'word-bordered-frame-text-clearance',
   evidence: {
