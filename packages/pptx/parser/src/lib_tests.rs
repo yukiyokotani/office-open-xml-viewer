@@ -414,6 +414,8 @@ fn slide_part_name_stamped_in_sldidlst_order() {
         pres.slides[1].part_name.as_deref(),
         Some("ppt/slides/slide2.xml")
     );
+    assert_eq!(pres.slides[0].slide_id, Some(256));
+    assert_eq!(pres.slides[1].slide_id, Some(257));
 }
 
 #[test]
@@ -10119,6 +10121,7 @@ fn slide_cursor_random_access_credit_replay_ack_and_fixed_oracle() {
     assert_eq!(bootstrap["slideCount"], 3);
     assert_eq!(bootstrap["slideWidth"], 12_192_000);
     assert_eq!(bootstrap["slides"][2]["partName"], "ppt/slides/slide3.xml");
+    assert_eq!(bootstrap["slides"][2]["slideId"], 258);
     assert!(bootstrap["slides"][0].get("hidden").is_none());
     assert!(bootstrap["slides"][0].get("notes").is_none());
 
@@ -10147,7 +10150,7 @@ fn slide_cursor_random_access_credit_replay_ack_and_fixed_oracle() {
         retained_ptr,
         "prepared bytes move; they are not cloned"
     );
-    const FIXED_SLIDE_3: &str = r#"{"theme":{"defaultTextColor":"000000","majorFont":"Arial","minorFont":"Arial","hlinkColor":"000000"},"index":2,"slideNumber":3,"partName":"ppt/slides/slide3.xml","background":null,"elements":[{"type":"shape","x":0,"y":0,"width":1000000,"height":1000000,"rotation":0.0,"flipH":false,"flipV":false,"geometry":"rect","fill":null,"stroke":null,"textBody":{"verticalAnchor":"t","paragraphs":[{"alignment":"l","marL":0,"marR":0,"indent":0,"spaceBefore":null,"spaceAfter":null,"spaceLine":null,"lvl":0,"bullet":{"type":"inherit"},"defFontSize":18.0,"defColor":"000000","defBold":null,"defItalic":null,"defFontFamily":"Arial","tabStops":[],"eaLnBrk":true,"runs":[{"type":"text","text":"slide 3","bold":null,"italic":null,"underline":false,"strikethrough":false,"fontSize":18.0,"color":null,"fontFamily":"Arial","fieldType":null}]}],"defaultFontSize":18.0,"defaultBold":null,"defaultItalic":null,"lIns":91440,"rIns":91440,"tIns":45720,"bIns":45720,"wrap":"square","vert":"horz","autoFit":"none"},"defaultTextColor":null,"custGeom":null,"adj":null,"adj2":null,"adj3":null,"adj4":null,"adj5":null,"adj6":null,"adj7":null,"adj8":null,"shadow":null,"id":"2","name":"T"}],"elementSources":[{"origin":"slide"}]}"#;
+    const FIXED_SLIDE_3: &str = r#"{"theme":{"defaultTextColor":"000000","majorFont":"Arial","minorFont":"Arial","hlinkColor":"000000"},"index":2,"slideId":258,"slideNumber":3,"partName":"ppt/slides/slide3.xml","background":null,"elements":[{"type":"shape","x":0,"y":0,"width":1000000,"height":1000000,"rotation":0.0,"flipH":false,"flipV":false,"geometry":"rect","fill":null,"stroke":null,"textBody":{"verticalAnchor":"t","paragraphs":[{"alignment":"l","marL":0,"marR":0,"indent":0,"spaceBefore":null,"spaceAfter":null,"spaceLine":null,"lvl":0,"bullet":{"type":"inherit"},"defFontSize":18.0,"defColor":"000000","defBold":null,"defItalic":null,"defFontFamily":"Arial","tabStops":[],"eaLnBrk":true,"runs":[{"type":"text","text":"slide 3","bold":null,"italic":null,"underline":false,"strikethrough":false,"fontSize":18.0,"color":null,"fontFamily":"Arial","fieldType":null}]}],"defaultFontSize":18.0,"defaultBold":null,"defaultItalic":null,"lIns":91440,"rIns":91440,"tIns":45720,"bIns":45720,"wrap":"square","vert":"horz","autoFit":"none"},"defaultTextColor":null,"custGeom":null,"adj":null,"adj2":null,"adj3":null,"adj4":null,"adj5":null,"adj6":null,"adj7":null,"adj8":null,"shadow":null,"id":"2","name":"T"}],"elementSources":[{"origin":"slide"}]}"#;
     assert_eq!(bytes, FIXED_SLIDE_3.as_bytes());
     let legacy: serde_json::Value =
         serde_json::from_str(&parse_pptx_native(&legacy_data).unwrap()).unwrap();
@@ -10969,6 +10972,7 @@ fn rb7_one_broken_slide_degrades_rest_render() {
     // Index / slide number preserved so navigation stays 1:1 with the deck.
     assert_eq!(broken["index"].as_u64(), Some(1));
     assert_eq!(broken["slideNumber"].as_u64(), Some(2));
+    assert_eq!(broken["slideId"].as_u64(), Some(257));
 }
 
 /// A slide part that is entirely MISSING from the zip (dangling rId Target)

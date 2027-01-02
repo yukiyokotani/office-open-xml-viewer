@@ -14,6 +14,15 @@ pub(super) fn parse_even_and_odd_headers(settings_xml: &str) -> bool {
     bool_prop(doc.root_element(), "evenAndOddHeaders").unwrap_or(false)
 }
 
+/// `w15:docId`, not the older `w14:docId` of the same local name.
+pub(super) fn parse_doc_id(settings: roxmltree::Node) -> Option<String> {
+    settings
+        .children()
+        .find(|node| node.has_tag_name((W15_NS, "docId")))?
+        .attribute((W15_NS, "val"))
+        .map(str::to_string)
+}
+
 pub(super) fn parse_page_layout_settings(
     settings_xml: &str,
 ) -> Option<crate::types::PageLayoutSettingsWire> {
@@ -633,6 +642,23 @@ mod theme_cs_tests {
         assert_eq!(s.kinsoku, Some(false));
         assert_eq!(s.no_line_breaks_before, None);
         assert_eq!(s.no_line_breaks_after, None);
+    }
+
+    #[test]
+    fn document_id_is_the_one_of_word_2012() {
+        let parse = |ids: &str| {
+            let xml = format!(
+                r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w15="{W15_NS}">{ids}</w:settings>"#
+            );
+            parse_doc_id(roxmltree::Document::parse(&xml).unwrap().root_element())
+        };
+        let older = r#"<w14:docId w14:val="1A2B3C4D"/>"#;
+        let newer = r#"<w15:docId w15:val="{11111111-2222-4333-8444-555555555555}"/>"#;
+        assert_eq!(
+            parse(&format!("{older}{newer}")).as_deref(),
+            Some("{11111111-2222-4333-8444-555555555555}")
+        );
+        assert_eq!(parse(older), None);
     }
 
     #[test]

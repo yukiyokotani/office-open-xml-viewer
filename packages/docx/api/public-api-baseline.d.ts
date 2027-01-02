@@ -1433,6 +1433,7 @@ export class DocxDocument {
     revisionAnchorRanges(): readonly RevisionAnchorRange[];
     get footnotes(): DocNote[];
     get endnotes(): DocNote[];
+    get docId(): string | undefined;
     setLayoutView(view?: Readonly<{
         showTrackedChanges?: boolean;
         currentDate?: Date | number;
@@ -1454,6 +1455,7 @@ export class DocxDocument {
     private constructor();
 }
 export interface DocxDocumentModel {
+    docId?: string;
     section: SectionProps;
     body: BodyElement[];
     headers: HeadersFooters;

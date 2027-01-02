@@ -523,6 +523,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             }),
             index: self.index,
             slide_number: self.index + 1,
+            slide_id: None,
             part_name: Some(text::slide_part_name(self.index)),
             background: background.or(Some(Fill::Solid {
                 color: "FFFFFF".into(),

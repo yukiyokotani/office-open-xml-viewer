@@ -626,6 +626,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'get document(): DocxDocumentModel', desc: 'The raw parsed document model. Available only in `main` mode; throws in `worker` mode, where the model stays in the worker.' },
         { sig: 'get footnotes(): DocNote[]', desc: 'Footnotes (`word/footnotes.xml`) as data, without the separator entries; [] when absent. They are also drawn on their pages.' },
         { sig: 'get endnotes(): DocNote[]', desc: 'Endnotes (`word/endnotes.xml`) as data, without the separator entries; [] when absent.' },
+        { sig: 'get docId(): string | undefined', desc: 'The `w15:docId` of the file, as written; undefined when it has none. Works in both modes.' },
         { sig: 'getImage(imagePath: string, mimeType: string): Promise<Blob>', desc: 'Extract an embedded image by package path (e.g. `word/media/image1.png`) as a Blob of the given MIME type, cached per path.' },
         { sig: 'getFontBytes(partPath: string): Promise<Uint8Array>', desc: 'Raw bytes of an embedded font part (e.g. `word/fonts/font1.odttf`), still obfuscated as stored.' },
         RESOURCE_METRICS_METHOD,

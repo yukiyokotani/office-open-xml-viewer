@@ -25,6 +25,7 @@ export interface DocumentMeta {
   comments: DocComment[];
   footnotes: DocNote[];
   endnotes: DocNote[];
+  docId?: string;
   /** ECMA-376 §17.6.13 / §17.6.11 — per-page page size (pt), one entry per page,
    *  index-aligned with `pageCount`. Built worker-side from canonical page geometry
    *  so the main thread can lay out (e.g. a scroll viewer's spacer)
@@ -103,7 +104,7 @@ export interface DocumentLayoutPartial {
    *  to produce — but re-cloning it on every publication would be real wire
    *  bandwidth on a heavily reviewed document. The host seeds its metadata from
    *  this and keeps it across later publications. */
-  review?: Pick<DocumentMeta, 'revisions' | 'comments' | 'footnotes' | 'endnotes' | 'resourceDiagnostics'>;
+  review?: Pick<DocumentMeta, 'revisions' | 'comments' | 'footnotes' | 'endnotes' | 'docId' | 'resourceDiagnostics'>;
 }
 
 /** Serializable subset of RenderPageOptions (callbacks cannot cross the wire).

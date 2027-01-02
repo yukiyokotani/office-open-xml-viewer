@@ -59,6 +59,7 @@ const REVIEW = {
   comments: [{ id: '1', author: 'A', initials: 'A', date: '', text: 'hello' }],
   footnotes: [],
   endnotes: [],
+  docId: '{DOC-ID}',
 } as unknown as NonNullable<DocumentLayoutPartial['review']>;
 
 function fullMeta(pageCount: number): DocumentMeta {
@@ -68,6 +69,7 @@ function fullMeta(pageCount: number): DocumentMeta {
     comments: REVIEW.comments,
     footnotes: [],
     endnotes: [],
+    docId: REVIEW.docId,
     pageSizes: Array.from({ length: pageCount }, () => ({ ...PAGE })),
     bookmarkPages: [['intro', 0], ['outro', pageCount - 1]],
     commentAnchorRanges: [],
@@ -186,6 +188,12 @@ function progressiveDocument(opts: {
   };
 }
 
+it('reads the document id from the model in main mode', () => {
+  const document: DocxDocument = Object.create(DocxDocument.prototype);
+  Object.assign(document, { _document: { docId: '{DOC-ID}' } });
+  expect(document.docId).toBe('{DOC-ID}');
+});
+
 describe('worker-mode progressive load', () => {
   it('asks the worker for progressive layout and resolves on the first publication', async () => {
     const partials: { availableUnits: number; exact: boolean }[] = [];
@@ -224,6 +232,7 @@ describe('worker-mode progressive load', () => {
     harness.push({ type: 'layoutPartial', forId: 11, partial: partial(9) });
 
     expect(harness.document.pageCount).toBe(9);
+    expect(harness.document.docId).toBe('{DOC-ID}');
     expect(partials).toEqual([{ availableUnits: 9, exact: false }]);
     // Review data established by the first publication survives later ones,
     // which deliberately do not re-send it.
@@ -239,6 +248,7 @@ describe('worker-mode progressive load', () => {
     await harness.document.waitUntilLayoutComplete();
 
     expect(harness.document.pageCount).toBe(40);
+    expect(harness.document.docId).toBe('{DOC-ID}');
     expect(harness.document.layoutComplete).toBe(true);
     expect(harness.document.getBookmarkPage('outro')).toBe(39);
     expect(completed).toBe(1);

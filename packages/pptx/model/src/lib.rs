@@ -68,6 +68,10 @@ pub struct Slide {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<SlideTheme>,
     pub index: usize,
+    /// `p:sldId@id` (ECMA-376 §19.2.1.33), which stays with the slide when the
+    /// deck is reordered. `None` for a source without such ids.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub slide_id: Option<u32>,
     /// 1-based slide number (index + 1); used for slidenum field rendering
     pub slide_number: usize,
     /// The slide's normalized OPC part name (e.g. `ppt/slides/slide3.xml`),
@@ -1829,6 +1833,9 @@ pub enum EmbeddedFontStyle {
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapSlide {
     pub index: usize,
+    /// As [`Slide::slide_id`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slide_id: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub part_name: Option<String>,
 }

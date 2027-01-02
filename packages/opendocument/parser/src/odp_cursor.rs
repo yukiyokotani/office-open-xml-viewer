@@ -61,6 +61,7 @@ impl OdpCursor {
                 .iter()
                 .map(|s| BootstrapSlide {
                     index: s.index,
+                    slide_id: None,
                     part_name: s.part_name.clone(),
                 })
                 .collect(),

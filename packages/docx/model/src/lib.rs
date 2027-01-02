@@ -80,6 +80,9 @@ pub struct ParseDiagnostic {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
+    /// [MS-DOCX] `w15:docId` from `word/settings.xml`, verbatim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc_id: Option<String>,
     pub section: SectionProps,
     pub body: Vec<BodyElement>,
     pub headers: HeadersFooters,
