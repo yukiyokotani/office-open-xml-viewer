@@ -413,11 +413,28 @@ export function drawChartDataTable(
     }
     if (table.showOutline) {
       const half = ctx.lineWidth / 2;
+      ctx.save();
+      if (headerWidth > 0) {
+        // The empty corner above the series names lies outside the outline
+        // (Excel's PDFs for Windows and Mac, corpus specimen xlsx-018).
+        const namesY = tableY + layout.headerHeight;
+        if (!table.showHorizontalBorder) {
+          ctx.beginPath(); ctx.moveTo(tableX, namesY); ctx.lineTo(plotX, namesY); ctx.stroke();
+        }
+        if (!table.showVerticalBorder) {
+          ctx.beginPath(); ctx.moveTo(plotX, namesY); ctx.lineTo(plotX, tableY); ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.rect(tableX, tableY, tableWidth, layout.totalHeight);
+        ctx.rect(tableX, tableY, Math.max(0, headerWidth - half), Math.max(0, layout.headerHeight - half));
+        ctx.clip('evenodd');
+      }
       ctx.strokeRect(
         tableX + half, tableY + half,
         Math.max(0, tableWidth - ctx.lineWidth),
         Math.max(0, layout.totalHeight - ctx.lineWidth),
       );
+      ctx.restore();
     }
   }
   ctx.restore();

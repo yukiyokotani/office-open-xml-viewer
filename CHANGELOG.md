@@ -49,6 +49,8 @@ the corresponding minor release.
   line and tick marks on a value axis that has no line of its own.
 - **Charts:** equal parts of a sunburst chart stand in the order of Excel, the
   last one first.
+- **Charts:** the outline of a data table leaves out the empty corner above the
+  series names, so it no longer crosses the lowest label of the value axis.
 
 ## 0.92.2 — 2027-01-02
 

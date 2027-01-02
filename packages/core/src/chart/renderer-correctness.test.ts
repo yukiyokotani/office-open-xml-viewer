@@ -16632,6 +16632,11 @@ describe('classic chart data table (CT_DTable)', () => {
     expect(render({ showHorizontalBorder: true }).lineStrokes).toBeGreaterThan(baseline.lineStrokes);
     expect(render({ showVerticalBorder: true }).lineStrokes).toBeGreaterThan(baseline.lineStrokes);
     expect(render({ showOutline: true }).outlines).toBe(1);
+    // With it come the two edges around the empty corner above the series names.
+    expect(render({ showOutline: true }).lineStrokes).toBe(baseline.lineStrokes + 4);
+    const inner = render({ showHorizontalBorder: true, showVerticalBorder: true });
+    expect(render({ showHorizontalBorder: true, showVerticalBorder: true, showOutline: true }).lineStrokes)
+      .toBe(inner.lineStrokes + 2);
     expect(render({
       showHorizontalBorder: true,
       showVerticalBorder: true,
