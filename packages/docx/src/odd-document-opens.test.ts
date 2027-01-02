@@ -42,6 +42,8 @@ it.each([
   ['an unknown text direction', paragraph(), '<w:textDirection w:val="up"/>'],
   ['a border of negative width and space', paragraph('<w:pBdr><w:top w:val="single" w:sz="-8" w:space="-5"/></w:pBdr>')],
   ['a cell over billions of grid columns', `<w:tbl><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2147483600"/></w:tcPr>${paragraph()}</w:tc></w:tr></w:tbl><w:p/>`],
+  ['billions of columns', paragraph(), '<w:cols w:num="4000000000"/>'],
+  ['a row that skips billions of grid columns', `<w:tbl><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:trPr><w:gridBefore w:val="2147483600"/><w:gridAfter w:val="2147483600"/></w:trPr><w:tc>${paragraph()}</w:tc></w:tr></w:tbl><w:p/>`],
 ])('opens with %s', (_case, body, more = '', size?: string) => {
   expect(pagesOf(body, undefined, more, size)).toMatch(/"text":"o/);
 });
