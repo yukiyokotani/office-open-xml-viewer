@@ -314,8 +314,8 @@ through their companion sources. XLSX has no PDF output.
 - **Thin lines in PPTX** have a least width: 0.5 pt for outlines and table borders, 1 pt for
   underlines and strikethroughs without a width of their own.
 - **Arabic and other right-to-left text** can be copied in another word order.
-- **Warped WordArt** is drawn in narrow strips, so its letters are found and copied several
-  times.
+- **Warped WordArt** in PPTX is drawn in narrow strips, so its letters can be copied several
+  times. With a gradient or transparent fill it is a bitmap without text.
 - There are no links, bookmarks, tags or document properties, and the files are not PDF/A.
 
 ### Experimental legacy DOC, XLS, and PPT sources
