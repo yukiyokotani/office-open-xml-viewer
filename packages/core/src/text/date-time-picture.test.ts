@@ -86,3 +86,7 @@ describe('formatDateTimePicture — §17.16.4.1 picture items (spec example tabl
     expect(formatDateTimePicture('yyyy bbbb', REF)).toBeNull();
   });
 });
+
+it('formats a picture of many `a` letters in one pass', () => {
+  expect(formatDateTimePicture('a'.repeat(50_000), REF)).toBe('a'.repeat(50_000));
+});
