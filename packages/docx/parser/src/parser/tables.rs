@@ -118,6 +118,15 @@ pub(super) fn table_is_ordinary_flow(
     offset_is_zero("tblpX") && offset_is_zero("tblpY") && horizontal == "text" && vertical != "text"
 }
 
+/// What a nested table and the content of a text box count against
+/// `MAX_PARSE_DEPTH` (library resource policy). The release WASM build has a
+/// stack of 1 MiB, and a parse that runs past its end traps. A nested table
+/// takes 22 KiB of it and a text box 100 KiB, where the limit allows 16 KiB to
+/// each of its 64 levels. Up to 32 nested tables and 8 nested text boxes open;
+/// `nesting-limits.test.ts` holds the WASM build to that.
+pub(super) const TABLE_DEPTH_LEVELS: u32 = 2;
+pub(super) const TEXT_BOX_DEPTH_LEVELS: u32 = 8;
+
 /// Count authored `<w:tr>` rows, including those nested behind range-markup
 /// wrappers, for §17.4.37 logical-table row totals.
 pub(super) fn table_row_count(node: roxmltree::Node) -> usize {
@@ -1163,7 +1172,7 @@ fn parse_table_cell(
             // resource failure before stopping recursion; this provisional
             // table cannot be published by the package operation.
             "tbl" if table_has_rows(child) => {
-                if let Some(child_depth) = depth.descend() {
+                if let Some(child_depth) = depth.descend_by(TABLE_DEPTH_LEVELS) {
                     content.push(CellElement::Table(Box::new(parse_table_with_diagnostics(
                         child,
                         style_map,

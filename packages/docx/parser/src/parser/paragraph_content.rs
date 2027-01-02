@@ -38,6 +38,9 @@ pub(super) fn parse_para_content(
     // stack survives from one paragraph to the next.
     field: &mut FieldState,
     depth: DepthGuard,
+    // The nesting of links, revisions and smart tags inside one paragraph, which
+    // has a limit of its own as math does: it says nothing about containers.
+    inline_depth: DepthGuard,
     diagnostics: &mut Vec<PendingParseDiagnostic>,
 ) {
     for child in element_children_flat(node) {
@@ -127,6 +130,9 @@ pub(super) fn parse_para_content(
                 // tags and range markup alike, so its content walks the same
                 // paragraph-content grammar with the link target attached.
                 let target = HyperlinkTarget { href, anchor };
+                let Some(inline_depth) = inline_depth.descend() else {
+                    return;
+                };
                 parse_para_content(
                     child,
                     base_run,
@@ -145,6 +151,7 @@ pub(super) fn parse_para_content(
                     Some(&target),
                     field,
                     depth,
+                    inline_depth,
                     diagnostics,
                 );
             }
@@ -185,6 +192,9 @@ pub(super) fn parse_para_content(
                         value: id_value,
                     },
                 };
+                let Some(inline_depth) = inline_depth.descend() else {
+                    return;
+                };
                 parse_para_content(
                     child,
                     base_run,
@@ -203,12 +213,16 @@ pub(super) fn parse_para_content(
                     link,
                     field,
                     depth,
+                    inline_depth,
                     diagnostics,
                 );
             }
             // §17.5.1.9 smartTag / §17.5.1.3 inline customXml: transparent
             // wrappers of paragraph content (their *Pr children hold no runs).
             "smartTag" | "customXml" if is_w_ns(child.tag_name().namespace()) => {
+                let Some(inline_depth) = inline_depth.descend() else {
+                    return;
+                };
                 parse_para_content(
                     child,
                     base_run,
@@ -227,6 +241,7 @@ pub(super) fn parse_para_content(
                     link,
                     field,
                     depth,
+                    inline_depth,
                     diagnostics,
                 );
             }
@@ -1153,6 +1168,7 @@ mod tests {
             None,
             None,
             &mut field,
+            DepthGuard::root(),
             DepthGuard::root(),
             &mut diagnostics,
         );

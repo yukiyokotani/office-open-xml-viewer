@@ -400,6 +400,7 @@ pub(super) fn parse_paragraph_cond_at_depth_with_diagnostics(
         None,
         field,
         depth,
+        DepthGuard::root(),
         diagnostics,
     );
     omit_repeated_line_break_fonts(&mut runs);

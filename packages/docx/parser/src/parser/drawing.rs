@@ -519,7 +519,7 @@ fn parse_drawing_container(
                 let metadata = anchor_group_metadata_index(wgp);
                 let anchor = AnchorMeta::default();
                 let mut children: Vec<DocRun> = parse_wgp_images_with_metadata(
-                    wgp, media_map, theme, 0.0, true, 0.0, true, &anchor, &metadata,
+                    wgp, media_map, theme, 0.0, true, 0.0, true, &anchor, &metadata, depth,
                 )
                 .into_iter()
                 .map(|image| DocRun::Image(Box::new(image)))
@@ -883,6 +883,7 @@ fn parse_drawing_container(
             y_from_para,
             &anchor_meta,
             &group_metadata,
+            depth,
         );
         let mut shapes = parse_wgp_shapes_with_metadata(
             style_map,

@@ -75,6 +75,66 @@ fn nested_table_depth_fails_closed_before_publishing_document() {
         .unwrap();
 }
 
+/// How many levels of each container a document may nest, alone and together.
+#[test]
+fn nested_containers_open_up_to_their_limit_and_fail_closed_past_it() {
+    let table = |content: &str| format!("<w:tbl><w:tr><w:tc>{content}<w:p/></w:tc></w:tr></w:tbl>");
+    let text_box = |content: &str| {
+        format!(
+            r#"<w:p><w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="width:9pt;height:9pt"><v:textbox><w:txbxContent>{content}<w:p/></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#
+        )
+    };
+    let both = |content: &str| table(&text_box(content));
+    let groups = |levels: usize| {
+        format!(
+            r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wp:extent cx="12700" cy="12700"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp>{}{}</wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+            "<wpg:grpSp>".repeat(levels),
+            "</wpg:grpSp>".repeat(levels)
+        )
+    };
+    let inline = |levels: usize| {
+        format!(
+            "<w:p>{}<w:r><w:t>x</w:t></w:r>{}</w:p>",
+            "<w:smartTag>".repeat(levels),
+            "</w:smartTag>".repeat(levels)
+        )
+    };
+    let nested = |levels: usize, wrap: &dyn Fn(&str) -> String| {
+        (0..levels).fold("<w:p/>".to_string(), |content, _| wrap(&content))
+    };
+    // The outermost table is no nested one.
+    let cases = [
+        (nested(33, &table), nested(34, &table)),
+        (nested(8, &text_box), nested(9, &text_box)),
+        (nested(6, &both), nested(7, &both)),
+        (groups(64), groups(65)),
+        (inline(64), inline(65)),
+    ];
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            for (deepest, deeper) in cases {
+                let parse = |body: &str| {
+                    let bytes = package(body, &[]);
+                    [
+                        parse_from_bytes(&bytes).map(|_| ()),
+                        parse_from_bytes_streamed_with_limits(&bytes, None, None, "depth-test")
+                            .map(|_| ()),
+                    ]
+                };
+                for result in parse(&deepest) {
+                    result.expect("the deepest nesting opens");
+                }
+                for result in parse(&deeper) {
+                    assert_depth_error(&result.expect_err("one more level fails"), 64);
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn textbox_container_and_table_depth_fail_closed() {
     let xml = format!(

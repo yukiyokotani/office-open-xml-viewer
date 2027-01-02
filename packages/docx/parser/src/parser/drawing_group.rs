@@ -26,6 +26,7 @@ fn parse_wgp_images(
         y_from_para,
         anchor_meta,
         &group_metadata,
+        DepthGuard::root(),
     )
 }
 
@@ -40,6 +41,7 @@ pub(super) fn parse_wgp_images_with_metadata(
     y_from_para: bool,
     anchor_meta: &AnchorMeta,
     group_metadata: &AnchorGroupMetadataIndex,
+    depth: DepthGuard,
 ) -> Vec<ImageRun> {
     // Pictures inside a wpg group live in the group's child coordinate space and
     // must be mapped to page space through the cumulative transform of every
@@ -65,6 +67,7 @@ pub(super) fn parse_wgp_images_with_metadata(
         y_from_para,
         anchor_meta,
         group_metadata,
+        depth,
         &mut results,
     );
     results
@@ -87,6 +90,7 @@ fn walk_group_images(
     y_from_para: bool,
     anchor_meta: &AnchorMeta,
     group_metadata: &AnchorGroupMetadataIndex,
+    depth: DepthGuard,
     results: &mut Vec<ImageRun>,
 ) {
     for child in group.children().filter(|n| n.is_element()) {
@@ -114,6 +118,9 @@ fn walk_group_images(
                 }
             }
             "grpSp" => {
+                let Some(depth) = depth.descend() else {
+                    return;
+                };
                 let child_xform = match group_xfrm(child) {
                     Some(x) => compose_group_xfrm(xform, x),
                     None => xform,
@@ -129,6 +136,7 @@ fn walk_group_images(
                     y_from_para,
                     anchor_meta,
                     group_metadata,
+                    depth,
                     results,
                 );
             }
@@ -534,6 +542,9 @@ fn walk_group_children(
                 }
             }
             "grpSp" => {
+                let Some(depth) = depth.descend() else {
+                    return;
+                };
                 // Compose this nested group's transform, then recurse.
                 let child_xform = match group_xfrm(child) {
                     Some(x) => compose_group_xfrm(xform, x),
