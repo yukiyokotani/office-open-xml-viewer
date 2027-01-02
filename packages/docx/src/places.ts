@@ -169,7 +169,7 @@ export function locateDocxPlaces(
   const layout = variants.layoutFor(layoutOptionsForRender(view)) as DocumentLayout;
   const pageCount = Math.min(input.pageCount, layout.pages.length);
   const { byKey, byId } = containersOf(store, access);
-  const candidates = input.places.map((place): Container[] => {
+  const named = (place: DocxPlace): Container[] => {
     if (place.source) {
       const container = byKey.get(sourceKey(place.source));
       return container ? [container] : [];
@@ -179,6 +179,15 @@ export function locateDocxPlaces(
     if (!story) return known;
     const prefix = sourceKey({ ...story, path: [] });
     return known.filter(({ pieces }) => [...pieces.keys()].some((key) => key.startsWith(prefix)));
+  };
+  const candidates = input.places.map((place) => {
+    try {
+      return named(place);
+    } catch {
+      // An entry that an application stored can be anything: null, a source
+      // without a path, half a surrogate pair. It names nothing.
+      return [];
+    }
   });
   const texts = shownTexts(layout, pageCount, new Set(candidates.flat()), access);
   // One per paragraph, for all of its quotes.

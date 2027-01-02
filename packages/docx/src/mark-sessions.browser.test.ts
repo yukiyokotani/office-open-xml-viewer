@@ -154,28 +154,47 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
         const session = viewer.createMarkSession();
         const { _find: find } = viewer as unknown as { _find: import('./find').DocxFindController };
         const out: { part: string; status: string; off: number }[] = [];
-        for (const [index, [text, rtl, parts]] of lines.entries()) {
+        for (const [index, [text, , parts]] of lines.entries()) {
           const shown = await session.show(parts.map((part) => ({ paragraphId: `0000000${index + 1}`, quote: { text: part, occurrence: 0 } })));
           const runs = find.pageRuns(0)!.filter(({ paragraphId }) => paragraphId === `0000000${index + 1}`);
-          const left = canvas.getBoundingClientRect().x + Math.min(...runs.map((run) => run.x));
+          const left = canvas.getBoundingClientRect().x;
+          // Each run as the browser sets it, in the run's own font, where the run is.
           const line = document.createElement('div');
-          line.textContent = text;
-          line.style.cssText = 'position:absolute;top:0;left:0;white-space:pre';
-          line.style.font = runs[0].font;
-          line.dir = rtl ? 'rtl' : 'ltr';
+          line.style.cssText = 'position:absolute;top:0;left:0';
           document.body.append(line);
+          const placed = runs as (typeof runs[number] & import('./text-places').InternalTextRunInfo)[];
+          let offset = 0;
+          const set = [...placed].sort((one, other) => one.__textStart! - other.__textStart!).map((run) => {
+            const element = document.createElement('div');
+            element.dir = run.direction ?? 'ltr';
+            element.style.font = run.font;
+            element.style.position = 'absolute';
+            element.style.whiteSpace = 'pre';
+            element.style.left = `${run.x}px`;
+            element.textContent = run.text;
+            line.append(element);
+            const start = offset;
+            offset += run.text.length;
+            return { node: element.firstChild!, start, end: offset };
+          });
+          const drawn = set.map(({ node }) => node.textContent).join('');
+          if (drawn !== text) throw new Error(`The runs of ${text} are ${drawn}`);
           for (const [at, part] of parts.entries()) {
-            const range = document.createRange();
-            const start = text.indexOf(part);
-            range.setStart(line.firstChild!, start);
-            range.setEnd(line.firstChild!, start + part.length);
-            const measured = (rects: Iterable<DOMRect>, from: number) => {
+            const from = text.indexOf(part);
+            const to = from + part.length;
+            const wanted = set.filter(({ start, end }) => start < to && end > from).flatMap(({ node, start, end }) => {
+              const range = document.createRange();
+              range.setStart(node, Math.max(from, start) - start);
+              range.setEnd(node, Math.min(to, end) - start);
+              return [...range.getClientRects()];
+            });
+            const measured = (rects: Iterable<DOMRect>, origin: number) => {
               const all = [...rects].filter(({ width }) => width > 0);
-              return [Math.min(...all.map(({ x }) => x)) - from, Math.max(...all.map(({ right }) => right)) - from, all.reduce((sum, { width }) => sum + width, 0)];
+              return [Math.min(...all.map(({ x }) => x)) - origin, Math.max(...all.map(({ right }) => right)) - origin, all.reduce((sum, { width }) => sum + width, 0)];
             };
-            const marked = measured(session.getClientRects(at), left);
-            const wanted = measured(range.getClientRects(), line.getBoundingClientRect().x);
-            out.push({ part, status: shown[at].status, off: Math.max(...marked.map((value, each) => Math.abs(value - wanted[each]))) });
+            const expected = measured(wanted, 0);
+            out.push({ part, status: shown[at].status,
+              off: Math.max(...measured(session.getClientRects(at), left).map((value, each) => Math.abs(value - expected[each]))) });
           }
           line.remove();
         }

@@ -182,6 +182,16 @@ describe('places in a paragraph', () => {
     expect(locate(quoted('one', { occurrence: 2 }))).toEqual(none('not-found'));
   });
 
+  it('finds nothing for a malformed place', () => {
+    const { locate } = open(para(run('text'), ID));
+    const body = { story: 'body', storyInstance: 'body' };
+    for (const place of [null, 5, {}, { source: {} }, { source: body }, { source: { ...body, path: 0 } },
+      { source: { ...body, storyInstance: '\ud800', path: [0] } }, { paragraphId: ID, story: {} },
+      { paragraphId: ID, story: { ...body, storyInstance: '\ud800' } }, { paragraphId: ID, quote: 5 }, { paragraphId: ID, quote: { text: null } }]) {
+      expect(locate(place as unknown as DocxPlace)).toEqual(none('not-found'));
+    }
+  });
+
   it('reports a paragraph that shows nothing as not drawn', () => {
     const { locate } = open(para('', ID) + para(run('hidden', '<w:vanish/>'), '00000002'));
     expect(locate({ paragraphId: ID })).toEqual(none('not-drawn'));
