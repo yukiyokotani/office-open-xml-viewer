@@ -20,6 +20,7 @@ import type { PptxFontDemandFacts } from '../font-requests.js';
 import { PptxPresentation, type LoadOptions } from '../presentation.js';
 import type { TableRowHeightRule } from '../types.js';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
+import { warnCustomWorkerRenderers } from '@silurus/ooxml-core/internal/custom-renderer-warning';
 import { throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 
 type MutablePresentation = {
@@ -148,7 +149,7 @@ export async function loadPptxModelSource(
         // PowerPoint's one-column table cells are a PPTX parser rule: every
         // model source keeps its cells' authored text columns.
         state._tableCellTextColumns = undefined;
-        warnUnserializableRenderers(opts, mode, renderers);
+        if (mode === 'worker') warnCustomWorkerRenderers(opts, renderers);
         const progressive = opts.progressiveLayout ? {
           onProgress: opts.onLayoutProgress,
           onPartial: opts.onLayoutPartial,
@@ -201,27 +202,4 @@ function sourceWorker(
     sourceOwnerUrl,
     parseFields: tableRowHeightRule ? { tableRowHeightRule } : {},
   });
-}
-
-function warnUnserializableRenderers(
-  opts: LoadOptions,
-  mode: 'main' | 'worker',
-  renderers: WorkerRendererDescriptors | undefined,
-): void {
-  if (mode !== 'worker') return;
-  if (opts.math && !renderers?.math) console.warn(
-    "[ooxml] a custom math renderer cannot cross the worker boundary; equations will be skipped in mode: 'worker'. Use the math renderer from @silurus/ooxml/math.",
-  );
-  if (opts.threeD && !renderers?.threeD) console.warn(
-    "[ooxml] a custom 3-D chart renderer cannot cross the worker boundary; charts use their 2-D family fallback in mode: 'worker'. Use the renderer from @silurus/ooxml/three-d.",
-  );
-  if (opts.regionMap && !renderers?.regionMap) console.warn(
-    "[ooxml] a custom Region Map renderer cannot cross the worker boundary; geospatial charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/region-map.",
-  );
-  if (opts.chartEx && !renderers?.chartEx) console.warn(
-    "[ooxml] a custom ChartEx renderer cannot cross the worker boundary; ChartEx charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/chart-ex.",
-  );
-  if (opts.tiff && !renderers?.tiff) console.warn(
-    "[ooxml] a custom TIFF codec cannot cross the worker boundary; recognized TIFF images will use an unavailable-image placeholder in mode: 'worker'. Use the codec from @silurus/ooxml/tiff to display them.",
-  );
 }

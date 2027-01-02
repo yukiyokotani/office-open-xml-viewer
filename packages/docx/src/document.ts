@@ -123,6 +123,7 @@ import {
   publishDocxLayoutView,
 } from './document-layout-view.js';
 import { deferred, type Deferred } from '@silurus/ooxml-core/internal/deferred';
+import { warnCustomWorkerRenderers } from '@silurus/ooxml-core/internal/custom-renderer-warning';
 import {
   prepareErrorPlaceholder,
   resolveErrorPlaceholderFor,
@@ -806,34 +807,10 @@ export class DocxDocument {
         metrics.setMode('main');
         console.warn(mainThreadFallbackWarning(doc._mainThreadFallbackReason));
       }
-      if (opts.math && doc._mode === 'worker' && !rendererDescriptors?.math) {
-        console.warn(
-          "[ooxml] a custom math renderer cannot cross the worker boundary; equations will be skipped in mode: 'worker'. Use the math renderer from @silurus/ooxml/math.",
-        );
-      }
-      if (opts.threeD && doc._mode === 'worker' && !rendererDescriptors?.threeD) {
-        console.warn(
-          "[ooxml] a custom 3-D chart renderer cannot cross the worker boundary; charts use their 2-D family fallback in mode: 'worker'. Use the renderer from @silurus/ooxml/three-d.",
-        );
-      }
+      if (doc._mode === 'worker') warnCustomWorkerRenderers(opts, rendererDescriptors);
       doc._threeD = doc._mode === 'worker' ? undefined : opts.threeD;
-      if (opts.regionMap && doc._mode === 'worker' && !rendererDescriptors?.regionMap) {
-        console.warn(
-          "[ooxml] a custom Region Map renderer cannot cross the worker boundary; geospatial charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/region-map.",
-        );
-      }
       doc._regionMap = doc._mode === 'worker' ? undefined : opts.regionMap;
-      if (opts.chartEx && doc._mode === 'worker' && !rendererDescriptors?.chartEx) {
-        console.warn(
-          "[ooxml] a custom ChartEx renderer cannot cross the worker boundary; ChartEx charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/chart-ex.",
-        );
-      }
       doc._chartEx = doc._mode === 'worker' ? undefined : opts.chartEx;
-      if (opts.tiff && doc._mode === 'worker' && !rendererDescriptors?.tiff) {
-        console.warn(
-          "[ooxml] a custom TIFF codec cannot cross the worker boundary; recognized TIFF images will use an unavailable-image placeholder in mode: 'worker'. Use the codec from @silurus/ooxml/tiff to display them.",
-        );
-      }
       doc._tiff = doc._mode === 'worker' ? undefined : opts.tiff;
       // ECMA-376 §17.8.1 / §17.8.3 — register the document's embedded fonts (via
       // the worker's zip-entry extraction) before the lazy first pagination, so
