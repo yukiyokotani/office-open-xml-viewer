@@ -95,3 +95,13 @@ describe('authored chart text lines', () => {
     expect(texts(unbroken.calls)).toEqual([['ABC…', 0, 0]]);
   });
 });
+
+describe('breaks around a label', () => {
+  it('drops them at both ends only', () => {
+    expect(authoredTextLines('\r\n\na\r\n\nb\n\r\n')).toEqual(authoredTextLines('a\r\n\nb'));
+  });
+
+  it.each(['\n', '\r\n', '\r'])('reads a label of many breaks (%j) in one pass', (lineBreak) => {
+    expect(authoredTextLines(`a${lineBreak.repeat(50_000)}b`).length).toBeGreaterThan(1);
+  });
+});

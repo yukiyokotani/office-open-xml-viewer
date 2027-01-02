@@ -2954,10 +2954,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // `bookmarkStart` carries a name — but de-dup within the paragraph anyway so
     // a malformed doc that repeats a name doesn't bloat the list.
     let mut bookmarks: Vec<String> = Vec::new();
+    let mut seen_bookmarks = HashSet::new();
     for d in node.descendants() {
         if d.tag_name().name() == "bookmarkStart" && is_w_ns(d.tag_name().namespace()) {
             if let Some(name) = attr_w(d, "name") {
-                if !name.is_empty() && !bookmarks.contains(&name) {
+                if !name.is_empty() && seen_bookmarks.insert(name.clone()) {
                     bookmarks.push(name);
                 }
             }
@@ -4800,6 +4801,29 @@ fn has_mergeformat_switch(instr: &str) -> bool {
     false
 }
 
+/// The UTF-16 length of a run text that only grows, counted once for
+/// all the `<w:noBreakHyphen/>` of the run.
+#[derive(Default)]
+struct CountedText {
+    run: usize,
+    bytes: usize,
+    utf16: usize,
+}
+
+impl CountedText {
+    fn utf16_len(&mut self, run: usize, text: &str) -> usize {
+        if self.run != run {
+            *self = Self {
+                run,
+                ..Self::default()
+            };
+        }
+        self.utf16 += text[self.bytes..].encode_utf16().count();
+        self.bytes = text.len();
+        self.utf16
+    }
+}
+
 /// True when `a` and `b` would render identically but for their `text`
 /// content, so appending `b.text` onto `a.text` and dropping `b` changes
 /// nothing visible. Used to absorb a `<w:noBreakHyphen/>`-injected "-" into a
@@ -5195,6 +5219,8 @@ fn parse_run_inner(
     // text run and carries no run-boundary line-break opportunity. Cleared at
     // the top of every iteration so it only ever bridges ONE adjacent pair.
     let mut merge_into_prev_text = false;
+    // The UTF-16 length of the last text run, as far as it was counted.
+    let mut counted = CountedText::default();
     // A comment boundary is zero-width but must remain at its exact position in
     // CT_R child order. It prevents only the noBreakHyphen coalescing that would
     // otherwise erase that boundary; ordinary run children retain their order.
@@ -5281,13 +5307,14 @@ fn parse_run_inner(
                         note_separator_marker: false,
                         typography_acquisition: typography_acquisition.clone(),
                     };
+                    let run_index = runs.len();
                     match runs.last_mut() {
                         Some(DocRun::Text(prev))
                             if merge_here
                                 && !preserve_next_comment_boundary
                                 && text_runs_mergeable(prev, &this) =>
                         {
-                            let base_utf16 = prev.text.encode_utf16().count();
+                            let base_utf16 = counted.utf16_len(run_index, &prev.text);
                             prev.text.push_str(&this.text);
                             prev.no_break_hyphen_offsets.extend(
                                 this.no_break_hyphen_offsets
@@ -5715,11 +5742,12 @@ fn parse_run_inner(
                     preserve_next_comment_boundary = false;
                     continue;
                 }
+                let run_index = runs.len();
                 match runs.last_mut() {
                     Some(DocRun::Text(prev))
                         if !preserve_next_comment_boundary && text_runs_mergeable(prev, &this) =>
                     {
-                        let base_utf16 = prev.text.encode_utf16().count();
+                        let base_utf16 = counted.utf16_len(run_index, &prev.text);
                         prev.text.push_str(&this.text);
                         prev.no_break_hyphen_offsets.extend(
                             this.no_break_hyphen_offsets
@@ -7279,6 +7307,25 @@ mod tests {
         assert_eq!(text.no_break_hyphen_offsets, vec![4]);
     }
 
+    #[test]
+    fn many_hyphens_in_one_run_keep_their_offsets() {
+        // Each hyphen asks for the UTF-16 length of the text before it.
+        let count = 2_000;
+        let runs = parse_para(
+            &format!(
+                "<w:r>{}</w:r>",
+                "<w:t>\u{20BB7}a</w:t><w:noBreakHyphen/>".repeat(count)
+            ),
+            &RunFmt::default(),
+            &StyleMap::parse(""),
+        );
+        let [DocRun::Text(text)] = runs.as_slice() else {
+            panic!("one text run");
+        };
+        let expected = (1..=count).map(|n| n * 4).collect::<Vec<_>>();
+        assert_eq!(text.no_break_hyphen_offsets, expected);
+    }
+
     // §17.3.3.29: retain the conditional glyph's own run, even when automatic
     // hyphenation is absent. Layout decides whether its authored break is used.
     #[test]
@@ -8128,6 +8175,17 @@ mod math_jc_tests {
             r#"<w:bookmarkStart w:id="1" w:name="dup"/><w:bookmarkStart w:id="2" w:name="dup"/>"#,
         );
         assert_eq!(p.bookmarks, vec!["dup".to_string()]);
+    }
+
+    #[test]
+    fn many_bookmarks_of_one_paragraph_keep_their_order() {
+        let count = 50_000;
+        let starts: String = (0..count)
+            .map(|n| format!(r#"<w:bookmarkStart w:id="{n}" w:name="name-{n:08}"/>"#))
+            .collect();
+        let p = parse_p(&starts);
+        assert_eq!(p.bookmarks.len(), count);
+        assert_eq!(p.bookmarks[count - 1], "name-00049999");
     }
 
     // ECMA-376 §17.3.1.29 + §17.3.2.26 — the paragraph mark has run properties,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { drawShapeText } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
 import type { ShapeParagraph, ShapeText, ShapeTextRun } from './types.js';
 
 // ECMA-376 §21.1.2.2.7 (`CT_TextParagraphProperties`): a shape paragraph's

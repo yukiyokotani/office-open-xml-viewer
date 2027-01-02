@@ -198,6 +198,10 @@ function sectionDivisor(divisors: readonly number[] | undefined, index: number):
   return divisor !== undefined && Number.isFinite(divisor) && divisor > 0 ? divisor : 1;
 }
 
+/** Resource limit: the longest text of an Excel cell, in UTF-16 units. A
+ *  format with many `@` repeats the text no further once it is that long. */
+const MAX_CELL_TEXT = 32_767;
+
 /**
  * Apply the text section of an Excel number format to a text value.
  * ECMA-376 §18.8.30 "Include a section for text entry":
@@ -237,7 +241,7 @@ function applyTextSection(text: string, formatCode: string): FormattedCell {
       while (i < section.length && section[i] !== ']') i++;
       if (i < section.length) i++;
     } else if (ch === '@') {
-      out += text;
+      if (out.length < MAX_CELL_TEXT) out += text;
       i++;
     } else if (ch === '_' || ch === '*') {
       if (ch === '_') out += ' ';

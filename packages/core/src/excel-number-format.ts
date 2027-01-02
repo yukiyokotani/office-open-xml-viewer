@@ -262,13 +262,19 @@ export function textSectionIndex(sections: string[]): number {
   return -1;
 }
 
+/** Resource limit: every cell or label with a format reads the whole code.
+ *  Office wants less than 255 characters ([MS-OI29500] on §18.8.30); codes written for an
+ *  OpenDocument style can be longer. */
+const MAX_FORMAT_CODE_LENGTH = 1024;
+
 /**
  * Split a whole format code into its `;`-separated sections. `;` never appears
  * inside quotes, escapes or `[...]` in a valid code, but we scan structurally
  * so a stray one inside those never splits the section (defensive; matches how
- * Excel lexes).
+ * Excel lexes). A code over {@link MAX_FORMAT_CODE_LENGTH} reads as General.
  */
 export function splitFormatSections(code: string): string[] {
+  if (code.length > MAX_FORMAT_CODE_LENGTH) return ['General'];
   const out: string[] = [];
   let cur = '';
   let i = 0;
