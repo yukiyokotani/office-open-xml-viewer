@@ -246,6 +246,36 @@ export function wordExactFrameBox(
   };
 }
 
+export const WORD_BORDERED_FRAME_TEXT_CLEARANCE = defineCompatibilityRule({
+  id: 'word-bordered-frame-text-clearance',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-049-frames-floating-table',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.11 gives w:hSpace as the distance between a frame and the text around it and does not say that side borders, which Word draws outside the frame width (`word-paragraph-box-side-reach`), count. Word for Windows (public specimen docx-049, box borders w:sz 4, w:space 0) starts the text on the right of F1 (w:hSpace 283) 16.27pt from the frame, which is 14.15pt and 2.1pt, and that of F4 (no w:hSpace) 2.06pt from it: the outer edge of the side border, 1.5pt and the 0.5pt stroke, plus w:hSpace. So w:hSpace starts at the outer edge of a side border that stands outside the frame. The left side is taken to do the same. A frame without side borders keeps its own edge (docx-083). Drop caps, and borders of frames above and below, were not measured and keep the frame edge.',
+});
+
+/** `word-bordered-frame-text-clearance`: the exclusion of a frame widened by
+ * what its side borders stand outside it. */
+export function wordBorderedFrameExclusion(
+  exclusion: LayoutRect, frame: LayoutRect, members: readonly ParagraphLayout[],
+): LayoutRect {
+  let leftPt = 0;
+  let rightPt = 0;
+  for (const border of members.flatMap((member) => member.borders)) {
+    if (border.edge === 'left') leftPt = Math.max(leftPt, frame.xPt - border.from.xPt + border.widthPt / 2);
+    if (border.edge === 'right') {
+      rightPt = Math.max(rightPt, border.from.xPt + border.widthPt / 2 - frame.xPt - frame.widthPt);
+    }
+  }
+  return leftPt === 0 && rightPt === 0 ? exclusion : Object.freeze({
+    ...exclusion, xPt: exclusion.xPt - leftPt, widthPt: exclusion.widthPt + leftPt + rightPt,
+  });
+}
+
 /** `word-paragraph-box-side-reach`: how far each side of a paragraph box lies
  * outside its text area, before any w:space. */
 export const WORD_PARAGRAPH_BOX_SIDE_REACH_PT = 1.5;

@@ -43,6 +43,8 @@ the corresponding minor release.
   those distances, where they were stretched or squeezed.
 - **Text frames of an exact height:** borders and shading cover the whole frame and
   the side borders are drawn.
+- **Text beside a bordered frame:** the distance starts at the border and not at the
+  frame behind it.
 
 ## 0.92.2 — 2027-01-02
 

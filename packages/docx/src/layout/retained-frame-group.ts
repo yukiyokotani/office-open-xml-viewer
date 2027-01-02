@@ -12,7 +12,7 @@ import {
 } from './paragraph-wrap-registry.js';
 import { referenceResultsOf } from './runtime-state.js';
 import { wordFrameAuthoredWidthPt } from './anchor-compatibility.js';
-import { wordExactFrameBox } from './paint-compatibility.js';
+import { wordBorderedFrameExclusion, wordExactFrameBox } from './paint-compatibility.js';
 import { wordFramePositionExtendsLineBox } from './body-pagination-compatibility.js';
 import { measureParagraphIntrinsicWidth, type BodyFrameGroup } from './frame.js';
 import type { ParagraphAcquisitionInput, ParagraphLayoutSource } from './text.js';
@@ -297,7 +297,9 @@ export function acquireRetainedFrameGroup(
   const acquired = Object.freeze({
     box: Object.freeze({
       bounds: placed.bounds,
-      exclusionBounds: placed.exclusionBounds,
+      exclusionBounds: fp.dropCap === 'drop' || fp.dropCap === 'margin'
+        ? placed.exclusionBounds
+        : wordBorderedFrameExclusion(placed.exclusionBounds, placed.bounds, members.map((member) => member.fragment)),
       exclusionId: `frame:${group.id}`,
     }),
     members,

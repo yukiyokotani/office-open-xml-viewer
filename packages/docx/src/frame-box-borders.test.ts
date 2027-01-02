@@ -90,3 +90,19 @@ describe('word-exact-frame-box', () => {
     expect(frame!.clipBounds).toEqual({ xPt: 20, yPt: 20, widthPt: 120, heightPt: 36 });
   });
 });
+
+describe('word-bordered-frame-text-clearance', () => {
+  const startOf = (text: ParagraphLayout) => text.lines[0]!.placements[0]!.bounds!.xPt;
+  it.each([
+    ['no borders', null, 150],
+    ['a box', BOX, 152.5],
+    ['top and bottom borders', { ...BOX, left: null, right: null }, 150],
+    ['a left border', { ...BOX, right: null }, 150],
+    ['a wide right border with w:space', { ...BOX, right: { ...edge, width: 3, space: 4 } }, 158.5],
+  ])('starts the text w:hSpace from the outer edge of a frame with %s', (_, borders, startPt) => {
+    for (const hRule of ['exact', 'auto'] as const) {
+      const { text } = frameAndText({ hRule }, [{ borders }]);
+      expect(startOf(text)).toBe(startPt);
+    }
+  });
+});
