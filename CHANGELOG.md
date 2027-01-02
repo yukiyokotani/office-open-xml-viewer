@@ -61,6 +61,8 @@ the corresponding minor release.
   their bars, as waterfall labels do.
 - **Charts:** region maps draw the outline their series states around every
   region, which keeps a region with a white value visible.
+- **Charts:** the side wall of 3-D pies and round columns no longer shows fine
+  light lines between its facets.
 
 ## 0.92.2 — 2027-01-02
 
