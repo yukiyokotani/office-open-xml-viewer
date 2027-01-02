@@ -40,6 +40,9 @@ the corresponding minor release.
 - **Word: line numbers that are turned off:** a section whose line numbers count by 0
   was drawn with a number beside every line. It now has none, as in Word (#3243,
   thanks to @isCopyman).
+- **PowerPoint:** a shape filled with a cropped picture keeps the margin that an
+  inset (`a:fillRect`) leaves on the cropped side. It used to show the cropped
+  part of the picture there.
 
 ## 0.92.2 — 2027-01-02
 

@@ -756,6 +756,12 @@ export interface PictureElement {
    * default to 0), so the renderer reads them without a fallback.
    */
   srcRect?: { l: number; t: number; r: number; b: number };
+  /**
+   * Margins of a stretched fill beside a cropped edge (`a:fillRect`, ECMA-376
+   * §20.1.8.30), as fractions of the box. `srcRect` spans the whole box and
+   * would show the cropped part there; these margins stay unpainted.
+   */
+  margin?: { l: number; t: number; r: number; b: number };
   /** Legacy model-source opacity. Parsed alphaModFix is baked once by blipEffects. */
   alpha?: number;
   /**

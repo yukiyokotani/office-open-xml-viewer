@@ -824,6 +824,7 @@ impl Context<'_> {
                                 r: right as f64 / 100000.0,
                                 b: bottom as f64 / 100000.0,
                             }),
+                            margin: None,
                             alpha: None,
                             duotone: None,
                             blip_effects,

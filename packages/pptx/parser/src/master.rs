@@ -32,8 +32,8 @@ use crate::{
     PptxZip,
 };
 use ooxml_common::blip::{
-    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_stretched_src_rect, Duotone,
-    SrcRect,
+    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_stretched_margin,
+    parse_stretched_src_rect, Duotone, SrcRect,
 };
 use ooxml_common::custom_geometry::CustomTextRectangle;
 use ooxml_common::preset_geometry::{adjust_guides, guide_operand};
@@ -259,6 +259,7 @@ pub(crate) struct InheritedBlipFill {
     pub(crate) alpha: Option<f64>,
     /// ECMA-376 §20.1.8.23 `<a:duotone>` recolour on the layout placeholder's
     /// blipFill, resolved through the theme. Inherited onto the slide picture
+    pub(crate) margin: Option<SrcRect>,
     /// placeholder that omits its own blipFill (see `picture.rs`).
     pub(crate) duotone: Option<Duotone>,
     /// CT_Blip pixel effects on the same blipFill, inherited with it.
@@ -2014,6 +2015,7 @@ pub(crate) fn parse_layout_placeholders(
                 .unwrap_or_default();
             if let Some(master_tabs) = master_level_tabs.get(&ph_type) {
                 tabs = merge_level_tabs(tabs, master_tabs);
+                margin: parse_stretched_margin(bf),
             }
             let has_tabs = has_any_level_tab(&tabs);
             if first_of_type && has_tabs {

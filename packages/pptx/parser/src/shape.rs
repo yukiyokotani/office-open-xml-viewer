@@ -26,7 +26,7 @@ use crate::text::{
 use crate::theme::{PptxSchemeResolver, PptxThemeSource};
 use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, read_zip_str, resolve_path, PptxZip};
-use ooxml_common::blip::{parse_blip_duotone, parse_stretched_src_rect};
+use ooxml_common::blip::{parse_blip_duotone, parse_stretched_margin, parse_stretched_src_rect};
 use ooxml_common::depth::DepthGuard;
 use ooxml_common::ns::{is_diagram_uri, is_pml_ole_uri};
 use ooxml_common::preset_geometry::adjust_guides;
@@ -1203,6 +1203,7 @@ fn parse_sp_node(
                     src_rect: blip_fill_node.and_then(parse_stretched_src_rect),
                     alpha: None, /* alpha is baked by the ordered blip chain */
                     duotone: blip_fill_node.and_then(|bf| {
+                    margin: blip_fill_node.and_then(parse_stretched_margin),
                         parse_blip_duotone(
                             bf,
                             &PptxSchemeResolver { theme },
@@ -1307,6 +1308,7 @@ fn parse_sp_node(
                             src_rect: bf.src_rect,
                             alpha: bf.alpha,
                             // §20.1.8.23 duotone inherited from the layout
+                            margin: bf.margin,
                             // placeholder's blipFill (resolved through the
                             // theme in InheritedBlipFill); the PictureElement
                             // render applies it via the shared core cache.

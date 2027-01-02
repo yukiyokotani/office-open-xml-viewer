@@ -76,6 +76,14 @@ describe('picture outline', () => {
     ]);
   });
 
+  // a:fillRect beside a:srcRect (§20.1.8.30): PowerPoint leaves the inset bare.
+  it('keeps the margin of a stretched fill free of the picture, not of the outline', async () => {
+    const ops = await paint({ srcRect: { l: 1 / 3, t: 0, r: 0, b: 0 }, margin: { l: 0.25, t: 0, r: 0, b: 0.1 } });
+    expect(ops.map((op) => op.op)).toEqual(['stroke', 'clip', 'image']);
+    expect(ops[1].path).toBe('rect 100 60 150 90;');
+    expect((await paint({ srcRect: { l: 1 / 3, t: 0, r: 0, b: 0 } })).map((op) => op.op)).toEqual(['stroke', 'image']);
+  });
+
   // Measured in PowerPoint: a parallel line at the authored width, whose
   // corners are mitred and whose rounded corners grow by half the width.
   it('strokes another silhouette once at its own width, along a parallel line', async () => {

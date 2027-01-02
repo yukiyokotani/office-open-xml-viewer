@@ -756,6 +756,7 @@ fn picture_element_serializes_path_not_data_url() {
         prst_geom: None,
         prst_adjust: None,
         src_rect: None,
+        margin: None,
         alpha: None,
         duotone: None,
         blip_effects: Vec::new(),
