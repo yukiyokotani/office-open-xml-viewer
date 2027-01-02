@@ -208,6 +208,7 @@ import {
   unavailableDrawingDiagnostic,
   unavailableDrawingId,
 } from './run-drawing.js';
+import { paragraphLineWork, resumeBrokenParagraph, retainBrokenParagraph } from './paragraph-resume.js';
 import {
   alignedAutofitTranslation,
   orientVerticalTextBoxParagraph,
@@ -1972,6 +1973,9 @@ export function acquireParagraphResult(
     lineTemplate = reused.lines;
     cache!.setLineBreaking(paragraph, reusableLineKey, lineTemplate);
   }
+  if (!lineTemplate && cache && continuation) {
+    lineTemplate = resumeBrokenParagraph(cache, paragraph, options, continuation.boundary);
+  }
   const externallyOwnedOccurrenceIds = externalExclusionOccurrenceIds(options.exclusions);
   const occurrenceIds = new Set(paragraph.runs.flatMap((run) =>
     anchoredPayloadRun(run) ? [run.anchorAcquisitionInput!.occurrenceId] : []));
@@ -2253,10 +2257,12 @@ export function acquireParagraphResult(
           placement: Object.freeze({ ...result.measured.placement }),
         });
     const acquired = Object.freeze({ measured: immutableMeasured, layout: result.layout });
+    paragraphLineWork.lines += immutableMeasured.lines.length;
     if (cacheKey !== undefined) cache!.set(paragraph, cacheKey, acquired);
     if (reusableLineKey !== undefined && !lineTemplate && !immutableMeasured.markOnly) {
       cache!.setLineBreaking(paragraph, reusableLineKey, immutableMeasured);
     }
+    if (cache && !lineTemplate) retainBrokenParagraph(cache, paragraph, options, immutableMeasured);
     reload?.record(paragraph, options, dependsOnPosition, reused?.handle,
       lineTemplate || immutableMeasured.markOnly || dependsOnPosition ? undefined : immutableMeasured, acquired);
     return acquired;

@@ -789,6 +789,9 @@ function acquireBodyParagraphAtLocation(
         : {
             sourceRangeStart: continuation.sourceRangeStart,
           }),
+      ...(continuation.boundary === null ? {}
+        // A page and a fresh one, along either axis.
+        : { continuedExtentPt: 2 * Math.max(state.pageWidth, state.pageH) }),
       anchorFrames: bodyAnchorReferenceFrames(state),
       ...(location.anchorMargins ? { pageOpeningMargins: location.anchorMargins } : {}),
       ...(hasPagePositionedStoryAnchor(paragraph)
