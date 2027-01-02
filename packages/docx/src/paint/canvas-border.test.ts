@@ -208,6 +208,22 @@ describe('compound paragraph borders (WORD_COMPOUND_BORDER_LINES)', () => {
   });
 });
 
+describe('compound lines on a page scaled to whole CSS pixels', () => {
+  it('rounds a 1.5 pt line to two pixels where the scale leaves it a little short', () => {
+    // A4, 595.32 pt wide, on a page of 595 px: 1.4993 px.
+    const scale = 595 / 595.32;
+    const operations: unknown[] = [];
+    paintParagraphBorders([{
+      edge: 'top', from: { xPt: 0, yPt: 10 }, to: { xPt: 100, yPt: 10 }, color: '#000000', widthPt: 3,
+      paragraphBandPt: 9, authoredStyle: 'thinThickThinLargeGap', style: 'compound', dashPatternPt: [],
+      compoundLinesPt: wordCompoundBorderLinesPt('thinThickThinLargeGap', 3),
+    }], { ctx: recordingContext(operations), scale, dpr: 1, resources: { paint() {} } });
+    const heights = operations.flatMap((operation) =>
+      Array.isArray(operation) && operation[0] === 'fillRect' ? [Math.round(operation[4] * scale * 1e6) / 1e6] : []);
+    expect(heights).toEqual([1, 2, 1]);
+  });
+});
+
 describe('paragraph wave borders (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION)', () => {
   const tracePoints = (segment: BorderSegment, surface?: {
     width: number; height: number; transform: DOMMatrix2DInit;
