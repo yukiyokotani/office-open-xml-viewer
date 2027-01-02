@@ -35,8 +35,11 @@ the corresponding minor release.
   Such a phrase is still missed in stacked text and in lines with right-to-left
   text.
 
-### Fixes
+### Fixed
 
+- **Word: line numbers that are turned off:** a section whose line numbers count by 0
+  was drawn with a number beside every line. It now has none, as in Word (#3243,
+  thanks to @isCopyman).
 - **PowerPoint: blank SmartArt:** a SmartArt graphic whose saved drawing holds no
   shape, as some producers write it, was drawn as nothing. Its text
   now shows as a list, as for SmartArt without a saved drawing (#3244, thanks to
