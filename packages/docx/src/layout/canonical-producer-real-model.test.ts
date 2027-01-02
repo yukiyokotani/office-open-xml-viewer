@@ -72,6 +72,13 @@ function ordinaryBodyParagraph(text: string): BodyElement {
   return ordinaryParagraph(text) as unknown as BodyElement;
 }
 
+function pageFieldParagraph(): BodyElement {
+  const result = ordinaryParagraph('');
+  result.runs = [{ ...ordinaryParagraph('field').runs[0], type: 'field', fieldType: 'page', instruction: 'PAGE',
+    fallbackText: '1' }] as DocParagraph['runs'];
+  return result as unknown as BodyElement;
+}
+
 function endnoteReferenceParagraph(id: string): BodyElement {
   const result = paragraph();
   const run = result.runs[0];
@@ -2486,7 +2493,8 @@ it('admits page-story work before progressive acquisition crosses the initial al
     // from reserve geometry. All four header paragraphs fit in the page band.
     section: { ...model.section, marginTop: -10 },
     body: Array.from({ length: 14 }, (_, index) => ({ ...ordinaryBodyParagraph('body'), pageBreakBefore: index > 0 })),
-    headers: { default: { body: Array.from({ length: 4 }, () => ordinaryBodyParagraph('h')) }, first: null, even: null },
+    // Pages share a header that reads the same, so this one shows its page.
+    headers: { default: { body: Array.from({ length: 4 }, () => pageFieldParagraph()) }, first: null, even: null },
     // Unreferenced definitions cost no layout. They lift the source allowance
     // above its 25,000 floor so even a small selected story earns more credit.
     endnotes: Array.from({ length: 800 }, (_, index) => ({ id: String(index), content: [] })),

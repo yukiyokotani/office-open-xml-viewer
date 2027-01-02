@@ -174,7 +174,7 @@ const acquisitionOptionClasses: Record<keyof ParagraphAcquisitionOptions, Acquis
   anchorCellExactRow: 'primitive',
   storyAnchorMarginBottomPt: 'primitive', carriedNoteMarginBottomPt: 'primitive',
   containerShading: 'primitive', frameGroupMember: 'primitive', trailingExtentPt: 'primitive',
-  continuesFromPrevious: 'primitive', sourceRangeStart: 'primitive',
+  continuesFromPrevious: 'primitive', sourceRangeStart: 'primitive', continuedExtentPt: 'primitive',
   paragraphAnchorReferenceDeltaPt: 'primitive',
   environment: 'services',
   source: 'engine-run', context: 'engine-run', placement: 'engine-run', measurer: 'engine-run',

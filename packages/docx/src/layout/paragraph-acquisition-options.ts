@@ -82,6 +82,9 @@ export interface ParagraphAcquisitionOptions {
   readonly continuesFromPrevious?: boolean;
   /** Exact paragraph occurrence offset corresponding to the continuation boundary. */
   readonly sourceRangeStart?: number;
+  /** More than any region the lines after the boundary are paginated into can
+   * hold: the lines further on may be left out (paragraph-resume.ts). */
+  readonly continuedExtentPt?: number;
   readonly anchorFrames?: Readonly<Pick<
     AnchorReferenceFramesInput,
     'page' | 'margin' | 'column' | 'pageParity' | 'pageBandDistances'

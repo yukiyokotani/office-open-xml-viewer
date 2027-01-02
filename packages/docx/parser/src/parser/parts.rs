@@ -160,20 +160,67 @@ pub(super) fn load_media_map(
     media_map
 }
 
+/// The header and footer parts parsed so far. Every section holds the parts that
+/// it names or inherits (ECMA-376 Part 1 §17.10.1), and the parse of a part
+/// depends on its section only through the character grid and the list counters
+/// that the stories before it left. A part that many sections use is parsed once
+/// for each of these and copied for the others.
+#[derive(Default)]
+pub(super) struct HeaderFooterParts(
+    HashMap<(String, &'static str, Option<u64>), ParsedHeaderFooter>,
+);
+
+struct ParsedHeaderFooter {
+    body: Vec<BodyElement>,
+    diagnostics: Vec<ParseDiagnostic>,
+    /// The labels it took from the document's counters, which it advances anew
+    /// in each section.
+    labels: Vec<ResolvedLabel>,
+}
+
+/// A text box counts on a copy of the counters, which records no labels.
+fn holds_text_box(root: roxmltree::Node) -> bool {
+    root.descendants()
+        .any(|node| node.tag_name().name() == "txbxContent")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn load_header_footer_set(
     zip: &mut Zip,
     relationships: &BTreeMap<String, RelTarget>,
     revision_view: &RevisionView,
     type_to_rid: &HashMap<String, String>,
-    root_tag: &str,
+    root_tag: &'static str,
     style_map: &StyleMap,
     num_map: &mut NumberingMap,
     theme: &ThemeColors,
+    parsed: &mut HeaderFooterParts,
     diagnostics: &mut Vec<ParseDiagnostic>,
 ) -> HeadersFooters {
     let mut out = HeadersFooters::default();
     for (kind, rid) in type_to_rid {
+        let mut publish = |body| {
+            let hf = Some(HeaderFooter { body });
+            match kind.as_str() {
+                "first" => out.first = hf,
+                "even" => out.even = hf,
+                _ => out.default = hf,
+            }
+        };
+        let key = (
+            rid.clone(),
+            root_tag,
+            active_character_grid_delta_pt().map(f64::to_bits),
+        );
+        if let Some(part) = parsed
+            .0
+            .get(&key)
+            .filter(|part| num_map.repeat_labels(&part.labels))
+        {
+            commit_story_diagnostics(part.diagnostics.clone(), diagnostics);
+            publish(part.body.clone());
+            continue;
+        }
         let number = relationships.range(..rid.clone()).count() as u32 + 1;
         // ECMA-376 Part 2 §6.5.2.3: the header/footer part is the document
         // relationship's target resolved against `word/document.xml`. A
@@ -213,27 +260,36 @@ pub(super) fn load_header_footer_set(
         // Header/footer bodies carry no nested sections, so pass an empty
         // section-resolution map (any stray sectPr would only produce an empty
         // resolved set, never recursing into header loading).
-        let (body, local_diagnostics) = parse_body_elements_with_diagnostics(
-            root,
-            style_map,
-            num_map,
-            &local_media_map,
-            &local_chart_map,
-            &local_rel_map,
-            theme,
-            &HashMap::new(),
-            StoryFlow::Fixed {
-                breaks_end_lines: root_tag == "hdr",
-            },
-            Vec::new(),
-        );
-        commit_story_diagnostics(local_diagnostics, diagnostics);
-        let hf = HeaderFooter { body };
-        match kind.as_str() {
-            "first" => out.first = Some(hf),
-            "even" => out.even = Some(hf),
-            _ => out.default = Some(hf),
+        let ((body, local_diagnostics), labels) = num_map.record_labels(|num_map| {
+            parse_body_elements_with_diagnostics(
+                root,
+                style_map,
+                num_map,
+                &local_media_map,
+                &local_chart_map,
+                &local_rel_map,
+                theme,
+                &HashMap::new(),
+                StoryFlow::Fixed {
+                    breaks_end_lines: root_tag == "hdr",
+                },
+                Vec::new(),
+            )
+        });
+        commit_story_diagnostics(local_diagnostics.clone(), diagnostics);
+        // A reference number names counters that the label may not show.
+        let counted_apart = num_map.records_references && !labels.is_empty();
+        if !counted_apart && !holds_text_box(root) {
+            parsed.0.insert(
+                key,
+                ParsedHeaderFooter {
+                    body: body.clone(),
+                    diagnostics: local_diagnostics,
+                    labels,
+                },
+            );
         }
+        publish(body);
     }
     out
 }

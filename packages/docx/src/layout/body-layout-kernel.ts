@@ -351,6 +351,9 @@ export interface StoryLayoutAcquisitionInput {
   /** Results of the page's reference fields (reference-fields.ts), for a
    * header, a footer and the text boxes in them. */
   readonly references?: import('./runtime-state.js').ReferenceResults;
+  /** The caller takes a layout that names no page, and names the blocks that
+   * the page shows (shared-page-story.ts pageStoryOccurrence). */
+  readonly acrossPages?: true;
 }
 
 export interface NoteLayoutAcquisitionInput {

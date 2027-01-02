@@ -12,6 +12,11 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// The delta in effect, `None` outside any scope.
+pub(super) fn active_character_grid_delta_pt() -> Option<f64> {
+    ACTIVE_CHARACTER_GRID_DELTA.with(std::cell::Cell::get)
+}
+
 /// Run `parse` with `delta` as the active section's character-grid delta.
 pub(super) fn with_character_grid_delta<R>(delta: f64, parse: impl FnOnce() -> R) -> R {
     let previous = ACTIVE_CHARACTER_GRID_DELTA.with(|active| active.replace(Some(delta)));
@@ -408,6 +413,64 @@ mod character_unit_indent_tests {
                 "{}",
                 p.indent_first
             );
+        }
+    }
+
+    /// The sections of a document share the parse of a header (§17.10.1), but
+    /// each has its own grid and goes on with the numbers of the one before.
+    #[test]
+    fn a_header_that_sections_share_keeps_the_grid_and_the_numbers_of_each() {
+        let delta = -3426.0 / 4096.0;
+        let section = |grid: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rHeader"/>{grid}</w:sectPr></w:pPr></w:p>"#
+            )
+        };
+        let plain = r#"<w:p><w:pPr><w:ind w:firstLineChars="100"/></w:pPr></w:p>"#;
+        let numbered = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+        let body = format!(
+            "{}{}{}<w:sectPr/>",
+            section(GRID),
+            section(GRID),
+            section("")
+        );
+        for (header, numbers) in [
+            (plain.to_string(), ["", "", "", ""]),
+            (format!("{plain}{numbered}"), ["1.", "2.", "3.", "4."]),
+        ] {
+            for document in parse_both(&body, &header) {
+                let headers = document
+                    .body
+                    .iter()
+                    .filter_map(|element| match element {
+                        BodyElement::SectionBreak { headers, .. } => headers.default.as_ref(),
+                        _ => None,
+                    })
+                    .chain(document.headers.default.as_ref());
+                let got: Vec<_> = headers
+                    .map(|header| {
+                        let paragraphs: Vec<_> = header
+                            .body
+                            .iter()
+                            .filter_map(|element| match element {
+                                BodyElement::Paragraph(p) => Some(p),
+                                _ => None,
+                            })
+                            .collect();
+                        let number = paragraphs
+                            .get(1)
+                            .and_then(|p| p.numbering.as_ref())
+                            .map_or("", |numbering| numbering.text.as_str());
+                        (paragraphs[0].indent_first, number.to_string())
+                    })
+                    .collect();
+                let indents = [10.0 + delta, 10.0 + delta, 10.0, 10.0];
+                assert_eq!(got.len(), 4);
+                for (index, (indent, number)) in got.iter().enumerate() {
+                    assert!((indent - indents[index]).abs() < 1e-9, "{got:?}");
+                    assert_eq!(number, numbers[index]);
+                }
+            }
         }
     }
 
