@@ -25,6 +25,7 @@ mod package;
 mod pivot;
 #[cfg(test)]
 mod pivot_metadata_tests;
+mod print_settings;
 mod rels;
 mod shape;
 mod shape_text;
