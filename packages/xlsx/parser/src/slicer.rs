@@ -321,7 +321,7 @@ pub(crate) fn parse_slicer_anchors(
                     // <xdr:cNvPr hidden="1">` marks it not rendered. This walk
                     // is independent of the shared shape walker in
                     // shape.rs::collect_shapes, so it needs its own check.
-                    if crate::drawing::xdr_node_hidden(&frame) {
+                    if ooxml_common::drawing::drawing_node_hidden(frame) {
                         return None;
                     }
                     let cnvpr = frame

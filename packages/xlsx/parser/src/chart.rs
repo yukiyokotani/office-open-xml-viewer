@@ -490,7 +490,7 @@ impl XlsxChartReferenceResolver<'_, '_, '_, '_> {
             let mut graphic_frames = Vec::new();
             collect_selected_graphic_frames(anchor, &mut graphic_frames);
             for frame in graphic_frames {
-                if crate::drawing::xdr_node_hidden(&frame) {
+                if ooxml_common::drawing::drawing_node_hidden(frame) {
                     continue;
                 }
                 if let Some((path, _)) =
@@ -922,7 +922,7 @@ pub(crate) fn load_drawing_charts(
                 chart_anchor_ordinal = chart_anchor_ordinal.saturating_add(1);
                 // ECMA-376 §20.1.2.2.8 CT_NonVisualDrawingProps@hidden: a hidden
                 // chart's own graphicFrame is not rendered.
-                if crate::drawing::xdr_node_hidden(&graphic_frame) {
+                if ooxml_common::drawing::drawing_node_hidden(graphic_frame) {
                     continue;
                 }
 

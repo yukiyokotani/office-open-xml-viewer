@@ -11,7 +11,7 @@ use ooxml_common::blip::{
     svg_blip_rid,
 };
 use ooxml_common::depth::parse_guarded;
-use ooxml_common::drawing::anchor_holds_turned_box;
+use ooxml_common::drawing::{anchor_holds_turned_box, drawing_node_hidden};
 use ooxml_common::ns::{is_a_ns, is_xdr_ns};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::xml_node::attr_flag;
@@ -57,35 +57,6 @@ pub(crate) fn xlsx_understands_ns(ns: &str) -> bool {
             | "http://schemas.microsoft.com/office/drawing/2010/main"
             | "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
     ) || ooxml_common::chart::is_chartex_capability_namespace(ns)
-}
-
-/// True when an `<xdr:sp>` / `<xdr:pic>` / `<xdr:grpSp>` (or `<xdr:cxnSp>`)
-/// node's own `<xdr:cNvPr hidden="1">` marks it hidden (ECMA-376 §20.1.2.2.8
-/// `CT_NonVisualDrawingProps@hidden`, `xsd:boolean`, default `false`). Only the
-/// node's direct non-visual-properties wrapper is inspected, never a
-/// descendant, so a group's own props are not confused with a nested shape's.
-/// A hidden drawing object is not rendered — skipped at parse time.
-pub(crate) fn xdr_node_hidden(node: &roxmltree::Node) -> bool {
-    for wrapper in &[
-        "nvSpPr",
-        "nvPicPr",
-        "nvGrpSpPr",
-        "nvCxnSpPr",
-        "nvGraphicFramePr",
-    ] {
-        if let Some(nv) = node
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == *wrapper)
-        {
-            if let Some(cnv) = nv
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "cNvPr")
-            {
-                return ooxml_common::drawing::nv_props_hidden(cnv);
-            }
-        }
-    }
-    false
 }
 
 fn resolve_drawing_media_path(
@@ -275,7 +246,7 @@ fn parse_drawing_doc_anchors(
                     // §20.1.2.2.8 — a `<xdr:cNvPr hidden="1">` picture is not
                     // rendered. Skip the whole anchor (a cell anchor holds a
                     // single drawing object).
-                    if xdr_node_hidden(&child) {
+                    if drawing_node_hidden(child) {
                         continue;
                     }
                     // <xdr:pic><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic>

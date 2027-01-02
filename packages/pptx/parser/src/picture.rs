@@ -7,11 +7,11 @@ use crate::fill::{
 use crate::line_style::{merge_local_stroke, parse_style_stroke};
 use crate::master::LayoutPlaceholders;
 use crate::media::parse_media;
-use crate::non_visual::own_cnv_pr;
 use crate::theme::{PptxSchemeResolver, PptxThemeSource};
 use crate::types::*;
 use crate::{attr, attr_r, child, read_zip_head, resolve_path, PptxZip};
 use ooxml_common::blip::{mime_from_ext, parse_blip_duotone, parse_src_rect, svg_blip_rid};
+use ooxml_common::drawing::own_cnv_pr;
 use ooxml_common::preset_geometry::{adjust_guides, guide_operand};
 use ooxml_common::retained_package::FormatPackage;
 use std::collections::HashMap;

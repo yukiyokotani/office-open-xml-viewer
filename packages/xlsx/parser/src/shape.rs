@@ -2,7 +2,7 @@
 
 use crate::drawing::{
     absolute_anchor_rect, build_drawing_rid_urls, drawing_anchor_tag, parse_xdr_col, parse_xdr_row,
-    parse_xfrm, selected_anchor_content, xdr_node_hidden, ParsedSheetDrawing,
+    parse_xfrm, selected_anchor_content, ParsedSheetDrawing,
 };
 use crate::drawing_style::{
     parse_solid_fill, parse_xlsx_drawingml_fill, resolve_xlsx_fill_ref, resolve_xlsx_line_ref,
@@ -18,7 +18,8 @@ use ooxml_common::blip::{
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::depth::DepthGuard;
 use ooxml_common::drawing::{
-    anchor_holds_turned_box, DrawingGroupSpec, DrawingGroupTransform, DrawingRect,
+    anchor_holds_turned_box, drawing_node_hidden, DrawingGroupSpec, DrawingGroupTransform,
+    DrawingRect,
 };
 use ooxml_common::ns::is_xdr_ns;
 use ooxml_common::theme::ThemeFormatScheme;
@@ -147,7 +148,7 @@ pub(crate) fn collect_shapes(
         // §20.1.2.2.8 — a shape/pic/group whose own `<xdr:cNvPr hidden="1">`
         // marks it hidden is not rendered. Skipping a `grpSp` here elides its
         // whole subtree (the recursion below never runs for it).
-        if matches!(tag, "sp" | "pic" | "grpSp" | "cxnSp") && xdr_node_hidden(&child) {
+        if matches!(tag, "sp" | "pic" | "grpSp" | "cxnSp") && drawing_node_hidden(child) {
             continue;
         }
         if tag == "grpSp" {
@@ -655,7 +656,7 @@ fn parse_shape_doc_anchors(
             .find(|n| n.is_element() && n.tag_name().name() == "grpSp")
         {
             // §20.1.2.2.8 — a hidden top-level group elides its whole subtree.
-            if xdr_node_hidden(&grp) {
+            if drawing_node_hidden(grp) {
                 continue;
             }
             let grp_sp_pr = grp
@@ -728,7 +729,7 @@ fn parse_shape_doc_anchors(
             t == "sp" || t == "cxnSp"
         }) {
             // §20.1.2.2.8 — a hidden stand-alone shape/pic is not rendered.
-            if xdr_node_hidden(&sp) {
+            if drawing_node_hidden(sp) {
                 continue;
             }
             // Stand-alone sp/pic: the shape's own xfrm gives its absolute EMU
