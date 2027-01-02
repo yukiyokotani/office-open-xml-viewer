@@ -9996,10 +9996,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // `bookmarkStart` carries a name — but de-dup within the paragraph anyway so
     // a malformed doc that repeats a name doesn't bloat the list.
     let mut bookmarks: Vec<String> = Vec::new();
+    let mut seen_bookmarks = HashSet::new();
     for d in node.descendants() {
         if d.tag_name().name() == "bookmarkStart" && is_w_ns(d.tag_name().namespace()) {
             if let Some(name) = attr_w(d, "name") {
-                if !name.is_empty() && !bookmarks.contains(&name) {
+                if !name.is_empty() && seen_bookmarks.insert(name.clone()) {
                     bookmarks.push(name);
                 }
             }
@@ -25540,6 +25541,17 @@ mod math_jc_tests {
             r#"<w:bookmarkStart w:id="1" w:name="dup"/><w:bookmarkStart w:id="2" w:name="dup"/>"#,
         );
         assert_eq!(p.bookmarks, vec!["dup".to_string()]);
+    }
+
+    #[test]
+    fn many_bookmarks_of_one_paragraph_keep_their_order() {
+        let count = 50_000;
+        let starts: String = (0..count)
+            .map(|n| format!(r#"<w:bookmarkStart w:id="{n}" w:name="name-{n:08}"/>"#))
+            .collect();
+        let p = parse_p(&starts);
+        assert_eq!(p.bookmarks.len(), count);
+        assert_eq!(p.bookmarks[count - 1], "name-00049999");
     }
 
     // ECMA-376 §17.3.1.29 + §17.3.2.26 — the paragraph mark has run properties,
