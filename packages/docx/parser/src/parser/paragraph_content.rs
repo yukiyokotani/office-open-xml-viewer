@@ -1617,6 +1617,25 @@ mod tests {
         assert_eq!(text.no_break_hyphen_offsets, vec![4]);
     }
 
+    #[test]
+    fn many_hyphens_in_one_run_keep_their_offsets() {
+        // Each hyphen asks for the UTF-16 length of the text before it.
+        let count = 2_000;
+        let runs = parse_para(
+            &format!(
+                "<w:r>{}</w:r>",
+                "<w:t>\u{20BB7}a</w:t><w:noBreakHyphen/>".repeat(count)
+            ),
+            &RunFmt::default(),
+            &StyleMap::parse(""),
+        );
+        let [DocRun::Text(text)] = runs.as_slice() else {
+            panic!("one text run");
+        };
+        let expected = (1..=count).map(|n| n * 4).collect::<Vec<_>>();
+        assert_eq!(text.no_break_hyphen_offsets, expected);
+    }
+
     // §17.3.3.29: retain the conditional glyph's own run, even when automatic
     // hyphenation is absent. Layout decides whether its authored break is used.
     #[test]

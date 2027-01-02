@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyAutoRowHeights, HEADER_H, HEADER_W, renderViewport } from './renderer.js';
+import { applyAutoRowHeights } from './render/auto-row-height.js';
+import { HEADER_H, HEADER_W, renderViewport } from './renderer.js';
 import type { CellValue, Styles, Worksheet } from './types.js';
 
 // What Excel paints for a line feed with and without Wrap Text, and for a

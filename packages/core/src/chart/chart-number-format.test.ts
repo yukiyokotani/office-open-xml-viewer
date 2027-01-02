@@ -354,3 +354,15 @@ describe('a zero without a 0 placeholder', () => {
     expect(formatChartValWithCode(1234, '#,###', false, undefined, 'en-US')).toBe('1,234');
   });
 });
+
+describe('long format codes', () => {
+  it('keeps grouping, scaling and literals of a code under the limit', () => {
+    expect(formatChartValWithCode(1234567, '#,##0,', false, undefined, 'en-US')).toBe('1,235');
+    expect(formatChartValWithCode(12, `#,${'0'.repeat(9)}`, false, undefined, 'en-US')).toBe('000,000,012');
+    expect(formatChartValWithCode(5, `0"${'a'.repeat(1000)}"`, false, undefined, 'en-US')).toBe(`5${'a'.repeat(1000)}`);
+  });
+
+  it('reads a code past the limit as General', () => {
+    expect(formatChartValWithCode(12.5, `#,${'0'.repeat(40_000)}`, false, undefined, 'en-US')).toBe('12.5');
+  });
+});

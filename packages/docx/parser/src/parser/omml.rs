@@ -461,6 +461,17 @@ mod math_jc_tests {
         assert_eq!(p.bookmarks, vec!["dup".to_string()]);
     }
 
+    #[test]
+    fn many_bookmarks_of_one_paragraph_keep_their_order() {
+        let count = 50_000;
+        let starts: String = (0..count)
+            .map(|n| format!(r#"<w:bookmarkStart w:id="{n}" w:name="name-{n:08}"/>"#))
+            .collect();
+        let p = parse_p(&starts);
+        assert_eq!(p.bookmarks.len(), count);
+        assert_eq!(p.bookmarks[count - 1], "name-00049999");
+    }
+
     // ECMA-376 §17.3.1.29 + §17.3.2.26 — the paragraph mark has run properties,
     // including independent ASCII and East Asian font axes. Empty paragraphs
     // need the eastAsia axis later when an East Asian document grid measures the

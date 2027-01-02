@@ -482,6 +482,10 @@ pub(super) fn section_break_element(
     }
 }
 
+/// Resource limit: every column takes memory in the layout. CT_Columns
+/// (§17.6.4) has up to 45 `<w:col>` children, and Word takes up to 45 columns.
+const MAX_SECTION_COLUMNS: usize = 45;
+
 /// ECMA-376 §17.6.4 `<w:cols>` (child of `<w:sectPr>`). Returns a `ColumnsSpec`
 /// only for genuine multi-column sections; `None` when `<w:cols>` is absent or
 /// resolves to a single column (so single-column sections keep the unchanged
@@ -505,7 +509,8 @@ fn parse_columns(sp: roxmltree::Node) -> Option<ColumnsSpec> {
 
     let num = attr_w(cols_el, "num")
         .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(1);
+        .unwrap_or(1)
+        .min(MAX_SECTION_COLUMNS);
 
     // §17.6.4: @w:space default is 720 twips (36 pt).
     let space_pt = attr_w(cols_el, "space")
@@ -736,6 +741,15 @@ mod column_tests {
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
         parse_columns(doc.root_element())
+    }
+
+    /// Word takes 1 to 45 columns ([MS-OI29500] on §17.6.4).
+    #[test]
+    fn a_column_count_past_the_limit_is_the_limit() {
+        for (num, count) in [("45", 45), ("46", 45), ("4294967295", 45)] {
+            let columns = parse_cols(&format!(r#"<w:cols w:num="{num}"/>"#)).unwrap();
+            assert_eq!(columns.count, count);
+        }
     }
 
     #[test]

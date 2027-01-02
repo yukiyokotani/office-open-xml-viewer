@@ -1839,6 +1839,22 @@ mod tests {
     }
 
     #[test]
+    fn chart_colors_part_bounds_its_color_transforms() {
+        let parse = |colors: usize, transforms: usize| {
+            parse_chart_color_style(
+                &format!(
+                    r#"<cs:colorStyle xmlns:cs="{CS_NS}" xmlns:a="{A_NS}" meth="cycle">{}<cs:variation>{}</cs:variation></cs:colorStyle>"#,
+                    r#"<a:srgbClr val="112233"/>"#.repeat(colors),
+                    r#"<a:lumMod val="99000"/>"#.repeat(transforms),
+                ),
+                &FixtureResolver,
+            )
+        };
+        assert_eq!(parse(4096, 16).unwrap().colors.len(), 4096);
+        assert!(parse(4096, 17).is_none());
+    }
+
+    #[test]
     fn linked_chart_style_role_table_fails_closed_before_oversized_expansion() {
         let roles = CHART_STYLE_ROLE_NAMES
             .iter()

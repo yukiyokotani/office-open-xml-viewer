@@ -936,21 +936,23 @@ fn parse_table_row(
     // shared tblGrid. They determine which grid columns the row's first/last
     // cells occupy; wBefore/wAfter remain preferred-width constraints for those
     // skipped columns (§17.18.87).
-    let grid_before = tr_pr
-        .and_then(|p| child_w(p, "gridBefore"))
-        .and_then(|n| attr_w(n, "val"))
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(0);
-    let grid_after = tr_pr
-        .and_then(|p| child_w(p, "gridAfter"))
-        .and_then(|n| attr_w(n, "val"))
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(0);
+    let skipped = |name| {
+        tr_pr
+            .and_then(|p| child_w(p, name))
+            .and_then(|n| attr_w(n, "val"))
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(MAX_GRID_SPAN)
+    };
+    let grid_before = skipped("gridBefore");
+    let grid_after = skipped("gridAfter");
 
     let mut cells = vec![];
+    // The limit holds for the row: past it, a cell has one column.
+    let mut spare_columns = MAX_GRID_SPAN - grid_before;
     for (i, tc_node) in children_w_flat(node, "tc").into_iter().enumerate() {
         let cond = cell_conds.get(i);
-        let cell = parse_table_cell(
+        let mut cell = parse_table_cell(
             tc_node,
             style_map,
             num_map,
@@ -964,6 +966,8 @@ fn parse_table_row(
             table_positioning_context,
             diagnostics,
         );
+        cell.col_span = cell.col_span.min(spare_columns.max(1));
+        spare_columns = spare_columns.saturating_sub(cell.col_span);
         cells.push(cell);
     }
 
@@ -1461,6 +1465,33 @@ mod tests {
 
     fn parse_tbl(body: &str) -> DocTable {
         parse_tbl_in_story(body, TablePositioningContext::Normal)
+    }
+
+    fn grid_of(row: &str) -> (u32, Vec<u32>, u32) {
+        let row = &parse_tbl(&format!("<w:tr>{row}</w:tr>")).rows[0];
+        (
+            row.grid_before,
+            row.cells.iter().map(|cell| cell.col_span).collect(),
+            row.grid_after,
+        )
+    }
+
+    #[test]
+    fn a_row_spans_a_bounded_number_of_grid_columns() {
+        let skip = |before: u32, after: u32| {
+            format!(
+                r#"<w:trPr><w:gridBefore w:val="{before}"/><w:gridAfter w:val="{after}"/></w:trPr>"#
+            )
+        };
+        let cell = |span: u32| {
+            format!(r#"<w:tc><w:tcPr><w:gridSpan w:val="{span}"/></w:tcPr><w:p/></w:tc>"#)
+        };
+        let ordinary = format!("{}{}{}", skip(1, 2), cell(3), cell(1));
+        assert_eq!(grid_of(&ordinary), (1, vec![3, 1], 2));
+        let skipped = format!("{}{}", skip(4_000_000_000, 4_000_000_000), cell(2));
+        assert_eq!(grid_of(&skipped), (1000, vec![1], 1000));
+        let spanned = cell(900).repeat(4);
+        assert_eq!(grid_of(&spanned), (0, vec![900, 100, 1, 1], 0));
     }
 
     fn parse_tbl_in_story(

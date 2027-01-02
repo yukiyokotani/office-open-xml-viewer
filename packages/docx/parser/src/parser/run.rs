@@ -16,6 +16,29 @@ fn set_inline_object_position(run: &mut DocRun, position: Option<f64>) {
     }
 }
 
+/// The UTF-16 length of a run text that only grows, counted once for
+/// all the `<w:noBreakHyphen/>` of the run.
+#[derive(Default)]
+struct CountedText {
+    run: usize,
+    bytes: usize,
+    utf16: usize,
+}
+
+impl CountedText {
+    fn utf16_len(&mut self, run: usize, text: &str) -> usize {
+        if self.run != run {
+            *self = Self {
+                run,
+                ..Self::default()
+            };
+        }
+        self.utf16 += text[self.bytes..].encode_utf16().count();
+        self.bytes = text.len();
+        self.utf16
+    }
+}
+
 /// True when `a` and `b` would render identically but for their `text`
 /// content, so appending `b.text` onto `a.text` and dropping `b` changes
 /// nothing visible. Used to absorb a `<w:noBreakHyphen/>`-injected "-" into a
@@ -411,6 +434,8 @@ pub(super) fn parse_run_inner(
     // text run and carries no run-boundary line-break opportunity. Cleared at
     // the top of every iteration so it only ever bridges ONE adjacent pair.
     let mut merge_into_prev_text = false;
+    // The UTF-16 length of the last text run, as far as it was counted.
+    let mut counted = CountedText::default();
     // A comment boundary is zero-width but must remain at its exact position in
     // CT_R child order. It prevents only the noBreakHyphen coalescing that would
     // otherwise erase that boundary; ordinary run children retain their order.
@@ -497,13 +522,14 @@ pub(super) fn parse_run_inner(
                         note_separator_marker: false,
                         typography_acquisition: typography_acquisition.clone(),
                     };
+                    let run_index = runs.len();
                     match runs.last_mut() {
                         Some(DocRun::Text(prev))
                             if merge_here
                                 && !preserve_next_comment_boundary
                                 && text_runs_mergeable(prev, &this) =>
                         {
-                            let base_utf16 = prev.text.encode_utf16().count();
+                            let base_utf16 = counted.utf16_len(run_index, &prev.text);
                             prev.text.push_str(&this.text);
                             prev.no_break_hyphen_offsets.extend(
                                 this.no_break_hyphen_offsets
@@ -931,11 +957,12 @@ pub(super) fn parse_run_inner(
                     preserve_next_comment_boundary = false;
                     continue;
                 }
+                let run_index = runs.len();
                 match runs.last_mut() {
                     Some(DocRun::Text(prev))
                         if !preserve_next_comment_boundary && text_runs_mergeable(prev, &this) =>
                     {
-                        let base_utf16 = prev.text.encode_utf16().count();
+                        let base_utf16 = counted.utf16_len(run_index, &prev.text);
                         prev.text.push_str(&this.text);
                         prev.no_break_hyphen_offsets.extend(
                             this.no_break_hyphen_offsets

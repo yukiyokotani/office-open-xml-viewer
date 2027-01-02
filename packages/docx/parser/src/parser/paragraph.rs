@@ -423,10 +423,11 @@ pub(super) fn parse_paragraph_cond_at_depth_with_diagnostics(
     // `bookmarkStart` carries a name — but de-dup within the paragraph anyway so
     // a malformed doc that repeats a name doesn't bloat the list.
     let mut bookmarks: Vec<String> = Vec::new();
+    let mut seen_bookmarks = HashSet::new();
     for d in node.descendants() {
         if d.tag_name().name() == "bookmarkStart" && is_w_ns(d.tag_name().namespace()) {
             if let Some(name) = attr_w(d, "name") {
-                if !name.is_empty() && !bookmarks.contains(&name) {
+                if !name.is_empty() && seen_bookmarks.insert(name.clone()) {
                     bookmarks.push(name);
                 }
             }

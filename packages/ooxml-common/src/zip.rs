@@ -228,6 +228,11 @@ fn classic_directory(data: &[u8], eocd: usize) -> Option<CentralDirectory> {
     )
 }
 
+/// Footer records that are tried as the one of the archive. Each attempt reads
+/// the whole directory, or the whole file for a ZIP64 record, and bytes shaped
+/// like a footer are rare in real metadata.
+const MAX_FOOTER_CANDIDATES: usize = 16;
+
 fn inspect_zip64_candidates(
     data: &[u8],
     policy: ItemNamePolicy,
@@ -254,6 +259,7 @@ fn inspect_zip64_candidates(
     }
 
     let mut resolved_directory = None;
+    let mut candidates = 0;
     for zip64 in data[..locator]
         .windows(4)
         .enumerate()
@@ -301,6 +307,10 @@ fn inspect_zip64_candidates(
         else {
             continue;
         };
+        candidates += 1;
+        if candidates > MAX_FOOTER_CANDIDATES {
+            return Err("ambiguous ZIP64 end-of-central-directory records".to_string());
+        }
         // The ZIP64 extensible-data sector may contain signature-shaped bytes.
         // Count only candidates whose central and local entry structures are
         // coherent, matching the semantic filtering used for classic EOCDs.
@@ -953,28 +963,22 @@ fn inspect_central_directory(
     })?;
 
     // ECMA-376 Part 2, 6.2.2.3: N1 must not be equivalent to N2[S].
-    // ZIP item names omit the leading slash, so every internal slash is one
-    // possible segment boundary at which a shorter part could end.
-    for entry in &entries {
-        if policy != ItemNamePolicy::Opc
-            || entry.name.ends_with(b"/")
-            || entry.name.ends_with(b"\\")
+    // In sorted order the first name at or after `N1/` has that prefix if any
+    // name has. The keys keep every `/`, so their prefixes are those of names.
+    let mut sorted_names = folded_names.keys().map(String::as_str).collect::<Vec<_>>();
+    sorted_names.sort_unstable();
+    for key in folded_names.keys() {
+        let prefix = format!("{key}/");
+        let next = sorted_names.partition_point(|name| *name < prefix.as_str());
+        if let Some(name) = sorted_names
+            .get(next)
+            .filter(|name| name.starts_with(&prefix))
         {
-            continue;
-        }
-        for slash in entry
-            .name
-            .iter()
-            .enumerate()
-            .filter_map(|(index, byte)| (*byte == b'/').then_some(index))
-        {
-            let prefix = String::from_utf8_lossy(&entry.name[..slash]);
-            if folded_names.contains_key(&crate::rels::part_name_equivalence_key(&prefix)) {
-                return Err(CandidateError::Rejected(format!(
-                    "OOXML part name must not be derivable from another part name: {}",
-                    String::from_utf8_lossy(&entry.name)
-                )));
-            }
+            let range = folded_names[*name];
+            return Err(CandidateError::Rejected(format!(
+                "OOXML part name must not be derivable from another part name: {}",
+                String::from_utf8_lossy(&data[range.start..range.start + range.len])
+            )));
         }
     }
 
@@ -1252,9 +1256,10 @@ fn inspect_archive(
         });
 
     let mut resolved = None;
-    for (eocd, trailing) in candidates.clone() {
-        if trailing != 0 {
-            continue;
+    let exact_end = candidates.clone().filter(|(_, trailing)| *trailing == 0);
+    for (tried, (eocd, _)) in exact_end.enumerate() {
+        if tried == MAX_FOOTER_CANDIDATES {
+            return Err("ambiguous ZIP end-of-central-directory records".to_string());
         }
         if let Some(preflight) = inspect_eocd_candidate(data, eocd, policy)? {
             if resolved.replace((eocd, preflight)).is_some() {
@@ -1264,10 +1269,8 @@ fn inspect_archive(
     }
     if resolved.is_none() {
         let mut rejected = None;
-        for (eocd, trailing) in candidates.rev() {
-            if trailing == 0 {
-                continue;
-            }
+        let early_end = candidates.rev().filter(|(_, trailing)| *trailing != 0);
+        for (eocd, _) in early_end.take(MAX_FOOTER_CANDIDATES) {
             match resource::try_archive_candidate(|| inspect_eocd_candidate(data, eocd, policy)) {
                 Ok(Some(preflight)) => {
                     resolved = Some((eocd, preflight));
@@ -2728,6 +2731,56 @@ mod tests {
         unsigned_descriptor[shifted_eocd + 16..shifted_eocd + 20]
             .copy_from_slice(&((central - 4) as u32).to_le_bytes());
         assert!(preflight_archive_limits(&unsigned_descriptor).is_err());
+    }
+
+    fn archive_of_names(names: &[&str]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+        for name in names {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+        }
+        writer.finish().unwrap();
+        bytes
+    }
+
+    #[test]
+    fn derivable_part_names_are_found_among_names_that_sort_between() {
+        // `-` and `.` sort before `/`, `0` after it.
+        for (names, derivable) in [
+            (&["a", "a-b", "a.b/c", "a0"][..], false),
+            (&["a", "a-b", "a.b/c", "a/b/c", "a0"][..], true),
+            (&["x%41/b", "XA", "x/b"][..], true),
+            (&["a%2Fb", "a"][..], false),
+        ] {
+            let result = preflight_archive_limits(&archive_of_names(names));
+            assert_eq!(result.is_err(), derivable, "{names:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_of_many_segments_is_checked_in_one_pass() {
+        let name = "a/".repeat(32_000) + "b";
+        assert!(preflight_archive_limits(&archive_of_names(&[&name, "c"])).is_ok());
+    }
+
+    #[test]
+    fn a_comment_full_of_footers_is_refused() {
+        let mut bytes = archive_of_names(&["a"]);
+        let eocd = last_signature(&bytes, EOCD_SIGNATURE);
+        let count = MAX_FOOTER_CANDIDATES;
+        bytes[eocd + 20..eocd + 22].copy_from_slice(&((count * 22) as u16).to_le_bytes());
+        for index in (0..count).rev() {
+            let mut footer = [0u8; 22];
+            footer[..4].copy_from_slice(&EOCD_SIGNATURE.to_le_bytes());
+            footer[4] = 1; // another disk: never the footer of this archive
+            footer[20..].copy_from_slice(&((index * 22) as u16).to_le_bytes());
+            bytes.extend(footer);
+        }
+        assert!(preflight_archive_limits(&bytes)
+            .unwrap_err()
+            .contains("ambiguous"));
     }
 
     #[test]
