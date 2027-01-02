@@ -750,7 +750,7 @@ pub(super) fn shadow(
         }
         for (i, s) in parts.iter().enumerate() {
             if !s.trim().is_empty() {
-                matrix[i] = parse_vml_opacity(s.trim())?;
+                matrix[i] = parse_vml_fraction(s.trim())?;
             }
         }
     }
@@ -786,7 +786,7 @@ pub(super) fn shadow(
         offset: primary_offset,
         offset2: secondary_offset,
         opacity: attr("opacity")
-            .and_then(parse_vml_opacity)
+            .and_then(parse_vml_fraction)
             .filter(|v| v.is_finite())
             .unwrap_or(1.0)
             .clamp(0.0, 1.0),
@@ -816,7 +816,7 @@ pub(super) fn skew(shape: roxmltree::Node, definition: Option<roxmltree::Node>) 
         }
         for (i, value) in values.iter().enumerate() {
             if !value.trim().is_empty() {
-                matrix[i] = parse_vml_opacity(value.trim())?;
+                matrix[i] = parse_vml_fraction(value.trim())?;
             }
         }
     }
@@ -891,7 +891,7 @@ pub(super) fn edge_strokes(
                 });
             Some(VmlEdgeStroke {
                 edge: edge.into(),
-                color: vml_color_alpha(color, attr("opacity").and_then(parse_vml_opacity)),
+                color: vml_color_alpha(color, attr("opacity").and_then(parse_vml_fraction)),
                 width_pt: attr("weight")
                     .and_then(parse_vml_stroke_weight_pt)
                     .unwrap_or(1.0),

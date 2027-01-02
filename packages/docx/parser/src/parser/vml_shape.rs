@@ -463,7 +463,7 @@ pub(super) fn parse_vml_shape(
             .strip_suffix('%')
             .and_then(|s| s.parse::<f64>().ok())
             .map(|n| n / 100.0)
-            .or_else(|| parse_vml_opacity(raw))
+            .or_else(|| parse_vml_fraction(raw))
             .unwrap_or(0.2);
         vec![Some(fraction * 50000.0)]
     } else {
