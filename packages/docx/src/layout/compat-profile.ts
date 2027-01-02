@@ -375,7 +375,8 @@ export interface DocxCompatProfile {
   readonly textTableMovesEarlierLines: boolean;
   /** `word-page-table-page-registration`: a floating table placed from its
    * anchor in balanced columns has its place there. Otherwise one that stands
-   * over earlier text before the balance keeps that place. */
+   * over earlier text before the balance keeps that place.
+   * @compatRule word-page-table-page-registration */
   readonly marginTablePlacedAfterBalance: boolean;
   /**
    * Compatibility modes 11, 12, 14 and 15, and a Word document that states
