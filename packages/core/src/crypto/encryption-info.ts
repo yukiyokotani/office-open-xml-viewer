@@ -87,12 +87,16 @@ function base64ToBytes(b64: string): Bytes {
   throw new Error('no base64 decoder available');
 }
 
+/** [MS-OFFCRYPTO] §2.3.4.10 ST_SpinCount. */
+const MAX_SPIN_COUNT = 10_000_000;
+
 /** Read attribute `attr` off the first `<tag ...>` occurrence in `xml`. */
 function attr(xml: string, tag: string, name: string): string | null {
   // Match `<tag ... name="value" ...>` allowing any namespace prefix on the
   // tag (e.g. `p:encryptedKey`). The descriptor is machine-generated, so a
-  // straightforward attribute-quote scan is sufficient and safe.
-  const tagRe = new RegExp(`<(?:[\\w]+:)?${tag}\\b[^>]*>`);
+  // straightforward attribute-quote scan is sufficient and safe. XML has no
+  // `<` in a tag, so the scan of a tag ends before the next one.
+  const tagRe = new RegExp(`<(?:[\\w]+:)?${tag}\\b[^<>]*>`);
   const m = tagRe.exec(xml);
   if (!m) return null;
   const el = m[0];
@@ -176,7 +180,8 @@ function parseAgileDescriptor(xmlBytes: Uint8Array): AgileEncryptionDescriptor |
   const eviB64 = attr(xml, 'encryptedKey', 'encryptedVerifierHashInput');
   const evvB64 = attr(xml, 'encryptedKey', 'encryptedVerifierHashValue');
   const ekvB64 = attr(xml, 'encryptedKey', 'encryptedKeyValue');
-  if (spinCount === null || eviB64 === null || evvB64 === null || ekvB64 === null) return null;
+  if (spinCount === null || !(spinCount >= 0 && spinCount <= MAX_SPIN_COUNT)) return null;
+  if (eviB64 === null || evvB64 === null || ekvB64 === null) return null;
 
   const passwordKeyEncryptor: PasswordKeyEncryptor = {
     ...pkeBase,
