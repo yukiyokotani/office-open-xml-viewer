@@ -490,7 +490,7 @@ export function wordTableMarginHangScope(input: Readonly<{
 /**
  * ECMA-376 §17.4.34 / §17.4.11 give tables whose style hierarchy never
  * specifies a leading/trailing cell margin 115 twips. Word lays out 0. The
- * DOCX parser applies this fallback (parser.rs, table cell margins), after
+ * DOCX parser applies this fallback (parser/tables.rs, table cell margins), after
  * direct tblCellMar and the associated (or §17.7.4 default) table style.
  */
 export const WORD_TABLE_UNSPECIFIED_HORIZONTAL_CELL_MARGIN = defineCompatibilityRule({

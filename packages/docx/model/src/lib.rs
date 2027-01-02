@@ -1009,7 +1009,7 @@ pub struct LineNumbering {
 /// No `Default` derive on purpose: zeros ≠ spec defaults; a derived default is an
 /// all-zeros geometry (0×0 page, zero margins), which is NOT the ECMA-376 spec
 /// default (US Letter portrait, 1" margins, 0.5" header/footer). Use
-/// `spec_default_geom()` (parser.rs) when a spec-default geometry is needed.
+/// `spec_default_geom()` (parser/sections.rs) when a spec-default geometry is needed.
 #[derive(Serialize, Debug, Clone)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
