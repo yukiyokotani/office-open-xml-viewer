@@ -29,8 +29,8 @@ type RunsAdjoin<Run> = (runs: Run[], left: number, right: number) => boolean;
 /** Search state for a sequence of rendered units. The adapter names the unit in
  * public locations and may reject matches spanning separate text containers.
  * All sessions of a viewer read one cache of the units' runs. */
-export class UnitFindController<Run extends SearchRun, Location> extends FindCursor<ResolvedMatch, Location> {
-  private readonly _cache: UnitFindController<Run, Location>;
+export class UnitFindController<Run extends SearchRun, Location, Place = unknown> extends FindCursor<ResolvedMatch, Location, Place> {
+  private readonly _cache: UnitFindController<Run, Location, Place>;
   /** Read and written on `_cache` only. */
   private _runs = new Map<number, Run[]>();
   /** Runs that a scan asked for and has not committed. Other sessions' scans
@@ -48,16 +48,18 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
     /** Whether the texts of two consecutive non-empty runs are continuous, so
      *  that a word may run across the seam (`wholeWord`). */
     private readonly _runsAdjoin: RunsAdjoin<Run> = () => true,
-    root?: UnitFindController<Run, Location>,
+    /** A match as a place, if it has one. */
+    private readonly _place?: (unit: number, runs: Run[], slices: TextMatch['slices']) => Place | undefined,
+    root?: UnitFindController<Run, Location, Place>,
   ) {
     super(root);
     this._cache = root ?? this;
   }
 
   /** A further session over the same units and the same runs. */
-  fork(): UnitFindController<Run, Location> {
+  fork(): UnitFindController<Run, Location, Place> {
     return new UnitFindController(this._count, this._collectRuns, this._location,
-      this._acceptMatch, this._includeUnit, this._runsAdjoin, this._cache);
+      this._acceptMatch, this._includeUnit, this._runsAdjoin, this._place, this._cache);
   }
 
   protected override _release(): void { this._runs = new Map(); }
@@ -92,7 +94,7 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
 
   activeUnit(): number | null { return this._matches[this._active]?.unit ?? null; }
 
-  async find(query: FindQuery, opts: FindMatchesOptions = {}): Promise<FindMatch<Location>[]> {
+  async find(query: FindQuery, opts: FindMatchesOptions = {}): Promise<FindMatch<Location, Place>[]> {
     const scan = ++this._scan;
     const terms = normalizeFindQuery(query, opts);
     if (terms.length === 0 || this.disposed) {
@@ -148,10 +150,14 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
     return this.matches();
   }
 
-  protected override _publicAt(matchIndex: number): FindMatch<Location> | null {
+  protected override _publicAt(matchIndex: number): FindMatch<Location, Place> | null {
     const match = this._matches[matchIndex];
     if (!match) return null;
-    const { text, term, color } = match;
-    return withFindColor({ matchIndex, text, location: this._location(match.unit), term }, color);
+    const { text, term, color, unit } = match;
+    const runs = this.unitRuns(unit);
+    const place = runs && this._place?.(unit, runs, match.slices);
+    return withFindColor({
+      matchIndex, text, location: this._location(unit), term, ...(place === undefined ? {} : { place }),
+    }, color);
   }
 }

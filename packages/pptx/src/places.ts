@@ -1,0 +1,98 @@
+import { textQuoteWriter, type MatchRunSlice, type TextQuote } from '@silurus/ooxml-core';
+import type { InternalTextRunInfo } from './render/context.js';
+import type { PptxPlace } from './types.js';
+
+/** What a rendered run tells about the text it belongs to. */
+export type PlacedRun = Pick<InternalTextRunInfo,
+  'text' | 'elementIndex' | 'origin' | 'shapeId' | 'tableCell' | '__order'>;
+
+type Cell = PptxPlace['cell'];
+
+/** The text of one shape or table cell on a rendered slide. */
+export interface PptxTextContainer {
+  readonly shapeId: string;
+  readonly cell?: Cell;
+  /** Indices of its runs in reading order. */
+  readonly runs: number[];
+  /** These runs. */
+  texts(): readonly PlacedRun[];
+  /** The quote from the first to the last of `slices` of the slide's runs. */
+  quote(slices: readonly MatchRunSlice[]): TextQuote | undefined;
+}
+
+export interface PptxTextContainers {
+  readonly byKey: ReadonlyMap<string, PptxTextContainer>;
+  /** By run index; text that has no place is in none. */
+  readonly byRun: readonly (PptxTextContainer | undefined)[];
+}
+
+export const containerKey = (elementIndex: number, cell: Cell): string =>
+  cell ? `${elementIndex}/${cell.row}/${cell.column}` : `${elementIndex}`;
+
+const CONTAINERS = new WeakMap<readonly PlacedRun[], PptxTextContainers>();
+
+/** The texts of a slide with these `runs` that a place can name: those of the
+ * slide's own elements that have an id. */
+export function textContainersOf(runs: readonly PlacedRun[]): PptxTextContainers {
+  const cached = CONTAINERS.get(runs);
+  if (cached) return cached;
+  const byKey = new Map<string, PptxTextContainer>();
+  const byRun = runs.map(({ elementIndex, origin, shapeId, tableCell }, runIndex) => {
+    if (elementIndex === undefined || origin !== 'slide' || shapeId === undefined) return undefined;
+    const key = containerKey(elementIndex, tableCell);
+    let container = byKey.get(key);
+    if (!container) byKey.set(key, container = containerOf(runs, shapeId, tableCell));
+    container.runs.push(runIndex);
+    return container;
+  });
+  const containers = { byKey, byRun };
+  CONTAINERS.set(runs, containers);
+  return containers;
+}
+
+function containerOf(slideRuns: readonly PlacedRun[], shapeId: string, cell: Cell): PptxTextContainer {
+  const runs: number[] = [];
+  // Its text is complete when it is first asked for.
+  let texts: readonly PlacedRun[] | undefined;
+  const ordered = (): readonly PlacedRun[] => {
+    if (!texts) {
+      toReadingOrder(runs, slideRuns);
+      texts = runs.map((runIndex) => slideRuns[runIndex]);
+    }
+    return texts;
+  };
+  let write: ReturnType<typeof textQuoteWriter> | undefined;
+  return {
+    shapeId, ...(cell ? { cell } : {}), runs, texts: ordered,
+    quote: (slices) => {
+      write ??= textQuoteWriter(ordered());
+      return write(slices.map((slice) => ({ ...slice, runIndex: runs.indexOf(slice.runIndex) })));
+    },
+  };
+}
+
+/** Lines with a right-to-left part are listed from left to right. */
+function toReadingOrder(runs: number[], slideRuns: readonly PlacedRun[]): void {
+  const order = (at: number) => slideRuns[runs[at]]?.__order;
+  for (let from = 0; from < runs.length; from++) {
+    let to = from;
+    while (order(to) !== undefined) to++;
+    if (to === from) continue;
+    runs.splice(from, to - from, ...runs.slice(from, to)
+      .sort((left, right) => slideRuns[left].__order! - slideRuns[right].__order!));
+    from = to;
+  }
+}
+
+/** `slices` of one slide's runs as a place, unless the text has none. */
+export function pptxPlaceOf(
+  slideIndex: number, slideId: number | undefined, container: PptxTextContainer, slices: readonly MatchRunSlice[],
+): PptxPlace | undefined {
+  const quote = container.quote(slices);
+  return quote && {
+    ...(slideId === undefined ? { slideIndex } : { slideId }),
+    shapeId: container.shapeId,
+    ...(container.cell ? { cell: { ...container.cell } } : {}),
+    quote,
+  };
+}

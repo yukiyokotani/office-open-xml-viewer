@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { textQuoteResolver, type TextQuote } from './text-quote';
+import { textQuoteWriter, type TextQuote } from './text-quote';
+import { textQuoteResolver } from './text-quote-resolver';
 
 /** Where a quote is in the joined text of `runs`, as `start-end`. */
 function at(runs: string | string[], quote: TextQuote): string {
@@ -90,5 +91,43 @@ describe('textQuoteResolver', () => {
   it('gives nothing for the whole of a container without text', () => {
     expect(textQuoteResolver([])()).toEqual([]);
     for (const text of ['', '\t\n']) expect(textQuoteResolver([{ text }])()).toEqual([]);
+  });
+});
+
+describe('textQuoteWriter', () => {
+  const quote = (texts: string[], ...slices: [number, number, number][]) => textQuoteWriter(texts.map((text) => ({ text })))(
+    slices.map(([runIndex, start, end]) => ({ runIndex, start, end })));
+
+  it('quotes the text with its surroundings and its occurrence', () => {
+    expect(quote(['one two ', 'three two'], [1, 6, 9])).toEqual({ text: 'two', occurrence: 1, before: 'one two three ', after: '' });
+    expect(quote(['one two ', 'three two'], [0, 4, 8], [1, 0, 2])).toEqual({ text: 'two th', occurrence: 0, before: 'one ', after: 'ree two' });
+    expect(quote(['aaa'], [0, 1, 3])).toMatchObject({ text: 'aa', occurrence: 1 });
+    const long = `${'x'.repeat(40)}two${'y'.repeat(40)}`;
+    expect(quote([long], [0, 40, 43])).toMatchObject({ before: 'x'.repeat(32), after: 'y'.repeat(32) });
+  });
+
+  it('leaves out control characters and halves of surrogate pairs', () => {
+    expect(quote(['a\tb\n', '\tc d'], [0, 1, 4], [1, 0, 2])).toEqual({ text: 'bc', occurrence: 0, before: 'a', after: ' d' });
+    expect(quote(['a\tb'], [0, 1, 2])).toBeUndefined();
+    expect(quote(['abc'], [0, 1, 1])).toBeUndefined();
+    const face = '\u{1f600}';
+    expect(quote([`${face}${'x'.repeat(31)}two${'y'.repeat(31)}${face}`], [0, 33, 36]))
+      .toMatchObject({ before: 'x'.repeat(31), after: 'y'.repeat(31) });
+  });
+
+  it('writes what the resolver finds', () => {
+    const runs = ['ab\ta', 'bab', '', 'a\nbab'].map((text) => ({ text }));
+    const resolve = textQuoteResolver(runs);
+    const write = textQuoteWriter(runs);
+    const offsets = runs.flatMap(({ text }, runIndex) => [...text].flatMap((char, start) => /\s/.test(char) ? [] : [{ runIndex, start }]));
+    for (const [from, first] of offsets.entries()) for (const last of offsets.slice(from)) {
+      const slices = first.runIndex === last.runIndex ? [{ ...first, end: last.start + 1 }]
+        : [{ ...first, end: runs[first.runIndex].text.length }, { ...last, start: 0, end: last.start + 1 }];
+      const found = resolve(write(slices));
+      expect(found).toBeInstanceOf(Array);
+      if (typeof found === 'string') continue;
+      expect(found[0]).toMatchObject(first);
+      expect(found.at(-1)).toMatchObject({ runIndex: last.runIndex, end: last.start + 1 });
+    }
   });
 });

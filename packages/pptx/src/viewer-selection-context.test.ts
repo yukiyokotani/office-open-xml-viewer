@@ -364,7 +364,7 @@ describe('PptxViewer selection context', () => {
 
     const originalGetter = viewer.getSelectionContext;
     const text = {
-      format: 'pptx', kind: 'text', text: 'selected', slideIndexes: [0], shapeIds: [], runs: [],
+      format: 'pptx', kind: 'text', text: 'selected', slideIndexes: [0], shapeIds: [], runs: [], places: [],
       truncated: false, truncationReasons: [], textCharacters: 8,
       maxTextCharacters: 65_536, maxRunLocators: 1_024,
     } satisfies PptxSelectionContext;

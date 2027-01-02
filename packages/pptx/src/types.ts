@@ -19,7 +19,7 @@ export type {
 // All positions and sizes are in EMUs (English Metric Units).
 // 914400 EMU = 1 inch, 12700 EMU = 1 pt
 
-import type { Bullet as CoreBullet, Fill, Stroke, TextBody as CoreTextBody, Paragraph as CoreParagraph, Shadow, Glow, SoftEdge, Reflection, PathCmd, ChartModel, Duotone, BlipEffect } from '@silurus/ooxml-core';
+import type { Bullet as CoreBullet, Fill, Stroke, TextBody as CoreTextBody, Paragraph as CoreParagraph, Shadow, Glow, SoftEdge, Reflection, PathCmd, ChartModel, Duotone, BlipEffect, TextQuote } from '@silurus/ooxml-core';
 
 /**
  * Picture bullet — ECMA-376 §21.1.2.4.2 `<a:buBlip><a:blip r:embed>`. The
@@ -241,6 +241,30 @@ export type SlideElementOrigin = 'master' | 'layout' | 'slide';
 export interface SlideElementSource {
   origin: SlideElementOrigin;
 }
+
+/**
+ * Names the text of a shape or of a table cell for a mark session
+ * (`createMarkSession`), optionally a part of it.
+ *
+ * `slideId` is the slide's `p:sldId@id` and stays with it when the deck is
+ * reordered; `slideIndex`, zero-based, holds for one version of a file.
+ * `shapeId` is the `p:cNvPr@id` of an element of the slide itself: what the
+ * slide takes from its layout or master has no place. An id that several
+ * elements share names the one whose text has the quote.
+ *
+ * The text of a table is in its cells, so a place in a table needs `cell`, the
+ * zero-based position in the grid. Merged cells have their text in the first.
+ */
+export type PptxPlace = (
+  | { slideId: number; slideIndex?: never }
+  | { slideIndex: number; slideId?: never }
+) & {
+  shapeId: string;
+  cell?: { row: number; column: number };
+  /** The text to mark. Omit for all of it. Capitals that only the formatting
+   *  makes are capitals here. */
+  quote?: TextQuote;
+};
 
 /**
  * Translucent overlay drawn over a finished slide so it reads faintly

@@ -176,8 +176,10 @@ export interface PptxTextRunInfo {
  *  `w` along it whatever their widths. Only the overlays read it.
  *  `__afterGap`: the text does not go on from the run before: a tab, an
  *  equation, a manual line break, a paragraph end or a space that wrapping
- *  dropped stands between them. Only find reads it. */
-export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true; __afterGap?: true }>;
+ *  dropped stands between them. Only find reads it.
+ *  `__order`: of a line with a right-to-left part, whose runs are listed from
+ *  left to right, where the run comes in the text: line, then part of it. */
+export type InternalTextRunInfo = PptxTextRunInfo & Readonly<{ __upright?: true; __afterGap?: true; __order?: number }>;
 
 export type TextRunCallback = (run: PptxTextRunInfo) => void;
 

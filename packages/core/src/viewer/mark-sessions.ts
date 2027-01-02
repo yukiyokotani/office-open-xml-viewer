@@ -18,14 +18,16 @@ export interface LocatedPlace {
 export interface MarkViewer<Place, Location> {
   /** Whether there is a document to mark. */
   ready(): boolean;
-  /** Find the places in what is laid out now. */
-  locate(places: readonly Place[]): Promise<readonly LocatedPlace[]>;
+  /** Find the places in what is laid out now. Where that takes a while for
+   *  each page or slide, it may answer for some of them, and for the place
+   *  `first` before others; the rest is not settled. */
+  locate(places: readonly Place[], first?: number): Promise<readonly LocatedPlace[]>;
   location(unit: number): Location;
   /** Run `wait`, whose caller receives a failure of the layout: the viewer
    *  does not report that one itself. */
   own<T>(wait: () => Promise<T>): Promise<T>;
-  /** Resolves when the layout is complete or with `change`, whichever is
-   *  first; a failure of the layout rejects. */
+  /** Resolves when places that are not settled should be looked up again, or
+   *  with `change`, whichever is first; a failure of the layout rejects. */
   layout(change: Promise<void>): Promise<void>;
   /** Make the runs of the mounted units known, so that they can be drawn on. */
   collect(): Promise<void>;
@@ -50,6 +52,8 @@ class MarkCursor<Place, Location> extends FindCursor<ResolvedMatch, Location> {
   private _places: readonly LocatedPlace[] | undefined;
   private _failure?: { error: unknown };
   private _reveals = 0;
+  /** The mark that the last `reveal` asked for. */
+  private _first?: number;
   private _changed?: () => void;
   private _change?: Promise<void>;
   /** The lookup that is under way. */
@@ -79,6 +83,7 @@ class MarkCursor<Place, Location> extends FindCursor<ResolvedMatch, Location> {
     const reveal = ++this._reveals;
     const current = () => !this.disposed && reveal === this._reveals;
     if (!this._marks[markIndex]) return null;
+    this._first = markIndex;
     if (this._failure) void this._locate();
     const places = await this._viewer.own(() => this._settled(current, [markIndex]));
     if (!places) return null;
@@ -116,8 +121,8 @@ class MarkCursor<Place, Location> extends FindCursor<ResolvedMatch, Location> {
   protected override _publicAt(): FindMatch<Location> | null { return null; }
 
   /** A change of layout leaves the marks, which are looked up again. */
-  protected override _drop(cancel: boolean): void {
-    if (!cancel && this._marks.length > 0) {
+  protected override _drop(cancel: boolean, gone = cancel): void {
+    if (!gone && this._marks.length > 0) {
       this._places = undefined;
       this._matches = [];
       this._scan++;
@@ -127,7 +132,7 @@ class MarkCursor<Place, Location> extends FindCursor<ResolvedMatch, Location> {
     }
     super._drop(cancel);
     this._marks = [];
-    this._places = undefined;
+    this._places = this._first = undefined;
     this._failure = undefined;
     this._reveals++;
     this._notify();
@@ -147,7 +152,7 @@ class MarkCursor<Place, Location> extends FindCursor<ResolvedMatch, Location> {
     const scan = ++this._scan;
     this._failure = undefined;
     try {
-      const places = await this._viewer.locate(this._marks.map((mark) => mark.place));
+      const places = await this._viewer.locate(this._marks.map((mark) => mark.place), this._first);
       if (scan !== this._scan) return;
       this._places = places;
       this._matches = places.flatMap(({ units }, mark) => {
@@ -177,7 +182,7 @@ class MarkCursor<Place, Location> extends FindCursor<ResolvedMatch, Location> {
       const places = this._places;
       if (places && wanted.every((index) => places[index].settled)) return places;
       const change = this._change ??= new Promise((resolve) => { this._changed = resolve; });
-      // Only the complete layout settles the rest; its failure ends the wait.
+      // Only more of the layout settles the rest; its failure ends the wait.
       if (places) {
         await this._viewer.layout(change);
         if (current() && this._places === places) await (this._locating ?? this._locate());
