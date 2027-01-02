@@ -77,6 +77,9 @@ export interface RenderContext {
    * `?? 1` fallback (aligns with docx's required `RenderState.dpr`).
    */
   dpr: number;
+  /** The grid that those lines are aligned to where it is not `dpr`: the page of
+   *  a vector file (`InternalSlideRenderOptions.vectorGrid`). */
+  lineDpr?: number;
   /**
    * Contrast-aware default text colour for THIS slide's synthetic SmartArt
    * fallback shape (issue #805), pre-derived by `renderSlide` from the

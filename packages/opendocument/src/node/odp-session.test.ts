@@ -6,6 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { buildOdpFixture } from '../odp-fixture.js';
 import { testOdpSource } from '../test-sources.js';
 import { materializePptxPresentation, openPptxPresentation } from './node-facade.js';
+import type { NodeCanvasFactory } from '../../../node/src/render.ts';
+import { loadSkiaForTests } from '../../../node/src/test-imports.ts';
+import { readPdf } from '../../../node/src/test-pdf-reader.ts';
+
+const skia = await loadSkiaForTests();
 
 type Run = { type: string; text?: string; fontSize?: number; bold?: boolean; color?: string; fontFamily?: string; fieldType?: string };
 type Paragraph = { runs: Run[]; marL: number; indent: number; bullet: { type: string; char?: string }; alignment: string };
@@ -28,6 +33,21 @@ const open = async (bytes: Uint8Array) =>
 const cm = (v: number) => Math.round(v * 360000);
 
 describe('ODP through the PPTX Node session', () => {
+  it.skipIf(!skia)('writes the slides as a PDF file with the exact page size', async () => {
+    const { Canvas, loadImage } = skia!;
+    const factory: NodeCanvasFactory = {
+      createCanvas: (w, h) => new Canvas(w, h) as unknown as ReturnType<NodeCanvasFactory['createCanvas']>,
+      loadImage: (async (data: Uint8Array) => loadImage(Buffer.from(data))) as unknown as NodeCanvasFactory['loadImage'],
+    };
+    const page = (text: string) => '<draw:page draw:master-page-name="M"><draw:frame svg:x="2cm" svg:y="3cm" svg:width="10cm" svg:height="4cm">'
+      + `<draw:text-box><text:p>${text}</text:p></draw:text-box></draw:frame></draw:page>`;
+    const session = await openPptxPresentation(buildOdpFixture({ pages: page('One') + page('Two') }), { odp: testOdpSource() });
+    const pdf = readPdf(await session.toPdf({ factory }));
+    expect(pdf.map(({ text }) => text)).toEqual(['One', 'Two']);
+    expect(pdf[0]!.box[2]).toBeCloseTo(cm(28) / 12700, 3);
+    expect(pdf[0]!.box[3]! - pdf[0]!.box[1]!).toBeCloseTo(cm(15.75) / 12700, 3);
+  });
+
   it('maps the page size, master objects, backgrounds and frame text', async () => {
     const model = await open(buildOdpFixture({
       masterContent: '<draw:frame presentation:class="title" svg:x="1cm" svg:y="1cm" svg:width="5cm" svg:height="2cm"><draw:text-box><text:p>template</text:p></draw:text-box></draw:frame>'

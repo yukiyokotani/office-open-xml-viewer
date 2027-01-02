@@ -433,14 +433,14 @@ function renderStackedTextBody(
           x: frame.top - top, y: baselineX - frame.right, w: frame.length, h: frame.thickness,
         })
         : style.color;
-      paintRunUnderline(ctx, style, 0, 0, width, glyphPaint, scale, rc.dpr, columnSizePx);
+      paintRunUnderline(ctx, style, 0, 0, width, glyphPaint, scale, rc.lineDpr ?? rc.dpr, columnSizePx);
     },
     sameUnderline: (a, b) => a.underline === b.underline && a.underlineStyle === b.underlineStyle
       && a.underlineColor === b.underlineColor && a.underlineFill === b.underlineFill
       && a.underlineLine === b.underlineLine && a.underlineLineNoFill === b.underlineLineNoFill
       && a.color === b.color && a.noFill === b.noFill && a.gradientFill === b.gradientFill,
     drawStrike: (style, x, baseline, width, target) => {
-      paintRunStrike(target ?? ctx, style, x, baseline, width, target ? target.fillStyle : style.color, rc.dpr);
+      paintRunStrike(target ?? ctx, style, x, baseline, width, target ? target.fillStyle : style.color, rc.lineDpr ?? rc.dpr);
     },
     drawObject: (style, x, y) => {
       paintEquation(ctx, style, x, y);
@@ -2011,7 +2011,7 @@ export function renderTextBody(
         afterGap = false;
       }
 
-      paintRunDecorations(ctx, seg, penX, segBaseline, segW + jext, glyphPaint, scale, rc.dpr);
+      paintRunDecorations(ctx, seg, penX, segBaseline, segW + jext, glyphPaint, scale, rc.lineDpr ?? rc.dpr);
       penX += segW;
       penX += jext;
     }

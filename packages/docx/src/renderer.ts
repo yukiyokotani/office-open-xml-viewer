@@ -89,6 +89,9 @@ export interface RenderDocumentOptions {
   /** Internal: the unscoped substitutions this document's font sources
    * loaded, painted by chart text (`ChartModel.fontSubstitutions`). */
   chartFontSubstitutions?: Readonly<Record<string, string>>;
+  /** Internal, for a page of a vector file (Node PDF export): lines are aligned
+   * to this many steps per CSS px. See `CanvasPaintContext.bitmapDpr`. */
+  vectorGrid?: number;
   /** Internal: placeholder text already resolved on the main thread (#1974).
    * Absent means the built-in text. */
   errorPlaceholderText?: WireErrorPlaceholder;
@@ -144,6 +147,7 @@ function normalizeRenderOptions(
       onDiagnostic: options.onDiagnostic,
       width: options.width,
       dpr: options.dpr,
+      vectorGrid: options.vectorGrid,
       defaultTextColor: options.defaultTextColor,
       fetchImage: options.fetchImage,
       svgDecoder: options.svgDecoder,

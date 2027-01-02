@@ -1,11 +1,11 @@
 ---
-import { apiReference } from '../lib/api-reference';
+import { apiReference, nodeApiReference } from '../lib/api-reference';
 import InlineApiDescription from './InlineApiDescription.astro';
 interface Props {
   format: 'docx' | 'xlsx' | 'pptx';
 }
 const { format } = Astro.props;
-const classes = apiReference[format];
+const classes = [...apiReference[format], ...nodeApiReference[format]];
 const isEventHandler = (name: string) => name.startsWith('on');
 const groupedClasses = classes.map((apiClass) => ({
   ...apiClass,

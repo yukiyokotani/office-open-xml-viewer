@@ -355,6 +355,23 @@ export async function renderSlideNode(
     fetchMedia?: (path: string) => Promise<Blob>;
   } = {},
 ): Promise<void> {
+  return paintSlideNode(canvas, presentation, slideIndex, opts);
+}
+
+/**
+ * The body of {@link renderSlideNode}. `vectorGrid` is for a page of a PDF
+ * file: the slide is painted at exactly its size, not at the nearest whole
+ * pixels, with lines aligned to this many steps per point.
+ *
+ * @internal
+ */
+export async function paintSlideNode(
+  canvas: NodeCanvasLike,
+  presentation: Presentation,
+  slideIndex: number,
+  opts: NonNullable<Parameters<typeof renderSlideNode>[3]>,
+  vectorGrid?: number,
+): Promise<void> {
   const cjkFallback = resolveCjkFallback(opts.cjkFallback);
   const regionalFormat = resolveRegionalFormat(opts.regionalFormat);
   // Direct import of the pure renderer module — avoids `presentation.ts`
@@ -401,6 +418,7 @@ export async function renderSlideNode(
         // inject another source; text/shape-only rendering uses an empty Blob.
         fetchImage,
         skipMediaControls: true,
+        ...(vectorGrid ? { vectorGrid } : {}),
         ...(opts.math ? { math: opts.math } : {}),
         // Symbol colour probes draw on the caller's own canvas backend.
         ...(opts.factory ? { createCanvas: (w: number, h: number) => opts.factory!.createCanvas(w, h) } : {}),

@@ -78,7 +78,12 @@ export interface CanvasPaintContext {
    * shape, must not apply their own line frame again. */
   readonly lineFramed?: true;
   readonly scale: number;
+  /** Device pixels per CSS px: the grid that lines are aligned to. */
   readonly dpr: number;
+  /** Set for a page of a vector file (Node PDF export). Its unit is a point and
+   * not a pixel, so `dpr` is a finer grid there than the surface has pixels, and
+   * this is the pixel ratio of a picture made for the surface. */
+  readonly bitmapDpr?: number;
   /** Page-to-device frame for DrawingML pattern fills. Chart and VML hosts
    * keep their own fill-coordinate policy. */
   readonly patternPageToDevice?: DOMMatrix2DInit;

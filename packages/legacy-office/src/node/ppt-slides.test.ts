@@ -1,7 +1,9 @@
 // Binary PowerPoint slide-level facts (visibility, master objects, backgrounds)
 // through the direct reader and the ordinary PPTX model and Canvas renderer.
 import { describe, expect, it } from 'vitest';
-import { renderSlideNode, skia, skiaFactory } from './node-facade.js';
+import { openPptxPresentation, renderSlideNode, skia, skiaFactory } from './node-facade.js';
+import { testPptSource } from '../test-sources.js';
+import { readPdf } from '../../../node/src/test-pdf-reader.ts';
 import {
   anchor, buildPptFixture, concat, drawing, little16, little32, materialize, openSession, properties, record,
   shapeAtom, slideAtom, spContainer, utf16le, zeroOriginRuler,
@@ -28,6 +30,13 @@ describe('slide visibility', () => {
         { type: 'shape', textBody: { paragraphs: [{ runs: [{ text: 'Retained hidden slide content' }] }] } },
       ]);
     }
+  });
+
+  it.skipIf(!skia)('writes a hidden slide to a PDF file only when it is listed', async () => {
+    const open = () => openPptxPresentation(input(info(4)), { legacyPpt: testPptSource() });
+    await expect((await open()).toPdf({ factory: skiaFactory() })).rejects.toThrow(RangeError);
+    const [page] = readPdf(await (await open()).toPdf({ factory: skiaFactory(), slides: [0] }));
+    expect(page!.text.replace(/\s+/g, ' ')).toContain('Retained hidden slide content');
   });
 
   it('does not inherit master or nested visibility without a slide info atom', async () => {

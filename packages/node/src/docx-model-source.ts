@@ -24,6 +24,7 @@ import type { DocxDocumentModel } from '@silurus/ooxml-docx';
 import type { OoxmlNodeSessionOptions } from './session-options.ts';
 import { normalizeCurrentDate } from './input-normalization.ts';
 import { resolveNodeSessionInput } from './model-source.ts';
+import type { NodeCanvasLike } from './render.ts';
 import {
   admitDocxPictureSession,
   DocxDocumentSessionImpl,
@@ -43,8 +44,8 @@ class SourceDocxDocumentSession extends DocxDocumentSessionImpl {
     super(...args);
   }
 
-  override renderPage(pageIndex: number, options: DocxPageRenderOptions = {}) {
-    return super.renderPage(pageIndex, { ...options, showTrackedChanges: true } as DocxPageRenderOptions);
+  protected override paintPage(target: () => NodeCanvasLike, pageIndex: number, options: DocxPageRenderOptions) {
+    return super.paintPage(target, pageIndex, { ...options, showTrackedChanges: true } as DocxPageRenderOptions);
   }
 }
 
