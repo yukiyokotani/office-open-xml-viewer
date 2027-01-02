@@ -24,8 +24,9 @@ This file records only XLSX-specific facts.
   scale thresholds and activity conditions) are evaluated by a partial
   evaluator that takes the sheet's cached values as input: `src/formula.ts`
   (grammar, operators, most functions), `src/formula-values.ts` (coercion,
-  areas), and `src/formula-lookup.ts`, `formula-statistics.ts` and
-  `formula-dates.ts` (function families). `TODAY()` / `NOW()` inside this
+  areas), and `src/formula-lookup.ts`, `formula-statistics.ts`,
+  `formula-dates.ts`, `formula-math.ts` and `formula-text.ts` (function
+  families). `TODAY()` / `NOW()` inside this
   evaluator refer to the current time. A formula it cannot evaluate completely
   is unsupported and its rule does nothing. A rule applies to all its matching
   cells or to none, in paints, row heights and text search alike:
@@ -36,8 +37,15 @@ This file records only XLSX-specific facts.
   paints, the scroll position or elapsed time decide. Evaluation itself has no
   limit, so the estimate (`measure`) has to be an upper bound: when an
   evaluation path gets a new cost, add it there. Scale thresholds are evaluated
-  once, when the rules are compiled. Another sheet's cells are unsupported,
-  because each sheet is parsed on its own. Full evaluation is tracked in #1547.
+  once, when the rules are compiled. What a single cell holds can still make the
+  formula unsupported there: a text that depends on a locale, or that INDIRECT
+  takes for an area or for a name that the library does not know, a computed
+  position of 0, a blank where a date is needed, or a text with a wildcard that
+  more than 524,288 cells are searched for; and so can a branch of IF that is not
+  taken in all cells. Each sheet is parsed on its own, so the parser sends the
+  cached cells of the areas of other sheets that the rules name
+  (`parser/src/formula_sources.rs`); a formula that reads anything else
+  there is unsupported.
 
 ## Directory Layout (main entries)
 

@@ -1,7 +1,7 @@
 import { excelSerialToUtcDate, isExcelDisplayDateSerial, utcDateToExcelSerial } from '@silurus/ooxml-core';
 import {
-  type EvalCtx, type EvalValue, extendedNumber, filled, formulaError, FormulaErrorValue, FormulaFailure,
-  type FormulaFunction,
+  earlyDate, type EvalCtx, type EvalScalar, type EvalValue, extendedNumber, filled, formulaError, FormulaErrorValue, FormulaFailure,
+  type FormulaFunction, momentOf, operand, toNum, toStr,
 } from './formula-values.js';
 
 // Calendar functions of the conditional-formatting formula evaluator beyond
@@ -90,9 +90,54 @@ function weekNumber(args: EvalValue[], ctx: EvalCtx) {
   return Math.floor((serial - january + (mondays(january, ctx) + 7 - first) % 7) / 7) + 1;
 }
 
+/** HOUR, MINUTE or SECOND (§18.17.7.144) of a time to the second. */
+const clock = (unit: number, size: number): FormulaFunction => [1, 1, 0, ([v]) => {
+  const serial = toNum(v!);
+  return serial < 0 ? formulaError('#NUM!') : Math.floor(Math.round((serial % 1) * 86_400) / unit) % size;
+}];
+
+/** DATEDIF (Microsoft's function page): whole years, months or days from start
+ * to end, or months without the years. Microsoft warns of its result for `MD`,
+ * and does not say which year `YD` counts in. */
+function dateDifference([from, to, unit]: EvalValue[], ctx: EvalCtx): EvalScalar {
+  const [a, b] = [day(from!, ctx), day(to!, ctx)];
+  if (a > b) return formulaError('#NUM!');
+  const code = toStr(unit!).toUpperCase();
+  if (code === 'D') return b - a;
+  if (/^[MY]D$/u.test(code)) throw new FormulaFailure('unsupported');
+  const [x, y] = [a, b].map((serial) => {
+    if (!ctx.date1904 && serial < 61) return earlyDate(serial);
+    const date = excelSerialToUtcDate(serial, ctx.date1904);
+    return { y: date.getUTCFullYear(), m: date.getUTCMonth() + 1, d: date.getUTCDate() };
+  }) as [ReturnType<typeof earlyDate>, ReturnType<typeof earlyDate>];
+  const months = (y.y - x.y) * 12 + y.m - x.m - Number(y.d < x.d);
+  return code === 'M' ? months : code === 'Y' ? Math.floor(months / 12) : code === 'YM' ? months % 12 : formulaError('#NUM!');
+}
+
+/** TIME (§18.17.7.323): the part of a day. */
+function time(args: EvalValue[]): EvalScalar {
+  const [hours, minutes, seconds] = args.map((v) => Math.trunc(toNum(v))) as [number, number, number];
+  const total = hours * 3600 + minutes * 60 + seconds;
+  return total < 0 || Math.max(hours, minutes, seconds) > 32_767 ? formulaError('#NUM!') : total % 86_400 / 86_400;
+}
+
+/** DATEVALUE or TIMEVALUE. */
+const momentValue = (part: 0 | 1): FormulaFunction => [1, 1, 0, ([v]) => {
+  const s = operand(v!);
+  const moment = typeof s === 'string' ? momentOf(s) : undefined;
+  if (moment) return moment[part] ?? 0;
+  if (moment === null && /\d/u.test(s as string)) throw new FormulaFailure('unsupported');
+  return formulaError('#VALUE!');
+}];
+
 export const DATE_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
   NETWORKDAYS: [2, 3, -1, networkDays],
   WORKDAY: [2, 3, -1, workday],
   WEEKNUM: [1, 2, -1, weekNumber],
   ISOWEEKNUM: [1, 1, 0, ([v], ctx) => weekNumber([v!, 21], ctx)],
+  HOUR: clock(3600, 24), MINUTE: clock(60, 60), SECOND: clock(1, 60), TIME: [3, 3, 0, time],
+  DATEVALUE: momentValue(0),
+  TIMEVALUE: momentValue(1),
+  DAYS: [2, 2, 0, ([end, start], ctx) => day(end!, ctx) - day(start!, ctx)],
+  DATEDIF: [3, 3, 0, dateDifference],
 };

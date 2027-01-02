@@ -17,6 +17,7 @@ mod conditional_format;
 mod drawing;
 #[cfg(test)]
 mod finite_worksheet_policy_tests;
+mod formula_sources;
 mod markdown;
 mod package;
 mod pivot;
@@ -267,7 +268,9 @@ fn parse_sheet_model_native_in(
 ) -> Result<xlsx_model::Worksheet, String> {
     archive.run_operation("parse-sheet", |archive| {
         let shared = WorkbookShared::load(archive)?;
-        let (worksheet, part) = parse_sheet_model_with(archive, &shared, sheet_index, name)?;
+        let (mut worksheet, part) = parse_sheet_model_with(archive, &shared, sheet_index, name)?;
+        // Only the renderer evaluates the formulas that need them.
+        worksheet.formula_sheets.clear();
         serialize_worksheet_bounded(archive, &part, &worksheet)?;
         Ok(worksheet)
     })

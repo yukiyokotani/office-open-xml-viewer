@@ -3,8 +3,10 @@
 use crate::cell_ref::attr_bool;
 use crate::color::parse_color;
 use crate::shared_formula;
+use crate::styles::parse_dxf;
 use crate::types::*;
 use ooxml_common::ns::is_x_ns;
+use ooxml_common::xstring::xstring;
 
 pub(crate) const X14_CF_NS: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 pub(crate) const XM_CF_NS: &str = "http://schemas.microsoft.com/office/excel/2006/main";
@@ -132,6 +134,60 @@ pub(crate) fn data_bar_axis(
             .attribute("direction")
             .filter(|d| matches!(*d, "leftToRight" | "rightToLeft"))
             .map(str::to_string),
+    }
+}
+
+/// An x14 rule whose condition is a formula ([MS-XLSX] 2.6.27): Excel writes the
+/// rules in this form that refer to another sheet. Its formulas are `xm:f`
+/// children, of which a text rule's first is the condition, and its differential
+/// format is its own `x14:dxf`. None for another kind, or without a formula.
+pub(crate) fn x14_formula_rule(
+    rule: roxmltree::Node<'_, '_>,
+    kind: &str,
+    sqref: &[CellRange],
+    priority: i32,
+    stop_if_true: bool,
+    theme_colors: &[String],
+) -> Option<CfRule> {
+    let mut formulas = rule
+        .children()
+        .filter(|n| cf_ns_element(*n, XM_CF_NS, "f"))
+        .map(|n| xstring(n.text().unwrap_or("")));
+    let dxf = || {
+        rule.children()
+            .find(|n| cf_ns_element(*n, X14_CF_NS, "dxf"))
+            .map(|n| Box::new(parse_dxf(n, theme_colors)))
+    };
+    match kind {
+        "cellIs" => {
+            // No operator takes more than two.
+            let formulas: Vec<String> = formulas.by_ref().take(2).collect();
+            (!formulas.is_empty()).then(|| CfRule::CellIs {
+                operator: rule.attribute("operator").unwrap_or("equal").to_string(),
+                formulas,
+                dxf_id: None,
+                dxf: dxf(),
+                priority,
+                stop_if_true,
+            })
+        }
+        "expression" | "containsBlanks" | "notContainsBlanks" | "containsText"
+        | "notContainsText" | "beginsWith" | "endsWith" | "containsErrors"
+        | "notContainsErrors" | "timePeriod" => {
+            let formula = rule
+                .attribute("timePeriod")
+                .filter(|_| kind == "timePeriod")
+                .and_then(|period| time_period_formula(period, sqref))
+                .or_else(|| formulas.next())?;
+            Some(CfRule::Expression {
+                formula,
+                dxf_id: None,
+                dxf: dxf(),
+                priority,
+                stop_if_true,
+            })
+        }
+        _ => None,
     }
 }
 

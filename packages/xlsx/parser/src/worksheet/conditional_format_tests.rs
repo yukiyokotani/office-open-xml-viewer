@@ -277,20 +277,27 @@ fn linked_x14_thresholds_are_effective_not_string_comparisons() {
 }
 
 #[test]
-fn standalone_x14_formula_provenance_preserves_order_priority_and_no_raw_payload() {
+fn standalone_x14_formula_rules_keep_their_order_formulas_and_own_format() {
     let json = extension_rules(
-        r#"<extLst><ext uri="x14"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="expression" priority="8" stopIfTrue="1"><xm:f>SUMPRODUCT(A1:A3)</xm:f></x14:cfRule><x14:cfRule type="cellIs" priority="2"><xm:f>1</xm:f></x14:cfRule><x14:cfRule type="dataBar" priority="3"><xm:f>1</xm:f><x14:dataBar><x14:cfvo type="formula"><xm:f>A1</xm:f></x14:cfvo><x14:cfvo type="max"/></x14:dataBar></x14:cfRule><x14:cfRule type="timePeriod" priority="4"/><x14:cfRule type="timePeriod" priority="5"><xm:f>TODAY()</xm:f></x14:cfRule><xm:sqref>A1:A3</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#,
+        r#"<extLst><ext uri="x14"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="expression" priority="8" stopIfTrue="1"><xm:f>Data!A1&gt;1</xm:f><x14:dxf><font><b/><color rgb="FFFF0000"/></font><fill><patternFill><bgColor rgb="FF00FF00"/></patternFill></fill></x14:dxf></x14:cfRule><x14:cfRule type="cellIs" priority="2" operator="between"><xm:f>1</xm:f><xm:f>Data!$B$1</xm:f></x14:cfRule><x14:cfRule type="dataBar" priority="3"><xm:f>1</xm:f><x14:dataBar><x14:cfvo type="formula"><xm:f>A1</xm:f></x14:cfvo><x14:cfvo type="max"/></x14:dataBar></x14:cfRule><x14:cfRule type="timePeriod" priority="4"/><x14:cfRule type="timePeriod" priority="5"><xm:f>TODAY()</xm:f></x14:cfRule><x14:cfRule type="containsText" priority="6" operator="containsText"><xm:f>NOT(ISERROR(SEARCH(Data!$A$1,A1)))</xm:f><xm:f>Data!$A$1</xm:f></x14:cfRule><x14:cfRule type="top10" priority="7"><xm:f>1</xm:f></x14:cfRule><xm:sqref>A1:A3</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#,
     );
     let rules = json[0]["rules"].as_array().unwrap();
-    assert_eq!(rules.len(), 4);
-    assert_eq!(rules[3]["unsupportedFormulaPhases"], 1);
+    assert_eq!(rules.len(), 6);
+    assert_eq!(rules[0]["type"], "expression");
+    assert_eq!(rules[0]["formula"], "Data!A1>1");
     assert_eq!(rules[0]["priority"], 8);
     assert_eq!(rules[0]["stopIfTrue"], true);
-    assert_eq!(rules[0]["unsupportedFormulaPhases"], 1);
-    assert_eq!(rules[1]["unsupportedFormulaPhases"], 2);
+    assert_eq!(rules[0]["dxf"]["font"]["bold"], true);
+    assert_eq!(rules[0]["dxf"]["fill"]["fgColor"], "#00FF00");
+    assert_eq!(rules[1]["type"], "cellIs");
+    assert_eq!(rules[1]["operator"], "between");
+    assert_eq!(rules[1]["formulas"], serde_json::json!(["1", "Data!$B$1"]));
+    assert!(rules[1].get("dxf").is_none());
     assert_eq!(rules[2]["unsupportedFormulaPhases"], 12);
+    assert_eq!(rules[3]["formula"], "TODAY()");
+    assert_eq!(rules[4]["formula"], "NOT(ISERROR(SEARCH(Data!$A$1,A1)))");
+    assert_eq!(rules[5]["type"], "other");
     assert_eq!(json[0]["sqref"][0]["bottom"], 3);
-    assert!(rules.iter().all(|r| r.get("formula").is_none()));
 }
 
 #[test]

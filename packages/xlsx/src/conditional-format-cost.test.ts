@@ -188,7 +188,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   it('does not look at the sheet for a formula of single cells', () => {
     const cf = sheet(100, NOTES, ['NOT(ISERROR(SEARCH("status1",$A2)))', '$D2>5']);
     paint(cf, 2);
-    expect(cf.sheet!.store.grid).toBeUndefined();
+    expect(cf.sheet!.store.grids.size).toBe(0);
   });
 
   it.each([['viewport', 0, DXFS, 2 ** 27], ['whole sheet', 1, [BOLD], 2 ** 28]] as const)('admits a formula up to the limit of a %s, and all up to twice that', (_, kind, dxfs, limit) => {
@@ -422,6 +422,10 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
       `MATCH($A2,${a},0)>1`, 'MATCH($A2,$B$2:$B2,0)>1', `MATCH($A2,${a})>1`, 'VLOOKUP($A2,$A:$B,2,FALSE)>1', 'VLOOKUP($A2,$A:$B,2)>1', `HLOOKUP($A2,${a},1,FALSE)>1`,
       `SUMPRODUCT((${a}=$A2)*(${b}<>$B2))>1`, `SUMPRODUCT(--(${a}<=$A2))>1`, `SUMPRODUCT(--ISNUMBER(SEARCH($A2,${b})))>0`, `SUM(IF(${a}=$A2,1,0))>1`,
       `SUMPRODUCT(1/COUNTIF($A$2:$A2,$A$2:$A2&""))>5`, `$A2>LARGE(${a},2)`, 'SUM($A$2:$B2)>5', 'COUNTBLANK($A$2:$A2)>5', `SUM(INDEX($A$2:$B$${LAST},2)*1)>0`,
+      `_xlfn.XLOOKUP($A2,${a},${b})>1`, '_xlfn.XLOOKUP($A2,$B$2:$B2,$A$2:$A2,0)>1', `_xlfn.XMATCH($A2,${a},2)>1`,
+      `SUBTOTAL(9,${a})>$A2`,
+      `SUMPRODUCT(--(SUBSTITUTE(${a},"n",$C2)=$B2))>1`, `SUMPRODUCT(--(TEXT(${a},"0")=$A2))>1`,
+      'SUM(OFFSET($A$1,0,0,ROW(),1))>1', 'COUNTIF(OFFSET($A$1,1,0,ROW()-1,1),$A2)>1', 'SUM(OFFSET($A2,0,0,7,2))>1', 'SUM(INDIRECT("A"&ROW()&":C"&ROW()+9))>1', 'INDIRECT("B"&ROW())=$A2',
       // Areas longer than the data, which keep different numbers of rows.
       'SUMPRODUCT((MOD(ROW($A$1:$A$5000),2)=0)*($A$1:$A$5000=$A2))>1', 'SUMPRODUCT(--(INDEX($A$2:$D$3000,0,1)<=$A2))>1',
     ]) {
@@ -440,6 +444,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   it.each(['$E:$E', '$E$1:$E$3900', '$E$1:$G$1300', '$E:$G'])('reads the filled cells of %s for every function that ignores blanks', (area) => {
     const calls = ['NETWORKDAYS($A2,$B2,@)', 'WORKDAY($A2,9,@)', 'SUM(@,$A2)', 'AVERAGE(@,$A2)', 'MIN(@,$A2)', 'MAX(@,$A2)', 'COUNT(@,$A2)', 'COUNTA(@,$A2)',
       'COUNTBLANK(@)+$A2', 'RANK(7,@,$A2)', 'LARGE(@,$A2-$A2+1)', 'SMALL(@,$A2-$A2+1)', 'MEDIAN(@,$A2)', 'PERCENTILE(@,1/$A2)', 'QUARTILE(@,$A2-$A2)', 'STDEV(@,$A2)', 'VAR(@,$A2)',
+      'PRODUCT(@,1/$A2)', 'XOR(@,$A2>0)', 'SUBTOTAL(9,@)+$A2',
       'AND(@,$A2>0)', 'OR(@,$A2>0)'];
     for (const call of calls) {
       const cf = sheet(3900, SPARSE, [`${call.replace('@', area)}>0`], {}, [BOLD]);
@@ -581,7 +586,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
       const values = new Proxy(Array.from({ length: rows }, (_, i) => value(i + 1)), {
         get(target, key) { if (typeof key === 'string' && key !== 'length' && !Number.isNaN(Number(key))) reads++; return Reflect.get(target, key); },
       });
-      at.store.grid = { columns: new Map([[1, { rows: Array.from({ length: rows }, (_, i) => i + 1), values }]]), lastRow: rows, lastCol: 1 };
+      at.store.grids.set(undefined, { columns: new Map([[1, { rows: Array.from({ length: rows }, (_, i) => i + 1), values }]]), lastRow: rows, lastCol: 1 });
       const formula = (r: number) => (name === 'SUM' ? `SUM($A$1:$A$${r})>10000` : `COUNTIF($A$1:$A$${r},$A$${r})>1`);
       // The latest rule comes first in a file that Excel wrote.
       for (let r = rows; r > 0; r--) compileRuleFormula(formula(r), at, [{ top: r, left: 2, bottom: r, right: 2 }], false);

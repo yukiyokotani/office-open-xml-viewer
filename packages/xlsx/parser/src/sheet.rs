@@ -6,6 +6,7 @@ use crate::comments::load_sheet_comments;
 use crate::drawing::{
     for_each_sheet_drawing, load_sheet_images, load_sheet_ole_images, load_sheet_shape_groups,
 };
+use crate::formula_sources::load_formula_sheets;
 use crate::package::XlsxZip;
 use crate::pivot::load_sheet_pivots;
 use crate::shared_strings::mark_rows_run_colors;
@@ -212,7 +213,7 @@ pub(crate) fn finalize_projected_sheet(
     parsed: (Worksheet, HyperlinkRids, String),
     current_lookup: CurrentSheetLookup,
 ) -> Result<Worksheet, String> {
-    finalize_projected_sheet_reusing(
+    let (mut worksheet, _, _) = finalize_projected_sheet_reusing(
         archive,
         shared,
         sheet_index,
@@ -221,8 +222,9 @@ pub(crate) fn finalize_projected_sheet(
         parsed,
         current_lookup,
         None,
-    )
-    .map(|(worksheet, _, _)| worksheet)
+    )?;
+    load_formula_sheets(archive, shared, name, &mut worksheet);
+    Ok(worksheet)
 }
 
 /// The cell-independent parts of a worksheet that the cursor preview has
@@ -244,6 +246,7 @@ pub(crate) struct FinalizedSheetParts {
     pub(crate) comments: Vec<XlsxComment>,
     comment_refs: Vec<String>,
     tables: Vec<TableInfo>,
+    active_filters: Option<Vec<CellRange>>,
     slicers: Vec<SlicerAnchor>,
     pivot_tables: Vec<PivotTableMetadata>,
     pivot_diagnostics: Vec<PivotDiagnostic>,
@@ -271,6 +274,7 @@ impl FinalizedSheetParts {
             comments: std::mem::take(&mut worksheet.comments),
             comment_refs: std::mem::take(&mut worksheet.comment_refs),
             tables: std::mem::take(&mut worksheet.tables),
+            active_filters: std::mem::take(&mut worksheet.active_filters),
             slicers: std::mem::take(&mut worksheet.slicers),
             pivot_tables: std::mem::take(&mut worksheet.pivot_tables),
             pivot_diagnostics: std::mem::take(&mut worksheet.pivot_diagnostics),
@@ -390,6 +394,7 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.comment_refs = parts.comment_refs;
         ws.defined_names = defined_names;
         ws.tables = parts.tables;
+        ws.active_filters = parts.active_filters;
         ws.slicers = parts.slicers;
         ws.pivot_tables = parts.pivot_tables;
         ws.pivot_diagnostics = parts.pivot_diagnostics;
@@ -401,7 +406,10 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.comments = load_sheet_comments(archive, sheet_path, &shared.rels_xml);
         ws.comment_refs = ws.comments.iter().map(|c| c.cell_ref.clone()).collect();
         ws.defined_names = defined_names;
-        ws.tables = load_sheet_tables(archive, sheet_path, theme_colors);
+        let known = ws.active_filters.is_some();
+        let mut filters = ws.active_filters.take().unwrap_or_default();
+        ws.tables = load_sheet_tables(archive, sheet_path, theme_colors, &mut filters);
+        ws.active_filters = (known || !filters.is_empty()).then_some(filters);
         ws.slicers = load_sheet_slicers(archive, sheet_path, theme_colors);
         (ws.pivot_tables, ws.pivot_diagnostics) =
             load_sheet_pivots(archive, sheet_path, theme_colors);

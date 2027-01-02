@@ -6,7 +6,7 @@ import {
   beginFormulaPass, cellValueToEval, compileRuleFormula, evaluateRule, type FormulaEvaluation, formulaEvaluationToBool, type RuleFormula,
   type SheetCtx, sheetContext,
 } from './formula.js';
-import { applyCmp, EvalArray, FormulaErrorValue, FormulaFailure, type PlainScalar } from './formula-values.js';
+import { applyCmp, EvalArray, type EvalCtx, FormulaErrorValue, FormulaFailure, type PlainScalar } from './formula-values.js';
 import { buildCellCoordinateIndex } from './renderer-coordinate-index.js';
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
 
@@ -31,6 +31,18 @@ interface BarAxisRule {
     position?: 'middle' | 'none'; color?: string; direction?: 'leftToRight' | 'rightToLeft';
     negativeColor?: string; border?: string; negativeBorder?: string;
   };
+}
+/** The differential format that an x14 rule holds itself ([MS-XLSX] 2.6.27). Sent
+ *  in the same way. */
+interface OwnFormatRule {
+  dxf?: Dxf;
+}
+/** What formulas need of a worksheet beside its public model: the other sheets
+ *  they name, and the ranges of the filters with a condition. Sent in the same
+ *  way, as are the names of its tables. */
+interface FormulaSources {
+  formulaSheets?: EvalCtx['sheets'];
+  activeFilters?: WorksheetCellRange[];
 }
 /** The bar of a cell, in fractions of the width there is for bars. */
 export interface CellDataBar {
@@ -91,11 +103,18 @@ export function beginCfPass(cfCtx: CfContext): void {
   if (cfCtx.sheet) beginFormulaPass(cfCtx.sheet);
 }
 
+const formatOf = (rule: CfRule, dxfs: Dxf[]): Dxf | undefined => (
+  'dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : (rule as OwnFormatRule).dxf);
+
+function* hiddenRows(worksheet: Worksheet): Iterable<number> {
+  for (const { index, hidden } of worksheet.rows) if (hidden) yield index;
+}
+
 /** Whether a rule can change a cell's text or its measured size: it hides the
  *  value, or sets a number format or a font toggle. */
 function changesText(rule: CfRule, dxfs: Dxf[]): boolean {
   if ((rule as HiddenValueRule).hideValue) return true;
-  const dxf = 'dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : undefined;
+  const dxf = formatOf(rule, dxfs);
   return !!dxf && (!!dxf.numFmt || DXF_FONT_TOGGLES.some((key) => dxfFontToggle(dxf, key) !== undefined));
 }
 
@@ -304,8 +323,10 @@ export function compileCf(
   const context: CfContext = { compiled, worksheet, cellIndex, definedNames };
   const blocks = worksheet.conditionalFormats ?? [];
   if (!blocks.length) return context;
+  const { formulaSheets, activeFilters } = worksheet as Worksheet & FormulaSources;
   const sheet = context.sheet = sheetContext({
-    cellIndex, definedNames, date1904: worksheet.date1904, sheetName: worksheet.name,
+    cellIndex, definedNames, date1904: worksheet.date1904, sheetName: worksheet.name, tables: worksheet.tables as EvalCtx['tables'],
+    sheets: formulaSheets, hiddenRows: hiddenRows(worksheet), filters: activeFilters,
   });
   const rules = blocks.flatMap((cf, block) => {
     const threshold = (cfv: CfValue | CfStop) => resolveCfvo(cfv, (formula) => {
@@ -635,7 +656,7 @@ export function evaluateCf(
       // unsupported or invalid formula is also no match and no stop.
       const evaluation = evaluateRule(entry.formulas![0]!, cfCtx.sheet!, row, col);
       matched = formulaEvaluationToBool(evaluation);
-      if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
+      if (matched) applyDxfToResult(result, formatOf(rule, dxfs));
     } else if (rule.type === 'cellIs') {
       const cellIsOperands = entry.cellIsOperands ?? [];
       // §18.3.1.10: between/notBetween take two formulas, every other
@@ -657,11 +678,11 @@ export function evaluateCf(
             ?? cellIsMatch(value, rule.operator, operands as PlainScalar[]);
         }
       }
-      if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
+      if (matched) applyDxfToResult(result, formatOf(rule, dxfs));
     } else if (rule.type === 'top10') {
       if (numVal == null || entry.top10Threshold == null) continue;
       matched = entry.top10IsTop ? numVal >= entry.top10Threshold : numVal <= entry.top10Threshold;
-      if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
+      if (matched) applyDxfToResult(result, formatOf(rule, dxfs));
     } else if (rule.type === 'aboveAverage') {
       if (numVal == null || entry.avgValue == null) continue;
       // ECMA-376 §18.3.1.10: with `stdDev=N` the threshold is mean ± N·σ
@@ -673,7 +694,7 @@ export function evaluateCf(
       matched = entry.avgIsAbove
         ? (eq ? numVal >= threshold : numVal > threshold)
         : (eq ? numVal <= threshold : numVal < threshold);
-      if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
+      if (matched) applyDxfToResult(result, formatOf(rule, dxfs));
     } else if (rule.type === 'iconSet') {
       // A scale rule "evaluates to true" for every numeric cell it formats
       // while its activity condition holds and its thresholds are admitted

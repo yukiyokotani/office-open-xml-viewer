@@ -97,7 +97,14 @@ export function completeWorksheetUsage(
 ): WorksheetCacheUsage {
   // The JSON budget is independent of the owned-string budget: measure the
   // canonical JSON.stringify structural graph against maxJsonBytes only.
-  const measured = measureStructuralJson(worksheet, policy.worksheet.maxJsonBytes);
+  const limit = policy.worksheet.maxJsonBytes;
+  let measured = measureStructuralJson(worksheet, limit);
+  if (measured.jsonBytes > limit && 'formulaSheets' in worksheet) {
+    // A worksheet never fails for the cells of others that its formulas name:
+    // without them the formulas are unsupported.
+    delete worksheet.formulaSheets;
+    measured = measureStructuralJson(worksheet, limit);
+  }
   return { ...model, jsonBytes: measured.jsonBytes };
 }
 
