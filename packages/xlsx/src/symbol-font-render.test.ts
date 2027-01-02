@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createSymbolFaceOracleCache } from '@silurus/ooxml-core';
-import { applyAutoRowHeights, bindXlsxCanvasFonts, derivedAutoRowHeights, drawShapeText, drawSlicerFrame, renderViewport } from './renderer.js';
+import { applyAutoRowHeights, derivedAutoRowHeights } from './render/auto-row-height.js';
+import { bindXlsxCanvasFonts, renderViewport } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
+import { drawSlicerFrame } from './render/slicer.js';
 import { SYMBOL_ENCODED, symbolRealm, type SymbolRealm } from './test-support/symbol-realm.js';
 import type { CellFont, CellValue, CellXf, ShapeText, Styles, Worksheet } from './types.js';
 

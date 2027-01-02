@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawShapeText } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
 import type { ShapeText, ShapeTextRun } from './types.js';
 
 // Excel's PDFs of shape text with spaces at the ends of centred and

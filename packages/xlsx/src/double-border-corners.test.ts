@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doubleBorderRailEndpoints } from './renderer.js';
+import { doubleBorderRailEndpoints } from './render/cell-border.js';
 
 describe('doubleBorderRailEndpoints', () => {
   it('keeps both rails full length for a standalone double underline', () => {

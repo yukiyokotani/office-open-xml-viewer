@@ -18,14 +18,10 @@ import {
   resolveCanvasViewerMode,
   type CanvasViewerRenderMode,
 } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
-import {
-  HEADER_W,
-  HEADER_H,
-  invalidateAutoRowHeights,
-  invalidateSheetRenderCache,
-  getGridGeometryForWorksheet,
-  rtlMirrorX,
-} from './renderer.js';
+import { HEADER_W, HEADER_H, getGridGeometryForWorksheet } from './renderer.js';
+import { invalidateAutoRowHeights } from './render/auto-row-height.js';
+import { invalidateSheetRenderCache } from './render/sheet-render-cache.js';
+import { rtlMirrorX } from './render/sheet-position.js';
 import { parseA1 } from './a1.js';
 import { inheritWorksheetPreviewBounds } from './internal/worksheet-content-bounds.js';
 import { inheritWorksheetPolicy } from './worksheet-policy-context.js';
