@@ -44,7 +44,8 @@ export interface MarkMatch<Place, Loc> {
   status: MarkStatus;
   /** Where the mark begins, when it is shown. */
   location?: Loc;
-  /** What a shown mark covers, where the viewer reports it. */
+  /** What a shown mark covers, on every page it is drawn on, also those out of
+   *  view; what reaches beyond the page is cut off. Not given for cells. */
   boxes?: readonly MarkBox[];
 }
 
@@ -63,15 +64,16 @@ export interface MarkMatch<Place, Loc> {
 export interface MarkSession<Place, Loc> {
   /** Replace the session's marks. Resolves with one entry per mark, in the order
    *  given, once all are looked up; each is painted as soon as its page is laid
-   *  out. Resolves with `[]` when a later `show`, `clear`, `dispose` or document
-   *  load replaced this call. */
+   *  out and nothing later can make it ambiguous. Resolves with `[]` when a later
+   *  `show`, `clear`, `dispose` or document load replaced this call. */
   show(marks: readonly (Place | Mark<Place>)[]): Promise<MarkMatch<Place, Loc>[]>;
   /** Bring the mark into view and make it the viewer's one active match.
    *  Resolves once this mark is looked up, without waiting for the others, with
    *  its state now rather than that of `show`. Nothing moves when its status is
    *  not `shown`. Resolves with `null` when there is no such index, or when a
    *  newer `reveal`, `show`, `clear`, `dispose` or document load replaced this
-   *  call. */
+   *  call, or a later call moved to another match of the viewer, such as
+   *  `findNext`. */
   reveal(markIndex: number): Promise<MarkMatch<Place, Loc> | null>;
   /** Where a shown mark is now, in CSS pixels of the browser's client area.
    *  Only what is drawn at the moment of the call is measured, so the list is

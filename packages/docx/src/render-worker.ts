@@ -80,6 +80,7 @@ import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import { normalizeLayoutOptions } from './layout/options.js';
 import { documentOutlineForView } from './outline.js';
 import { locateDocxPlaces } from './places.js';
+import { placeLayoutAccess } from './place-layout-access.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import { collectSelectedDocxElementContexts, hitTestSelectedDocxElementContext } from './element-context.js';
 import { documentRenderCapabilities } from './vertical-render-capability.js';
@@ -762,7 +763,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           currentDate: req.currentDateMs,
           defaultCurrentDateMs: doc.defaultCurrentDateMs,
           showTrackedChanges: req.showTrackedChanges,
-        }, req);
+        }, req, placeLayoutAccess);
         post({ type: 'placesLocated', id, located });
         return;
       }

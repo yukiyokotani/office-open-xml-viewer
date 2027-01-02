@@ -10,6 +10,7 @@ import { attachDocumentLayoutVariants } from './layout/document-layout-variants.
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
+import { placeLayoutAccess } from './place-layout-access.js';
 import { locateDocxPlaces } from './places.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import type { DocxPlace } from './types.js';
@@ -90,12 +91,13 @@ function open(body: string, header = para(run('Head'), 'AAAA0001')) {
       return layout;
     },
   });
-  const locate = (place: DocxPlace, { complete = true, pageCount = Infinity, showTrackedChanges = false } = {}) => {
+  const locate = (place: DocxPlace, { complete = true, pageCount = Infinity, showTrackedChanges = false, boxes = false } = {}) => {
     const view = { defaultCurrentDateMs: 0, showTrackedChanges };
-    const [located] = locateDocxPlaces(services, view, { places: [place], complete, pageCount });
+    const [located] = locateDocxPlaces(services, view, { places: [place], complete, pageCount }, placeLayoutAccess);
     return {
       status: located.status,
       settled: located.settled,
+      ...(boxes ? { boxes: located.boxes } : {}),
       // The marked text of each page, as a selection of its runs would read.
       text: located.units.map(({ unit, slices }) => {
         const runs = textRunsForSelectedPage(services, unit, view);
@@ -267,5 +269,61 @@ describe('places in a document', () => {
     const gap = open(para(`${run('first')}<w:r><w:br w:type="page"/></w:r><w:r><w:br w:type="page"/></w:r>${run('second')}`, ID) + para(run('z')));
     expect(gap.locate(quoted('second'), early)).toEqual(none('not-found', false));
     expect(gap.locate(quoted('second'), { complete: false, pageCount: 3 })).toEqual(shown([2, 'second']));
+  });
+
+  it('names no text that what follows can still make ambiguous', () => {
+    const early = { complete: false, pageCount: 1 };
+    const held = none('shown', false);
+    const twice = open(para(run('Payment due in 30 days'), ID) + para(lines(25)) + para(run('Payment due in 60 days'), ID));
+    for (const more of [{}, { occurrence: 0 }]) {
+      expect(twice.locate(quoted('Payment due', more), early)).toEqual(held);
+      expect(twice.locate(quoted('Payment due', more))).toEqual(none('ambiguous'));
+    }
+    expect(twice.locate(quoted('30 days'), early)).toEqual(held);
+    expect(twice.locate(quoted('30 days'))).toEqual(shown([0, '30 days']));
+    const split = open(para(`${run('due one')}<w:r><w:br w:type="page"/></w:r>${run('due two')}`, ID));
+    expect(split.locate(quoted('due'), early)).toEqual(held);
+    expect(split.locate(quoted('due'))).toEqual(none('ambiguous'));
+    // These cannot change: the text is named to the letter, or complete.
+    expect(split.locate(quoted('due', { occurrence: 0 }), early)).toEqual({ ...held, text: [[0, 'due']] });
+    expect(split.locate({ paragraphId: ID }, early)).toEqual({ ...held, text: [[0, 'due one']] });
+    expect(split.locate({ paragraphId: 'AAAA0001', quote: { text: 'Head' } }, early)).toEqual({ ...held, text: [[0, 'Head']] });
+  });
+
+  it('names text at once whose paragraph is complete, wherever it is', () => {
+    const early = { complete: false, pageCount: 1 };
+    const named = (place: DocxPlace, of: ReturnType<typeof open>) => of.locate(place, early);
+    const rows = Array.from({ length: 14 }, (_, index) => row(para(run(`cell ${index}`), index === 1 ? ID : undefined)));
+    expect(named(quoted('cell'), open(table(...rows)))).toMatchObject({ settled: false, text: [[0, 'cell']] });
+    const note = { paragraphId: 'AAAA0002', quote: { text: 'Note' } };
+    const noted = open(para(`${run('a')}<w:r><w:footnoteReference w:id="1"/></w:r>`) + para(lines(25)));
+    expect(named(note, noted)).toMatchObject({ settled: false, text: [[0, 'Note']] });
+    const boxed = { paragraphId: '0000000B', quote: { text: 'Box' } };
+    expect(named(boxed, open(para(run('a') + drawnBox) + para(lines(25))))).toMatchObject({ settled: false, text: [[0, 'Box']] });
+    expect(named(boxed, open(para(lines(25)), para(`${run('Head')}${drawnBox}`, 'AAAA0001')))).toMatchObject({ settled: false, text: [[0, 'Box']] });
+    // A cell that goes on is not.
+    const due = `${run('due')}${lines(15)}${run('due')}`;
+    expect(named(quoted('due'), open(table(row(para(due, ID)), row(para(run('z'))))))).toEqual(none('shown', false));
+  });
+
+  it('tells what a place covers on every page, in shares of the page', () => {
+    const box = (place: DocxPlace, of: ReturnType<typeof open>) => of.locate(place, { boxes: true }).boxes?.map(
+      ({ index, x, y, width, height }) => [index, x, y, width, height].map((value, at) => at ? Math.round(value * 300 * 10) / 10 : value));
+    const [[, x, y, width, height]] = box(quoted('bc'), open(para(run('abcd'), ID)))!;
+    // Five points for each character, after the margin of 50; the line has 20 points.
+    expect([x, width]).toEqual([55, 10]);
+    expect(y).toBeGreaterThanOrEqual(50);
+    expect(y + height).toBeLessThanOrEqual(70);
+    const split = open(para(`${run('one')}<w:r><w:br w:type="page"/></w:r>${run('three')}`, ID));
+    expect(box({ paragraphId: ID }, split)).toEqual([[0, 50, y, 15, height], [1, 50, y, 25, height]]);
+    expect(split.locate({ paragraphId: ID }, { boxes: true, complete: false, pageCount: 1 }).boxes).toBeUndefined();
+    // Text of a vertical section runs down the page, from its right edge.
+    const vertical = open(`<w:p w14:paraId="${ID}"><w:pPr>${sectPr(HEADER, '<w:textDirection w:val="tbRl"/>')}`
+      + `<w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr>${run('abcd')}</w:p>${para(run('z'))}`);
+    const [[, left, top, across, along]] = box(quoted('bc'), vertical)!;
+    expect([top, along]).toEqual([55, 10]);
+    expect(across).toBe(height);
+    expect(left).toBeGreaterThanOrEqual(230);
+    expect(left + across).toBeLessThanOrEqual(250);
   });
 });

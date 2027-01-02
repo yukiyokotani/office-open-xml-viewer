@@ -161,6 +161,7 @@ export class DocxViewer implements ZoomableViewer {
    *  spans. Sits above the text layer so a highlight shows over a link's hit
    *  region without stealing its clicks (`pointer-events:none`). */
   private _highlightLayer: HTMLDivElement | null = null;
+  private _highlightedPage = -1;
   private _elementLayer: HTMLDivElement | null = null;
   /** IX2 — find state (per-page runs, matches, active cursor). */
   private _find: DocxFindController;
@@ -880,10 +881,10 @@ export class DocxViewer implements ZoomableViewer {
     this._canvasMount.restore();
   }
 
-  private async _render(): Promise<void> {
+  private async _render(keepMarks = false): Promise<void> {
     const generation = this._renderDispatcher.begin();
     try {
-      await this._renderPage(generation);
+      await this._renderPage(generation, keepMarks);
     } catch (err) {
       if (!this._renderDispatcher.isCurrent(generation)) return;
       throw err;
@@ -897,7 +898,7 @@ export class DocxViewer implements ZoomableViewer {
     this._errorRouter.report(err);
   }
 
-  private async _renderPage(generation: number): Promise<void> {
+  private async _renderPage(generation: number, keepMarks: boolean): Promise<void> {
     if (!this._doc) return;
     const isWorker = this._mode === 'worker';
     // IX9: the width to render at. When no zoom method was ever called
@@ -967,7 +968,11 @@ export class DocxViewer implements ZoomableViewer {
     // Feed the just-rendered page's runs to the find controller so highlight
     // geometry matches exactly what was drawn, then (re)draw the highlights.
     this._find.setPageRuns(this._currentPage, runs);
-    this._buildHighlightLayer(runs);
+    // More of the document rarely changes a page that is there: its marks stay
+    // until they are found again, rather than vanish for a moment.
+    if (!keepMarks || !this._find.relocating || this._highlightedPage !== this._currentPage) {
+      this._buildHighlightLayer(runs);
+    }
     this._opts.onPageChange?.(this._currentPage, this.pageCount, this.layoutComplete);
   }
 
@@ -1037,7 +1042,7 @@ export class DocxViewer implements ZoomableViewer {
     }
     this._find.invalidate();
     this._currentPage = Math.max(0, Math.min(this._currentPage, publication.pageCount - 1));
-    void this._render().catch((error) => this._reportRenderError(error));
+    void this._render(true).catch((error) => this._reportRenderError(error));
   }
 
   private _onLayoutViewPublication(
@@ -1161,6 +1166,7 @@ export class DocxViewer implements ZoomableViewer {
   private _buildHighlightLayer(runs: DocxTextRunInfo[]): void {
     const layer = this._highlightLayer;
     if (!layer) return;
+    this._highlightedPage = this._currentPage;
     const { width, height } = this._canvasCssPx();
     const highlights: DocxHighlightMatch[] = this._find.pageHighlights(this._currentPage);
     buildDocxHighlightLayer(

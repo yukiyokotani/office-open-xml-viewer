@@ -19,6 +19,9 @@ export abstract class FindCursor<Match, Location> {
   private _disposed = false;
   private _created?: FindCursor<Match, Location>[];
   private _painted?: FindCursor<Match, Location>;
+  /** On the root: the calls that move to a match, and the one that did last. */
+  private _moves = 0;
+  private _moved = 0;
   private readonly _root: FindCursor<Match, Location>;
   /** Settles when a created session is disposed. */
   private _ended?: Promise<void>;
@@ -40,6 +43,12 @@ export abstract class FindCursor<Match, Location> {
   /** Whether any session has a query, so that rendered units must keep the
    *  geometry of their text. */
   get anyEngaged(): boolean { return this._root._sessions().some((session) => session._engaged); }
+
+  /** Whether a session still looks for what it had on the previous layout, so
+   *  that the highlights drawn for that one can stay a moment longer. */
+  get relocating(): boolean { return this._root._sessions().some((session) => session._pending); }
+
+  protected get _pending(): boolean { return false; }
 
   /** Start a request on this session, replacing the one that is pending. */
   begin(): number { return ++this._request; }
@@ -129,10 +138,18 @@ export abstract class FindCursor<Match, Location> {
     return match;
   }
 
-  /** Make this session's match `index` the one active match of the viewer. */
-  protected _makeActive(index: number): void {
+  /** Count a call that will move to a match. */
+  protected _callMove(): number { return ++this._root._moves; }
+
+  /** Whether no later call than `move` has moved to a match, in any session. */
+  protected _isLastMove(move: number): boolean { return move >= this._root._moved; }
+
+  /** Make this session's match `index` the one active match of the viewer, for
+   *  the call `move`. */
+  protected _makeActive(index: number, move = this._callMove()): void {
     this._active = index;
     this._root._painted = this;
+    this._root._moved = move;
   }
 
   /** Lose what the running scan found; `cancel` also ends the pending request. */

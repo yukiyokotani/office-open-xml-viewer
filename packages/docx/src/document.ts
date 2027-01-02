@@ -81,6 +81,7 @@ import type {
   WireRenderPageOptions,
 } from './worker-protocol';
 import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
+import { placeLayoutAccess } from './place-layout-access.js';
 import { textRunsForPage, textRunsForSelectedPage } from './text-run-projection.js';
 import {
   reviewProjectionIndexForDocument,
@@ -2355,7 +2356,8 @@ export class DocxDocument {
     }
     const { services, defaultCurrentDateMs } = documentLayoutRuntimeOf(this);
     if (!this._document || !services) throw new Error('Document not loaded');
-    return locateDocxPlaces(services, { currentDate: currentDateMs, showTrackedChanges, defaultCurrentDateMs }, wanted);
+    return locateDocxPlaces(
+      services, { currentDate: currentDateMs, showTrackedChanges, defaultCurrentDateMs }, wanted, placeLayoutAccess);
   }
 
   /**

@@ -1,13 +1,10 @@
-import { textQuoteResolver, type MarkStatus, type MatchRunSlice } from '@silurus/ooxml-core';
+import { textQuoteResolver, type MarkBox, type MarkStatus, type MatchRunSlice } from '@silurus/ooxml-core';
 import type { LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
-import { layoutOptionsForRender, type LayoutRenderSelectionInput } from './layout/options.js';
-import { layoutSourceStoreOf, layoutVariantStoreOf } from './layout/runtime-state.js';
-import { sourceKey } from './layout/source-key.js';
-import { reviewProjectionIndexForDocument, textRunGeometryForPage, type ReviewProjectionIndex } from './layout/text-index.js';
+import type { LayoutRenderSelectionInput } from './layout/options.js';
+import type { ReviewProjectionIndex } from './layout/text-index.js';
 import type { DocumentLayout, LayoutServices, SourceRef } from './layout/types.js';
-import { runTextVisible } from './overlay-geometry.js';
-import { textRunsForPage } from './text-run-projection.js';
+import type { PlaceLayoutAccess } from './place-layout-access.js';
 import type { DocxPlace, DocxTextRunInfo } from './types.js';
 
 /** One authored paragraph. */
@@ -27,10 +24,15 @@ interface Containers {
 /** Above the number of pieces of a paragraph, below a section's step. */
 const SECTION = 1e6;
 
+/** Whether it is in a header or footer, which is whole on each page that shows
+ * it, or in a text box there. */
+const inPageMargin = ({ story, storyInstance }: SourceRef): boolean =>
+  /^(header|footer)/.test(`${story === 'textbox' ? '' : story}${storyInstance}`);
+
 const CONTAINERS = new WeakMap<LayoutSourceStore, Containers>();
 
 /** The paragraphs of the document as written. */
-function containersOf(source: LayoutSourceStore): Containers {
+function containersOf(source: LayoutSourceStore, { sourceKey }: PlaceLayoutAccess): Containers {
   const cached = CONTAINERS.get(source);
   if (cached) return cached;
   const byKey: Containers['byKey'] = new Map();
@@ -53,7 +55,7 @@ function containersOf(source: LayoutSourceStore): Containers {
       // A section without a header of its own shows that of the section before
       // (§17.10.1), and the model has it in both. The same id, place and
       // content are the same paragraph.
-      const signature = id !== undefined && /^(header|footer)/.test(`${ref.story === 'textbox' ? '' : ref.story}${ref.storyInstance}`)
+      const signature = id !== undefined && inPageMargin(ref)
         ? JSON.stringify([ref, id, block.runs], (name, value: unknown) =>
           // Drawings are numbered through the sections, and text in them names its own.
           name === 'anchorOccurrenceId' || name === 'occurrenceId' ? undefined
@@ -93,7 +95,7 @@ const INDEXES = new WeakMap<DocumentLayout, ReviewProjectionIndex>();
 
 /** Which pages hold which paragraphs, and which paragraphs are laid out to
  * their end; without the geometry of their text. */
-function indexOf(layout: DocumentLayout): ReviewProjectionIndex {
+function indexOf(layout: DocumentLayout, { reviewProjectionIndexForDocument }: PlaceLayoutAccess): ReviewProjectionIndex {
   let index = INDEXES.get(layout);
   if (!index) INDEXES.set(layout, index = reviewProjectionIndexForDocument(layout));
   return index;
@@ -103,14 +105,17 @@ function indexOf(layout: DocumentLayout): ReviewProjectionIndex {
  * a header on every page, a repeated table row where its table goes on. Runs
  * are listed from left to right; their ranges in the paragraph give the order
  * of the text. */
-function shownTexts(layout: DocumentLayout, pageCount: number, containers: ReadonlySet<Container>): Map<Container, Fragment[][]> {
+function shownTexts(
+  layout: DocumentLayout, pageCount: number, containers: ReadonlySet<Container>, access: PlaceLayoutAccess,
+): Map<Container, Fragment[][]> {
+  const { sourceKey, textRunGeometryForPage } = access;
   const wanted = new Map<string, readonly [Container, number]>();
   const result = new Map<Container, Fragment[][]>();
   for (const container of containers) {
     for (const [key, order] of container.pieces) wanted.set(key, [container, order]);
     result.set(container, []);
   }
-  const { sourcePages } = indexOf(layout);
+  const { sourcePages } = indexOf(layout, access);
   const pages = new Set([...wanted.keys()].flatMap((key) => sourcePages.get(key) ?? []));
   for (const unit of [...pages].filter((page) => page < pageCount).sort((left, right) => left - right)) {
     const onPage = new Map<Container, Fragment[][]>();
@@ -155,14 +160,15 @@ export interface LocateDocxPlacesInput {
 /** Find `places` in the layout variant that `view` selects. Main mode and the
  * render worker share it, so both answer alike. */
 export function locateDocxPlaces(
-  services: LayoutServices, view: LayoutRenderSelectionInput, input: LocateDocxPlacesInput,
+  services: LayoutServices, view: LayoutRenderSelectionInput, input: LocateDocxPlacesInput, access: PlaceLayoutAccess,
 ): LocatedPlace[] {
+  const { layoutSourceStoreOf, layoutVariantStoreOf, layoutOptionsForRender, sourceKey } = access;
   const store = layoutSourceStoreOf(services);
   const variants = layoutVariantStoreOf(services);
   if (!store || !variants) throw new Error('Document layout services are not initialized');
   const layout = variants.layoutFor(layoutOptionsForRender(view)) as DocumentLayout;
   const pageCount = Math.min(input.pageCount, layout.pages.length);
-  const { byKey, byId } = containersOf(store);
+  const { byKey, byId } = containersOf(store, access);
   const candidates = input.places.map((place): Container[] => {
     if (place.source) {
       const container = byKey.get(sourceKey(place.source));
@@ -174,25 +180,46 @@ export function locateDocxPlaces(
     const prefix = sourceKey({ ...story, path: [] });
     return known.filter(({ pieces }) => [...pieces.keys()].some((key) => key.startsWith(prefix)));
   });
-  const texts = shownTexts(layout, pageCount, new Set(candidates.flat()));
+  const texts = shownTexts(layout, pageCount, new Set(candidates.flat()), access);
   // One per paragraph, for all of its quotes.
   const resolvers = new Map([...texts].map(([container, shown]) => [
     container, (shown.length > 0 ? shown : [[]]).map((fragments) => ({ fragments, resolve: textQuoteResolver(fragments) })),
   ] as const));
 
   const pageRuns = new Map<number, DocxTextRunInfo[]>();
-  const visible = ({ unit, runIndex }: Fragment, { start, end }: MatchRunSlice): boolean => {
+  const runsOf = (unit: number): DocxTextRunInfo[] => {
     let runs = pageRuns.get(unit);
-    if (!runs) pageRuns.set(unit, runs = textRunsForPage(layout, unit, { scale: 1 }));
-    return runTextVisible(runs[runIndex], start, end);
+    if (!runs) pageRuns.set(unit, runs = access.textRunsForPage(layout, unit, { scale: 1 }));
+    return runs;
+  };
+  /** What find paints for the slices, as boxes on the page. */
+  const boxesOf = ({ unit, slices }: LocatedPlace['units'][number]): MarkBox[] => {
+    const { widthPt, heightPt } = layout.pages[unit].geometry;
+    const placed = access.joinRunRects(slices.map(({ runIndex, start, end }) => {
+      const run = runsOf(unit)[runIndex];
+      return { run, rects: access.runOverlayRects(run, start, end) };
+    }));
+    return placed.flatMap((box) => {
+      const points = access.visiblePieces(box, box.clips).flat();
+      const share = (values: number[], whole: number) => values.map((value) => Math.min(1, Math.max(0, value / whole)));
+      const xs = share(points.map(({ x }) => x), widthPt);
+      const ys = share(points.map(({ y }) => y), heightPt);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      const width = Math.max(...xs) - x;
+      const height = Math.max(...ys) - y;
+      return width > 0 && height > 0 ? [{ index: unit, x, y, width, height }] : [];
+    });
   };
 
-  const index = indexOf(layout);
+  const index = indexOf(layout, access);
+  /** Whether all of these paragraphs are laid out to the end that `ended` tells. */
+  const laidOut = (containers: readonly Container[], ended: ReadonlySet<string>): boolean => containers.every(({ pieces }) =>
+    [...pieces.keys()].every((key) => ended.has(key) && (index.sourcePages.get(key)?.at(-1) ?? 0) < pageCount));
   return input.places.map((place, at) => {
     const containers = candidates[at];
     const settled = input.complete || containers.length === 0 || (!place.quote && containers.length > 1)
-      || containers.every(({ source, pieces }) => source.story === 'body' && [...pieces.keys()].every((key) =>
-        index.completedSourceKeys.has(key) && (index.sourcePages.get(key)?.at(-1) ?? 0) < pageCount));
+      || (containers.every(({ source }) => source.story === 'body') && laidOut(containers, index.completedSourceKeys));
     const without = (status: MarkStatus): LocatedPlace => ({ status, settled, units: [] });
     if (containers.length === 0) return without('not-found');
     if (!place.quote && containers.length > 1) return without('ambiguous');
@@ -212,7 +239,7 @@ export function locateDocxPlaces(
       found = true;
       for (const slice of slices) {
         const fragment = fragments[slice.runIndex];
-        if (!visible(fragment, slice)) continue;
+        if (!access.runTextVisible(runsOf(fragment.unit)[fragment.runIndex], slice.start, slice.end)) continue;
         const own = { ...slice, runIndex: fragment.runIndex };
         const known = units.get(fragment.unit);
         if (known) known.push(own);
@@ -221,6 +248,14 @@ export function locateDocxPlaces(
     }
     if (!found) return without('ambiguous');
     if (units.size === 0) return without('not-drawn');
-    return { status: 'shown', settled, units: [...units].map(([unit, slices]) => ({ unit, slices })) };
+    // Another paragraph with the id, or the rest of this one, can have the
+    // quote as well.
+    if (!settled && place.quote
+      && (containers.length > 1 || (place.quote.occurrence == null && !inPageMargin(containers[0].source)))
+      && !laidOut(containers, index.endedSourceKeys)) {
+      return { status: 'shown', settled, units: [] };
+    }
+    const marked = [...units].map(([unit, slices]) => ({ unit, slices }));
+    return { status: 'shown', settled, units: marked, ...(settled ? { boxes: marked.flatMap(boxesOf) } : {}) };
   });
 }
