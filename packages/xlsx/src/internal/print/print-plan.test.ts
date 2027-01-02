@@ -313,14 +313,17 @@ describe('used range', () => {
     expect(last({ rows: [cell(3, 2, EMPTY)], mergeCells })).toBeNull();
     expect(last({ rows: [cell(3, 2)], mergeCells: [{ top: 3, left: 2, bottom: 1048576, right: 4 }] })).toEqual([3, 4]);
   });
+  it('reaches a sparkline in a cell without a value', () => {
+    expect(last({ rows: [cell(1, 1)], sparklineGroups: [{ sparklines: [{ row: 2, col: 4, values: [1] }] }] as never })).toEqual([2, 4]);
+  });
   it('reaches the end cell of a drawing even at offset 0', () => {
     const marks = { fromCol: 1, fromColOff: 0, fromRow: 1, fromRowOff: 0, toCol: 4, toColOff: 0, toRow: 6, toRowOff: 0 };
     const image = { ...marks, anchorTag: 'twoCellAnchor', nativeExtCx: 0, nativeExtCy: 0 } as Worksheet['images'][0];
     expect(last({ images: [image] })).toEqual([7, 5]);
-    // 130 px from B2 in columns of 64 px end in D, 50 px in rows of 20 px in row 4.
-    const sized = { ...image, toCol: 0, toRow: 0, anchorTag: 'oneCellAnchor', anchorExtCx: 130 * 9525, anchorExtCy: 50 * 9525 } as typeof image;
+    // On paper 140 px are 875 dots: from B2 in columns of 430 they end in D, 50 px in row 4.
+    const sized = { ...image, toCol: 0, toRow: 0, anchorTag: 'oneCellAnchor', anchorExtCx: 140 * 9525, anchorExtCy: 50 * 9525 } as typeof image;
     expect(last({ images: [sized] })).toEqual([4, 4]);
-    const chart = { ...marks, toCol: 1, toColOff: 130 * 9525, toRow: 1, toRowOff: 50 * 9525 } as Worksheet['charts'][0];
+    const chart = { ...marks, toCol: 1, toColOff: 140 * 9525, toRow: 1, toRowOff: 50 * 9525 } as Worksheet['charts'][0];
     expect(last({ charts: [chart] })).toEqual([4, 4]);
     // The end cell counts also if it is hidden, and nothing after it.
     const spanning = { ...marks, toColOff: 64 * 9525 } as Worksheet['charts'][0];

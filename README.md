@@ -263,8 +263,7 @@ Without `math`, equations are not drawn and the engine is not loaded, as in the 
 With `math` but without a global `Path2D`, nothing fails: the place of an equation stays
 blank on a DOCX page, and a PPTX slide shows the authored preview of the equation or a
 placeholder. `renderSlideNode`
-also takes `math`. The XLSX session reads rows and pictures and draws nothing, so it has
-no such option.
+also takes `math`. The XLSX session has no such option: its PDF files leave equations out.
 
 Of the opt-in modules, Node sessions take only `math` and the companion sources for
 legacy and OpenDocument files. They have no `threeD`, `regionMap`, `chartEx`, `tiff` or
@@ -325,9 +324,9 @@ number of pages than in Excel.
 For all three formats:
 
 - **Memory:** every page is kept until the file is written, so memory grows with the
-  number of pages. 0.7 to 1.2 GB was measured at about 150 pages of text and slides. Write a long document in
-  several files with `pages`.
-- **Equations** need the `math` option and the global `Path2D` shown above. They are shapes,
+  number of pages. 0.7 to 1.2 GB was measured at about 150 pages of text and slides. Write
+  a long document in several files with `pages`.
+- **Equations** in DOCX and PPTX need the `math` option and the global `Path2D` shown above. They are shapes,
   so their text cannot be selected.
 - **Shadows, blurs and vertical gradient text** are bitmaps of 72 pixels per inch. EMF and WMF
   pictures are bitmaps too.

@@ -14,7 +14,7 @@ import type { CellFont, Styles, Worksheet } from '../../types.js';
 import { MAX_WORKSHEET_COL } from '../grid-geometry.js';
 import type { PageFacts } from './header-footer.js';
 import { headerFooterPictureFrame, headerFooterPictureKey, headerFooterResources } from './header-footer-pictures.js';
-import { paintPrintPage } from './page-frame.js';
+import { pageFrame, paintPrintPage } from './page-frame.js';
 import { paintHeaderFooter } from './paint-header-footer.js';
 import { DOTS_PER_INCH } from './paper.js';
 import { planPrint, printDigitWidth, printPage, type PrintMetrics, type PrintPlan } from './print-plan.js';
@@ -62,11 +62,16 @@ export async function paintSheetPage(
   const own = printPage(plan, page);
   const images = new Map<string, CanvasImageSource | null>();
   const { rows, cols, titleRows, titleCols } = own;
+  const frame = pageFrame(plan, own, printDigit);
   // Titles count as frozen rows and columns, so those before them come along.
   await prefetchImages(worksheet, images, fetchImage, {
     viewport: { row: rows.first, rows: rows.last - rows.first + 1, col: cols.first, cols: cols.last - cols.first + 1 },
     width: Infinity, height: Infinity, freezeRows: titleRows?.last ?? 0, freezeCols: titleCols?.last ?? 0,
-    regionalFormat,
+    cellScale: frame.cs, regionalFormat,
+    geometry: {
+      axesAtScale: () => ({ col: frame.cols.axis, row: frame.rows.axis }),
+      effectiveFrozenBands: ({ rows, cols }) => ({ rows, cols }),
+    },
   });
   const { printSettings } = worksheet;
   const headerImages = await headerFooterImages(printSettings, fetchImage);
@@ -141,7 +146,7 @@ function textReach(
     let at = cols.length - 1;
     while (at > 0 && colAxis.sizeOf(cols[at]) === 0) at--;
     return rowAxis.sizeOf(row) > 0 && cellMap.get(`${row}:${cols[at]}`)?.value.type === 'text';
-  }).map(([row]) => row);
+  }).map(([row]) => row).sort((a, b) => a - b);
   let last = column;
   let grows = true;
   for (let step = 1; step >= 1;) {

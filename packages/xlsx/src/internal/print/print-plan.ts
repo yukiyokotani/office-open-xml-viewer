@@ -1,6 +1,5 @@
 import type { PageBreak, Row, Styles, Worksheet } from '../../types.js';
 import { GridGeometry, MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
-import { rowHeightToPx } from '../grid-metrics.js';
 import { DotAxis } from './dot-axis.js';
 import { lastAtMost } from './last-at-most.js';
 import { DOTS_PER_INCH, paperOf, type PaperDots } from './paper.js';
@@ -126,14 +125,7 @@ export function planPrint(worksheet: Worksheet, styles: Styles, metrics: PrintMe
     MAX_WORKSHEET_ROW, rowDots(worksheet.defaultRowHeight, metrics),
     heights.map(([index, points]) => [index, rowDots(points, metrics)] as const),
   );
-  let rowPixels: DotAxis | undefined;
-  const used = usedRange(worksheet, styles, metrics.textReach, () => ({
-    cols: colPixels,
-    rows: rowPixels ??= DotAxis.of(
-      MAX_WORKSHEET_ROW, rowHeightToPx(worksheet.defaultRowHeight),
-      heights.map(([index, points]) => [index, rowHeightToPx(points)] as const),
-    ),
-  }));
+  const used = usedRange(worksheet, styles, metrics.textReach, { rows: rowDotsAxis, cols: colDots });
 
   const areas = printNameRanges(worksheet.definedNames, '_xlnm.Print_Area');
   // A whole row or column of a print area ends with the used range.

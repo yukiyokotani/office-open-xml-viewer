@@ -137,6 +137,7 @@ export interface XlsxWorkbookSession {
    *
    * `sheets` lists the sheets to write by zero-based, ascending index. Without
    * it every visible sheet is written; a hidden one is written only if listed.
+   * Calls that overlap run one after the other.
    * `pages` lists zero-based, ascending pages of all those that the sheets print;
    * page numbers in headers and footers stay those of the whole print. More than
    * `maxPages` pages to write (1,000 if absent) are a `RangeError` before any
@@ -151,8 +152,8 @@ export interface XlsxWorkbookSession {
    *
    * Date and time in headers and footers are the UTC moment at which the export
    * starts, as `2027-01-31` and `14:05`. File name and path print as nothing. Chart
-   * sheets, row and column headings, cell comments, and the settings for black and
-   * white and for drafts are left out. Workbooks of a `legacyXls` or `ods` source
+   * sheets, row and column headings, cell comments, equations in shapes, and the
+   * settings for black and white and for drafts are left out. Workbooks of a `legacyXls` or `ods` source
    * are an error.
    *
    * The result is the whole file or a rejection: `RangeError` for a wrong
@@ -400,6 +401,8 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
     });
   }
 
+  private lastPdf: Promise<void> = Promise.resolve();
+
   async toPdf(options?: Parameters<XlsxWorkbookSession['toPdf']>[0]): Promise<Uint8Array> {
     // `null` from plain JavaScript means no options, too.
     const { sheets, pages, maxPages, signal } = options ?? {};
@@ -412,13 +415,16 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
     const copy = (list: readonly number[] | undefined) => (Array.isArray(list) ? Array.from<number>(list) : list);
     const own = { sheets: copy(sheets), pages: copy(pages), maxPages };
     const { exportXlsxPdf } = await import('./xlsx-pdf.ts');
-    return exportXlsxPdf({
+    // The archive reads one sheet at a time, so one export waits for the other.
+    const pdf = this.lastPdf.then(() => exportXlsxPdf({
       workbook: this.workbookIndex as ParsedWorkbook,
       ...this.drawing,
       check,
       read: async (sheetIndex) => (await materializeWorksheetFromSession(this, sheetIndex, check)).worksheet,
       getImage: (path, mimeType) => this.getImage(path, mimeType),
-    }, own);
+    }, own));
+    this.lastPdf = pdf.then(() => {}, () => {});
+    return pdf;
   }
 
   /** Only a resource-limit overrun fails the session; a non-picture or

@@ -98,6 +98,16 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     await session.close();
   });
 
+  it('runs calls that overlap one after the other, also after one that failed', async () => {
+    const session = await open();
+    const results = await Promise.allSettled([
+      session.toPdf({ sheets: [0] }), session.toPdf({ pages: [9] }), session.toPdf({ sheets: [1] }),
+    ]);
+    expect(results.map((result) => (result.status === 'fulfilled' ? texts(result.value) : result.reason.name)))
+      .toEqual([['One1of2a', 'One2of2b'], 'RangeError', ['Veiled1of1h']]);
+    await session.close();
+  });
+
   it('copies its lists at the call', async () => {
     const session = await open();
     const sheets = [2];
@@ -115,6 +125,7 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     const wrong: readonly Options[] = [
       { sheets: [] }, { sheets: [2, 0] }, { sheets: [0, 0] }, { sheets: [3] }, { sheets: [-1] }, { sheets: [0.5] },
       { pages: [] }, { pages: [1, 0] }, { pages: [1, 1] }, { pages: [5] }, { sheets: [0], pages: [2] },
+      { pages: null as unknown as undefined }, { sheets: null as unknown as undefined },
       { maxPages: 0 }, { maxPages: 1.5 }, { maxPages: Infinity }, { maxPages: '9' as unknown as number },
       { maxPages: 4 }, { maxPages: 1, pages: [0, 1] },
     ];
@@ -232,6 +243,32 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('draws the part of a picture on every page that it reaches', async () => {
+    const canvas = new skia!.Canvas(4, 4);
+    canvas.getContext('2d').fillRect(0, 0, 4, 4);
+    const png = new Uint8Array(await canvas.toBuffer('png'));
+    const XDR = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
+    const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+    /** How often each page draws a picture at B1 that is so many pixels high. */
+    const draws = async (height: number, format = '') => {
+      const rows = Array.from({ length: 120 }, (_, row) => `<row r="${row + 1}"><c r="A${row + 1}"><v>1</v></c></row>`).join('');
+      const session = await open(xlsx([{ name: 'A', pages: [], xml: `<worksheet xmlns="${MAIN}" xmlns:r="${REL}">${format}<sheetData>${rows}</sheetData><drawing r:id="rId1"/></worksheet>` }], {
+        'xl/worksheets/_rels/sheet1.xml.rels': relationships([['rId1', 'drawing', '../drawings/drawing1.xml']]),
+        'xl/drawings/drawing1.xml': `<xdr:wsDr xmlns:xdr="${XDR}" xmlns:a="${A}" xmlns:r="${REL}"><xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="952500" cy="${height * 9525}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="p"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="${height * 9525}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`,
+        'xl/drawings/_rels/drawing1.xml.rels': relationships([['rId1', 'image', '../media/image1.png']]),
+        'xl/media/image1.png': png,
+      }));
+      const pages = readPdf(await session.toPdf());
+      await session.close();
+      return pages.map(({ content }) => content.match(/\/X\d+ Do/g)?.length ?? 0);
+    };
+    // The first page ends at about 970 px.
+    expect((await draws(300)).slice(0, 2)).toEqual([1, 0]);
+    for (const height of [985, 1200]) expect((await draws(height)).slice(0, 2)).toEqual([1, 1]);
+    // Rows that print lower than the default height of the sheet.
+    expect((await draws(1800, '<sheetFormatPr defaultRowHeight="45" customHeight="1"/>')).slice(0, 2)).toEqual([1, 1]);
   });
 
   it('draws the picture of a header', async () => {

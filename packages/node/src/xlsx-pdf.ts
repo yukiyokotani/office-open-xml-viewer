@@ -96,7 +96,7 @@ export async function exportXlsxPdf(
       if (chosen.length === 1) only = worksheet;
     }
     if (pageCount === 0) throw new RangeError('PDF export: the sheets have nothing to print');
-    const listed = pages && listedIndices(pages, pageCount, 'page');
+    const listed = pages === undefined ? undefined : listedIndices(pages, pageCount, 'page');
     if (listed) assertPageLimit(listed.length, maxPages);
 
     const clock = clockFacts(new Date());

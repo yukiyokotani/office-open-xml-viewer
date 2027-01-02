@@ -321,7 +321,7 @@ const FIND_HIGHLIGHT_COLORS: ApiOption = {
   emphasis: 'use an alpha color to keep the canvas text visible through the overlay.',
 };
 
-const PDF_LIMITS = "The `factory` must make a canvas with `newPage()` and `toBuffer('pdf')` (`skia-canvas` 4). Every page is recorded before the file is written, so memory grows with the page count (0.7 to 1.2 GB at about 150 pages of text and slides). Equations are shapes without text, shadows and blurs are bitmaps of 72 pixels per inch, pictures other than ordinary JPEG files are stored lossless (large for photos), and right-to-left text can be copied in another word order. Rejects without a partial file: RangeError for the list, TypeError for the canvas, AbortError for a signal.";
+const PDF_LIMITS = "The `factory` must make a canvas with `newPage()` and `toBuffer('pdf')` (`skia-canvas` 4). Every page is recorded before the file is written, so memory grows with the page count (0.7 to 1.2 GB at about 150 pages of text and slides). Shadows and blurs are bitmaps of 72 pixels per inch, pictures other than ordinary JPEG files are stored lossless (large for photos), and right-to-left text can be copied in another word order. Rejects without a partial file: RangeError for the list, TypeError for the canvas, AbortError for a signal.";
 const NODE_SESSION_NOTE = 'Node.js only, from `@silurus/ooxml/node`. This lists the PDF output of the session.';
 
 /** Sessions of the Node entry. Apart from `apiReference`, whose classes are the
@@ -332,7 +332,7 @@ export const nodeApiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
     ctor: 'await openDocxDocument(bytes, { factory })',
     note: NODE_SESSION_NOTE,
     methods: [
-      { sig: 'toPdf(options?: { pages?: readonly number[]; signal?: AbortSignal }): Promise<Uint8Array>', desc: `Write all pages, or the listed ones (zero-based, ascending), as one PDF file with selectable text and the exact page sizes. The session stays open. ${PDF_LIMITS}` },
+      { sig: 'toPdf(options?: { pages?: readonly number[]; signal?: AbortSignal }): Promise<Uint8Array>', desc: `Write all pages, or the listed ones (zero-based, ascending), as one PDF file with selectable text and the exact page sizes. The session stays open. Equations are shapes without text. ${PDF_LIMITS}` },
     ],
   }],
   pptx: [{
@@ -340,7 +340,7 @@ export const nodeApiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
     ctor: 'await openPptxPresentation(bytes)',
     note: NODE_SESSION_NOTE,
     methods: [
-      { sig: 'toPdf(options: { factory: NodeCanvasFactory; slides?: readonly number[]; signal?: AbortSignal }): Promise<Uint8Array>', desc: `Write the slides that are not hidden, or the listed ones (zero-based, ascending, hidden ones too), as one PDF file with selectable text and the exact slide size. It uses the one pass of the session and closes it. ${PDF_LIMITS}` },
+      { sig: 'toPdf(options: { factory: NodeCanvasFactory; slides?: readonly number[]; signal?: AbortSignal }): Promise<Uint8Array>', desc: `Write the slides that are not hidden, or the listed ones (zero-based, ascending, hidden ones too), as one PDF file with selectable text and the exact slide size. It uses the one pass of the session and closes it. Equations are shapes without text. ${PDF_LIMITS}` },
     ],
   }],
   xlsx: [{
@@ -348,7 +348,7 @@ export const nodeApiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
     ctor: 'await openXlsxWorkbook(bytes, { factory })',
     note: NODE_SESSION_NOTE,
     methods: [
-      { sig: 'toPdf(options?: { sheets?: readonly number[]; pages?: readonly number[]; maxPages?: number; signal?: AbortSignal }): Promise<Uint8Array>', desc: `Write the visible sheets, or the listed ones (zero-based, ascending, hidden ones too), as one PDF file with selectable text, divided into pages by their print settings. \`pages\` lists pages of all that the sheets print. More than \`maxPages\` pages (1,000 if absent) are a RangeError before any page is drawn; a page full of cells takes about 1.9 MB. The session stays open. Workbooks of a \`legacyXls\` or \`ods\` source are an error. ${PDF_LIMITS}` },
+      { sig: 'toPdf(options?: { sheets?: readonly number[]; pages?: readonly number[]; maxPages?: number; signal?: AbortSignal }): Promise<Uint8Array>', desc: `Write the visible sheets, or the listed ones (zero-based, ascending, hidden ones too), as one PDF file with selectable text, divided into pages by their print settings. \`pages\` lists pages of all that the sheets print. More than \`maxPages\` pages (1,000 if absent) are a RangeError before any page is drawn; a page full of cells takes about 1.9 MB. The session stays open. Workbooks of a \`legacyXls\` or \`ods\` source are an error, and equations are left out. ${PDF_LIMITS}` },
     ],
   }],
 };

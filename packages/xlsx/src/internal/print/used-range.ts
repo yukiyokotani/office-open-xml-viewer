@@ -3,6 +3,7 @@ import { cellXfAt } from '../cell-style.js';
 import { resolveCellAnchorRect, type CellAnchorSizeFacts } from '../cell-anchor-geometry.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
 import type { DotAxis } from './dot-axis.js';
+import { DOTS_PER_INCH } from './paper.js';
 
 export interface UsedRange {
   /** 0 if the sheet has nothing to print. */
@@ -15,12 +16,13 @@ export interface UsedRange {
  *  and sizes of rows and columns show nothing by themselves.
  *
  *  @param textReach see `PrintMetrics.textReach`
- *  @param axes sizes in CSS pixels, for drawings that are not tied to an end cell */
+ *  @param axes the sizes on paper, for drawings that are not tied to an end cell.
+ *  Preliminary: such a drawing reaches as far as its paint does */
 export function usedRange(
   worksheet: Worksheet,
   styles: Styles,
   textReach: ((column: number) => number) | undefined,
-  axes: () => { readonly rows: DotAxis; readonly cols: DotAxis },
+  { rows, cols }: { readonly rows: DotAxis; readonly cols: DotAxis },
 ): UsedRange {
   let lastRow = 0;
   let lastCol = 0;
@@ -40,6 +42,10 @@ export function usedRange(
       if (merge) reach(...mergeReach(merge));
     }
   }
+  // Preliminary: a sparkline shows something in a cell without a value, too.
+  for (const { sparklines } of worksheet.sparklineGroups ?? []) {
+    for (const { row, col } of sparklines) reach(row, col);
+  }
   const drawings: readonly CellAnchorSizeFacts[] = [
     ...worksheet.images, ...worksheet.charts, ...(worksheet.shapeGroups ?? []), ...(worksheet.slicers ?? []),
   ];
@@ -49,8 +55,7 @@ export function usedRange(
       reach(drawing.toRow + 1, drawing.toCol + 1);
       continue;
     }
-    const { rows, cols } = axes();
-    const rect = resolveCellAnchorRect(drawing, cols, rows, 1);
+    const rect = resolveCellAnchorRect(drawing, cols, rows, DOTS_PER_INCH / 96);
     if (rect.width > 0 && rect.height > 0) {
       reach(rows.indexAt(rect.y + rect.height), cols.indexAt(rect.x + rect.width));
     }
