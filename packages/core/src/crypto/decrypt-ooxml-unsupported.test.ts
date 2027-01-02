@@ -1,9 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { decryptOoxml } from './decrypt-ooxml';
 import { resolveOoxmlContainer } from '../errors/cfb-guard';
 import { OoxmlError } from '../errors/ooxml-error';
 import { buildCfbWithStreams } from '../testing/cfb-fixture';
-import { encryptedDocxSpin0 } from '../testing/encrypted-fixture';
 
 /**
  * End-to-end coverage for the `'unsupported-encryption'` outcome: an
@@ -65,17 +64,5 @@ describe('decryptOoxml / resolveOoxmlContainer — Standard Encryption (unsuppor
     await expect(resolveOoxmlContainer(cfb, 'irrelevant')).rejects.toMatchObject({
       code: 'unsupported-encryption',
     });
-  });
-
-  it('says that decryption needs HTTPS where the page has no WebCrypto', async () => {
-    vi.stubGlobal('crypto', {});
-    try {
-      await expect(resolveOoxmlContainer(encryptedDocxSpin0(), 'test')).rejects.toMatchObject({
-        code: 'unsupported-encryption',
-        message: expect.stringContaining('HTTPS'),
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 });

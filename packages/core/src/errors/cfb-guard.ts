@@ -68,7 +68,6 @@ export function assertNotCfbContainer(bytes: Uint8Array | ArrayBuffer): void {
  *     and returns the plaintext ZIP bytes.
  *       - wrong password           → throws `OoxmlError('invalid-password')`
  *       - non-Agile scheme          → throws `OoxmlError('unsupported-encryption')`
- *       - no WebCrypto (HTTP page)  → throws `OoxmlError('unsupported-encryption')`
  *       - unreadable / corrupt CFB → throws `OoxmlError('not-ooxml')`
  *   - **Encrypted CFB, no `password`** → throws `OoxmlError('encrypted')`.
  *   - **Legacy / unknown CFB** → same typed errors as `assertNotCfbContainer`.
@@ -101,13 +100,6 @@ export async function resolveOoxmlContainer(
           'unsupported-encryption',
           'This file uses an encryption scheme other than Agile ([MS-OFFCRYPTO]) that is not supported ' +
             '(Standard / Extensible / legacy binary encryption).',
-        );
-      case 'no-webcrypto':
-        // The file is supported; the page is not a secure context.
-        throw new OoxmlError(
-          'unsupported-encryption',
-          'This password-protected file cannot be decrypted here because WebCrypto (crypto.subtle) is unavailable. ' +
-            'Browsers provide it only on HTTPS pages and on localhost.',
         );
       case 'corrupt':
         throw new OoxmlError(
