@@ -14,6 +14,7 @@
       "@silurus/ooxml-docx/internal/session": ["../docx/src/internal/session.ts"],
       "@silurus/ooxml-xlsx": ["../xlsx/src/types.ts"],
       "@silurus/ooxml-xlsx/internal/session": ["../xlsx/src/internal/session.ts"],
+      "@silurus/ooxml-xlsx/internal/print": ["../xlsx/src/internal/print.ts"],
       "@silurus/ooxml-xlsx/internal/host-layout-measure": ["../xlsx/src/internal/host-layout-measure.ts"]
     }
   },

@@ -23,7 +23,7 @@ import { COLUMN_PADDING_PX } from '../internal/grid-metrics.js';
 import type { RenderContext } from './context.js';
 import {
   themeCellFontByContext, symbolOracle, DEFAULT_FONT_SIZE, cachedThemeCellFont, buildFont,
-  exactDigitAdvance, maxDigitAdvance,
+  cellFontPx, cellLinePx, exactDigitAdvance, maxDigitAdvance, printsText,
   type SymbolCellFont,
 } from './cell-fonts.js';
 
@@ -788,7 +788,7 @@ function numberCellFont(
   if (!entry) {
     const paintedDigit = measure ? Math.max(...[...'0123456789'].map(measure)) : maxDigitAdvance(ctx);
     const exactPx = font.size * PT_TO_PX;
-    const exactOverPaintedSize = exactPx * cs / Math.max(1, Math.round(exactPx * cs));
+    const exactOverPaintedSize = exactPx * cs / cellFontPx(ctx, font.size, cs);
     const metric = numberCellMetric({
       exactDigitAdvance: measure ? paintedDigit * exactOverPaintedSize / cs
         : exactDigitAdvance(ctx, font, cjkFallback, paintedDigit),
@@ -1094,7 +1094,7 @@ export function drawWrappedPlainText(
   // installed face; narrowing glyphs to an unrelated font's advances makes
   // the substitute itself look distorted and can conceal overflow.
   const lines = wrapTextLines(ctx, text, wrapWidth(geom));
-  const lineH = vMetricPx(font.size, cs, 1.2);
+  const lineH = cellLinePx(ctx, font, cs);
   if (lines.length === 1) {
     const { baseline, textY } = singleLineVerticalAnchor(geom);
     ctx.textBaseline = baseline;
@@ -1111,6 +1111,16 @@ export function drawWrappedPlainText(
   for (let li = 0; li < lines.length; li++) {
     ctx.fillText(lines[li], textX, startY + li * lineH);
   }
+}
+
+/** Height in px of a line of rich text, that of its highest font. */
+export function richLinePx(
+  ctx: CanvasRenderingContext2D, line: { readonly segments: readonly { readonly font: CellFont }[]; readonly maxFontSize: number },
+  baseFont: CellFont, cs: number,
+): number {
+  return printsText(ctx) && line.segments.length > 0
+    ? line.segments.reduce((most, { font }) => Math.max(most, cellLinePx(ctx, font, cs)), 0)
+    : cellLinePx(ctx, { ...baseFont, size: line.maxFontSize }, cs);
 }
 
 /**
@@ -1146,7 +1156,7 @@ export function drawWrappedRichText(
     drawRichSegments(ctx, rLines[0].segments, geom, cs, dpr, opts, textY, baseline, cjkFallback);
     return;
   }
-  const totalH = rLines.reduce((s, l) => s + vMetricPx(l.maxFontSize, cs, 1.2), 0);
+  const totalH = rLines.reduce((s, l) => s + richLinePx(ctx, l, baseFont, cs), 0);
   let yy: number;
   if (alignV === 'top') yy = cy + paddingY;
   else if (alignV === 'center') yy = cy + (cellH - totalH) / 2;
@@ -1166,6 +1176,6 @@ export function drawWrappedRichText(
     else xx = cx + leftPad;
     const { needBidi, baseRtl } = paraBidi[line.para];
     drawResolvedRichLine(ctx, line.segments, xx, yy, 'top', cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl }, cjkFallback);
-    yy += vMetricPx(line.maxFontSize, cs, 1.2);
+    yy += richLinePx(ctx, line, baseFont, cs);
   }
 }

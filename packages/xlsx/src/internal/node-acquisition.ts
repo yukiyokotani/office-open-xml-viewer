@@ -49,6 +49,9 @@ export interface XlsxNodeArchive {
    * model-source archive omits it because its picture keys are already the
    * only readable entries. */
   is_picture_part?(path: string): boolean;
+  /** OOXML packages only: the pictures of the headers and footers of a sheet, from the
+   * part that its settings name. */
+  header_footer_pictures?(part: string): Uint8Array;
   /** Absent as in `WorkerWorksheetArchive`. */
   formula_cells?(...request: FormulaCellsRequest): Uint8Array;
   open_sheet_cursor(sheetIndex: number, name: string): void;

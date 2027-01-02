@@ -263,8 +263,7 @@ Without `math`, equations are not drawn and the engine is not loaded, as in the 
 With `math` but without a global `Path2D`, nothing fails: the place of an equation stays
 blank on a DOCX page, and a PPTX slide shows the authored preview of the equation or a
 placeholder. `renderSlideNode`
-also takes `math`. The XLSX session reads rows and pictures and draws nothing, so it has
-no such option.
+also takes `math`. The XLSX session has no such option: its PDF files leave equations out.
 
 Of the opt-in modules, Node sessions take only `math` and the companion sources for
 legacy and OpenDocument files. They have no `threeD`, `regionMap`, `chartEx`, `tiff` or
@@ -274,13 +273,14 @@ knows.
 
 ### PDF files in Node
 
-With `skia-canvas` 4, the DOCX and PPTX sessions of `@silurus/ooxml/node` write PDF files
-whose text can be selected and searched and whose pages have the exact size of the
-document:
+With `skia-canvas` 4, the sessions of `@silurus/ooxml/node` write PDF files whose text can
+be selected and searched and whose pages have the exact size of the document:
 
 ```javascript
 import { Canvas, loadImage } from 'skia-canvas';
-import { openDocxDocument, openPptxPresentation } from '@silurus/ooxml/node';
+import {
+  openDocxDocument, openPptxPresentation, openXlsxWorkbook,
+} from '@silurus/ooxml/node';
 
 const factory = {
   createCanvas: (width, height) => new Canvas(width, height, { gpu: false }),
@@ -292,18 +292,44 @@ await document.close();
 
 const presentation = await openPptxPresentation(pptxBytes);
 const handout = await presentation.toPdf({ factory }); // or { factory, slides: [0, 2] }
+
+const workbook = await openXlsxWorkbook(xlsxBytes, { factory });
+const printed = await workbook.toPdf(); // or { sheets: [0], pages: [0, 2], maxPages: 100 }
+await workbook.close();
 ```
 
-Both return a `Uint8Array`, or reject without a partial file. `pages` and `slides` are
-zero-based and ascending. Hidden slides are left out unless you list them. A PPTX session
+All return a `Uint8Array`, or reject without a partial file. `pages`, `slides` and `sheets`
+are zero-based and ascending. Hidden slides and sheets are left out unless you list them. A PPTX session
 reads its slides once, so `toPdf()` closes it: open a second session to draw the same deck
-as PNG. Both take a `signal` to stop between two pages. DOC, PPT, ODT and ODP files work
-through their companion sources. XLSX has no PDF output.
+as PNG. All take a `signal` to stop between two pages. DOC, PPT, ODT and ODP files work
+through their companion sources. XLS and ODS files are an error.
+
+A workbook is divided into pages by its own print settings: paper, margins, scale or fit,
+page breaks, print area, repeated titles, grid lines, headers and footers. Column widths and
+page breaks depend on the fonts that your canvas package knows, so a sheet can take another
+number of pages than in Excel. Rows that state no height get the lines of those fonts, and
+Excel makes them higher with some fonts.
+
+- **Pages:** `pages` counts all pages that the chosen sheets print. Page numbers in headers
+  and footers stay those of the whole print.
+- **Limits:** more than `maxPages` pages (1,000 if absent) are an error before any page is
+  drawn. A page full of cells takes about 1.9 MB of memory until the file is written: a few
+  dense sheets took 1.4 to 2.2 GB at about 1,000 pages. Set a lower `maxPages` on a server that
+  takes files from others. The worksheet limits of the session, such as 250,000 cells, hold
+  for each sheet.
+- **Headers and footers:** date and time are the UTC moment of the export, as `2027-01-31`
+  and `14:05`. File name and path print as nothing. A text longer than 32,767 characters
+  is cut.
+- **Left out:** chart sheets, row and column headings, cell comments, equations in shapes,
+  and the settings for black and white and for drafts. Charts print as the session
+  draws them: 3-D charts flat, ChartEx charts and Region Maps as their placeholder.
+
+For all three formats:
 
 - **Memory:** every page is kept until the file is written, so memory grows with the
-  number of pages. 0.7 to 1.2 GB was measured at about 150 pages. Write a long document in
-  several files with `pages`.
-- **Equations** need the `math` option and the global `Path2D` shown above. They are shapes,
+  number of pages. 0.7 to 1.2 GB was measured at about 150 pages of text and slides. Write
+  a long document in several files with `pages`.
+- **Equations** in DOCX and PPTX need the `math` option and the global `Path2D` shown above. They are shapes,
   so their text cannot be selected.
 - **Shadows, blurs and vertical gradient text** are bitmaps of 72 pixels per inch. EMF and WMF
   pictures are bitmaps too.
@@ -1327,7 +1353,7 @@ file without uploading it.
 ## Companion packages
 
 - **[`packages/markdown/`](packages/markdown/)** — internal workspace adapter and `ooxml-md` development CLI for the same GitHub-flavoured Markdown projection exposed by each format model's `toMarkdown()` method.
-- **[`packages/node/`](packages/node/)** — the implementation behind the public Node-only `@silurus/ooxml/node` subpath. Its canonical APIs are the explicitly owned, bounded `openPptxPresentation`, `openDocxDocument`, and `openXlsxWorkbook` sessions. Async `materializePptxPresentation`, `materializeDocxDocument`, `materializeXlsxWorkbookIndex`, `materializeXlsxWorksheet`, and `materializeXlsxWorkbook` are provided when a complete caller-owned graph is actually needed. Each `open*` call returns an explicit, idempotent `close()`-able session; PPTX streams `slides()`, DOCX completes format-required sequential pagination before streaming `pages()`, and XLSX parses its workbook index once before sequential `worksheetRows(sheetIndex)` streams reuse the retained archive. All three sessions read the bytes of a picture named by the model through `getImage(path, mimeType)`, including the reader-owned paths of the opt-in DOC, XLS, PPT and OpenDocument sources; this charges the session's resource limits and rejects after `close()`. A DOCX session also lists the headings with their pages through `getOutline()`. DOCX and PPTX sessions write PDF files through `toPdf()`. Opened without a canvas `factory`, every session still serves `getImage`; a DOCX session is then a `DocxPictureSession`, which has no pages and no outline and serves only `getImage`, for pipelines that only extract content. Useful for CI checks and headless rendering pipelines; canvas rendering accepts a user-supplied backend such as `skia-canvas` without making it a runtime dependency.
+- **[`packages/node/`](packages/node/)** — the implementation behind the public Node-only `@silurus/ooxml/node` subpath. Its canonical APIs are the explicitly owned, bounded `openPptxPresentation`, `openDocxDocument`, and `openXlsxWorkbook` sessions. Async `materializePptxPresentation`, `materializeDocxDocument`, `materializeXlsxWorkbookIndex`, `materializeXlsxWorksheet`, and `materializeXlsxWorkbook` are provided when a complete caller-owned graph is actually needed. Each `open*` call returns an explicit, idempotent `close()`-able session; PPTX streams `slides()`, DOCX completes format-required sequential pagination before streaming `pages()`, and XLSX parses its workbook index once before sequential `worksheetRows(sheetIndex)` streams reuse the retained archive. All three sessions read the bytes of a picture named by the model through `getImage(path, mimeType)`, including the reader-owned paths of the opt-in DOC, XLS, PPT and OpenDocument sources; this charges the session's resource limits and rejects after `close()`. A DOCX session also lists the headings with their pages through `getOutline()`. All three write PDF files through `toPdf()`. Opened without a canvas `factory`, every session still serves `getImage`; a DOCX session is then a `DocxPictureSession`, which has no pages and no outline and serves only `getImage`, for pipelines that only extract content. Useful for CI checks and headless rendering pipelines; canvas rendering accepts a user-supplied backend such as `skia-canvas` without making it a runtime dependency.
   See the [0.75 to 0.76 migration guide](https://ooxml.silurus.dev/announcements/v076-migration-guide/) for every removed synchronous helper and its replacement.
 - **[`packages/legacy-office/`](packages/legacy-office/)** — the experimental add-on `@silurus/ooxml-legacy-office` for `.doc`, `.xls` and `.ppt` ([above](#experimental-legacy-doc-xls-and-ppt-sources)).
 - **[`packages/opendocument/`](packages/opendocument/)** — the experimental add-on `@silurus/ooxml-opendocument` for `.odt`, `.odp` and `.ods` ([above](#experimental-opendocument-sources)).

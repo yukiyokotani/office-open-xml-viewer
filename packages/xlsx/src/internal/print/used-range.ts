@@ -1,8 +1,9 @@
-import type { Cell, MergeCell, Row, Styles, Worksheet } from '../../types.js';
+import type { Cell, MergeCell, Styles, Worksheet } from '../../types.js';
 import { cellXfAt } from '../cell-style.js';
 import { resolveCellAnchorRect, type CellAnchorSizeFacts } from '../cell-anchor-geometry.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
 import type { DotAxis } from './dot-axis.js';
+import { DOTS_PER_INCH } from './paper.js';
 
 export interface UsedRange {
   /** 0 if the sheet has nothing to print. */
@@ -14,13 +15,14 @@ export interface UsedRange {
  *  and column with something to show. Number formats, bold type, and the styles
  *  and sizes of rows and columns show nothing by themselves.
  *
- *  @param textReach last column that the text of a cell reaches
- *  @param axes sizes in CSS pixels, for drawings that are not tied to an end cell */
+ *  @param textReach see `PrintMetrics.textReach`
+ *  @param axes the sizes on paper, for drawings that are not tied to an end cell.
+ *  Preliminary: such a drawing reaches as far as its paint does */
 export function usedRange(
   worksheet: Worksheet,
   styles: Styles,
-  textReach: ((cell: Cell, row: Row) => number | undefined) | undefined,
-  axes: () => { readonly rows: DotAxis; readonly cols: DotAxis },
+  textReach: ((column: number) => number) | undefined,
+  { rows, cols }: { readonly rows: DotAxis; readonly cols: DotAxis },
 ): UsedRange {
   let lastRow = 0;
   let lastCol = 0;
@@ -38,8 +40,11 @@ export function usedRange(
       if (!hasValue) continue;
       const merge = merges.size > 0 ? merges.get(cellKey(row.index, cell.col)) : undefined;
       if (merge) reach(...mergeReach(merge));
-      else if (cell.value.type === 'text') reach(row.index, textReach?.(cell, row) ?? 0);
     }
+  }
+  // Preliminary: a sparkline shows something in a cell without a value, too.
+  for (const { sparklines } of worksheet.sparklineGroups ?? []) {
+    for (const { row, col } of sparklines) reach(row, col);
   }
   const drawings: readonly CellAnchorSizeFacts[] = [
     ...worksheet.images, ...worksheet.charts, ...(worksheet.shapeGroups ?? []), ...(worksheet.slicers ?? []),
@@ -50,13 +55,12 @@ export function usedRange(
       reach(drawing.toRow + 1, drawing.toCol + 1);
       continue;
     }
-    const { rows, cols } = axes();
-    const rect = resolveCellAnchorRect(drawing, cols, rows, 1);
+    const rect = resolveCellAnchorRect(drawing, cols, rows, DOTS_PER_INCH / 96);
     if (rect.width > 0 && rect.height > 0) {
       reach(rows.indexAt(rect.y + rect.height), cols.indexAt(rect.x + rect.width));
     }
   }
-  return { lastRow, lastCol };
+  return { lastRow, lastCol: lastCol > 0 && textReach ? textReach(lastCol) : lastCol };
 }
 
 /** Whether the end of a drawing is a distance from its start and not a cell. A

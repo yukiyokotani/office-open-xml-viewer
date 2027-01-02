@@ -33,6 +33,10 @@ const FACTS: { readonly [code: string]: Exclude<keyof PageFacts, 'page' | 'pages
 /** Where a text before the first section code belongs in Excel. */
 const DEFAULT_SIDE: Side = 'center';
 const MAX_FONT_SIZE = 409;
+/** Characters of one text that are read; the rest is dropped. The standard sets no
+ *  limit, and the time to lay a text out on every page grows with it. This is what
+ *  Excel takes in a cell, far more than in a header. */
+const MAX_TEXT_LENGTH = 32_767;
 
 /** The number that `&P` prints on a page, counted from 0, of a sheet.
  *  @param automatic number of the first page if the sheet states none */
@@ -72,8 +76,9 @@ export function clockFacts(now: Date): Pick<PageFacts, 'date' | 'time'> {
  *  its text, as the standard permits; Excel prints the parts over each other. A code that is unknown or not painted is dropped, and its text kept: the
  *  latter are `&H` (shadow) and `&O` (outline), which Excel does not print either. */
 export function headerFooterSections(
-  text: string, facts: PageFacts, { font, themeColors }: HeaderFooterOptions,
+  stated: string, facts: PageFacts, { font, themeColors }: HeaderFooterOptions,
 ): Sections {
+  const text = stated.slice(0, MAX_TEXT_LENGTH);
   const sections: { [side in Side]: SectionRun[] } = { left: [], center: [], right: [] };
   let side = DEFAULT_SIDE;
   const plain = (): RunFont =>

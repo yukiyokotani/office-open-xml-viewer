@@ -74,6 +74,7 @@ import { applyAutoRowHeights, hasPreparedAutoRowHeights } from './render/auto-ro
 import { inheritSheetRenderCache } from './render/sheet-render-cache.js';
 export { clearPatternCache } from './render/cell-fill.js';
 import { GridGeometry } from './internal/grid-geometry.js';
+import type { SheetAxis } from './internal/grid-axis-geometry.js';
 import { inheritWorksheetSizeContext } from './internal/worksheet-size-context.js';
 import type { CellAnchorSizeFacts } from './internal/cell-anchor-geometry.js';
 import { resolveWorksheetAnchorRect } from './internal/initial-anchor-sizes.js';
@@ -202,10 +203,15 @@ interface CellAnchorRange extends CellAnchorSizeFacts {
   shapes?: readonly Pick<ShapeInfo, 'x' | 'y' | 'w' | 'h' | 'rot'>[];
 }
 
+/** What culling and decoding read of a {@link GridGeometry}. */
+export interface SheetGeometry extends Pick<GridGeometry, 'effectiveFrozenBands'> {
+  axesAtScale(scale: number): { readonly col: SheetAxis; readonly row: SheetAxis };
+}
+
 function anchorDisplaySize(
   anchor: CellAnchorRange,
   ws: Worksheet,
-  geometry: GridGeometry | undefined,
+  geometry: SheetGeometry | undefined,
   scale: number,
 ): { width: number; height: number } | null {
   const axes = geometry ?? getGridGeometryForWorksheet(ws);
@@ -240,7 +246,7 @@ function anchorMayIntersectViewport(
   anchor: CellAnchorRange,
   ws: Worksheet,
   viewport: ViewportRange | undefined,
-  geometry?: GridGeometry,
+  geometry?: SheetGeometry,
   frame?: {
     readonly width: number;
     readonly height: number;
@@ -479,6 +485,8 @@ export async function prefetchImages(
     regionalFormat?: string;
     /** The canvas realm's loaded font sources (chart text substitutions). */
     fontSources?: import('./types.js').XlsxLoadedFontSources;
+    /** The sizes that the paint uses, if they are not those of the screen. */
+    geometry?: SheetGeometry;
   },
 ): Promise<void> {
   // This map is only the synchronous lookup for the current frame. Never keep
@@ -489,7 +497,7 @@ export async function prefetchImages(
   if (!fetchImage) return;
   const fetch = fetchImage;
   const refs = new Map<string, ImageRef>();
-  const geometry = opts?.viewport ? getGridGeometryForWorksheet(ws) : undefined;
+  const geometry = opts?.geometry ?? (opts?.viewport ? getGridGeometryForWorksheet(ws) : undefined);
   const frame = opts?.viewport && opts.width !== undefined && opts.height !== undefined
     ? {
         width: opts.width,

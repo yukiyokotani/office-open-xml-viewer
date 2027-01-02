@@ -17,13 +17,13 @@ export async function openXlsxSource(
   wasmModule: () => WebAssembly.Module,
 ): Promise<XlsxWorkbookSessionImpl> {
   const acquired = await acquireXlsxInput(buffer, options, wasmModule);
-  return new SourceXlsxWorkbookSession(acquired, options.signal);
+  return new SourceXlsxWorkbookSession(acquired, options);
 }
 
 class SourceXlsxWorkbookSession extends XlsxWorkbookSessionImpl {
-  constructor(acquired: XlsxNodeAcquisition, signal: AbortSignal | undefined) {
+  constructor(private readonly acquired: XlsxInputAcquisition, options: OpenXlsxWorkbookOptions) {
     super(acquired.closeArchive, acquired.archive as XlsxNodeArchive,
-      acquired.workbookIndex, acquired.metrics, acquired.usage, signal, acquired.worksheetPolicy, acquired.internalLimitScale);
+      acquired.workbookIndex, acquired.metrics, acquired.usage, options.signal, acquired.worksheetPolicy, acquired.internalLimitScale, options);
     const policy = acquired.worksheetPolicy;
     this.pull = new SourcePullWorker(
       () => acquired.archive,
@@ -33,6 +33,14 @@ class SourceXlsxWorkbookSession extends XlsxWorkbookSessionImpl {
       undefined,
       () => policy,
     );
+  }
+
+  override async toPdf(options?: Parameters<XlsxWorkbookSessionImpl['toPdf']>[0]): Promise<Uint8Array> {
+    // Their models have no print settings yet, so the pages would be wrong.
+    if (this.acquired.fromModelSource) {
+      throw new Error('PDF export: workbooks of a legacyXls or ods source cannot be written yet');
+    }
+    return super.toPdf(options);
   }
 
   override async *worksheetRows(sheetIndex: number): AsyncGenerator<XlsxWorksheetRowChunk, void, void> {
@@ -48,12 +56,14 @@ class SourceXlsxWorkbookSession extends XlsxWorkbookSessionImpl {
   }
 }
 
+type XlsxInputAcquisition = XlsxNodeAcquisition & { readonly fromModelSource?: true };
+
 /** Selected-source XLSX acquisition and renderer-owned Normal-font layout. */
 export async function acquireXlsxInput(
   buffer: ArrayBuffer | Uint8Array,
   options: OoxmlNodeSessionOptions & Pick<OpenXlsxWorkbookOptions, 'factory' | 'legacyXls' | 'ods'>,
   wasmModule: () => WebAssembly.Module,
-): Promise<XlsxNodeAcquisition> {
+): Promise<XlsxInputAcquisition> {
   const worksheetPolicy = normalizeXlsxWorksheetPolicy(options);
   const snapshot = { ...options, xlsxWorksheetLimits: worksheetPolicy.worksheet };
   const {
@@ -97,10 +107,11 @@ export async function acquireXlsxInput(
     try { opened.close(); } catch {}
     throw error;
   }
-  return acquireXlsxSessionFromArchive({
+  const acquired = await acquireXlsxSessionFromArchive({
     archive: opened.archive,
     sourceByteLength: input.sourceByteLength,
     ...(maximumDigitWidth === undefined ? {} : { layoutMetrics: { maximumDigitWidth } }),
     closeArchive: opened.close,
   }, snapshot);
+  return { ...acquired, fromModelSource: true };
 }

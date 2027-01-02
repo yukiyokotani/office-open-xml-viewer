@@ -61,6 +61,9 @@ describe('values', () => {
     expect(sections('&La&Gb').left.map(({ text, picture }) => [text, picture])).toEqual(
       [['a', undefined], ['', true], ['b', undefined]]);
   });
+  it('end after 32,767 characters', () => {
+    expect(texts(`&L${'a'.repeat(32_765)}b&Rc`)).toEqual(['a'.repeat(32_765), '', '']);
+  });
   it('keeps line feeds', () => {
     expect(texts('&La\r\nb\nc\rd')[0]).toBe('a\nb\nc\nd');
   });

@@ -2,7 +2,7 @@
 import { effectiveCellStyleIndex } from '../internal/cell-style.js';
 import type { CjkLang } from '@silurus/ooxml-core';
 import type { StructuredCellFormat } from '../pivot-style.js';
-import type { Worksheet, Styles, Cell } from '../types.js';
+import type { Worksheet, Styles, Cell, MergeCell } from '../types.js';
 import {
   formatCellValueWithColor, indexStyleNumFmts, type StyleNumFmtIndex,
 } from '../number-format.js';
@@ -94,15 +94,26 @@ function followingColumn(
   return visible[followingIndex(visible, boundary)];
 }
 
+/** The merges that lie across each of `rows`, which ascend. */
+function mergesByRow(merges: readonly MergeCell[], rows: readonly number[]): Map<number, MergeCell[]> {
+  const byRow = new Map<number, MergeCell[]>();
+  for (const merge of merges) {
+    for (let at = followingIndex(rows, merge.top - 1); at < rows.length && rows[at] <= merge.bottom; at++) {
+      const own = byRow.get(rows[at]);
+      if (own) own.push(merge);
+      else byRow.set(rows[at], [merge]);
+    }
+  }
+  return byRow;
+}
+
 function mergeBlocksOverflow(
-  worksheet: Worksheet,
-  row: number,
+  merges: readonly MergeCell[] | undefined,
   left: number,
   right: number,
   colAxis: SheetAxis,
 ): boolean {
-  return (worksheet.mergeCells ?? []).some((merge) => {
-    if (row < merge.top || row > merge.bottom) return false;
+  return (merges ?? []).some((merge) => {
     const first = Math.max(left, merge.left);
     const last = Math.min(right, merge.right);
     // A merge blocks only where it covers a visible column.
@@ -141,9 +152,10 @@ export function virtualizedTextOverflowOverscan(
   nonEmptyColsByRow: Map<number, readonly number[]>,
   cfOf: RenderContext['cfOf'],
   structuredStyleMap: Map<string, StructuredCellFormat>,
-  mergeAnchorMap: Map<string, { totalW: number; totalH: number; right: number; bottom: number }>,
+  mergeAnchorMap: { has(key: string): boolean },
   colAxis: SheetAxis,
   rowAxis: SheetAxis,
+  /** Ascending. */
   rowIndices: readonly number[],
   visibleStartCol: number,
   visibleEndCol: number,
@@ -161,6 +173,8 @@ export function virtualizedTextOverflowOverscan(
   // this pass (`styles` is library-owned parsed data; see indexStyleNumFmts).
   let numFmtIndex: StyleNumFmtIndex | undefined;
   const anchorKeys = new Set<string>();
+  let merges: Map<number, MergeCell[]> | undefined;
+  const mergesOf = (row: number) => (merges ??= mergesByRow(worksheet.mergeCells ?? [], rowIndices)).get(row);
 
   const reaches = (
     row: number,
@@ -231,7 +245,7 @@ export function virtualizedTextOverflowOverscan(
     if (
       before != null &&
       (!visibleStartCell || visibleStartCell.value.type === 'empty') &&
-      !mergeBlocksOverflow(worksheet, row, before + 1, visibleStartCol, colAxis) &&
+      !mergeBlocksOverflow(mergesOf(row), before + 1, visibleStartCol, colAxis) &&
       reaches(
         row,
         before,
@@ -249,7 +263,7 @@ export function virtualizedTextOverflowOverscan(
       after != null &&
       after <= MAX_WORKSHEET_COL &&
       (!visibleEndCell || visibleEndCell.value.type === 'empty') &&
-      !mergeBlocksOverflow(worksheet, row, visibleEndCol, after - 1, colAxis) &&
+      !mergeBlocksOverflow(mergesOf(row), visibleEndCol, after - 1, colAxis) &&
       reaches(
         row,
         after,
