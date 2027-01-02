@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { getPosterBitmap } from './renderer.js';
+import { getPosterBitmap } from './render/media.js';
 import {
   acquireBitmapCacheLease,
   dropBitmapCacheByPath,

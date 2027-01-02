@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { OoxmlResourceLimitError } from '@silurus/ooxml-core';
 import { deserializeWorkerError, serializeWorkerError } from '@silurus/ooxml-core/worker';
-import { getSheetRenderCache, renderViewport } from './renderer.js';
+import { getSheetRenderCache } from './render/sheet-render-cache.js';
+import { renderViewport } from './renderer.js';
 import { buildStructuredStyleMap } from './pivot-style.js';
 import {
   assertCoordinateRangeArea,

@@ -99,7 +99,13 @@ import {
   isXlsxWorksheetPullResponse,
   XlsxWorksheetPullClient,
 } from './worksheet-pull-client.js';
-import { applyAutoRowHeights, bindXlsxCanvasFonts, bindXlsxWorksheetFonts, inheritSheetRenderCache, getGridGeometryForWorksheet } from './renderer.js';
+import { applyAutoRowHeights } from './render/auto-row-height.js';
+import {
+  bindXlsxCanvasFonts,
+  bindXlsxWorksheetFonts,
+  getGridGeometryForWorksheet,
+} from './renderer.js';
+import { inheritSheetRenderCache } from './render/sheet-render-cache.js';
 import {
   assertDelimitedTextSourceBytes,
   resolveDelimitedTextOptions,

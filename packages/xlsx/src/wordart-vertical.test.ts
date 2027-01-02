@@ -1,6 +1,8 @@
 import { rasterizeMathSvg } from '@silurus/ooxml-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { drawShapeText, renderViewport, prepareWorksheetMath } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
+import { renderViewport } from './renderer.js';
+import { prepareWorksheetMath } from './render/shape-math.js';
 import { symbolRealm } from './test-support/symbol-realm.js';
 import type { ShapeText, Styles, Worksheet } from './types.js';
 

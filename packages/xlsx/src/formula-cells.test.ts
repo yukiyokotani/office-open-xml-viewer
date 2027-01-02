@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { compileCf, evaluateCf } from './conditional-format.js';
 import { FormulaCells, type FormulaCellsRequest, type FormulaSheet, formulaSheetsOf } from './formula-cells.js';
-import { getSheetRenderCache } from './renderer.js';
+import { getSheetRenderCache } from './render/sheet-render-cache.js';
 import type { Cell, Dxf, Worksheet, WorksheetCellRange } from './types.js';
 
 const RED = { font: null, fill: { patternType: 'solid', fgColor: '#FF0000', bgColor: null }, border: null } as unknown as Dxf;

@@ -10,7 +10,8 @@ import {
   type WireRenderViewportOptions,
   type WireSizeOverrides,
 } from './worker-protocol.js';
-import { getSheetRenderCache, inheritSheetRenderCache, getGridGeometryForWorksheet } from './renderer.js';
+import { getSheetRenderCache, inheritSheetRenderCache } from './render/sheet-render-cache.js';
+import { getGridGeometryForWorksheet } from './renderer.js';
 import type { Styles, Worksheet } from './types.js';
 import type { OutlineLayout } from './outline.js';
 

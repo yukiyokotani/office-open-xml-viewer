@@ -22,8 +22,9 @@ packages/pptx/
 │   ├── index.ts       public entry (re-exports PptxViewer, PptxPresentation, types)
 │   ├── viewer.ts      PptxViewer
 │   ├── presentation.ts PptxPresentation
-│   ├── renderer.ts    Canvas 2D slide renderer (slide, pictures, backgrounds)
-│   ├── render/        its text, shape, effect and table painters; never imports renderer.ts
+│   ├── renderer.ts    Canvas 2D slide renderer (order of the elements, charts)
+│   ├── render/        its text, shape, effect, table, picture, media and background painters and the plan of
+│   │                  the images to decode; never imports renderer.ts
 │   ├── worker.ts / render-worker.ts  WASM parse worker and render worker
 │   ├── types.ts       TypeScript model types matching the Rust output
 │   └── wasm/          wasm-pack output (generated, git-ignored)
