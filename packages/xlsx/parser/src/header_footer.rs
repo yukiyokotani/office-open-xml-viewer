@@ -38,7 +38,8 @@ pub(crate) fn load_header_footer_resources(
         texts
             .iter()
             .filter_map(|text| text.as_deref())
-            .flat_map(|text| text.split('&').skip(1))
+            // `&&` is an ampersand and begins no code.
+            .flat_map(|text| text.split("&&").flat_map(|part| part.split('&').skip(1)))
     };
     settings.theme_colors = codes()
         .filter_map(|code| theme_color(code, theme_colors))
@@ -159,8 +160,9 @@ fn is_section(id: &str) -> bool {
     matches!(pages, "" | "EVEN" | "FIRST")
 }
 
-/// The effects whose rule is known. The order of grayscale and luminance is
-/// not, so a picture that has both keeps the first alone, as in a DOCX.
+/// The effects whose rule is known, as in a DOCX: `gamma`, `bilevel` and
+/// `chromakey` are not painted, and as the order of the effects is unknown,
+/// luminance counts only without any other.
 fn effects(data: roxmltree::Node) -> Vec<BlipEffect> {
     if matches!(
         data.attribute("grayscale"),
@@ -168,9 +170,16 @@ fn effects(data: roxmltree::Node) -> Vec<BlipEffect> {
     ) {
         return vec![BlipEffect::Grayscale];
     }
+    if ["gamma", "bilevel", "chromakey"]
+        .iter()
+        .any(|name| data.has_attribute(*name))
+    {
+        return Vec::new();
+    }
     let fraction = |name, default| {
         data.attribute(name)
             .map_or(Some(default), parse_vml_fraction)
+            .filter(|value| value.is_finite())
     };
     fraction("gain", 1.0)
         .zip(fraction("blacklevel", 0.0))

@@ -73,7 +73,13 @@ fn theme_codes_give_colours() {
     // Theme 1 is the dark text colour, as in a cell.
     assert_eq!(colors.get("01+000").map(String::as_str), Some("#000000"));
     assert!(colors.contains_key("04-050"));
-    assert_ne!(colors["04-050"], "#4F81BD");
+    // Half as light, as the same tint gives a cell.
+    let half = resolve_color(
+        SpreadsheetColor::Argb([255, 0x4F, 0x81, 0xBD]),
+        Some(-0.5),
+        &[],
+    );
+    assert_eq!(colors.get("04-050"), half.as_ref());
     assert_eq!(colors.len(), 2);
 }
 
@@ -86,7 +92,11 @@ fn shapes_of_the_sections_give_pictures() {
             r#"o:relid="rId1" cropleft="16384f" gain="19661f" blacklevel="22938f""#,
         ),
         shape("CFEVEN", SIZE, r#"o:relid="rId1" grayscale="t""#),
-        shape("RHFIRST", SIZE, r#"o:relid="rId1""#),
+        shape(
+            "RHFIRST",
+            SIZE,
+            r#"o:relid="rId1" gain="19661f" bilevel="t""#,
+        ),
         // No section, no size, no part, no picture part.
         shape("_x0000_s1025", SIZE, r#"o:relid="rId1""#),
         shape("CH", "width:10pt", r#"o:relid="rId1""#),
@@ -121,7 +131,7 @@ fn shapes_of_the_sections_give_pictures() {
 
 #[test]
 fn a_text_without_the_code_reads_no_picture() {
-    assert!(load("&LA &amp; G", &shape("LH", SIZE, r#"o:relid="rId1""#))
+    assert!(load("&LA &&G", &shape("LH", SIZE, r#"o:relid="rId1""#))
         .pictures
         .is_empty());
 }

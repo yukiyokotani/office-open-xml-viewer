@@ -45,7 +45,8 @@ interface Line {
  *  are too long run over each other.
  *
  *  Preliminary: a line is as high as its largest font, whose line gap does not count,
- *  and a picture stands on the base line like a character.
+ *  and a picture stands on the base line like a character. Right-to-left text is
+ *  ordered on each side of a picture alone.
  *
  *  @param ctx measures CSS px from the corner of the paper. The caller has bound the
  *  fonts of the canvas (bindXlsxCanvasFonts).
@@ -91,7 +92,14 @@ function layOut(
 ): Line[] {
   const lines: Line[] = [];
   let line: Line = { pieces: [], ascent: 0, descent: 0 };
+  /** Height of the font in force, which only a line left empty takes. */
+  let empty = { ascent: 0, descent: 0 };
   let texts: Run[] = [];
+  const endLine = (): void => {
+    endText();
+    lines.push(line.pieces.length > 0 ? line : { ...line, ...empty });
+    line = { pieces: [], ascent: 0, descent: 0 };
+  };
   const endText = (): void => {
     const segments = richRunSegments(ctx, symbolRichRuns(ctx, texts, base, scale, cjkFallback) ?? texts, base, scale, cjkFallback);
     if (segments.length > 0) line.pieces.push({ segments, width: segments.reduce((sum, { width }) => sum + width, 0) });
@@ -109,19 +117,16 @@ function layOut(
     }
     ctx.font = buildFont(ctx, { ...applyRunFont(base, run), vertAlign: undefined }, scale, cjkFallback, run.text);
     const { fontBoundingBoxAscent, fontBoundingBoxDescent } = ctx.measureText('');
+    empty = { ascent: fontBoundingBoxAscent, descent: fontBoundingBoxDescent };
     withoutControls(run.text).split('\n').forEach((text, index) => {
-      if (index > 0) {
-        endText();
-        lines.push(line);
-        line = { pieces: [], ascent: 0, descent: 0 };
-      }
-      if (text) texts.push({ ...run, text });
+      if (index > 0) endLine();
+      if (!text) return;
+      texts.push({ ...run, text });
       line.ascent = Math.max(line.ascent, fontBoundingBoxAscent);
       line.descent = Math.max(line.descent, fontBoundingBoxDescent);
     });
   }
-  endText();
-  if (runs.length > 0) lines.push(line);
+  if (runs.length > 0) endLine();
   return lines;
 }
 

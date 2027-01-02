@@ -83,6 +83,12 @@ describe.skipIf(!skia)('headers and footers on paper', () => {
     const line = (text: string) => inkBox({ oddHeader: text }).top;
     expect(line('&L&24\nH') - line('&L&24H')).toBeGreaterThan(30);
   });
+  it('give a line the height of its own text only', () => {
+    const red = (text: string) => inkBox({ oddHeader: text }, {}, undefined, (value) => value > 150).top;
+    const before = red('&L&24T\n&8&KFF0000H');
+    expect(before).toBe(red('&L&24T&8\n&KFF0000H'));
+    expect(before).toBeLessThan(red('&L&24T\n&KFF0000H'));
+  });
   it('keep a long text on one line', () => {
     const long = inkBox({ oddHeader: `&L${'H '.repeat(60)}` });
     expect([long.right, long.height < 20]).toEqual([827, true]);
@@ -101,7 +107,8 @@ describe.skipIf(!skia)('headers and footers on paper', () => {
     expect(box('&L&G')).toMatchObject({ left: 100, top: 50, width: 100, height: 50 });
     expect(box('&R&G')).toMatchObject({ right: 627, width: 100 });
     expect(box('&L&G', picture, { pageSetup: { paperSize: 9, scale: 50 } })).toMatchObject({ width: 50, height: 25 });
-    expect(box('&L&G', { ...picture, srcRect: { l: 0.5, t: 0, r: 0, b: 0 } }, {}, (red) => red > 100).width).toBe(0 - 827);
+    const cropped = { ...picture, srcRect: { l: 0.5, t: 0, r: 0, b: 0 } };
+    expect(box('&L&G', cropped, {}, (red, blue) => blue > 200 && red < 50)).toMatchObject({ left: 100, width: 100 });
     // Text goes on behind it, on the base line, and below it on the next line.
     const beside = box('&L&GH', picture, {}, (red, blue) => red < 50 && blue < 50);
     expect(beside.left).toBeGreaterThanOrEqual(200);
