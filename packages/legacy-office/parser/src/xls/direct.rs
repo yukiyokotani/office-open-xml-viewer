@@ -839,6 +839,7 @@ fn empty_worksheet(
         show_gridlines: true,
         right_to_left: false,
         outline_pr: None,
+        print_settings: None,
         tab_color: None,
         auto_filter: None,
         active_filters: None,

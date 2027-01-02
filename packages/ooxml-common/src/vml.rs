@@ -87,8 +87,10 @@ pub fn imagedata_crop(imagedata: roxmltree::Node) -> Option<SrcRect> {
     (crop.l != 0.0 || crop.t != 0.0 || crop.r != 0.0 || crop.b != 0.0).then_some(crop)
 }
 
-/// VML fraction grammar: `N%`, `Nf` (16.16 fixed point), or a plain decimal.
-fn parse_vml_fraction(raw: &str) -> Option<f64> {
+/// VML fraction grammar (`<v:fill opacity>`, §19.1.2.5, and its peers): `N%`,
+/// `Nf` in 1/65536ths (`52429f` ≈ 0.8), or a plain decimal. `None` when the
+/// text is none of these.
+pub fn parse_vml_fraction(raw: &str) -> Option<f64> {
     let raw = raw.trim();
     if let Some(num) = raw.strip_suffix('%') {
         return num.trim().parse::<f64>().ok().map(|n| n / 100.0);

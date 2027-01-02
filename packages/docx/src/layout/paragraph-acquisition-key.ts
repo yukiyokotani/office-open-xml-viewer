@@ -246,6 +246,7 @@ export function paragraphAcquisitionKey(
       environment.verticalPageFrame ?? null,
       environment.nonHorizontalContainerFlow ?? null,
       environment.verticalFrameLines ?? null,
+      environment.verticalCellLines ?? null,
       // The profile owns acquired kerning, justified-compression, manual-break
       // expansion (decimal order model) and numbering-indent decisions.
       cache.compatProfileKey(compatOf(environment)),

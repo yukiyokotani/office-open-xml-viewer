@@ -471,13 +471,13 @@ describe('underline of raised and lowered text (word-shifted-underline-geometry)
     expect(lines[2]!.thickness).toBeCloseTo(1.3, 1);
   });
 
-  it('follows the line beside it to the height that clears a descender', async () => {
+  it('draws one line through descenders (word-underline-face-position)', async () => {
     const blue = { underlineColor: '0000ff' };
     const lines = await underlinesOf([{ ...blue, text: 'QQ' }, { ...blue, bold: true }, { ...superscript, underlineColor: 'ff0000' }]);
     expect(lines.map(({ style }) => style)).toEqual(['#0000ff', '#ff0000']);
     for (const { thickness, depth } of lines) {
       expect(thickness).toBeCloseTo(2, 1);
-      expect(depth).toBeCloseTo(11, 1);
+      expect(depth).toBeCloseTo(6, 1);
     }
   });
 
@@ -486,7 +486,7 @@ describe('underline of raised and lowered text (word-shifted-underline-geometry)
     const lines = await underlinesOf([{ ...blue, ...superscript }, blue, { text: 'QQ', underlineColor: 'ff0000' }]);
     expect(lines.map(({ style }) => style)).toEqual(['#0000ff', '#ff0000']);
     expect(lines[0]!.depth).toBeCloseTo(6, 1);
-    expect(lines[1]!.depth).toBeCloseTo(11, 1);
+    expect(lines[1]!.depth).toBeCloseTo(6, 1);
   });
 
   it('shares the line of the text on the baseline, not that of a subscript', async () => {

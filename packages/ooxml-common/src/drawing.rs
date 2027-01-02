@@ -32,6 +32,31 @@ pub fn nv_props_hidden(nv_props: Node) -> bool {
         .unwrap_or(false)
 }
 
+/// The `cNvPr` of a drawing-tree node (shape, connector, picture, graphic
+/// frame or group), read from its own non-visual wrapper and never from a
+/// descendant, so a group is not confused with one of its members.
+pub fn own_cnv_pr<'a, 'i>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    let child = |node: Node<'a, 'i>, name: &str| {
+        node.children()
+            .find(|n| n.is_element() && n.tag_name().name() == name)
+    };
+    [
+        "nvSpPr",
+        "nvCxnSpPr",
+        "nvPicPr",
+        "nvGraphicFramePr",
+        "nvGrpSpPr",
+    ]
+    .iter()
+    .find_map(|wrapper| child(child(node, wrapper)?, "cNvPr"))
+}
+
+/// True when a drawing-tree node's own `cNvPr` hides it (§20.1.2.2.8). Hidden
+/// nodes are skipped at parse time; a hidden group elides its whole subtree.
+pub fn drawing_node_hidden(node: Node) -> bool {
+    own_cnv_pr(node).is_some_and(nv_props_hidden)
+}
+
 /// One DrawingML group-transform step (ECMA-376 §20.1.7.5 and Annex L
 /// §L.4.7.4): child bounding box, parent bounding box, then flip and rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]

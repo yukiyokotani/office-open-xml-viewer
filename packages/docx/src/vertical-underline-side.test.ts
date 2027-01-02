@@ -21,7 +21,7 @@ function makeCtx(): CanvasRenderingContext2D {
       return {
         width: [...text].length * size,
         fontBoundingBoxAscent: size * 0.8, fontBoundingBoxDescent: size * 0.2,
-        actualBoundingBoxAscent: size * 0.8, actualBoundingBoxDescent: size * 0.2,
+        actualBoundingBoxAscent: size * (text === '_' ? -0.1 : 0.8), actualBoundingBoxDescent: size * (text === '_' ? 0.15 : 0.2),
       } as TextMetrics;
     },
     save() {}, restore() {}, fillText() {}, strokeText() {}, beginPath() {},

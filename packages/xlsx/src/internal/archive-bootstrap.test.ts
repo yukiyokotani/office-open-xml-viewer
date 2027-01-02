@@ -25,6 +25,13 @@ describe('readXlsxArchiveBootstrap', () => {
     });
   });
 
+  it('reports no usage for a model source without ZIP accounting', () => {
+    expect(readXlsxArchiveBootstrap(() => 'workbook', () => undefined)).toEqual({
+      workbook: 'workbook',
+      usage: undefined,
+    });
+  });
+
   it('does not downgrade parse or unrelated usage failures', () => {
     const parseError = new Error('parse failed');
     const readUsage = vi.fn(() => usageBytes);

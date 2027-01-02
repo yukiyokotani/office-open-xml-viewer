@@ -525,8 +525,8 @@ fn prepare_workbook(workbook: &[u8]) -> Result<PreparedXls, String> {
     // their cached cell values are shown. Formula text is carried with the
     // cached results, as the XLSX model does. Print areas and titles are
     // defined names; page setup, headers and footers (including 2.4.136
-    // HeaderFooter) only affect printing, which neither the XLSX model nor
-    // its viewer has. Phonetic strings (ExtRst) display in the cells of the
+    // HeaderFooter) only affect printing, which the viewer does not do, and
+    // are not read into the model. Phonetic strings (ExtRst) display in the cells of the
     // PhoneticInfo ranges (see `direct`).
     let mut warnings: Vec<String> = Vec::new();
     // XFExt colors, indentation and gradient fills are projected; StyleExt

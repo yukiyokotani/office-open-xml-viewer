@@ -1,4 +1,5 @@
 use ooxml_common::ns::{attr_ns, is_w_ns, wordprocessingml};
+use ooxml_common::units::{is_universal_measure_number, universal_measure_points};
 use roxmltree::Node;
 
 /// Microsoft Word 2010 extension namespace used by paragraph identity and other
@@ -80,20 +81,7 @@ pub fn attr_w14(node: Node, name: &str) -> Option<String> {
 /// `20.0`. HPS measures use their stricter dedicated parsers below.
 pub(crate) fn parse_measure_to_pt(value: &str, unitless_per_pt: f64) -> Option<f64> {
     let value = value.trim();
-    let (number, scale) = if let Some(number) = value.strip_suffix("pt") {
-        (number, 1.0)
-    } else if let Some(number) = value.strip_suffix("in") {
-        (number, 72.0)
-    } else if let Some(number) = value
-        .strip_suffix("pc")
-        .or_else(|| value.strip_suffix("pi"))
-    {
-        (number, 12.0)
-    } else if let Some(number) = value.strip_suffix("mm") {
-        (number, 72.0 / 25.4)
-    } else if let Some(number) = value.strip_suffix("cm") {
-        (number, 72.0 / 2.54)
-    } else {
+    let Some((number, scale)) = universal_measure_points(value) else {
         // Divide rather than multiply by a reciprocal: 1701 / 20.0 is 85.05,
         // 1701 * (1.0 / 20.0) is 85.05000000000001, and section geometry
         // asserts the exact value.
@@ -226,47 +214,9 @@ fn universal_measure_to_pt(value: &str, signed: bool) -> Option<f64> {
 /// Validate an `ST_UniversalMeasure` (or its positive form) lexeme: returns
 /// the decimal number text and its points-per-unit scale.
 fn universal_measure_lexeme(value: &str, signed: bool) -> Option<(&str, f64)> {
-    let (number, scale) = if let Some(number) = value.strip_suffix("pt") {
-        (number, 1.0)
-    } else if let Some(number) = value.strip_suffix("in") {
-        (number, 72.0)
-    } else if let Some(number) = value
-        .strip_suffix("pc")
-        .or_else(|| value.strip_suffix("pi"))
-    {
-        (number, 12.0)
-    } else if let Some(number) = value.strip_suffix("mm") {
-        (number, 72.0 / 25.4)
-    } else {
-        (value.strip_suffix("cm")?, 72.0 / 2.54)
-    };
-
-    let unsigned_number = if signed {
-        number.strip_prefix('-').unwrap_or(number)
-    } else {
-        number
-    };
-    if unsigned_number.is_empty()
-        || unsigned_number.starts_with('+')
-        || (!signed && number.starts_with('-'))
-    {
-        return None;
-    }
-
-    let mut parts = unsigned_number.split('.');
-    let integer = parts.next().unwrap_or_default();
-    let fraction = parts.next();
-    if integer.is_empty()
-        || !integer.bytes().all(|byte| byte.is_ascii_digit())
-        || fraction.is_some_and(|digits| {
-            digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit())
-        })
-        || parts.next().is_some()
-    {
-        return None;
-    }
-
-    Some((number, scale))
+    universal_measure_points(value).filter(|(number, _)| {
+        is_universal_measure_number(number) && (signed || !number.starts_with('-'))
+    })
 }
 
 /// Parse a ST_OnOff-style toggle child element. ECMA-376 §17.3.2.22 allows

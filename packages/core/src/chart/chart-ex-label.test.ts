@@ -36,9 +36,9 @@ describe('resolveChartExLabel parts', () => {
     0, 'A', 1, { visible: true, showVal: true, showCatName: false }, new Map(),
   )?.text;
 
-  it('follows Office in classic charts and keeps the ChartEx order and blank', () => {
+  it('follows Office in classic charts and keeps the ChartEx order', () => {
     expect(text('clusteredBar')).toBe('S, A, 1');
     expect(text('clusteredBar', { separator: ' ', __categoryFirst: true })).toBe('A S 1');
-    expect(text('treemap')).toBe('A S 1');
+    expect(text('treemap')).toBe('A, S, 1');
   });
 });

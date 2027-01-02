@@ -1,6 +1,6 @@
 //! Preview pictures of embedded OLE objects, DrawingML and VML.
 
-use crate::drawing::{parse_xdr_col, parse_xdr_row, xlsx_understands_ns};
+use crate::drawing::{parse_anchor_marker, parse_xdr_index, xlsx_understands_ns};
 use crate::types::*;
 use crate::{parse_rels_map, read_zip_string, resolve_zip_path};
 use ooxml_common::blip::mime_from_ext;
@@ -43,16 +43,7 @@ fn parse_two_cell_marker(anchor: &roxmltree::Node) -> AnchorRect {
             "to" => false,
             _ => continue,
         };
-        let (mut col, mut col_off, mut row, mut row_off) = (0u32, 0i64, 0u32, 0i64);
-        for c in marker.children() {
-            match (c.tag_name().name(), c.text()) {
-                ("col", Some(t)) => col = parse_xdr_col(t),
-                ("colOff", Some(t)) => col_off = t.trim().parse().unwrap_or(0),
-                ("row", Some(t)) => row = parse_xdr_row(t),
-                ("rowOff", Some(t)) => row_off = t.trim().parse().unwrap_or(0),
-                _ => {}
-            }
-        }
+        let (col, col_off, row, row_off) = parse_anchor_marker(marker, parse_xdr_index);
         if is_from {
             (from_col, from_col_off, from_row, from_row_off) = (col, col_off, row, row_off);
         } else {

@@ -1,7 +1,7 @@
 import { relativeLuma } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxRunEffects } from '../types.js';
-import type { RetainedTextEffects } from './types.js';
+import type { LayoutRect, ParagraphLayout, PointPt, RetainedTextEffects } from './types.js';
 
 export const WORD_DRAWINGML_PATTERN_PAGE_GRID = defineCompatibilityRule({
   id: 'word-drawingml-pattern-page-grid',
@@ -75,6 +75,19 @@ export const WORD_STRIKE_GEOMETRY = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.2.37 strike and §17.3.2.9 dstrike put one or two horizontal lines through the centre of the text and give no geometry. In the PDF exports of Windows Word 16.0.20625 both lines of a double strike have the thickness of the single one and lie one thickness above and one below its centre. Calibri 14pt: 0.96pt thick, centre 3.00pt above the baseline, double 2.04 and 3.96pt. Its superscript, painted at 9pt: 0.60pt thick, centre 1.98pt above the raised baseline, double 1.38 and 2.58pt, so the lines take the size of the raised text. Public specimen docx-037 section E (9pt text of another face): 0.48pt thick, centre 2.64pt, double 2.16 and 3.12pt. Calibri 12 and 24pt and Times New Roman 12 and 24pt, alone and inside a struck sequence of any colour: superscript and subscript have the same lines, those of their painted size (Calibri 12pt, painted at 8.04pt: 0.48pt thick, centre 1.80pt), and each part of the sequence keeps its own. Library reading: thickness and centre are those of the hyphen of the selected face at the size a superscript or subscript is painted at (Word follows the strikeout metrics of the font, which Canvas does not give: Times New Roman 24pt is 1.20pt thick with its centre at 5.64pt, its hyphen 1.77 and 5.39pt); small capitals keep the size of the run, so that one word is struck at one height.',
 });
 
+/** Applied by retainedTextDecorations. */
+export const WORD_UNDERLINE_FACE_POSITION = defineCompatibilityRule({
+  id: 'word-underline-face-position',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-037-run-decoration',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.40 u does not say how far below the text an underline lies. Windows Word 16.0.20625 (PDF export) draws it at the distance from the baseline and with the thickness that the face gives, through the descenders of the text: under 9pt Noto Sans, in words with p and g and in words without (public specimens docx-037 section D, docx-013 and docx-011), the line is 0.48pt thick with its centre 1.08pt below the baseline, and the descenders reach 2pt. Calibri 14pt gives 0.96 and 2.04pt (WORD_SHIFTED_UNDERLINE_GEOMETRY), where a descender reaches 2.6pt. Word for macOS gives 0.48 and 1.20pt for the Noto Sans lines. The library takes both values from the low line of the selected face, because Canvas does not give the underline metrics of a font.',
+});
+
 export const WORD_SHIFTED_UNDERLINE_GEOMETRY = defineCompatibilityRule({
   id: 'word-shifted-underline-geometry',
   evidence: {
@@ -96,7 +109,7 @@ export const WORD_THICK_UNDERLINE_GEOMETRY = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.18.99 ST_Underline thick is a single thick line without a given size. In the PDF exports of Windows Word 16.0.20625 its upper edge lies half as far below the baseline as that of the single line, and its thickness is half the single thickness plus that half distance, or plus 1pt where the distance is smaller. Thickness and upper edge: Calibri 14pt 1.44 and 0.84pt (single 0.96 and 1.56pt), painted at 9pt 1.32 and 0.48pt (0.60 and 0.96pt); Times New Roman 24pt 1.92 and 1.32pt (1.20 and 2.64pt), painted at 15.48pt 1.32 and 0.84pt (0.72 and 1.68pt). The library applies this to the low line of the selected face, and keeps the line below the ink of the text as for every underline. The heavy dotted, dashed and wavy styles have no control and keep the single thickness.',
+  description: 'ECMA-376 §17.18.99 ST_Underline thick is a single thick line without a given size. In the PDF exports of Windows Word 16.0.20625 its upper edge lies half as far below the baseline as that of the single line, and its thickness is half the single thickness plus that half distance, or plus 1pt where the distance is smaller. Thickness and upper edge: Calibri 14pt 1.44 and 0.84pt (single 0.96 and 1.56pt), painted at 9pt 1.32 and 0.48pt (0.60 and 0.96pt); Times New Roman 24pt 1.92 and 1.32pt (1.20 and 2.64pt), painted at 15.48pt 1.32 and 0.84pt (0.72 and 1.68pt). The library applies this to the low line of the selected face (WORD_UNDERLINE_FACE_POSITION). The heavy dotted, dashed and wavy styles have no control and keep the single thickness.',
 });
 
 export const WORD_LINE_BACKGROUND_ORDER = defineCompatibilityRule({
@@ -188,6 +201,101 @@ export const WORD_PARAGRAPH_BOX_SIDE_REACH = defineCompatibilityRule({
   },
   description: 'ECMA-376 §17.3.1.17 and §17.3.1.28 place the left and right paragraph borders w:space from the text, §17.3.1.31 shades the contents of the paragraph, and [MS-OI29500] adds nothing about where the box ends. Windows Word 16.0.20625 controls put each side of the box 1.5pt outside the text area (indents, less a hanging indent or a number), plus w:space where that side has a visible border. The fill, and a top, bottom or between rule without side borders, end there; a side stroke grows outward from there, so its inner edge does not depend on w:sz, and the top and bottom rules reach the outer edge of the side strokes. The distance is the same for w:space 0, 1, 4, 10 and 31, w:sz 4, 8 and 24, single, double, compound and dotted styles, Noto Sans 9pt, Arial 10pt and 11pt, compatibility modes 15, 14 and 12, left, right, negative, hanging and first-line indents, numbered paragraphs, w:bidi, one-sided borders, border groups, columns, notes, text boxes and table cells. The PDF export of Word scales the drawings, not the text, of a page whose width is not a whole number of device units: on Letter (12240 twips) both sides measure 1.5pt, on A4 (11906) 1.5pt on the left and 0.95pt on the right, and 19 page widths between 11880 and 12240 give a sawtooth of 0.75 to 1.6pt on the right while the left moves by a seventh of that, in proportion to x; right margins and indents 1 twip apart do not change it. The library uses the unscaled 1.5pt. With a left border and no right border the fill starts at the unbordered box edge and leaves out the left w:space (a right border alone extends the fill). The fill of a frame without side borders and without w:hSpace ends at the frame width, without the 1.5pt. A line beside a float is filled 1.5pt past both ends of the gap it occupies, without any w:space. In a table cell the fill and all four borders are cut at the cell edge (word-cell-content-clip): at side margins of 5.4pt and w:space 4 the side strokes lie outside it and are not seen. A producer whose lines are laid out as LibreOffice does (`libreOfficeLineBoxes`) has none of this: its fill ends at the text area plus w:space, and a single side stroke is centred on that edge.',
 });
+
+export const WORD_EXACT_FRAME_BOX = defineCompatibilityRule({
+  id: 'word-exact-frame-box',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-049-frames-floating-table',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.11 gives a frame with w:hRule exact its height w:h and does not say how far the borders and the shading of its paragraphs reach. Word for Windows (public specimen docx-049, box borders w:sz 4, w:space 0 and a fill): F1, 36pt high with two 12pt lines, is filled to the bottom border, which ends at the frame bottom (188.66 to 224.66pt), and its side borders stand outside the frame width over that whole height. F4, 24pt high with two lines, shows the same side borders but not its bottom border: the clip ends at the frame bottom (740.74pt), where the lines end, and the border is drawn below it (741.22 to 741.70pt). So the box of the last paragraph reaches down to the frame bottom where the lines end above it, and the clip of an exact frame leaves the strokes of the box alone at the sides and the top but ends at the frame bottom. Frames of other height rules with lines that end above w:h were not measured and keep the box of their lines.',
+});
+
+/** `word-exact-frame-box`: a placed paragraph of a frame with an exact height,
+ * clipped to the frame and, except below it, the strokes of its own box. */
+export function wordExactFrameBox(
+  paragraph: ParagraphLayout, frame: LayoutRect, lastOfFrame: boolean,
+): ParagraphLayout & Readonly<{ clipBounds: LayoutRect }> {
+  if (!paragraph.shading && paragraph.borders.length === 0) return { ...paragraph, clipBounds: frame };
+  const bottom = paragraph.borders.find((border) => border.edge === 'bottom');
+  const boxEndPt = paragraph.inkBounds.yPt + paragraph.inkBounds.heightPt;
+  // The bottom stroke is centred on the box edge and ends at the frame bottom.
+  const addedPt = lastOfFrame
+    ? Math.max(0, frame.yPt + frame.heightPt - (bottom?.widthPt ?? 0) / 2 - boxEndPt) : 0;
+  const lower = (point: PointPt): PointPt => ({ ...point, yPt: point.yPt + addedPt });
+  const borders = addedPt === 0 ? paragraph.borders : paragraph.borders.map((border) =>
+    border.edge === 'bottom' ? { ...border, from: lower(border.from), to: lower(border.to) }
+      : border.edge === 'left' || border.edge === 'right' ? { ...border, to: lower(border.to) } : border);
+  const inkBounds = { ...paragraph.inkBounds, heightPt: paragraph.inkBounds.heightPt + addedPt };
+  const halfPt = (edge: string): number => (borders.find((border) => border.edge === edge)?.widthPt ?? 0) / 2;
+  const xs = [frame.xPt, frame.xPt + frame.widthPt, inkBounds.xPt, inkBounds.xPt + inkBounds.widthPt,
+    ...borders.flatMap((border) => [border.from.xPt, border.to.xPt])];
+  const left = Math.min(...xs) - halfPt('left');
+  const top = frame.yPt - halfPt('top');
+  return {
+    ...paragraph, borders, inkBounds,
+    clipBounds: {
+      xPt: left,
+      yPt: top,
+      widthPt: Math.max(...xs) + halfPt('right') - left,
+      heightPt: frame.yPt + frame.heightPt - top,
+    },
+  };
+}
+
+export const WORD_EXACT_LINE_HIGHLIGHT = defineCompatibilityRule({
+  id: 'word-exact-line-highlight',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-037-run-decoration',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.15 colours the background of a highlighted run and does not give its height. Word for Windows and Word for Mac (public specimen docx-037 A) end the highlight at the box of a line with exact spacing: on exact 12pt lines the highlights of 9pt and of 12pt runs, whose font boxes are taller, are the same 12pt band, and the bands of consecutive lines meet without covering each other. On an exact line taller than the font box, which was not measured, the highlight keeps the font box.',
+});
+
+/** `word-exact-line-highlight`: the font box of a run inside its exact line. */
+export function wordExactLineHighlightBand(
+  fontBox: Readonly<{ yPt: number; heightPt: number }>, line: Readonly<{ topPt: number; advancePt: number }>,
+): { yPt: number; heightPt: number } {
+  const topPt = Math.max(fontBox.yPt, line.topPt);
+  const endPt = Math.min(fontBox.yPt + fontBox.heightPt, line.topPt + line.advancePt);
+  return endPt > topPt ? { yPt: topPt, heightPt: endPt - topPt } : fontBox;
+}
+
+export const WORD_BORDERED_FRAME_TEXT_CLEARANCE = defineCompatibilityRule({
+  id: 'word-bordered-frame-text-clearance',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-049-frames-floating-table',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.11 gives w:hSpace as the distance between a frame and the text around it and does not say that side borders, which Word draws outside the frame width (`word-paragraph-box-side-reach`), count. Word for Windows (public specimen docx-049, box borders w:sz 4, w:space 0) starts the text on the right of F1 (w:hSpace 283) 16.27pt from the frame, which is 14.15pt and 2.1pt, and that of F4 (no w:hSpace) 2.06pt from it: the outer edge of the side border, 1.5pt and the 0.5pt stroke, plus w:hSpace. So w:hSpace starts at the outer edge of a side border that stands outside the frame. The left side is taken to do the same, and another w:space to move the border and the text with it. A frame without side borders keeps its own edge (docx-083). Drop caps, and borders of frames above and below, were not measured and keep the frame edge.',
+});
+
+/** `word-bordered-frame-text-clearance`: the exclusion of a frame widened by
+ * what its side borders stand outside it. */
+export function wordBorderedFrameExclusion(
+  exclusion: LayoutRect, frame: LayoutRect, members: readonly ParagraphLayout[],
+): LayoutRect {
+  let leftPt = 0;
+  let rightPt = 0;
+  for (const border of members.flatMap((member) => member.borders)) {
+    if (border.edge === 'left') leftPt = Math.max(leftPt, frame.xPt - border.from.xPt + border.widthPt / 2);
+    if (border.edge === 'right') {
+      rightPt = Math.max(rightPt, border.from.xPt + border.widthPt / 2 - frame.xPt - frame.widthPt);
+    }
+  }
+  return leftPt === 0 && rightPt === 0 ? exclusion : Object.freeze({
+    ...exclusion, xPt: exclusion.xPt - leftPt, widthPt: exclusion.widthPt + leftPt + rightPt,
+  });
+}
 
 /** `word-paragraph-box-side-reach`: how far each side of a paragraph box lies
  * outside its text area, before any w:space. */

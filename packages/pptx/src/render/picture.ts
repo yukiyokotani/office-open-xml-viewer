@@ -523,6 +523,12 @@ function paintResolvedPicture(
       }
       target.save();
       applyClipAt(target, ox, oy, ow, oh);
+      if (el.fillMargin) {
+        const { l, t, r, b } = el.fillMargin;
+        target.beginPath();
+        target.rect(ox + ow * l, oy + oh * t, ow * (1 - l - r), oh * (1 - t - b));
+        target.clip();
+      }
       drawImageCropped(target, bitmap, el.srcRect, ox, oy, ow, oh);
       target.restore();
     };

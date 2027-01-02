@@ -10,7 +10,7 @@ use crate::fill::{
 };
 use crate::line_style::{merge_local_stroke, parse_style_stroke};
 use crate::master::{DefaultTextLevels, InheritedShapeGeometry, LayoutPlaceholders};
-use crate::non_visual::{node_is_hidden, own_cnv_pr, read_cnv_pr};
+use crate::non_visual::read_cnv_pr;
 use crate::ole_preview::vml_ole_preview_picture;
 use crate::picture::{
     blip_fill_repeats, parse_ole_preview_picture, parse_pic_node, parse_picture,
@@ -26,8 +26,9 @@ use crate::text::{
 use crate::theme::{PptxSchemeResolver, PptxThemeSource};
 use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, read_zip_str, resolve_path, PptxZip};
-use ooxml_common::blip::{parse_blip_duotone, parse_stretched_src_rect};
+use ooxml_common::blip::{parse_blip_duotone, parse_stretched_margin, parse_stretched_src_rect};
 use ooxml_common::depth::DepthGuard;
+use ooxml_common::drawing::{drawing_node_hidden, own_cnv_pr};
 use ooxml_common::ns::{is_diagram_uri, is_pml_ole_uri};
 use ooxml_common::preset_geometry::adjust_guides;
 use ooxml_common::retained_package::FormatPackage;
@@ -413,10 +414,11 @@ pub(crate) fn parse_shape(
     // local override (ECMA-376 Part 1, Annex L.3.2.3). Geometry is part of the
     // shape properties: a placeholder with only a local xfrm can still inherit
     // an ellipse/custom geometry from the matching layout placeholder.
-    let shape_geometry = sp_pr
-        .and_then(|properties| {
-            InheritedShapeGeometry::from_sp_pr(properties, t.cx as f64, t.cy as f64)
-        })
+    let local_geometry = sp_pr.and_then(|properties| {
+        InheritedShapeGeometry::from_sp_pr(properties, t.cx as f64, t.cy as f64)
+    });
+    let own_geometry = local_geometry.is_some();
+    let shape_geometry = local_geometry
         .or_else(|| {
             if ph_node.is_some() {
                 lph.lookup_geometry(&ph_type, ph_idx)
@@ -524,7 +526,8 @@ pub(crate) fn parse_shape(
     } else {
         None
     };
-    let stroke = merge_local_stroke(sp_pr.and_then(|p| child(p, "ln")), inherited_stroke, theme);
+    let stroke = merge_local_stroke(sp_pr.and_then(|p| child(p, "ln")), inherited_stroke, theme)
+        .filter(|_| own_geometry || ph_node.is_none() || !lph.lacks_geometry(&ph_type, ph_idx));
 
     // A layout slot without a txBody cuts off master inheritance for the
     // properties gated by this flag. See `LayoutPlaceholders::is_list_style_cut`.
@@ -884,7 +887,7 @@ pub(crate) fn parse_sp_tree_node(
     // time (no viewer-side "show hidden" mode is meaningful for a shape, unlike
     // a whole slide). A hidden grpSp elides its entire subtree here.
     // `mc:AlternateContent` has no cNvPr of its own, so it recurses normally.
-    if node_is_hidden(node) {
+    if drawing_node_hidden(node) {
         return;
     }
     match node.tag_name().name() {
@@ -1201,6 +1204,7 @@ fn parse_sp_node(
                     prst_geom,
                     prst_adjust,
                     src_rect: blip_fill_node.and_then(parse_stretched_src_rect),
+                    fill_margin: blip_fill_node.and_then(parse_stretched_margin),
                     alpha: None, /* alpha is baked by the ordered blip chain */
                     duotone: blip_fill_node.and_then(|bf| {
                         parse_blip_duotone(
@@ -1305,6 +1309,7 @@ fn parse_sp_node(
                             prst_geom: None,
                             prst_adjust: None,
                             src_rect: bf.src_rect,
+                            fill_margin: bf.fill_margin,
                             alpha: bf.alpha,
                             // §20.1.8.23 duotone inherited from the layout
                             // placeholder's blipFill (resolved through the
@@ -1777,7 +1782,7 @@ fn replay_drawing_node(
     parent: Option<&PlacedGroup>,
     depth: DepthGuard,
 ) {
-    if node_is_hidden(node) {
+    if drawing_node_hidden(node) {
         return;
     }
     if node.tag_name().name() != "grpSp" {

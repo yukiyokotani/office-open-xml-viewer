@@ -1,12 +1,12 @@
 //! Worksheet shapes, connectors and groups (`xdr:sp`, `xdr:cxnSp`, `xdr:grpSp`).
 
 use crate::drawing::{
-    absolute_anchor_rect, build_drawing_rid_urls, drawing_anchor_tag, parse_xdr_col, parse_xdr_row,
-    parse_xfrm, selected_anchor_content, xdr_node_hidden, ParsedSheetDrawing,
+    absolute_anchor_rect, build_drawing_rid_urls, drawing_anchor_tag, parse_anchor_marker,
+    parse_xdr_index, parse_xfrm, selected_anchor_content, ParsedSheetDrawing,
 };
 use crate::drawing_style::{
     parse_solid_fill, parse_xlsx_drawingml_fill, resolve_xlsx_fill_ref, resolve_xlsx_line_ref,
-    xlsx_fill_fallback_color, xlsx_line_wire_properties, XlsxSchemeResolver,
+    xlsx_line_wire_properties, XlsxSchemeResolver,
 };
 use crate::shape_text::{parse_tx_body, ThemeLatinFonts};
 use crate::types::*;
@@ -18,7 +18,8 @@ use ooxml_common::blip::{
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::depth::DepthGuard;
 use ooxml_common::drawing::{
-    anchor_holds_turned_box, DrawingGroupSpec, DrawingGroupTransform, DrawingRect,
+    anchor_holds_turned_box, drawing_node_hidden, DrawingGroupSpec, DrawingGroupTransform,
+    DrawingRect,
 };
 use ooxml_common::ns::is_xdr_ns;
 use ooxml_common::theme::ThemeFormatScheme;
@@ -160,7 +161,7 @@ pub(crate) fn collect_shapes(
         // §20.1.2.2.8 — a shape/pic/group whose own `<xdr:cNvPr hidden="1">`
         // marks it hidden is not rendered. Skipping a `grpSp` here elides its
         // whole subtree (the recursion below never runs for it).
-        if matches!(tag, "sp" | "pic" | "grpSp" | "cxnSp") && xdr_node_hidden(&child) {
+        if matches!(tag, "sp" | "pic" | "grpSp" | "cxnSp") && drawing_node_hidden(child) {
             continue;
         }
         if tag == "grpSp" {
@@ -321,7 +322,7 @@ pub(crate) fn collect_shapes(
             if !has_direct_fill && !has_no_fill {
                 fill = style_fill;
             }
-            let fill_color = fill.as_ref().and_then(xlsx_fill_fallback_color);
+            let fill_color = fill.as_ref().and_then(ShapeFill::fallback_color);
 
             // CT_ShapeStyle supplies a complete line recipe. CT_LineProperties
             // is a component-wise cascade: local `a:ln@w`, paint, dash, cap,
@@ -621,19 +622,7 @@ fn parse_shape_doc_anchors(
             }
             if c.tag_name().name() == "from" || c.tag_name().name() == "to" {
                 let is_from = c.tag_name().name() == "from";
-                let mut col: u32 = 0;
-                let mut col_off: i64 = 0;
-                let mut row: u32 = 0;
-                let mut row_off: i64 = 0;
-                for cc in c.children() {
-                    match (cc.tag_name().name(), cc.text()) {
-                        ("col", Some(t)) => col = parse_xdr_col(t),
-                        ("colOff", Some(t)) => col_off = t.trim().parse().unwrap_or(0),
-                        ("row", Some(t)) => row = parse_xdr_row(t),
-                        ("rowOff", Some(t)) => row_off = t.trim().parse().unwrap_or(0),
-                        _ => {}
-                    }
-                }
+                let (col, col_off, row, row_off) = parse_anchor_marker(c, parse_xdr_index);
                 if is_from {
                     from_col = col;
                     from_col_off = col_off;
@@ -668,7 +657,7 @@ fn parse_shape_doc_anchors(
             .find(|n| n.is_element() && n.tag_name().name() == "grpSp")
         {
             // §20.1.2.2.8 — a hidden top-level group elides its whole subtree.
-            if xdr_node_hidden(&grp) {
+            if drawing_node_hidden(grp) {
                 continue;
             }
             let grp_sp_pr = grp
@@ -741,7 +730,7 @@ fn parse_shape_doc_anchors(
             t == "sp" || t == "cxnSp"
         }) {
             // §20.1.2.2.8 — a hidden stand-alone shape/pic is not rendered.
-            if xdr_node_hidden(&sp) {
+            if drawing_node_hidden(sp) {
                 continue;
             }
             // Stand-alone sp/pic: the shape's own xfrm gives its absolute EMU

@@ -31,7 +31,7 @@ import type { ParagraphPlacement } from './layout/types.js';
 import type { DocParagraph, DocxDocumentModel, DocTable } from './types.js';
 import { makeRecordingCanvas } from './test-support/recording-canvas.test-support.js';
 
-type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-opening' | 'missing-proof' | 'admitting' | 'opening-ink' | 'narrow-corner' | 'narrow-trimmed' | 'narrow-closer' | 'narrow-before';
+type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-inexact' | 'native-opening' | 'missing-proof' | 'admitting' | 'opening-ink' | 'narrow-corner' | 'narrow-trimmed' | 'narrow-closer' | 'narrow-before';
 function service(variant: Variant = 'fixed', measured?: string[], proofs?: string[]) {
   return createTextLayoutService({
     fonts: createFontResolver(['Pair Face', 'Following Face'].map(family => ({
@@ -62,7 +62,9 @@ function service(variant: Variant = 'fixed', measured?: string[], proofs?: strin
         // The platform takes half an em between two of them even so.
         if (variant === 'narrow-trimmed') advancePt -= (r.text.match(/」「/gu)?.length ?? 0) * r.fontSizePt / 2;
         if (variant === 'native-opening') advancePt -= (r.text.match(/」「/gu)?.length ?? 0) * r.fontSizePt / 2;
-        if (variant === 'native-pair') advancePt -= (r.text.match(/。」/gu)?.length ?? 0) * r.fontSizePt / 2;
+        // Chromium measures a full-width cell of some sizes a little too wide.
+        if (variant === 'native-inexact') advancePt += r.text.length * 0.00006;
+        if (variant === 'native-pair' || variant === 'native-inexact') advancePt -= (r.text.match(/。」/gu)?.length ?? 0) * r.fontSizePt / 2;
         return { advancePt, ascentPt: r.fontSizePt * 0.8, descentPt: r.fontSizePt * 0.2,
           // (opening-ink: an opening mark measured alone fills the second half of its cell.)
           inkBounds: { ...(variant === 'opening-ink' && /^[「（]$/u.test(r.text)
@@ -376,6 +378,10 @@ describe('first-owner closing-pair allocation', () => {
       expect(closed(run(`甲${pair[0]}`), run(`${pair[1]}乙`, narrow)), pair).toBe(false);
       expect(closed(run(`甲${pair[0]}`), run(`${pair[1]}乙`, { bold: true })), pair).toBe(true);
     }
+  });
+
+  it('leaves a pair the platform has closed in one piece where its cells measure inexactly (docx-152)', () => {
+    expect(closedSegments('native-inexact', 'あ。」い')).toBe(false);
   });
 
   it('judges a face by its 「, not its 」', () => {

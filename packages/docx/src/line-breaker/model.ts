@@ -180,6 +180,14 @@ export interface SnapGridClusterCells {
   readonly cells: number;
 }
 
+/** The cell of a tate-chu-yoko run set as a line across the column, in ems of
+ * the run's font: its height, and how far the baseline of its text stands
+ * below the cell's middle. */
+export interface TateChuYokoLineCell {
+  readonly heightEm: number;
+  readonly baselineBelowMiddleEm: number;
+}
+
 export interface LayoutTextSeg extends LayoutSegSource {
   text: string;
   /** An authored zero-advance discretionary boundary. The retained glyph
@@ -614,6 +622,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  the horizontally-laid-out run so it fits the line height. Only meaningful
    *  when {@link tateChuYoko} is set. */
   tateChuYokoCompress?: boolean;
+  /** WORD_TATE_CHU_YOKO_LINE_CELL: the cell of a {@link tateChuYoko} run
+   *  without East Asian characters along the column. Absent: one em. */
+  tateChuYokoLineCell?: TateChuYokoLineCell;
   /** issue #1014 — set by {@link buildSegments} when this segment is drawn by the
    *  per-glyph upright-vertical (tbRl) path (`environment.verticalCJK`, and NOT a
    *  縦中横 cell). It gates the vo=Tr rotate-fallback INK-extent advance correction
@@ -1125,6 +1136,8 @@ export interface LineLayoutEnvironment {
    * story or a vertical table cell): its lines take the vertical single line
    * of WORD_VERTICAL_LINE_CENTRED_BOX in their own horizontal partition. */
   readonly verticalFrameLines?: 'rotated' | 'upright';
+  /** {@link verticalFrameLines} are those of a vertical table cell. */
+  readonly verticalCellLines?: true;
   /** The paragraph's lines run in the physical horizontal direction: a
    * horizontal section's body, header, footer, note or table cell, in no
    * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby

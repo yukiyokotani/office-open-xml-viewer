@@ -176,6 +176,9 @@ export interface Worksheet {
    *  schema defaults (`summaryBelow` / `summaryRight` both `true`). Decides
    *  which side of a group the summary row/column (and its +/- toggle) sits. */
   outlinePr?: OutlinePr;
+  /** How the sheet is printed. Absent when its part holds none of the values, and
+   *  for a dialog sheet, whose content is not read. */
+  printSettings?: PrintSettings;
   /** Sheet tab color (ECMA-376 §18.3.1.79). */
   tabColor?: string | null;
   /** AutoFilter header range (ECMA-376 §18.3.1.2). */
@@ -1039,6 +1042,115 @@ export interface Row {
    *  because a collapsed outline hides its detail rows. Distinct from
    *  `height === 0`. Omitted on the wire when false. */
   hidden?: boolean;
+}
+
+/** How a sheet is printed, in the terms of ECMA-376 §18.3.1. The library does not
+ * print; the values are for applications that do. A value that the source does
+ * not hold, or holds in an invalid form, is absent; where a default is named here,
+ * it then applies.
+ *
+ * The print area and the print titles are not here: they are the entries
+ * `_xlnm.Print_Area` and `_xlnm.Print_Titles` of {@link Worksheet.definedNames}. */
+export interface PrintSettings {
+  /** `<pageSetup>` (§18.3.1.63). Absent is not the same as present without
+   *  `paperSize`; the choice of the paper is the consumer's in both cases. */
+  pageSetup?: PageSetup;
+  /** `<sheetPr><pageSetUpPr fitToPage>` (§18.3.1.65): scale to `fitToWidth` and
+   *  `fitToHeight` instead of by `scale`. Default false. */
+  fitToPage?: boolean;
+  /** `<pageMargins>` (§18.3.1.62). */
+  pageMargins?: PageMargins;
+  /** `<printOptions>` (§18.3.1.70). */
+  printOptions?: PrintOptions;
+  /** Breaks between rows, `<rowBreaks>` (§18.3.1.74), in document order. */
+  rowBreaks?: PageBreak[];
+  /** Breaks between columns, `<colBreaks>` (§18.3.1.14), in document order. */
+  colBreaks?: PageBreak[];
+  /** `<headerFooter>` (§18.3.1.46). */
+  headerFooter?: HeaderFooter;
+}
+
+/** Paper, scaling and page numbers of a printed sheet (ECMA-376 §18.3.1.63). */
+export interface PageSetup {
+  /** Number of a paper size, such as 9 for A4. */
+  paperSize?: number;
+  /** Size of a custom paper with its unit, such as `210mm`. */
+  paperWidth?: string;
+  paperHeight?: string;
+  /** Default `default`. */
+  orientation?: 'default' | 'portrait' | 'landscape';
+  /** Percentage from 10 to 400. Default 100. */
+  scale?: number;
+  /** Number of pages across if the sheet is fitted; 0 sets no limit. Default 1. */
+  fitToWidth?: number;
+  /** Number of pages down if the sheet is fitted; 0 sets no limit. Default 1. */
+  fitToHeight?: number;
+  /** Default `downThenOver`. */
+  pageOrder?: 'downThenOver' | 'overThenDown';
+  /** Number of the first page if `useFirstPageNumber` is true. Default 1.
+   *  The file holds a negative number as its unsigned 32-bit value, kept here. */
+  firstPageNumber?: number;
+  /** Default false: pages are numbered automatically. */
+  useFirstPageNumber?: boolean;
+}
+
+/** Page margins in inches (ECMA-376 §18.3.1.62). The schema requires all six and
+ *  has no default for them. */
+export interface PageMargins {
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+  /** From the top edge of the paper to the header. */
+  header?: number;
+  /** From the bottom edge of the paper to the footer. */
+  footer?: number;
+}
+
+/** What a printed sheet shows beside its cells (ECMA-376 §18.3.1.70). All default
+ *  to false. */
+export interface PrintOptions {
+  /** Grid lines, as `gridLines` states it. */
+  gridLines?: boolean;
+  /** Row and column headings. */
+  headings?: boolean;
+  horizontalCentered?: boolean;
+  verticalCentered?: boolean;
+}
+
+/** One page break (`CT_Break`, ECMA-376 §18.3.1.3). */
+export interface PageBreak {
+  /** 1-based number of the last row or column before the break. */
+  id: number;
+  /** Zero-based first column (of a row break) or row (of a column break) that the
+   *  break covers. Default 0. */
+  min?: number;
+  /** Zero-based last column or row that the break covers. Default 0. */
+  max?: number;
+  /** Whether the break was set by hand. Default false. */
+  man?: boolean;
+}
+
+/** Headers and footers of a printed sheet (ECMA-376 §18.3.1.46). The texts hold
+ *  their codes, such as `&L` and `&P`, uninterpreted. */
+export interface HeaderFooter {
+  /** Header of every page that no other header is for. */
+  oddHeader?: string;
+  oddFooter?: string;
+  /** Used only if `differentOddEven` is true. */
+  evenHeader?: string;
+  evenFooter?: string;
+  /** Used only if `differentFirst` is true. */
+  firstHeader?: string;
+  firstFooter?: string;
+  /** Default false. */
+  differentFirst?: boolean;
+  /** Default false. */
+  differentOddEven?: boolean;
+  /** Scale the texts with the sheet. Default true. */
+  scaleWithDoc?: boolean;
+  /** Align the texts with the left and right margins. Default true. */
+  alignWithMargins?: boolean;
 }
 
 /** `<sheetPr><outlinePr>` flags (ECMA-376 §18.3.1.61). Both default to `true`. */

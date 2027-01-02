@@ -21,6 +21,8 @@ the corresponding minor release.
 - **Ids from the file:** `docId` on `DocxDocument` and its model is the
   `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
   `p:sldId` id, which stays with the slide when the deck is reordered.
+- **Print settings of a worksheet:** `printSettings` on the worksheet model has
+  the paper, scaling, margins, page breaks, headers and footers of the sheet.
 
 ### Changes to check when upgrading
 
@@ -66,6 +68,50 @@ the corresponding minor release.
   ignored both in the table cells that we measured, one with the "Inflate" effect
   and one with text shrunk to 50 %. Such text is now flat and at its own size, and
   rows of horizontal text grow for it.
+- **PowerPoint:** a shape filled with a cropped picture keeps the margin that an
+  inset (`a:fillRect`) leaves on the cropped side. It used to show the cropped
+  part of the picture there.
+- **PowerPoint:** a placeholder whose slide, layout and master shapes all leave
+  out the geometry has no outline, as in PowerPoint. Its text is unchanged.
+- **Charts:** equal parts of a sunburst chart stand in the order of Excel, the
+  last one first.
+- **Charts:** the outline of a data table leaves out the empty corner above the
+  series names, so it no longer crosses the lowest label of the value axis.
+- **Charts:** data labels of a treemap, waterfall and other newer chart types
+  without a separator of their own read `Q3, 92` instead of `Q3 92`.
+- **Charts:** category names in the data labels of a 2-D column or bar chart
+  follow the category axis where a series has a category list of its own.
+- **Charts:** treemap labels stand as near to the edge of their tile as in
+  Excel, so more of them fit on one line, and wrapped lines are centred.
+- **Charts:** value labels of histogram and Pareto charts stand directly on
+  their bars, as waterfall labels do.
+- **Charts:** region maps draw the outline their series states around every
+  region, which keeps a region with a white value visible.
+- **Charts:** the side wall of 3-D pies and round columns no longer shows fine
+  light lines between its facets.
+
+### Word layout against Word's PDFs
+
+- **Underlines and strikes:** in Chromium on Linux the lines of small text were up
+  to four times too thick, and everywhere an underline moved down to clear letters
+  such as g and p. It now lies where the font puts it, as in Word.
+- **Line ends on a character grid:** the last character that exactly fills a line
+  no longer moves to the next one because of a rounding error of the browser.
+- **Keep with next:** a heading and the paragraph it is kept with now move to the
+  next page together where a picture of that paragraph leaves no room for the
+  text after it.
+- **EMF pictures:** letters with authored distances keep their shape and stand at
+  those distances, where they were stretched or squeezed. Text whose font is missing
+  on the host is still fitted as a whole.
+- **Text frames of an exact height:** borders and shading cover the whole frame and
+  the side borders are drawn.
+- **Text beside a bordered frame:** the distance starts at the border and not at the
+  frame behind it.
+- **Highlight on exact line heights:** it stays inside the line and no longer covers
+  the letters of the line above.
+- **Horizontal digits in vertical text:** digits set side by side stand upright in
+  vertical text boxes too, and take the height of their line along the column
+  there and in vertical sections. Vertical table cells stay as they were.
 
 ## 0.92.2 — 2027-01-02
 

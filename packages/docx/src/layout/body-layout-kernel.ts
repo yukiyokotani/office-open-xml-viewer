@@ -14,6 +14,7 @@ import type {
   BodyFlowRegistryDeltaPt,
   BodyFlowRegistrySnapshotPt,
   DeepReadonly,
+  FloatRegistryEntryPt,
   LayoutRect,
   LayoutServices,
   ParagraphLayout,
@@ -417,10 +418,15 @@ export interface FollowingBodyBlockMeasurementInput {
    * not committed yet (BodyTableAcquisitionInput.precedingDrawings). Given
    * for a table only: a paragraph does not read them. */
   readonly precedingDrawings?: readonly LayoutRect[];
+  /** The floats the keep set before this block anchors, which are not
+   * committed yet and which this block wraps around. */
+  readonly precedingFloats?: readonly FloatRegistryEntryPt[];
   readonly suppressSpaceBefore?: boolean;
 }
 
 export interface FollowingBodyBlockMeasurement {
+  /** Paragraph only: the floats it anchors here, in the coordinates of the page. */
+  readonly floats?: readonly FloatRegistryEntryPt[];
   readonly fullExtentPt: number;
   readonly leadContentExtentPt: number;
   /** WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: `leadContentExtentPt` where the page

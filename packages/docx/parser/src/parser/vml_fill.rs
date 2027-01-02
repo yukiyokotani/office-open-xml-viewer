@@ -21,7 +21,7 @@ fn fraction(raw: &str) -> Option<f64> {
         .strip_suffix('%')
         .and_then(|s| s.parse::<f64>().ok())
         .map(|v| v / 100.0)
-        .or_else(|| parse_vml_opacity(raw.trim()))
+        .or_else(|| parse_vml_fraction(raw.trim()))
         .filter(|v| v.is_finite())
 }
 fn vector(raw: &str) -> Option<(f64, f64)> {

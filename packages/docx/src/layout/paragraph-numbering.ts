@@ -12,7 +12,7 @@ import {
   resolveNumberingMarkerGeometry,
   shapeNumberingMarkerText,
 } from './numbering-marker.js';
-import { clampedRuleProbe, retainedTextDecorations } from './retained-typography.js';
+import { ruleProbe, retainedTextDecorations } from './retained-typography.js';
 import type { ParagraphAcquisitionInput } from './text.js';
 import type { LineLayout, TextDecorationLayout, TextPlacement } from './types.js';
 import { overSideUnderlines, sameCoordinateWithinFloatingPrecision } from './line-decorations.js';
@@ -336,16 +336,14 @@ export function lineWithInsertedNumber(
       }) };
   }
   const input = paragraph.numberingMarkerShapeInput;
-  const glyphProbe = (glyph: string) =>
-    input && shapeNumberingMarkerText(input, glyph, 1, options.environment.layoutServices?.text)?.shape.spans[0];
-  const measured = glyphProbe('_');
-  const probe = measured && clampedRuleProbe('_', measured, () => glyphProbe('-') ?? measured, input!.fontSizePt);
-  if (!probe || !plan.shape) return { ...line, placements };
+  const service = options.environment.layoutServices?.text;
+  if (!input || !service || !plan.shape) return { ...line, placements };
+  const probe = ruleProbe('_', (glyph, fontSizePt) =>
+    shapeNumberingMarkerText({ ...input, fontSizePt }, glyph, 1, service)!.shape.spans[0]!, input.fontSizePt);
   const fromPt = baseRtl ? Math.min(textEdgePt, leftPt) : leftPt;
   const rules = retainedTextDecorations({
     origin: { xPt: fromPt, yPt: first.origin.yPt },
     advancePt: (baseRtl ? rightPt : Math.max(textEdgePt, rightPt)) - fromPt,
-    base: plan.shape,
     color: markup.color,
     underline: { color: markup.color, probe },
   });

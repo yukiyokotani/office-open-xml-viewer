@@ -1465,6 +1465,18 @@ export interface GradientStop {
     position: number;
     color: string;
 }
+export interface HeaderFooter {
+    oddHeader?: string;
+    oddFooter?: string;
+    evenHeader?: string;
+    evenFooter?: string;
+    firstHeader?: string;
+    firstFooter?: string;
+    differentFirst?: boolean;
+    differentOddEven?: boolean;
+    scaleWithDoc?: boolean;
+    alignWithMargins?: boolean;
+}
 export type HiddenSheetMode = 'show' | 'skip' | 'dim';
 export interface Hyperlink {
     col: number;
@@ -1868,6 +1880,32 @@ export interface OutlinePr {
     summaryBelow: boolean;
     summaryRight: boolean;
 }
+export interface PageBreak {
+    id: number;
+    min?: number;
+    max?: number;
+    man?: boolean;
+}
+export interface PageMargins {
+    left?: number;
+    right?: number;
+    top?: number;
+    bottom?: number;
+    header?: number;
+    footer?: number;
+}
+export interface PageSetup {
+    paperSize?: number;
+    paperWidth?: string;
+    paperHeight?: string;
+    orientation?: 'default' | 'portrait' | 'landscape';
+    scale?: number;
+    fitToWidth?: number;
+    fitToHeight?: number;
+    pageOrder?: 'downThenOver' | 'overThenDown';
+    firstPageNumber?: number;
+    useFirstPageNumber?: boolean;
+}
 export interface ParsedWorkbook {
     workbook: Workbook;
     styles: Styles;
@@ -2048,6 +2086,21 @@ export interface PivotTableStyleElement {
     kind: string;
     size: number;
     dxf: Dxf;
+}
+export interface PrintOptions {
+    gridLines?: boolean;
+    headings?: boolean;
+    horizontalCentered?: boolean;
+    verticalCentered?: boolean;
+}
+export interface PrintSettings {
+    pageSetup?: PageSetup;
+    fitToPage?: boolean;
+    pageMargins?: PageMargins;
+    printOptions?: PrintOptions;
+    rowBreaks?: PageBreak[];
+    colBreaks?: PageBreak[];
+    headerFooter?: HeaderFooter;
 }
 export interface Reflection {
     blur: number;
@@ -2562,6 +2615,7 @@ export interface Worksheet {
     showGridlines?: boolean;
     rightToLeft?: boolean;
     outlinePr?: OutlinePr;
+    printSettings?: PrintSettings;
     tabColor?: string | null;
     autoFilter?: WorksheetCellRange | null;
     hyperlinks?: Hyperlink[];

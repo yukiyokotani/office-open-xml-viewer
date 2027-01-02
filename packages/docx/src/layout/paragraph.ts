@@ -1211,6 +1211,7 @@ function acquireShapeTextBoxLayoutIn(
         ...options.environment,
         nonHorizontalContainerFlow: true,
         verticalFrameLines,
+        verticalCellLines: undefined,
       }
     : options.environment;
   const contentBounds: LayoutRect = verticalMode ? {
