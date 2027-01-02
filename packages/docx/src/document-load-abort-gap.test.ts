@@ -1,6 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ModelSource } from '@silurus/ooxml-core';
-import { buildCfbFixture } from '@silurus/ooxml-core/testing';
 import { DocxDocument, docxViewerLoadSignal, type LoadOptions } from './document.js';
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
@@ -39,7 +38,7 @@ const modelSource: ModelSource<'docx'> = {
 };
 const loads: [string, () => ArrayBuffer, LoadOptions][] = [
   ['an ordinary load', () => new Uint8Array([0x50, 0x4b, 3, 4, 0, 0, 0, 0]).buffer, {}],
-  ['a model source load', () => buildCfbFixture(['Root Entry', 'WordDocument', '1Table']), { legacyDoc: modelSource }],
+  ['a model source load', () => new Uint8Array([1, 2, 3, 4]).buffer, { legacyDoc: modelSource }],
 ];
 
 // destroy() clears the parsed source, so a step that reads it after an await
