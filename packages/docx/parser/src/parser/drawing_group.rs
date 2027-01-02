@@ -91,7 +91,9 @@ fn walk_group_images(
 ) {
     for child in group.children().filter(|n| n.is_element()) {
         // §20.1.2.2.8 — skip a hidden group member (pic / nested grpSp).
-        if matches!(child.tag_name().name(), "pic" | "grpSp") && group_member_hidden(child) {
+        if matches!(child.tag_name().name(), "pic" | "grpSp")
+            && ooxml_common::drawing::drawing_node_hidden(child)
+        {
             continue;
         }
         match child.tag_name().name() {
@@ -499,7 +501,9 @@ fn walk_group_children(
     for child in group.children().filter(|n| n.is_element()) {
         // §20.1.2.2.8 — skip a group member (wsp / nested grpSp) whose own
         // cNvPr is hidden. A hidden grpSp elides its whole subtree.
-        if matches!(child.tag_name().name(), "wsp" | "grpSp") && group_member_hidden(child) {
+        if matches!(child.tag_name().name(), "wsp" | "grpSp")
+            && ooxml_common::drawing::drawing_node_hidden(child)
+        {
             continue;
         }
         match child.tag_name().name() {

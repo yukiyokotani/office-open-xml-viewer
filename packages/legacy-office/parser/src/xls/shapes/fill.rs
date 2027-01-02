@@ -199,23 +199,6 @@ pub(super) fn project(
     }
 }
 
-/// The single color the model also keeps for a fill, as the XLSX parser
-/// derives it (`xlsx_fill_fallback_color`).
-pub(super) fn fallback_color(fill: &xlsx_model::ShapeFill) -> Option<String> {
-    match fill {
-        xlsx_model::ShapeFill::Solid { color } => Some(color.clone()),
-        xlsx_model::ShapeFill::Gradient { stops, .. } => stops
-            .iter()
-            .rev()
-            .find(|stop| !stop.color.ends_with("00"))
-            .or_else(|| stops.last())
-            .map(|stop| format!("#{}", stop.color.to_uppercase())),
-        xlsx_model::ShapeFill::Pattern { fg, .. } => Some(format!("#{}", fg.to_uppercase())),
-        xlsx_model::ShapeFill::Hatch { color, .. } => Some(color.clone()),
-        xlsx_model::ShapeFill::Image { .. } => None,
-    }
-}
-
 /// Name a pattern fill by its bitmap, or keep the tone of a bitmap that is
 /// no preset's artwork.
 pub(super) fn pattern_preset(bytes: &[u8], extension: &str) -> String {

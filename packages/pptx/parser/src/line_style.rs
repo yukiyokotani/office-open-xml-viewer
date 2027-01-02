@@ -5,9 +5,7 @@ use crate::fill::{line_properties_to_stroke, parse_color_node};
 use crate::theme::{PptxRawSchemeResolver, PptxSchemeResolver, PptxThemeSource};
 use crate::types::*;
 use crate::{attr, child};
-use ooxml_common::line::{
-    parse_line_properties, LineDash, LineEnd, LineJoin, LinePaint, LineProperties,
-};
+use ooxml_common::line::{parse_line_properties, LineEnd, LinePaint};
 use std::collections::HashMap;
 
 /// Merge an optional local `<a:ln>` over the inherited line style.
@@ -36,10 +34,10 @@ pub(crate) fn merge_local_stroke(
     let parsed = line_properties_to_stroke(&properties, None);
     let ln_width = properties.width;
     let has_dash = properties.dash.is_some();
-    let ln_dash = preset_dash(&properties);
-    let ln_custom_dash = custom_dash(&properties);
+    let ln_dash = properties.preset_dash();
+    let ln_custom_dash = properties.custom_dash(|dash, space| StrokeDashSegment { dash, space });
     let has_cap = properties.cap.is_some();
-    let ln_cap = properties.cap.as_deref().and_then(canvas_line_cap);
+    let ln_cap = properties.canvas_cap();
     let has_head = properties.head_end.is_some();
     let ln_head = properties.head_end.as_ref().and_then(to_arrow_end);
     let has_tail = properties.tail_end.is_some();
@@ -47,7 +45,7 @@ pub(crate) fn merge_local_stroke(
     let has_cmpd = properties.compound.is_some();
     let ln_cmpd = properties.compound.clone().filter(|value| value != "sng");
     let has_join = properties.join.is_some();
-    let (ln_join, ln_miter_limit) = line_join(&properties);
+    let (ln_join, ln_miter_limit) = properties.canvas_join();
     let has_alignment = properties.alignment.is_some();
     let ln_alignment = properties
         .alignment
@@ -265,52 +263,6 @@ pub(crate) fn style_line_ref_is_explicit_no_line(
     )
 }
 
-fn canvas_line_cap(cap: &str) -> Option<String> {
-    match cap {
-        "rnd" => Some("round".to_owned()),
-        "sq" => Some("square".to_owned()),
-        "flat" => Some("butt".to_owned()),
-        _ => None,
-    }
-}
-
-fn preset_dash(line: &LineProperties) -> Option<String> {
-    match line.dash.as_ref() {
-        Some(LineDash::Preset(Some(value))) if value != "solid" => Some(value.clone()),
-        _ => None,
-    }
-}
-
-fn custom_dash(line: &LineProperties) -> Vec<StrokeDashSegment> {
-    match line.dash.as_ref() {
-        Some(LineDash::Custom(stops)) => stops
-            .iter()
-            .map(|stop| StrokeDashSegment {
-                dash: stop.dash / 100_000.0,
-                space: stop.space / 100_000.0,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn line_join(line: &LineProperties) -> (Option<String>, Option<f64>) {
-    match line.join.as_ref() {
-        Some(LineJoin::Round) => (Some("round".to_owned()), None),
-        Some(LineJoin::Bevel) => (Some("bevel".to_owned()), None),
-        Some(LineJoin::Miter { limit }) => (
-            Some("miter".to_owned()),
-            limit.map(|value| value as f64 / 100_000.0),
-        ),
-        None => (None, None),
-    }
-}
-
-fn to_arrow_end(end: &LineEnd) -> Option<ArrowEnd> {
-    let kind = end.kind.clone().unwrap_or_else(|| "none".to_owned());
-    (kind != "none").then(|| ArrowEnd {
-        kind,
-        w: end.width.clone().unwrap_or_else(|| "med".to_owned()),
-        len: end.length.clone().unwrap_or_else(|| "med".to_owned()),
-    })
+pub(crate) fn to_arrow_end(end: &LineEnd) -> Option<ArrowEnd> {
+    end.drawn(|kind, w, len| ArrowEnd { kind, w, len })
 }

@@ -65,6 +65,9 @@ export default defineConfig({
         '@silurus/ooxml-core/internal/worker-recycling': fileURLToPath(
           new URL('../packages/core/src/worker/recycling-pool.ts', import.meta.url),
         ),
+        '@silurus/ooxml-core/internal/custom-renderer-warning': fileURLToPath(
+          new URL('../packages/core/src/worker/custom-renderer-warning.ts', import.meta.url),
+        ),
         '@silurus/ooxml-core/internal/office-auto-line': fileURLToPath(
           new URL('../packages/core/src/fonts/office-auto-line.ts', import.meta.url),
         ),

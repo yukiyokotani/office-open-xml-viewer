@@ -1,5 +1,6 @@
 //! Fills, lines and geometry of DrawingML shapes, with their theme references.
 use super::*;
+use ooxml_common::fill::gradient_fallback_color;
 
 /// Result of inspecting a shape's spPr for a direct fill.
 ///
@@ -104,49 +105,6 @@ pub(super) fn parse_shape_fill(
     FillSpec::Absent
 }
 
-/// Resolve WPS `a:lnRef` through the complete DrawingML style-matrix entry.
-/// `idx` is one-based and zero is the explicit no-style sentinel
-/// (ECMA-376 §20.1.4.1.30, §20.1.10.57). The reference color substitutes
-/// only `phClr`; a recipe with a concrete color remains valid when the optional
-/// color child is absent.
-fn resolve_wps_line_ref(
-    line_ref: roxmltree::Node,
-    theme: &ThemeColors,
-) -> Option<ooxml_common::line::LineProperties> {
-    use ooxml_common::theme::StyleMatrixLookup;
-
-    let index = line_ref.attribute("idx")?.parse::<usize>().ok()?;
-    let StyleMatrixLookup::Entry(entry) = theme.format_scheme.lookup_line_ref(index) else {
-        return None;
-    };
-    let entry_xml = entry.to_xml().ok()?;
-    let document = roxmltree::Document::parse(&entry_xml).ok()?;
-    let line = document.root_element().children().find(|node| {
-        node.is_element()
-            && node.tag_name().name() == "ln"
-            && ooxml_common::ns::is_a_ns(node.tag_name().namespace())
-    })?;
-    let reference_color = resolve_color_element(line_ref, theme);
-    let base_resolver = DocxSchemeResolver {
-        theme,
-        placeholder_color: None,
-    };
-    let resolver = ooxml_common::color::StyleMatrixColorResolver::new(
-        &base_resolver,
-        reference_color.as_deref(),
-    );
-    let mut properties = ooxml_common::line::parse_line_properties(
-        line,
-        &resolver,
-        ooxml_common::color::TintMode::WordLiteral,
-    );
-    if properties.paint.is_none() {
-        properties.paint = reference_color
-            .map(|color| ooxml_common::line::LinePaint::Solid { color: Some(color) });
-    }
-    Some(properties)
-}
-
 /// The `a:ln` of a `spPr`, completed by the theme line its `style` refers to.
 pub(super) fn effective_drawing_line(
     sp_pr: roxmltree::Node,
@@ -158,7 +116,17 @@ pub(super) fn effective_drawing_line(
             st.children()
                 .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
         })
-        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
+        .and_then(|line_ref| {
+            ooxml_common::line::resolve_line_ref(
+                line_ref,
+                &theme.format_scheme,
+                &DocxSchemeResolver {
+                    theme,
+                    placeholder_color: None,
+                },
+                ooxml_common::color::TintMode::WordLiteral,
+            )
+        });
     let ln_node = sp_pr
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "ln");
@@ -212,22 +180,7 @@ type DrawingGeometry = (
 );
 
 fn docx_line_end(end: &ooxml_common::line::LineEnd) -> Option<LineEnd> {
-    let kind = end.kind.as_deref().unwrap_or("none");
-    (kind != "none").then(|| LineEnd {
-        r#type: kind.to_owned(),
-        w: end.width.clone().unwrap_or_else(|| "med".to_owned()),
-        len: end.length.clone().unwrap_or_else(|| "med".to_owned()),
-    })
-}
-
-fn docx_line_dash(dash: &ooxml_common::line::LineDash) -> Option<String> {
-    match dash {
-        ooxml_common::line::LineDash::Preset(value) => value
-            .as_ref()
-            .filter(|value| value.as_str() != "solid")
-            .cloned(),
-        ooxml_common::line::LineDash::Custom(_) => None,
-    }
+    end.drawn(|r#type, w, len| LineEnd { r#type, w, len })
 }
 
 #[derive(Default)]
@@ -252,13 +205,7 @@ pub(super) fn docx_line_wire_properties(
     let (stroke, fill) = match line.paint.as_ref() {
         Some(ooxml_common::line::LinePaint::Solid { color }) => (color.clone(), None),
         Some(ooxml_common::line::LinePaint::Gradient(Some(gradient))) => {
-            let color = gradient
-                .stops
-                .iter()
-                .rev()
-                .find(|stop| !stop.color.ends_with("00"))
-                .or_else(|| gradient.stops.last())
-                .map(|stop| stop.color.clone());
+            let color = gradient_fallback_color(&gradient.stops).map(str::to_owned);
             (
                 color,
                 Some(ShapeStrokeFill::Gradient {
@@ -299,40 +246,14 @@ pub(super) fn docx_line_wire_properties(
         .width
         .unwrap_or(if stroke.is_some() { 9525 } else { 0 }) as f64
         / 12700.0;
-    let cap = line.cap.as_deref().and_then(|cap| match cap {
-        "rnd" => Some("round".to_owned()),
-        "sq" => Some("square".to_owned()),
-        "flat" => Some("butt".to_owned()),
-        _ => None,
-    });
-    let (join, miter_limit) = match line.join.as_ref() {
-        Some(ooxml_common::line::LineJoin::Round) => (Some("round".to_owned()), None),
-        Some(ooxml_common::line::LineJoin::Bevel) => (Some("bevel".to_owned()), None),
-        Some(ooxml_common::line::LineJoin::Miter { limit }) => (
-            Some("miter".to_owned()),
-            limit.map(|value| value as f64 / 100_000.0),
-        ),
-        None => (None, None),
-    };
-    let custom_dash = match line.dash.as_ref() {
-        Some(ooxml_common::line::LineDash::Custom(stops)) => stops
-            .iter()
-            .map(|stop| ShapeLineDashSegment {
-                // CT_DashStop values are percentages of the line width
-                // (§20.1.8.17-.18); core uses the same relative unit.
-                dash: stop.dash / 100_000.0,
-                space: stop.space / 100_000.0,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    let (join, miter_limit) = line.canvas_join();
     DocxLineWireProperties {
         stroke,
         width,
         fill,
-        dash: line.dash.as_ref().and_then(docx_line_dash),
-        custom_dash,
-        cap,
+        dash: line.preset_dash(),
+        custom_dash: line.custom_dash(|dash, space| ShapeLineDashSegment { dash, space }),
+        cap: line.canvas_cap(),
         join,
         miter_limit,
         alignment: line

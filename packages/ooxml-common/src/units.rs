@@ -78,21 +78,32 @@ pub fn coordinate_to_emu(value: &str) -> Option<i64> {
     universal_measure_to_emu(value)
 }
 
-fn universal_measure_to_emu(value: &str) -> Option<i64> {
-    let (number, scale) = if let Some(number) = value.strip_suffix("pt") {
-        (number, 12_700.0)
-    } else if let Some(number) = value.strip_suffix("in") {
-        (number, 914_400.0)
-    } else if let Some(number) = value
-        .strip_suffix("pc")
-        .or_else(|| value.strip_suffix("pi"))
-    {
-        (number, 152_400.0)
-    } else if let Some(number) = value.strip_suffix("mm") {
-        (number, 36_000.0)
-    } else {
-        (value.strip_suffix("cm")?, 360_000.0)
+/// Split an `ST_UniversalMeasure` (§22.9.2.15) lexeme into its number text and
+/// the scale of its unit; `scales` are those of `pt`, `in`, `pc`/`pi` (both
+/// picas), `mm` and `cm`. The number text is not validated: callers differ in
+/// what they accept ([`is_universal_measure_number`] is the schema's pattern).
+fn split_universal_measure(value: &str, scales: [f64; 5]) -> Option<(&str, f64)> {
+    let (number, unit) = value.split_at_checked(value.len().checked_sub(2)?)?;
+    let scale = match unit {
+        "pt" => scales[0],
+        "in" => scales[1],
+        "pc" | "pi" => scales[2],
+        "mm" => scales[3],
+        "cm" => scales[4],
+        _ => return None,
     };
+    Some((number, scale))
+}
+
+/// [`split_universal_measure`] with the points per unit as the scale.
+pub fn universal_measure_points(value: &str) -> Option<(&str, f64)> {
+    split_universal_measure(value, [1.0, 72.0, 12.0, 72.0 / 25.4, 72.0 / 2.54])
+}
+
+fn universal_measure_to_emu(value: &str) -> Option<i64> {
+    // Every unit is a whole number of EMU; going through points is inexact.
+    let (number, scale) =
+        split_universal_measure(value, [12_700.0, 914_400.0, 152_400.0, 36_000.0, 360_000.0])?;
     if !is_universal_measure_number(number) {
         return None;
     }
@@ -118,27 +129,16 @@ pub fn text_point_to_pt(value: &str) -> Option<f64> {
         return finite_number(value).map(|number| number / 100.0);
     }
 
-    let (number, scale) = if let Some(number) = value.strip_suffix("pt") {
-        (number, 1.0)
-    } else if let Some(number) = value.strip_suffix("in") {
-        (number, 72.0)
-    } else if let Some(number) = value
-        .strip_suffix("pc")
-        .or_else(|| value.strip_suffix("pi"))
-    {
-        (number, 12.0)
-    } else if let Some(number) = value.strip_suffix("mm") {
-        (number, 72.0 / 25.4)
-    } else {
-        (value.strip_suffix("cm")?, 72.0 / 2.54)
-    };
+    let (number, scale) = universal_measure_points(value)?;
     if !is_universal_measure_number(number) {
         return None;
     }
     finite_number(number).map(|number| number * scale)
 }
 
-fn is_universal_measure_number(value: &str) -> bool {
+/// The number of an `ST_UniversalMeasure`: an optional minus sign, digits, and
+/// an optional fraction with digits on both sides of the point.
+pub fn is_universal_measure_number(value: &str) -> bool {
     let digits = value.strip_prefix('-').unwrap_or(value);
     if digits.is_empty() || value.starts_with('+') {
         return false;

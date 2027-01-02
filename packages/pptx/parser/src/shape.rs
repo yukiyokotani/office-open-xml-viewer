@@ -10,7 +10,7 @@ use crate::fill::{
 };
 use crate::line_style::{merge_local_stroke, parse_style_stroke};
 use crate::master::{DefaultTextLevels, InheritedShapeGeometry, LayoutPlaceholders};
-use crate::non_visual::{node_is_hidden, own_cnv_pr, read_cnv_pr};
+use crate::non_visual::read_cnv_pr;
 use crate::ole_preview::vml_ole_preview_picture;
 use crate::picture::{
     blip_fill_repeats, parse_ole_preview_picture, parse_pic_node, parse_picture,
@@ -28,6 +28,7 @@ use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, read_zip_str, resolve_path, PptxZip};
 use ooxml_common::blip::{parse_blip_duotone, parse_stretched_margin, parse_stretched_src_rect};
 use ooxml_common::depth::DepthGuard;
+use ooxml_common::drawing::{drawing_node_hidden, own_cnv_pr};
 use ooxml_common::ns::{is_diagram_uri, is_pml_ole_uri};
 use ooxml_common::preset_geometry::adjust_guides;
 use ooxml_common::retained_package::FormatPackage;
@@ -886,7 +887,7 @@ pub(crate) fn parse_sp_tree_node(
     // time (no viewer-side "show hidden" mode is meaningful for a shape, unlike
     // a whole slide). A hidden grpSp elides its entire subtree here.
     // `mc:AlternateContent` has no cNvPr of its own, so it recurses normally.
-    if node_is_hidden(node) {
+    if drawing_node_hidden(node) {
         return;
     }
     match node.tag_name().name() {
@@ -1781,7 +1782,7 @@ fn replay_drawing_node(
     parent: Option<&PlacedGroup>,
     depth: DepthGuard,
 ) {
-    if node_is_hidden(node) {
+    if drawing_node_hidden(node) {
         return;
     }
     if node.tag_name().name() != "grpSp" {
