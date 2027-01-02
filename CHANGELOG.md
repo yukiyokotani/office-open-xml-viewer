@@ -41,6 +41,8 @@ the corresponding minor release.
   text after it.
 - **EMF pictures:** letters with authored distances keep their shape and stand at
   those distances, where they were stretched or squeezed.
+- **Text frames of an exact height:** borders and shading cover the whole frame and
+  the side borders are drawn.
 
 ## 0.92.2 — 2027-01-02
 

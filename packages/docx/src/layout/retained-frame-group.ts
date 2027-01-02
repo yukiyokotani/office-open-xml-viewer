@@ -12,6 +12,7 @@ import {
 } from './paragraph-wrap-registry.js';
 import { referenceResultsOf } from './runtime-state.js';
 import { wordFrameAuthoredWidthPt } from './anchor-compatibility.js';
+import { wordExactFrameBox } from './paint-compatibility.js';
 import { wordFramePositionExtendsLineBox } from './body-pagination-compatibility.js';
 import { measureParagraphIntrinsicWidth, type BodyFrameGroup } from './frame.js';
 import type { ParagraphAcquisitionInput, ParagraphLayoutSource } from './text.js';
@@ -279,13 +280,14 @@ export function acquireRetainedFrameGroup(
 
   const local = acquireLocalStack();
   const placed = options.place(finalWidthPt, local.heightPt);
-  const members = Object.freeze(local.members.map((member) => {
+  const exact = fp.hRule === 'exact' && fp.h != null;
+  const members = Object.freeze(local.members.map((member, index) => {
     const translated = translateParagraphLayout(member.fragment, {
       xPt: placed.bounds.xPt,
       yPt: placed.bounds.yPt,
     });
-    const laidOut = layoutParagraph(fp.hRule === 'exact' && fp.h != null
-      ? { ...translated, clipBounds: placed.bounds }
+    const laidOut = layoutParagraph(exact
+      ? wordExactFrameBox(translated, placed.bounds, index === local.members.length - 1)
       : translated);
     // w:framePr box height remains retained geometry, but a positioned frame
     // contributes no block advance to the ordinary paragraph flow that anchors it.

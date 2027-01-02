@@ -1,7 +1,7 @@
 import { relativeLuma } from '@silurus/ooxml-core';
 import { defineCompatibilityRule } from './compatibility.js';
 import type { DocxRunEffects } from '../types.js';
-import type { RetainedTextEffects } from './types.js';
+import type { LayoutRect, ParagraphLayout, PointPt, RetainedTextEffects } from './types.js';
 
 export const WORD_DRAWINGML_PATTERN_PAGE_GRID = defineCompatibilityRule({
   id: 'word-drawingml-pattern-page-grid',
@@ -201,6 +201,50 @@ export const WORD_PARAGRAPH_BOX_SIDE_REACH = defineCompatibilityRule({
   },
   description: 'ECMA-376 §17.3.1.17 and §17.3.1.28 place the left and right paragraph borders w:space from the text, §17.3.1.31 shades the contents of the paragraph, and [MS-OI29500] adds nothing about where the box ends. Windows Word 16.0.20625 controls put each side of the box 1.5pt outside the text area (indents, less a hanging indent or a number), plus w:space where that side has a visible border. The fill, and a top, bottom or between rule without side borders, end there; a side stroke grows outward from there, so its inner edge does not depend on w:sz, and the top and bottom rules reach the outer edge of the side strokes. The distance is the same for w:space 0, 1, 4, 10 and 31, w:sz 4, 8 and 24, single, double, compound and dotted styles, Noto Sans 9pt, Arial 10pt and 11pt, compatibility modes 15, 14 and 12, left, right, negative, hanging and first-line indents, numbered paragraphs, w:bidi, one-sided borders, border groups, columns, notes, text boxes and table cells. The PDF export of Word scales the drawings, not the text, of a page whose width is not a whole number of device units: on Letter (12240 twips) both sides measure 1.5pt, on A4 (11906) 1.5pt on the left and 0.95pt on the right, and 19 page widths between 11880 and 12240 give a sawtooth of 0.75 to 1.6pt on the right while the left moves by a seventh of that, in proportion to x; right margins and indents 1 twip apart do not change it. The library uses the unscaled 1.5pt. With a left border and no right border the fill starts at the unbordered box edge and leaves out the left w:space (a right border alone extends the fill). The fill of a frame without side borders and without w:hSpace ends at the frame width, without the 1.5pt. A line beside a float is filled 1.5pt past both ends of the gap it occupies, without any w:space. In a table cell the fill and all four borders are cut at the cell edge (word-cell-content-clip): at side margins of 5.4pt and w:space 4 the side strokes lie outside it and are not seen. A producer whose lines are laid out as LibreOffice does (`libreOfficeLineBoxes`) has none of this: its fill ends at the text area plus w:space, and a single side stroke is centred on that edge.',
 });
+
+export const WORD_EXACT_FRAME_BOX = defineCompatibilityRule({
+  id: 'word-exact-frame-box',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-049-frames-floating-table',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.11 gives a frame with w:hRule exact its height w:h and does not say how far the borders and the shading of its paragraphs reach. Word for Windows (public specimen docx-049, box borders w:sz 4, w:space 0 and a fill): F1, 36pt high with two 12pt lines, is filled to the bottom border, which ends at the frame bottom (188.66 to 224.66pt), and its side borders stand outside the frame width over that whole height. F4, 24pt high with two lines, shows the same side borders and its bottom border below the second line. So the box of the last paragraph reaches down to the frame bottom where the lines end above it, and the clip of an exact frame leaves the strokes of the box alone. Frames of other height rules with lines that end above w:h were not measured and keep the box of their lines.',
+});
+
+/** `word-exact-frame-box`: a placed paragraph of a frame with an exact height,
+ * clipped to the frame and the strokes of its own box around it. */
+export function wordExactFrameBox(
+  paragraph: ParagraphLayout, frame: LayoutRect, lastOfFrame: boolean,
+): ParagraphLayout & Readonly<{ clipBounds: LayoutRect }> {
+  if (!paragraph.shading && paragraph.borders.length === 0) return { ...paragraph, clipBounds: frame };
+  const bottom = paragraph.borders.find((border) => border.edge === 'bottom');
+  const boxEndPt = paragraph.inkBounds.yPt + paragraph.inkBounds.heightPt;
+  // The bottom stroke is centred on the box edge and ends at the frame bottom.
+  const addedPt = lastOfFrame
+    ? Math.max(0, frame.yPt + frame.heightPt - (bottom?.widthPt ?? 0) / 2 - boxEndPt) : 0;
+  const lower = (point: PointPt): PointPt => ({ ...point, yPt: point.yPt + addedPt });
+  const borders = addedPt === 0 ? paragraph.borders : paragraph.borders.map((border) =>
+    border.edge === 'bottom' ? { ...border, from: lower(border.from), to: lower(border.to) }
+      : border.edge === 'left' || border.edge === 'right' ? { ...border, to: lower(border.to) } : border);
+  const inkBounds = { ...paragraph.inkBounds, heightPt: paragraph.inkBounds.heightPt + addedPt };
+  const halfPt = (edge: string): number => (borders.find((border) => border.edge === edge)?.widthPt ?? 0) / 2;
+  const xs = [frame.xPt, frame.xPt + frame.widthPt, inkBounds.xPt, inkBounds.xPt + inkBounds.widthPt,
+    ...borders.flatMap((border) => [border.from.xPt, border.to.xPt])];
+  const left = Math.min(...xs) - halfPt('left');
+  const top = frame.yPt - halfPt('top');
+  return {
+    ...paragraph, borders, inkBounds,
+    clipBounds: {
+      xPt: left,
+      yPt: top,
+      widthPt: Math.max(...xs) + halfPt('right') - left,
+      heightPt: frame.yPt + frame.heightPt + halfPt('bottom') - top,
+    },
+  };
+}
 
 /** `word-paragraph-box-side-reach`: how far each side of a paragraph box lies
  * outside its text area, before any w:space. */
