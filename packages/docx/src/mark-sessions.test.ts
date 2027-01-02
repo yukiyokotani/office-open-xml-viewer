@@ -157,6 +157,116 @@ describe.each(['page', 'scroll'] as const)('mark sessions in the %s viewer', (ki
     expect(revealed).toMatchObject({ location: { page: 2 } });
   });
 
+  it('neither paints nor measures a mark that can still become ambiguous', async () => {
+    const { viewer, boxes, places, publish, engine } = await open();
+    engine().setLayoutComplete(false);
+    places.set('late', { status: 'shown', settled: false, units: [] });
+    const session = viewer.createMarkSession();
+    const pending = session.show([place('late'), place('a')]);
+    await vi.waitFor(() => expect(boxes()).toEqual(['plain']));
+    expect(session.getClientRects(0)).toEqual([]);
+    places.set('late', { status: 'ambiguous', settled: true, units: [] });
+    engine().setLayoutComplete(true);
+    await publish();
+    expect((await pending).map(({ status }) => status)).toEqual(['ambiguous', 'shown']);
+  });
+
+  it('reports the boxes of a mark as a copy', async () => {
+    const { viewer, places } = await open();
+    const boxes = [{ index: 0, x: 0, y: 0, width: 0.5, height: 0.1 }, { index: 1, x: 0, y: 0, width: 0.2, height: 0.1 }];
+    places.set('a', { ...at(0, 0, 5), boxes });
+    const session = viewer.createMarkSession();
+    const [match] = await session.show([place('a')]);
+    expect(match.boxes).toEqual(boxes);
+    (match.boxes![0] as { x: number }).x = 1;
+    expect((await session.reveal(0))!.boxes).toEqual(boxes);
+  });
+
+  it('leaves the active match to the later call', async () => {
+    const { viewer, boxes } = await open();
+    const session = viewer.createMarkSession();
+    const other = viewer.createMarkSession();
+    await session.show([place('a'), place('far')]);
+    await other.show([place('b')]);
+    await viewer.findText('alpha beta');
+    const overtaken = session.reveal(1);
+    await viewer.findNext();
+    expect(await overtaken).toBeNull();
+    expect(boxes()).toEqual(['plain', 'plain', 'active']);
+    const earlier = session.reveal(0);
+    const later = other.reveal(0);
+    expect(await later).toMatchObject({ status: 'shown' });
+    expect([null, 'shown']).toContain((await earlier)?.status ?? null);
+    expect(boxes()).toEqual(['plain', 'plain', 'active']);
+    const next = viewer.findNext();
+    expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
+    await next;
+    expect(boxes()).toEqual(['plain', 'plain', 'active']);
+  });
+
+  it('drops what was drawn when marks cannot be looked up', async () => {
+    const { viewer, boxes, publish, locate } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([place('a'), place('b')]);
+    locate().mockImplementationOnce(() => new Promise(() => {}));
+    await publish(false);
+    locate().mockRejectedValueOnce(new Error('lookup'));
+    await expect(session.show([place('a')])).rejects.toThrow('lookup');
+    expect(boxes()).toEqual([]);
+  });
+
+  it('looks up again for a reveal after a failure that nobody waited for', async () => {
+    const { viewer, publish, locate, errors } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([place('a')]);
+    locate().mockRejectedValueOnce(new Error('lookup'));
+    await publish();
+    expect(errors).toMatchObject([{ message: 'lookup' }]);
+    expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
+  });
+
+  it('draws what other sessions do while marks are looked up again', async () => {
+    const { viewer, boxes, publish, locate } = await open();
+    const session = viewer.createMarkSession();
+    const other = viewer.createMarkSession();
+    await session.show([place('a')]);
+    await other.show([{ place: place('b'), color: 'blue' }]);
+    const answer = locate().getMockImplementation()!;
+    locate().mockImplementation((wanted) => wanted[0].paragraphId === 'a' ? new Promise(() => {}) : answer(wanted));
+    await publish(false);
+    other.clear();
+    expect(boxes()).not.toContain('blue');
+    await other.show([{ place: place('b'), color: 'red' }]);
+    expect(boxes()).toEqual(['red']);
+    await viewer.setShowTrackedChanges(true);
+    await vi.waitFor(() => expect(boxes()).toEqual(['red']));
+  });
+
+  it.runIf(kind === 'page')('keeps the marks drawn until they are found in the new layout', async () => {
+    const { viewer, boxes, publish, locate, places } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([place('a'), place('b')]);
+    let found!: () => void;
+    const again = [at(0, 6, 10), { status: 'not-found', settled: true, units: [] }];
+    locate().mockImplementationOnce(() => new Promise((resolve) => { found = () => resolve(again); }));
+    await publish(false);
+    expect(found).toBeDefined();
+    expect(boxes()).toEqual(['plain', 'plain']);
+    found();
+    await vi.waitFor(() => expect(boxes()).toEqual(['plain']));
+    // Not over another page, and not when they cannot be found.
+    locate().mockImplementationOnce(() => new Promise(() => {}));
+    await publish(false);
+    await (viewer as DocxViewer).goToPage(1);
+    expect(boxes()).toEqual([]);
+    places.set('b', at(1, 0, 5));
+    await publish();
+    await vi.waitFor(() => expect(boxes()).toEqual(['plain']));
+    locate().mockRejectedValueOnce(new Error('lookup'));
+    await publish();
+    await vi.waitFor(() => expect(boxes()).toEqual([]));
+  });
+
   it('lets a later call end a pending one', async () => {
     const { viewer, engine } = await open();
     engine().setLayoutComplete(false);

@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { TextQuote } from '@silurus/ooxml-core';
 import { PptxFindController } from './find.js';
 import { findPptxPlacedElements, resolvePptxPlace } from './place-lookup.js';
+import { textContainersOf } from './places.js';
 import { renderSlide, type PptxTextRunInfo } from './renderer.js';
 import { deck, para, run } from './test-support/synthetic-deck.js';
 import { initSync, PptxArchive } from './wasm/pptx_parser.js';
@@ -54,7 +55,7 @@ async function open(shapes: string, change: (slide: Slide) => void = () => {}) {
     (info) => runs.push(info));
   const resolve = (shapeId: string, quote?: TextQuote | string, cell?: { row: number; column: number }) => resolvePptxPlace(
     { slideId: 256, shapeId, ...(cell ? { cell } : {}), ...(quote === undefined ? {} : { quote: typeof quote === 'string' ? { text: quote } : quote }) },
-    findPptxPlacedElements(slide, [shapeId]), runs);
+    findPptxPlacedElements(slide, [shapeId]), textContainersOf(runs));
   return {
     slide, runs, resolve,
     /** The status, or the marked text. */
@@ -168,7 +169,7 @@ describe('places in a slide', () => {
     ]);
     expect(resolve('7', matches[1].place!.quote)).toEqual({ status: 'shown', slices: [{ runIndex: runs.findIndex(({ text }) => text === 'aa'), start: 0, end: 2 }] });
     for (const { place } of matches) {
-      expect(resolvePptxPlace(place!, findPptxPlacedElements(slide, [place!.shapeId]), runs).status).toBe('shown');
+      expect(resolvePptxPlace(place!, findPptxPlacedElements(slide, [place!.shapeId]), textContainersOf(runs)).status).toBe('shown');
     }
   });
 });

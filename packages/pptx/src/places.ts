@@ -21,12 +21,13 @@ export interface PptxTextContainer {
 }
 
 export interface PptxTextContainers {
-  readonly byKey: ReadonlyMap<string, PptxTextContainer>;
+  /** That of an element, or of one cell of it. */
+  at(elementIndex: number, cell: Cell): PptxTextContainer | undefined;
   /** By run index; text that has no place is in none. */
   readonly byRun: readonly (PptxTextContainer | undefined)[];
 }
 
-export const containerKey = (elementIndex: number, cell: Cell): string =>
+const keyOf = (elementIndex: number, cell: Cell): string =>
   cell ? `${elementIndex}/${cell.row}/${cell.column}` : `${elementIndex}`;
 
 const CONTAINERS = new WeakMap<readonly PlacedRun[], PptxTextContainers>();
@@ -39,13 +40,13 @@ export function textContainersOf(runs: readonly PlacedRun[]): PptxTextContainers
   const byKey = new Map<string, PptxTextContainer>();
   const byRun = runs.map(({ elementIndex, origin, shapeId, tableCell }, runIndex) => {
     if (elementIndex === undefined || origin !== 'slide' || shapeId === undefined) return undefined;
-    const key = containerKey(elementIndex, tableCell);
+    const key = keyOf(elementIndex, tableCell);
     let container = byKey.get(key);
     if (!container) byKey.set(key, container = containerOf(runs, shapeId, tableCell));
     container.runs.push(runIndex);
     return container;
   });
-  const containers = { byKey, byRun };
+  const containers: PptxTextContainers = { at: (elementIndex, cell) => byKey.get(keyOf(elementIndex, cell)), byRun };
   CONTAINERS.set(runs, containers);
   return containers;
 }

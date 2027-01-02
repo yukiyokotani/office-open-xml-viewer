@@ -74,10 +74,19 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
           { paragraphId: '00000002', quote: { text: 'Second' } },
         ]);
         const before = {
+          // The boxes of the first page against what is drawn, in pixels.
+          off: [0, 1].map((index) => {
+            const page = (host.querySelector('canvas') as HTMLCanvasElement).getBoundingClientRect();
+            const [box] = results[index].boxes!;
+            const [rect] = session.getClientRects(index);
+            return Math.max(...[page.x + box.x * page.width - rect.x, page.y + box.y * page.height - rect.y,
+              box.width * page.width - rect.width, box.height * page.height - rect.height].map(Math.abs));
+          }),
+          boxes: results.map(({ boxes }) => boxes),
           statuses: results.map(({ status, location }) => [status, location?.page]),
           painted: list(painted().map((box) => box.getBoundingClientRect())),
           marks: [0, 1].map((index) => list(session.getClientRects(index))),
-          boxes: painted().length,
+          drawn: painted().length,
         };
         // Before the page is rendered at the new zoom, as in onScaleChange.
         const share = () => {
@@ -111,7 +120,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     expect(main.marks[0][0][0]).toBeGreaterThan(main.marks[1][0][0]);
     expect(main.painted).toContainEqual(main.marks[0][0]);
     expect(main.painted).not.toContainEqual(main.marks[1][0]);
-    expect(main.boxes).toBe(main.painted.length);
+    expect(main.drawn).toBe(main.painted.length);
+    expect(Math.max(...main.off)).toBeLessThan(0.5);
+    expect(main.boxes[2]).toMatchObject([{ index: 1 }]);
     expect(main.zoom.at(-1)).toEqual(main.zoom[0]);
     expect(main.revealed).toHaveLength(1);
     expect(main.inView).toBe(true);

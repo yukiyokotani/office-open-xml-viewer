@@ -1,10 +1,10 @@
 import type { LocatedPlace, MarkViewer } from '@silurus/ooxml-core/internal/find-controller';
-import { sliceHorizontalExtent, type MarkStatus, type MatchRunSlice } from '@silurus/ooxml-core';
+import type { MarkBox, MarkStatus, MatchRunSlice } from '@silurus/ooxml-core';
 import type { PptxFindController, PptxMatchLocation } from './find';
-import type { PptxMarkHost } from './mark-viewer';
+import type { sliceRect } from './find-highlight-layer';
+import type { PptxMarkAccess, PptxMarkHost } from './mark-viewer';
 import { findPptxPlacedElements, resolvePptxPlace } from './place-lookup.js';
-import { findPlacedElements, slidesOf, type PptxPresentation } from './presentation';
-import { subscribePptxLayout } from './presentation-layout-events.js';
+import type { PptxPresentation } from './presentation';
 import type { PptxTextRunInfo } from './renderer';
 import type { PptxPlace } from './types';
 
@@ -13,13 +13,17 @@ interface Resolved {
   readonly runs: readonly PptxTextRunInfo[];
   readonly status: MarkStatus;
   readonly slices: MatchRunSlice[];
+  readonly boxes?: readonly MarkBox[];
 }
 
 export type PptxMarkLocator = Pick<MarkViewer<PptxPlace, PptxMatchLocation>, 'locate' | 'layout'>;
 
 /** Finds the places of one mark session. This module is loaded with the first
  *  marks. */
-export function createPptxMarkLocator(find: PptxFindController, host: PptxMarkHost): PptxMarkLocator {
+export function createPptxMarkLocator(
+  find: PptxFindController, host: PptxMarkHost,
+  { findPlacedElements, sliceRect: rectOf, slidesOf, subscribePptxLayout, textContainersOf }: PptxMarkAccess,
+): PptxMarkLocator {
   let resolved = new WeakMap<PptxPlace, Resolved>();
   let of: PptxPresentation | null = null;
   /** Whether slides are left that can be looked at now. */
@@ -55,7 +59,13 @@ export function createPptxMarkLocator(find: PptxFindController, host: PptxMarkHo
       await find.ensureRuns([slide]);
       const runs = find.slideRuns(slide);
       if (runs) for (const index of indices) {
-        resolved.set(places[index], { runs, ...resolvePptxPlace(places[index], elements, runs) });
+        const found = resolvePptxPlace(places[index], elements, textContainersOf(runs));
+        const width = find.runsWidth(runs);
+        resolved.set(places[index], {
+          runs, ...found,
+          ...(found.status === 'shown' && width ? { boxes: markBoxes(slide, runs, found.slices,
+            (font) => host.measure(font), rectOf, width, width * presentation.slideHeight / presentation.slideWidth) } : {}),
+        });
       }
     }
     more = open().length > 0;
@@ -69,7 +79,7 @@ export function createPptxMarkLocator(find: PptxFindController, host: PptxMarkHo
       if (at.status !== 'shown') return { status: at.status, settled: true, units: [] };
       // Hidden slides are shown when there is no other one.
       if (host.hidden(slide)) return { status: 'not-drawn', settled: presentation.layoutComplete, units: [] };
-      return { status: 'shown', settled: true, units: [{ unit: slide, slices: at.slices }] };
+      return { status: 'shown', settled: true, units: [{ unit: slide, slices: at.slices }], ...(at.boxes ? { boxes: at.boxes } : {}) };
     });
   };
 
@@ -99,22 +109,50 @@ export function createPptxMarkLocator(find: PptxFindController, host: PptxMarkHo
   return { locate, layout };
 }
 
+/** The point of the slide at `x`, `y` of the run's shape, as
+ * pptxRunFrameTransform turns the shape's frame about its centre. */
+function slidePoint(run: PptxTextRunInfo, x: number, y: number): { x: number; y: number } {
+  const turn = (dx: number, dy: number, degrees: number) => {
+    const angle = degrees * Math.PI / 180;
+    return [dx * Math.cos(angle) - dy * Math.sin(angle), dx * Math.sin(angle) + dy * Math.cos(angle)] as const;
+  };
+  const [along, across] = turn(x - run.shapeW / 2, y - run.shapeH / 2, run.textBodyRotation ?? 0);
+  const [dx, dy] = turn(run.shapeFlipH ? -along : along, run.shapeFlipV ? -across : across, run.rotation);
+  return { x: run.shapeX + run.shapeW / 2 + dx, y: run.shapeY + run.shapeH / 2 + dy };
+}
+
+type SliceRect = typeof sliceRect;
+
 /** The middle of the start of the marked text, in the coordinates of `runs`. */
 export function markStart(
   runs: readonly PptxTextRunInfo[], slices: readonly MatchRunSlice[],
-  measure: (font: string) => (text: string) => number,
+  measure: (font: string) => (text: string) => number, rectOf: SliceRect,
 ): { x: number; y: number } | undefined {
-  const [slice] = slices;
-  const run = slice && runs[slice.runIndex];
-  if (!run) return undefined;
-  const extent = sliceHorizontalExtent(run.text, slice.start, slice.end, measure(run.font));
-  // As pptxRunFrameTransform turns the frame about its centre.
-  const turn = (x: number, y: number, degrees: number) => {
-    const angle = degrees * Math.PI / 180;
-    return [x * Math.cos(angle) - y * Math.sin(angle), x * Math.sin(angle) + y * Math.cos(angle)] as const;
-  };
-  const [x, y] = turn(
-    run.inShapeX + extent.x - run.shapeW / 2, run.inShapeY + run.h / 2 - run.shapeH / 2, run.textBodyRotation ?? 0);
-  const [dx, dy] = turn(run.shapeFlipH ? -x : x, run.shapeFlipV ? -y : y, run.rotation);
-  return { x: run.shapeX + run.shapeW / 2 + dx, y: run.shapeY + run.shapeH / 2 + dy };
+  const run = runs[slices[0]?.runIndex];
+  const rect = run && rectOf(run, slices[0], measure);
+  return rect && slidePoint(run, run.inShapeX + rect.x, run.inShapeY + rect.y + rect.h / 2);
+}
+
+/** What find paints for the slices, as boxes in shares of the slide. */
+function markBoxes(
+  index: number, runs: readonly PptxTextRunInfo[], slices: readonly MatchRunSlice[],
+  measure: (font: string) => (text: string) => number, rectOf: SliceRect, width: number, height: number,
+): MarkBox[] {
+  return slices.flatMap((slice) => {
+    const run = runs[slice.runIndex];
+    const rect = rectOf(run, slice, measure);
+    if (!rect) return [];
+    // A cell that clips does so at its sides (createPptxRunFrame).
+    const inFrame = (x: number) => run.cellHorzOverflow === 'clip' ? Math.min(run.shapeW, Math.max(0, x)) : x;
+    const left = inFrame(run.inShapeX + rect.x);
+    const right = inFrame(run.inShapeX + rect.x + rect.w);
+    const top = run.inShapeY + rect.y;
+    const points = [left, right].flatMap((x) => [top, top + rect.h].map((y) => slidePoint(run, x, y)));
+    const share = (values: number[], whole: number) => values.map((value) => Math.min(1, Math.max(0, value / whole)));
+    const xs = share(points.map(({ x }) => x), width);
+    const ys = share(points.map(({ y }) => y), height);
+    const [x, y] = [Math.min(...xs), Math.min(...ys)];
+    const box = { index, x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+    return right > left && box.width > 0 && box.height > 0 ? [box] : [];
+  });
 }

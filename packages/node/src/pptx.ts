@@ -274,11 +274,13 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
     return this.paintSlide(canvas, slide, options);
   }
 
-  async toPdf({ factory, slides, signal }: {
+  async toPdf(options: {
     readonly factory: NodeCanvasFactory;
     readonly slides?: readonly number[];
     readonly signal?: AbortSignal;
   }): Promise<Uint8Array> {
+    // A call from plain JavaScript may pass nothing; the export names the missing factory.
+    const { factory, slides, signal } = options ?? ({} as typeof options);
     const checkSignals = (): void => {
       throwIfAborted(this.signal, ABORT_MESSAGE);
       throwIfAborted(signal, 'PPTX PDF export was aborted');

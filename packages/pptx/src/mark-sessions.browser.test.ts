@@ -110,6 +110,14 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
           { slideId: 257, shapeId: '2', quote: { text: 'Turned' } },
         ]);
         const before = {
+          off: [0, 1].map((index) => {
+            const slide = (host.querySelector('canvas') as HTMLCanvasElement).getBoundingClientRect();
+            const rects = session.getClientRects(index);
+            return Math.max(...results[index].boxes!.flatMap((box, at) => [
+              slide.x + box.x * slide.width - rects[at].x, slide.y + box.y * slide.height - rects[at].y,
+              box.width * slide.width - rects[at].width, box.height * slide.height - rects[at].height]).map(Math.abs));
+          }),
+          turned: results[3].boxes!,
           statuses: results.map(({ status, location }) => [status, location?.slide]),
           marks: [0, 1, 2].map((index) => list(session.getClientRects(index))),
           painted: list(painted().map((box) => box.getBoundingClientRect())),
@@ -133,12 +141,19 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
         const revealed = list(session.getClientRects(3));
+        const [turned] = before.turned;
+        const canvases = [...host.querySelectorAll('canvas')].map((element) => element.getBoundingClientRect());
+        const turnedOff = Math.min(...canvases.map((slide) => {
+          const [rect] = session.getClientRects(3);
+          return Math.max(...[slide.x + turned.x * slide.width - rect.x, slide.y + turned.y * slide.height - rect.y,
+            turned.width * slide.width - rect.width, turned.height * slide.height - rect.height].map(Math.abs));
+        }));
         const area = host.getBoundingClientRect();
         const inView = revealed.every(([x, y, w, h]) => y + h / 2 >= area.top && y + h / 2 < area.bottom
           && x + w / 2 >= area.left && x + w / 2 < area.right);
         const matches = (await viewer.findText('cell')).map(({ place }) => place);
         viewer.destroy();
-        return { words, wrapped, cells, ...before, zoom, revealed, inView, matches };
+        return { words, wrapped, cells, ...before, zoom, revealed, turnedOff, inView, matches };
       }, { name, mode, bytes: specimen() }));
     }
     const [main, worker] = modes;
@@ -164,6 +179,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     for (const share of main.zoom) for (const [index, value] of share.entries()) {
       expect(Math.abs(value - main.zoom[0][index])).toBeLessThanOrEqual(1);
     }
+    expect(Math.max(...main.off, main.turnedOff)).toBeLessThan(0.5);
     expect(main.revealed).toHaveLength(1);
     expect(main.inView).toBe(true);
     expect(main.matches).toHaveLength(2);

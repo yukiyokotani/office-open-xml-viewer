@@ -97,16 +97,9 @@ export function buildPptxHighlightLayer(
     for (const slice of match.slices) {
       const run = runs[slice.runIndex];
       if (!run) continue;
-      const measure = measureForFont(run.font);
-      const { x, width } = sliceHorizontalExtent(run.text, slice.start, slice.end, measure);
-      if (width <= 0) continue;
+      const rect = sliceRect(run, slice, measureForFont);
+      if (!rect) continue;
       const shape = shapeDiv(run);
-      // Upright digits lie across the line: the first one above the second.
-      const upright = (run as InternalTextRunInfo).__upright;
-      const across = upright ? run.h / measure(run.text) : 0;
-      const rect = upright
-        ? { x: 0, y: run.h - (x + width) * across, w: run.w, h: width * across }
-        : { x, y: 0, w: width, h: run.h };
       const box = ownerDocument.createElement('div');
       // Placed as a % of the shape frame (shapeW/shapeH), so the box scales with
       // the frame when the whole overlay is scaled down by external CSS.
@@ -120,4 +113,19 @@ export function buildPptxHighlightLayer(
       shape.div.appendChild(box);
     }
   }
+}
+
+/** What a slice of `run` covers, from the run's own corner; nothing when it has
+ * no width. */
+export function sliceRect(
+  run: PptxTextRunInfo, { start, end }: Pick<MatchRunSlice, 'start' | 'end'>,
+  measureForFont: (font: string) => (s: string) => number,
+): { x: number; y: number; w: number; h: number } | undefined {
+  const measure = measureForFont(run.font);
+  const { x, width } = sliceHorizontalExtent(run.text, start, end, measure);
+  if (width <= 0) return undefined;
+  if (!(run as InternalTextRunInfo).__upright) return { x, y: 0, w: width, h: run.h };
+  // Upright digits lie across the line: the first one above the second.
+  const across = run.h / measure(run.text);
+  return { x: 0, y: run.h - (x + width) * across, w: run.w, h: width * across };
 }

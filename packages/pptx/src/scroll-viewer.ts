@@ -35,7 +35,7 @@ import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/o
 import { createPptxMarkSession } from './mark-viewer';
 import type { PptxPlace } from './types';
 import { PptxFindController, type PptxFindSession, type PptxMatchLocation } from './find';
-import { buildPptxHighlightLayer } from './find-highlight-layer';
+import { buildPptxHighlightLayer, sliceRect } from './find-highlight-layer';
 import {
   createPptxCommentSelectionContext,
   pptxTextSelectionContext,
@@ -1413,7 +1413,7 @@ export class PptxScrollViewer implements ZoomableViewer {
         const { markStart } = await import('./mark-locator.js');
         if (!current()) return;
         const runs = this._find.slideRuns(unit) ?? [];
-        const point = markStart(runs, slices, (font) => this._highlights.measure(font));
+        const point = markStart(runs, slices, (font) => this._highlights.measure(font), sliceRect);
         const zoom = this._runsZoom(runs);
         if (point) this._navigation.scrollToPoint(this._positionOf(unit), point.x * zoom, point.y * zoom);
         else this.scrollToSlide(unit);

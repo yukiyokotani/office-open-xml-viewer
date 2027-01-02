@@ -137,6 +137,8 @@ describe.skipIf(!skia)('WD6 sectPr decorations — WASM parse boundary', () => {
     expect(ln.start).toBe(3);
     expect(ln.distance).toBeCloseTo(36, 6); // 720 twips ⇒ pt
     expect(ln.restart).toBe('continuous');
+    // countBy 0 numbers no line.
+    expect((await parse(`<w:lnNumType w:countBy="0" w:restart="newSection"/>`)).section.lineNumbering).toBeUndefined();
   });
 
   it('§17.6.23 vAlign round-trips to section.vAlign (default "top" ⇒ omitted)', async () => {

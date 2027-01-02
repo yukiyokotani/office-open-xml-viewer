@@ -1191,6 +1191,9 @@ export interface ReviewProjectionIndex {
    * text to stand in for content that is not laid out (a deletion). */
   readonly textRunIndex: ReadonlyMap<string, ReadonlySet<number>>;
   readonly completedSourceKeys: ReadonlySet<string>;
+  /** The paragraphs whose text is laid out to its end, also in a table that
+   * goes on. */
+  readonly endedSourceKeys: ReadonlySet<string>;
   /** The pages, in order, that hold laid-out runs of each paragraph source. */
   readonly sourcePages: ReadonlyMap<string, readonly number[]>;
   /** The runs that a paragraph crossing pages holds on more than one of
@@ -1315,7 +1318,8 @@ export function reviewProjectionIndexForDocument(
       continuing.delete(key);
     }
   }
-  for (const key of [...completedSourceKeys]) {
+  const endedSourceKeys = new Set(completedSourceKeys);
+  for (const key of endedSourceKeys) {
     const block = bodyBlock(key);
     if (block?.nested && block.index >= lastBodyBlock) completedSourceKeys.delete(key);
   }
@@ -1323,6 +1327,7 @@ export function reviewProjectionIndexForDocument(
     renderedRunIndex,
     textRunIndex,
     completedSourceKeys: locations?.endedParagraphs(completedSourceKeys) ?? completedSourceKeys,
+    endedSourceKeys: locations?.endedParagraphs(endedSourceKeys) ?? endedSourceKeys,
     sourcePages,
     splitRuns,
   });

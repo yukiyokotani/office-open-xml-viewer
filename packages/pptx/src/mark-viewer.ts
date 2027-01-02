@@ -3,10 +3,12 @@ import {
 } from '@silurus/ooxml-core/internal/find-controller';
 import type { MarkSession } from '@silurus/ooxml-core';
 import type { CanvasViewerErrorRouter } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
-import { buildPptxHighlightLayer } from './find-highlight-layer.js';
+import { buildPptxHighlightLayer, sliceRect } from './find-highlight-layer.js';
 import type { PptxFindController, PptxMatchLocation } from './find';
 import type { PptxMarkLocator } from './mark-locator';
-import type { PptxPresentation } from './presentation';
+import { textContainersOf } from './places.js';
+import { findPlacedElements, slidesOf, type PptxPresentation } from './presentation';
+import { subscribePptxLayout } from './presentation-layout-events.js';
 import type { PptxPlace } from './types';
 
 export interface PptxMarkHost {
@@ -22,6 +24,12 @@ export interface PptxMarkHost {
   reveal(at: LocatedPlace['units'][number], current: () => boolean): Promise<void>;
 }
 
+/** What mark-locator.ts uses of the viewer. That module is loaded with the first
+ * marks; if it imported these itself, the bundler would take their modules out
+ * of the entry's chunk into several shared ones. */
+const markAccess = { findPlacedElements, sliceRect, slidesOf, subscribePptxLayout, textContainersOf };
+export type PptxMarkAccess = typeof markAccess;
+
 /** The mark sessions that both PPTX viewers create. */
 export function createPptxMarkSession(
   find: PptxFindController, host: PptxMarkHost,
@@ -30,7 +38,7 @@ export function createPptxMarkSession(
   return createMarkSession<PptxPlace, PptxMatchLocation>(find, {
     ready: () => host.presentation() !== null,
     locate: async (places, first) => {
-      locator ??= (await import('./mark-locator.js')).createPptxMarkLocator(find, host);
+      locator ??= (await import('./mark-locator.js')).createPptxMarkLocator(find, host, markAccess);
       return host.presentation() ? locator.locate(places, first) : [];
     },
     location: (slide) => ({ slide }),
