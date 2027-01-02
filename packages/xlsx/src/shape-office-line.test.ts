@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PT_TO_PX } from '@silurus/ooxml-core';
-import { bindXlsxCanvasFonts, drawShapeText } from './renderer.js';
+import { bindXlsxCanvasFonts } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
 import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
 import {
   canvasShapeFontBoxProbe, excelShapeSpacing, shapeRunLineRatios, type ShapeFontBoxProbe,

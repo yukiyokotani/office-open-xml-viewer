@@ -11,13 +11,9 @@ import type {
   ViewportRange,
   Worksheet,
 } from './types.js';
-import {
-  HEADER_H,
-  HEADER_W,
-  getGridGeometryForWorksheet,
-  hitSpreadsheetShapeStroke,
-  sheetAnchoredRectX,
-} from './renderer.js';
+import { HEADER_H, HEADER_W, getGridGeometryForWorksheet } from './renderer.js';
+import { hitSpreadsheetShapeStroke } from './render/shape.js';
+import { sheetAnchoredRectX } from './render/sheet-position.js';
 import type { CellAnchorSizeFacts } from './internal/cell-anchor-geometry.js';
 import { resolveWorksheetAnchorRect } from './internal/initial-anchor-sizes.js';
 import { drawingPanes, type DrawingPane } from './internal/drawing-panes.js';

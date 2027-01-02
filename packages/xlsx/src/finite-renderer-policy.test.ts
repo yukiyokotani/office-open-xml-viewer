@@ -5,7 +5,7 @@ import {
 } from './internal/worksheet-policy.js';
 import { describe, expect, it } from 'vitest';
 import { OoxmlResourceLimitError } from '@silurus/ooxml-core';
-import { getSheetRenderCache, inheritSheetRenderCache } from './renderer.js';
+import { getSheetRenderCache, inheritSheetRenderCache } from './render/sheet-render-cache.js';
 import { bindWorksheetPolicy, getWorksheetPolicy } from './worksheet-policy-context.js';
 import { createSheetViewModel } from './internal/sheet-viewer-runtime.js';
 import { createSizeOverriddenWorksheet } from './worker-protocol.js';
