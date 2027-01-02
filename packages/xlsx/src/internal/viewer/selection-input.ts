@@ -12,6 +12,7 @@ import {
 } from '../../renderer.js';
 import { formatA1 } from '../../a1.js';
 import { GridGeometry, MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
+import { mergedCellAt } from '../merged-cells.js';
 import type { OutlineAxis } from '../../outline.js';
 import type { SelectionController } from '../sheet-viewer-runtime.js';
 import type { CanvasSurface } from '../sheet-surface.js';
@@ -661,9 +662,7 @@ export class SelectionInput {
       const row = hit?.kind === 'row'
         ? hit.row
         : this.host.cellAt(pointerX, pointerY, viewport)?.row;
-      if (!row || row === this.activeCell?.row) return false;
-      this.host.selection.extend({ row, col: 1 });
-      return true;
+      return row ? this.host.selection.extend({ row, col: 1 }) : false;
     }
 
     if (this.selectionMode === 'cols') {
@@ -671,17 +670,11 @@ export class SelectionInput {
       const col = hit?.kind === 'col'
         ? hit.col
         : this.host.cellAt(pointerX, pointerY, viewport)?.col;
-      if (!col || col === this.activeCell?.col) return false;
-      this.host.selection.extend({ row: 1, col });
-      return true;
+      return col ? this.host.selection.extend({ row: 1, col }) : false;
     }
 
     const cell = this.host.cellAt(pointerX, pointerY, viewport);
-    if (!cell || (cell.row === this.activeCell?.row && cell.col === this.activeCell?.col)) {
-      return false;
-    }
-    this.host.selection.extend(cell);
-    return true;
+    return cell ? this.host.selection.extend(cell) : false;
   }
 
   private selectionAutoScrollSpeed(): { x: number; y: number } {
@@ -1201,9 +1194,11 @@ export class SelectionInput {
           : e.key === 'ArrowRight'
             ? (this.host.isRtl() ? -1 : 1)
             : 0;
-        const next = current ? {
-          row: Math.max(1, Math.min(MAX_WORKSHEET_ROW, current.row + rowDelta)),
-          col: Math.max(1, Math.min(MAX_WORKSHEET_COL, current.col + colDelta)),
+        // From the edge of a merged cell, which is left in one step.
+        const from = current && mergedCellAt(current.row, current.col, this.host.worksheet()?.mergeCells);
+        const next = from ? {
+          row: Math.max(1, Math.min(MAX_WORKSHEET_ROW, (rowDelta > 0 ? from.bottom : from.top) + rowDelta)),
+          col: Math.max(1, Math.min(MAX_WORKSHEET_COL, (colDelta > 0 ? from.right : from.left) + colDelta)),
         } : { row: 1, col: 1 };
         e.preventDefault();
         this.host.hideCommentPopup();
@@ -1211,7 +1206,8 @@ export class SelectionInput {
         this.host.setSelection(ref);
         // Selection already schedules the paint. Reuse the ordinary viewport
         // geometry without starting a second immediate render for every key.
-        this.host.scrollCellIntoView(next.row, next.col);
+        const active = this.activeCell ?? next;
+        this.host.scrollCellIntoView(active.row, active.col);
         this.host.updateSelectionOverlay();
         this.host.updateFindOverlay();
         this.host.emitViewportChange();

@@ -82,7 +82,8 @@ import {
 } from './internal/viewer/comment-popup.js';
 import type { OutlineAxis } from './outline.js';
 import { GridGeometry, MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW, type GridAxisGeometry } from './internal/grid-geometry.js';
-import { visiblePanes, type AxisPane, type CellBounds } from './internal/viewer/area-fragments.js';
+import { visiblePanes, type AxisPane } from './internal/viewer/area-fragments.js';
+import { mergedCellAt, type CellBounds } from './internal/merged-cells.js';
 import {
   SheetAcquisition,
   SheetRenderDispatcher,
@@ -602,7 +603,7 @@ class XlsxViewerEngine implements ZoomableViewer {
   } | null = null;
 
   // Selection state
-  private readonly selectionController = new SelectionController();
+  private readonly selectionController = new SelectionController(() => this.currentWorksheet?.mergeCells);
   /** onSelectionStateChange / onSelectionContextChange delivery. */
   private readonly notifier: SelectionNotifier;
   /** Bounded range-context extraction for getSelectionContext(). */
@@ -770,7 +771,7 @@ class XlsxViewerEngine implements ZoomableViewer {
       scale: () => this.viewport.scale,
       isRtl: () => this.isRtl,
       isDestroyed: () => this._destroyed,
-      cellRect: (row, col) => this._cellRect(row, col),
+      cellRect: (row, col) => this._mergedCellRect(row, col),
       screenX: (x, w) => this.screenX(x, w),
     });
     this.outlineGutter = new OutlineGutter({
@@ -1947,6 +1948,14 @@ class XlsxViewerEngine implements ZoomableViewer {
     });
   }
 
+  /** The bounds of a cell with those it is merged with. */
+  private _mergedCellRect(row: number, col: number): ReturnType<XlsxViewerEngine['_cellRect']> {
+    const { top, left, bottom, right } = mergedCellAt(row, col, this.currentWorksheet?.mergeCells);
+    const from = this._cellRect(top, left);
+    const to = this._cellRect(bottom, right);
+    return from && to && { x: from.x, y: from.y, w: to.x + to.w - from.x, h: to.y + to.h - from.y };
+  }
+
   /** Return one cell's viewport-relative CSS-pixel bounds. This is the forward
    * geometry primitive for application-owned comment or annotation overlays.
    * In worker mode these bounds follow the last presented frame while
@@ -2039,7 +2048,9 @@ class XlsxViewerEngine implements ZoomableViewer {
   /**
    * Set an A1 area (`B2:D5`, `2:4`, `B:D`), a complete canonical state, or
    * `null`. A string describes selection geometry only; its normalized
-   * upper-left cell becomes ActiveCell and the Shift-extension anchor.
+   * upper-left cell becomes ActiveCell and the Shift-extension anchor. As in
+   * Excel, a range widens until it cuts no merged cell, and the first cell of a
+   * merged one stands for it.
    */
   setSelection(input: XlsxSelectionInput): void {
     if (this._destroyed) throw new Error('XlsxViewer has been destroyed');
@@ -2081,10 +2092,8 @@ class XlsxViewerEngine implements ZoomableViewer {
 
   private commitSelection(next: XlsxSelectionState | null): void {
     this.setElementContext(null);
-    const current = this.selectionState;
-    if (selectionStatesEqual(current, next)) return;
+    if (!this.selectionController.setState(next)) return;
     this.hideValidationPanel();
-    this.selectionController.setState(next);
     this.updateSelectionOverlay();
     if (this.wb) this.scheduleRender();
     this.emitSelectionChange();

@@ -165,9 +165,9 @@ describe.each(['XlsxViewer', 'XlsxSheetViewer'] as const)('mark sessions in %s',
     const [match] = await viewer.findText('beta');
     expect(match.place).toEqual(at('A1'));
     viewer.clearFind();
-    viewer.setSelection('B2:C3');
+    viewer.setSelection('B2:D5');
     const context = viewer.getSelectionContext();
-    expect(context).toMatchObject({ kind: 'range', places: [at('B2:C3')] });
+    expect(context).toMatchObject({ kind: 'range', places: [at('B2:D5')] });
     const session = viewer.createMarkSession();
     await session.show([match.place!, ...(context as XlsxRangeSelectionContext).places]);
     expect(boxes()).toEqual(['plain', 'plain']);

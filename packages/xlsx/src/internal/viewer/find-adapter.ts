@@ -12,7 +12,8 @@ import {
 } from '../../find.js';
 import type { XlsxPlace } from '../../selection.js';
 import type { SheetOverlayHost } from '../sheet-surface.js';
-import { areaFragments, visiblePanes, type CellBounds, type CellRect } from './area-fragments.js';
+import type { CellBounds } from '../merged-cells.js';
+import { areaFragments, visiblePanes, type CellRect } from './area-fragments.js';
 import { createXlsxMarkSession } from './marks.js';
 
 const DEFAULT_FIND_HIGHLIGHT = 'color-mix(in srgb, #ffb300 8%, transparent)';

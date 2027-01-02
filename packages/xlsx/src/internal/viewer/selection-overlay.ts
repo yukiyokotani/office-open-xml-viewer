@@ -1,5 +1,6 @@
 import type { Worksheet } from '../../types.js';
 import type { XlsxElementContext, XlsxSelectionState } from '../../selection.js';
+import { mergedCellAt } from '../merged-cells.js';
 import { areaFragments, visiblePanes, type CellRect } from './area-fragments.js';
 import { projectXlsxElementContext, type XlsxElementHitViewport } from '../../element-context.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
@@ -229,7 +230,9 @@ export class SelectionOverlay {
       svg.style.cssText =
         'position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;';
       const isMultipleAreaSelection = state.areas.length > 1;
-      const activeRect = this.host.cellRect(state.activeCell.row, state.activeCell.col);
+      const activeParts = areaFragments(
+        mergedCellAt(state.activeCell.row, state.activeCell.col, ws.mergeCells), panes,
+        (row, col) => this.host.cellRect(row, col));
       const maskId = `xlsx-selection-mask-${++selectionMaskSequence}`;
       const defs = this.host.ownerDocument.createElementNS(svgNamespace, 'defs');
       const mask = this.host.ownerDocument.createElementNS(svgNamespace, 'mask');
@@ -247,22 +250,15 @@ export class SelectionOverlay {
       // Excel leaves ActiveCell unshaded so it remains distinct from the
       // selected cells. ActiveCell stays at the drag origin; only the Area's
       // opposite corner changes during extension.
-      if (activeRect) {
-        for (const yp of yPanes) for (const xp of xPanes) {
-          const clippedX = Math.max(activeRect.x, xp.start);
-          const clippedY = Math.max(activeRect.y, yp.start);
-          const clippedX2 = Math.min(activeRect.x + activeRect.w, xp.end);
-          const clippedY2 = Math.min(activeRect.y + activeRect.h, yp.end);
-          if (clippedX2 <= clippedX || clippedY2 <= clippedY) continue;
-          const cutout = this.host.ownerDocument.createElementNS(svgNamespace, 'rect');
-          cutout.setAttribute('data-xlsx-active-cell-cutout', '');
-          cutout.setAttribute('x', String(this.host.screenX(clippedX, clippedX2 - clippedX)));
-          cutout.setAttribute('y', String(clippedY));
-          cutout.setAttribute('width', String(clippedX2 - clippedX));
-          cutout.setAttribute('height', String(clippedY2 - clippedY));
-          cutout.setAttribute('fill', '#000');
-          mask.appendChild(cutout);
-        }
+      for (const { x, y, x2, y2 } of activeParts) {
+        const cutout = this.host.ownerDocument.createElementNS(svgNamespace, 'rect');
+        cutout.setAttribute('data-xlsx-active-cell-cutout', '');
+        cutout.setAttribute('x', String(this.host.screenX(x, x2 - x)));
+        cutout.setAttribute('y', String(y));
+        cutout.setAttribute('width', String(x2 - x));
+        cutout.setAttribute('height', String(y2 - y));
+        cutout.setAttribute('fill', '#000');
+        mask.appendChild(cutout);
       }
       defs.appendChild(mask);
       svg.appendChild(defs);
@@ -288,19 +284,14 @@ export class SelectionOverlay {
         boundary.setAttribute('stroke-linejoin', 'miter');
         svg.appendChild(boundary);
       }
-      if (activeRect && isMultipleAreaSelection) {
-        for (const yp of yPanes) for (const xp of xPanes) {
-          const clippedX = Math.max(activeRect.x, xp.start);
-          const clippedY = Math.max(activeRect.y, yp.start);
-          const clippedX2 = Math.min(activeRect.x + activeRect.w, xp.end);
-          const clippedY2 = Math.min(activeRect.y + activeRect.h, yp.end);
-          if (clippedX2 <= clippedX || clippedY2 <= clippedY) continue;
+      if (isMultipleAreaSelection) {
+        for (const { x, y, x2, y2 } of activeParts) {
           const focus = this.host.ownerDocument.createElementNS(svgNamespace, 'rect');
           focus.setAttribute('data-xlsx-active-cell-border', '');
-          focus.setAttribute('x', String(this.host.screenX(clippedX, clippedX2 - clippedX)));
-          focus.setAttribute('y', String(clippedY));
-          focus.setAttribute('width', String(clippedX2 - clippedX));
-          focus.setAttribute('height', String(clippedY2 - clippedY));
+          focus.setAttribute('x', String(this.host.screenX(x, x2 - x)));
+          focus.setAttribute('y', String(y));
+          focus.setAttribute('width', String(x2 - x));
+          focus.setAttribute('height', String(y2 - y));
           focus.setAttribute('fill', 'none');
           focus.setAttribute('stroke', selectionColor);
           focus.setAttribute('stroke-width', '1');
