@@ -600,6 +600,39 @@ describe('applyExtrusion (side-wall sweep, §20.1.5.12)', () => {
     expect(ctx.data[face + 2]).toBe(200);
   });
 
+  it.each([[17, 0], [0, -13], [-21, 18], [9.4, 30.2], [-25, -25]])('covers what a walk back from each pixel finds (%d, %d)', (dx, dy) => {
+    const W = 60;
+    const H = 60;
+    const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H
+      && ((x - 30) ** 2 + (y - 30) ** 2 < 90 || (x === 12 && y % 3 === 0));
+    const ctx = fakeCtx(W, H, (x, y) => (inside(x, y) ? [10, 20, 200, 90] : [0, 0, 0, 0]));
+    applyExtrusion(ctx, { offsetX: dx, offsetY: dy, rgb: [50, 50, 50] });
+    const steps = Math.ceil(Math.hypot(dx, dy));
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let wall = false;
+      for (let s = 1; s <= steps; s++) {
+        wall ||= inside(Math.round(x - (dx * s) / steps), Math.round(y - (dy * s) / steps));
+      }
+      expect(ctx.data[(y * W + x) * 4 + 3]).toBe(inside(x, y) ? 90 : wall ? 255 : 0);
+    }
+  });
+
+  it('sweeps a deep extrusion over a large canvas', () => {
+    const W = 1500;
+    const H = 1500;
+    const ctx = fakeCtx(W, H, (x, y) => (x < 300 && y < 300 ? [10, 20, 200, 255] : [0, 0, 0, 0]));
+    applyExtrusion(ctx, { offsetX: 1200, offsetY: 1200, rgb: [50, 50, 50] });
+    expect(ctx.data[(1400 * W + 1400) * 4 + 3]).toBe(255);
+  });
+
+  it('shades a bevel far wider than its shape', () => {
+    const ctx = fakeCtx(40, 40, (x, y) => (x > 5 && x < 35 && y > 5 && y < 35 ? [90, 90, 90, 255] : [0, 0, 0, 0]));
+    applyBevelShading(ctx, {
+      widthPx: 1e9, heightPx: 4, prst: 'circle', material: 'matte', light: lightDirFromRig('threePt', 't'),
+    });
+    expect(ctx.data[(20 * 40 + 20) * 4 + 3]).toBe(255);
+  });
+
   it('is a no-op for a sub-pixel offset (face-on camera)', () => {
     const W = 10;
     const H = 10;
