@@ -201,7 +201,7 @@ describe('private parser diagnostic mapping', () => {
     ));
 
     // A code without its own Rust part constant is a WordprocessingML
-    // document-part fact (parser/src/parser.rs DOCUMENT_PART).
+    // document-part fact (parser/src/parser/diagnostics.rs DOCUMENT_PART).
     const rustParts: Record<string, string> = Object.fromEntries(
       [...rustDiagnosticTypes.matchAll(
         /pub const PARSE_DIAGNOSTIC_PART_([A-Z_]+):\s*&str\s*=\s*"([^"]+)";/g,
