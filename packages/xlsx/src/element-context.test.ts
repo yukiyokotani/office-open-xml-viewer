@@ -146,6 +146,42 @@ describe('XLSX shape hit testing', () => {
     expect(hit(ws, 120, 60)).toBe('shape');
     expect(hit(ws, 175, 60)).toBeUndefined();
   });
+
+  // The frame spans (70, 32) to (270, 232), over the chart and the picture.
+  describe.each([[0], [6]])('a frame without fill and text, with %i frozen rows and columns', (freeze) => {
+    const below = () => {
+      const { charts, images } = worksheet();
+      return { charts: [{ ...charts[0], zOrder: 1 }], images: [{ ...images[0], zOrder: 1 }] };
+    };
+    const frame = (shape: Partial<ShapeInfo> = {}, drawings: Partial<Worksheet> = {}) => Object.assign(
+      shapeWorksheet({ geom: { type: 'preset', name: 'rect' }, zOrder: 9, ...shape }, 200, 200), drawings);
+    const hitFrame = (ws: Worksheet, x: number, y: number) => hitTestXlsxElementContext(ws, 0, { x, y }, {
+      ...viewport, viewport: { ...viewport.viewport, row: freeze + 1, col: freeze + 1 },
+      freezeRows: freeze, freezeCols: freeze,
+    })?.elementType;
+
+    it('leaves a click inside it to what lies below', () => {
+      const { charts, images } = below();
+      expect(hitFrame(frame({}, { charts }), 100, 80)).toBe('chart');
+      expect(hitFrame(frame({}, { images }), 100, 80)).toBe('image');
+      expect(hitFrame(frame(), 100, 80)).toBeUndefined();
+      expect(hitFrame(frame({ geom: { type: 'preset', name: 'ellipse' } }, { charts }), 100, 80)).toBe('chart');
+      expect(hitFrame(frame({ strokeColor: undefined }, { charts }), 100, 80)).toBe('chart');
+      expect(hitFrame(frame({}, { charts }), 72, 80)).toBe('shape');
+    });
+
+    it('is hit inside once it has a fill, text or a picture', () => {
+      const run = { type: 'text', text: 'Note' };
+      const text = (value: string) => ({ paragraphs: [{ runs: [{ ...run, text: value }] }] }) as unknown as ShapeInfo['text'];
+      const { charts } = below();
+      expect(hitFrame(frame({ fillColor: '#ffffff' }, { charts }), 100, 80)).toBe('shape');
+      expect(hitFrame(frame({ text: text('Note') }, { charts }), 100, 80)).toBe('shape');
+      expect(hitFrame(frame({ text: text(' ') }, { charts }), 100, 80)).toBe('chart');
+      expect(hitFrame(frame({
+        geom: { type: 'image', imagePath: 'a.png', mimeType: 'image/png' } as ShapeInfo['geom'],
+      }, { charts }), 100, 80)).toBe('shape');
+    });
+  });
 });
 
 it('uses the connector box when a scratch canvas is unavailable', async () => {
@@ -200,7 +236,7 @@ describe('hitTestXlsxElementContext', () => {
     [['chart', 'shape'], 'shape'],
     [['chart', undefined, 'image'], 'shape'],
   ] as const)('returns the drawing painted last of %j', (order, top) => {
-    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'rect' } }, 200, 200);
+    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'rect' }, fillColor: '#ffffff' }, 200, 200);
     const all = worksheet();
     const zOrder = (kind: 'image' | 'shape' | 'chart') => order.indexOf(kind as never) + 1 || undefined;
     if (order.includes('image' as never)) ws.images = [{ ...all.images[0], zOrder: zOrder('image') }];
@@ -215,7 +251,8 @@ describe('hitTestXlsxElementContext', () => {
   });
 
   it('returns the shape painted last of two groups', () => {
-    const ws = shapeWorksheet({ geom: { type: 'preset', name: 'rect' }, zOrder: 2 }, 200, 200);
+    const ws = shapeWorksheet(
+      { geom: { type: 'preset', name: 'rect' }, fillColor: '#ffffff', zOrder: 2 }, 200, 200);
     ws.shapeGroups!.push({ ...ws.shapeGroups![0], shapes: [{ ...ws.shapeGroups![0].shapes[0], zOrder: 1 }] });
     expect(hitTestXlsxElementContext(ws, 0, { x: 100, y: 80 }, viewport)).toMatchObject({ elementIndex: 0 });
   });

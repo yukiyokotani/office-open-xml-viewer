@@ -305,6 +305,18 @@ function hitChart(
 
 let strokeHitContext: CanvasRenderingContext2D | undefined;
 
+/** Whether a shape shows nothing but its line: a connector, or an outline
+ * without fill and text. What lies inside it is seen, so a click there is for
+ * that. */
+function isOutlineOnly(shape: ShapeInfo): boolean {
+  const { geom } = shape;
+  const name = geom.type === 'preset' ? geom.name.toLowerCase() : '';
+  if (shape.isConnector || CONNECTOR_PRESETS.has(name) || name === 'lineinv') return true;
+  return geom.type !== 'image' && !shape.fill && !shape.fillColor
+    && !shape.text?.paragraphs.some(({ runs }) => runs.some((run) => run.type === 'math'
+      || (run.type === 'text' && run.text.trim() !== '')));
+}
+
 function hitShape(
   worksheet: Worksheet,
   sheetIndex: number,
@@ -322,9 +334,7 @@ function hitShape(
     height: shape.h * rect.height,
   };
   const local = inverseImageTransformPoint(point, shapeRect, shape.rot, shape.flipH, shape.flipV);
-  const geom = shape.geom;
-  const name = geom.type === 'preset' ? geom.name.toLowerCase() : '';
-  if (shape.isConnector || CONNECTOR_PRESETS.has(name) || name === 'lineinv') {
+  if (isOutlineOnly(shape)) {
     if (!shape.strokeColor || !(shape.strokeWidth > 0)) return null;
     strokeHitContext ??= (createAuxCanvas(1, 1)?.getContext('2d') ?? undefined) as CanvasRenderingContext2D | undefined;
     const hit = strokeHitContext
