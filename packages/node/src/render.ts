@@ -359,8 +359,9 @@ export async function renderSlideNode(
 }
 
 /**
- * The body of {@link renderSlideNode}. With `exactSize` the slide is painted at
- * exactly its size, which a PDF page needs, not at the nearest whole pixels.
+ * The body of {@link renderSlideNode}. `vectorGrid` is for a page of a PDF
+ * file: the slide is painted at exactly its size, not at the nearest whole
+ * pixels, with lines aligned to this many steps per point.
  *
  * @internal
  */
@@ -369,7 +370,7 @@ export async function paintSlideNode(
   presentation: Presentation,
   slideIndex: number,
   opts: NonNullable<Parameters<typeof renderSlideNode>[3]>,
-  exactSize = false,
+  vectorGrid?: number,
 ): Promise<void> {
   const cjkFallback = resolveCjkFallback(opts.cjkFallback);
   const regionalFormat = resolveRegionalFormat(opts.regionalFormat);
@@ -417,7 +418,7 @@ export async function paintSlideNode(
         // inject another source; text/shape-only rendering uses an empty Blob.
         fetchImage,
         skipMediaControls: true,
-        ...(exactSize ? { exactSize: true } : {}),
+        ...(vectorGrid ? { vectorGrid } : {}),
         ...(opts.math ? { math: opts.math } : {}),
         // Symbol colour probes draw on the caller's own canvas backend.
         ...(opts.factory ? { createCanvas: (w: number, h: number) => opts.factory!.createCanvas(w, h) } : {}),

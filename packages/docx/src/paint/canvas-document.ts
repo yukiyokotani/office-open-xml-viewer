@@ -70,6 +70,7 @@ export interface CanvasDocumentPaintOptions<TTextRun> {
   readonly validatedTargetContext?: PaintCanvas2D;
   readonly width?: number;
   readonly dpr?: number;
+  readonly vectorGrid?: number;
   readonly defaultTextColor?: string;
   readonly fetchImage?: DocxFetchImage;
   readonly svgDecoder?: import('@silurus/ooxml-core').SvgBlobDecoder;
@@ -687,7 +688,8 @@ async function renderSelectedDocumentPageLeased<TTextRun>(
       paintLayoutPageContent(page, {
         ctx: context,
         scale,
-        dpr: effectiveDpr,
+        dpr: options.vectorGrid ?? effectiveDpr,
+        bitmapDpr: options.vectorGrid && effectiveDpr,
         resources,
         documentDefaultTextColor: options.defaultTextColor ?? '#000000',
         defaultTextColor: options.defaultTextColor ?? '#000000',

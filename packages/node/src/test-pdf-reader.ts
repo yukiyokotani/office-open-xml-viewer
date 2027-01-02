@@ -10,6 +10,8 @@ export interface ReadPdfPage {
   readonly content: string;
   /** Text in drawing order, decoded through the fonts' `/ToUnicode` maps. */
   readonly text: string;
+  /** Line widths by the name of the graphics state that sets them. */
+  readonly lineWidths: ReadonlyMap<string, number>;
 }
 
 /**
@@ -88,6 +90,11 @@ export function readPdf(file: Uint8Array): ReadPdfPage[] {
       return;
     }
     const fonts = new Map([...body.matchAll(/\/F(\d+) (\d+) 0 R/g)].map(([, name, font]) => [name!, unicode(Number(font))]));
+    const lineWidths = new Map<string, number>();
+    for (const [, name, state] of body.matchAll(/\/(G\d+) (\d+) 0 R/g)) {
+      const width = /\/LW ([\d.]+)/.exec(dictionary(Number(state)));
+      if (width) lineWidths.set(name!, Number(width[1]));
+    }
     const content = stream(Number(/\/Contents (\d+) 0 R/.exec(body)![1]));
     let font: PdfFont | undefined;
     let text = '';
@@ -101,6 +108,7 @@ export function readPdf(file: Uint8Array): ReadPdfPage[] {
       box: /\/MediaBox \[([^\]]*)\]/.exec(body)![1]!.trim().split(/\s+/).map(Number),
       content,
       text,
+      lineWidths,
     });
   };
   walk(Number(/\/Pages (\d+) 0 R/.exec(dictionary(root!))![1]));

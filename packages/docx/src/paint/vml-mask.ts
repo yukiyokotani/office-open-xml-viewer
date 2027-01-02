@@ -10,7 +10,7 @@ export function paintVmlRasterPass(
 ): void {
   if (!(bounds.widthPt > 0 && bounds.heightPt > 0)) return;
   const scale = Math.min(
-    context.scale * context.dpr,
+    context.scale * (context.bitmapDpr ?? context.dpr),
     2048 / Math.max(bounds.widthPt, bounds.heightPt),
   );
   const canvas = createAuxCanvas(bounds.widthPt * scale, bounds.heightPt * scale);

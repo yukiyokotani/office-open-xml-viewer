@@ -6,7 +6,7 @@ import { openPptxPresentation, type OpenPptxPresentationOptions } from './pptx.t
 import type { NodeCanvasFactory, NodeCanvasLike } from './render.ts';
 import { loadSkiaForTests } from './test-imports.ts';
 import { minimalDocx, storedZip } from './test-ooxml-package.ts';
-import { readPdf } from './test-pdf-reader.ts';
+import { readPdf, type ReadPdfPage } from './test-pdf-reader.ts';
 
 const skia = await loadSkiaForTests();
 type SkiaCanvas = InstanceType<typeof import('skia-canvas').Canvas>;
@@ -47,10 +47,10 @@ const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships
 const shape = (x: number, y: number, cx: number, cy: number, fill: string, text = '', rot = 0) =>
   `<p:sp><p:nvSpPr><p:cNvPr id="2" name="s"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm rot="${rot}"><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${fill}"/></a:solidFill></p:spPr>`
   + `<p:txBody><a:bodyPr/><a:p>${text && `<a:r><a:rPr sz="1800"/><a:t>${text}</a:t></a:r>`}</a:p></p:txBody></p:sp>`;
-function pptx(
+function pptxFiles(
   slides: readonly { text?: string; hidden?: boolean; shapes?: string }[],
   size: readonly [number, number] = [9144000, 5143500],
-): Uint8Array {
+): Record<string, string> {
   const files: Record<string, string> = {
     '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>${slides.map((_, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`).join('')}</Types>`,
     '_rels/.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
@@ -60,8 +60,9 @@ function pptx(
   slides.forEach(({ text, hidden, shapes }, i) => {
     files[`ppt/slides/slide${i + 1}.xml`] = `<p:sld ${NS}${hidden ? ' show="0"' : ''}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${shapes ?? shape(914400, 914400, 4572000, 914400, 'FFFFFF', text)}</p:spTree></p:cSld></p:sld>`;
   });
-  return storedZip(files);
+  return files;
 }
+const pptx = (...deck: Parameters<typeof pptxFiles>) => storedZip(pptxFiles(...deck));
 
 const THREE = [{ text: 'One' }, { text: 'Two', w: 16838, h: 11906 }, { text: 'Three', w: 8391, h: 11906 }];
 const openDocx = (bytes: Uint8Array, options: Partial<OpenDocxDocumentOptions> = {}) =>
@@ -70,7 +71,45 @@ const openPptx = (bytes: Uint8Array, options: OpenPptxPresentationOptions = {}) 
 const texts = (pdf: Uint8Array) => readPdf(pdf).map((page) => page.text);
 const sizes = (pdf: Uint8Array) => readPdf(pdf).map(({ box }) => [box[2]! - box[0]!, box[3]! - box[1]!].map((v) => Number(v.toFixed(3))));
 
-afterEach(() => { vi.restoreAllMocks(); });
+/** Every rectangle of a page that is filled in `rgb` or that a line in it covers: x, y, width, height. */
+function marks({ content, lineWidths }: ReadPdfPage, rgb: string): number[][] {
+  const found: number[][] = [];
+  const colors = { fill: '', stroke: '' };
+  let width = 1;
+  let path: number[][] = [];
+  const number = (value: number) => Number(value.toFixed(3));
+  for (const line of content.split('\n')) {
+    const color = / RG (.*) rg$/.exec(line);
+    if (color) colors.fill = colors.stroke = color[1]!;
+    const values = line.split(' ').slice(0, -1).map(Number);
+    if (line.endsWith(' gs')) width = lineWidths.get(line.slice(1, -3)) ?? width;
+    else if (line.endsWith(' m')) path = [values];
+    else if (line.endsWith(' re') || line.endsWith(' l')) path.push(values);
+    else if (line === 'f' || line === 'S') {
+      if (line === 'f' && colors.fill === rgb && path.length === 1) found.push(path[0]!.map(number));
+      if (line === 'S' && colors.stroke === rgb && path.length === 2) {
+        const [[x0, y0], [x1, y1]] = path as [[number, number], [number, number]];
+        const [dx, dy] = [x0 === x1 ? width : x1 - x0, y0 === y1 ? width : y1 - y0];
+        found.push([x0 === x1 ? x0 - width / 2 : x0, y0 === y1 ? y0 - width / 2 : y0, dx, dy].map(number));
+      }
+      path = [];
+    }
+  }
+  return found;
+}
+
+const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+/** Draws every equation as one triangle of 1 em above the baseline, in the markup of MathJax. */
+const math = {
+  loadMathJax: async () => undefined,
+  mathMLToSvg: async () => ({
+    svg: '<svg viewBox="0 -1000 1000 1000"><g stroke="currentColor" fill="currentColor" stroke-width="0" transform="scale(1,-1)"><path d="M0 0L1000 0L500 1000Z"/></g></svg>',
+    widthEm: 1, ascentEm: 1, descentEm: 0,
+  }),
+};
+const pictures = (pdf: Uint8Array) => [...Buffer.from(pdf).toString('latin1').matchAll(/\/Subtype \/Image[\s\S]*?\/Filter \/(\w+)|\/Filter \/(\w+)[^>]*?\/Subtype \/Image/g)].map((match) => match[1] ?? match[2]);
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe.skipIf(!skia)('DOCX toPdf()', () => {
   it('writes every page in order, with its exact size and its text', async () => {
@@ -207,6 +246,65 @@ describe.skipIf(!skia)('DOCX toPdf()', () => {
     expect(order).toEqual(['page', 'pdf']);
     await session.close();
   });
+
+  it('draws thin and double borders at their own width and place', async () => {
+    const rule = (val: string, sz: number, color: string) =>
+      `<w:p><w:pPr><w:pBdr><w:top w:val="${val}" w:sz="${sz}" w:space="1" w:color="${color}"/></w:pBdr></w:pPr><w:r><w:t>x</w:t></w:r></w:p>`;
+    const session = await openDocx(minimalDocx(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${W}"><w:body>${
+      rule('single', 2, 'FF0000')}${rule('double', 4, '00FF00')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="723" w:right="720" w:bottom="720" w:left="720" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`));
+    const [page] = readPdf(await session.toPdf());
+    const thin = marks(page!, '1 0 0');
+    expect(thin.map(([, , , height]) => height)).toEqual([0.25]);
+    const double = marks(page!, '0 1 0');
+    // sz 4 is 0.5 pt for each of the two lines and for the gap between them.
+    expect(double.map(([, , , height]) => height)).toEqual([0.5, 0.5]);
+    expect(double[1]![1]! - double[0]![1]!).toBeCloseTo(1, 3);
+    // Whole points would put every edge on n or n + 0.5.
+    expect([...thin, ...double].some(([, y]) => (y! * 2) % 1 !== 0)).toBe(true);
+    await session.close();
+  });
+
+  it('draws the line between columns 0.5 pt wide', async () => {
+    const session = await openDocx(minimalDocx(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${W}"><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:r><w:br w:type="column"/><w:t>b</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="0" w:footer="0" w:gutter="0"/><w:cols w:num="2" w:sep="1" w:space="720"/></w:sectPr></w:body></w:document>`));
+    const [page] = readPdf(await session.toPdf());
+    const lines = marks(page!, '0 0 0');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]![2]).toBe(0.5);
+    // The middle of the page, 297.65 pt, on the grid of 1/16 pt.
+    expect(Math.abs(lines[0]![0]! + 0.25 - 297.65)).toBeLessThanOrEqual(1 / 32 + 1e-3);
+    await session.close();
+  });
+
+  it('draws equations as shapes, not as pictures or hairlines', async () => {
+    vi.stubGlobal('Path2D', skia!.Path2D);
+    const session = await openDocx(minimalDocx(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${W}" xmlns:m="${M}"><w:body><w:p><m:oMath><m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r></m:oMath></w:p></w:body></w:document>`), { math });
+    const pdf = await session.toPdf();
+    expect(pictures(pdf)).toEqual([]);
+    expect(readPdf(pdf)[0]!.content).toMatch(/\n0 0 m\n1000 0 l\n500 1000 l\n0 0 l\nh\nf\n/);
+    expect(readPdf(pdf)[0]!.content).not.toMatch(/\n[SsBb]\n/);
+    await session.close();
+  });
+
+  it('draws the text of an equation in its place after a line number', async () => {
+    vi.stubGlobal('Path2D', skia!.Path2D);
+    const session = await openDocx(minimalDocx(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${W}" xmlns:m="${M}"><w:body><w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath><w:r><w:t>a</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="0" w:footer="0" w:gutter="0"/><w:lnNumType w:countBy="1"/></w:sectPr></w:body></w:document>`), {
+      math: {
+        ...math,
+        mathMLToSvg: async () => ({ ...await math.mathMLToSvg(), svg: '<svg viewBox="0 -1000 1000 1000"><g fill="currentColor"><text font-size="1000">E</text></g></svg>' }),
+      },
+    });
+    const [page] = readPdf(await session.toPdf());
+    expect(page!.text).toBe('1Ea');
+    // Line numbers are set right-aligned; the equation's text starts at its own 0.
+    expect(page!.content).toMatch(/\/F\d+ 1000 Tf\n1 0 0 -1 0 0 Tm\n/);
+    await session.close();
+  });
+
+  it.each([null, 1, '0'])('names the page list that is not an array: %j', async (pages) => {
+    const session = await openDocx(docx(THREE));
+    await expect(session.toPdf({ pages: pages as unknown as number[] })).rejects.toThrow('pages must be an array');
+    await session.close();
+  });
 });
 
 describe.skipIf(!skia)('PPTX toPdf()', () => {
@@ -270,6 +368,90 @@ describe.skipIf(!skia)('PPTX toPdf()', () => {
     edited.arm();
     await expect(session.toPdf({ factory: edited.factory, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
     await expect(session.toPdf({ factory })).rejects.toThrow('closed');
+  });
+
+  it('draws table borders at their own width and place', async () => {
+    const line = (side: string) => `<a:ln${side} w="9525"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln${side}>`;
+    const table = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="1273175" y="1273175"/><a:ext cx="2540000" cy="635000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblGrid><a:gridCol w="2540000"/></a:tblGrid><a:tr h="635000"><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr>${line('L')}${line('T')}</a:tcPr></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+    const session = await openPptx(pptx([{ shapes: table }]));
+    const [page] = readPdf(await session.toPdf({ factory }));
+    const lines = marks(page!, '1 0 0');
+    expect(lines).toHaveLength(2);
+    // 0.75 pt wide and centred on 100.25 pt, to the left and at the top.
+    for (const at of [0, 1]) expect(lines.some((mark) => mark[at] === 99.875 && mark[at + 2] === 0.75)).toBe(true);
+  });
+
+  it('draws equations as shapes, not as pictures or hairlines', async () => {
+    vi.stubGlobal('Path2D', skia!.Path2D);
+    const equation = `<a:r><a:rPr sz="1800"/><a:t>x</a:t></a:r><a14:m xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><m:oMath xmlns:m="${M}"><m:r><a:rPr sz="2000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><m:t>x</m:t></m:r></m:oMath></a14:m>`;
+    const session = await openPptx(pptx([{
+      shapes: shape(914400, 914400, 4572000, 914400, 'FFFFFF', 'TEXT').replace(/<a:r>.*<\/a:r>/, equation),
+    }]), { math });
+    const pdf = await session.toPdf({ factory });
+    expect(pictures(pdf)).toEqual([]);
+    expect(readPdf(pdf)[0]!.content).toMatch(/1 0 0 rg\n0 0 m\n1000 0 l\n500 1000 l\n0 0 l\nh\nf\n/);
+    expect(readPdf(pdf)[0]!.content).not.toMatch(/\n[SsBb]\n/);
+  });
+
+  it('draws underlines and strikes at their own place', async () => {
+    const session = await openPptx(pptx([{
+      shapes: shape(914400, 917575, 4572000, 914400, 'FFFFFF', 'TEXT').replace('<a:rPr sz="1800"/>', '<a:rPr sz="2400" u="sng" strike="sngStrike"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr>'),
+    }]));
+    const [page] = readPdf(await session.toPdf({ factory }));
+    // 1.2 pt is 19 steps of 1/16 pt, so the middle is half way between two of
+    // them. On whole points it would be at n + 0.5, which is on a step.
+    const middles = marks(page!, '1 0 0').map(([, y, , height]) => (y! + height! / 2) * 16);
+    expect(middles).toHaveLength(2);
+    for (const middle of middles) expect(Math.abs(middle % 1)).toBeCloseTo(0.5, 1);
+  });
+
+  it('keeps a PNG lossless and a JPEG as it is', async () => {
+    const canvas = new skia!.Canvas(64, 64);
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff'; context.fillRect(0, 0, 64, 64);
+    context.fillStyle = '#c00'; context.font = '12px sans-serif'; context.fillText('text', 4, 20);
+    const jpeg = await canvas.toBuffer('jpeg');
+    const file = (name: string, bytes: Uint8Array) => {
+      const files = pptxFiles([{ shapes: `<p:pic><p:nvPicPr><p:cNvPr id="2" name="p"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="2540000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>` }]);
+      return storedZip({
+        ...files,
+        '[Content_Types].xml': files['[Content_Types].xml']!.replace('<Default', '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default'),
+        'ppt/slides/_rels/slide1.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/image" Target="../media/${name}"/></Relationships>`,
+        [`ppt/media/${name}`]: bytes,
+      });
+    };
+    const png = await (await openPptx(file('a.png', await canvas.toBuffer('png')))).toPdf({ factory });
+    expect(pictures(png)).toEqual(['FlateDecode']);
+    const photo = await (await openPptx(file('a.jpeg', jpeg))).toPdf({ factory });
+    expect(pictures(photo)).toEqual(['DCTDecode']);
+    expect(Buffer.from(photo).includes(jpeg.subarray(-200))).toBe(true);
+  });
+
+  it('names what is wrong with its arguments and stays usable', async () => {
+    const session = await openPptx(pptx([{ text: 'A' }]));
+    await expect(session.toPdf({} as { factory: NodeCanvasFactory })).rejects.toThrow(new TypeError('PDF export needs a canvas factory'));
+    await expect(session.toPdf({ factory, slides: null as unknown as number[] })).rejects.toThrow('slides must be an array');
+    expect(texts(await session.toPdf({ factory }))).toEqual(['A']);
+  });
+
+  it('says that the session was closed during the export', async () => {
+    const edited = editedFactory((canvas) => {
+      const newPage = canvas.newPage.bind(canvas);
+      canvas.newPage = ((width: number, height: number) => {
+        void session.close();
+        return newPage(width, height);
+      }) as typeof canvas.newPage;
+    });
+    const session = await openPptx(pptx([{ text: 'A' }, { text: 'B' }]));
+    edited.arm();
+    await expect(session.toPdf({ factory: edited.factory })).rejects.toThrow('session is closed');
+    const reading = await openPptx(pptx([{ text: 'A' }, { text: 'B' }]));
+    const rejected = expect(reading.toPdf({ factory })).rejects.toThrow('session was closed');
+    // Past the import of the export's code: the pass has begun.
+    await import('./pdf.ts');
+    await Promise.resolve();
+    await reading.close();
+    await rejected;
   });
 
   it('refuses a slide that the renderer would scale down', async () => {

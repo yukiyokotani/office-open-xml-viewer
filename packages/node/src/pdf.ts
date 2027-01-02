@@ -5,8 +5,8 @@ import type { NodeCanvasContext2D, NodeCanvasFactory, NodeCanvasLike } from './r
  * The body of the sessions' `toPdf()`, loaded by the first call.
  *
  * The export draws every page with the ordinary renderer straight into one page
- * of a multi-page canvas, in points and at a device pixel ratio of 1, so text
- * and shapes stay vectors. The canvas package then writes the file, and
+ * of a multi-page canvas, in points and at a device pixel ratio of 1, so text,
+ * shapes and equations stay vectors. The canvas package then writes the file, and
  * {@link setPageSizes} puts the exact page sizes in.
  *
  * It imports nothing of the core package: that would move shared code of the
@@ -17,8 +17,17 @@ export interface PdfPageSize { readonly widthPt: number; readonly heightPt: numb
 
 type PdfCanvas = NodeCanvasLike & {
   newPage(width: number, height: number): NodeCanvasContext2D;
-  toBuffer(format: 'pdf'): Uint8Array | Promise<Uint8Array>;
+  toBuffer(format: 'pdf', options: { quality: number }): Uint8Array | Promise<Uint8Array>;
 };
+
+/**
+ * Private options of both renderers for a page of a PDF file. One unit of the
+ * page is a point, so the pixel ratio is 1, and a grid of whole pixels would
+ * widen thin borders to one point and move lines by up to half a point.
+ * Lines get a grid of 1/16 pt: no line of Office is thinner than 1/8 pt, and the
+ * canvas, its limits, its bitmaps and pattern fills do not depend on it.
+ */
+export const PDF_PAGE = { dpr: 1, vectorGrid: 16 } as const;
 
 /** `listed` is the call's own copy of the caller's indices. */
 function selection(listed: readonly number[] | undefined, count: number, unit: 'page' | 'slide'): readonly number[] {
@@ -26,6 +35,7 @@ function selection(listed: readonly number[] | undefined, count: number, unit: '
     if (count === 0) throw new RangeError(`PDF export has no ${unit} to write`);
     return Array.from({ length: count }, (_, index) => index);
   }
+  if (!Array.isArray(listed)) throw new RangeError(`PDF export: ${unit}s must be an array of ${unit} indices`);
   if (listed.length === 0) throw new RangeError(`PDF export needs at least one ${unit} index`);
   listed.forEach((index, at) => {
     if (!Number.isInteger(index) || index < 0 || index >= count) {
@@ -47,6 +57,7 @@ class PdfRecorder {
   /** The canvas itself is the probe. Its context is not asked for, which would
    * begin a first page beside those of `newPage()`. */
   static open(factory: NodeCanvasFactory): PdfRecorder {
+    if (typeof factory?.createCanvas !== 'function') throw new TypeError('PDF export needs a canvas factory');
     const canvas = factory.createCanvas(1, 1) as Partial<PdfCanvas> & { gpu?: boolean };
     if (typeof canvas.newPage !== 'function' || typeof canvas.toBuffer !== 'function') {
       throw new TypeError("PDF export needs a canvas with newPage() and toBuffer('pdf'), such as skia-canvas 4");
@@ -67,7 +78,8 @@ class PdfRecorder {
   page(size: PdfPageSize): NodeCanvasLike {
     const width = Math.ceil(size.widthPt);
     const height = Math.ceil(size.heightPt);
-    const context = this.canvas.newPage(width, height);
+    // Equations are then drawn as shapes (core math/raster.ts `drawMathRaster`).
+    const context = Object.assign(this.canvas.newPage(width, height), { drawsVectors: true });
     this.sizes.push(size);
     const assign = (assigned: number, points: number): void => {
       if (assigned < Math.floor(points)) {
@@ -83,8 +95,14 @@ class PdfRecorder {
     };
   }
 
+  /**
+   * A JPEG picture that is drawn as it was decoded goes into the file as it is at
+   * any quality. Below 1 skia turns
+   * every other opaque picture into a JPEG, which blurs the coloured text of
+   * screenshots; at 1 they stay lossless.
+   */
   async encode(): Promise<Uint8Array> {
-    return setPageSizes(await this.canvas.toBuffer('pdf'), this.sizes);
+    return setPageSizes(await this.canvas.toBuffer('pdf', { quality: 1 }), this.sizes);
   }
 
   /** Release the recorded pages without waiting for the garbage collector,

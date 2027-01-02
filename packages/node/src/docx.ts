@@ -168,7 +168,9 @@ export interface DocxDocumentSession
    * which `skia-canvas` 4 has. It records every page before it writes the file,
    * so memory grows with the number of pages: 0.7 to 1.2 GB was measured at
    * about 150 pages. Equations are shapes without text; shadows and blurs are
-   * bitmaps of 72 pixels per inch.
+   * bitmaps of 72 pixels per inch. An ordinary JPEG goes into the file as it is;
+   * other pictures, and a JPEG with an EXIF rotation, CMYK colours or added
+   * transparency, stay lossless, which makes photos large.
    *
    * The result is the whole file or a rejection: `RangeError` for a wrong
    * `pages` list or a page too large to draw, `TypeError` for a canvas that
@@ -599,8 +601,8 @@ export class DocxDocumentSessionImpl extends DocxPictureSessionImpl implements D
       throwIfAborted(signal, 'DOCX PDF export was aborted');
     };
     check();
-    const pages = options.pages === undefined ? undefined : Array.from(options.pages);
-    const { exportDocxPdf } = await import('./pdf.ts');
+    const pages = Array.isArray(options.pages) ? Array.from<number>(options.pages) : options.pages;
+    const { exportDocxPdf, PDF_PAGE } = await import('./pdf.ts');
     return exportDocxPdf({
       pageCount: this.pageCount,
       factory: this.factory,
@@ -610,7 +612,7 @@ export class DocxDocumentSessionImpl extends DocxPictureSessionImpl implements D
         const failure = this.requireState().source.fatalParse;
         if (failure !== null) throw new Error(`PDF export: the document could not be parsed: ${failure.message}`);
         // At this width one unit of the surface is one point.
-        await this.paintPage(() => surface, pageIndex, { width: this.pageSize(pageIndex).widthPt, dpr: 1 });
+        await this.paintPage(() => surface, pageIndex, { width: this.pageSize(pageIndex).widthPt, ...PDF_PAGE });
       },
     }, pages);
   }

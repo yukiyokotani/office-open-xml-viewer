@@ -110,7 +110,9 @@ export interface PptxPresentationSession extends AsyncIterable<Slide> {
    * which `skia-canvas` 4 has. It records every slide before it writes the file,
    * so memory grows with the number of slides: 0.7 to 1.2 GB was measured at
    * about 150 pages. Equations are shapes without text; shadows and blurs are
-   * bitmaps of 72 pixels per inch.
+   * bitmaps of 72 pixels per inch. An ordinary JPEG goes into the file as it is;
+   * other pictures, and a JPEG with an EXIF rotation, CMYK colours or added
+   * transparency, stay lossless, which makes photos large.
    *
    * The result is the whole file or a rejection: `RangeError` for a wrong
    * `slides` list, `TypeError` for a canvas that cannot write PDF, and an
@@ -287,8 +289,8 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
     };
     assertUnread();
     checkSignals();
-    const listed = slides === undefined ? undefined : Array.from(slides);
-    const { exportPptxPdf } = await import('./pdf.ts');
+    const listed = Array.isArray(slides) ? Array.from<number>(slides) : slides;
+    const { exportPptxPdf, PDF_PAGE } = await import('./pdf.ts');
     const size = { widthPt: this.slideWidth / EMU_PER_PT, heightPt: this.slideHeight / EMU_PER_PT };
     return exportPptxPdf<Slide>({
       slideCount: this.slideCount,
@@ -301,7 +303,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
       // paint is queued: close() waits for the queue, and the pass closes.
       paint: async (surface, slide) => {
         this.assertOpen();
-        await this.paintSlide(surface, slide, { width: size.widthPt, dpr: 1, factory }, true);
+        await this.paintSlide(surface, slide, { width: size.widthPt, dpr: PDF_PAGE.dpr, factory }, PDF_PAGE.vectorGrid);
       },
       fail: (error) => { this.metrics.fail(parseResourceLimitError(error) ?? error); },
     }, listed);
@@ -311,7 +313,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
     canvas: NodeCanvasLike,
     slide: Slide,
     options: PptxSessionRenderOptions,
-    exactSize = false,
+    vectorGrid?: number,
   ): Promise<void> {
     return this.enqueueRender(async () => {
       throwIfAborted(this.signal, ABORT_MESSAGE);
@@ -334,8 +336,8 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
         fetchImage: this.fetchImage,
         fetchMedia: this.fetchMedia,
       };
-      await (exactSize
-        ? paintSlideNode(canvas, presentation, 0, renderOptions, true)
+      await (vectorGrid
+        ? paintSlideNode(canvas, presentation, 0, renderOptions, vectorGrid)
         : renderSlideNode(canvas, presentation, 0, renderOptions));
       throwIfAborted(this.signal, ABORT_MESSAGE);
     }).catch((error: unknown) => this.failOperation(error));
@@ -370,7 +372,11 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
         yield slide;
       }
     } catch (error) {
-      operationError = parseResourceLimitError(error) ?? error;
+      // close() during the pass ends the slide transport, whose own error says
+      // nothing of the session.
+      operationError = this.closed && !this.signal?.aborted
+        ? new Error('PPTX presentation session was closed while its slides were read')
+        : parseResourceLimitError(error) ?? error;
       this.metrics.fail(operationError);
       throw operationError;
     } finally {

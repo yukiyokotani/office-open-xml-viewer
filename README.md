@@ -299,10 +299,14 @@ through their companion sources. XLSX has no PDF output.
   number of pages. 0.7 to 1.2 GB was measured at about 150 pages. Write a long document in
   several files with `pages`.
 - **Equations** are shapes, so their text cannot be selected.
-- **Shadows and blurs** are bitmaps of 72 pixels per inch. EMF and WMF pictures are bitmaps
+- **Shadows, blurs and vertical gradient text** are bitmaps of 72 pixels per inch. EMF and WMF pictures are bitmaps
   too.
-- **Thin lines** are placed on whole points, as on a canvas of that size. Each line of a
-  double or triple border is at least one point wide.
+- **Pictures:** an ordinary JPEG goes into the file as it is. Other pictures stay lossless,
+  and so does a JPEG with an EXIF rotation, CMYK colours or added transparency. That keeps
+  screenshots sharp and small but makes photos large: 20 photos of 1600 x 1200 pixels saved as
+  PNG gave a file of 106 MB.
+- **Thin lines in PPTX** have a least width: 0.5 pt for outlines and table borders, 1 pt for
+  underlines and strikethroughs without a width of their own.
 - **Arabic and other right-to-left text** can be copied in another word order.
 - There are no links, bookmarks, tags or document properties, and the files are not PDF/A.
 

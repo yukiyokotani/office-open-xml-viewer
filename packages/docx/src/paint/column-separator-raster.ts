@@ -23,9 +23,11 @@ export function rasterizeColumnSeparator(
   segment: ColumnSeparatorLayout,
   scale: number,
   dpr: number,
+  /** Draw whole CSS pixels; a page of a vector file has none. */
+  wholeCssPixels = true,
 ): RasterizedColumnSeparator {
   const deviceScale = scale * dpr;
-  const widthCssPx = Math.max(1, Math.round(0.5 * scale));
+  const widthCssPx = wholeCssPixels ? Math.max(1, Math.round(0.5 * scale)) : 0.5 * scale;
   const widthDevicePx = Math.max(1, Math.round(widthCssPx * dpr));
   const widthPt = widthDevicePx / deviceScale;
   if (segment.start.xPt === segment.end.xPt) {

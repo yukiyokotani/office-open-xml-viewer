@@ -316,7 +316,7 @@ const FIND_HIGHLIGHT_COLORS: ApiOption = {
   emphasis: 'use an alpha color to keep the canvas text visible through the overlay.',
 };
 
-const PDF_LIMITS = "The `factory` must make a canvas with `newPage()` and `toBuffer('pdf')` (`skia-canvas` 4). Every page is recorded before the file is written, so memory grows with the page count (0.7 to 1.2 GB at about 150 pages). Equations are shapes without text, shadows and blurs are bitmaps of 72 pixels per inch, and right-to-left text can be copied in another word order. Rejects without a partial file: RangeError for the list, TypeError for the canvas, AbortError for a signal.";
+const PDF_LIMITS = "The `factory` must make a canvas with `newPage()` and `toBuffer('pdf')` (`skia-canvas` 4). Every page is recorded before the file is written, so memory grows with the page count (0.7 to 1.2 GB at about 150 pages). Equations are shapes without text, shadows and blurs are bitmaps of 72 pixels per inch, pictures other than ordinary JPEG files are stored lossless (large for photos), and right-to-left text can be copied in another word order. Rejects without a partial file: RangeError for the list, TypeError for the canvas, AbortError for a signal.";
 const NODE_SESSION_NOTE = 'Node.js only, from `@silurus/ooxml/node`. This lists the PDF output of the session.';
 
 /** Sessions of the Node entry. Apart from `apiReference`, whose classes are the
