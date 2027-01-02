@@ -7,7 +7,7 @@ import type {
   TextClusterLayout,
   TextDecorationLayout,
 } from './types.js';
-import { DECORATION_LINE_WIDTH_EM } from '@silurus/ooxml-core';
+import { DECORATION_LINE_WIDTH_EM, gridStepsWithin } from '@silurus/ooxml-core';
 import { retainedBorderTreatment } from './border-treatment.js';
 import type { GlyphInkBounds, GlyphMeasurement } from './text.js';
 
@@ -31,26 +31,25 @@ export function leaderGlyphOrigins(
     throw new RangeError('Tab leader glyph advance must be finite and positive');
   }
   const { xPt, widthPt } = input.interval;
-  let count = Math.floor(widthPt / input.advancePt);
-  let firstPt = xPt + (widthPt - count * input.advancePt) / 2;
-  if (input.onGrid) {
-    const first = Math.ceil(xPt / input.advancePt - 1e-6);
-    count = Math.max(0, Math.floor((xPt + widthPt) / input.advancePt + 1e-6) - first);
-    firstPt = first * input.advancePt;
-  }
-  return Array.from({ length: count }, (_, index) => ({
-    text: input.glyph,
-    origin: {
-      xPt: firstPt + index * input.advancePt,
-      yPt: input.baselinePt,
-    },
-    fontRoute: input.fontRoute,
-    fontSizePt: input.fontSizePt,
-    fontWeight: input.fontWeight,
-    fontStyle: input.fontStyle,
-    color: input.color,
-  }));
+  const glyphAt = leaderGlyphAt(input);
+  if (input.onGrid) return gridStepsWithin(xPt, widthPt, input.advancePt).map(glyphAt);
+  const count = Math.floor(widthPt / input.advancePt);
+  const firstPt = xPt + (widthPt - count * input.advancePt) / 2;
+  return Array.from({ length: count }, (_, index) => glyphAt(firstPt + index * input.advancePt));
 }
+
+/** One leader glyph of a tab, as a function of its x. */
+export const leaderGlyphAt = (
+  input: Omit<ShapedLeaderInput, 'interval' | 'advancePt' | 'onGrid'>,
+) => (xPt: number): RetainedGlyphPaintOperation => ({
+  text: input.glyph,
+  origin: { xPt, yPt: input.baselinePt },
+  fontRoute: input.fontRoute,
+  fontSizePt: input.fontSizePt,
+  fontWeight: input.fontWeight,
+  fontStyle: input.fontStyle,
+  color: input.color,
+});
 
 type RetainedInkMetric = Pick<GlyphMeasurement, 'ascentPt' | 'descentPt' | 'inkBounds'>;
 

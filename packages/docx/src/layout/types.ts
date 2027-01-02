@@ -637,8 +637,14 @@ export interface TabPlacement {
   readonly bounds?: LayoutRect;
   readonly advancePt: number;
   readonly leader: 'none' | 'dot' | 'hyphen' | 'underscore' | 'heavy' | 'middleDot';
-  /** Fully repeated and positioned during acquisition; paint never measures. */
+  /** Repeated through the tab during acquisition, in the coordinates of this
+   * line; paint never measures. */
   readonly leaderGlyphs?: readonly RetainedGlyphPaintOperation[];
+  /** WORD_TAB_LEADER_GRID: the glyph to repeat, and the advance at whole numbers
+   * of which, from the page edge, it stands. Cells keep their blocks in cell
+   * coordinates, so `leaderGlyphs` counts from the cell there, and paint
+   * repeats the glyph from the page edge instead. */
+  readonly leaderGrid?: Readonly<{ advancePt: number; glyph: RetainedGlyphPaintOperation }>;
   /** Run formatting applies to the tab character itself (§17.3.1.37). */
   readonly decorations?: readonly TextDecorationLayout[];
 }

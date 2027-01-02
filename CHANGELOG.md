@@ -127,8 +127,8 @@ the corresponding minor release.
 - **Lists in right-to-left paragraphs:** bullets and numbers have the complex-script
   size.
 - **VML shapes:** an outline that states no width is 0.75pt wide.
-- **Dot leaders:** the dots of neighbouring lines, as in a table of contents, stand below
-  each other.
+- **Tab leaders:** the dots, hyphens or underscores of neighbouring lines, as in a table
+  of contents, stand below each other, also in table cells.
 - **Thin and thick paragraph borders:** their lines have the widths, gaps and order that
   Word gives them.
 

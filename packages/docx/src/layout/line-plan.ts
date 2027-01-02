@@ -26,6 +26,7 @@ import {
 import { computeKashidaDistribution } from '../kashida-justify.js';
 import { deepFreezePlainData } from './plain-data.js';
 import {
+  leaderGlyphAt,
   leaderGlyphOrigins,
   groupedRunBorderFragments,
   retainedEmphasisGlyphs,
@@ -644,10 +645,14 @@ export function planLine(input: PlanLineInput): LineLayout {
         leader: segment.leader,
         ...(decorations?.length ? { decorations } : {}),
         ...(segment.leader === 'none' ? {} : segment.leaderShape ? {
+          ...(wordTabLeaderStandsOnGrid(input.baseRtl) ? { leaderGrid: {
+            advancePt: segment.leaderShape.advancePt,
+            glyph: leaderGlyphAt({ baselinePt, ...segment.leaderShape })(xPt),
+          } } : {}),
           leaderGlyphs: leaderGlyphOrigins({
             interval: bounds,
             baselinePt,
-            onGrid: wordTabLeaderStandsOnGrid(segment.leader, input.baseRtl),
+            onGrid: wordTabLeaderStandsOnGrid(input.baseRtl),
             ...segment.leaderShape,
           }),
         } : {}),
