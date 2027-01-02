@@ -1126,9 +1126,13 @@ export class PptxViewer implements ZoomableViewer {
 
   /** Rebuild the highlight overlay for the displayed slide from cached runs. */
   private _redrawHighlights(): void {
-    // A slide that is navigated to is not displayed yet; its render builds them.
-    if (this._lastReportedSlide !== this.currentSlide) return;
-    const runs = this._find.drawnRuns(this.currentSlide) ?? [];
+    // None for a slide that is navigated to and not displayed yet; its render
+    // builds them.
+    const runs = this._lastReportedSlide === this.currentSlide ? this._find.drawnRuns(this.currentSlide) : undefined;
+    if (!runs) {
+      this.highlightLayer?.replaceChildren();
+      return;
+    }
     const targetWidth = this._find.runsWidth(runs) ?? this._targetWidth();
     const cssHeight = this.engine
       ? Math.round(this.engine.slideHeight * (targetWidth / this.engine.slideWidth))

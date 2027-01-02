@@ -38,7 +38,9 @@ export function createPptxMarkLocator(
     }
     const ids = slidesOf(presentation).map(({ slideId }) => slideId);
     available = presentation.availableSlideCount;
-    const slides = places.map(({ slideId, slideIndex }) => {
+    // An entry that an application stored can be anything; null names no slide.
+    const slides = places.map((place) => {
+      const { slideId, slideIndex } = place ?? {};
       if (slideId != null) return ids.indexOf(slideId);
       return Number.isInteger(slideIndex) && slideIndex! < presentation.slideCount ? slideIndex! : -1;
     });
@@ -69,9 +71,10 @@ export function createPptxMarkLocator(
     }
     // Without runs the lookup was replaced meanwhile.
     more = open().length > 0 && open().length < waiting.length;
-    return places.map(({ slideId }, index): LocatedPlace => {
+    return places.map((place, index): LocatedPlace => {
       const slide = slides[index];
       if (slide < 0) return { status: 'not-found', settled: true, units: [] };
+      const { slideId } = place;
       // The id of a slide is unique (ECMA-376 Part 1 §19.2.1.33).
       if (slideId != null && ids.lastIndexOf(slideId) !== slide) return { status: 'ambiguous', settled: true, units: [] };
       const at = known(index);
