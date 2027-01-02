@@ -1506,7 +1506,7 @@ impl<'a, 'r, 'p> SlideReader<'a, 'r, 'p> {
             prst_geom: None,
             prst_adjust: None,
             src_rect,
-            margin: None,
+            fill_margin: None,
             alpha: None,
             duotone: None,
             blip_effects,

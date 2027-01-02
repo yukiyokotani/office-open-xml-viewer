@@ -927,7 +927,7 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
                 layout_rels,
                 zip,
             );
-            layout.placeholders.master_geometry_types = bundle.master_geometry_types.clone();
+            layout.placeholders.master_geometry = bundle.master_geometry.clone();
             layout
         };
 

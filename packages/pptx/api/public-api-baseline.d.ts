@@ -1771,7 +1771,7 @@ export interface PictureElement {
         r: number;
         b: number;
     };
-    margin?: {
+    fillMargin?: {
         l: number;
         t: number;
         r: number;

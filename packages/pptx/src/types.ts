@@ -761,7 +761,7 @@ export interface PictureElement {
    * §20.1.8.30), as fractions of the box. `srcRect` spans the whole box and
    * would show the cropped part there; these margins stay unpainted.
    */
-  margin?: { l: number; t: number; r: number; b: number };
+  fillMargin?: { l: number; t: number; r: number; b: number };
   /** Legacy model-source opacity. Parsed alphaModFix is baked once by blipEffects. */
   alpha?: number;
   /**

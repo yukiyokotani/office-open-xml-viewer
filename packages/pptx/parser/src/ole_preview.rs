@@ -220,7 +220,7 @@ pub(crate) fn vml_ole_preview_picture(
         prst_geom: None,
         prst_adjust: None,
         src_rect,
-        margin: None,
+        fill_margin: None,
         alpha: None,
         duotone: None,
         blip_effects: Vec::new(),

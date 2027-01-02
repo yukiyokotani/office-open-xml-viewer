@@ -451,7 +451,7 @@ fn parse_picture_in_slot(
         prst_geom,
         prst_adjust,
         src_rect: parse_src_rect(blip_fill),
-        margin: None,
+        fill_margin: None,
         alpha: None, /* alpha is baked by the ordered blip chain */
         // §20.1.8.23 `<a:duotone>` recolour, resolved through the slide's theme
         // palette with PowerPoint's linear tint. `None` ⇒ no effect.
@@ -526,7 +526,7 @@ pub(crate) fn parse_ole_preview_picture(
         prst_geom: None,
         prst_adjust: None,
         src_rect: parse_src_rect(blip_fill),
-        margin: None,
+        fill_margin: None,
         alpha: None, /* alpha is baked by the ordered blip chain */
         duotone: parse_blip_duotone(
             blip_fill,
@@ -655,7 +655,7 @@ pub(crate) fn parse_pic_node(
                                 prst_geom,
                                 prst_adjust,
                                 src_rect: blip_fill.and_then(parse_src_rect),
-                                margin: None,
+                                fill_margin: None,
                                 alpha: None, /* alpha is baked by the ordered blip chain */
                                 duotone: blip_fill.and_then(|bf| {
                                     parse_blip_duotone(
@@ -1023,7 +1023,7 @@ mod picture_property_resolution_tests {
                 image_path: "ppt/media/image1.png".to_owned(),
                 mime_type: "image/png".to_owned(),
                 src_rect: None,
-                margin: None,
+                fill_margin: None,
                 alpha: None,
                 duotone: None,
                 blip_effects: Vec::new(),
@@ -1126,7 +1126,7 @@ mod picture_property_resolution_tests {
         );
         let src = picture.src_rect.expect("the source part");
         assert_eq!((src.l, src.t, src.r, src.b), (0.5, 0.0, 0.0, 0.0));
-        assert!(picture.margin.is_none());
+        assert!(picture.fill_margin.is_none());
     }
 
     /// An inset beside a cropped edge is a margin, not the cropped part.
@@ -1143,7 +1143,7 @@ mod picture_property_resolution_tests {
             &PptxTheme::default(),
             &mut zip,
         );
-        let margin = picture.margin.expect("the left margin");
+        let margin = picture.fill_margin.expect("the left margin");
         assert_eq!(
             (margin.l, margin.t, margin.r, margin.b),
             (0.25, 0.0, 0.0, 0.0)
@@ -1350,7 +1350,7 @@ mod picture_property_resolution_tests {
                 image_path: "ppt/media/image1.png".to_owned(),
                 mime_type: "image/png".to_owned(),
                 src_rect: None,
-                margin: None,
+                fill_margin: None,
                 alpha: None,
                 duotone: None,
                 blip_effects: Vec::new(),
@@ -1676,7 +1676,7 @@ mod picture_property_resolution_tests {
             image_path: "ppt/media/image1.png".to_owned(),
             mime_type: "image/png".to_owned(),
             src_rect: None,
-            margin: None,
+            fill_margin: None,
             alpha: None,
             duotone: None,
             blip_effects: Vec::new(),

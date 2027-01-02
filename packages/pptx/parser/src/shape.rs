@@ -1203,7 +1203,7 @@ fn parse_sp_node(
                     prst_geom,
                     prst_adjust,
                     src_rect: blip_fill_node.and_then(parse_stretched_src_rect),
-                    margin: blip_fill_node.and_then(parse_stretched_margin),
+                    fill_margin: blip_fill_node.and_then(parse_stretched_margin),
                     alpha: None, /* alpha is baked by the ordered blip chain */
                     duotone: blip_fill_node.and_then(|bf| {
                         parse_blip_duotone(
@@ -1308,7 +1308,7 @@ fn parse_sp_node(
                             prst_geom: None,
                             prst_adjust: None,
                             src_rect: bf.src_rect,
-                            margin: bf.margin,
+                            fill_margin: bf.fill_margin,
                             alpha: bf.alpha,
                             // §20.1.8.23 duotone inherited from the layout
                             // placeholder's blipFill (resolved through the

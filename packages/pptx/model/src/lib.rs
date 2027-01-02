@@ -760,7 +760,7 @@ pub struct PictureElement {
     /// ECMA-376 §20.1.8.30), as fractions of the box. `src_rect` spans the whole
     /// box and would show the cropped part there; the renderer leaves them bare.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub margin: Option<SrcRect>,
+    pub fill_margin: Option<SrcRect>,
     /// Legacy picture opacity. Parsed alphaModFix lives in blip_effects; this
     /// remains empty to avoid modulating later color/alpha replacements twice.
     #[serde(skip_serializing_if = "Option::is_none")]

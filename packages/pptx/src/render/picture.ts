@@ -523,8 +523,8 @@ function paintResolvedPicture(
       }
       target.save();
       applyClipAt(target, ox, oy, ow, oh);
-      if (el.margin) {
-        const { l, t, r, b } = el.margin;
+      if (el.fillMargin) {
+        const { l, t, r, b } = el.fillMargin;
         target.beginPath();
         target.rect(ox + ow * l, oy + oh * t, ow * (1 - l - r), oh * (1 - t - b));
         target.clip();

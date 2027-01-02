@@ -756,7 +756,7 @@ fn picture_element_serializes_path_not_data_url() {
         prst_geom: None,
         prst_adjust: None,
         src_rect: None,
-        margin: None,
+        fill_margin: None,
         alpha: None,
         duotone: None,
         blip_effects: Vec::new(),
@@ -1157,14 +1157,17 @@ const TYPELESS_SPACED_SP: &str = r#"<p:sp><p:nvSpPr><p:cNvPr id="10" name="Space
 #[test]
 fn a_placeholder_without_any_geometry_has_no_outline() {
     const RECT: &str = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
-    let has_outline = |slide_geometry: &str, layout_geometry: &str, master_geometry: &str| {
+    let outline_of = |ty: &str,
+                      slide_geometry: &str,
+                      layout_geometry: &str,
+                      master_geometry: &str| {
         let slide = format!(
-            r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Slot"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="10"/></p:nvPr></p:nvSpPr>
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Slot"/><p:cNvSpPr/><p:nvPr><p:ph type="{ty}" idx="10"/></p:nvPr></p:nvSpPr>
                <p:spPr>{slide_geometry}<a:ln w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr>
                <p:txBody><a:bodyPr/><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>"#
         );
         let layout = format!(
-            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Slot"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="10"/></p:nvPr></p:nvSpPr>
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Slot"/><p:cNvSpPr/><p:nvPr><p:ph type="{ty}" idx="10"/></p:nvPr></p:nvSpPr>
                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>{layout_geometry}</p:spPr>
                <p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>"#
         );
@@ -1178,6 +1181,10 @@ fn a_placeholder_without_any_geometry_has_no_outline() {
         assert_eq!(shape["textBody"]["paragraphs"][0]["runs"][0]["text"], "x");
         !shape["stroke"].is_null()
     };
+    let has_outline =
+        |slide: &str, layout: &str, master: &str| outline_of("body", slide, layout, master);
+    // The master has no placeholder of this type; not measured.
+    assert!(outline_of("chart", "", "", ""));
     assert!(!has_outline("", "", ""));
     assert!(has_outline(RECT, "", ""));
     assert!(has_outline("", RECT, ""));
