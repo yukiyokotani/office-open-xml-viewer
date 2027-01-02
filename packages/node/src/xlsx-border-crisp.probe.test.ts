@@ -6,7 +6,7 @@
  * `render-orchestrator.ts` applies `ctx.scale(dpr,dpr)`, so drawing is in logical
  * px; a `lineWidth=1` stroke at an INTEGER y has its span `[y-0.5, y+0.5]` in
  * device space → it straddles two device rows (each ~50% ink → antialiased blur).
- * The fix (renderer.ts `renderBorder`) adds a half-device-pixel offset
+ * The fix (render/cell-border.ts `renderBorder`) adds a half-device-pixel offset
  * `hp = 0.5/dpr` ONLY when the device-pixel width is odd, centering odd-width
  * strokes on a single device row (crisp).
  *

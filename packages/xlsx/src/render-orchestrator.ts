@@ -58,21 +58,21 @@ import {
   renderViewport,
   bindXlsxCanvasFonts,
   pinXlsxGridGeometry,
-  prepareWorksheetMath,
-  worksheetHasUncachedMath,
+  getGridGeometryForWorksheet,
+  HEADER_W,
+  HEADER_H,
+} from './renderer.js';
+import { prepareWorksheetMath, worksheetHasUncachedMath } from './render/shape-math.js';
+import {
   imageCacheKey,
   imagePixelTransform,
   imageAnchorEffectFrame,
   groupLeafEffectFrame,
   blipEffectFramePt,
-  getGridGeometryForWorksheet,
-  applyAutoRowHeights,
-  hasPreparedAutoRowHeights,
-  inheritSheetRenderCache,
-  HEADER_W,
-  HEADER_H,
-} from './renderer.js';
-export { clearPatternCache } from './renderer.js';
+} from './render/picture.js';
+import { applyAutoRowHeights, hasPreparedAutoRowHeights } from './render/auto-row-height.js';
+import { inheritSheetRenderCache } from './render/sheet-render-cache.js';
+export { clearPatternCache } from './render/cell-fill.js';
 import { GridGeometry } from './internal/grid-geometry.js';
 import { inheritWorksheetSizeContext } from './internal/worksheet-size-context.js';
 import type { CellAnchorSizeFacts } from './internal/cell-anchor-geometry.js';

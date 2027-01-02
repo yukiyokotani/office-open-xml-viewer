@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { drawShapeText } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
 import type { ShapeParagraph, ShapeText, ShapeTextRun } from './types.js';
 
 // ECMA-376 §21.1.2.1 (text body) / §21.1.2.2 (paragraph): an EMPTY paragraph in

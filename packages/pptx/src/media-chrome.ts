@@ -1,7 +1,7 @@
 /**
  * Draw a centered play/pause badge over a media poster rectangle.
  *
- * Shared by the static renderer ({@link ./renderer.ts}) and the interactive
+ * Shared by the static renderer ({@link ./render/media.ts}) and the interactive
  * presentation handle ({@link ./presentation-handle.ts}) so the two paths
  * produce a visually identical badge.
  */
