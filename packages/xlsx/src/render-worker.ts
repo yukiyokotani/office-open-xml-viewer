@@ -74,9 +74,9 @@ import { bindWorksheetPolicy } from './worksheet-policy-context.js';
 import { WorksheetViewProjectionCache } from './worker-protocol.js';
 import { FormulaCells } from './formula-cells.js';
 import { evictWorkerWorksheets } from './internal/worksheet-cache.js';
-import { readXlsxArchiveBootstrap, type XlsxArchiveBootstrap } from './internal/archive-bootstrap-source.js';
+import { readXlsxArchiveBootstrap, type XlsxArchiveBootstrap } from './internal/archive-bootstrap.js';
 import type { RenderWorkerRequest, RenderWorkerResponse } from './worker-protocol.js';
-import { isWorksheetPullCommand, WorksheetPullWorker } from './worksheet-pull-source-worker.js';
+import { isWorksheetPullCommand, WorksheetPullWorker } from './worksheet-pull-worker.js';
 import type { WorkerWorksheetSourceOwner, WorkerWorksheetArchive } from './internal/worker-worksheet-source.js';
 
 // RB6: self-poison + auto-respawn. A trap during parse / per-sheet parse / image

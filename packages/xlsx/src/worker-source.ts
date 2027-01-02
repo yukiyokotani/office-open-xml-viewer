@@ -17,8 +17,8 @@ import {
   type PullSessionCommand,
 } from '@silurus/ooxml-core/worker';
 import type { WorkerRequest, WorkerResponse } from './types.js';
-import { readXlsxArchiveBootstrap } from './internal/archive-bootstrap-source.js';
-import { isWorksheetPullCommand, WorksheetPullWorker } from './worksheet-pull-source-worker.js';
+import { readXlsxArchiveBootstrap } from './internal/archive-bootstrap.js';
+import { isWorksheetPullCommand, WorksheetPullWorker } from './worksheet-pull-worker.js';
 import type { WorkerWorksheetSourceOwner } from './internal/worker-worksheet-source.js';
 
 // RB6: a `panic = "abort"` build traps (not unwinds) on a Rust panic / OOM /
