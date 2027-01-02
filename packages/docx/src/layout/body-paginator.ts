@@ -1668,9 +1668,10 @@ function* paginateBodyPassSteps(
       && owners.get(incoming?.sectionOccurrenceId ?? '')?.startType === 'continuous');
   const balancedOnce = new Set<string>();
   /** The balanced sections that the next layout of the page shows beside other
-   * drawings. Their target is then taken again, once, from that layout, whose
-   * lines are as wide as the drawings leave them in each column. */
-  const balancedBesideDrawings = new Set<string>();
+   * tables or drawings. They keep their target until those of the page are
+   * settled; it is then taken again from that layout, whose lines are as wide
+   * as the tables and drawings leave them in each column. */
+  const staleBalances = new Set<string>();
   /** The sections of the live page whose columns are still to be balanced. */
   const unbalancedRegions = (): readonly PageSectionRegionInput[] => {
     const regions = state.pages.at(-1)?.accumulator.sectionRegions ?? [];
@@ -2104,6 +2105,8 @@ function* paginateBodyPassSteps(
     /** The tables placed from their anchors that this layout did not pin. */
     unpinned: new Map<string, Readonly<{ table: SourceRef; node: TableLayout; entryIndex: number }>>(),
     moved: new Set<string>(),
+    /** This layout left a table unpinned for the stale balances. */
+    waits: false,
     released: null as string | null,
     dropped: false,
   };
@@ -2114,6 +2117,7 @@ function* paginateBodyPassSteps(
       pageTables.reached.clear();
       pageTables.unpinned.clear();
       pageTables.moved.clear();
+      pageTables.waits = false;
       pageTables.released = null;
       pageTables.dropped = false;
     }
@@ -2125,7 +2129,7 @@ function* paginateBodyPassSteps(
   const rebalanceColumns = (region?: PageSectionRegionInput, topPt = Number.NEGATIVE_INFINITY): void => {
     for (const above of state.pages.at(-1)!.accumulator.sectionRegions) {
       if (above === region) return;
-      if (above.blockEndPt > topPt && balancedOnce.has(above.sectionOccurrenceId)) balances.delete(above.sectionOccurrenceId);
+      if (above.blockEndPt > topPt && balancedOnce.has(above.sectionOccurrenceId)) staleBalances.add(above.sectionOccurrenceId);
     }
   };
   const dropPageTablePins = (): boolean => {
@@ -2227,6 +2231,10 @@ function* paginateBodyPassSteps(
       if (withAnchor) {
         tables.unpinned.set(key, { table, node, entryIndex });
         // The columns above it are not where they will be.
+        if (staleBalances.size > 0) {
+          tables.waits = true;
+          return;
+        }
         if (unbalancedRegions().some((region) => region !== state.pages.at(-1)!.accumulator.sectionRegions.at(-1))) return;
       }
       const meets = ({ xPt, yPt, widthPt, heightPt }: LayoutRect): boolean => (
@@ -2253,7 +2261,7 @@ function* paginateBodyPassSteps(
   const settlePageTablesBeforePageClose = (overflows: boolean): void => {
     if (pageTables.page !== state.flow.pageIndex || pageTables.pins.size === 0) return;
     // The page is laid out again with balanced columns first.
-    if (unbalancedRegions().length > 0) return;
+    if (unbalancedRegions().length > 0 || staleBalances.size > 0) return;
     const live = currentEntryResume();
     const started = live.kind === 'paragraph' ? live.cursor?.boundary !== null
       : live.kind === 'table' && live.cursor !== undefined;
@@ -2438,7 +2446,7 @@ function* paginateBodyPassSteps(
     }
     for (const region of state.pages.at(-1)!.accumulator.sectionRegions) {
       if (region.blockEndPt > changedTopPt && balancedOnce.has(region.sectionOccurrenceId)) {
-        balancedBesideDrawings.add(region.sectionOccurrenceId);
+        staleBalances.add(region.sectionOccurrenceId);
       }
     }
     forgetPagePins();
@@ -2462,6 +2470,39 @@ function* paginateBodyPassSteps(
     while (first > 0 && domains.has(allocations[first - 1]!.flowDomainId)) first -= 1;
     return allocations.slice(first);
   };
+  /** The balance target that the live page shows for the columns of `region`. */
+  const liveBalanceTarget = (region: PageSectionRegionInput): ReturnType<typeof continuousBalanceTarget> => {
+    const { accumulator } = state.pages.at(-1)!;
+    const regions = accumulator.sectionRegions;
+    const incoming = regions[regions.indexOf(region) + 1]?.sectionOccurrenceId ?? '';
+    if (owners.get(incoming)?.startType !== 'continuous') return null;
+    const page = finalizeLayoutPage(accumulator, CLOSED_PAGE_NUMBER, false);
+    return continuousBalanceTarget(
+      input, { layout: { pages: [page], diagnostics: [] }, allocations: liveAllocations(page) },
+      { outgoingSectionOccurrenceId: region.sectionOccurrenceId, incomingSectionOccurrenceId: incoming },
+    );
+  };
+  /** Before the live page closes: takes the stale balances again, in source
+   * order, and lays the page out again after each one that changes, or for the
+   * tables that waited for them. */
+  const settleStaleBalancesBeforePageClose = (): void => {
+    for (const region of state.pages.at(-1)!.accumulator.sectionRegions) {
+      const { sectionOccurrenceId } = region;
+      if (!staleBalances.delete(sectionOccurrenceId)) continue;
+      const before = balances.get(sectionOccurrenceId);
+      const target = liveBalanceTarget(region);
+      if (!before || before.targetPt === target?.targetPt) continue;
+      if (target) balances.set(sectionOccurrenceId, target);
+      else balances.delete(sectionOccurrenceId);
+      forgetPagePins();
+      throw new PinnedTablePageReplay();
+    }
+    staleBalances.clear();
+    if (pageTables.page === state.flow.pageIndex && pageTables.waits) {
+      forgetPagePins();
+      throw new PinnedTablePageReplay();
+    }
+  };
   /** Balances the columns of a section that a continuous one follows on the
    * closing page. Only this page shows where both sections lie, and no earlier
    * page depends on it, so the page is laid out again from its start with the
@@ -2471,35 +2512,9 @@ function* paginateBodyPassSteps(
    * pinned or placed again or leaves the page, so the page ends after finitely
    * many layouts. */
   const settleBalanceBeforePageClose = (): void => {
-    const { accumulator } = state.pages.at(-1)!;
-    const regions = accumulator.sectionRegions;
-    const targetOf = (region: PageSectionRegionInput) => {
-      const incoming = regions[regions.indexOf(region) + 1]?.sectionOccurrenceId ?? '';
-      if (owners.get(incoming)?.startType !== 'continuous') return null;
-      const page = finalizeLayoutPage(accumulator, CLOSED_PAGE_NUMBER, false);
-      return continuousBalanceTarget(
-        input, { layout: { pages: [page], diagnostics: [] }, allocations: liveAllocations(page) },
-        { outgoingSectionOccurrenceId: region.sectionOccurrenceId, incomingSectionOccurrenceId: incoming },
-      );
-    };
-    let moved = false;
-    for (const region of regions) {
-      const { sectionOccurrenceId } = region;
-      if (!balancedBesideDrawings.delete(sectionOccurrenceId)) continue;
-      const before = balances.get(sectionOccurrenceId);
-      const target = targetOf(region);
-      if (!before || before.targetPt === target?.targetPt) continue;
-      if (target) balances.set(sectionOccurrenceId, target);
-      else balances.delete(sectionOccurrenceId);
-      moved = true;
-    }
-    if (moved) {
-      forgetPagePins();
-      throw new PinnedTablePageReplay();
-    }
     for (const region of unbalancedRegions()) {
       const { sectionOccurrenceId } = region;
-      const target = targetOf(region);
+      const target = liveBalanceTarget(region);
       if (target === null) continue;
       balances.set(sectionOccurrenceId, target);
       if (!balancedOnce.has(sectionOccurrenceId)) {
@@ -2781,6 +2796,10 @@ function* paginateBodyPassSteps(
       settlePageTablesBeforePageClose(opensAutomaticPage);
       growPageStartBand();
       beforeNotePageClose();
+      // The page tables wait for the stale balances.
+      const waited = staleBalances.size > 0;
+      settleStaleBalancesBeforePageClose();
+      if (waited) settlePageTablesBeforePageClose(opensAutomaticPage);
       settleHostDrawingsBeforePageClose();
       settleBalanceBeforePageClose();
       flushAnchorInputs();
@@ -7329,6 +7348,7 @@ function* paginateBodyPassSteps(
       settleUprightPinsBeforePageClose();
       settleTextTablesBeforeColumnClose();
       beforeNotePageClose();
+      settleStaleBalancesBeforePageClose();
       settleHostDrawingsBeforePageClose();
       settleBalanceBeforePageClose();
       settlesHostDrawings = false;
@@ -7359,6 +7379,7 @@ function* paginateBodyPassSteps(
       drawingReplayPending = false;
       candidateUprightEnd = null;
       pageTables.reached.clear();
+      pageTables.waits = false;
       pageTables.unpinned.clear();
       textTables.reached.clear();
       textTables.marks.length = 0;
