@@ -95,7 +95,6 @@ fn every_element_is_read_in_both_namespaces() {
     assert_eq!(settings_in(STRICT, before, after), Some(expected));
 }
 
-/// The two print on different paper, so the model keeps them apart.
 #[test]
 fn a_page_setup_without_a_paper_size_is_not_an_absent_one() {
     let margins = r#"<pageMargins left="1" right="1" top="1" bottom="1" header="0" footer="0"/>"#;
@@ -160,18 +159,16 @@ fn malformed_and_out_of_range_values_are_absent() {
     );
 }
 
-/// ECMA-376 §18.3.1.70: `gridLines` prints nothing unless `gridLinesSet`, true
-/// by default, is set too.
 #[test]
-fn grid_lines_need_both_flags() {
+fn grid_lines_are_passed_through_as_written() {
     let grid_lines = |attributes: &str| {
         settings("", &format!("<printOptions {attributes}/>"))
             .and_then(|settings| settings.print_options)
             .and_then(|options| options.grid_lines)
     };
     assert_eq!(grid_lines(r#"gridLines="1""#), Some(true));
-    assert_eq!(grid_lines(r#"gridLines="1" gridLinesSet="1""#), Some(true));
-    assert_eq!(grid_lines(r#"gridLines="1" gridLinesSet="0""#), Some(false));
+    assert_eq!(grid_lines(r#"gridLines="0""#), Some(false));
+    assert_eq!(grid_lines(r#"gridLines="1" gridLinesSet="0""#), Some(true));
     assert_eq!(grid_lines(r#"headings="1""#), None);
 }
 

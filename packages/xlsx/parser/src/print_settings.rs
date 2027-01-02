@@ -29,15 +29,8 @@ pub(crate) fn parse_print_settings(root: Node) -> Option<PrintSettings> {
                     .and_then(|child| boolean(child, "fitToPage"));
             }
             "printOptions" => {
-                // §18.3.1.70: grid lines print only if `gridLinesSet`, which
-                // defaults to true, is set as well.
-                let grid_lines = if boolean(node, "gridLinesSet") == Some(false) {
-                    Some(false)
-                } else {
-                    boolean(node, "gridLines")
-                };
                 settings.print_options = Some(PrintOptions {
-                    grid_lines,
+                    grid_lines: boolean(node, "gridLines"),
                     headings: boolean(node, "headings"),
                     horizontal_centered: boolean(node, "horizontalCentered"),
                     vertical_centered: boolean(node, "verticalCentered"),

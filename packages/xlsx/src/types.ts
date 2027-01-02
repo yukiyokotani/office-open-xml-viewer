@@ -1053,8 +1053,7 @@ export interface Row {
  * `_xlnm.Print_Area` and `_xlnm.Print_Titles` of {@link Worksheet.definedNames}. */
 export interface PrintSettings {
   /** `<pageSetup>` (§18.3.1.63). Absent is not the same as present without
-   *  `paperSize`: the first leaves the paper to the application, the second means
-   *  the schema default, 1 (Letter). */
+   *  `paperSize`; the choice of the paper is the consumer's in both cases. */
   pageSetup?: PageSetup;
   /** `<sheetPr><pageSetUpPr fitToPage>` (§18.3.1.65): scale to `fitToWidth` and
    *  `fitToHeight` instead of by `scale`. Default false. */
@@ -1073,10 +1072,9 @@ export interface PrintSettings {
 
 /** Paper, scaling and page numbers of a printed sheet (ECMA-376 §18.3.1.63). */
 export interface PageSetup {
-  /** Number of a paper size, such as 9 for A4. Default 1, Letter. */
+  /** Number of a paper size, such as 9 for A4. */
   paperSize?: number;
-  /** Size of a custom paper with its unit, such as `210mm`. With `paperHeight`
-   *  it takes the place of `paperSize`. */
+  /** Size of a custom paper with its unit, such as `210mm`. */
   paperWidth?: string;
   paperHeight?: string;
   /** Default `default`. */
@@ -1089,7 +1087,8 @@ export interface PageSetup {
   fitToHeight?: number;
   /** Default `downThenOver`. */
   pageOrder?: 'downThenOver' | 'overThenDown';
-  /** Number of the first page if `useFirstPageNumber` is true. Default 1. */
+  /** Number of the first page if `useFirstPageNumber` is true. Default 1.
+   *  The file holds a negative number as its unsigned 32-bit value, kept here. */
   firstPageNumber?: number;
   /** Default false: pages are numbered automatically. */
   useFirstPageNumber?: boolean;
@@ -1111,7 +1110,7 @@ export interface PageMargins {
 /** What a printed sheet shows beside its cells (ECMA-376 §18.3.1.70). All default
  *  to false. */
 export interface PrintOptions {
-  /** Whether grid lines print: false also if the source's `gridLinesSet` is off. */
+  /** Grid lines, as `gridLines` states it. */
   gridLines?: boolean;
   /** Row and column headings. */
   headings?: boolean;

@@ -1978,8 +1978,7 @@ pub struct Hyperlink {
 #[serde(rename_all = "camelCase")]
 pub struct PrintSettings {
     /// `<pageSetup>` (§18.3.1.63). Absent is not the same as present without
-    /// `paper_size`: the first leaves the paper to the application, the second
-    /// means the schema default, 1 (Letter).
+    /// `paper_size`; the choice of the paper is the consumer's in both cases.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_setup: Option<PageSetup>,
     /// `<sheetPr><pageSetUpPr fitToPage>` (§18.3.1.65): scale to `fit_to_width` and
@@ -2008,11 +2007,10 @@ pub struct PrintSettings {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageSetup {
-    /// Number of a paper size, such as 9 for A4. Default 1, Letter.
+    /// Number of a paper size, such as 9 for A4.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paper_size: Option<u32>,
-    /// Size of a custom paper with its unit, such as `210mm`. With `paper_height`
-    /// it takes the place of `paper_size`.
+    /// Size of a custom paper with its unit, such as `210mm`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paper_width: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2033,6 +2031,7 @@ pub struct PageSetup {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_order: Option<PageOrder>,
     /// Number of the first page if `use_first_page_number` is true. Default 1.
+    /// The file holds a negative number as its unsigned 32-bit value, kept here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_page_number: Option<u32>,
     /// Default false: pages are numbered automatically.
@@ -2087,7 +2086,7 @@ pub struct PageMargins {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PrintOptions {
-    /// Whether grid lines print: false also if the source's `gridLinesSet` is off.
+    /// Grid lines, as `gridLines` states it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grid_lines: Option<bool>,
     /// Row and column headings.
