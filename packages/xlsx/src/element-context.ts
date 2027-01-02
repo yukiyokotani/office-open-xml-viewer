@@ -2,14 +2,14 @@ import {
   boundedChartContextText,
   MAX_CHART_CONTEXT_TEXT_CHARACTERS,
 } from '@silurus/ooxml-core/internal/chart-context';
-import { CONNECTOR_PRESETS, createAuxCanvas } from '@silurus/ooxml-core';
+import { createAuxCanvas } from '@silurus/ooxml-core';
 import type {
   ShapeInfo,
   ViewportRange,
   Worksheet,
 } from './types.js';
 import { HEADER_H, HEADER_W, getGridGeometryForWorksheet } from './renderer.js';
-import { hitSpreadsheetShapeStroke } from './render/shape.js';
+import { hitSpreadsheetShape } from './render/shape.js';
 import { sheetAnchoredRectX } from './render/sheet-position.js';
 import type { CellAnchorSizeFacts } from './internal/cell-anchor-geometry.js';
 import { resolveWorksheetAnchorRect } from './internal/initial-anchor-sizes.js';
@@ -299,19 +299,7 @@ function hitChart(
   };
 }
 
-let strokeHitContext: CanvasRenderingContext2D | undefined;
-
-/** Whether a shape shows nothing but its line: a connector, or an outline
- * without fill and text. What lies inside it is seen, so a click there is for
- * that. */
-function isOutlineOnly(shape: ShapeInfo): boolean {
-  const { geom } = shape;
-  const name = geom.type === 'preset' ? geom.name.toLowerCase() : '';
-  if (shape.isConnector || CONNECTOR_PRESETS.has(name) || name === 'lineinv') return true;
-  return geom.type !== 'image' && !shape.fill && !shape.fillColor
-    && !shape.text?.paragraphs.some(({ runs }) => runs.some((run) => run.type === 'math'
-      || (run.type === 'text' && run.text.trim() !== '')));
-}
+let hitContext: CanvasRenderingContext2D | undefined;
 
 function hitShape(
   worksheet: Worksheet,
@@ -330,17 +318,14 @@ function hitShape(
     height: shape.h * rect.height,
   };
   const local = inverseImageTransformPoint(point, shapeRect, shape.rot, shape.flipH, shape.flipV);
-  if (isOutlineOnly(shape)) {
-    if (!shape.strokeColor || !(shape.strokeWidth > 0)) return null;
-    strokeHitContext ??= (createAuxCanvas(1, 1)?.getContext('2d') ?? undefined) as CanvasRenderingContext2D | undefined;
-    const hit = strokeHitContext
-      ? hitSpreadsheetShapeStroke(
-        strokeHitContext, shape, shapeRect.width, shapeRect.height, context.scale,
-        local.x - shapeRect.x, local.y - shapeRect.y,
-      )
-      : pointInRect(local, shapeRect);
-    if (!hit) return null;
-  } else if (rect.width === 0 || rect.height === 0 || !pointInRect(local, shapeRect)) return null;
+  hitContext ??= (createAuxCanvas(1, 1)?.getContext('2d') ?? undefined) as CanvasRenderingContext2D | undefined;
+  const hit = hitContext
+    ? hitSpreadsheetShape(
+      hitContext, shape, shapeRect.width, shapeRect.height, context.scale,
+      local.x - shapeRect.x, local.y - shapeRect.y,
+    )
+    : pointInRect(local, shapeRect);
+  if (!hit) return null;
   const bounded = shapeText(shape, maxTextCharacters);
   return {
     ...baseContext(

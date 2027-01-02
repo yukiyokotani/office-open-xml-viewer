@@ -170,6 +170,33 @@ describe('XLSX shape hit testing', () => {
       expect(hitFrame(frame({}, { charts }), 72, 80)).toBe('shape');
     });
 
+    it('leaves a click where a filled shape paints nothing to what lies below', () => {
+      const { charts } = below();
+      const filled = (geom: unknown, shape: Partial<ShapeInfo> = {}) =>
+        frame({ geom: geom as ShapeInfo['geom'], fillColor: '#ffffff', strokeColor: undefined, ...shape }, { charts });
+      const at = (ws: Worksheet, x: number, y: number) => hitFrame(ws, 70 + x, 32 + y);
+      for (const name of ['frame', 'donut']) {
+        expect(at(filled({ type: 'preset', name }), 100, 100)).toBe('chart');
+        expect(at(filled({ type: 'preset', name }), 100, 8)).toBe('shape');
+      }
+      expect(at(filled({ type: 'preset', name: 'ellipse' }), 8, 8)).toBe('chart');
+      expect(at(filled({ type: 'preset', name: 'ellipse' }), 100, 100)).toBe('shape');
+      // A turned ellipse, wide and low: its ends move up and down.
+      expect(at(filled({ type: 'preset', name: 'ellipse' }, { y: 0.4, h: 0.2, rot: 90 }), 100, 20)).toBe('shape');
+      expect(at(filled({ type: 'preset', name: 'ellipse' }, { y: 0.4, h: 0.2, rot: 90 }), 20, 100)).toBe('chart');
+      const square = (fill?: string) => ({
+        type: 'custom', paths: [{
+          w: 10, h: 10, ...(fill ? { fill } : {}), commands: [
+            { op: 'moveTo', x: 0, y: 0 }, { op: 'lineTo', x: 10, y: 0 }, { op: 'lineTo', x: 10, y: 10 },
+            { op: 'lineTo', x: 0, y: 10 }, { op: 'close' },
+          ],
+        }],
+      });
+      expect(at(filled(square('none')), 100, 100)).toBe('chart');
+      expect(at(filled(square('none'), { strokeColor: '#000000' }), 1, 100)).toBe('shape');
+      expect(at(filled(square()), 100, 100)).toBe('shape');
+    });
+
     it('is hit inside once it has a fill, text or a picture', () => {
       const run = { type: 'text', text: 'Note' };
       const text = (value: string) => ({ paragraphs: [{ runs: [{ ...run, text: value }] }] }) as unknown as ShapeInfo['text'];
