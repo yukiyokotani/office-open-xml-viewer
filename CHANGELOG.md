@@ -51,6 +51,8 @@ the corresponding minor release.
   last one first.
 - **Charts:** the outline of a data table leaves out the empty corner above the
   series names, so it no longer crosses the lowest label of the value axis.
+- **Charts:** data labels of a treemap, waterfall and other newer chart types
+  without a separator of their own read `Q3, 92` instead of `Q3 92`.
 
 ## 0.92.2 — 2027-01-02
 

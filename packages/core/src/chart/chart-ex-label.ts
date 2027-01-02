@@ -100,8 +100,10 @@ export function resolveChartExLabel(
     percentFormatCode: override?.formatCode ?? definition?.percentFormatCode ?? authoredFormatCode ?? '0%',
     percentFormatSections: override?.formatCode != null ? null : chartFormatSections(definition, 'percentFormat'),
     date1904: chart.date1904,
-    // The order and the default separator of ChartEx are not measured.
-    separator: override?.separator ?? definition?.separator ?? (chartEx ? ' ' : null),
+    // Without cx:separator Excel joins the parts of a ChartEx label with ", "
+    // (corpus specimen xlsx-034, sheet 2); the order beyond category and value
+    // is not measured.
+    separator: override?.separator ?? definition?.separator ?? (chartEx ? ', ' : null),
     categoryFirst: chartEx || labelCategoryFirst(definition),
   });
   const text = source.text;

@@ -9788,7 +9788,7 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
       catAxisHidden: true, valMin: 0, valMax: 1.5, dataLabelFontSizeHpt: 800,
       series: [series({ values, seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false, textBodyAuthored: true } })],
     }), RECT, 1);
-    const labels = categories.map(category => rec.texts.find(({ text }) => text.startsWith(`${category} `))!);
+    const labels = categories.map(category => rec.texts.find(({ text }) => text.startsWith(`${category}, `))!);
     expect(labels[5].y).toBeCloseTo(labels[4].y, 5);
     expect(labels[4].y).toBeGreaterThan(labels[3].y);
     // The bars stand evenly apart, and only the last label moves to the left.
@@ -9804,7 +9804,7 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
         chartType: 'waterfall', categories: ['a'], valMin: 0, valMax, dataLabelFontSizeHpt: 800,
         series: [series({ values: [100], seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false } })],
       }), RECT, 1);
-      return rec.texts.find(({ text }) => text === 'a 100')?.y ?? -Infinity;
+      return rec.texts.find(({ text }) => text === 'a, 100')?.y ?? -Infinity;
     };
     expect(top(50)).toBeLessThan(top(100));
   });
