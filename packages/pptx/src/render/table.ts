@@ -574,7 +574,7 @@ export function renderTableWithLayoutMemo(
   // derived from the edge's own coordinate (fractional-safe). Horizontal edges
   // (T/B) shift Y from their y; vertical edges (L/R) shift X from their x.
   // Diagonals can't be pixel-aligned, so untouched.
-  const dpr = rc.dpr;
+  const dpr = rc.lineDpr ?? rc.dpr;
 
   // Resolve the job whose grid footprint covers slot (ri, ci), or null when the
   // slot is empty / out of range (an occupancy value of -1 or an index off-grid).

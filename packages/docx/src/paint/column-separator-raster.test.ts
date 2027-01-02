@@ -46,4 +46,12 @@ describe('rasterizeColumnSeparator', () => {
   ])('snaps horizontal rules at scale=$scale dpr=$dpr', ({ scale, dpr, input, expected }) => {
     expect(rasterizeColumnSeparator(input, scale, dpr)).toEqual(expected);
   });
+
+  it('draws half a point on the finer grid of a vector page', () => {
+    const input = { start: { xPt: 297.65, yPt: 36 }, end: { xPt: 297.65, yPt: 805.9 } };
+    expect(rasterizeColumnSeparator(input, 1, 16, false)).toEqual({
+      segment: { start: { xPt: 297.625, yPt: 36 }, end: { xPt: 297.625, yPt: 805.875 } },
+      widthPt: 0.5,
+    });
+  });
 });

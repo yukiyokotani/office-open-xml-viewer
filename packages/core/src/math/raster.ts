@@ -21,6 +21,10 @@ export interface RasterizedMathSvg {
 interface PaintState {
   fill: boolean;
   stroke: boolean;
+  /** The stroke width is 0, as MathJax sets it for its glyphs. Canvas ignores
+   * such a `lineWidth` and keeps 1/1000 em. A picture shows nothing of that, but
+   * a PDF reader draws it a whole device pixel wide. */
+  zeroWidth: boolean;
   fillRule: CanvasFillRule;
 }
 
@@ -86,7 +90,10 @@ function applyPresentation(
     context.strokeStyle = stroke;
   }
   const strokeWidth = Number.parseFloat(properties.get('stroke-width') ?? '');
-  if (Number.isFinite(strokeWidth)) context.lineWidth = strokeWidth;
+  if (Number.isFinite(strokeWidth)) {
+    context.lineWidth = strokeWidth;
+    state.zeroWidth = strokeWidth === 0;
+  }
   const lineCap = properties.get('stroke-linecap');
   if (lineCap === 'butt' || lineCap === 'round' || lineCap === 'square') {
     context.lineCap = lineCap;
@@ -139,9 +146,9 @@ function applyTransform(context: AuxContext, transform: string | undefined): voi
   }
 }
 
-function paintPath(context: AuxContext, path: Path2D, state: PaintState): void {
+function paintPath(context: AuxContext, path: Path2D, state: PaintState, stroke: boolean): void {
   if (state.fill) context.fill(path, state.fillRule);
-  if (state.stroke && context.lineWidth > 0) context.stroke(path);
+  if (stroke && context.lineWidth > 0) context.stroke(path);
 }
 
 /** Draw the deliberately small SVG vocabulary emitted by the bundled MathJax
@@ -154,6 +161,8 @@ export function drawMathJaxSvg(
   svg: string,
   widthPx: number,
   heightPx: number,
+  /** Draw shapes of a vector file, within the transform that the context has. */
+  vectors = false,
 ): void {
   const viewBox = attribute(svg.slice(0, svg.indexOf('>') + 1), 'viewBox')
     ?.trim()
@@ -175,7 +184,7 @@ export function drawMathJaxSvg(
   const bandHeight = Math.max(minY + viewHeight, 0) - bandTop;
 
   context.save();
-  context.setTransform(
+  context[vectors ? 'transform' : 'setTransform'](
     widthPx / viewWidth,
     0,
     0,
@@ -186,7 +195,17 @@ export function drawMathJaxSvg(
   context.fillStyle = '#000000';
   context.strokeStyle = '#000000';
   context.lineWidth = 1;
-  let state: PaintState = { fill: true, stroke: false, fillRule: 'nonzero' };
+  if (vectors) {
+    // A page's context keeps what was painted before; a picture's starts anew.
+    context.textAlign = 'left';
+    context.direction = 'ltr';
+    context.letterSpacing = '0px';
+    context.lineCap = 'butt';
+    context.lineJoin = 'miter';
+    context.setLineDash([]);
+  }
+  let state: PaintState = { fill: true, stroke: false, zeroWidth: false, fillRule: 'nonzero' };
+  const strokes = (shape: PaintState): boolean => shape.stroke && !(vectors && shape.zeroWidth);
   const stack: PaintState[] = [];
   const tags = /<\/?([A-Za-z][\w:-]*)([^>]*)>/g;
   for (let match = tags.exec(svg); match; match = tags.exec(svg)) {
@@ -242,7 +261,7 @@ export function drawMathJaxSvg(
       const x = numericAttribute(attributes, 'x');
       const y = numericAttribute(attributes, 'y');
       if (textState.fill) context.fillText(content, x, y);
-      if (textState.stroke && context.lineWidth > 0) context.strokeText(content, x, y);
+      if (strokes(textState) && context.lineWidth > 0) context.strokeText(content, x, y);
       context.restore();
       tags.lastIndex = end + '</text>'.length;
       continue;
@@ -265,16 +284,17 @@ export function drawMathJaxSvg(
       path.moveTo(numericAttribute(attributes, 'x1'), numericAttribute(attributes, 'y1'));
       path.lineTo(numericAttribute(attributes, 'x2'), numericAttribute(attributes, 'y2'));
     }
-    paintPath(context, path, shapeState);
+    paintPath(context, path, shapeState, strokes(shapeState));
     context.restore();
   }
   context.restore();
 }
 
-/** Equations with colours of their own (`mathcolor` on single runs). A
- * finished raster cannot tell those from the equation's colour, so tinting
- * draws them again. */
-const ownColors = new WeakMap<RasterizedMathSvg, MathSvg>();
+/** What each picture was drawn from. Some equations have colours of their own
+ * (`mathcolor` on single runs), which a finished raster cannot tell from the
+ * equation's colour, so tinting draws them again; and a page of a vector file
+ * takes the shapes instead of the picture. */
+const drawings = new WeakMap<object, readonly [output: MathSvg, color: string]>();
 
 /** Rasterize one MathJax SVG in Window or Worker without DOM-only image
  * decoding. Both realms use the same Canvas path renderer for pixel parity. */
@@ -282,9 +302,7 @@ export async function rasterizeMathSvg(
   output: MathSvg,
   color: string,
 ): Promise<RasterizedMathSvg> {
-  const raster = rasterize(output, color);
-  if (output.svg.includes('currentColor') && / fill="#/.test(output.svg)) ownColors.set(raster, output);
-  return raster;
+  return rasterize(output, color);
 }
 
 /** `source` reduced to the given size, or undefined without a Canvas. */
@@ -320,9 +338,11 @@ function rasterize(output: MathSvg, color: string): RasterizedMathSvg {
   // At exactly a half, `low` (bilinear) is the average of four pixels; `high`
   // gives the same pixels in Chromium and takes twice the time.
   const source = reduced(canvas, widthPx, heightPx, 'low');
-  return source
+  const raster = source
     ? { source, widthPx, heightPx, color }
     : { source: canvas, widthPx: canvas.width, heightPx: canvas.height, color };
+  drawings.set(raster.source, [output, color]);
+  return raster;
 }
 
 interface Size { readonly width: number; readonly height: number }
@@ -339,9 +359,14 @@ const halves = new WeakMap<object, CanvasImageSource & Size>();
  * on, a rule then keeps 49 to 152 % of its share of ink (measured in Node).
  * Engines differ in whether `imageSmoothingQuality` does this (Chromium does,
  * skia-canvas does not).
+ *
+ * A context marked `drawsVectors` is a page of a vector file (Node PDF export).
+ * It gets the equation's outlines: a picture there would be reduced to the
+ * page's own 72 units per inch.
  */
 export function drawMathRaster(
   context: Pick<CanvasRenderingContext2D, 'drawImage'> & {
+    readonly drawsVectors?: boolean;
     getTransform?(): { a: number; b: number; c: number; d: number };
   },
   source: CanvasImageSource,
@@ -350,6 +375,15 @@ export function drawMathRaster(
   width: number,
   height: number,
 ): void {
+  const drawing = context.drawsVectors && drawings.get(source);
+  if (drawing) {
+    const vectors = context as AuxContext;
+    vectors.save();
+    vectors.translate(x, y);
+    drawMathJaxSvg(vectors, recolorSvg(drawing[0].svg, drawing[1]), width, height, true);
+    vectors.restore();
+    return;
+  }
   let image = source as CanvasImageSource & Size;
   const matrix = context.getTransform?.();
   if (matrix) {
@@ -377,8 +411,8 @@ export function tintMathRaster(
 ): CanvasImageSource {
   // Callers rasterize in black, the colour of most equations.
   if (color === raster.color) return raster.source;
-  const output = ownColors.get(raster);
-  if (output) return rasterize(output, color).source;
+  const output = drawings.get(raster.source)?.[0];
+  if (output?.svg.includes('currentColor') && / fill="#/.test(output.svg)) return rasterize(output, color).source;
   const canvas = createAuxCanvas(raster.widthPx, raster.heightPx);
   if (!canvas) return raster.source;
   const context = canvas.getContext('2d');
@@ -387,6 +421,7 @@ export function tintMathRaster(
   context.globalCompositeOperation = 'source-in';
   context.fillStyle = color;
   context.fillRect(0, 0, raster.widthPx, raster.heightPx);
+  if (output) drawings.set(canvas, [output, color]);
   return canvas;
 }
 

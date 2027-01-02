@@ -126,7 +126,7 @@ function paintColumnSeparators(page: LayoutPage, context: CanvasPaintContext): v
   ctx.save();
   ctx.strokeStyle = '#000000';
   for (const segment of segments) {
-    const raster = rasterizeColumnSeparator(segment, context.scale, context.dpr);
+    const raster = rasterizeColumnSeparator(segment, context.scale, context.dpr, context.bitmapDpr === undefined);
     ctx.lineWidth = raster.widthPt;
     ctx.beginPath();
     ctx.moveTo(raster.segment.start.xPt, raster.segment.start.yPt);

@@ -203,6 +203,10 @@ type InternalSlideRenderOptions = SlideRenderOptions & {
   /** Called once the slide's paint has finished: not when a newer render
    *  superseded it or it failed. */
   onPaintComplete?: () => void;
+  /** The target is a page of a vector file, whose unit is a point and not a
+   *  pixel (Node PDF export): paint the slide at its exact size, not rounded to
+   *  whole CSS pixels, and align lines to this many steps per CSS px. */
+  vectorGrid?: number;
 };
 
 /**
@@ -342,8 +346,9 @@ async function renderSlideLeased(
   // draws cannot interleave.
   const targetWidth = opts.width ?? ((isHTMLCanvas(canvas) ? canvas.offsetWidth : 0) || 960);
   const scale = targetWidth / slideWidth;
-  const canvasW = Math.round(targetWidth);
-  const canvasH = Math.round(slideHeight * scale);
+  const wholePixels = opts.vectorGrid ? (size: number) => size : Math.round;
+  const canvasW = wholePixels(targetWidth);
+  const canvasH = wholePixels(slideHeight * scale);
 
   const dpr = opts.dpr ?? defaultDpr();
   // Clamp the backing store to browser canvas limits (RB5). A huge target width
@@ -515,6 +520,7 @@ async function renderSlideLeased(
     // The backing store may have been clamped below `canvasSize × dpr`; downstream
     // crisp-offset math must use the SAME effective dpr the ctx was scaled by.
     dpr: effectiveDpr,
+    lineDpr: opts.vectorGrid,
     // Issue #805 — legible default for the synthetic SmartArt fallback shape's
     // null-colour runs, derived once per slide from the background luminance.
     smartArtFallbackTextColor: smartArtFallbackTextColor(slide.background, themeDefaultColor)

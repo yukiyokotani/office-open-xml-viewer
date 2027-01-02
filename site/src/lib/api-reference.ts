@@ -321,6 +321,31 @@ const FIND_HIGHLIGHT_COLORS: ApiOption = {
   emphasis: 'use an alpha color to keep the canvas text visible through the overlay.',
 };
 
+const PDF_LIMITS = "The `factory` must make a canvas with `newPage()` and `toBuffer('pdf')` (`skia-canvas` 4). Every page is recorded before the file is written, so memory grows with the page count (0.7 to 1.2 GB at about 150 pages). Equations are shapes without text, shadows and blurs are bitmaps of 72 pixels per inch, pictures other than ordinary JPEG files are stored lossless (large for photos), and right-to-left text can be copied in another word order. Rejects without a partial file: RangeError for the list, TypeError for the canvas, AbortError for a signal.";
+const NODE_SESSION_NOTE = 'Node.js only, from `@silurus/ooxml/node`. This lists the PDF output of the session.';
+
+/** Sessions of the Node entry. Apart from `apiReference`, whose classes are the
+ * browser ones and share their load options. */
+export const nodeApiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
+  docx: [{
+    name: 'DocxDocumentSession',
+    ctor: 'await openDocxDocument(bytes, { factory })',
+    note: NODE_SESSION_NOTE,
+    methods: [
+      { sig: 'toPdf(options?: { pages?: readonly number[]; signal?: AbortSignal }): Promise<Uint8Array>', desc: `Write all pages, or the listed ones (zero-based, ascending), as one PDF file with selectable text and the exact page sizes. The session stays open. ${PDF_LIMITS}` },
+    ],
+  }],
+  pptx: [{
+    name: 'PptxPresentationSession',
+    ctor: 'await openPptxPresentation(bytes)',
+    note: NODE_SESSION_NOTE,
+    methods: [
+      { sig: 'toPdf(options: { factory: NodeCanvasFactory; slides?: readonly number[]; signal?: AbortSignal }): Promise<Uint8Array>', desc: `Write the slides that are not hidden, or the listed ones (zero-based, ascending, hidden ones too), as one PDF file with selectable text and the exact slide size. It uses the one pass of the session and closes it. ${PDF_LIMITS}` },
+    ],
+  }],
+  xlsx: [],
+};
+
 export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
   pptx: [
     {
