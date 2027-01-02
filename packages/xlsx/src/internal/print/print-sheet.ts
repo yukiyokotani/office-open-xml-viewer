@@ -3,14 +3,14 @@ import {
 } from '@silurus/ooxml-core';
 import { beginCfPass, evaluateCf } from '../../conditional-format.js';
 import { decodeImageSource, prefetchImages, worksheetWithAutoRowHeights } from '../../render-orchestrator.js';
-import { derivedAutoRowHeights } from '../../render/auto-row-height.js';
+import { derivedAutoRowHeights, normalCellFont } from '../../render/auto-row-height.js';
 import {
-  bindXlsxCanvasFonts, buildFont, getGridGeometryForWorksheet, maxDigitAdvance,
+  bindPrintFonts, bindXlsxCanvasFonts, buildFont, fontLineEm, getGridGeometryForWorksheet, maxDigitAdvance,
 } from '../../render/cell-fonts.js';
 import { imagePixelTransform } from '../../render/picture.js';
 import { getSheetRenderCache } from '../../render/sheet-render-cache.js';
 import { virtualizedTextOverflowOverscan } from '../../render/text-overflow.js';
-import type { CellFont, Styles, Worksheet } from '../../types.js';
+import type { Styles, Worksheet } from '../../types.js';
 import { MAX_WORKSHEET_COL } from '../grid-geometry.js';
 import type { PageFacts } from './header-footer.js';
 import {
@@ -22,7 +22,7 @@ import { DOTS_PER_INCH } from './paper.js';
 import { planPrint, printDigitWidth, printPage, type PrintMetrics, type PrintPlan } from './print-plan.js';
 
 const SCREEN_DPI = 96;
-/** Size at which a font is measured; its advances and line box scale with it. */
+/** Size at which a font is measured; its advances scale with it. */
 const MEASURED_PX = 1000;
 const DEFAULT_FONT_SIZE = 11;
 
@@ -58,6 +58,7 @@ export interface SheetPrint {
  *  @param ctx only measures text */
 export function planSheet(ctx: CanvasRenderingContext2D, worksheet: Worksheet, options: PrintOptions): SheetPrint {
   bindXlsxCanvasFonts(ctx, worksheet);
+  bindPrintFonts(ctx, false, options.cjkFallback);
   const metrics = printMetrics(ctx, worksheet, options);
   return { plan: planPrint(worksheet, options.styles, metrics), printDigit: metrics.printDigit };
 }
@@ -90,37 +91,27 @@ export async function paintSheetPage(
   const pictures: HeaderFooterPictures = part === undefined ? new Map() : readPictures(part);
   const headerImages = await headerFooterImages(pictures, fetchImage);
   bindXlsxCanvasFonts(ctx, worksheet);
+  bindPrintFonts(ctx, true, cjkFallback);
   // Preliminary: the header and footer lie behind the cells.
   if (printSettings) {
     paintHeaderFooter(ctx, printSettings, plan, page, {
-      facts, sheetOfPaper, font: normalFont(worksheet), pictures, images: headerImages, cjkFallback,
+      facts, sheetOfPaper, font: { name: null, size: normalCellFont(worksheet).size }, pictures, images: headerImages, cjkFallback,
     });
   }
   paintPrintPage(ctx, worksheet, styles, plan, own, printDigit, { loadedImages: images, regionalFormat }, cjkFallback);
 }
 
-/** The font of cells without a style of their own: no name stands for it. */
-function normalFont(worksheet: Worksheet): { readonly name: null; readonly size: number } {
-  return { name: null, size: worksheet.normalFontSize ?? worksheet.defaultFontSize ?? DEFAULT_FONT_SIZE };
-}
-
 /** The numbers that the plan needs from the bound fonts. */
 function printMetrics(ctx: CanvasRenderingContext2D, worksheet: Worksheet, options: PrintOptions): PrintMetrics {
   const screenDigit = getGridGeometryForWorksheet(worksheet).maximumDigitWidth;
-  const normal = normalFont(worksheet);
-  const font: CellFont = {
-    ...normal, bold: worksheet.defaultFontBold === true, italic: worksheet.defaultFontItalic === true,
-    underline: false, strike: false, color: null,
-  };
+  const normal = normalCellFont(worksheet);
   ctx.save();
-  ctx.font = buildFont(ctx, font, 1, options.cjkFallback, '0', MEASURED_PX);
+  ctx.font = buildFont(ctx, normal, 1, options.cjkFallback, '0', MEASURED_PX);
   const digit = maxDigitAdvance(ctx) / MEASURED_PX;
-  // The canvas takes the box from the `hhea` or `OS/2` table of the face that it draws.
-  const { fontBoundingBoxAscent, fontBoundingBoxDescent } = ctx.measureText('0');
   ctx.restore();
-  const line = (fontBoundingBoxAscent + fontBoundingBoxDescent) / MEASURED_PX;
-  // Rows that state no height keep the lines and the height of the screen, as their
-  // text is painted in those lines.
+  const line = fontLineEm(ctx, normal);
+  // Rows that state no height are fitted as on the screen, with its widths and sizes
+  // and with the lines of the fonts.
   const fitted = derivedAutoRowHeights(
     worksheetWithAutoRowHeights(ctx, worksheet, options.styles, options.cjkFallback, options.regionalFormat));
   return {

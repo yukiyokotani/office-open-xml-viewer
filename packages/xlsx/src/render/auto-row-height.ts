@@ -9,10 +9,10 @@ import { GridGeometry } from '../internal/grid-geometry.js';
 import { rowResizeRanges, rowResizeContains } from '../internal/worksheet-size-context.js';
 import { rowHeightToPx, pxToRowHeight } from '../internal/grid-metrics.js';
 import {
-  DEFAULT_FONT_SIZE, getGridGeometryForWorksheet, buildFont, cellIndentPx, cellInsets,
+  DEFAULT_FONT_SIZE, getGridGeometryForWorksheet, buildFont, cellIndentPx, cellInsets, cellLinePx, printsText,
 } from './cell-fonts.js';
 import {
-  vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, plainSlots,
+  richLinePx, vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, plainSlots,
   applyRunFont, cellBreaksLines, unwrappedLineText, paintedCellRuns, wrapTextLines,
   layoutRichTextLines, generalHorizontalAlignment, breaksAtLineFeedsOnly,
 } from './cell-text.js';
@@ -77,8 +77,8 @@ function requiredAutoCellHeightPx(
     // paint), as tall as its largest run.
     const segments = symbolRuns && richRunSegments(ctx, symbolRuns, font, 1, cjkFallback);
     const lineHeight = segments
-      ? Math.max(...segments.map((seg) => vMetricPx(seg.font.size, 1, 1.2)))
-      : vMetricPx(font.size, 1, 1.2);
+      ? Math.max(...segments.map((seg) => cellLinePx(ctx, seg.font, 1)))
+      : cellLinePx(ctx, font, 1);
     const textWidth = segments
       ? segments.reduce((sum, seg) => sum + seg.width, 0)
       : ctx.measureText(painted.text.replace(/\n/g, ' ')).width;
@@ -96,13 +96,13 @@ function requiredAutoCellHeightPx(
   if (!breaksLines) {
     // One line, as tall as the largest font. The cell's own counts also where
     // every run is smaller (PDF of Windows Excel).
-    lineHeights = [vMetricPx(largestFontSize(cell, font), 1, 1.2)];
+    lineHeights = [largestLinePx(ctx, cell, font)];
   } else if (runs?.length) {
     lineHeights = layoutRichTextLines(ctx, runs, font, 1, maxWidth, cjkFallback)
-      .map((line) => vMetricPx(line.maxFontSize, 1, 1.2));
+      .map((line) => richLinePx(ctx, line, font, 1));
   } else {
     ctx.font = buildFont(ctx, painted.font, 1, cjkFallback, painted.text);
-    const lineHeight = vMetricPx(font.size, 1, 1.2);
+    const lineHeight = cellLinePx(ctx, font, 1);
     lineHeights = wrapTextLines(ctx, painted.text, maxWidth).map(() => lineHeight);
   }
 
@@ -111,6 +111,25 @@ function requiredAutoCellHeightPx(
   // plus the bottom inset is exactly 20 CSS px. Multi-line blocks need both
   // top and bottom insets because they use the wrapped top-baseline painter.
   return textHeight + (lineHeights.length > 1 ? paddingY * 2 : paddingY);
+}
+
+/** Height in px of a line of the largest font in a cell, in print of the highest. */
+function largestLinePx(ctx: CanvasRenderingContext2D, cell: Cell, font: CellFont): number {
+  if (!printsText(ctx)) return vMetricPx(largestFontSize(cell, font), 1, 1.2);
+  let line = cellLinePx(ctx, font, 1);
+  if (cell.value.type === 'text') {
+    for (const run of cell.value.runs ?? []) line = Math.max(line, cellLinePx(ctx, applyRunFont(font, run), 1));
+  }
+  return line;
+}
+
+/** The font of cells without a style of their own: no name stands for it. */
+export function normalCellFont(worksheet: Worksheet): CellFont {
+  return {
+    name: null, size: worksheet.normalFontSize ?? worksheet.defaultFontSize ?? DEFAULT_FONT_SIZE,
+    bold: worksheet.defaultFontBold === true, italic: worksheet.defaultFontItalic === true,
+    underline: false, strike: false, color: null,
+  };
 }
 
 /** The largest font size in a cell, its own or that of a run, in points. (Not
@@ -125,6 +144,7 @@ function largestFontSize(cell: Cell, font: CellFont): number {
 }
 
 function cellCanGrowAutomaticRow(
+  ctx: CanvasRenderingContext2D,
   cell: Cell,
   font: CellFont,
   xf: CellXf,
@@ -137,7 +157,7 @@ function cellCanGrowAutomaticRow(
   // 14.25pt default row rounds to 19px while Calibri 11pt plus cell inset is
   // 20px). Only a font whose design line box exceeds the workbook Normal font
   // can make an otherwise unwrapped, single-line cell eligible for auto-fit.
-  return vMetricPx(largestFontSize(cell, font), 1, 1.2) > defaultFontLineHeightPx;
+  return largestLinePx(ctx, cell, font) > defaultFontLineHeightPx;
 }
 
 /**
@@ -168,6 +188,8 @@ function cellCanGrowAutomaticRow(
  * line of the Normal font at least, be the default lower or higher (PDFs of
  * Windows Excel with defaults of 12 and 24 pt, and of the chart specimens
  * xlsx-009 and xlsx-016 on both systems).
+ *
+ * In print (bindPrintFonts) a line is as high as the face that is drawn says.
  * The function mutates only a viewer/render-owned worksheet projection.
  * Standalone calls default to the calling realm’s regional format.
  */
@@ -187,11 +209,7 @@ export function applyAutoRowHeights(
   const defaultHeightPx = rowHeightToPx(worksheet.defaultRowHeight);
   // Row auto-fit compares against the Normal style's font; column MDW uses
   // the default font (`<fonts>[0]`), which may differ.
-  const defaultFontLineHeightPx = vMetricPx(
-    worksheet.normalFontSize ?? worksheet.defaultFontSize ?? DEFAULT_FONT_SIZE,
-    1,
-    1.2,
-  );
+  const defaultFontLineHeightPx = cellLinePx(ctx, normalCellFont(worksheet), 1);
   // A default that is not manual is kept unless it is lower than the text.
   const leastHeightPx = worksheet.defaultRowHeightCustom === true || defaultHeightPx < defaultFontLineHeightPx
     ? defaultFontLineHeightPx + 2 : defaultHeightPx;
@@ -226,7 +244,7 @@ export function applyAutoRowHeights(
         const merged = mergeAnchorSet.has(key) || mergeSkipSet.has(key);
         const { font, xf } = resolveXf(styles, cell.styleIndex ?? 0);
         if (merged || cell.value.type === 'empty') {
-          const lineHeightPx = vMetricPx(largestFontSize(cell, font), 1, 1.2);
+          const lineHeightPx = largestLinePx(ctx, cell, font);
           if (lineHeightPx <= defaultFontLineHeightPx || lineHeightPx + 2 <= requiredPx) continue;
           if (merged && !mergesWithinRow.get(row.index)?.some(
             ({ left, right }) => left <= cell.col && cell.col <= right,
@@ -238,7 +256,7 @@ export function applyAutoRowHeights(
         // cannot exceed the default row. Avoid number formatting, CF lookup,
         // and Canvas measurement for those cells so one-time auto-fit remains
         // O(cells) with a small constant even on a dense virtualized sheet.
-        if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx)) continue;
+        if (!cellCanGrowAutomaticRow(ctx, cell, font, xf, defaultFontLineHeightPx)) continue;
         const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? [], heightRules);
         const measuredFont = layeredCellFont(font, cf, structuredStyleMap.get(key));
         const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
@@ -250,7 +268,9 @@ export function applyAutoRowHeights(
           cellBreaksLines(cell, xf), cjkFallback,
         ));
       }
-      const roundedPx = Math.ceil(requiredPx);
+      // In print the lines are not whole pixels. The height of the Normal font is
+      // rounded there to what Excel gives a row.
+      const roundedPx = printsText(ctx) ? Math.round(requiredPx) : Math.ceil(requiredPx);
       if (roundedPx !== defaultHeightPx) {
         const pointHeight = pxToRowHeight(roundedPx);
         worksheet.rowHeights[row.index] = pointHeight;

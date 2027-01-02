@@ -671,10 +671,64 @@ export function cachedThemeCellFont(font: CellFont, state?: ThemeCellFontState):
   return selected;
 }
 
+/** The fonts of a canvas that prints (internal/print). */
+interface PrintFonts {
+  readonly exact: boolean;
+  readonly cjkFallback?: CjkLang;
+  /** Height of a line in em, by font and by the face that it selects. */
+  readonly lines: WeakMap<CellFont, number>;
+  readonly faces: Map<string, number>;
+}
+const printFontsByContext = new WeakMap<object, PrintFonts>();
+/** Size at which a face is measured; its line box scales with it. */
+const MEASURED_PX = 1000;
+
+/** From here on, lines of cell text in `ctx` are as high as the face that it draws
+ *  says, not {@link cellLinePx}'s estimate for the screen. With `exact`, text has
+ *  its stated size too: only on the screen is a size a whole number of pixels
+ *  (11 pt is 14.67 px and not 15). Each bindXlsxCanvasFonts needs its own call. */
+export function bindPrintFonts(ctx: CanvasRenderingContext2D, exact: boolean, cjkFallback?: CjkLang): void {
+  printFontsByContext.set(ctx, { exact, cjkFallback, lines: new WeakMap(), faces: new Map() });
+}
+
+export const printsText = (ctx: CanvasRenderingContext2D): boolean => printFontsByContext.has(ctx);
+
+/** The size in px at which `ctx` paints a font of `sizePt`. */
+export function cellFontPx(ctx: CanvasRenderingContext2D, sizePt: number, cs: number): number {
+  const px = sizePt * PT_TO_PX * cs;
+  return printFontsByContext.get(ctx)?.exact ? px : Math.max(1, Math.round(px));
+}
+
+/** Height in px of a line of cell text. */
+export function cellLinePx(ctx: CanvasRenderingContext2D, font: CellFont, cs: number): number {
+  return printsText(ctx) ? fontLineEm(ctx, font) * cellFontPx(ctx, font.size, cs)
+    : Math.round(font.size * PT_TO_PX * 1.2 * cs);
+}
+
+/** Height in em of the line box that the canvas takes from the `hhea` or `OS/2`
+ *  table of the face in which it draws the digits of `font`. */
+export function fontLineEm(ctx: CanvasRenderingContext2D, font: CellFont): number {
+  const print = printFontsByContext.get(ctx);
+  let em = print?.lines.get(font);
+  if (em !== undefined) return em;
+  const css = buildFont(ctx, font, 1, print?.cjkFallback, '0', MEASURED_PX);
+  em = print?.faces.get(css);
+  if (em === undefined) {
+    const previous = ctx.font;
+    ctx.font = css;
+    const { fontBoundingBoxAscent, fontBoundingBoxDescent } = ctx.measureText('0');
+    ctx.font = previous;
+    em = (fontBoundingBoxAscent + fontBoundingBoxDescent) / MEASURED_PX;
+    print?.faces.set(css, em);
+  }
+  print?.lines.set(font, em);
+  return em;
+}
+
 export function buildFont(
   ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFallback?: CjkLang, text = '',
   /** The font size in px: the painted one unless a measurement needs another. */
-  sizePx = Math.max(1, Math.round(font.size * PT_TO_PX * cs)),
+  sizePx = cellFontPx(ctx, font.size, cs),
 ): string {
   const style = font.italic ? 'italic ' : '';
   const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));

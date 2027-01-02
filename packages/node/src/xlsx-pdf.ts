@@ -55,6 +55,7 @@ export async function exportXlsxPdf(
   source: XlsxPdfSource, { sheets, pages, maxPages = DEFAULT_MAX_PAGES }: XlsxPdfOptions,
 ): Promise<Uint8Array> {
   source.check();
+  const clock = clockFacts(new Date());
   const all = source.workbook.workbook.sheets;
   const chosen = sheets === undefined
     ? [...all.keys()].filter((index) => all[index]!.visibility === undefined)
@@ -111,7 +112,6 @@ export async function exportXlsxPdf(
     const listed = pages === undefined ? undefined : listedIndices(pages, pageCount, 'page');
     if (listed) assertPageLimit(listed.length, maxPages);
 
-    const clock = clockFacts(new Date());
     let at = 0;
     for (const { index, print, pagesBefore, firstNumber } of planned) {
       const end = pagesBefore + print.plan.pageCount;

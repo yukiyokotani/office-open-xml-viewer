@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { resolveRegionalFormat } from '@silurus/ooxml-core';
 import type { ParsedWorkbook, Row, Worksheet } from '@silurus/ooxml-xlsx';
 import {
@@ -412,6 +413,11 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
       throwIfAborted(signal, 'XLSX PDF export was aborted');
     };
     check();
+    /** Timers and the sockets of a server get their turn, and with them an abort. */
+    const checkInTurn = async (): Promise<void> => {
+      await nextTurn();
+      check();
+    };
     const copy = (list: readonly number[] | undefined) => (Array.isArray(list) ? Array.from<number>(list) : list);
     const own = { sheets: copy(sheets), pages: copy(pages), maxPages };
     const { exportXlsxPdf } = await import('./xlsx-pdf.ts');
@@ -420,7 +426,7 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
       workbook: this.workbookIndex as ParsedWorkbook,
       ...this.drawing,
       check,
-      read: async (sheetIndex) => (await materializeWorksheetFromSession(this, sheetIndex, check)).worksheet,
+      read: async (sheetIndex) => (await materializeWorksheetFromSession(this, sheetIndex, checkInTurn)).worksheet,
       getImage: (path, mimeType) => this.getImage(path, mimeType),
       headerFooterPictures: (part) => {
         check();
@@ -430,7 +436,7 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
       },
     }, own));
     this.lastPdf = pdf.then(() => {}, () => {});
-    return pdf;
+    return signal ? untilAborted(pdf, signal, check) : pdf;
   }
 
   /** Only a resource-limit overrun fails the session; a non-picture or
@@ -575,11 +581,27 @@ export async function materializeXlsxWorkbook(
   );
 }
 
+/** `pending`, or what `check` throws as soon as `signal` aborts: a call that waits for
+ *  another one need not wait for it to end. */
+async function untilAborted<T>(pending: Promise<T>, signal: AbortSignal, check: () => void): Promise<T> {
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => { try { check(); } catch (error) { reject(error); } };
+  });
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    if (signal.aborted) onAbort();
+    return await Promise.race([pending, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 async function materializeWorksheetFromSession(
   session: XlsxWorkbookSession,
   sheetIndex: number,
   /** Called for every part of the sheet. What it throws ends the reading. */
-  check?: () => void,
+  check?: () => void | Promise<void>,
 ): Promise<{
   worksheet: Worksheet;
   usage: WorksheetModelUsage & { jsonBytes: number };
@@ -592,7 +614,7 @@ async function materializeWorksheetFromSession(
   let terminal: Worksheet | undefined;
   let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
   for await (const chunk of session.worksheetRows(sheetIndex)) {
-    check?.();
+    await check?.();
     resourceUsage = chunk.usage ?? resourceUsage;
     if (chunk.kind === 'rows') {
       const nextUsage = addWorksheetUsage(modelUsage, measureRows(chunk.rows, policy), policy);

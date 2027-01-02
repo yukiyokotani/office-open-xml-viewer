@@ -30,7 +30,7 @@ import {
 import type { RenderContext } from './render/context.js';
 import {
   bindXlsxCanvasFonts, pinXlsxGridGeometry, getGridGeometryForWorksheet, buildFont, cellIndentPx,
-  cellInsets,
+  cellInsets, cellLinePx,
 } from './render/cell-fonts.js';
 import {
   vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, plainSlots,
@@ -1035,7 +1035,7 @@ function renderQuadrant(
           // shift apply to every line; the underline and strike above are
           // drawn once, as for one line.
           const lines = paintText.split('\n');
-          const lineH = vMetricPx(font.size, cs, 1.2);
+          const lineH = cellLinePx(ctx, font, cs);
           const totalTextH = lines.length * lineH;
           const startY = alignV === 'top' ? cy + paddingY
             : alignV === 'center' ? cy + (cellH - totalTextH) / 2

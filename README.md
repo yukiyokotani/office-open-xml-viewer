@@ -307,7 +307,8 @@ through their companion sources. XLS and ODS files are an error.
 A workbook is divided into pages by its own print settings: paper, margins, scale or fit,
 page breaks, print area, repeated titles, grid lines, headers and footers. Column widths and
 page breaks depend on the fonts that your canvas package knows, so a sheet can take another
-number of pages than in Excel.
+number of pages than in Excel. Rows that state no height get the lines of those fonts, and
+Excel makes them higher with some fonts.
 
 - **Pages:** `pages` counts all pages that the chosen sheets print. Page numbers in headers
   and footers stay those of the whole print.
@@ -320,8 +321,8 @@ number of pages than in Excel.
   and `14:05`. File name and path print as nothing. A text longer than 32,767 characters
   is cut.
 - **Left out:** chart sheets, row and column headings, cell comments, equations in shapes,
-  and the settings for black and white and for drafts. Charts that need an opt-in module,
-  such as 3-D charts and `chartEx`, are the placeholder that a session draws without it.
+  and the settings for black and white and for drafts. Charts print as the session
+  draws them: 3-D charts flat, ChartEx charts and Region Maps as their placeholder.
 
 For all three formats:
 

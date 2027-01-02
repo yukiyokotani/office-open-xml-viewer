@@ -196,6 +196,30 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     await session.close();
   });
 
+  it('lets a timer abort it while it reads the sheets', async () => {
+    const pages = Array.from({ length: 20 }, (_, index) => `t${index}`);
+    const { state, factory: counting } = countingFactory();
+    const session = await open(xlsx(Array.from({ length: 200 }, (_, index) => ({ name: `S${index}`, pages }))), { factory: counting });
+    const controller = new AbortController();
+    setImmediate(() => setImmediate(() => controller.abort()));
+    await expect(session.toPdf({ maxPages: 5000, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(state.pages).toBe(0);
+    await session.close();
+  });
+
+  it('stops waiting for another call once it is aborted', async () => {
+    const session = await open();
+    const controller = new AbortController();
+    const ended: string[] = [];
+    const first = session.toPdf().then(() => ended.push('first'));
+    const second = session.toPdf({ signal: controller.signal }).catch((error: Error) => ended.push(error.name));
+    setImmediate(() => controller.abort());
+    await Promise.all([first, second]);
+    expect(ended).toEqual(['AbortError', 'first']);
+    expect(await session.toPdf()).toBeInstanceOf(Uint8Array);
+    await session.close();
+  });
+
   it('stops while it reads a sheet again to draw it', async () => {
     const controller = new AbortController();
     const { state, factory: counting } = countingFactory();
