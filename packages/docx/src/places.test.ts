@@ -148,7 +148,8 @@ describe('places in a paragraph', () => {
 
   it('does not take another place where the shown text is not the written one', () => {
     const caps = open(para(run('Upper', '<w:caps/>'), ID));
-    expect(caps.locate(quoted('Upper')).status).toMatch(/shown|not-found/);
+    expect(caps.locate(quoted('UPPER'))).toEqual(shown([0, 'UPPER']));
+    expect(caps.locate(quoted('Upper'))).toEqual(none('not-found'));
     const ruby = open(para(`${run('a')}<w:r><w:ruby><w:rubyPr/><w:rt>${run('ruby')}</w:rt><w:rubyBase>${run('base')}</w:rubyBase></w:ruby></w:r>${run('c')}`, ID));
     expect(ruby.locate(quoted('abasec'))).toEqual(shown([0, 'abasec']));
     expect(ruby.locate(quoted('ruby'))).toEqual(none('not-found'));
