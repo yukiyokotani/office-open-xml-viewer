@@ -1,5 +1,6 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { layoutDocument } from './document-layout.js';
+import type { BodyLayoutInput } from './layout/body-layout-input.js';
 import type { ParagraphLayout } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocxDocumentModel, SectionProps } from './types.js';
 
@@ -7,6 +8,28 @@ import type { BodyElement, DocParagraph, DocxDocumentModel, SectionProps } from 
 // full pass over the document for each of them exceeded the acquisition limit
 // at about 80 sections.
 let measuredTexts = 0;
+
+/** The entries and allocations of the document that the balances read. */
+let balanceVisits = 0;
+const countedInputs = new WeakMap<BodyLayoutInput, BodyLayoutInput>();
+function counted<T>(items: readonly T[]): readonly T[] {
+  return new Proxy(items, {
+    get(target, key) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) balanceVisits += 1;
+      return Reflect.get(target, key) as unknown;
+    },
+  });
+}
+vi.mock('./layout/column-balance-frontier.js', async (original) => {
+  const actual = await original<typeof import('./layout/column-balance-frontier.js')>();
+  const exactRetainedColumnBalanceTarget: typeof actual.exactRetainedColumnBalanceTarget = (input, allocations, ...rest) => {
+    const known = countedInputs.get(input) ?? { ...input, sequence: counted(input.sequence) };
+    countedInputs.set(input, known);
+    return actual.exactRetainedColumnBalanceTarget(known, counted(allocations), ...rest);
+  };
+  return { ...actual, exactRetainedColumnBalanceTarget };
+});
+
 beforeAll(() => {
   (globalThis as unknown as { OffscreenCanvas: unknown }).OffscreenCanvas = class {
     getContext() {
@@ -44,6 +67,10 @@ const pageAnchoredPicture = {
   distTop: 0, distBottom: 0, distLeft: 0, distRight: 0,
 };
 
+const marginPicture = {
+  ...pageAnchoredPicture, anchorXFromMargin: true, anchorXRelativeFrom: 'margin', anchorYRelativeFrom: 'margin',
+};
+
 const noteReference = (id: string) => ({
   type: 'text', text: id, bold: false, italic: false, underline: false, strikethrough: false, fontSize: 10,
   color: null, fontFamily: 'Times New Roman', fontFamilyEastAsia: '', isLink: false, background: null,
@@ -68,11 +95,14 @@ function layoutBody(body: BodyElement[], sectionStart: string, notes = 0) {
   return layoutDocument(model);
 }
 
-/** `sections` times a one-column heading over a balanced two-column section. */
-function layoutSections(sections: number, firstRuns: readonly unknown[] = [], notes = false) {
+/** `sections` times a one-column heading over a balanced two-column section.
+ * The first heading holds `firstRuns`, and a frame if `framed`; the others `runs`. */
+function layoutSections(sections: number, firstRuns: readonly unknown[] = [], notes = false,
+  { framed = false, runs = [] }: Readonly<{ framed?: boolean; runs?: readonly unknown[] }> = {}) {
   const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
   const body = Array.from({ length: sections }, (_, section) => [
-    para(`h${section}`, section === 0 ? firstRuns : []),
+    ...framed && section === 0 ? [{ ...para('frame'), framePr: marginFrame } as BodyElement] : [],
+    para(`h${section}`, section === 0 ? firstRuns : runs),
     { type: 'sectionBreak', kind: 'continuous', columns: null },
     ...Array.from({ length: 6 }, (_, item) => para(`s${section}-${item}`,
       notes && item === 1 ? [noteReference(`${section + 1}`)] : [])),
@@ -80,6 +110,8 @@ function layoutSections(sections: number, firstRuns: readonly unknown[] = [], no
   ] as BodyElement[]).flat();
   return layoutBody([...body, para('end')], 'continuous', notes ? sections : 0);
 }
+
+const marginFrame = { dropCap: 'none', lines: 1, w: 30, h: 20, hRule: 'exact', wrap: 'around', hAnchor: 'margin', vAnchor: 'margin', x: 160, y: 50, hSpace: 0, vSpace: 0 };
 
 /** The number of lines each section has in its two columns. */
 function columnLines(layout: ReturnType<typeof layoutDocument>): Map<string, number[]> {
@@ -137,12 +169,17 @@ describe('a document of many balanced sections', () => {
     expect(lineTop(true)).toBe(10);
   });
 
-  it('measures in proportion to the number of sections', () => {
+  it.each([
+    ['text only', {}], ['a text frame in the first', { framed: true }], ['a picture placed from the margin in each', { runs: [marginPicture] }],
+  ])('measures and balances in proportion to the number of sections: %s', (_, content) => {
     const work = (sections: number) => {
       measuredTexts = 0;
-      layoutSections(sections);
-      return measuredTexts;
+      balanceVisits = 0;
+      layoutSections(sections, [], false, content);
+      return [measuredTexts, balanceVisits] as const;
     };
-    expect(work(120) / work(30)).toBeLessThan(5);
+    const [few, many] = [work(15), work(60)];
+    expect(many[0] / few[0]).toBeLessThan(5);
+    expect(many[1] / few[1]).toBeLessThan(5);
   }, 30_000);
 });
