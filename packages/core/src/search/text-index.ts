@@ -296,7 +296,7 @@ export function buildTextIndex(runs: readonly SearchRun[]): TextIndex {
  * `[runStart[i], runStart[i+1])` half-open range contains `pos`. `pos` is assumed
  * in `[0, text.length)`.
  */
-function runAtOffset(index: TextIndex, pos: number): number {
+function runAtOffset(index: Pick<TextIndex, 'runStart'>, pos: number): number {
   const { runStart } = index;
   let lo = 0;
   let hi = runStart.length - 1;
@@ -313,9 +313,11 @@ function runAtOffset(index: TextIndex, pos: number): number {
  * Split a `[matchStart, matchEnd)` character range in the joined text into the
  * per-run slices it covers. Empty runs (zero-length text) inside the range are
  * skipped — they contribute no glyphs to highlight. The range is assumed
- * non-empty and within `[0, text.length]`.
+ * non-empty and within `[0, text.length]`. Not part of the package entrypoint.
  */
-function sliceRange(index: TextIndex, matchStart: number, matchEnd: number): MatchRunSlice[] {
+export function sliceRange(
+  index: Omit<TextIndex, 'folded'>, matchStart: number, matchEnd: number,
+): MatchRunSlice[] {
   const { runStart, runCount, text } = index;
   const slices: MatchRunSlice[] = [];
   let run = runAtOffset(index, matchStart);
