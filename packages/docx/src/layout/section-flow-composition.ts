@@ -5,6 +5,7 @@ import type {
   DocumentLayout,
   LayoutPage,
   LineNumberLayout,
+  NoteLayout,
   PaintNode,
   ParagraphLayout,
 } from './types.js';
@@ -62,6 +63,58 @@ function numberedParagraph(
   });
 }
 
+/** What the notes of a page leave to the alignment of its sections. */
+export interface PageFlowNotes {
+  /** The extent of the page's footnotes, from the end of its body area. */
+  readonly footnoteAdvancePt: number;
+  /** Endnotes are text that goes on after the body of the page's last section. */
+  readonly endnotes: readonly NoteLayout[];
+}
+
+/**
+ * ECMA-376 §17.6.23 aligns the text of a page between its margins. Footnotes
+ * keep their place at the end of the page (§17.11.21), or stay beneath the
+ * text and move with it, so in both cases their extent is no room for the
+ * text. The standard does not say this outright and Word has not been
+ * measured. `both` (§17.18.101) is not implemented: the text stays at the top.
+ */
+export function sectionFlowTranslationPt(
+  page: LayoutPage,
+  region: LayoutPage['sectionRegions'][number],
+  allocations: readonly BodyFlowAllocation[],
+  notes?: PageFlowNotes,
+): number {
+  const alignment = region.section.verticalAlignment;
+  if (alignment !== 'center' && alignment !== 'bottom') return 0;
+  const domains = new Set(region.flowDomainIds);
+  const nodesById = new Map(page.layers.body
+    .filter((node) => domains.has(node.flowDomainId)).map((node) => [node.id, node]));
+  const owned = allocations.filter((allocation) => {
+    const node = nodesById.get(allocation.nodeId);
+    return domains.has(allocation.flowDomainId)
+      && allocation.blockEndPt > allocation.blockStartPt
+      && node !== undefined
+      && (node.ordinaryFlow || node.sectionFlowOwnership === 'host-flow');
+  }).map(({ blockStartPt, blockEndPt }) => ({ blockStartPt, blockEndPt }));
+  const last = page.sectionRegions.at(-1)!;
+  if (region === last) {
+    for (const { flowBounds } of notes?.endnotes ?? []) {
+      owned.push({ blockStartPt: flowBounds.yPt, blockEndPt: flowBounds.yPt + flowBounds.heightPt });
+    }
+  }
+  if (owned.length === 0) return 0;
+  const flowTopPt = Math.min(...owned.map(({ blockStartPt }) => blockStartPt));
+  const flowBottomPt = Math.max(...owned.map(({ blockEndPt }) => blockEndPt));
+  // A nextColumn boundary can retain two section regions over the same
+  // block interval while assigning disjoint physical column domains. Each
+  // section's §17.6.23 alignment therefore uses its own retained band, not
+  // the next region's block origin.
+  const bandBottomPt = Math.min(region.blockEndPt, last.blockEndPt - (notes?.footnoteAdvancePt ?? 0));
+  const freePt = bandBottomPt - region.blockStartPt - (flowBottomPt - flowTopPt);
+  if (freePt <= 0) return 0;
+  return region.blockStartPt + (alignment === 'center' ? freePt / 2 : freePt) - flowTopPt;
+}
+
 /** §17.6.23 and §17.6.8 are section-band composition rules. Admission first
  * fixes page/region ownership; this pure pass then translates retained geometry
  * and attaches counters without measuring or repaginating body content. */
@@ -69,6 +122,7 @@ export function composeCanonicalSectionFlow(
   layout: DocumentLayout,
   session: BodyLayoutSession,
   allocations: readonly BodyFlowAllocation[],
+  notesOf?: (page: LayoutPage) => PageFlowNotes,
 ): DocumentLayout {
   const sectionCounters = new Map<string, number>();
   let continuousCounter: number | undefined;
@@ -79,35 +133,7 @@ export function composeCanonicalSectionFlow(
       const region = page.sectionRegions[regionIndex]!;
       const domains = new Set(region.flowDomainIds);
       const indices = body.flatMap((node, index) => domains.has(node.flowDomainId) ? [index] : []);
-      const nodesById = new Map(indices.map((index) => [body[index]!.id, body[index]!]));
-      const ownedAllocations = allocations.filter((allocation) => {
-        const node = nodesById.get(allocation.nodeId);
-        return domains.has(allocation.flowDomainId)
-          && allocation.blockEndPt > allocation.blockStartPt
-          && node !== undefined
-          && (node.ordinaryFlow || node.sectionFlowOwnership === 'host-flow');
-      });
-      const flowTopPt = ownedAllocations.length === 0
-        ? region.blockStartPt
-        : Math.min(...ownedAllocations.map((allocation) => allocation.blockStartPt));
-      const flowBottomPt = ownedAllocations.length === 0
-        ? flowTopPt
-        : Math.max(...ownedAllocations.map((allocation) => allocation.blockEndPt));
-      // A nextColumn boundary can retain two section regions over the same
-      // block interval while assigning disjoint physical column domains. Each
-      // section's §17.6.23 alignment therefore uses its own retained band, not
-      // the next region's block origin.
-      const bandBottomPt = region.blockEndPt;
-      const bandHeightPt = Math.max(0, bandBottomPt - region.blockStartPt);
-      const bodyHeightPt = Math.max(0, flowBottomPt - flowTopPt);
-      const alignment = region.section.verticalAlignment;
-      const translationPt = ownedAllocations.length > 0 && bodyHeightPt < bandHeightPt
-        ? alignment === 'center'
-          ? region.blockStartPt + (bandHeightPt - bodyHeightPt) / 2 - flowTopPt
-          : alignment === 'bottom'
-            ? bandBottomPt - bodyHeightPt - flowTopPt
-            : 0
-        : 0;
+      const translationPt = sectionFlowTranslationPt(page, region, allocations, notesOf?.(page));
 
       const numbering = region.section.lineNumbering;
       let counter = numbering?.restart === 'newPage'

@@ -164,8 +164,8 @@ import {
   footnoteReferenceLineExtents,
 } from './note-reference-ownership.js';
 import { exactRetainedColumnBalanceTarget } from './column-balance-frontier.js';
-import { composeCanonicalSectionFlow } from './section-flow-composition.js';
-import type { BodyFlowAllocation } from './section-flow-composition.js';
+import { composeCanonicalSectionFlow, sectionFlowTranslationPt } from './section-flow-composition.js';
+import type { BodyFlowAllocation, PageFlowNotes } from './section-flow-composition.js';
 import { attachTrackChangeBars } from './track-changes.js';
 import {
   isFirstSectionOwnedPage,
@@ -8204,6 +8204,23 @@ function measurePageHeaderFooterReserve(
   });
 }
 
+function pageFlowNotes(pass: BodyPaginationPassResult, page: LayoutPage): PageFlowNotes {
+  const footnotes = pass.footnoteLayoutsByPage.get(page.pageIndex) ?? [];
+  const endnotes = pass.endnoteLayoutsByPage.get(page.pageIndex) ?? [];
+  return {
+    endnotes,
+    footnoteAdvancePt: footnotes.length === 0 ? 0 : footnoteStack(page, footnotes,
+      sessionNotePolicies.get(pass.session), footnotesBeneathText(page, pass.session), endnotes).advancePt,
+  };
+}
+
+/** §17.6.23: how far the last section of the page moves its text, and with it
+ * the notes that follow that text. */
+function lastSectionFlowTranslationPt(pass: BodyPaginationPassResult, page: LayoutPage | undefined): number {
+  const region = page?.sectionRegions.at(-1);
+  return page && region ? sectionFlowTranslationPt(page, region, pass.allocations, pageFlowNotes(pass, page)) : 0;
+}
+
 function headerFooterReserves(
   pass: BodyPaginationPassResult,
   displayedExtentMode: HeaderFooterDisplayedExtentMode,
@@ -10207,7 +10224,12 @@ function composeBodyPaginationResult(
     pass.layout,
     pass.session,
     pass.allocations,
+    (page) => pageFlowNotes(pass, page),
   );
+  const endnoteLayoutsByPage = new Map([...pass.endnoteLayoutsByPage].map(([pageIndex, notes]) => {
+    const yPt = lastSectionFlowTranslationPt(pass, pass.layout.pages[pageIndex]);
+    return [pageIndex, yPt === 0 ? notes : notes.map((note) => translateNoteLayout(note, { xPt: 0, yPt }))] as const;
+  }));
   const noteLayoutSettings = input.noteLayoutSettings ?? Object.freeze({
     footnotePosition: 'pageBottom',
     endnotePosition: 'docEnd',
@@ -10218,7 +10240,7 @@ function composeBodyPaginationResult(
     pass.session,
     owners,
     pass.footnoteLayoutsByPage,
-    pass.endnoteLayoutsByPage,
+    endnoteLayoutsByPage,
     input.pageObjects,
     input.pageBackground?.story ?? null,
     (input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE).headerFooterDisplayedExtent,
