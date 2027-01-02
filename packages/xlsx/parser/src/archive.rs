@@ -4,6 +4,7 @@
 use crate::formula_sources::{
     name_formula_sheets, read_formula_cells, FormulaCellsRequest, NO_ROOM,
 };
+use crate::header_footer::header_footer_pictures;
 use crate::package::XlsxZip;
 use crate::shared_strings::mark_rows_run_colors;
 use crate::sheet::{
@@ -905,6 +906,26 @@ impl XlsxArchive {
             read(&mut self.archive)
         } else {
             self.archive.run_operation("formula-cells", read)
+        }
+    }
+
+    /// The pictures of the headers and footers of a sheet, as JSON pairs of a shape id
+    /// and a picture (see `header_footer_pictures`). `part` is the `__picturesPart` of
+    /// its settings. Only an archive that had crossed a limit before gives an error.
+    pub fn header_footer_pictures(&mut self, part: &str) -> Result<Vec<u8>, JsValue> {
+        self.read_header_footer_pictures(part)
+            .map_err(|error| JsValue::from_str(&error))
+    }
+
+    fn read_header_footer_pictures(&mut self, part: &str) -> Result<Vec<u8>, String> {
+        let read = |zip: &mut XlsxZip| {
+            serialize_json(&header_footer_pictures(zip, part)).map_err(|e| e.to_string())
+        };
+        if self.active_worksheet.is_some() {
+            // As in `extract_image`: charge the active cursor's operation.
+            read(&mut self.archive)
+        } else {
+            self.archive.run_operation("header-footer-pictures", read)
         }
     }
 

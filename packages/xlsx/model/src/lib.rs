@@ -2163,6 +2163,27 @@ pub struct HeaderFooter {
     /// Align the texts with the left and right margins. Default true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align_with_margins: Option<bool>,
+    /// Colours (`#RRGGBB`) of the theme codes in the texts, by what follows `&K`
+    /// (`04+039`). Internal channel to the renderer, not part of the public model type.
+    #[serde(
+        rename = "__themeColors",
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "as_map"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, String>"))]
+    pub theme_colors: Vec<(String, String)>,
+    /// The `legacyDrawingHF` part (§18.3.1.56), if the texts have a `&G` code. It is
+    /// read when a page is printed. Internal as above.
+    #[serde(rename = "__picturesPart", skip_serializing_if = "Option::is_none")]
+    pub pictures_part: Option<String>,
+}
+
+/// Pairs on the wire as an object, without the code of a map for a few entries.
+fn as_map<S: serde::Serializer>(
+    pairs: &[(String, String)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(pairs.iter().map(|(key, value)| (key, value)))
 }
 
 /// `<sheetPr><outlinePr>` display flags (ECMA-376 §18.3.1.61). When

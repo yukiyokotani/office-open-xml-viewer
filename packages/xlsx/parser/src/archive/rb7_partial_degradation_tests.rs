@@ -1093,8 +1093,8 @@ fn wasm_cursor_crc_placeholder_matches_legacy_parse_sheet() {
 /// preview already finalized, and still equals a full parse.
 #[test]
 fn wasm_cursor_terminal_reuses_preview_parts_with_full_parse_parity() {
-    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rLink"/></hyperlinks><drawing r:id="rDrawing"/></worksheet>"#;
-    let sheet_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/><Relationship Id="rLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/><Relationship Id="rComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#;
+    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rLink"/></hyperlinks><headerFooter><oddHeader>&amp;L&amp;G</oddHeader></headerFooter><drawing r:id="rDrawing"/><legacyDrawingHF r:id="rHeader"/></worksheet>"#;
+    let sheet_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/><Relationship Id="rDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/><Relationship Id="rLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/><Relationship Id="rComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#;
     let drawing = r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor><xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>5</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="Box"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></xdr:spPr><xdr:txBody><a:bodyPr/><a:p><a:r><a:t>Note</a:t></a:r></a:p></xdr:txBody></xdr:sp><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>"#;
     let comments = r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>A</author></authors><commentList><comment ref="A2" authorId="0"><text><t>Hello</t></text></comment></commentList></comments>"#;
     let workbook = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
@@ -1110,6 +1110,15 @@ fn wasm_cursor_terminal_reuses_preview_parts_with_full_parse_parity() {
             ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels),
             ("xl/drawings/drawing1.xml", drawing),
             ("xl/comments1.xml", comments),
+            (
+                "xl/drawings/vmlDrawing1.vml",
+                r#"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape id="LH" style="width:60pt;height:30pt"><v:imagedata o:relid="rId1"/></v:shape></xml>"#,
+            ),
+            (
+                "xl/drawings/_rels/vmlDrawing1.vml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>"#,
+            ),
+            ("xl/media/image1.png", "picture"),
         ] {
             writer.start_file(path, options).unwrap();
             writer.write_all(body.as_bytes()).unwrap();
@@ -1155,6 +1164,18 @@ fn wasm_cursor_terminal_reuses_preview_parts_with_full_parse_parity() {
     assert_eq!(model["shapeGroups"].as_array().map(Vec::len), Some(1));
     assert_eq!(model["hyperlinks"].as_array().map(Vec::len), Some(1));
     assert_eq!(model["comments"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        model["printSettings"]["headerFooter"]["__picturesPart"],
+        "xl/drawings/vmlDrawing1.vml"
+    );
+    let pictures: serde_json::Value = serde_json::from_slice(
+        &archive
+            .read_header_footer_pictures("xl/drawings/vmlDrawing1.vml")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pictures[0][0], "LH");
+    assert_eq!(pictures[0][1]["widthPt"], 60.0);
 }
 
 #[test]

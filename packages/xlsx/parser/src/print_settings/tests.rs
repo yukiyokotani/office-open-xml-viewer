@@ -69,6 +69,7 @@ fn every_element_is_read_in_both_namespaces() {
             different_odd_even: Some(true),
             scale_with_doc: Some(false),
             align_with_margins: Some(false),
+            ..HeaderFooter::default()
         }),
         row_breaks: vec![
             PageBreak {
