@@ -5,7 +5,7 @@ import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } fr
 import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 import type { DataLabelRect } from '../data-label-layout.js';
 import type { RichDataLabelOptions } from '../rich-data-label.js';
-import type { DataLabelTextStyle } from '../data-label-style.js';
+import { chartExBarLabelStyle, type DataLabelTextStyle } from '../data-label-style.js';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
 
@@ -3402,7 +3402,8 @@ export function drawBarDataLabel(
   /** Base and end of the bar along the value axis ({@link barLabelSpan}). */
   uncut?: readonly [number, number],
   stacked = false,
-  /** Not for ChartEx, whose labels in Office are not measured. */
+  /** Not for ChartEx: there an outside label keeps its inset alone from the bar,
+   * and its room is not measured (Excel's PDFs of xlsx-017 and xlsx-018). */
   office = true,
 ): void {
   // The label stands where the uncut bar puts it, also beyond the plot, and only
@@ -3418,7 +3419,7 @@ export function drawBarDataLabel(
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office, stacked, held: held != null },
+    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office, stacked, held: held != null, gapPx: office ? undefined : 0 },
     layoutReferenceRect,
     fontSizePx,
     color ? `#${color}` : '#333',
@@ -3426,7 +3427,7 @@ export function drawBarDataLabel(
     layoutReferenceRect,
     rich,
     legendKey,
-    textStyle,
+    office || !textStyle ? textStyle : chartExBarLabelStyle(textStyle, position ?? 'outEnd'),
     ptToPx,
     labelBox,
     shapeRotationDeg,

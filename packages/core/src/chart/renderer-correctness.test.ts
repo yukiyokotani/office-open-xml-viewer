@@ -9839,6 +9839,22 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
     expect(top(50)).toBeLessThan(top(100));
   });
 
+  // Excel's PDFs (corpus specimens xlsx-017 and xlsx-018): the gap of a waterfall
+  // label, none with an empty a:bodyPr.
+  it.each(['clusteredColumn', 'pareto', 'histogram'])('puts a %s label on its bar with the inset of the text body alone', chartType => {
+    const draw = (body: Partial<ChartSeriesDataLabels>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: chartType === 'histogram' ? [] : ['A'], dataLabelFontSizeHpt: 800, valMin: 0, valMax: 80,
+        series: [series({ values: chartType === 'histogram' ? [1, 1, 1] : [40], color: '0000AA', seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, position: 'outEnd', ...body } })],
+      }), RECT, 1);
+      return rec.texts.filter(text => text.baseline === 'bottom' && /^(3|40)$/.test(text.text)).at(-1)!.y;
+    };
+    const authored = draw({ textBodyAuthored: true });
+    expect(authored - draw({ textBodyAuthored: true, textBInsEmu: 127000 })).toBeCloseTo(10, 5);
+    expect(authored - draw({})).toBeCloseTo(3.6, 5);
+  });
+
   // Excel's PDFs: labels stand 0, 1.5, 3.6 and 10 pt from the bar with these insets.
   it('separates waterfall labels from their bars by the inset of the text body alone', () => {
     const labelY = (body: Partial<ChartSeriesDataLabels>, value = 50) => {

@@ -57,6 +57,8 @@ the corresponding minor release.
   follow the category axis where a series has a category list of its own.
 - **Charts:** treemap labels stand as near to the edge of their tile as in
   Excel, so more of them fit on one line, and wrapped lines are centred.
+- **Charts:** value labels of histogram and Pareto charts stand directly on
+  their bars, as waterfall labels do.
 
 ## 0.92.2 — 2027-01-02
 
