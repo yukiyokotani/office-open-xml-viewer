@@ -1,7 +1,7 @@
 //! The PPTX package: one validated session, its operation and its bounded XML reads.
 
 use crate::limits::{pptx_internal_limits, pptx_slide_xml_limit};
-use crate::shape::VmlOlePreviewCache;
+use crate::ole_preview::VmlOlePreviewCache;
 use ooxml_common::depth::{
     parse_guarded_with_node_limit, xml_dom_complexity_exceeds, GuardedParseError,
 };

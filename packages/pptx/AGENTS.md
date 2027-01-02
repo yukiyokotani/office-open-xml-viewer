@@ -15,8 +15,9 @@ This file records only PPTX-specific facts.
 
 ```
 packages/pptx/
-├── parser/src/        Rust/wasm-pack parser crate (lib.rs, shape.rs, text.rs,
-│                      master.rs, theme.rs, chart.rs, …); emits the slide model
+├── parser/src/        Rust/wasm-pack parser crate (lib.rs, slide.rs, shape.rs,
+│                      picture.rs, table.rs, text.rs, master.rs, theme.rs,
+│                      chart.rs, …); emits the slide model
 ├── model/             Rust model crate shared by the parser
 ├── src/
 │   ├── index.ts       public entry (re-exports PptxViewer, PptxPresentation, types)
