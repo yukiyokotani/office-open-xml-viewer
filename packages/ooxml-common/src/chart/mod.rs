@@ -39,6 +39,9 @@ mod classic_style;
 /// parts contain 6 base colors × at most 9 variations; this bound prevents an
 /// adversarial colors×variations product from amplifying a bounded XML tree.
 const MAX_CHART_COLOR_STYLE_ENTRIES: usize = 4096;
+/// Color transforms that one Chart Colors part may apply over all its colors
+/// and variations; the parts that Office writes apply fewer than a hundred.
+const MAX_CHART_COLOR_STYLE_TRANSFORMS: usize = 65_536;
 /// A legend is a bounded UI list even when its backing series cache is much
 /// larger. Bound authored entry overrides before allocating the wire model.
 const MAX_CHART_LEGEND_ENTRIES: usize = 4096;

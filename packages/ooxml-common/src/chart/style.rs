@@ -2166,6 +2166,14 @@ pub(super) fn parse_chart_color_style(
     {
         return None;
     }
+    // Every color runs through every transform of a variation.
+    let transforms = variations
+        .iter()
+        .map(|variation| variation.children().filter(Node::is_element).count())
+        .sum::<usize>();
+    if transforms.saturating_mul(colors.len()) > MAX_CHART_COLOR_STYLE_TRANSFORMS {
+        return None;
+    }
     let palette = variations
         .iter()
         .flat_map(|variation| {
