@@ -1054,26 +1054,27 @@ export class SelectionInput {
             false,
           );
           // Touch / pen have no hover, so surface the comment popup on a tap
-          // (the active cell after the selection commit). Mouse uses hover.
-          if (e.pointerType !== 'mouse' && this.activeCell) {
-            const comment = this.host.comments.commentAt(this.activeCell);
+          // Mouse uses hover.
+          const tapped = this.host.cellAt(e.clientX, e.clientY);
+          if (e.pointerType !== 'mouse' && tapped) {
+            const comment = this.host.comments.commentAt(tapped);
             if (comment) {
               this.host.hideCommentPopup();
-              void this.host.comments.show(this.activeCell, comment)
+              void this.host.comments.show(tapped, comment)
                 .catch((error) => this.host.reportError(error));
             } else {
               this.host.hideCommentPopup();
             }
           }
           // IX1 — a touch/pen tap on a hyperlinked cell activates it.
-          if (this.activeCell) this.host.hyperlinks.dispatch(this.activeCell);
+          if (tapped) this.host.hyperlinks.dispatch(tapped);
         }
         this.pendingTap = null;
       }
       const endsSelectionDrag = e.pointerId === this.selectionPointerId;
       if (endsSelectionDrag) this.stopSelectionAutoScroll();
       // IX1 — a mouse click (press+release without a drag) on a hyperlinked cell
-      // activates it. The release must still land on the same cell the press did.
+      // activates it. The release must still land on the same link the press did.
       if (this.pendingClick && this.pendingClick.pointerId === e.pointerId) {
         const dx = e.clientX - this.pendingClick.x;
         const dy = e.clientY - this.pendingClick.y;
@@ -1081,8 +1082,7 @@ export class SelectionInput {
         if (
           dx * dx + dy * dy <= TAP_SLOP * TAP_SLOP &&
           upCell &&
-          upCell.row === this.pendingClick.cell.row &&
-          upCell.col === this.pendingClick.cell.col
+          this.host.hyperlinks.at(upCell) === this.host.hyperlinks.at(this.pendingClick.cell)
         ) {
           this.host.hyperlinks.dispatch(this.pendingClick.cell);
         }

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { XlsxRangeSelectionContext, XlsxSelectionState } from './selection.js';
-import type { Worksheet } from './types.js';
+import type { Worksheet, XlsxComment } from './types.js';
 import { installDom, makeContainer, makeEl, type FakeEl } from './viewer-destroy-test-dom.js';
 import { GridGeometry } from './internal/grid-geometry.js';
-import { XlsxSheetViewer } from './viewer.js';
+import { XlsxSheetViewer, type XlsxSheetViewerOptions } from './viewer.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -14,13 +14,14 @@ const cells = (top: number, left: number, bottom = top, right = left) => ({ kind
 
 /** A viewer of a sheet on which C3:E6 is merged, and F6:F8, which touches it
  *  only from the side, with text in C3. */
-function open(change: Partial<Worksheet> = {}) {
+function open(change: Partial<Worksheet> = {}, options: XlsxSheetViewerOptions = {}) {
   installDom();
   const canvas = makeEl('canvas');
   makeContainer().appendChild(canvas);
   const states: (XlsxSelectionState | null)[] = [];
   const viewer = new XlsxSheetViewer(canvas as unknown as HTMLCanvasElement, {
     onSelectionStateChange: (state) => { states.push(state); },
+    ...options,
   });
   const engine = (viewer as unknown as { engine: {
     currentWorksheet: Worksheet; canvasArea: FakeEl; scrollHost: FakeEl; overlayHost: { selection: FakeEl };
@@ -62,6 +63,11 @@ function open(change: Partial<Worksheet> = {}) {
     },
   };
 }
+
+type Internals = { engine: {
+  hyperlinks: { build(ws: Worksheet): void };
+  comments: { popup: FakeEl; setComments(comments: readonly XlsxComment[]): void };
+} };
 
 const merged = { areas: [cells(3, 3, 6, 5)], activeAreaIndex: 0, activeCell: { row: 3, col: 3 }, extensionAnchor: { row: 3, col: 3 } };
 
@@ -231,6 +237,55 @@ describe('selecting merged cells', () => {
       const [line, ...more] = svg('data-xlsx-active-cell-border');
       expect(more).toEqual([]);
       expect(line.getAttribute('d')!.match(/[HV]/g)!.sort().join('')).toBe('HHVV');
+    }
+  });
+
+  it('opens its link from anywhere in it, by mouse and by tap', () => {
+    const onHyperlinkClick = vi.fn();
+    const { viewer, engine, click, send } = open({
+      hyperlinks: [{ row: 3, col: 3, url: 'https://a.test/' }, { row: 7, col: 6, url: 'https://b.test/' }],
+    }, { onHyperlinkClick });
+    const { hyperlinks } = (viewer as unknown as Internals).engine;
+    hyperlinks.build(engine.currentWorksheet);
+    const opened = () => onHyperlinkClick.mock.calls.splice(0).map(([{ url }]) => url);
+    for (const pointerType of ['mouse', 'touch']) {
+      for (const [row, col] of [[3, 3], [4, 4], [6, 5]]) {
+        click(row, col, { pointerType });
+        expect(opened()).toEqual(['https://a.test/']);
+      }
+      // A link that the file has on a covered cell still works there.
+      click(7, 6, { pointerType });
+      expect(opened()).toEqual(['https://b.test/']);
+      click(7, 5, { pointerType });
+      expect(opened()).toEqual([]);
+    }
+    const cursor = (row: number, col: number) => { send('pointermove', row, col); return engine.scrollHost.style.cursor; };
+    expect([cursor(4, 4), cursor(7, 5), cursor(6, 5)]).toEqual(['pointer', '', 'pointer']);
+  });
+
+  it('shows its comment from anywhere in it, beside all of it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { viewer, engine, click, send } = open();
+      const { comments } = (viewer as unknown as Internals).engine;
+      comments.setComments([{ cellRef: 'C3', text: 'note' }]);
+      const shown = async () => {
+        await vi.advanceTimersByTimeAsync(100);
+        await vi.waitFor(() => expect(comments.popup.style.display).not.toBe('none'));
+        return comments.popup.style.left;
+      };
+      const last = engine._cellRect(3, 5);
+      send('pointermove', 5, 4);
+      await vi.advanceTimersByTimeAsync(100);
+      // Another cell of it does not start the wait again.
+      send('pointermove', 4, 5);
+      expect(Number.parseFloat(await shown())).toBeGreaterThanOrEqual(last.x + last.w);
+      send('pointermove', 7, 5);
+      expect(comments.popup.style.display).toBe('none');
+      click(6, 5, { pointerType: 'touch' });
+      expect(Number.parseFloat(await shown())).toBeGreaterThanOrEqual(last.x + last.w);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

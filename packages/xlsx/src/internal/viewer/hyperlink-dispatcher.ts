@@ -2,6 +2,7 @@ import type { HyperlinkTarget } from '@silurus/ooxml-core';
 import { openExternalHyperlink } from '@silurus/ooxml-core';
 import type { DefinedName, Hyperlink, Worksheet } from '../../types.js';
 import type { CellAddress } from '../../selection.js';
+import { valueOfMergedCell, type CellBounds } from '../merged-cells.js';
 import { resolveXlsxInternalHyperlink } from '../../internal-hyperlink.js';
 
 /** Options, navigation and error reporting the dispatcher uses from its engine. */
@@ -9,6 +10,7 @@ export interface HyperlinkDispatcherHost {
   readonly hostWindow: Window & typeof globalThis;
   /** `false` disables every hyperlink affordance (the viewer option). */
   enabled(): boolean;
+  mergedCells(): readonly CellBounds[] | undefined;
   /** Caller override that fully owns hyperlink behaviour, if any. */
   onHyperlinkClick(): ((target: HyperlinkTarget) => void) | undefined;
   currentSheet(): number;
@@ -40,7 +42,7 @@ export class HyperlinkDispatcher {
     }
   }
 
-  /** The hyperlink at a cell, or null. `getCellAt` returns 1-based {row,col},
+  /** The hyperlink at a cell, or of the merged one it is in, or null. `getCellAt` returns 1-based {row,col},
    *  matching the parser/renderer keying.
    *
    *  Returns null unconditionally when `enableHyperlinks` is `false`: this is the
@@ -50,7 +52,7 @@ export class HyperlinkDispatcher {
    *  no cursor change, no default navigation, and no `onHyperlinkClick`. */
   at(cell: CellAddress): Hyperlink | null {
     if (!this.host.enabled()) return null;
-    return this.hyperlinkMap.get(`${cell.row}:${cell.col}`) ?? null;
+    return valueOfMergedCell(this.hyperlinkMap, cell, this.host.mergedCells()) ?? null;
   }
 
   /**

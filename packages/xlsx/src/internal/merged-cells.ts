@@ -69,3 +69,13 @@ export function withMergedCells(area: CellBounds, merges: readonly MergeCell[] |
 export function mergedCellAt(row: number, col: number, merges: readonly MergeCell[] | undefined): CellBounds {
   return withMergedCells({ top: row, left: col, bottom: row, right: col }, merges);
 }
+
+/** What a map keyed by `"row:col"` holds for a cell: that of the first cell of
+ *  the merged one it is in, or its own. */
+export function valueOfMergedCell<T>(
+  values: ReadonlyMap<string, T>, { row, col }: { row: number; col: number }, merges: readonly CellBounds[] | undefined,
+): T | undefined {
+  if (values.size === 0) return undefined;
+  const { top, left } = mergedCellAt(row, col, merges);
+  return values.get(`${top}:${left}`) ?? values.get(`${row}:${col}`);
+}

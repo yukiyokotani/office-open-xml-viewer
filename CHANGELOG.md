@@ -53,6 +53,9 @@ the corresponding minor release.
   | `activeCell` and `extensionAnchor` | D4 | C3 |
   | `cells` of the selection context | none | C3 with its content |
   | `copySelection()` | an empty text | 4 rows of 3 cells, the first with the content |
+
+  Its hyperlink and its comment also work over the whole merged area, not only
+  over its first cell.
 - **PowerPoint text over a line wrap:** where a space did not fit at the end of
   a line, it was missing from the text, so a phrase over that wrap was not
   found and the two words were copied as one. The text run that ends the line

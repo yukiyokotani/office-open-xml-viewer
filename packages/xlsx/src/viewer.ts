@@ -742,13 +742,15 @@ class XlsxViewerEngine implements ZoomableViewer {
       currentSheet: () => this.currentSheet,
       isRtl: () => this.isRtl,
       isDestroyed: () => this._destroyed,
-      cellRect: (row, col) => this._cellRect(row, col),
+      mergedCells: () => this.currentWorksheet?.mergeCells,
+      cellRect: (row, col) => this._mergedCellRect(row, col),
       screenX: (x, w) => this.screenX(x, w),
       reportError: (error) => this._reportRenderError(error),
     });
     this.hyperlinks = new HyperlinkDispatcher({
       hostWindow: this.hostWindow,
       enabled: () => this.opts.enableHyperlinks !== false,
+      mergedCells: () => this.currentWorksheet?.mergeCells,
       onHyperlinkClick: () => this.opts.onHyperlinkClick,
       currentSheet: () => this.currentSheet,
       sheetNames: () => this.sheetNames,
@@ -1951,9 +1953,8 @@ class XlsxViewerEngine implements ZoomableViewer {
    *  which can begin in a frozen pane and go on in one that is scrolled. */
   private _mergedCellRect(row: number, col: number): ReturnType<XlsxViewerEngine['_cellRect']> {
     const ws = this.currentWorksheet;
-    if (!ws) return null;
-    const cells = mergedCellAt(row, col, ws.mergeCells);
-    if (cells.top === cells.bottom && cells.left === cells.right) return this._cellRect(row, col);
+    const cells = mergedCellAt(row, col, ws?.mergeCells);
+    if (!ws || (cells.top === cells.bottom && cells.left === cells.right)) return this._cellRect(row, col);
     const { clientWidth, clientHeight } = this.canvasArea;
     const parts = areaFragments(
       cells, visiblePanes(ws, this.viewport.scale, clientWidth, clientHeight), (r, c) => this._cellRect(r, c));
