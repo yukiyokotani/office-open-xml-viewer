@@ -417,6 +417,8 @@ interface PlayState {
   curX: number; // current position (logical)
   curY: number;
   stack: SavedDc[]; // SAVEDC/RESTOREDC graphics-state stack
+  /** Answers of {@link facePresent}, by style and families. */
+  facesPresent: Map<string, boolean>;
   drew: boolean;
   // The device context's path ([MS-EMF] 2.3.10), kept apart from the Canvas
   // current path that ordinary drawing records use (see EmfPath).
@@ -1836,6 +1838,34 @@ const FIT_LIMIT = 4;
 // mark, control, emoji modifier or flag letter that shapes a neighbour.
 const PLACED_ALONE = /^(?![\p{M}\p{Cf}\p{Cc}\p{Emoji_Modifier}\p{Regional_Indicator}])[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}\uac00-\ud7a3\p{Script=Common}\p{Co}]$/u;
 
+const FACE_PROBE_TEXT = 'Waggling MILLIONS of quick jays, 0123456789';
+const FACE_PROBE_PX = 100;
+
+/** Whether this host draws Latin text with a face of `families` itself: the
+ * text then measures the same in front of two different generic families. Where
+ * the two generics are one face, the text has to measure unlike it. */
+function facePresent(s: PlayState, styleWeight: string, families: string): boolean {
+  const key = `${styleWeight}${families}`;
+  let present = s.facesPresent.get(key);
+  if (present === undefined) {
+    const { ctx } = s;
+    const painted = ctx.font;
+    try {
+      const width = (list: string) => {
+        ctx.font = `${styleWeight}${FACE_PROBE_PX}px ${list}`;
+        return ctx.measureText(FACE_PROBE_TEXT).width;
+      };
+      const own = width(`${families}, serif`);
+      present = own === width(`${families}, monospace`) && (own !== width('serif') || own !== width('monospace'));
+    } catch {
+      present = false; // a context that cannot measure
+    }
+    ctx.font = painted;
+    s.facesPresent.set(key, present);
+  }
+  return present;
+}
+
 /** A logical (world) vector → target px: the linear part of {@link toPx}. */
 function toPxVector(s: PlayState, vx: number, vy: number): [number, number] {
   const px = (s.wt.m11 * vx + s.wt.m21 * vy) * pageScaleX(s);
@@ -2000,9 +2030,9 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // (LOGFONT PitchAndFamily) and not in the default font of the browser. So does
   // converted symbol text, which has left the face's private encoding.
   const generic = cssGenericFamily(genericClassFromPitchFamily(font?.pitchAndFamily));
-  ctx.font = `${italic}${weight}${px}px ${symbolConverted || !font?.face
-    ? generic
-    : `${scopeServedFontFamilies(quoteCssFontFamily(font.face), s.fontFamilies)}, ${generic}`}`;
+  const ownFamilies = symbolConverted || !font?.face ? null
+    : scopeServedFontFamilies(quoteCssFontFamily(font.face), s.fontFamilies);
+  ctx.font = `${italic}${weight}${px}px ${ownFamilies ? `${ownFamilies}, ${generic}` : generic}`;
 
   // SETTEXTALIGN: low 2 bits horizontal. TA_LEFT(0), TA_RIGHT(2), TA_CENTER(6).
   const horiz = s.textAlign & 0x6;
@@ -2018,7 +2048,9 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // Dx advances (MS-EMF 2.2.5) place each glyph in GDI, and the glyphs keep
   // their shape (Word for Windows PDF of docx-151 B and C). Text whose
   // characters each draw as one glyph of their own, left to right, is placed
-  // that way (`placed` below). Canvas shapes other text itself (joining,
+  // that way (`placed` below) where the host has the face. The glyphs of
+  // another face are wider or narrower than those advances, so that letters
+  // would collide or stand apart: such text is fitted. Canvas shapes other text itself (joining,
   // conjuncts, marks, bidi) and offers no way to set the advance of the
   // glyphs it produced, so placing glyphs one by one breaks the shaping it
   // does. There the authored extent is honoured instead:
@@ -2047,8 +2079,9 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   let fit = 1;
   // The start of each piece along the baseline from the reference point, in px.
   let placed: number[] | null = null;
-  const placeable = !(options & ETO_RTLREADING) && !(s.textAlign & TA_RTLREADING)
-    && (symbolConverted || pieces.every((piece) => PLACED_ALONE.test(piece)));
+  const placeable = advances !== null && pieces.length > 1 && ownFamilies !== null
+    && !(options & ETO_RTLREADING) && !(s.textAlign & TA_RTLREADING)
+    && pieces.every((piece) => PLACED_ALONE.test(piece)) && facePresent(s, `${italic}${weight}`, ownFamilies);
   // A non-finite reference point paints nothing, as without Dx (Canvas
   // would drop a non-finite translate and draw at the origin instead).
   // The last character is the last authored code point (a surrogate pair is
@@ -2369,6 +2402,7 @@ export function playEmf(
     curY: 0,
     stack: [],
     drew: false,
+    facesPresent: new Map(),
     path: new EmfPath(),
     inPath: false,
     pathHeld: false,

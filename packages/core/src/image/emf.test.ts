@@ -1033,7 +1033,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(probes).toBeLessThan(10);
   });
 
-  it('probes coverage at the weight the text paints with, and places symbol text at its advances whichever face draws', () => {
+  it('probes coverage at the weight the text paints with, and fits symbol text to its advances whichever face draws', () => {
     // The served face draws the code upright regular only: a bold record converts it.
     const served = new Map([['symbol', 'served-symbol']]);
     const regularOnly = (font: string, text: string) =>
@@ -1044,15 +1044,16 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const regular = makeRecordingCtx(regularOnly);
     const report = vi.fn();
     playEmf(symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [30, 10]), regular.ctx, 100, 100, { onUnsupported: report, fontFamilies: served });
-    expect(regular.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\uf061', 0, 0], ['\uf061', 30, 0]]);
+    expect(regular.calls.find((c) => c.op === 'fillText')?.args).toEqual(['\uf061\uf061', 0, 0]);
+    expect(regular.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(36 / 12, 9);
     expect(report).not.toHaveBeenCalled();
   });
 
-  it('keeps real Unicode alongside a private Symbol entry, placed at its Dx', () => {
+  it('keeps real Unicode alongside a private Symbol entry, fitted to the Dx extent', () => {
     const m = makeRecordingCtx();
     const report = vi.fn();
     playEmf(symbolTextFile('Symbol', 2, 'α\uf0ae', 0, [30, 10]), m.ctx, 100, 100, { onUnsupported: report });
-    expect(m.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['α', 0, 0], ['→', 30, 0]]);
+    expect(m.calls.find((c) => c.op === 'fillText')?.args).toEqual(['α→', 0, 0]);
     expect(report).not.toHaveBeenCalled();
   });
 
@@ -1069,7 +1070,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
   });
 
   it.each([
-    ['Thai', '\u0e01\u0e02\u0e03', [10, 20, 30], 36 / 18],
+    ['LTR', 'ABC', [10, 20, 30], 36 / 18],
     ['Hebrew', '\u05d0\u05d1\u05d2', [10, 10, 10], 26 / 18],
     ['Arabic with tatweel', '\u0628\u0640\u0628', [10, 10, 10], 26 / 18],
     ['Arabic with shadda', '\u0628\u0651\u0628', [10, 0, 10], 16 / 18],
@@ -1082,19 +1083,24 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
-  it('falls back to the natural draw of shaped text when measuring or scaling fails', () => {
-    for (const broken of ['measureText', 'scale'] as const) {
-      const m = makeRecordingCtx();
-      (m.ctx as unknown as Record<string, unknown>)[broken] = () => { throw new Error('broken'); };
-      playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [18, 6]), m.ctx, 100, 100);
-      expect(m.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\u05d0\u05d1', 20, 30]]);
-    }
-  });
+  // A host with the faces Arial, `serif` and `monospace`, of 6, 5 and 8 units per
+  // letter; `generics` the letters' width where both generics are one face.
+  const hostWithArial = (generics?: number) => {
+    const m = makeRecordingCtx();
+    const probes: string[] = [];
+    m.ctx.measureText = (text: string) => {
+      probes.push(m.ctx.font);
+      const first = /px (.*?)(,|$)/.exec(m.ctx.font)![1]!.replaceAll('"', '');
+      const last = m.ctx.font.split(', ').at(-1)!;
+      return { width: text.length * (first === 'Arial' ? 6 : generics ?? (/monospace$/.test(last) ? 8 : 5)) } as TextMetrics;
+    };
+    return { ...m, probes };
+  };
 
   it('places the unscaled characters of plain text at their Dx, as Word does (docx-151 B, C)', () => {
     const report = vi.fn();
-    for (const advances of [[45, 20, 30], [4, 3, 30]]) {
-      const m = makeRecordingCtx();
+    for (const generics of [undefined, 5]) for (const advances of [[45, 20, 30], [4, 3, 30]]) {
+      const m = hostWithArial(generics);
       playEmf(symbolTextFile('Arial', 0, 'H漢\uac00', 0, advances), m.ctx, 100, 100, { onUnsupported: report });
       expect(drawOps(m)).toEqual([['translate', 20, 30],
         ['fillText', 'H', 0, 0], ['fillText', '漢', advances[0], 0], ['fillText', '\uac00', advances[0]! + advances[1]!, 0]]);
@@ -1102,9 +1108,37 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('fits text of a face the host lacks, whose letters would collide at the Dx of that face', () => {
+    for (const generics of [undefined, 5]) {
+      const m = hostWithArial(generics);
+      playEmf(symbolTextFile('Calibri', 0, 'Re', 0, [3, 5]), m.ctx, 100, 100);
+      const text = m.calls.filter((c) => c.op === 'fillText').map((c) => c.args);
+      expect(text).toEqual([['Re', 0, 0]]);
+      expect(m.calls.some((c) => c.op === 'scale')).toBe(true);
+    }
+  });
+
+  it('asks once per picture whether the host has a face', () => {
+    const line = symbolTextFile('Arial', 0, 'AB', 0, [10, 20]);
+    const probesOf = (bytes: Uint8Array) => {
+      const m = hostWithArial();
+      playEmf(bytes, m.ctx, 100, 100);
+      return { probes: m.probes.length, drawn: m.calls.filter((c) => c.op === 'fillText').length };
+    };
+    const one = probesOf(line);
+    const dv = new DataView(line.buffer, line.byteOffset);
+    // The text record again, before the end of the file.
+    const at: [number, number][] = [];
+    for (let o = 0; o < line.length; o += dv.getUint32(o + 4, true)) at.push([dv.getUint32(o, true), o]);
+    const start = at.find(([type]) => type === EMR.EXTTEXTOUTW)![1];
+    const record = line.slice(start, start + dv.getUint32(start + 4, true));
+    const two = probesOf(concat(line.slice(0, start), record, line.slice(start)));
+    expect(two).toEqual({ probes: one.probes, drawn: 2 * one.drawn });
+  });
+
   it('aligns placed text by the sum of its advances and turns it with the escapement', () => {
     for (const [align, start] of [[2, -30], [6, -15], [0, 0]] as const) {
-      const m = makeRecordingCtx();
+      const m = hostWithArial();
       playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 20], 0, 400, { align, escapement: 900 }), m.ctx, 100, 100);
       expect(drawOps(m)).toEqual([['translate', 20, 30], ['rotate', Math.round(-Math.PI / 2 * 1e6) / 1e6],
         ['fillText', 'A', start, 0], ['fillText', 'B', start + 10, 0]]);
@@ -1113,7 +1147,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
 
   it.each([['a mark', 'e\u0301x'], ['a joiner', 'A\u200dB'], ['a flag', '\u{1f1ef}\u{1f1f5}']])(
     'keeps text with %s whole', (_, text) => {
-      const m = makeRecordingCtx();
+      const m = hostWithArial();
       playEmf(symbolTextFile('Arial', 0, text, 0, Array(text.length).fill(7)), m.ctx, 100, 100);
       expect(m.calls.filter((c) => c.op === 'fillText').map((c) => c.args[0])).toEqual([text]);
     });
@@ -1129,20 +1163,20 @@ describe('playEmf — EXTTEXTOUTW text', () => {
 
   it('fits along the escapement baseline and through a GM_ADVANCED world transform', () => {
     const rotated = makeRecordingCtx();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [10, 20], 0, 400, { escapement: 900 }), rotated.ctx, 100, 100);
-    expect(drawOps(rotated)).toEqual([['translate', 20, 30], ['rotate', Math.round(-Math.PI / 2 * 1e6) / 1e6], ['scale', Math.round((16 / 12) * 1e6) / 1e6, 1], ['fillText', '\u05d0\u05d1', 0, 0]]);
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 20], 0, 400, { escapement: 900 }), rotated.ctx, 100, 100);
+    expect(drawOps(rotated)).toEqual([['translate', 20, 30], ['rotate', Math.round(-Math.PI / 2 * 1e6) / 1e6], ['scale', Math.round((16 / 12) * 1e6) / 1e6, 1], ['fillText', 'AB', 0, 0]]);
     // GM_ADVANCED, x' = 2x, y' = 2y: one unit along the baseline is 2 px.
     const doubled = record(EMR.SETWORLDTRANSFORM, (w) => w.f32(2).f32(0).f32(0).f32(2).f32(0).f32(0));
     const scaled = makeRecordingCtx();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [doubled] }), scaled.ctx, 100, 100);
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [doubled] }), scaled.ctx, 100, 100);
     expect(drawOps(scaled).find(([op]) => op === 'scale')).toEqual(['scale', Math.round(((20 + 6) / 12) * 1e6) / 1e6, 1]);
     // x' = x, y' = x + y shears the baseline off the frame this player
     // draws: natural layout.
     const shear = record(EMR.SETWORLDTRANSFORM, (w) => w.f32(1).f32(1).f32(0).f32(1).f32(0).f32(0));
     const sheared = makeRecordingCtx();
     const report = vi.fn();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [shear] }), sheared.ctx, 100, 100, { onUnsupported: report });
-    expect(drawOps(sheared)).toEqual([['fillText', '\u05d0\u05d1', 20, 50]]);
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { graphicsMode: 2, prefix: [shear] }), sheared.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(sheared)).toEqual([['fillText', 'AB', 20, 50]]);
     expect(report).not.toHaveBeenCalled();
   });
 
@@ -1150,16 +1184,16 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     for (const [options, advances] of [[0, [-6, 0]], [0, [-10, 5]], [0x2000, [10, 5, 10, -5]]] as const) {
       const m = makeRecordingCtx();
       const report = vi.fn();
-      playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', options, [...advances]), m.ctx, 100, 100, { onUnsupported: report });
-      expect(drawOps(m)).toEqual([['fillText', '\u05d0\u05d1', 20, 30]]);
+      playEmf(symbolTextFile('Arial', 0, 'AB', options, [...advances]), m.ctx, 100, 100, { onUnsupported: report });
+      expect(drawOps(m)).toEqual([['fillText', 'AB', 20, 30]]);
       expect(report).not.toHaveBeenCalled();
     }
     // ETO_PDY pairs that move no following glyph still fit: the last Dy
     // only moves the current position.
     const flat = makeRecordingCtx();
     const flatReport = vi.fn();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0x2000, [10, 0, 20, 5]), flat.ctx, 100, 100, { onUnsupported: flatReport });
-    expect(drawOps(flat)).toEqual([['translate', 20, 30], ['scale', Math.round((16 / 12) * 1e6) / 1e6, 1], ['fillText', '\u05d0\u05d1', 0, 0]]);
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0x2000, [10, 0, 20, 5]), flat.ctx, 100, 100, { onUnsupported: flatReport });
+    expect(drawOps(flat)).toEqual([['translate', 20, 30], ['scale', Math.round((16 / 12) * 1e6) / 1e6, 1], ['fillText', 'AB', 0, 0]]);
     expect(flatReport).not.toHaveBeenCalled();
   });
 
@@ -1182,12 +1216,12 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     ];
     const m = makeRecordingCtx();
     const report = vi.fn();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [10, 10], 0, 400, { prefix: flipped }), m.ctx, 100, 100, { onUnsupported: report });
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { prefix: flipped }), m.ctx, 100, 100, { onUnsupported: report });
     expect(m.calls.some((c) => c.op === 'scale')).toBe(true);
     expect(report).not.toHaveBeenCalled();
     const escaped = makeRecordingCtx();
     const escapedReport = vi.fn();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [10, 10], 0, 400, { escapement: 900, prefix: flipped }), escaped.ctx, 100, 100, { onUnsupported: escapedReport });
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 900, prefix: flipped }), escaped.ctx, 100, 100, { onUnsupported: escapedReport });
     expect(escaped.calls.some((c) => c.op === 'scale')).toBe(false);
     expect(escapedReport).not.toHaveBeenCalled();
     // x scaled 4x against y: a 45° baseline leaves the drawn frame.
@@ -1198,7 +1232,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     ];
     const skewed = makeRecordingCtx();
     const skewReport = vi.fn();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [10, 10], 0, 400, { escapement: 450, prefix: wide }), skewed.ctx, 100, 100, { onUnsupported: skewReport });
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [10, 10], 0, 400, { escapement: 450, prefix: wide }), skewed.ctx, 100, 100, { onUnsupported: skewReport });
     expect(skewed.calls.some((c) => c.op === 'scale')).toBe(false);
     expect(skewReport).not.toHaveBeenCalled();
   });
@@ -1221,16 +1255,16 @@ describe('playEmf — EXTTEXTOUTW text', () => {
 
   it('fits only the text through its last painted character, so trailing spaces cannot dilute the fit', () => {
     // 45 / 12 is past the fit limit with or without trailing spaces.
-    for (const text of ['\u05d0\u05d1', '\u05d0\u05d1          ']) {
+    for (const text of ['AB', 'AB          ']) {
       const m = makeRecordingCtx();
       const report = vi.fn();
       playEmf(symbolTextFile('Arial', 0, text, 0, [45, ...Array(text.length - 1).fill(3)]), m.ctx, 100, 100, { onUnsupported: report });
       expect(m.calls.some((c) => c.op === 'scale')).toBe(false);
       expect(report).not.toHaveBeenCalled();
     }
-    // In range: the visible '\u05d0\u05d1' spans 10 + 6 = 16 of its natural 12.
+    // In range: the visible 'AB' spans 10 + 6 = 16 of its natural 12.
     const m = makeRecordingCtx();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1   ', 0, [10, 3, 3, 3, 3]), m.ctx, 100, 100);
+    playEmf(symbolTextFile('Arial', 0, 'AB   ', 0, [10, 3, 3, 3, 3]), m.ctx, 100, 100);
     expect(m.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(16 / 12, 9);
   });
 
@@ -1265,7 +1299,10 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const m = makeRecordingCtx(() => false);
     const report = vi.fn();
     playEmf(symbolTextFile('Symbol', 2, '\uf0a7\uf0a7', 0, [10, 10]), m.ctx, 100, 100, { onUnsupported: report });
-    expect(m.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['\u2663\ufe0e', 0, 0], ['\u2663\ufe0e', 10, 0]]);
+    const text = m.calls.find((c) => c.op === 'fillText')?.args[0] as string;
+    expect(Array.from(text)).toHaveLength(4);
+    // Lead 10, last piece '♣︎' measures 12 (6 per unit): 22 / 24.
+    expect(m.calls.find((c) => c.op === 'scale')?.args[0]).toBeCloseTo(22 / 24, 9);
     expect(report).not.toHaveBeenCalled();
   });
 
@@ -1365,10 +1402,15 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     expect(report).toHaveBeenCalledWith(['EMR_EXTTEXTOUTW (symbol character advances)']);
   });
 
-  it('falls back to the natural draw, keeping the symbol report, when placing fails', () => {
-    {
+  it('falls back to the natural draw, keeping the symbol report, when measuring or scaling fails', () => {
+    for (const broken of ['measureText', 'scale'] as const) {
       const m = makeRecordingCtx(() => false);
-      m.ctx.translate = () => { throw new Error('broken'); };
+      const original = (m.ctx as unknown as Record<string, (...args: unknown[]) => unknown>)[broken]!.bind(m.ctx);
+      // Only the fit's own call fails: the symbol coverage probe still measures.
+      (m.ctx as unknown as Record<string, unknown>)[broken] = (...args: unknown[]) => {
+        if (broken === 'scale' || args[0] === 'αα') throw new Error('broken');
+        return original(...args);
+      };
       const report = vi.fn();
       playEmf(symbolTextFile('Symbol', 2, '\uf061\uf061', 0, [18, 6]), m.ctx, 100, 100, { onUnsupported: report });
       expect(m.calls.filter((c) => c.op === 'fillText').map((c) => c.args)).toEqual([['αα', 20, 30]]);
@@ -1409,8 +1451,8 @@ describe('playEmf — EXTTEXTOUTW text', () => {
   it('leaves a record at natural layout when its Dx asks for a stretch past the fit limit', () => {
     const m = makeRecordingCtx();
     const report = vi.fn();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [2147483637, 10]), m.ctx, 100, 100, { onUnsupported: report });
-    expect(drawOps(m)).toEqual([['fillText', '\u05d0\u05d1', 20, 30]]);
+    playEmf(symbolTextFile('Arial', 0, 'IJ', 0, [2147483637, 10]), m.ctx, 100, 100, { onUnsupported: report });
+    expect(drawOps(m)).toEqual([['fillText', 'IJ', 20, 30]]);
     expect(report).not.toHaveBeenCalled();
   });
 
@@ -1434,7 +1476,7 @@ describe('playEmf — EXTTEXTOUTW text', () => {
     const wt = record(EMR.MODIFYWORLDTRANSFORM, (w) => w.f32(2 ** -27).f32(0).f32(0).f32(1).f32(2 ** 30).f32(0).u32(4));
     const m = makeRecordingCtx();
     const report = vi.fn();
-    playEmf(symbolTextFile('Arial', 0, '\u05d0\u05d1', 0, [2 ** 30, 0], 0, 400, { graphicsMode: 2, prefix: [wt] }), m.ctx, 100, 100, { onUnsupported: report });
+    playEmf(symbolTextFile('Arial', 0, 'AB', 0, [2 ** 30, 0], 0, 400, { graphicsMode: 2, prefix: [wt] }), m.ctx, 100, 100, { onUnsupported: report });
     expect(report).not.toHaveBeenCalled();
     const scale = m.calls.find((c) => c.op === 'scale');
     expect(scale?.args[0]).toBeCloseTo((8 + 6) / 12);
