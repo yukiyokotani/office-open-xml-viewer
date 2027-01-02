@@ -1047,8 +1047,8 @@ mod table_tests {
         assert_eq!(runs[1].font_family_cs.as_deref(), Some("MajorHebr"));
     }
 
-    /// pptx-021 slide 8 (W1 and W3): PowerPoint draws cell text flat and at its
-    /// authored size whatever bodyPr says.
+    /// pptx-021 slide 8: PowerPoint draws the text of a textInflate cell (W1)
+    /// flat, and that of a cell with fontScale 50 % (W3) at its authored size.
     #[test]
     fn table_cell_ignores_text_warp_and_autofit() {
         for fit in [
