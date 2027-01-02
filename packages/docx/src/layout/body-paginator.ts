@@ -2115,27 +2115,28 @@ function* paginateBodyPassSteps(
     }
     return pageTables;
   };
-  /** The columns of the live page were balanced around a table that leaves it:
-   * they are balanced again without it. */
-  const forgetPageBalances = (): void => {
+  /** The sections of the live page above `region` that reach below `topPt` are
+   * balanced again: a table there wraps their columns, or no longer does. */
+  const rebalanceColumns = (region?: PageSectionRegionInput, topPt = Number.NEGATIVE_INFINITY): void => {
     if (!settlesBalances) return;
     const regions = state.pages.at(-1)!.accumulator.sectionRegions;
-    regions.forEach(({ sectionOccurrenceId }, index) => {
-      if (balancedBefore(regions[index + 1])) balances.delete(sectionOccurrenceId);
-    });
+    for (const [index, above] of regions.entries()) {
+      if (above === region) return;
+      if (above.blockEndPt > topPt && balancedBefore(regions[index + 1])) balances.delete(above.sectionOccurrenceId);
+    }
   };
   const dropPageTablePins = (): boolean => {
     const tables = pageTablesOf(state.flow.pageIndex);
     if (tables.pins.size === 0 || tables.dropped) return false;
     tables.pins.clear();
-    forgetPageBalances();
+    rebalanceColumns();
     tables.dropped = true;
     return true;
   };
   const releasePageTable = (key: string): never => {
     pageTables.pins.delete(key);
     pageTables.released = key;
-    forgetPageBalances();
+    rebalanceColumns();
     throw new PinnedTablePageReplay();
   };
   /** The entry of the paragraph or table in the flow that a text-anchored
@@ -2174,14 +2175,6 @@ function* paginateBodyPassSteps(
       }),
     }));
   };
-  /** The sections above `region` that reach below `topPt` are balanced again:
-   * a table there wraps their columns, or no longer does. */
-  const rebalanceColumnsAbove = (region: PageSectionRegionInput, topPt: number): void => {
-    for (const above of state.pages.at(-1)!.accumulator.sectionRegions) {
-      if (above === region) return;
-      if (above.blockEndPt > topPt) balances.delete(above.sectionOccurrenceId);
-    }
-  };
   /** Before the columns of `region` are balanced for the first time: a table
    * placed from its anchor there over earlier text keeps its place, or is
    * placed again in the balanced columns (`word-page-table-page-registration`). */
@@ -2193,7 +2186,7 @@ function* paginateBodyPassSteps(
         if (!pin.withAnchor || !domains.has(pin.flowDomainId)) continue;
         pageTables.pins.delete(key);
         pageTables.moved.delete(key);
-        rebalanceColumnsAbove(region, pin.anchor.bounds.yPt);
+        rebalanceColumns(region, pin.anchor.bounds.yPt);
       }
       return;
     }
@@ -2245,7 +2238,9 @@ function* paginateBodyPassSteps(
         && meets(earlier.flowBounds))) return;
     }
     pinPageTable(key, table, node, entryIndex);
-    if (withAnchor) rebalanceColumnsAbove(state.pages.at(-1)!.accumulator.sectionRegions.at(-1)!, box.yPt - distances.topPt);
+    // One placed from the page wraps its own section too, which may have been
+    // balanced before the flow reached it.
+    rebalanceColumns(withAnchor ? state.pages.at(-1)!.accumulator.sectionRegions.at(-1) : undefined, box.yPt - distances.topPt);
     throw new PinnedTablePageReplay();
   };
   /** Before the live page closes: releases the last pinned table that the flow
@@ -2744,11 +2739,11 @@ function* paginateBodyPassSteps(
     // A continuous section's balance target can end a column above the
     // region end (word-automatic-column-top-spacing).
     const outgoingColumnCutByBalance = activeBlockEndPt(state) < activeRegion(state).blockEndPt;
-    const opensSamePageColumnRegion = transition.events.some((event) => (
-      event.type === 'begin-section'
-      && 'placement' in event
-      && event.placement === 'same-page-column'
+    const opensSamePageRegion = (placement: 'same-page-block' | 'same-page-column'): boolean => transition.events.some((event) => (
+      event.type === 'begin-section' && 'placement' in event && event.placement === placement
     ));
+    const opensSamePageColumnRegion = opensSamePageRegion('same-page-column');
+    const opensSamePageBlockRegion = opensSamePageRegion('same-page-block');
     noteProgress.chargePageSequenceCopy(state.pages.length);
     const transitioned = commitPageFlowTransition(state, transition, factory);
     // Opening can request reserve refinement without committing a new page.
@@ -2789,6 +2784,10 @@ function* paginateBodyPassSteps(
       // acquire incoming page-owned wrap authority before its first paragraph.
       if (opensSamePageColumnRegion) {
         yield* prescanPageAnchors(state, nextEntryIndex);
+      } else if (opensSamePageBlockRegion) {
+        // The scan where the page opened runs through continuous sections; only
+        // the plan registers drawings where their region opens.
+        yield* prescanPageAnchors(state, nextEntryIndex, anchorDestinations !== null);
       } else if (nextLocation.flowDomainId !== previousFlowDomainId) {
         const opening = [
           ...(defersHostAnchors() ? hostDrawingAnchorsAt(nextLocation) : []), ...textTableAnchorsAt(nextLocation),

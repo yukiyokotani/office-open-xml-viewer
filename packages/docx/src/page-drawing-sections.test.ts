@@ -91,6 +91,15 @@ describe('a page drawing anchored in a section that starts on the page', () => {
     expect(starts.map(([x]) => x)).toEqual([expected, expected, expected, expected, expected, expected, 72, 72]);
   });
 
+  it.each([['margin', 1], ['page', 1], ['margin', 2]] as const)(
+    'is wrapped by its own section when it is placed from the column and the %s (%d columns)', async (vertical, columns) => {
+      const { starts } = await lines(words(0, 5) + ended(section(1440))
+        + words(100, 30, drawing('column', vertical === 'page' ? 216 : 144, vertical)) + words(200, 400) + ended(section(1440, columns)));
+      // 72pt of lines beside the drawing at the left edge.
+      expect(starts.filter(([x]) => x === 157).length).toBeGreaterThanOrEqual(6);
+      expect(starts.slice(13, 17).every(([x]) => x === 157)).toBe(true);
+    });
+
   it('is wrapped by the first column when it is placed from its anchor in the second', async () => {
     const { runs, starts } = await lines(words(0, 20) + ended(section(1440))
       + words(100, 180) + words(280, 90, drawing('margin', -24, 'paragraph')) + ended(section(1440, 2)));

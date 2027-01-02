@@ -266,6 +266,15 @@ describe('table rows over balanced columns', () => {
     expect(text.filter(({ x, y }) => x < 144 + 80 && y > 72 + 75 + 12 && y < 72 + 75 + 72)).toEqual([]);
   });
 
+  it.each([260, 300])('balances columns of 2 x %d words around a page table that the flow reaches after them', async (count) => {
+    const wide = floatingTable('w:vertAnchor="page" w:horzAnchor="page" w:tblpX="1441" w:tblpY="2000"').replaceAll('1600', '4000');
+    const { layout } = await paintedDocument(words(0, count) + words(count, count) + sectionEnd(2) + words(700, 10) + wide + words(710, 20),
+      { section: '<w:type w:val="continuous"/>' });
+    const ends = [0, 1].map((column) => Math.max(...layout.pages[0]!.layers.body.flatMap((node) => (
+      node.kind === 'paragraph' && node.flowDomainId.endsWith(`253A0:column:${column}`) ? node.lines.map(({ bounds }) => bounds.yPt) : []))));
+    expect(Math.abs(ends[0]! - ends[1]!)).toBeLessThanOrEqual(24);
+  });
+
   it('divides them alike with thick rules and without rules', async () => {
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 3)).toEqual([3, 2]);
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 0)).toEqual([3, 2]);
