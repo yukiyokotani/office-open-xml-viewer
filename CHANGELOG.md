@@ -45,6 +45,8 @@ the corresponding minor release.
   part of the picture there.
 - **PowerPoint:** a placeholder whose slide, layout and master shapes all leave
   out the geometry has no outline, as in PowerPoint. Its text is unchanged.
+- **Charts:** waterfall, box-and-whisker and Pareto charts no longer draw a grey
+  line and tick marks on a value axis that has no line of its own.
 
 ## 0.92.2 — 2027-01-02
 
