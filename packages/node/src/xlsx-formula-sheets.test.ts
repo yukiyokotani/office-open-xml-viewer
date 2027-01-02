@@ -12,7 +12,7 @@ const PACKAGE = 'http://schemas.openxmlformats.org/package/2006/relationships';
 
 /** Sheets `Data`, `Data2` and so on with some filled columns behind `others` sheets with
  * one cell, whose rule is `formula`. */
-function workbook(rows: number, others: number, formula: string, filled = 1, cols = 'AB'): Uint8Array {
+function workbook(rows: number, others: number, formula: string, filled = 1, cols = 'AB', damage = ''): Uint8Array {
   const ids = Array.from({ length: others + filled }, (_, i) => i + 1);
   const sheet = (data: string, rule = '') => `<worksheet xmlns="${MAIN}"><sheetData>${data}</sheetData>${rule}</worksheet>`;
   const rule = `<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>${formula}</formula></cfRule></conditionalFormatting>`;
@@ -22,7 +22,7 @@ function workbook(rows: number, others: number, formula: string, filled = 1, col
     '_rels/.rels': `<Relationships xmlns="${PACKAGE}"><Relationship Id="r" Type="${OFFICE}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
     'xl/workbook.xml': `<workbook xmlns="${MAIN}" xmlns:r="${OFFICE}"><sheets>${ids.map((id) => `<sheet name="${id > others ? `Data${id === others + 1 ? '' : id - others}` : `S${id}`}" sheetId="${id}" r:id="r${id}"/>`).join('')}</sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${PACKAGE}">${ids.map((id) => `<Relationship Id="r${id}" Type="${OFFICE}/worksheet" Target="worksheets/s${id}.xml"/>`).join('')}</Relationships>`,
-    ...Object.fromEntries(ids.map((id) => [`xl/worksheets/s${id}.xml`, id > others ? sheet(data) : sheet('<row r="1"><c r="A1"><v>1</v></c></row>', rule)])),
+    ...Object.fromEntries(ids.map((id) => [`xl/worksheets/s${id}.xml`, id > others ? sheet(data + damage) : sheet('<row r="1"><c r="A1"><v>1</v></c></row>', rule)])),
   });
 }
 
@@ -86,6 +86,23 @@ it('evaluates formulas on other sheets in a workbook that fills the limits', asy
   expect(applies(worksheets[0]!)).toBe(true);
   expect(applies(structuredClone(worksheets[0]!))).toBe(true);
 }, 60_000);
+
+it('gives each worksheet only the cells that its formulas name', async () => {
+  const bytes = workbook(1000, 2, 'COUNT(Data!$A$2)=1');
+  const all = await materializeXlsxWorkbook(bytes);
+  for (const worksheets of [all.worksheets.slice(0, 2), await stream(bytes, [0, 1])]) {
+    expect(worksheets.every(applies)).toBe(true);
+    expect(worksheets.map((worksheet) => formulaSheetsOf(worksheet)[0]!.source!.cells!.length)).toEqual([1, 1]);
+  }
+});
+
+it('reads the named cells of a sheet that is damaged behind them', async () => {
+  const bytes = workbook(30, 1, 'COUNT(Data!$A$1:$A$9)=9', 1, 'AB', '</oops>');
+  const { worksheets } = await materializeXlsxWorkbook(bytes);
+  expect(worksheets[1]!.parseError).toBeTruthy();
+  expect(applies(worksheets[0]!)).toBe(true);
+  expect((await stream(bytes, [0])).map(applies)).toEqual([true]);
+});
 
 it.each([
   // Row 3 of the sheet holds 2 in both columns. Its second argument makes them match.

@@ -173,8 +173,9 @@ type ActiveWorksheetOperation = {
 /** Realm-local, non-public per-session normalized worksheet policy binding. */
 const sessionWorksheetPolicies = new WeakMap<object, NormalizedXlsxWorksheetPolicy>();
 
-/** The sessions whose worksheets get the cells of other sheets that their formulas need
- * from each other, once all are there. */
+/** By session, what gives a worksheet the cells of other sheets that its formulas need. */
+const formulaCellReaders = new WeakMap<object, (worksheet: Worksheet) => void>();
+/** The sessions whose worksheets get them from each other, once all are there. */
 const readsWholeWorkbook = new WeakSet<object>();
 
 function sessionWorksheetPolicy(session: object): NormalizedXlsxWorksheetPolicy {
@@ -199,7 +200,6 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   private released = false;
   private resourceFailure: OoxmlResourceLimitError | undefined;
   private readonly rawParts: BoundedRawPartCache;
-  private readonly formulaCells: FormulaCells;
 
   constructor(
     private readonly closeArchive: () => void,
@@ -213,7 +213,12 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
   ) {
     this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     sessionWorksheetPolicies.set(this, policy);
-    this.formulaCells = new FormulaCells(policy.worksheet, true);
+    const cells = new FormulaCells(policy.worksheet, true);
+    formulaCellReaders.set(this, (worksheet) => {
+      for (let request; (request = cells.request(worksheet));) {
+        cells.add(worksheet, this.archive.formula_cells!(...request));
+      }
+    });
     this.workbookIndex = freezeRecursively(workbook);
     this.sheetNames = Object.freeze(this.workbookIndex.workbook.sheets.map((sheet) => sheet.name));
     this.sheetCount = this.sheetNames.length;
@@ -298,9 +303,7 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
         }
         bindWorksheetPolicy(unit.worksheet, sessionWorksheetPolicy(this));
         // The caller may paint the worksheet after the session is closed.
-        for (let request; !readsWholeWorkbook.has(this) && (request = this.formulaCells.request(unit.worksheet));) {
-          this.formulaCells.add(unit.worksheet, this.archive.formula_cells!(...request));
-        }
+        if (!readsWholeWorkbook.has(this)) formulaCellReaders.get(this)!(unit.worksheet);
         yield {
           kind: 'finished',
           worksheet: unit.worksheet,
@@ -489,7 +492,7 @@ export async function materializeXlsxWorkbook(
         retainedUsage = nextUsage;
         worksheets.push(materialized.worksheet);
       }
-      shareWorksheetCells(worksheets);
+      shareWorksheetCells(worksheets, formulaCellReaders.get(session)!);
       return {
         workbookIndex: structuredClone(session.workbookIndex) as ParsedWorkbook,
         worksheets: Object.freeze(worksheets),

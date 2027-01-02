@@ -6,7 +6,7 @@ import type { Cell, Worksheet, WorksheetCellRange } from './types.js';
 export interface FormulaSource {
   /** Absent while there are none: unread, unreadable, or given up. */
   cells?: readonly Cell[];
-  /** The length of their strings, as `maxOwnedUtf8Bytes` counts it. */
+  /** The length of their texts in UTF-8. */
   textBytes: number;
 }
 
@@ -61,7 +61,8 @@ export class FormulaCells {
   /** Nothing is kept but what the worksheet names, and that alone is read. */
   private exact = false;
 
-  /** `lent`: the caller owns the worksheets, which keep the cells given up. */
+  /** `lent`: the caller owns the worksheets, and may copy or store them. Each has only
+   * the cells that it names, and keeps them. */
   constructor(
     private readonly limits: Pick<Required<XlsxWorksheetLimits>, 'maxCells' | 'maxOwnedUtf8Bytes'>,
     private readonly lent = false,
@@ -78,7 +79,7 @@ export class FormulaCells {
       if (!covers(source, sheet.ranges)) continue;
       maxCells -= source.cells?.length ?? 0;
       maxOwnedUtf8Bytes -= source.textBytes;
-      attach(sheet, source, this.lent);
+      attach(sheet, this.lent ? namedPart(source, sheet.ranges) : source, this.lent);
       this.kept.delete(sheet.name);
       this.kept.set(sheet.name, source);
     }
@@ -165,17 +166,36 @@ function attach(sheet: FormulaSheet, source: FormulaSource, enumerable: boolean)
   Object.defineProperty(sheet, 'source', { value: source, enumerable, configurable: true });
 }
 
-/** Lets the formulas of all worksheets of a workbook use the cells of the others. */
-export function shareWorksheetCells(worksheets: readonly Worksheet[]): void {
-  const sources = new Map<string, FormulaSource>();
+const namedParts = new WeakMap<readonly Cell[], Map<string, FormulaSource>>();
+
+/** The cells within the areas, for all worksheets that name the same. */
+function namedPart({ cells }: FormulaSource, ranges: readonly WorksheetCellRange[]): FormulaSource {
+  if (!cells) return { textBytes: 0 };
+  const parts = namedParts.get(cells) ?? new Map<string, FormulaSource>();
+  namedParts.set(cells, parts);
+  const key = JSON.stringify(ranges);
+  const part = parts.get(key) ?? {
+    cells: cells.filter(({ row: top, col: left }) => ranges.some((range) => contains(range, { top, left, bottom: top, right: left }))),
+    textBytes: 0,
+  };
+  parts.set(key, part);
+  return part;
+}
+
+/** Gives the formulas of all worksheets of a workbook the cells of each other. `read` gives
+ * a worksheet those of a sheet that cannot be read to its end. */
+export function shareWorksheetCells(worksheets: readonly Worksheet[], read: (worksheet: Worksheet) => void): void {
   const byName = new Map(worksheets.map((worksheet) => [worksheet.name, worksheet]));
-  for (const sheet of worksheets.flatMap(formulaSheetsOf)) {
-    let source = sources.get(sheet.name);
-    if (!source) {
+  const sources = new Map<string, FormulaSource>();
+  for (const worksheet of worksheets) {
+    const sheets = formulaSheetsOf(worksheet);
+    if (sheets.some(({ name }) => byName.get(name)?.parseError)) read(worksheet);
+    for (const sheet of sheets) {
       const named = byName.get(sheet.name);
-      source = { textBytes: 0, ...(named && !named.parseError && { cells: named.rows.flatMap((row) => row.cells) }) };
+      if (!named || named.parseError) continue;
+      const source = sources.get(sheet.name) ?? { cells: named.rows.flatMap((row) => row.cells), textBytes: 0 };
       sources.set(sheet.name, source);
+      attach(sheet, namedPart(source, sheet.ranges), true);
     }
-    attach(sheet, source, true);
   }
 }

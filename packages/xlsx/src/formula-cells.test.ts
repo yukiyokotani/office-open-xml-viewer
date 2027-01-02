@@ -92,6 +92,11 @@ describe('the cells of other sheets that formulas name', () => {
     load(a);
     load(b);
     expect([red(a), red(b)]).toEqual([true, true]);
+    // A second reading for other cells does not add them to what was given out.
+    const c = sheet('C', 'TRUE', named('More', area(1, 2, 10, 2)));
+    const held = JSON.stringify(b);
+    load(c);
+    expect([JSON.stringify(b) === held, held.includes('"cells"')]).toEqual([true, true]);
   });
 
   it('are read alone where the whole sheet has no room', () => {
