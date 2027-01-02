@@ -2511,6 +2511,20 @@ export const WORD_POSITIONED_RUN_LINE_BOX = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.2.24 raises or lowers a run by w:position and §17.3.1.33 sizes the line; neither says how the two meet. Word moves the whole box of the run and makes the line from the largest ascent and descent of the moved boxes above and below the baseline, which cannot go below zero. Text that is raised as a whole line therefore stands as if it were not raised, and the line grows below it by max(0, raise - descent); a line lowered as a whole stays as it is. What the positions add to the box the same runs make unmoved is not multiplied by an automatic multiple. An at-least height is compared with the sum and stands above it, a lines grid counts its cells from the sum and centres it. An exact line does not grow, so its text moves by the whole position. A tab\'s leader stands at the position of the tab, but the tab adds nothing to the line of its text (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). A run with ruby moves with its guide and counts in the line as if it were not moved, so a raised guide can reach into the line above. Windows Word controls, modes 14 and 15 with equal results, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt, three lines per case, off the grid and on an 18pt lines grid: 10 and 16pt Arial, 72 cases per document; Segoe UI Symbol before Arial, Arial before Times New Roman, 10 before 16pt, text before superscript, and an unmoved 10pt run before a moved one of 10 or 16pt, 216 cases per document. 10pt Arial lines take 11.5, 12.4, 15.4 and 21.4pt for a raise of 1.5, 3, 6 and 12pt and 17.1pt at 1.15 with 6pt; beside unmoved text a raise of 3pt takes 14.5pt, and 16.3 and 26pt at 1.15 and 2. 44 cases per mode of tab leaders and ruby, positions -6 to 12pt of the text, the tab and the ruby run, together and apart. Word for Mac 16.112.4 gave the same heights under automatic multiples for Arial, Calibri and Times New Roman of 8, 10 and 16pt. Library scope: horizontal lines; vertical sections have their own rule (word-vertical-line-centred-box).',
 });
 
+/** ECMA-376 §17.3.2.10 sets a run with w:vert across the vertical line; how
+ * much of the line it takes is not stated. */
+export const WORD_TATE_CHU_YOKO_LINE_CELL = defineCompatibilityRule({
+  id: 'word-tate-chu-yoko-line-cell',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-029-vertical-text-box',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.10 writes a w:eastAsianLayout w:vert run horizontally inside the vertical line and lets w:vertCompress fit it to the line, but does not say how far the run advances the line. Word sets the run as a small horizontal line across the column: along the column it takes the horizontal single line of its face (for a Far East face with the 1.3 factor), its baseline stands where that line has it, and no automatic East Asian space (§17.3.1.2, §17.3.1.3) is added beside it. Evidence, Windows PDFs of the public specimens, the same within 0.1pt in the PDFs of Word for Mac: docx-029 (an eaVert text box, 12pt Noto Sans JP, w:vertCompress) puts the character after each of "10" and "12" 22.56 and 22.59pt after the end of the one before, against a single line of 22.59pt (1.448 x 1.3 em), with the digits at their full height; docx-007 (a tbRl section, 9pt Noto Sans) 12.24 and 12.27pt against 12.26pt (1.362 em). The baselines stand 16.56pt and 9.60pt into those cells, where the lines have them at 16.52 and 9.62pt. A run of full-width digits is set like the East Asian text around it and keeps a cell of one em, as do faces without a known design box.',
+});
+
 /** ECMA-376 §17.9.24 gives a numbering marker the run properties of its level;
  * how its w:position (§17.3.2.24) meets the line of the text is not stated. */
 export const WORD_NUMBERING_MARKER_POSITION = defineCompatibilityRule({

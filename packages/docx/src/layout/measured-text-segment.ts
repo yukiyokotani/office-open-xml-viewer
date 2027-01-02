@@ -1041,7 +1041,8 @@ export function textPlanSegment(
     origin: _origin, bounds: _bounds, advancePt: _advancePt,
     paintOps, clusters: _clusters, ...style
   } = projected;
-  const tateChuYokoScaleY = segment.tateChuYoko && segment.tateChuYokoCompress
+  const tateChuYokoCell = segment.tateChuYokoLineCell;
+  const tateChuYokoScaleY = segment.tateChuYoko && segment.tateChuYokoCompress && !tateChuYokoCell
     ? (() => {
         if (!segment.textLayoutService || !segment.textShapeRequest) {
           throw new Error('Tate-chu-yoko compression requires TextLayoutService');
@@ -1134,6 +1135,10 @@ export function textPlanSegment(
             yPt: operation.offset.yPt,
           },
           glyphOrientation: 'upright' as const,
+          ...(tateChuYokoCell ? {
+            glyphBaseline: 'alphabetic' as const,
+            glyphOffsetPt: { xPt: 0, yPt: tateChuYokoCell.baselineBelowMiddleEm * projected.fontSizePt },
+          } : {}),
           ...(tateChuYokoScaleY !== 1 ? { scaleY: tateChuYokoScaleY } : {}),
         }))
       : clusterOriginPaintOps

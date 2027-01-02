@@ -437,7 +437,8 @@ function tateChuYokoRow(placement: ClusteredText): Readonly<{
   return {
     ...row,
     glyph: {
-      startPt: placement.origin.xPt + operation.offset.xPt + (operation.glyphOffsetPt?.yPt ?? 0) * scale - widthPt / 2,
+      startPt: placement.origin.xPt + operation.offset.xPt
+        + (operation.glyphBaseline ? 0 : operation.glyphOffsetPt?.yPt ?? 0) * scale - widthPt / 2,
       widthPt,
     },
   };

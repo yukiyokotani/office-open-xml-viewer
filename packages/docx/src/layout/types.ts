@@ -424,6 +424,9 @@ export interface TextPaintOp {
   readonly kerning: 'auto' | 'normal' | 'none';
   readonly writingMode: WritingMode;
   readonly glyphOrientation?: 'sideways' | 'upright' | 'rotate';
+  /** `glyphOffsetPt` places the alphabetic baseline of an upright operation
+   * instead of Canvas's middle one (WORD_TATE_CHU_YOKO_LINE_CELL). */
+  readonly glyphBaseline?: 'alphabetic';
   /** Acquisition proved that the selected face exposes this code point through
    * OpenType `vert`; paint applies the feature without probing or measuring. */
   readonly verticalFeature?: boolean;

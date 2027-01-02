@@ -47,6 +47,9 @@ the corresponding minor release.
   frame behind it.
 - **Highlight on exact line heights:** it stays inside the line and no longer covers
   the letters of the line above.
+- **Horizontal digits in vertical text:** digits set side by side stand upright in
+  vertical text boxes and table cells too, and take the height of their line
+  along the column.
 
 ## 0.92.2 — 2027-01-02
 

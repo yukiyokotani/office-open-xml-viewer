@@ -904,14 +904,13 @@ export function segAdvanceWidth(
   }
   // ECMA-376 §17.3.2.10 縦中横 (horizontal-in-vertical): the whole run is written
   // horizontally inside ONE cell of the vertical line ("keeping the text on the
-  // same line"), so its advance ALONG the column is exactly one em (one cell),
+  // same line"), so its advance ALONG the column is that cell (tateChuYokoLineCell),
   // independent of the character count and of `w:w` (which stretches the
   // side-by-side glyphs ACROSS the column, not the along-column cell height).
-  // A multi-digit tate-chu-yoko run occupies one cell (PDF comparison).
   // (Because the vertical page lays out in a swapped logical frame, this
   // logical-horizontal advance IS the vertical column advance after the page
   // rotation — see vertical-text.ts and renderer's page transform.)
-  if (seg.tateChuYoko) return seg.fontSize * scale;
+  if (seg.tateChuYoko) return (seg.tateChuYokoLineCell?.heightEm ?? 1) * seg.fontSize * scale;
   const segmentDelta = segmentCharacterGridDeltaPx(seg, grid, scale);
   const signed = textAdvanceWidth(
     naturalWidthPx,
