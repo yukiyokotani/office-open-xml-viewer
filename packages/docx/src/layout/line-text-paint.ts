@@ -8,6 +8,18 @@ import { distributedDelta, type DistributeResult, type SegStretch } from '../tex
 import type { TextClusterLayout, TextPaintOp } from './types.js';
 import type { MeasuredLinePlanSegment, MeasuredTextPlanSegment } from './line-plan-input.js';
 
+/** The shape request of `text`, `segment`'s text with U+0640 added. Its
+ * script is Common, so the scripts of the sequence are those of the source
+ * and are read from there, as in sequenceProbeShapeRequest. */
+function elongatedShapeRequest(
+  request: Parameters<typeof replaceTextShapeRequest>[0], text: string,
+): ReturnType<typeof replaceTextShapeRequest> {
+  return {
+    ...replaceTextShapeRequest(request, text),
+    sequenceText: request.sequenceText ?? request.substituteContext?.text ?? request.text,
+  };
+}
+
 /** Whether `text` shaped in `segment`'s context has a cluster whose advance
  * reaches the WORD_CONDENSED_SPACING_ADVANCE_FLOOR. */
 export function contextualTextFloors(segment: MeasuredTextPlanSegment, text: string): boolean {
@@ -19,7 +31,7 @@ export function contextualTextFloors(segment: MeasuredTextPlanSegment, text: str
   }
   const scaleX = segment.basePaintOps[0]?.scaleX ?? 1;
   const shaped = segment.textLayoutService.shape({
-    ...replaceTextShapeRequest(segment.textShapeRequest, text),
+    ...elongatedShapeRequest(segment.textShapeRequest, text),
     measure: true,
     clusterGeometry: true,
   });
@@ -42,7 +54,7 @@ export function elongationKeepsRouteLanguage(segment: MeasuredTextPlanSegment, t
   const service = segment.textLayoutService;
   const request = segment.textShapeRequest;
   if (!service || !request || !request.canvasLanguagePin?.lang) return true;
-  return service.shape({ ...replaceTextShapeRequest(request, text), measure: false })
+  return service.shape({ ...elongatedShapeRequest(request, text), measure: false })
     .spans.every((span) => span.fontRoute.lang === undefined
       || service.namedFamiliesDraw?.({
         text: span.text, fontRoute: span.fontRoute, weight: span.font.weight, style: span.font.style,
@@ -59,7 +71,7 @@ export function contextualAdvance(segment: MeasuredTextPlanSegment, text: string
   // WORD_CONDENSED_SPACING_ADVANCE_FLOOR, as in segAdvanceWidth.
   const floors = pitchPt < 0 || gridPt < 0;
   const shaped = segment.textLayoutService.shape({
-    ...replaceTextShapeRequest(segment.textShapeRequest, text),
+    ...elongatedShapeRequest(segment.textShapeRequest, text),
     measure: true,
     ...(floors ? { clusterGeometry: true } : {}),
   });
