@@ -51,8 +51,8 @@ This file records only XLSX-specific facts.
 
 ```
 packages/xlsx/
-├── parser/src/          Rust parser (lib.rs, styles.rs, drawing.rs, chart.rs,
-│                        pivot.rs, worksheet_*.rs, …)
+├── parser/src/          Rust parser (lib.rs, styles.rs, drawing.rs, shape.rs,
+│                        chart.rs, pivot.rs, worksheet_*.rs, …)
 ├── model/src/           Rust model crate
 ├── src/
 │   ├── index.ts         public API
