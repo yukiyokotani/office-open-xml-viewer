@@ -249,11 +249,15 @@ fn parse_page_border_edge(node: roxmltree::Node) -> Option<PageBorderEdge> {
 /// ECMA-376 §17.6.8 `<w:lnNumType>` — parse a section's line numbering. Returns
 /// `None` when the element is absent OR `@w:countBy` is missing (the spec: "If
 /// this attribute is missing, no line numbering shall be applied to the section").
+/// `@w:countBy="0"` is `None` too: only multiples of it are numbered, and no line
+/// is a multiple of 0. Word numbers no line then (#3243).
 /// `@w:start` defaults to 1; `@w:distance` is twips ⇒ pt; `@w:restart` defaults to
 /// "newPage" (§17.18.47).
 fn parse_line_numbering(sect_pr: roxmltree::Node) -> Option<LineNumbering> {
     let ln = child_w(sect_pr, "lnNumType")?;
-    let count_by = attr_w(ln, "countBy").and_then(|v| v.trim().parse::<i64>().ok())?;
+    let count_by = attr_w(ln, "countBy")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|v| *v != 0)?;
     let start = attr_w(ln, "start")
         .and_then(|v| v.trim().parse::<i64>().ok())
         .unwrap_or(1);
@@ -671,7 +675,7 @@ pub(super) fn parse_section(
     props.page_borders = parse_page_borders(sp);
 
     // ECMA-376 §17.6.8 w:lnNumType — line numbering. `None` when absent OR when
-    // `@w:countBy` is missing (no line numbering per the spec).
+    // `@w:countBy` is missing or 0 (no line numbering).
     props.line_numbering = parse_line_numbering(sp);
 
     // ECMA-376 §17.6.23 w:vAlign — body vertical alignment. Default "top" is
@@ -1007,8 +1011,8 @@ mod column_tests {
 
     /// ECMA-376 §17.6.8 `<w:lnNumType>` — line numbering surfaces on
     /// SectionProps.line_numbering. `@w:countBy` is REQUIRED (absent ⇒ no line
-    /// numbering ⇒ None); start defaults to 1, restart to "newPage", distance is
-    /// twips ⇒ pt.
+    /// numbering ⇒ None) and 0 numbers no line either; start defaults to 1,
+    /// restart to "newPage", distance is twips ⇒ pt.
     #[test]
     fn section_props_carries_line_numbering() {
         let parse = |sect: &str| {
@@ -1043,6 +1047,19 @@ mod column_tests {
         assert!(parse(r#"<w:lnNumType w:start="1"/>"#)
             .line_numbering
             .is_none());
+        // countBy=0 ⇒ None, whatever stands beside it, in both section records.
+        for rest in [
+            "",
+            r#" w:restart="newSection""#,
+            r#" w:start="3" w:distance="720" w:restart="continuous""#,
+        ] {
+            let ln = format!(r#"<w:lnNumType w:countBy="0"{rest}/>"#);
+            assert!(parse(&ln).line_numbering.is_none(), "{ln}");
+            let xml = format!(r#"<w:sectPr xmlns:w="{W_NS}">{ln}</w:sectPr>"#);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let wire = section_placement_wire(Some(doc.root_element()), "section:0".into());
+            assert!(wire.line_numbering.is_none(), "{ln}");
+        }
     }
 
     /// ECMA-376 §17.6.23 `<w:vAlign w:val>` — body vertical alignment surfaces on
