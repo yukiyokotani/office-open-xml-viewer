@@ -121,3 +121,19 @@ test('a browser load audits its _acquire body and a signal-conditional fetch as 
   const added = 'class W { static load() { return engineLoad(o, m, () => W._acquire()); } static async _acquire() { await fetch(u); await helper(); await parse(); } }';
   assert.throws(() => auditAwaitCase(file, 'load', previous, added), /OOXML awaits changed/);
 });
+
+test('the DOCX load is audited through the steps it shares with a model source load', () => {
+  const file = 'packages/docx/src/document.ts';
+  const previous = 'class D { async load() { await parse(); await loadEmbeddedFonts(); await publish(); } }';
+  const audit = (load, step, name = '_registerEmbeddedFonts') => auditAwaitCase(file, 'load', previous,
+    `class D { async load() { ${load} } async ${name}() { ${step} } }`);
+  const load = 'await parse(); await doc._registerEmbeddedFonts(); await publish();';
+  assert.equal(audit(load, 'await loadEmbeddedFonts();'), 3);
+  assert.throws(() => audit(load, 'await loadEmbeddedFonts(); await helper();'), /OOXML awaits changed/);
+  assert.throws(() => audit(load, ''), /OOXML awaits changed/);
+  assert.throws(() => audit('await doc._registerEmbeddedFonts(); await parse(); await publish();',
+    'await loadEmbeddedFonts();'), /OOXML awaits changed/);
+  // Any other method stays an await of its own.
+  assert.throws(() => audit('await parse(); await doc._other(); await publish();',
+    'await loadEmbeddedFonts();', '_other'), /OOXML awaits changed/);
+});
