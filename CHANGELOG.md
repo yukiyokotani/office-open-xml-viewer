@@ -43,6 +43,8 @@ the corresponding minor release.
 - **PowerPoint:** a shape filled with a cropped picture keeps the margin that an
   inset (`a:fillRect`) leaves on the cropped side. It used to show the cropped
   part of the picture there.
+- **PowerPoint:** a placeholder whose slide, layout and master shapes all leave
+  out the geometry has no outline, as in PowerPoint. Its text is unchanged.
 
 ## 0.92.2 — 2027-01-02
 

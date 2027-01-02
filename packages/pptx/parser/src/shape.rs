@@ -413,10 +413,11 @@ pub(crate) fn parse_shape(
     // local override (ECMA-376 Part 1, Annex L.3.2.3). Geometry is part of the
     // shape properties: a placeholder with only a local xfrm can still inherit
     // an ellipse/custom geometry from the matching layout placeholder.
-    let shape_geometry = sp_pr
-        .and_then(|properties| {
-            InheritedShapeGeometry::from_sp_pr(properties, t.cx as f64, t.cy as f64)
-        })
+    let local_geometry = sp_pr.and_then(|properties| {
+        InheritedShapeGeometry::from_sp_pr(properties, t.cx as f64, t.cy as f64)
+    });
+    let own_geometry = local_geometry.is_some();
+    let shape_geometry = local_geometry
         .or_else(|| {
             if ph_node.is_some() {
                 lph.lookup_geometry(&ph_type, ph_idx)
@@ -524,7 +525,8 @@ pub(crate) fn parse_shape(
     } else {
         None
     };
-    let stroke = merge_local_stroke(sp_pr.and_then(|p| child(p, "ln")), inherited_stroke, theme);
+    let stroke = merge_local_stroke(sp_pr.and_then(|p| child(p, "ln")), inherited_stroke, theme)
+        .filter(|_| own_geometry || ph_node.is_none() || !lph.lacks_geometry(&ph_type, ph_idx));
 
     // A layout slot without a txBody cuts off master inheritance for the
     // properties gated by this flag. See `LayoutPlaceholders::is_list_style_cut`.
@@ -1201,9 +1203,9 @@ fn parse_sp_node(
                     prst_geom,
                     prst_adjust,
                     src_rect: blip_fill_node.and_then(parse_stretched_src_rect),
+                    margin: blip_fill_node.and_then(parse_stretched_margin),
                     alpha: None, /* alpha is baked by the ordered blip chain */
                     duotone: blip_fill_node.and_then(|bf| {
-                    margin: blip_fill_node.and_then(parse_stretched_margin),
                         parse_blip_duotone(
                             bf,
                             &PptxSchemeResolver { theme },
@@ -1306,9 +1308,9 @@ fn parse_sp_node(
                             prst_geom: None,
                             prst_adjust: None,
                             src_rect: bf.src_rect,
+                            margin: bf.margin,
                             alpha: bf.alpha,
                             // §20.1.8.23 duotone inherited from the layout
-                            margin: bf.margin,
                             // placeholder's blipFill (resolved through the
                             // theme in InheritedBlipFill); the PictureElement
                             // render applies it via the shared core cache.

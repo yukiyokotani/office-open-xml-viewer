@@ -907,7 +907,7 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
         // Build a `ParsedLayout` from a layout XML string with the resolved
         // theme/bullets and this bundle's remaining (theme-independent) maps.
         let build_parsed_layout = |lx: &str, zip: &mut PptxZip| -> ParsedLayout {
-            parse_layout(
+            let mut layout = parse_layout(
                 lx,
                 &bundle.master_level_faces,
                 layout_default_text,
@@ -926,7 +926,9 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
                 layout_part,
                 layout_rels,
                 zip,
-            )
+            );
+            layout.placeholders.master_geometry_types = bundle.master_geometry_types.clone();
+            layout
         };
 
         // No-override slide WITH a layout path → cache by layout path (its entry

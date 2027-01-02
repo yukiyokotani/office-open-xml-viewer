@@ -1152,6 +1152,38 @@ const TYPELESS_CTR_SP: &str = r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Centered 
 
 const TYPELESS_SPACED_SP: &str = r#"<p:sp><p:nvSpPr><p:cNvPr id="10" name="Spaced obj"/><p:cNvSpPr/><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:spcBef><a:spcPts val="1200"/></a:spcBef></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>"#;
 
+/// PowerPoint draws no outline on a placeholder whose slide, layout and master
+/// shapes all leave out the geometry (corpus specimen pptx-034).
+#[test]
+fn a_placeholder_without_any_geometry_has_no_outline() {
+    const RECT: &str = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
+    let has_outline = |slide_geometry: &str, layout_geometry: &str, master_geometry: &str| {
+        let slide = format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Slot"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="10"/></p:nvPr></p:nvSpPr>
+               <p:spPr>{slide_geometry}<a:ln w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr>
+               <p:txBody><a:bodyPr/><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>"#
+        );
+        let layout = format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="Slot"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="10"/></p:nvPr></p:nvSpPr>
+               <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>{layout_geometry}</p:spPr>
+               <p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>"#
+        );
+        let data = build_align_pptx(&slide, &layout, DEFAULT_TXSTYLES);
+        let data = rewrite_deck_xml(data, "ppt/slideMasters/slideMaster1.xml", |xml| {
+            xml.replace("<p:spPr/>", &format!("<p:spPr>{master_geometry}</p:spPr>"))
+        });
+        let v: serde_json::Value =
+            serde_json::from_str(&parse_pptx_native(&data).unwrap()).unwrap();
+        let shape = &v["slides"][0]["elements"][0];
+        assert_eq!(shape["textBody"]["paragraphs"][0]["runs"][0]["text"], "x");
+        !shape["stroke"].is_null()
+    };
+    assert!(!has_outline("", "", ""));
+    assert!(has_outline(RECT, "", ""));
+    assert!(has_outline("", RECT, ""));
+    assert!(has_outline("", "", RECT));
+}
+
 #[test]
 fn align_inherit_body_no_layout_algn_is_left() {
     // Master bodyStyle="l", nothing in slide/layout → must resolve to left.
