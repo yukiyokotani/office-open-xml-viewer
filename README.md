@@ -569,10 +569,11 @@ any. `createFindSession()` adds a further search beside these four methods: a
 own search. All sessions are painted together, and the last match that any of
 them moved to is the active one. Every session loses its matches when a
 document is loaded, when a layout is published, when the display of tracked
-changes changes (DOCX) and when `setHiddenSlideMode` enters or leaves `'skip'`
-(PPTX). Set `findHighlightColors: { match, active }` on any viewer to override
-the two overlay backgrounds with CSS colors; use an alpha color when the canvas
-text should remain visible through the highlight.
+changes changes (DOCX) and when `setHiddenSlideMode` (PPTX) or
+`setHiddenSheetMode` (XLSX) enters or leaves `'skip'`, in which find leaves
+hidden slides and sheets out. Set `findHighlightColors: { match, active }` on
+any viewer to override the two overlay backgrounds with CSS colors; use an
+alpha color when the canvas text should remain visible through the highlight.
 
 **Selection context for AI/MCP.** Every Viewer exposes one read-only query,
 `getSelectionContext()`, for handing the user's current focus to an external

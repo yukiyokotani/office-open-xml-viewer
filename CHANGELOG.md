@@ -19,6 +19,9 @@ the corresponding minor release.
   `totalcost` used to find the end of a box `Total` and the start of a box
   `cost`. PowerPoint table cells were kept apart already. Within one text a
   match can still run from one paragraph into the next.
+- **Find in hidden sheets:** with `hiddenSheetMode: 'skip'`, find no longer
+  matches hidden sheets, unless every sheet is hidden. Entering or leaving
+  `'skip'` clears the current search. PowerPoint slides already worked so.
 
 ## 0.92.1 — 2027-01-01
 

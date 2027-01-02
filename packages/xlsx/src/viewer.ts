@@ -320,8 +320,9 @@ export interface XlsxSheetViewerOptions extends LoadOptions {
    * presented:
    * - `'show'` (default): every sheet gets a tab — current behavior.
    * - `'skip'`: hidden/veryHidden sheets get no tab and are jumped over by
-   *   `nextSheet`/`prevSheet` and initial load; absolute indices are unchanged,
-   *   and an explicit `goToSheet(i)` to a hidden sheet is still honored.
+   *   `nextSheet`/`prevSheet`, initial load and find (unless every sheet is
+   *   hidden); absolute indices are unchanged, and an explicit `goToSheet(i)`
+   *   to a hidden sheet is still honored.
    * - `'dim'`: hidden/veryHidden tabs are shown greyed but stay selectable.
    *
    * Named to match the {@link XlsxViewer.hiddenSheetMode} getter and
@@ -956,6 +957,9 @@ class XlsxViewerEngine implements ZoomableViewer {
       sheetCount: () => this.sheetCount,
       worksheet: () => this.currentWorksheet,
       currentSheet: () => this.currentSheet,
+      // With every sheet hidden there is no other one to show instead.
+      skipsSheet: (index) => this._hiddenSheetMode === 'skip' && this.wb?.isHidden(index) === true
+        && this.visibleSheetCount > 0,
       scale: () => this.viewport.scale,
       highlightColors: () => this.opts.findHighlightColors,
       cellRect: (row, col) => this._cellRect(row, col),
@@ -2133,9 +2137,14 @@ class XlsxViewerEngine implements ZoomableViewer {
   /**
    * Switch the hidden-sheet mode at runtime: restyle the tabs and re-render.
    * Entering `'skip'` while on a hidden sheet advances to the nearest visible.
+   * Entering or leaving `'skip'` changes which sheets find may match, so it
+   * clears every search (matches and highlights); call {@link findText} again.
    */
   async setHiddenSheetMode(mode: HiddenSheetMode): Promise<void> {
+    // Find leaves hidden sheets out in 'skip' only, as PPTX does with slides.
+    if ((this._hiddenSheetMode === 'skip') !== (mode === 'skip')) this.finder.invalidate();
     this._hiddenSheetMode = mode;
+    this.finder.updateOverlay();
     this.buildTabs();
     if (mode === 'skip' && this.wb && this.wb.isHidden(this.currentSheet)) {
       await this.showSheet(
