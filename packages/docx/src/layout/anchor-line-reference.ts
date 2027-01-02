@@ -169,6 +169,8 @@ export function verticalSectionReferenceFrames(input: Readonly<{
   writingMode: WritingMode;
   cellBounds: LayoutRect | null;
   paragraphTopPt: number;
+  /** The line extent of a paragraph that does not stand in `frames.column`. */
+  paragraphLine: Readonly<Pick<LayoutRect, 'xPt' | 'widthPt'>> | null;
   line: LineLayout;
   host: Extract<ParagraphPlacement, { kind: 'anchor-host' }>;
   acquisition: Readonly<AnchorAcquisitionInput>;
@@ -194,6 +196,8 @@ export function verticalSectionReferenceFrames(input: Readonly<{
   })?.widthPt ?? 0;
   const logicalColumn = frames.column ?? frames.margin ?? frames.page;
   const column = logicalColumn ? transformRect(toPhysical, logicalColumn) : null;
+  const paragraph = logicalColumn && input.paragraphLine
+    ? transformRect(toPhysical, { ...logicalColumn, ...input.paragraphLine }) : column;
   const lineBox = transformRect(toPhysical, input.line.bounds);
   // Sign of the physical x advance per logical block-axis advance: negative
   // when lines progress leftward (vertical-rl), positive when rightward.
@@ -219,7 +223,7 @@ export function verticalSectionReferenceFrames(input: Readonly<{
       widthPt: Math.max(0, column.xPt + column.widthPt - paragraphEdgeX),
       heightPt: column.heightPt,
     } : null),
-    paragraph: column ? { ...column } : null,
+    paragraph: paragraph ? { ...paragraph } : null,
     line: { xPt: lineBox.xPt, yPt: lineOriginY, widthPt: lineBox.widthPt, heightPt: 0 },
     character: {
       xPt: characterX,

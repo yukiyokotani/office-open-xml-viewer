@@ -909,6 +909,14 @@ type InternalTableCell = DocTable['rows'][number]['cells'][number] & {
 const tableAcquisitionInputs = new WeakMap<object, TableAcquisitionInput>();
 const tableFormatInputs = new WeakMap<object, TableFormatInput>();
 const tableSourceAcquisitionInputs = new WeakMap<object, TableSourceAcquisitionInput>();
+/** Tables of a cell that no regular paragraph of the cell follows.
+ *
+ * ECMA-376 §17.4.57 positions a table from "the next regular paragraph". A
+ * cell that ends with the table, or with framed paragraphs alone after it, has
+ * none, so there is nothing to position the table from and it takes its place
+ * in the flow of the cell, as it does without tblpPr. Word's place for such a
+ * table has not been measured. */
+const unanchoredCellTables = new WeakSet<object>();
 
 /** Snapshot serde-only table facts once at the parser/model boundary. Layout
  * receives only clone-safe immutable data, while hand-built public `DocTable`
@@ -1213,7 +1221,8 @@ export function tableFormatInput(table: TableLayoutSource): TableFormatInput {
   const cached = tableFormatInputs.get(table);
   if (cached) return cached;
   const acquisition = tableAcquisitionInput(table);
-  const ordinaryFlow = acquisition.table?.ordinaryFlow ?? table.tblpPr == null;
+  const ordinaryFlow = unanchoredCellTables.has(table)
+    || (acquisition.table?.ordinaryFlow ?? table.tblpPr == null);
   const cellFrame = acquisition.table?.cellFrame;
   const rows = table.rows.map((row, rowIndex) => {
     const rowWire = acquisition.rows[rowIndex]?.row ?? null;
@@ -3326,7 +3335,10 @@ function normalizeInternalDocumentModelWithOwnership(
     const joins = body.map((element, elementIndex) => element.type === 'paragraph'
       && (hiddenAnchorParagraphJoinsNext(element, body, elementIndex)
         || (flow === 'body' && (markDrawingsJoin || element.markVanish === true) && sectionMarkDrawingsJoinNext(body, elementIndex, doc.section?.sectionStart))));
-    const recordJoin = (element: BodyElement, elementIndex: number): BodyElement => {
+    const lastRegularParagraph = flow === 'cell' ? body.reduce((last, element, index) => (
+      element.type === 'paragraph' && element.framePr == null ? index : last), -1) : body.length;
+    const recordSiblingFacts = (element: BodyElement, elementIndex: number): BodyElement => {
+      if (element.type === 'table' && elementIndex > lastRegularParagraph) unanchoredCellTables.add(element);
       if (element.type === 'paragraph') {
         if (joins[elementIndex]) joinsNextParagraphs.add(element);
         else joinsNextParagraphs.delete(element);
@@ -3335,7 +3347,7 @@ function normalizeInternalDocumentModelWithOwnership(
     };
     if (consumeOwned) {
       for (let elementIndex = 0; elementIndex < body.length; elementIndex += 1) {
-        body[elementIndex] = recordJoin(normalizeElement(
+        body[elementIndex] = recordSiblingFacts(normalizeElement(
           body[elementIndex]!,
           story,
           storyInstance,
@@ -3347,7 +3359,7 @@ function normalizeInternalDocumentModelWithOwnership(
     }
     let changed = false;
     const normalized = body.map((element, elementIndex): BodyElement => {
-      const next = recordJoin(normalizeElement(
+      const next = recordSiblingFacts(normalizeElement(
         element,
         story,
         storyInstance,

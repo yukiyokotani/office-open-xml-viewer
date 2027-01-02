@@ -348,6 +348,9 @@ function acquireAnchorOccurrence(
         writingMode: options.environment.pageWritingMode,
         cellBounds: layoutInCellFrame,
         paragraphTopPt: options.placement.startYPt,
+        // A framed paragraph stands in its frame, not in the column of the body.
+        paragraphLine: options.frameGroupMember === true
+          ? { xPt: options.placement.paragraphXPt, widthPt: options.placement.availableWidthPt } : null,
         line: { ...line, bounds: referenceBounds },
         host,
         acquisition: outer.run.anchorAcquisitionInput,

@@ -31,14 +31,14 @@
 //!   * Word's own UI caps interactive table nesting well inside this range, and
 //!     even programmatically-authored decks/sheets rarely nest groups past a
 //!     handful of levels; a genuine document never approaches 64.
-//!   * Each recursion frame here is heavy (a `roxmltree::Node` plus several
-//!     `&HashMap`/`&[..]` references and, for tables, `String`/`Vec` locals), so
-//!     64 frames is a tiny fraction of the 1 MiB WASM stack — there is a wide
-//!     safety margin between the guard firing and an actual overflow.
+//!   * It leaves 16 KiB of the 1 MiB WASM stack to each level, which the frames
+//!     of a group shape or of math stay under.
 //!
-//! The limit is intentionally a single shared constant so the three parsers +
-//! the shared OMML grammar behave identically; a document that is "too deep" in
-//! one format is "too deep" in all of them.
+//! Where the frames of one level take more stack than that, the parser counts it
+//! as several levels ([`DepthGuard::descend_by`]).
+//!
+//! The limit is a single shared constant. What one level of a container counts
+//! against it is a matter of each parser.
 
 use quick_xml::events::Event;
 
@@ -120,14 +120,22 @@ impl DepthGuard {
     /// unchanged (`Copy`), so sibling descents each get their own fresh child.
     #[inline]
     pub fn descend(self) -> Option<Self> {
-        if self.depth >= self.limit {
-            report_depth_limit(self.limit);
-            None
-        } else {
-            Some(Self {
-                depth: self.depth + 1,
+        self.descend_by(1)
+    }
+
+    /// As [`DepthGuard::descend`], for a level whose frames take the stack of
+    /// `levels` ordinary ones.
+    #[inline]
+    pub fn descend_by(self, levels: u32) -> Option<Self> {
+        match self.depth.checked_add(levels) {
+            Some(depth) if depth <= self.limit => Some(Self {
+                depth,
                 limit: self.limit,
-            })
+            }),
+            _ => {
+                report_depth_limit(self.limit);
+                None
+            }
         }
     }
 }
@@ -434,6 +442,15 @@ mod tests {
         }
         assert!(g.is_exhausted());
         assert!(g.descend().is_none(), "must refuse past the limit");
+    }
+
+    #[test]
+    fn a_heavy_level_counts_as_several_and_never_passes_the_limit() {
+        let g = DepthGuard::with_limit(8).descend_by(5).unwrap();
+        assert_eq!(g.depth(), 5);
+        assert!(g.descend_by(4).is_none());
+        assert!(g.descend_by(u32::MAX).is_none());
+        assert!(g.descend_by(3).unwrap().is_exhausted());
     }
 
     #[test]

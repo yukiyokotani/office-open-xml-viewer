@@ -126,7 +126,7 @@ pub(super) fn parse_text_box_content(
             }
             (namespace, "tbl") if is_w_ns(namespace) && !table_has_rows(node) => {}
             (namespace, "tbl") if is_w_ns(namespace) => {
-                if let Some(table_depth) = depth.descend() {
+                if let Some(table_depth) = depth.descend_by(TABLE_DEPTH_LEVELS) {
                     let table = parse_table(
                         node,
                         style_map,
@@ -173,7 +173,7 @@ pub(super) fn parse_text_box_content_at_depth(
     theme: &ThemeColors,
     depth: DepthGuard,
 ) -> (Vec<TextBoxBlockWire>, Vec<ShapeText>) {
-    if let Some(content_depth) = depth.descend() {
+    if let Some(content_depth) = depth.descend_by(TEXT_BOX_DEPTH_LEVELS) {
         with_paired_moves(MoveRanges::paired_in(content), || {
             parse_text_box_content(
                 content,

@@ -97,6 +97,22 @@ describe('a text box anchored in a framed paragraph', () => {
     expect(framed.boxed - framed.lead).toBeCloseTo(plain.boxed - plain.lead);
   });
 
+  it('moves with the frame in a vertical section, where its top is the start of the line', async () => {
+    const placed = async (frame: string) => {
+      const { body, options } = hosts['a vertical section']!(paragraph(text('Q') + drawingBox(paragraph(text('Z'))), frame));
+      const { glyphs } = await paintedDocument(body, options);
+      const top = (character: string) => glyphs.find((glyph) => glyph.character === character)!.box.top;
+      return { lead: top('Q'), boxed: top('Z') };
+    };
+    const plain = await placed('');
+    expect(plain.lead).toBeCloseTo(72);
+    for (const [frame, start] of [[frames.page, 50], [frames.text, 72 + 50]] as const) {
+      const framed = await placed(frame);
+      expect(framed.lead).toBeCloseTo(start);
+      expect(framed.boxed - framed.lead).toBeCloseTo(plain.boxed - plain.lead);
+    }
+  });
+
   it('shows the number of each page in a header', async () => {
     const field = '<w:fldSimple w:instr="PAGE"><w:r><w:t>9</w:t></w:r></w:fldSimple>';
     const { body, options } = hosts['a header']!(paragraph(drawingBox(paragraph(`${text('p')}${field}`)), frames.text));
