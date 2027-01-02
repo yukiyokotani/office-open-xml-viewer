@@ -150,6 +150,51 @@ describe('cssFontStack — serif/sans generic classification (core classifier)',
   });
 });
 
+describe('cssFontStack — a face recorded as monospaced', () => {
+  const MONO_PANOSE = '020B0609020204030204';
+  const stack = (data?: Parameters<typeof cssFontStack>[5], text = 'Hi 1', fallback?: 'jp') =>
+    cssFontStack('Foo Mono', 'Foo Mono', fallback, text, undefined, data);
+  const AFTER = '"Noto Sans", "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"';
+
+  it('names no proportional face before the monospace generic', () => {
+    // pitchFamily (fixed in any family, modern of default pitch), or a
+    // monospaced panose where pitchFamily names no class.
+    for (const data of [
+      { pitchFamily: '49', panose: MONO_PANOSE }, { pitchFamily: '49' }, { pitchFamily: '1' },
+      { pitchFamily: '17' }, { pitchFamily: '33' }, { pitchFamily: '48' },
+      { panose: MONO_PANOSE }, { pitchFamily: '50', panose: MONO_PANOSE },
+      { pitchFamily: '49', panose: '020B0604020202020204' },
+    ]) {
+      for (const text of ['Hi 1', 'Привет', 'αβγ']) {
+        expect(stack(data, text), JSON.stringify(data)).toBe(`"Foo Mono", "Courier New", monospace, ${AFTER}`);
+      }
+    }
+  });
+
+  it('still reaches the library faces of another script before the generic', () => {
+    const mono = { pitchFamily: '49' };
+    expect(stack(mono, 'ש')).toMatch(/^"Foo Mono", "Noto Sans Hebrew", "Courier New", monospace, "Noto Sans", /u);
+    expect(stack(mono, 'العربية')).toMatch(/^"Foo Mono", "Noto Sans Arabic", "Courier New", monospace, "Noto Sans", /u);
+    expect(stack(mono, 'A漢', 'jp')).toMatch(/^"Foo Mono", "Courier New", "Noto Sans JP", .*, monospace, "Noto Sans", /u);
+  });
+
+  it('keeps a served substitute first', () => {
+    const served = new Map([[fontFamilyKey('Foo Mono'), { family: 'Bar Mono' }]]);
+    expect(cssFontStack('Foo Mono', 'Foo Mono', undefined, 'Hi', served, { pitchFamily: '49' }))
+      .toMatch(/^"Foo Mono", "Bar Mono", "Courier New", monospace, /u);
+  });
+
+  it('leaves every other face as it was', () => {
+    // No data, variable-pitch modern, and swiss, which wins over panose.
+    for (const data of [undefined, { pitchFamily: '50' }, { pitchFamily: '34', panose: MONO_PANOSE }]) {
+      expect(stack(data), JSON.stringify(data)).toMatch(/^"Foo Mono", "Noto Sans", "Arial", sans-serif, /u);
+    }
+    expect(stack(ROMAN)).toMatch(/^"Foo Mono", "Noto Serif", "Times New Roman", serif, /u);
+    // A CJK charset keeps its own chain before the generic.
+    expect(stack({ pitchFamily: '49', ...JIS })).toMatch(/^"Foo Mono", "Noto Sans JP", .*, monospace, "Noto Sans", /u);
+  });
+});
+
 describe('buildFont — style encoded in a face name', () => {
   it('paints a deck-embedded face for every style, CSS synthesizing a missing one', () => {
     const rc = {

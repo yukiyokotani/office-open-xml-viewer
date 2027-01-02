@@ -62,6 +62,10 @@ the corresponding minor release.
   part of the picture there.
 - **PowerPoint:** a placeholder whose slide, layout and master shapes all leave
   out the geometry has no outline, as in PowerPoint. Its text is unchanged.
+- **PowerPoint: monospaced text without its font:** where the font of a text is
+  not available and the file records it as monospaced, the text is drawn in
+  Courier New or the browser's monospaced font, as in Word and Excel files. It was
+  drawn in the proportional Noto Sans where that font was available.
 - **Charts:** equal parts of a sunburst chart stand in the order of Excel, the
   last one first.
 - **Charts:** the outline of a data table leaves out the empty corner above the
