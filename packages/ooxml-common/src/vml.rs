@@ -6,7 +6,7 @@
 //! PowerPoint in the slide's `vmlDrawingN.vml` keyed by `oleObj@spid`. The
 //! shape lookup differs per host; the `<v:imagedata>` grammar does not.
 
-use crate::blip::SrcRect;
+use crate::blip::{BlipEffect, SrcRect};
 use crate::ns::relationships;
 use crate::rels::{RelTarget, TargetMode};
 use std::collections::BTreeMap;
@@ -99,6 +99,75 @@ pub fn parse_vml_fraction(raw: &str) -> Option<f64> {
         return num.trim().parse::<f64>().ok().map(|n| n / 65536.0);
     }
     raw.parse::<f64>().ok()
+}
+
+/// Return the last authored declaration for a VML style property. VML uses a
+/// CSS declaration list, and Word follows the CSS cascade for duplicates:
+/// MS-OE376 §2.1.1692(eee) ignores every declaration except the last one.
+pub fn css_value<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
+    for decl in style.split(';').rev() {
+        let mut kv = decl.splitn(2, ':');
+        let k = kv.next()?.trim();
+        let v = match kv.next() {
+            Some(v) => v.trim(),
+            None => continue,
+        };
+        if k.eq_ignore_ascii_case(prop) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// A length of a VML `style` or attribute in points. A bare number counts as points, as
+/// Office writes no other unit without naming it.
+pub fn length_pt(value: &str) -> Option<f64> {
+    const UNITS: [(&str, f64); 6] = [
+        ("pt", 1.0),
+        ("in", 72.0),
+        ("cm", 72.0 / 2.54),
+        ("mm", 72.0 / 25.4),
+        ("pc", 12.0),
+        ("px", 72.0 / 96.0),
+    ];
+    let value = value.trim().to_ascii_lowercase();
+    let (number, scale) = UNITS
+        .iter()
+        .find_map(|(unit, scale)| Some((value.strip_suffix(unit)?, *scale)))
+        .unwrap_or((&value, 1.0));
+    number.trim().parse::<f64>().ok().map(|n| n * scale)
+}
+
+/// `gain` and `blacklevel` of a picture as the `<a:lum>` correction (§20.1.8.42), or
+/// `None` if they change nothing or the transfer is unknown.
+///
+/// Part 4 names both attributes without a transfer function. They carry
+/// 16.16 fixed-point values (the `f` suffix): Word's Watermark dialog writes
+/// Washout as gain="19661f" blacklevel="22938f", and Word writes the same
+/// effect on a DrawingML picture as `<a:lum bright="70000" contrast="-70000"/>`.
+/// The shared luminance transfer (core `blip-effects.ts`) was measured from
+/// Office PDF exports of a gray ramp under a bright x contrast grid (0, +-35%,
+/// +-70%, +-100%), with a stored contrast slope k used directly. So gain is
+/// k (contrast = k - 1 for k <= 1, 1 - 1/k above) and blacklevel is half the
+/// brightness fraction (0x8000 = bright 1).
+///
+/// The measured transfer covers a contrast slope from 0 (no contrast) up;
+/// Microsoft's VML reference describes a negative gain as reversed contrast.
+/// That is outside the measured transfer, so it gives `None` rather than a
+/// flat image.
+pub fn picture_luminance(gain: f64, blacklevel: f64) -> Option<BlipEffect> {
+    if gain < 0.0 || (gain == 1.0 && blacklevel == 0.0) {
+        return None;
+    }
+    let contrast = if gain <= 1.0 {
+        gain - 1.0
+    } else {
+        1.0 - 1.0 / gain
+    };
+    Some(BlipEffect::Luminance {
+        bright: (blacklevel * 2.0).clamp(-1.0, 1.0),
+        contrast: contrast.clamp(-1.0, 1.0),
+    })
 }
 
 /// The `<v:imagedata>` of the VML shape whose `o:spid` equals `spid`.

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PrintSettings, Styles, Worksheet } from '../../xlsx/src/types.js';
 import { planPrint } from '../../xlsx/src/internal/print/print-plan.js';
 import { paintHeaderFooter } from '../../xlsx/src/internal/print/paint-header-footer.js';
+import { headerFooterPictureKey } from '../../xlsx/src/internal/print/header-footer-pictures.js';
 import { bindXlsxCanvasFonts } from '../../xlsx/src/renderer.js';
 import { loadSkiaForTests } from './test-imports';
 
@@ -10,7 +11,10 @@ const FACTS = { page: 1, pages: 1, sheet: 'S', file: 'f', path: '', date: '', ti
 const MARGINS = { left: 1, right: 2, top: 1, bottom: 1, header: 0.5, footer: 0.25 };
 
 /** The box of the ink in pixels of 1/100 inch on A4 (827 by 1169). */
-function inkBox(headerFooter: PrintSettings['headerFooter'], more: PrintSettings = {}) {
+function inkBox(
+  headerFooter: PrintSettings['headerFooter'], more: PrintSettings = {}, images?: Map<string, CanvasImageSource>,
+  counts = (_red: number, _blue: number) => true,
+) {
   const printSettings: PrintSettings = { pageSetup: { paperSize: 9 }, pageMargins: MARGINS, headerFooter, ...more };
   const worksheet = {
     name: 'S', rows: [{ index: 1, height: null, cells: [{ row: 1, col: 1, value: { type: 'text', text: 'x' } }] }],
@@ -24,12 +28,13 @@ function inkBox(headerFooter: PrintSettings['headerFooter'], more: PrintSettings
   const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D;
   ctx.scale(100 / 96, 100 / 96);
   bindXlsxCanvasFonts(ctx, worksheet);
-  paintHeaderFooter(ctx, printSettings, plan, 0, FACTS, { font: { name: 'Arial', size: 12 } });
+  paintHeaderFooter(ctx, printSettings, plan, 0, { facts: FACTS, font: { name: 'Arial', size: 12 }, images });
   const { data } = ctx.getImageData(0, 0, 827, 1169);
   let [left, top, right, bottom] = [827, 1169, 0, 0];
   for (let y = 0; y < 1169; y++) {
     for (let x = 0; x < 827; x++) {
-      if (data[(y * 827 + x) * 4 + 3] < 100) continue;
+      const at = (y * 827 + x) * 4;
+      if (data[at + 3] < 100 || !counts(data[at], data[at + 2])) continue;
       [left, top, right, bottom] = [Math.min(left, x), Math.min(top, y), Math.max(right, x + 1), Math.max(bottom, y + 1)];
     }
   }
@@ -65,8 +70,44 @@ describe.skipIf(!skia)('headers and footers on paper', () => {
     near(inkBox({ oddHeader: '&L&24HHHH' }, half).width, full / 2, 2);
     expect(inkBox({ oddHeader: '&L&24HHHH', scaleWithDoc: false }, half).width).toBe(full);
   });
+  it('share a base line', () => {
+    const big = inkBox({ oddFooter: '&L&24H' });
+    const mixed = inkBox({ oddFooter: '&L&24H&8 H&"Times New Roman"&12H' });
+    near(mixed.bottom, big.bottom, 1);
+    const small = inkBox({ oddFooter: '&L&24H&8&KFF0000 H' }, {}, undefined, (red) => red > 150);
+    near(small.bottom, big.bottom, 1);
+    // The last line does not move with the number of lines.
+    near(inkBox({ oddFooter: '&L&24H\nH' }).bottom, big.bottom, 1);
+  });
+  it('give an empty line the height of its font', () => {
+    const line = (text: string) => inkBox({ oddHeader: text }).top;
+    expect(line('&L&24\nH') - line('&L&24H')).toBeGreaterThan(30);
+  });
   it('keep a long text on one line', () => {
     const long = inkBox({ oddHeader: `&L${'H '.repeat(60)}` });
     expect([long.right, long.height < 20]).toEqual([827, true]);
+  });
+  it('hold pictures of their own size and crop', () => {
+    // Left half red, right half blue.
+    const source = new skia!.Canvas(40, 20);
+    const paint = source.getContext('2d');
+    paint.fillStyle = '#f00'; paint.fillRect(0, 0, 20, 20);
+    paint.fillStyle = '#00f'; paint.fillRect(20, 0, 20, 20);
+    const picture = { imagePath: 'a.png', mimeType: 'image/png', widthPt: 72, heightPt: 36 };
+    const images = new Map([[headerFooterPictureKey(picture), source as unknown as CanvasImageSource]]);
+    const box = (text: string, of: object = picture, more?: PrintSettings, counts?: (red: number, blue: number) => boolean) => inkBox(
+      { oddHeader: text, oddFooter: '&G', __pictures: { LH: of, RH: of } } as PrintSettings['headerFooter'], more, images, counts);
+    // A section without a picture ignores the code: nothing in the footer.
+    expect(box('&L&G')).toMatchObject({ left: 100, top: 50, width: 100, height: 50 });
+    expect(box('&R&G')).toMatchObject({ right: 627, width: 100 });
+    expect(box('&L&G', picture, { pageSetup: { paperSize: 9, scale: 50 } })).toMatchObject({ width: 50, height: 25 });
+    expect(box('&L&G', { ...picture, srcRect: { l: 0.5, t: 0, r: 0, b: 0 } }, {}, (red) => red > 100).width).toBe(0 - 827);
+    // Text goes on behind it, on the base line, and below it on the next line.
+    const beside = box('&L&GH', picture, {}, (red, blue) => red < 50 && blue < 50);
+    expect(beside.left).toBeGreaterThanOrEqual(200);
+    near(beside.bottom, 100, 1);
+    expect(box('&L&G\nH', picture, {}, (red, blue) => red < 50 && blue < 50).top).toBeGreaterThanOrEqual(100);
+    // One that could not be decoded leaves its room.
+    near(inkBox({ oddHeader: '&L&GH', __pictures: { LH: picture } } as PrintSettings['headerFooter']).left, 201);
   });
 });

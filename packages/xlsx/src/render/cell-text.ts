@@ -440,7 +440,7 @@ export function unwrappedLineText(text: string): string {
  * a cell as `_x000D_` and the like (ST_Xstring, §22.9.2.19) and stay in its
  * value.
  */
-function withoutControls(text: string): string {
+export function withoutControls(text: string): string {
   return text.replace(/[\0-\x09\x0b-\x1f]/g, '');
 }
 
@@ -578,6 +578,7 @@ function wrapWidth(geom: RichCellGeom): number {
 function decoYForBaseline(baseline: CanvasTextBaseline, textY: number, rSizePx: number): { underline: number; strike: number } {
   if (baseline === 'middle') return { underline: textY + Math.round(rSizePx * 0.55), strike: textY };
   if (baseline === 'bottom') return { underline: textY + 1, strike: textY - Math.round(rSizePx * 0.35) };
+  if (baseline === 'alphabetic') return { underline: textY + rSizePx * 0.12, strike: textY - rSizePx * 0.28 };
   return { underline: textY + rSizePx + 1, strike: textY + Math.round(rSizePx * 0.5) };
 }
 

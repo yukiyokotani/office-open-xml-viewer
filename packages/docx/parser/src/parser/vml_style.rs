@@ -1,6 +1,8 @@
 //! Values of VML attributes and of the VML `style` list: lengths, colours,
 //! strokes, fills, insets and text paths.
 use super::*;
+pub(super) use ooxml_common::vml::css_value as vml_css_str;
+use ooxml_common::vml::length_pt;
 
 pub(super) fn vml_decoration_attr<'a>(
     shape: roxmltree::Node<'a, '_>,
@@ -250,37 +252,21 @@ impl VmlStyleCoordinates {
     }
 
     fn length(self, value: &str) -> Option<f64> {
-        let value = value.trim().to_ascii_lowercase();
-        let (number, scale) = if let Some(number) = value.strip_suffix("pt") {
-            (number, 1.0)
-        } else if let Some(number) = value.strip_suffix("in") {
-            (number, 72.0)
-        } else if let Some(number) = value.strip_suffix("cm") {
-            (number, 72.0 / 2.54)
-        } else if let Some(number) = value.strip_suffix("mm") {
-            (number, 72.0 / 25.4)
-        } else if let Some(number) = value.strip_suffix("pc") {
-            (number, 12.0)
-        } else if let Some(number) = value.strip_suffix("px") {
-            (number, 72.0 / 96.0)
-        } else if matches!(self, Self::Parent) {
+        match self {
+            Self::Points => length_pt(value),
             // CSS relative length units are also ignored inside a group;
             // resolving em/ex against a font would invent a physical scale.
-            (
-                value
-                    .strip_suffix("em")
-                    .or_else(|| value.strip_suffix("ex"))
-                    .unwrap_or(&value),
-                1.0,
-            )
-        } else {
-            (value.as_str(), 1.0)
-        };
-        let scale = match self {
-            Self::Points => scale,
-            Self::Parent => 1.0,
-        };
-        number.trim().parse::<f64>().ok().map(|n| n * scale)
+            Self::Parent => {
+                let value = value.trim().to_ascii_lowercase();
+                ["pt", "in", "cm", "mm", "pc", "px", "em", "ex"]
+                    .iter()
+                    .find_map(|unit| value.strip_suffix(unit))
+                    .unwrap_or(&value)
+                    .trim()
+                    .parse()
+                    .ok()
+            }
+        }
     }
 }
 
@@ -426,24 +412,6 @@ pub(super) fn vml_css_rotation_deg(style: &str) -> f64 {
         Some(fixed) => fixed.trim().parse::<f64>().map_or(0.0, |n| n / 65536.0),
         None => parse_vml_length_pt(raw).unwrap_or(0.0),
     }
-}
-
-/// Return the last authored declaration for a VML style property. VML uses a
-/// CSS declaration list, and Word follows the CSS cascade for duplicates:
-/// MS-OE376 §2.1.1692(eee) ignores every declaration except the last one.
-pub(super) fn vml_css_str<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
-    for decl in style.split(';').rev() {
-        let mut kv = decl.splitn(2, ':');
-        let k = kv.next()?.trim();
-        let v = match kv.next() {
-            Some(v) => v.trim(),
-            None => continue,
-        };
-        if k.eq_ignore_ascii_case(prop) {
-            return Some(v);
-        }
-    }
-    None
 }
 
 /// Resolve a VML color value (ECMA-376 Part 4 §19.1.2 — `fillcolor` /

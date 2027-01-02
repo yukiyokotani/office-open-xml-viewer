@@ -1,3 +1,4 @@
+import { formatLocalizedExcelBuiltinDate } from '@silurus/ooxml-core';
 import type { HeaderFooter, PageSetup, Run, RunFont } from '../../types.js';
 
 /** What the codes of a header or footer stand for on one page. */
@@ -8,7 +9,7 @@ export interface PageFacts {
   readonly file: string;
   /** Folder of the file, with the separator at its end. */
   readonly path: string;
-  /** As the region writes them. */
+  /** See {@link clockFacts}. */
   readonly date: string;
   readonly time: string;
 }
@@ -16,13 +17,14 @@ export interface PageFacts {
 export interface HeaderFooterOptions {
   /** Font that holds until a code names another. */
   readonly font: { readonly name: string | null; readonly size: number };
-  /** Colour of an entry of the workbook's theme, as `&K01+000` names one. `tint` runs
-   *  from -1 to 1. Without it such text keeps the default colour. */
-  readonly themeColor?: (theme: number, tint: number) => string | undefined;
+  /** `#RRGGBB` of the theme codes, by what follows `&K` (`01+000`). The parser gives
+   *  them; text of a code that is not in it keeps the default colour. */
+  readonly themeColors?: { readonly [code: string]: string };
 }
 
-/** The texts of the three sections, with their line feeds. */
-export type Sections = { readonly [side in Side]: readonly Run[] };
+/** A text with its line feeds, or the place of the section's picture (`&G`). */
+export type SectionRun = Run & { readonly picture?: true };
+export type Sections = { readonly [side in Side]: readonly SectionRun[] };
 export type Side = 'left' | 'center' | 'right';
 
 const SIDES: { readonly [code: string]: Side } = { L: 'left', C: 'center', R: 'right' };
@@ -43,23 +45,41 @@ export function printedPageNumber(setup: PageSetup = {}, page: number, automatic
 /** The header and the footer of a page (ECMA-376 §18.3.1.46). One that the sheet sets
  *  apart but does not state is empty; the standard falls back to the odd one, but
  *  Office does so only where `differentOddEven` is false ([MS-OE376]).
+ *  `pages` ends the ids of the shapes that hold its pictures.
  *  @param page counted from 0
  *  @param printed see {@link printedPageNumber}. Preliminary: it tells odd from even. */
 export function headerFooterOfPage(
   settings: HeaderFooter, page: number, printed: number,
-): { header?: string; footer?: string } {
-  if (settings.differentFirst && page === 0) return { header: settings.firstHeader, footer: settings.firstFooter };
-  if (settings.differentOddEven && printed % 2 === 0) return { header: settings.evenHeader, footer: settings.evenFooter };
-  return { header: settings.oddHeader, footer: settings.oddFooter };
+): { header?: string; footer?: string; pages: '' | 'EVEN' | 'FIRST' } {
+  if (settings.differentFirst && page === 0) {
+    return { header: settings.firstHeader, footer: settings.firstFooter, pages: 'FIRST' };
+  }
+  if (settings.differentOddEven && printed % 2 === 0) {
+    return { header: settings.evenHeader, footer: settings.evenFooter, pages: 'EVEN' };
+  }
+  return { header: settings.oddHeader, footer: settings.oddFooter, pages: '' };
+}
+
+/** `&D` and `&T` at a moment of the local clock: the short date, as number format 14
+ *  writes it, and the short time. A document takes the moment once, when its export
+ *  starts, so that all its pages agree; a test passes a fixed one. Without a code for
+ *  them the output does not depend on the clock. */
+export function clockFacts(now: Date, regionalFormat: string): Pick<PageFacts, 'date' | 'time'> {
+  const serial = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000 + 25_569;
+  return {
+    date: formatLocalizedExcelBuiltinDate(14, serial, false, regionalFormat) ?? '',
+    // Intl puts a narrow no-break space, which few fonts have, before AM and PM.
+    time: new Intl.DateTimeFormat([regionalFormat, 'en-US'], { timeStyle: 'short' }).format(now).replace(/\u202f/g, ' '),
+  };
 }
 
 /** Reads the codes of a header or footer. A section given more than once goes on with
  *  its text. A code that is unknown or not painted is dropped, and its text kept: the
- *  latter are `&G` (the picture), `&H` (shadow) and `&O` (outline). */
+ *  latter are `&H` (shadow) and `&O` (outline). */
 export function headerFooterSections(
-  text: string, facts: PageFacts, { font, themeColor }: HeaderFooterOptions,
+  text: string, facts: PageFacts, { font, themeColors }: HeaderFooterOptions,
 ): Sections {
-  const sections: { [side in Side]: Run[] } = { left: [], center: [], right: [] };
+  const sections: { [side in Side]: SectionRun[] } = { left: [], center: [], right: [] };
   let side = DEFAULT_SIDE;
   const plain = (): RunFont =>
     ({ bold: false, italic: false, underline: false, strike: false, name: font.name, size: font.size });
@@ -86,13 +106,15 @@ export function headerFooterSections(
     } else if ((found = take(/\d+/y))) {
       const size = Number(found[0]);
       if (size >= 1 && size <= MAX_FONT_SIZE) format.size = size;
-    } else if ((found = take(/K(?:([0-9A-F]{6})|(\d\d)([+-]\d{3}))/iy))) {
-      format.color = found[1] ?? themeColor?.(Number(found[2]), Number(found[3]) / 100);
+    } else if ((found = take(/K(?:([0-9A-F]{6})|(\d\d[+-]\d{3}))/iy))) {
+      format.color = found[1] ?? themeColors?.[found[2]];
     } else if ((found = take(/P([+-]\d+)?/iy))) {
       add(String(facts.page + Number(found[1] ?? 0)));
     } else {
-      const letter = text.charAt(at++).toUpperCase();
+      const letter = String.fromCodePoint(text.codePointAt(at) ?? 0).toUpperCase();
+      at += letter.codePointAt(0)! > 0xffff ? 2 : 1;
       if (letter === '&') add('&');
+      else if (letter === 'G') sections[side].push({ text: '', picture: true });
       else if (SIDES[letter]) [side, format] = [SIDES[letter], plain()];
       else if (FACTS[letter]) add(String(facts[FACTS[letter]]));
       else toggle(format, letter);

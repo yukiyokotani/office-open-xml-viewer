@@ -2,6 +2,7 @@
 //! An instance overrides only properties it supplies, including when its
 //! imagedata child contains editor metadata but no resource or crop facts.
 use super::*;
+use ooxml_common::vml::picture_luminance;
 
 fn node<'a, 'input>(host: roxmltree::Node<'a, 'input>) -> Option<roxmltree::Node<'a, 'input>> {
     if host.has_tag_name(("urn:schemas-microsoft-com:vml", "image")) {
@@ -61,15 +62,7 @@ fn authored_luminance(shape: roxmltree::Node, definition: Option<roxmltree::Node
 /// `gain` (image intensity) and `blacklevel` (image brightness), Part 4
 /// §19.1.2.11, as the shared `<a:lum>` picture correction (§20.1.8.42).
 ///
-/// Part 4 names both attributes without a transfer function. They carry
-/// 16.16 fixed-point values (the `f` suffix): Word's Watermark dialog writes
-/// Washout as gain="19661f" blacklevel="22938f", and Word writes the same
-/// effect on a DrawingML picture as `<a:lum bright="70000" contrast="-70000"/>`.
-/// The shared luminance transfer (core `blip-effects.ts`) was measured from
-/// Office PDF exports of a gray ramp under a bright x contrast grid (0, +-35%,
-/// +-70%, +-100%), with a stored contrast slope k used directly. So gain is
-/// k (contrast = k - 1 for k <= 1, 1 - 1/k above) and blacklevel is half the
-/// brightness fraction (0x8000 = bright 1).
+/// See [`ooxml_common::vml::picture_luminance`].
 ///
 /// Office's order relative to gamma, grayscale, bilevel and chromakey is
 /// unmeasured, so such a combination withholds the correction and stays
@@ -80,15 +73,7 @@ fn luminance(shape: roxmltree::Node, definition: Option<roxmltree::Node>) -> Opt
         None => Some(default),
         Some(raw) => parse_vml_fraction(raw).filter(|n| n.is_finite()),
     };
-    // The measured transfer covers a contrast slope from 0 (no contrast) up;
-    // Microsoft's VML reference describes a negative gain as reversed
-    // contrast. That is outside the measured transfer, so a negative gain is
-    // withheld and disclosed rather than clamped to a flat image.
-    let gain = value("gain", 1.0).filter(|gain| *gain >= 0.0)?;
-    let blacklevel = value("blacklevel", 0.0)?;
-    if gain == 1.0 && blacklevel == 0.0 {
-        return None;
-    }
+    let effect = picture_luminance(value("gain", 1.0)?, value("blacklevel", 0.0)?)?;
     let combined = attr("gamma").is_some_and(|raw| parse_vml_fraction(raw) != Some(1.0))
         || attr("bilevel").is_some_and(|raw| parse_vml_true_false(raw) != Some(false))
         || attr("grayscale").is_some_and(|raw| parse_vml_true_false(raw) != Some(false))
@@ -96,15 +81,7 @@ fn luminance(shape: roxmltree::Node, definition: Option<roxmltree::Node>) -> Opt
     if combined {
         return None;
     }
-    let contrast = if gain <= 1.0 {
-        gain - 1.0
-    } else {
-        1.0 - 1.0 / gain
-    };
-    Some(BlipEffect::Luminance {
-        bright: (blacklevel * 2.0).clamp(-1.0, 1.0),
-        contrast: contrast.clamp(-1.0, 1.0),
-    })
+    Some(effect)
 }
 
 /// Resolve the effective imagedata pixel effects onto a picture built by any

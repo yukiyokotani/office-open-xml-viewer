@@ -2163,6 +2163,31 @@ pub struct HeaderFooter {
     /// Align the texts with the left and right margins. Default true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align_with_margins: Option<bool>,
+    /// Colours (`#RRGGBB`) of the theme codes in the texts, by what follows `&K`
+    /// (`04+039`). Internal channel to the renderer, not part of the public model type.
+    #[serde(rename = "__themeColors", skip_serializing_if = "BTreeMap::is_empty")]
+    pub theme_colors: BTreeMap<String, String>,
+    /// Pictures of the `&G` codes, by the id of their shape in the
+    /// `legacyDrawingHF` part (§18.3.1.56): `L`, `C` or `R` for the section, `H` or `F`
+    /// for header or footer, and nothing, `EVEN` or `FIRST`. Internal as above.
+    #[serde(rename = "__pictures", skip_serializing_if = "BTreeMap::is_empty")]
+    pub pictures: BTreeMap<String, HeaderFooterPicture>,
+}
+
+/// A picture of a header or footer. Its place follows from the text, not from its
+/// shape.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HeaderFooterPicture {
+    pub image_path: String,
+    pub mime_type: String,
+    pub width_pt: f64,
+    pub height_pt: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub src_rect: Option<SrcRect>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blip_effects: Vec<BlipEffect>,
 }
 
 /// `<sheetPr><outlinePr>` display flags (ECMA-376 §18.3.1.61). When

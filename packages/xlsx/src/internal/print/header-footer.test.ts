@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RunFont } from '../../types.js';
 import {
-  headerFooterOfPage, headerFooterSections, printedPageNumber, type HeaderFooterOptions, type PageFacts,
+  clockFacts, headerFooterOfPage, headerFooterSections, printedPageNumber, type HeaderFooterOptions, type PageFacts,
 } from './header-footer.js';
 
 const FACTS: PageFacts = {
@@ -47,11 +47,20 @@ describe('values', () => {
       ['Data & more|/tmp/book.xlsx', 'Page 1 of 12', '2027-01-02 08:30']);
     expect(texts('&LA&&B&&&A')[0]).toBe('A&B&Data & more');
   });
+  it('take date and time from a clock that is given', () => {
+    const now = new Date(2027, 0, 2, 15, 4);
+    expect(clockFacts(now, 'en-US')).toEqual({ date: '1/2/2027', time: '3:04 PM' });
+    expect(clockFacts(now, 'de-DE')).toEqual({ date: '2.1.2027', time: '15:04' });
+  });
   it('offset the page number', () => {
     expect(texts('&L&P-5|&P+10|&P+|&P-&N|&P5')[0]).toBe('-4|11|1+|1-12|15');
   });
   it('drops codes that mean nothing here and keeps the text', () => {
-    expect(texts('&La&Gb&Hc&Od&Qe&Kzz&"f&')[0]).toBe('abcdezzf');
+    expect(texts('&La&Hb&Oc&Qd&Kzz&"e&😀f&')[0]).toBe('abcdzzef');
+  });
+  it('mark the place of a picture', () => {
+    expect(sections('&La&Gb').left.map(({ text, picture }) => [text, picture])).toEqual(
+      [['a', undefined], ['', true], ['b', undefined]]);
   });
   it('keeps line feeds', () => {
     expect(texts('&La\r\nb\nc\rd')[0]).toBe('a\nb\nc\nd');
@@ -83,9 +92,9 @@ describe('formats', () => {
     expect(formats('&Xa&Yb&Yc')).toEqual([['a', { vertAlign: 'superscript' }], ['b', { vertAlign: 'subscript' }], ['c', {}]]);
   });
   it('take a colour, also of the theme', () => {
-    const themeColor = (theme: number, tint: number) => `${theme}/${tint}`;
-    expect(formats('&K00FF7Fa&K01+000b&K07-037c', { themeColor })).toEqual([
-      ['a', { color: '00FF7F' }], ['b', { color: '1/0' }], ['c', { color: '7/-0.37' }],
+    const themeColors = { '01+000': '#000000', '07-037': '#123456' };
+    expect(formats('&K00FF7Fa&K01+000b&K07-037c', { themeColors })).toEqual([
+      ['a', { color: '00FF7F' }], ['b', { color: '#000000' }], ['c', { color: '#123456' }],
     ]);
     expect(formats('&K00FF7Fa&K01+000b')[1]).toEqual(['b', {}]);
   });
@@ -99,7 +108,8 @@ describe('pages', () => {
     expect([0, 1].map((page) => headerFooterOfPage(settings, page, page + 1).header)).toEqual(['odd', 'odd']);
     const apart = { ...settings, differentFirst: true, differentOddEven: true };
     expect([0, 1, 2].map((page) => headerFooterOfPage(apart, page, page + 1))).toEqual([
-      { header: 'first', footer: 'first foot' }, { header: 'even', footer: undefined }, { header: 'odd', footer: 'odd foot' },
+      { header: 'first', footer: 'first foot', pages: 'FIRST' }, { header: 'even', footer: undefined, pages: 'EVEN' },
+      { header: 'odd', footer: 'odd foot', pages: '' },
     ]);
     // By the printed number, which may be negative.
     expect([-2, -1].map((printed) => headerFooterOfPage(apart, 1, printed).header)).toEqual(['even', 'odd']);

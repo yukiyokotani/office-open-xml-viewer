@@ -5,6 +5,7 @@ use crate::chart::{load_drawing_charts, ChartReferenceContext};
 use crate::comments::load_sheet_comments;
 use crate::drawing::{for_each_sheet_drawing, load_sheet_images};
 use crate::formula_sources::name_formula_sheets;
+use crate::header_footer::load_header_footer_resources;
 use crate::ole_object::load_sheet_ole_images;
 use crate::package::XlsxZip;
 use crate::pivot::load_sheet_pivots;
@@ -415,6 +416,19 @@ pub(crate) fn finalize_projected_sheet_reusing(
         ws.slicers = load_sheet_slicers(archive, sheet_path, theme_colors);
         (ws.pivot_tables, ws.pivot_diagnostics) =
             load_sheet_pivots(archive, sheet_path, theme_colors);
+    }
+    if let Some(settings) = ws
+        .print_settings
+        .as_mut()
+        .and_then(|print| print.header_footer.as_mut())
+    {
+        load_header_footer_resources(
+            archive,
+            sheet_path,
+            &sheet_shell_xml,
+            theme_colors,
+            settings,
+        );
     }
     let sparkline_groups = load_sheet_sparklines(
         archive,

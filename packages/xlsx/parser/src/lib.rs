@@ -19,6 +19,7 @@ mod drawing_style;
 #[cfg(test)]
 mod finite_worksheet_policy_tests;
 mod formula_sources;
+mod header_footer;
 mod markdown;
 mod ole_object;
 mod package;

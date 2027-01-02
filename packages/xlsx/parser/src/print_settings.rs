@@ -88,6 +88,9 @@ pub(crate) fn parse_print_settings(root: Node) -> Option<PrintSettings> {
                     different_odd_even: boolean(node, "differentOddEven"),
                     scale_with_doc: boolean(node, "scaleWithDoc"),
                     align_with_margins: boolean(node, "alignWithMargins"),
+                    // See load_header_footer_resources.
+                    theme_colors: Default::default(),
+                    pictures: Default::default(),
                 });
             }
             "rowBreaks" => settings.row_breaks = breaks(node, LAST_ROW, LAST_COLUMN),
