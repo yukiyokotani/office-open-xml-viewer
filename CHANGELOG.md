@@ -39,6 +39,8 @@ the corresponding minor release.
 - **Keep with next:** a heading and the paragraph it is kept with now move to the
   next page together where a picture of that paragraph leaves no room for the
   text after it.
+- **EMF pictures:** letters with authored distances keep their shape and stand at
+  those distances, where they were stretched or squeezed.
 
 ## 0.92.2 — 2027-01-02
 

@@ -1823,12 +1823,18 @@ function readCreateFont(c: EmfCursor, dv: DataView, recStart: number): [number, 
 // ExtTextOutOptions ([MS-EMF] 2.1.11).
 const ETO_CLIPPED = 0x0004;
 const ETO_GLYPH_INDEX = 0x0010;
+const ETO_RTLREADING = 0x0080;
 const ETO_PDY = 0x2000;
+const TA_RTLREADING = 0x0100; // SETTEXTALIGN (MS-WMF 2.1.2.3)
 // GraphicsMode ([MS-EMF] 2.1.16).
 const GM_ADVANCED = 2;
 // Largest stretch or squeeze that fitting a record to its Dx extent applies
 // (see drawText).
 const FIT_LIMIT = 4;
+// A character that draws as one glyph of its own beside any other such
+// character: no script that joins, reorders or runs right to left, and no
+// mark, control, emoji modifier or flag letter that shapes a neighbour.
+const PLACED_ALONE = /^(?![\p{M}\p{Cf}\p{Cc}\p{Emoji_Modifier}\p{Regional_Indicator}])[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}\uac00-\ud7a3\p{Script=Common}\p{Co}]$/u;
 
 /** A logical (world) vector → target px: the linear part of {@link toPx}. */
 function toPxVector(s: PlayState, vx: number, vy: number): [number, number] {
@@ -2009,10 +2015,13 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // y-down surface, so negate. Used for vertical axis labels (e.g. 900 = 90°).
   const escTenths = font?.escapement ?? 0;
   const theta = (escTenths / 10) * (Math.PI / 180);
-  // Dx advances (MS-EMF 2.2.5) place each glyph in GDI. Canvas shapes the
-  // string itself (joining, conjuncts, marks, bidi) and offers no way to set
-  // the advance of the glyphs it produced, so placing glyphs one by one
-  // breaks the shaping it does. The authored extent is honoured instead:
+  // Dx advances (MS-EMF 2.2.5) place each glyph in GDI, and the glyphs keep
+  // their shape (Word for Windows PDF of docx-151 B and C). Text whose
+  // characters each draw as one glyph of their own, left to right, is placed
+  // that way (`placed` below). Canvas shapes other text itself (joining,
+  // conjuncts, marks, bidi) and offers no way to set the advance of the
+  // glyphs it produced, so placing glyphs one by one breaks the shaping it
+  // does. There the authored extent is honoured instead:
   // the record is drawn as one string, as without Dx, and scaled along its
   // baseline about the reference point so its extent is the Dx sum (TA_LEFT,
   // TA_RIGHT and TA_CENTER keep their anchor). Per-glyph positions within
@@ -2036,6 +2045,10 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
   // draws what playback drew before Dx was read, so none is reported: the
   // record's content is all drawn, only its spacing is approximate.
   let fit = 1;
+  // The start of each piece along the baseline from the reference point, in px.
+  let placed: number[] | null = null;
+  const placeable = !(options & ETO_RTLREADING) && !(s.textAlign & TA_RTLREADING)
+    && (symbolConverted || pieces.every((piece) => PLACED_ALONE.test(piece)));
   // A non-finite reference point paints nothing, as without Dx (Canvas
   // would drop a non-finite translate and draw at the origin instead).
   // The last character is the last authored code point (a surrogate pair is
@@ -2077,13 +2090,32 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
       const across = Math.hypot(wx, wy);
       frameKept = wx * -uy + wy * ux > 0 && Math.abs(wx * ux + wy * uy) <= across * 1e-9;
     }
+    if (placeable) {
+      const characters = Array.from(authored);
+      const starts: number[] = [];
+      let pen = 0;
+      let unit = 0;
+      let ordered = true;
+      characters.forEach((character, index) => {
+        starts.push(pen * length);
+        for (let k = 0; k < character.length; k++, unit++) {
+          pen += advances[unit]!;
+          if (index < lastIndex && (advances[unit]! < 0 || (offsets && offsets[unit] !== 0))) ordered = false;
+        }
+      });
+      if (ordered && frameKept && starts[lastIndex]! > 0) {
+        // TA_RIGHT and TA_CENTER align the sum of all advances, as GDI does.
+        const before = horiz === 0x2 ? pen * length : horiz === 0x6 ? (pen * length) / 2 : 0;
+        placed = starts.map((start) => start - before);
+      }
+    }
     let paintedEnd = lastIndex + 1;
     while (paintedEnd < pieces.length && /^\p{Default_Ignorable_Code_Point}*$/u.test(pieces[paintedEnd]!)) paintedEnd++;
     // Measuring is optional: a context that cannot measure leaves the record
     // as without Dx.
     let painted = 0;
     let before = 0;
-    try {
+    if (!placeable) try {
       painted = ctx.measureText(pieces.slice(0, paintedEnd).join('')).width;
       if (painted > 0) before = ctx.measureText(pieces.slice(0, lastIndex).join('')).width;
     } catch {
@@ -2124,14 +2156,27 @@ function drawText(s: PlayState, c: EmfCursor, dv: DataView, recStart: number): v
     }
     s.drew = true;
   };
+  const drawPlaced = (starts: readonly number[]): void => {
+    ctx.save();
+    try {
+      ctx.textAlign = 'left';
+      ctx.translate(dx, dy);
+      if (escTenths !== 0) ctx.rotate(-theta);
+      pieces.forEach((piece, index) => { if (piece.trim() !== '') ctx.fillText(piece, starts[index]!, 0); });
+    } finally {
+      ctx.restore();
+    }
+    s.drew = true;
+  };
   let fitted = false;
   try {
-    draw(fit);
-    fitted = fit !== 1;
+    if (placed) drawPlaced(placed);
+    else draw(fit);
+    fitted = placed !== null || fit !== 1;
   } catch {
     // Some ctx mocks lack fillText; a missing fillText must not abort the
     // render. A fitted draw that fails falls back to the natural one.
-    if (fit !== 1) {
+    if (placed || fit !== 1) {
       try { draw(1); } catch { /* as above */ }
     }
   }
