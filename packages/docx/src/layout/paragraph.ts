@@ -72,6 +72,7 @@ import {
 } from './runtime-state.js';
 import { withReferenceResults } from './reference-fields.js';
 import {
+  wordCellAnchorBehavior,
   wordLayoutInCellOwnsRowContainment,
   wordRotatedCellPictureFrames,
   wordRotatedCellPictureSpace,
@@ -326,7 +327,13 @@ function acquireAnchorOccurrence(
         },
       }
     : anchorFrames;
-  const behavior = outer.run.anchorAcquisitionInput.behavior;
+  const behavior = wordCellAnchorBehavior(
+    outer.run.anchorAcquisitionInput.behavior, compatOf(options.environment),
+    // The parser turns layoutInCell off for a shape it places from the page
+    // (WORD_STORY_VML_PAGE_POSITION).
+    options.anchorCellBounds !== undefined && options.environment.verticalCellPictureTurn === undefined
+      && outer.run.anchorAcquisitionInput.storyPagePosition !== true,
+  );
   const layoutInCellFrame = behavior.layoutInCellStatus === 'valid'
     && behavior.layoutInCell === true
     && options.anchorCellBounds !== undefined
