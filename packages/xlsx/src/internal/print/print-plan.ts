@@ -1,4 +1,4 @@
-import type { Cell, PageBreak, Row, Styles, Worksheet } from '../../types.js';
+import type { PageBreak, Row, Styles, Worksheet } from '../../types.js';
 import { GridGeometry, MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
 import { rowHeightToPx } from '../grid-metrics.js';
 import { DotAxis } from './dot-axis.js';
@@ -19,8 +19,9 @@ export interface PrintMetrics {
   readonly printDefaultRow: number;
   /** Height in points of a row that states none; absent means the default. */
   readonly rowHeight?: (row: Row) => number | undefined;
-  /** Last column that the text of a cell reaches beyond its own. */
-  readonly textReach?: (cell: Cell, row: Row) => number | undefined;
+  /** Last column that the text of cells reaches, given the last one with something
+   *  else to show. */
+  readonly textReach?: (column: number) => number;
 }
 
 /** One printed range. Its pages are the product of its slices. */

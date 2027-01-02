@@ -141,7 +141,7 @@ export function virtualizedTextOverflowOverscan(
   nonEmptyColsByRow: Map<number, readonly number[]>,
   cfOf: RenderContext['cfOf'],
   structuredStyleMap: Map<string, StructuredCellFormat>,
-  mergeAnchorMap: Map<string, { totalW: number; totalH: number; right: number; bottom: number }>,
+  mergeAnchorMap: { has(key: string): boolean },
   colAxis: SheetAxis,
   rowAxis: SheetAxis,
   rowIndices: readonly number[],

@@ -307,9 +307,9 @@ describe('used range', () => {
     expect(last({ rowHeights: { 9: 40 }, colWidths: { 9: 40 }, colStyleRanges: [{ min: 1, max: 9, styleIndex: 1 }] })).toBeNull();
   });
   it('reaches as far as text and a merged cell with a value', () => {
-    expect(last({ rows: [cell(3, 2)] }, { textReach: () => 6 })).toEqual([3, 6]);
+    expect(last({ rows: [cell(3, 2)] }, { textReach: (column) => column + 4 })).toEqual([3, 6]);
     const mergeCells = [{ top: 3, left: 2, bottom: 5, right: 4 }];
-    expect(last({ rows: [cell(3, 2)], mergeCells }, { textReach: () => 9 })).toEqual([5, 4]);
+    expect(last({ rows: [cell(3, 2)], mergeCells }, { textReach: (column) => column })).toEqual([5, 4]);
     expect(last({ rows: [cell(3, 2, EMPTY)], mergeCells })).toBeNull();
     expect(last({ rows: [cell(3, 2)], mergeCells: [{ top: 3, left: 2, bottom: 1048576, right: 4 }] })).toEqual([3, 4]);
   });

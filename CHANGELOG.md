@@ -25,6 +25,9 @@ the corresponding minor release.
   `p:sldId` id, which stays with the slide when the deck is reordered.
 - **Print settings of a worksheet:** `printSettings` on the worksheet model has
   the paper, scaling, margins, page breaks, headers and footers of the sheet.
+- **PDF files from Excel files:** the session of `openXlsxWorkbook()` in
+  `@silurus/ooxml/node` has `toPdf()`, as the DOCX and PPTX sessions do. It prints
+  the visible sheets, or the ones you list, as their print settings ask.
 
 ### Changes to check when upgrading
 

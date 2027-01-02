@@ -1,4 +1,4 @@
-import type { Cell, MergeCell, Row, Styles, Worksheet } from '../../types.js';
+import type { Cell, MergeCell, Styles, Worksheet } from '../../types.js';
 import { cellXfAt } from '../cell-style.js';
 import { resolveCellAnchorRect, type CellAnchorSizeFacts } from '../cell-anchor-geometry.js';
 import { MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
@@ -14,12 +14,12 @@ export interface UsedRange {
  *  and column with something to show. Number formats, bold type, and the styles
  *  and sizes of rows and columns show nothing by themselves.
  *
- *  @param textReach last column that the text of a cell reaches
+ *  @param textReach see `PrintMetrics.textReach`
  *  @param axes sizes in CSS pixels, for drawings that are not tied to an end cell */
 export function usedRange(
   worksheet: Worksheet,
   styles: Styles,
-  textReach: ((cell: Cell, row: Row) => number | undefined) | undefined,
+  textReach: ((column: number) => number) | undefined,
   axes: () => { readonly rows: DotAxis; readonly cols: DotAxis },
 ): UsedRange {
   let lastRow = 0;
@@ -38,7 +38,6 @@ export function usedRange(
       if (!hasValue) continue;
       const merge = merges.size > 0 ? merges.get(cellKey(row.index, cell.col)) : undefined;
       if (merge) reach(...mergeReach(merge));
-      else if (cell.value.type === 'text') reach(row.index, textReach?.(cell, row) ?? 0);
     }
   }
   const drawings: readonly CellAnchorSizeFacts[] = [
@@ -56,7 +55,7 @@ export function usedRange(
       reach(rows.indexAt(rect.y + rect.height), cols.indexAt(rect.x + rect.width));
     }
   }
-  return { lastRow, lastCol };
+  return { lastRow, lastCol: lastCol > 0 && textReach ? textReach(lastCol) : lastCol };
 }
 
 /** Whether the end of a drawing is a distance from its start and not a cell. A

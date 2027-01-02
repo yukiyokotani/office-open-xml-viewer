@@ -182,6 +182,8 @@ describe('Node sessions with a model source', () => {
     expect(measured.configures()).toBe(1);
     expect(measured.configuredWidth()).toBe(expected);
     expect(session.workbookIndex.layoutMetrics?.maximumDigitWidth).toBe(expected);
+    // The models of the sources have no print settings yet.
+    await expect(session.toPdf()).rejects.toThrow('cannot be written yet');
     expect(session.resourceUsage).toBeUndefined();
     let finished = false;
     for await (const chunk of session.worksheetRows(0)) {

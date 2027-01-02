@@ -29,12 +29,14 @@ type PdfCanvas = NodeCanvasLike & {
  */
 export const PDF_PAGE = { dpr: 1, vectorGrid: 16 } as const;
 
-/** `listed` is the call's own copy of the caller's indices. */
 function selection(listed: readonly number[] | undefined, count: number, unit: 'page' | 'slide'): readonly number[] {
-  if (listed === undefined) {
-    if (count === 0) throw new RangeError(`PDF export has no ${unit} to write`);
-    return Array.from({ length: count }, (_, index) => index);
-  }
+  if (listed !== undefined) return listedIndices(listed, count, unit);
+  if (count === 0) throw new RangeError(`PDF export has no ${unit} to write`);
+  return Array.from({ length: count }, (_, index) => index);
+}
+
+/** Check the caller's indices. `listed` is the call's own copy of them. */
+export function listedIndices(listed: readonly number[], count: number, unit: 'page' | 'slide' | 'sheet'): readonly number[] {
   if (!Array.isArray(listed)) throw new RangeError(`PDF export: ${unit}s must be an array of ${unit} indices`);
   if (listed.length === 0) throw new RangeError(`PDF export needs at least one ${unit} index`);
   listed.forEach((index, at) => {
@@ -49,7 +51,7 @@ function selection(listed: readonly number[] | undefined, count: number, unit: '
 }
 
 /** One canvas that records pages and writes them as a PDF file. */
-class PdfRecorder {
+export class PdfRecorder {
   private readonly sizes: PdfPageSize[] = [];
 
   private constructor(private readonly canvas: PdfCanvas) {}

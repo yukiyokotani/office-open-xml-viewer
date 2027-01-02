@@ -81,9 +81,10 @@ export type OpenXlsxWorkbookOptions = OoxmlNodeSessionOptions & {
    */
   readonly ods?: ModelSource<'xlsx'>;
   /**
-   * Canvas for a selected model source's Normal-font measurement. Without it,
+   * Canvas for `toPdf()` and for a selected model source's Normal-font measurement. Without it,
    * cell-anchored drawings of such a source are placed with the grid's
-   * fallback maximum digit width (8 px) instead of a measured one.
+   * fallback maximum digit width (8 px) instead of a measured one. `toPdf()`
+   * needs it for every workbook.
    */
   readonly factory?: import('./render.ts').NodeCanvasFactory;
 };
@@ -129,6 +130,44 @@ export interface XlsxWorkbookSession {
    * the call rejects after `close()`.
    */
   getImage(path: string, mimeType?: string): Promise<Blob>;
+  /**
+   * Write the sheets as one PDF file, divided into pages as they print: paper,
+   * margins, scale, breaks, print areas, titles, headers and footers come from
+   * the workbook. Text can be selected and searched. The session stays open.
+   *
+   * `sheets` lists the sheets to write by zero-based, ascending index. Without
+   * it every visible sheet is written; a hidden one is written only if listed.
+   * `pages` lists zero-based, ascending pages of all those that the sheets print;
+   * page numbers in headers and footers stay those of the whole print. More than
+   * `maxPages` pages to write (1,000 if absent) are a `RangeError` before any
+   * page is drawn, never a shortened file.
+   *
+   * It needs the `factory` given to `openXlsxWorkbook`, whose canvas has
+   * `newPage()` and `toBuffer('pdf')` (`skia-canvas` 4). Every page is recorded
+   * before the file is written, so memory grows with the number of pages, by about
+   * 1.9 MB for a page full of cells. A server that takes files from others should
+   * set a lower `maxPages`. The worksheet limits of the session hold for each
+   * sheet: one with more cells than they admit is an error.
+   *
+   * Date and time in headers and footers are the UTC moment at which the export
+   * starts, as `2027-01-31` and `14:05`. File name and path print as nothing. Chart
+   * sheets, row and column headings, cell comments, and the settings for black and
+   * white and for drafts are left out. Workbooks of a `legacyXls` or `ods` source
+   * are an error.
+   *
+   * The result is the whole file or a rejection: `RangeError` for a wrong
+   * `sheets`, `pages` or `maxPages` and for sheets with nothing to print,
+   * `TypeError` for a missing factory and for a canvas that cannot write PDF, an
+   * `AbortError` once `signal` or the session's signal aborted, and an error for a
+   * closed session, for an active `worksheetRows()` stream, for a sheet that
+   * could not be parsed and for a page that failed.
+   */
+  toPdf(options?: {
+    readonly sheets?: readonly number[];
+    readonly pages?: readonly number[];
+    readonly maxPages?: number;
+    readonly signal?: AbortSignal;
+  }): Promise<Uint8Array>;
   close(): Promise<void>;
 }
 
@@ -163,6 +202,7 @@ export async function openXlsxWorkbook(
     options.signal,
     acquired.worksheetPolicy,
     acquired.internalLimitScale,
+    options,
   );
 }
 
@@ -210,6 +250,7 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
     private readonly signal?: AbortSignal,
     policy: NormalizedXlsxWorksheetPolicy = DEFAULT_XLSX_WORKSHEET_POLICY,
     internalLimitScale = 1,
+    private readonly drawing: Pick<OpenXlsxWorkbookOptions, 'factory' | 'regionalFormat'> = {},
   ) {
     this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     sessionWorksheetPolicies.set(this, policy);
@@ -359,6 +400,27 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
     });
   }
 
+  async toPdf(options?: Parameters<XlsxWorkbookSession['toPdf']>[0]): Promise<Uint8Array> {
+    // `null` from plain JavaScript means no options, too.
+    const { sheets, pages, maxPages, signal } = options ?? {};
+    const check = (): void => {
+      this.assertOpen();
+      throwIfAborted(this.signal, 'XLSX workbook session was aborted');
+      throwIfAborted(signal, 'XLSX PDF export was aborted');
+    };
+    check();
+    const copy = (list: readonly number[] | undefined) => (Array.isArray(list) ? Array.from<number>(list) : list);
+    const own = { sheets: copy(sheets), pages: copy(pages), maxPages };
+    const { exportXlsxPdf } = await import('./xlsx-pdf.ts');
+    return exportXlsxPdf({
+      workbook: this.workbookIndex as ParsedWorkbook,
+      ...this.drawing,
+      check,
+      read: async (sheetIndex) => (await materializeWorksheetFromSession(this, sheetIndex, check)).worksheet,
+      getImage: (path, mimeType) => this.getImage(path, mimeType),
+    }, own);
+  }
+
   /** Only a resource-limit overrun fails the session; a non-picture or
    * missing path rejects that getImage() call alone. */
   private imageFailure(error: unknown): unknown {
@@ -504,6 +566,8 @@ export async function materializeXlsxWorkbook(
 async function materializeWorksheetFromSession(
   session: XlsxWorkbookSession,
   sheetIndex: number,
+  /** Called for every part of the sheet. What it throws ends the reading. */
+  check?: () => void,
 ): Promise<{
   worksheet: Worksheet;
   usage: WorksheetModelUsage & { jsonBytes: number };
@@ -516,6 +580,7 @@ async function materializeWorksheetFromSession(
   let terminal: Worksheet | undefined;
   let resourceUsage: OoxmlResourceUsageSnapshot | undefined;
   for await (const chunk of session.worksheetRows(sheetIndex)) {
+    check?.();
     resourceUsage = chunk.usage ?? resourceUsage;
     if (chunk.kind === 'rows') {
       const nextUsage = addWorksheetUsage(modelUsage, measureRows(chunk.rows, policy), policy);
