@@ -8920,6 +8920,10 @@ fn load_header_footer_set(
     out
 }
 
+/// Resource limit: every column takes memory in the layout. CT_Columns
+/// (§17.6.4) has up to 45 `<w:col>` children, and Word takes up to 45 columns.
+const MAX_SECTION_COLUMNS: usize = 45;
+
 /// ECMA-376 §17.6.4 `<w:cols>` (child of `<w:sectPr>`). Returns a `ColumnsSpec`
 /// only for genuine multi-column sections; `None` when `<w:cols>` is absent or
 /// resolves to a single column (so single-column sections keep the unchanged
@@ -8943,7 +8947,8 @@ fn parse_columns(sp: roxmltree::Node) -> Option<ColumnsSpec> {
 
     let num = attr_w(cols_el, "num")
         .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(1);
+        .unwrap_or(1)
+        .min(MAX_SECTION_COLUMNS);
 
     // §17.6.4: @w:space default is 720 twips (36 pt).
     let space_pt = attr_w(cols_el, "space")
@@ -9991,10 +9996,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     // `bookmarkStart` carries a name — but de-dup within the paragraph anyway so
     // a malformed doc that repeats a name doesn't bloat the list.
     let mut bookmarks: Vec<String> = Vec::new();
+    let mut seen_bookmarks = HashSet::new();
     for d in node.descendants() {
         if d.tag_name().name() == "bookmarkStart" && is_w_ns(d.tag_name().namespace()) {
             if let Some(name) = attr_w(d, "name") {
-                if !name.is_empty() && !bookmarks.contains(&name) {
+                if !name.is_empty() && seen_bookmarks.insert(name.clone()) {
                     bookmarks.push(name);
                 }
             }
@@ -11833,6 +11839,29 @@ fn has_mergeformat_switch(instr: &str) -> bool {
     false
 }
 
+/// The UTF-16 length of a run text that only grows, counted once for
+/// all the `<w:noBreakHyphen/>` of the run.
+#[derive(Default)]
+struct CountedText {
+    run: usize,
+    bytes: usize,
+    utf16: usize,
+}
+
+impl CountedText {
+    fn utf16_len(&mut self, run: usize, text: &str) -> usize {
+        if self.run != run {
+            *self = Self {
+                run,
+                ..Self::default()
+            };
+        }
+        self.utf16 += text[self.bytes..].encode_utf16().count();
+        self.bytes = text.len();
+        self.utf16
+    }
+}
+
 /// True when `a` and `b` would render identically but for their `text`
 /// content, so appending `b.text` onto `a.text` and dropping `b` changes
 /// nothing visible. Used to absorb a `<w:noBreakHyphen/>`-injected "-" into a
@@ -12228,6 +12257,8 @@ fn parse_run_inner(
     // text run and carries no run-boundary line-break opportunity. Cleared at
     // the top of every iteration so it only ever bridges ONE adjacent pair.
     let mut merge_into_prev_text = false;
+    // The UTF-16 length of the last text run, as far as it was counted.
+    let mut counted = CountedText::default();
     // A comment boundary is zero-width but must remain at its exact position in
     // CT_R child order. It prevents only the noBreakHyphen coalescing that would
     // otherwise erase that boundary; ordinary run children retain their order.
@@ -12314,13 +12345,14 @@ fn parse_run_inner(
                         note_separator_marker: false,
                         typography_acquisition: typography_acquisition.clone(),
                     };
+                    let run_index = runs.len();
                     match runs.last_mut() {
                         Some(DocRun::Text(prev))
                             if merge_here
                                 && !preserve_next_comment_boundary
                                 && text_runs_mergeable(prev, &this) =>
                         {
-                            let base_utf16 = prev.text.encode_utf16().count();
+                            let base_utf16 = counted.utf16_len(run_index, &prev.text);
                             prev.text.push_str(&this.text);
                             prev.no_break_hyphen_offsets.extend(
                                 this.no_break_hyphen_offsets
@@ -12748,11 +12780,12 @@ fn parse_run_inner(
                     preserve_next_comment_boundary = false;
                     continue;
                 }
+                let run_index = runs.len();
                 match runs.last_mut() {
                     Some(DocRun::Text(prev))
                         if !preserve_next_comment_boundary && text_runs_mergeable(prev, &this) =>
                     {
-                        let base_utf16 = prev.text.encode_utf16().count();
+                        let base_utf16 = counted.utf16_len(run_index, &prev.text);
                         prev.text.push_str(&this.text);
                         prev.no_break_hyphen_offsets.extend(
                             this.no_break_hyphen_offsets
@@ -21031,21 +21064,23 @@ fn parse_table_row(
     // shared tblGrid. They determine which grid columns the row's first/last
     // cells occupy; wBefore/wAfter remain preferred-width constraints for those
     // skipped columns (§17.18.87).
-    let grid_before = tr_pr
-        .and_then(|p| child_w(p, "gridBefore"))
-        .and_then(|n| attr_w(n, "val"))
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(0);
-    let grid_after = tr_pr
-        .and_then(|p| child_w(p, "gridAfter"))
-        .and_then(|n| attr_w(n, "val"))
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(0);
+    let skipped = |name| {
+        tr_pr
+            .and_then(|p| child_w(p, name))
+            .and_then(|n| attr_w(n, "val"))
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(MAX_GRID_SPAN)
+    };
+    let grid_before = skipped("gridBefore");
+    let grid_after = skipped("gridAfter");
 
     let mut cells = vec![];
+    // The limit holds for the row: past it, a cell has one column.
+    let mut spare_columns = MAX_GRID_SPAN - grid_before;
     for (i, tc_node) in children_w_flat(node, "tc").into_iter().enumerate() {
         let cond = cell_conds.get(i);
-        let cell = parse_table_cell(
+        let mut cell = parse_table_cell(
             tc_node,
             style_map,
             num_map,
@@ -21059,6 +21094,8 @@ fn parse_table_row(
             table_positioning_context,
             diagnostics,
         );
+        cell.col_span = cell.col_span.min(spare_columns.max(1));
+        spare_columns = spare_columns.saturating_sub(cell.col_span);
         cells.push(cell);
     }
 
@@ -21766,6 +21803,33 @@ mod tests {
 
     fn parse_tbl(body: &str) -> DocTable {
         parse_tbl_in_story(body, TablePositioningContext::Normal)
+    }
+
+    fn grid_of(row: &str) -> (u32, Vec<u32>, u32) {
+        let row = &parse_tbl(&format!("<w:tr>{row}</w:tr>")).rows[0];
+        (
+            row.grid_before,
+            row.cells.iter().map(|cell| cell.col_span).collect(),
+            row.grid_after,
+        )
+    }
+
+    #[test]
+    fn a_row_spans_a_bounded_number_of_grid_columns() {
+        let skip = |before: u32, after: u32| {
+            format!(
+                r#"<w:trPr><w:gridBefore w:val="{before}"/><w:gridAfter w:val="{after}"/></w:trPr>"#
+            )
+        };
+        let cell = |span: u32| {
+            format!(r#"<w:tc><w:tcPr><w:gridSpan w:val="{span}"/></w:tcPr><w:p/></w:tc>"#)
+        };
+        let ordinary = format!("{}{}{}", skip(1, 2), cell(3), cell(1));
+        assert_eq!(grid_of(&ordinary), (1, vec![3, 1], 2));
+        let skipped = format!("{}{}", skip(4_000_000_000, 4_000_000_000), cell(2));
+        assert_eq!(grid_of(&skipped), (1000, vec![1], 1000));
+        let spanned = cell(900).repeat(4);
+        assert_eq!(grid_of(&spanned), (0, vec![900, 100, 1, 1], 0));
     }
 
     fn parse_tbl_in_story(
@@ -23854,6 +23918,25 @@ mod tests {
         assert_eq!(text.no_break_hyphen_offsets, vec![4]);
     }
 
+    #[test]
+    fn many_hyphens_in_one_run_keep_their_offsets() {
+        // Each hyphen asks for the UTF-16 length of the text before it.
+        let count = 2_000;
+        let runs = parse_para(
+            &format!(
+                "<w:r>{}</w:r>",
+                "<w:t>\u{20BB7}a</w:t><w:noBreakHyphen/>".repeat(count)
+            ),
+            &RunFmt::default(),
+            &StyleMap::parse(""),
+        );
+        let [DocRun::Text(text)] = runs.as_slice() else {
+            panic!("one text run");
+        };
+        let expected = (1..=count).map(|n| n * 4).collect::<Vec<_>>();
+        assert_eq!(text.no_break_hyphen_offsets, expected);
+    }
+
     // §17.3.3.29: retain the conditional glyph's own run, even when automatic
     // hyphenation is absent. Layout decides whether its authored break is used.
     #[test]
@@ -25504,6 +25587,17 @@ mod math_jc_tests {
             r#"<w:bookmarkStart w:id="1" w:name="dup"/><w:bookmarkStart w:id="2" w:name="dup"/>"#,
         );
         assert_eq!(p.bookmarks, vec!["dup".to_string()]);
+    }
+
+    #[test]
+    fn many_bookmarks_of_one_paragraph_keep_their_order() {
+        let count = 50_000;
+        let starts: String = (0..count)
+            .map(|n| format!(r#"<w:bookmarkStart w:id="{n}" w:name="name-{n:08}"/>"#))
+            .collect();
+        let p = parse_p(&starts);
+        assert_eq!(p.bookmarks.len(), count);
+        assert_eq!(p.bookmarks[count - 1], "name-00049999");
     }
 
     // ECMA-376 §17.3.1.29 + §17.3.2.26 — the paragraph mark has run properties,
@@ -32670,6 +32764,15 @@ mod column_tests {
         );
         let doc = roxmltree::Document::parse(&xml).unwrap();
         parse_columns(doc.root_element())
+    }
+
+    /// Word takes 1 to 45 columns ([MS-OI29500] on §17.6.4).
+    #[test]
+    fn a_column_count_past_the_limit_is_the_limit() {
+        for (num, count) in [("45", 45), ("46", 45), ("4294967295", 45)] {
+            let columns = parse_cols(&format!(r#"<w:cols w:num="{num}"/>"#)).unwrap();
+            assert_eq!(columns.count, count);
+        }
     }
 
     #[test]
