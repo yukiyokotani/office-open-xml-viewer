@@ -138,7 +138,8 @@ export interface XlsxWorkbookSession {
    *
    * `sheets` lists the sheets to write by zero-based, ascending index. Without
    * it every visible sheet is written; a hidden one is written only if listed.
-   * Calls that overlap run one after the other.
+   * Calls that overlap run one after the other. Until the last one has ended,
+   * `worksheetRows()` cannot read the same session.
    * `pages` lists zero-based, ascending pages of all those that the sheets print;
    * page numbers in headers and footers stay those of the whole print. More than
    * `maxPages` pages to write (1,000 if absent) are a `RangeError` before any
@@ -422,7 +423,8 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
     const own = { sheets: copy(sheets), pages: copy(pages), maxPages };
     const { exportXlsxPdf } = await import('./xlsx-pdf.ts');
     // The archive reads one sheet at a time, so one export waits for the other.
-    const pdf = this.lastPdf.then(() => exportXlsxPdf({
+    const turn = signal ? untilAborted(this.lastPdf, signal, check) : this.lastPdf;
+    const pdf = turn.then(() => exportXlsxPdf({
       workbook: this.workbookIndex as ParsedWorkbook,
       ...this.drawing,
       check,
@@ -435,8 +437,8 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
         return pictures;
       },
     }, own));
-    this.lastPdf = pdf.then(() => {}, () => {});
-    return signal ? untilAborted(pdf, signal, check) : pdf;
+    this.lastPdf = Promise.allSettled([this.lastPdf, pdf]).then(() => {});
+    return pdf;
   }
 
   /** Only a resource-limit overrun fails the session; a non-picture or
@@ -582,8 +584,9 @@ export async function materializeXlsxWorkbook(
 }
 
 /** `pending`, or what `check` throws as soon as `signal` aborts: a call that waits for
- *  another one need not wait for it to end. */
-async function untilAborted<T>(pending: Promise<T>, signal: AbortSignal, check: () => void): Promise<T> {
+ *  its turn need not wait for the one before it. Once it reads, it ends by itself when
+ *  it has given the archive back. */
+async function untilAborted(pending: Promise<void>, signal: AbortSignal, check: () => void): Promise<void> {
   let onAbort!: () => void;
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => { try { check(); } catch (error) { reject(error); } };

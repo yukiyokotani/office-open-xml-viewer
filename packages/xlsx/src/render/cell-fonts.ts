@@ -693,16 +693,19 @@ export function bindPrintFonts(ctx: CanvasRenderingContext2D, exact: boolean, cj
 
 export const printsText = (ctx: CanvasRenderingContext2D): boolean => printFontsByContext.has(ctx);
 
-/** The size in px at which `ctx` paints a font of `sizePt`. */
+/** The size in px at which `ctx` paints a font of `sizePt`. Without `exact`, a canvas
+ *  that prints measures for the page, so its text is not smaller than there. */
 export function cellFontPx(ctx: CanvasRenderingContext2D, sizePt: number, cs: number): number {
   const px = sizePt * PT_TO_PX * cs;
-  return printFontsByContext.get(ctx)?.exact ? px : Math.max(1, Math.round(px));
+  const print = printFontsByContext.get(ctx);
+  return print?.exact ? px : Math.max(1, Math.round(px), print ? px : 0);
 }
 
 /** Height in px of a line of cell text. */
 export function cellLinePx(ctx: CanvasRenderingContext2D, font: CellFont, cs: number): number {
-  return printsText(ctx) ? fontLineEm(ctx, font) * cellFontPx(ctx, font.size, cs)
-    : Math.round(font.size * PT_TO_PX * 1.2 * cs);
+  const px = font.size * PT_TO_PX * cs;
+  const print = printFontsByContext.get(ctx);
+  return print ? fontLineEm(ctx, font) * (print.exact ? px : Math.round(px)) : Math.round(font.size * PT_TO_PX * 1.2 * cs);
 }
 
 /** Height in em of the line box that the canvas takes from the `hhea` or `OS/2`

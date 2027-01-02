@@ -204,6 +204,8 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     setImmediate(() => setImmediate(() => controller.abort()));
     await expect(session.toPdf({ maxPages: 5000, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
     expect(state.pages).toBe(0);
+    // The archive is free again.
+    for await (const _ of session.worksheetRows(1)) { /* only read */ }
     await session.close();
   });
 

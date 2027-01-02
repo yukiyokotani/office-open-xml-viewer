@@ -47,7 +47,7 @@ const sheet = (): Worksheet => ({
 describe('planSheet', () => {
   it('fits rows without a height by the lines of the fonts', () => {
     const { ctx } = canvas();
-    const { plan } = planSheet(ctx, sheet(), { styles: STYLES, cjkFallback: 'ja', regionalFormat: 'en-US' });
+    const { plan } = planSheet(ctx, sheet(), { styles: STYLES, cjkFallback: 'kr', regionalFormat: 'en-US' });
     // 9 pt are 12 px and 75 dots: a row of the Normal font has 1.5 * 12 + 2 = 20 px on
     // the screen and 1.5 * 75 + 12.5 = 125 dots in print, the same height.
     const dots = (px: number) => Math.floor(px * 6.25 + 1 / 8);
@@ -59,7 +59,7 @@ describe('planSheet', () => {
     const { ctx } = canvas();
     const worksheet = sheet();
     bindXlsxCanvasFonts(ctx, worksheet);
-    applyAutoRowHeights(ctx, worksheet, STYLES, 'ja', 'en-US');
+    applyAutoRowHeights(ctx, worksheet, STYLES, 'kr', 'en-US');
     // round(12 * 1.2) + 2 = 16 px are the default.
     expect([...derivedAutoRowHeights(worksheet)]).toEqual([[2, 23.25], [4, 24]]);
   });
@@ -73,8 +73,10 @@ describe('fonts of a page', () => {
     expect(buildFont(ctx, own)).toMatch(/\b15px/);
     bindPrintFonts(ctx, false);
     expect(buildFont(ctx, own)).toMatch(/\b15px/);
+    // No smaller than on the page, or a text may wrap there once more.
+    expect(buildFont(ctx, font(10))).toMatch(/\b13\.33\d*px/);
     bindPrintFonts(ctx, true);
-    expect(buildFont(ctx, own)).toContain(`${44 / 3}px`);
+    expect(buildFont(ctx, own)).toMatch(/\b14\.66\d*px/);
     ctx.font = buildFont(ctx, own);
     drawWrappedPlainText(ctx, 'a\nb', 3, own, geom, 1);
     expect(drawn[1]!.y - drawn[0]!.y).toBeCloseTo(1.5 * 44 / 3);
