@@ -1,7 +1,7 @@
 import { createMarkSession, type LocatedPlace } from '@silurus/ooxml-core/internal/find-controller';
 import type { MarkSession } from '@silurus/ooxml-core';
 import type { CanvasViewerErrorRouter } from '@silurus/ooxml-core/internal/canvas-viewer-mechanics';
-import { buildPptxHighlightLayer, sliceRect } from './find-highlight-layer.js';
+import { buildPptxHighlightLayer, sliceRects } from './find-highlight-layer.js';
 import type { PptxFindController, PptxMatchLocation } from './find';
 import type { MarkStart } from './mark-locator';
 import { textContainersOf } from './places.js';
@@ -27,7 +27,7 @@ export interface PptxMarkHost {
  * marks; if it imported these itself, the bundler would take their modules out
  * of the entry's chunk into several shared ones. */
 const markAccess = {
-  buildPptxHighlightLayer, findPlacedElements, sliceRect, slidesOf, subscribePptxLayout, textContainersOf,
+  buildPptxHighlightLayer, findPlacedElements, sliceRects, slidesOf, subscribePptxLayout, textContainersOf,
 };
 export type PptxMarkAccess = typeof markAccess;
 

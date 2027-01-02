@@ -16,6 +16,7 @@ function setUp() {
   const load = vi.fn(async () => {});
   const report = vi.fn();
   const collect = vi.fn(async () => {});
+  const reveal = vi.fn(async () => {});
   const session = createMarkSession<number, number, { text: string }>(find, {
     ready: () => true, redraw() {}, own: (wait) => wait(),
     load: async (cursor) => {
@@ -33,13 +34,13 @@ function setUp() {
         },
         more: () => more,
         location: (unit) => unit, layout: (change) => change, collect, redraw() {},
-        reveal: async () => {}, report,
+        reveal, report,
         clientRects: (units) => units.filter(({ unit }) => cursor.drawnRuns(unit)).map(({ unit }) => unit as unknown as DOMRect),
       });
     },
   });
   return {
-    find, session, load, read, report, collect,
+    find, session, load, read, report, collect, reveal,
     painted: () => [0, 1, 2].filter((unit) => find.unitHighlights(unit).length > 0),
     relayout: () => { known = new Map(); find.invalidate(true, false); },
   };
@@ -120,4 +121,29 @@ it('measures marks on an unchanged unit at any time after a change of layout', a
   go();
   await vi.waitFor(() => expect(find.relocating).toBe(false));
   expect(session.getClientRects(0)).toEqual([0]);
+});
+
+it('paints what is found again step by step when only one unit divided its text otherwise', async () => {
+  const { find, session, painted, read } = setUp();
+  const waiting: (() => void)[] = [];
+  read.mockImplementation((unit) => unit === 0 ? Promise.resolve() : new Promise<void>((resolve) => { waiting.push(resolve); }));
+  const shown = session.show([0, 1, 2]);
+  await vi.waitFor(() => expect(painted()).toEqual([0]));
+  find.setUnitRuns(0, [{ text: 'al' }, { text: 'pha' }]);
+  expect(painted()).toEqual([]);
+  await vi.waitFor(() => expect(waiting).toHaveLength(2));
+  waiting[1]();
+  // The last one is still to be looked up.
+  await vi.waitFor(() => expect(waiting).toHaveLength(3));
+  expect(painted()).toEqual([0, 1]);
+  waiting[2]();
+  expect(await shown).toMatchObject([{ status: 'shown' }, { status: 'shown' }, { status: 'shown' }]);
+});
+
+it('waits in a reveal for the marks of a unit that is rendered only then', async () => {
+  const { find, session, reveal } = setUp();
+  await session.show([0, 1]);
+  reveal.mockImplementationOnce(async () => { find.setUnitRuns(1, [{ text: 'al' }, { text: 'pha' }]); });
+  expect(await session.reveal(1)).toMatchObject({ status: 'shown' });
+  expect(session.getClientRects(1)).toEqual([1]);
 });

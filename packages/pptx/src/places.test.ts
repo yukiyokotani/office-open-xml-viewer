@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { TextQuote } from '@silurus/ooxml-core';
 import { PptxFindController } from './find.js';
-import { sliceRect } from './find-highlight-layer.js';
+import { sliceRects } from './find-highlight-layer.js';
 import { findPptxPlacedElements, resolvePptxPlace } from './place-lookup.js';
 import { pptxPlacesOf, textContainersOf } from './places.js';
 import { renderSlide, type PptxTextRunInfo } from './renderer.js';
@@ -170,8 +170,8 @@ describe('places in a slide', () => {
   it('measures a clipped cell to its side', () => {
     const cell = { text: 'WWW', inShapeX: 5, inShapeY: 0, w: 30, h: 10, shapeW: 20, font: '', cellHorzOverflow: 'clip' } as PptxTextRunInfo;
     const measure = () => (text: string) => text.length * 10;
-    expect(sliceRect(cell, { start: 0, end: 3 }, measure)).toEqual({ x: 0, y: 0, w: 15, h: 10 });
-    expect(sliceRect(cell, { start: 2, end: 3 }, measure)).toBeUndefined();
+    expect(sliceRects(cell, { start: 0, end: 3 }, measure)).toEqual([{ x: 0, y: 0, w: 15, h: 10 }]);
+    expect(sliceRects(cell, { start: 2, end: 3 }, measure)).toEqual([]);
   });
 
   it('gives every match of find a place that marks it', async () => {

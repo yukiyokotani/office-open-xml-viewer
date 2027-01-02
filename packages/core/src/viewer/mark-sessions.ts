@@ -119,7 +119,7 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
   override redivided(unit: number): void {
     if (!this._control || this.marks.length === 0) return;
     this._redivided.add(unit);
-    this._control.relocate();
+    this._control.relocate(false);
   }
 
   /** A change of layout leaves the marks, which are looked up again. Until
@@ -127,7 +127,7 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
   protected override _drop(cancel: boolean, gone = cancel): void {
     if (!gone && this.marks.length > 0) {
       if (this._control) this._before ??= this._units.knownRuns();
-      this._control?.relocate();
+      this._control?.relocate(true);
       return;
     }
     super._drop(cancel);

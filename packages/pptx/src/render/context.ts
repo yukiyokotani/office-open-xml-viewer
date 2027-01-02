@@ -174,7 +174,7 @@ export interface PptxTextRunInfo {
 
 /** `__upright`: digits side by side across a line of turned text, which take
  *  `w` along it whatever their widths. Only the overlays read it.
- *  `__rtl`: the text reads from right to left.
+ *  `__rtl`: the text is drawn with the direction 'rtl'. Its letters have their own.
  *  `__afterGap`: the text does not go on from the run before: a tab, an
  *  equation, a manual line break, a paragraph end or a space that wrapping
  *  dropped stands between them. Only find reads it.

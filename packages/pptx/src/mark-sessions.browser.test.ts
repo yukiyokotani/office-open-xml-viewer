@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
 import { existsSync } from 'node:fs';
@@ -24,12 +24,41 @@ function specimen(): number[] {
   ])];
 }
 
+/** Makes text wrap at other words at another size, whatever the host's fonts:
+ * a letter's width does not grow in proportion to its size. */
+const unevenWidths = `
+  for (const { prototype } of [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D].filter(Boolean)) {
+    const measure = prototype.measureText;
+    prototype.measureText = function (text) {
+      const metrics = measure.call(this, text);
+      Object.defineProperty(metrics, 'width', { value: metrics.width + text.length });
+      return metrics;
+    };
+  }`;
+
 type Viewers = typeof import('./viewer') & typeof import('./scroll-viewer');
 
 describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', () => {
   let server: ViteDevServer;
   let browser: Browser;
   let page: Page;
+  let url: string;
+
+  const open = async (): Promise<Page> => {
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    await page.addInitScript(() => { (window as unknown as { __OOXML_MODEL_SOURCES__: boolean }).__OOXML_MODEL_SOURCES__ = true; });
+    await page.route('**/marks.html', (route) => route.fulfill({
+      contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div id="host" style="width:600px;height:400px"></div></body>',
+    }));
+    await page.goto(`${url}/marks.html`);
+    await page.addScriptTag({ type: 'module', content: `
+      import { PptxViewer } from '/src/viewer.ts';
+      import { PptxScrollViewer } from '/src/scroll-viewer.ts';
+      window.marksTest = { PptxViewer, PptxScrollViewer };
+    ` });
+    await page.waitForFunction(() => 'marksTest' in window, undefined, { timeout: 60_000 });
+    return page;
+  };
 
   beforeAll(async () => {
     server = await createServer({
@@ -38,19 +67,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     });
     await server.listen();
     const address = server.httpServer?.address();
+    url = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
     browser = await chromium.launch();
-    page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-    await page.addInitScript(() => { (window as unknown as { __OOXML_MODEL_SOURCES__: boolean }).__OOXML_MODEL_SOURCES__ = true; });
-    await page.route('**/marks.html', (route) => route.fulfill({
-      contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div id="host" style="width:600px;height:400px"></div></body>',
-    }));
-    await page.goto(`http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/marks.html`);
-    await page.addScriptTag({ type: 'module', content: `
-      import { PptxViewer } from '/src/viewer.ts';
-      import { PptxScrollViewer } from '/src/scroll-viewer.ts';
-      window.marksTest = { PptxViewer, PptxScrollViewer };
-    ` });
-    await page.waitForFunction(() => 'marksTest' in window, undefined, { timeout: 60_000 });
+    page = await open();
   }, 90_000);
   afterAll(async () => { await browser?.close(); await server?.close(); });
 
@@ -187,17 +206,80 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     expect(worker).toEqual(main);
   }, 60_000);
 
+  it('marks parts of text of both directions where a browser sets them', async () => {
+    const lines: [text: string, rtl: boolean, parts: string[]][] = [
+      ['\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd Microsoft Office tools 2024 \u05d8\u05d5\u05d1', true,
+        ['\u05e9', '\u05d5\u05dd', '\u05e2\u05d5\u05dc', 'Microsoft', 'tools', '2024', 'ols 20', '\u05d8', '\u05d5\u05d1', '\u05dc\u05dd Micro']],
+      ['\u05de\u05d7\u05d9\u05e8 1,234.56 (\u05d1\u05e2\u05e8\u05da) 7-8!', true, ['1,234', '234.56', '(', '\u05d1\u05e2', ')', '7-8', '!']],
+      ['\u0645\u0631\u062d\u0628\u0627 \u0627\u0644\u0639\u0627\u0644\u0645 Word 2024', true, ['\u0645\u0631', '\u0645\u0631\u062d\u0628\u0627', '\u0627\u0644\u0639\u0627\u0644\u0645', 'Word', '2024']],
+      ['say \u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd one 12 \u05d8\u05d5\u05d1 end', false, ['say', '\u05e9\u05dc', '\u05dd \u05e2', 'one', '12', '\u05d5\u05d1', 'end']],
+    ];
+    const bytes = [...deck([lines.map(([text, rtl], index) => box(index + 2,
+      `><a:off x="100000" y="${100000 + index * 1000000}"/><a:ext cx="8900000" cy="800000"/>`, plain(text, rtl ? ' algn="r" rtl="1"' : ''))).join('')])];
+    for (const mode of ['main', 'worker'] as const) {
+      const results = await page.evaluate(async ({ mode, bytes, lines }) => {
+        const api = (window as unknown as { marksTest: Viewers }).marksTest;
+        const host = document.getElementById('host') as HTMLDivElement;
+        host.replaceChildren();
+        const canvas = document.createElement('canvas');
+        host.append(canvas);
+        const viewer = new api.PptxViewer(canvas, { mode, width: 960 });
+        await viewer.load(new Uint8Array(bytes).buffer);
+        const session = viewer.createMarkSession();
+        const { _find: find } = viewer as unknown as { _find: import('./find').PptxFindController };
+        const out: { part: string; status: string; off: number }[] = [];
+        for (const [index, [text, rtl, parts]] of lines.entries()) {
+          const shown = await session.show(parts.map((part) => ({ slideIndex: 0, shapeId: `${index + 2}`, quote: { text: part, occurrence: 0 } })));
+          const runs = find.slideRuns(0)!.filter(({ shapeId }) => shapeId === `${index + 2}`);
+          const left = canvas.getBoundingClientRect().x + Math.min(...runs.map((run) => run.shapeX + run.inShapeX));
+          const line = document.createElement('div');
+          line.textContent = text;
+          line.style.cssText = 'position:absolute;top:0;left:0;white-space:pre';
+          line.style.font = runs[0].font;
+          line.dir = rtl ? 'rtl' : 'ltr';
+          document.body.append(line);
+          for (const [at, part] of parts.entries()) {
+            const range = document.createRange();
+            const start = text.indexOf(part);
+            range.setStart(line.firstChild!, start);
+            range.setEnd(line.firstChild!, start + part.length);
+            const measured = (rects: Iterable<DOMRect>, from: number) => {
+              const all = [...rects].filter(({ width }) => width > 0);
+              return [Math.min(...all.map(({ x }) => x)) - from, Math.max(...all.map(({ right }) => right)) - from, all.reduce((sum, { width }) => sum + width, 0)];
+            };
+            const marked = measured(session.getClientRects(at), left);
+            const wanted = measured(range.getClientRects(), line.getBoundingClientRect().x);
+            out.push({ part, status: shown[at].status, off: Math.max(...marked.map((value, each) => Math.abs(value - wanted[each]))) });
+          }
+          line.remove();
+        }
+        viewer.destroy();
+        return out;
+      }, { mode, bytes, lines });
+      expect(results.filter(({ status, off }) => status !== 'shown' || !(off < 3))).toEqual([]);
+    }
+  }, 60_000);
+
   it.each(['PptxViewer', 'PptxScrollViewer'] as const)('keeps marks and matches of %s on their words when a zoom wraps the text otherwise', async (name) => {
     const words = 'the quick brown fox jumps over the lazy dog and the fox runs off'.split(' ');
     const boxes = Array.from({ length: 12 }, (_, index) => box(index + 2,
       `><a:off x="${(index % 6) * 1480000 + 50000}" y="${Math.floor(index / 6) * 3300000 + 50000}"/><a:ext cx="${1100000 + index * 27000}" cy="3000000"/>`,
       plain(words.join(' ')).replace('sz="2400"', 'sz="900"'))).join('');
+    // A page of its own: a pool keeps the workers of a page that are idle.
+    const page = await open();
+    onTestFinished(() => page.close());
+    await page.route((url) => url.pathname.endsWith('/render-worker.ts') && url.searchParams.has('worker_file'), async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `${await response.text()}\n${unevenWidths}` });
+    });
+    await page.evaluate(unevenWidths);
     for (const mode of ['main', 'worker'] as const) {
       const result = await page.evaluate(async ({ name, mode, bytes, words }) => {
         const api = (window as unknown as { marksTest: Viewers }).marksTest;
         const host = document.getElementById('host') as HTMLDivElement;
         host.replaceChildren();
-        const options = { mode, width: 600 };
+        let onSlideChange = () => {};
+        const options = { mode, width: 600, onSlideChange: () => onSlideChange() };
         const canvas = document.createElement('canvas');
         if (name === 'PptxViewer') host.append(canvas);
         const viewer = name === 'PptxViewer' ? new api.PptxViewer(canvas, options) : new api.PptxScrollViewer(host, options);
@@ -214,13 +296,16 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
         };
         const division = () => JSON.stringify(find.slideRuns(0)?.map(({ text }) => text));
         const wanted = marks.map(({ quote }) => quote.text).join();
+        const places = (index: number) => session.getClientRects(index).map(({ x, y }) => [x, y].map(Math.round).join()).join();
         const out = { first: marked().join() === wanted, divided: 0, wrong: [] as string[], matches: [] as unknown[] };
         await viewer.findText('fox');
         await viewer.findNext();
         const active = await viewer.findNext();
-        for (const scale of [0.5, 1, 0.7]) {
+        for (const scale of [0.5, 2, 0.7]) {
           const before = find.slideRuns(0);
           const old = division();
+          let during: string[] = [];
+          onSlideChange = () => { during = marks.map((_, index) => places(index)); };
           await viewer.setScale(viewer.getScale() * scale);
           await wait(() => find.slideRuns(0) !== before);
           if (division() !== old) out.divided++;
@@ -230,6 +315,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
             await new Promise((resolve) => setTimeout(resolve, 10));
           }
           if (marked().slice(0, marks.length).join() !== wanted) out.wrong.push('marks');
+          if (during.some((each, index) => each !== '' && each !== places(index))) out.wrong.push('in the callback');
           const [next, back] = [await viewer.findNext(), await viewer.findPrev()];
           out.matches.push([next?.text, next?.place?.quote?.text, back?.matchIndex === active?.matchIndex
             && JSON.stringify(back?.place) === JSON.stringify(active?.place)]);
@@ -237,7 +323,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
         viewer.destroy();
         return out;
       }, { name, mode, bytes: [...deck([boxes])], words });
-      expect(result.divided).toBeGreaterThan(0);
+      expect(result.divided).toBe(3);
       expect(result).toMatchObject({ first: true, wrong: [], matches: Array.from({ length: 3 }, () => ['fox', 'fox', true]) });
     }
   }, 60_000);
