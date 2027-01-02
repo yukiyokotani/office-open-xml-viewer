@@ -3,11 +3,14 @@ import { FindCursor } from './find-sessions';
 import type { FindMatchesOptions, FindQuery, SearchRun, TextMatch } from '../search/text-index';
 import type { FindMatch } from '../search/find-match';
 
-interface ResolvedMatch {
+/** A match that a session holds. */
+export interface ResolvedMatch {
   unit: number;
   text: string;
   slices: TextMatch['slices'];
   term: number;
+  /** Index of the mark it belongs to, which can have one in several units. */
+  mark?: number;
   color?: string;
 }
 
@@ -57,7 +60,7 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
       this._acceptMatch, this._includeUnit, this._runsAdjoin, this._cache);
   }
 
-  protected override _release(): void { this._runs.clear(); }
+  protected override _release(): void { this._runs = new Map(); }
 
   unitRuns(unit: number): Run[] | undefined { return this._cache._runs.get(unit); }
 
@@ -69,10 +72,22 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
       for (let i = 0; i < matches.length; i++) {
         const match = matches[i];
         if (match.unit === unit) {
-          out.push(withFindColor({ slices: match.slices, active: i === active }, match.color));
+          out.push(withFindColor({ slices: match.slices, active: (match.mark ?? i) === active }, match.color));
         }
       }
     });
+  }
+
+  /** Collect the runs of `units` that are not known yet, for their highlights. */
+  async ensureRuns(units: Iterable<number>): Promise<void> {
+    const known = this._cache._runs;
+    for (const unit of units) {
+      if (known.has(unit)) continue;
+      const runs = await this._collectRuns(unit);
+      // Released meanwhile: these are the runs of a layout that is gone.
+      if (this._cache._runs !== known || !this.anyEngaged) return;
+      if (!known.has(unit)) known.set(unit, runs);
+    }
   }
 
   activeUnit(): number | null { return this._matches[this._active]?.unit ?? null; }

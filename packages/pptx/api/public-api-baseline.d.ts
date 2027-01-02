@@ -2305,6 +2305,7 @@ export interface ShapeElement {
     hyperlinkAction?: string;
 }
 export interface Slide {
+    slideId?: number;
     theme?: {
         defaultTextColor: string | null;
         majorFont: string | null;

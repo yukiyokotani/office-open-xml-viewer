@@ -182,6 +182,10 @@ export interface Presentation {
 }
 
 export interface Slide {
+  /** `p:sldId@id` of the presentation part (ECMA-376 §19.2.1.33). It stays with
+   *  the slide when the deck is reordered. Absent when the source has no such
+   *  ids, as in legacy and OpenDocument files. */
+  slideId?: number;
   /** Effective part-local defaults after layout/slide theme overrides. */
   theme?: { defaultTextColor: string | null; majorFont: string | null;
     minorFont: string | null; hlinkColor: string | null };

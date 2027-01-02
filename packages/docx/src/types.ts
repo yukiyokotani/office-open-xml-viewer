@@ -7,6 +7,7 @@ import type {
   BlipEffect,
   FillRect,
   HyperlinkTarget,
+  TextQuote,
   TileInfo,
 } from '@silurus/ooxml-core';
 import type {
@@ -36,6 +37,9 @@ export interface DocxDiagnostic {
 }
 
 export interface DocxDocumentModel {
+  /** Authored `w15:docId` of the settings part, preserved verbatim; absent when
+   *  the file has none. */
+  docId?: string;
   section: SectionProps;
   body: BodyElement[];
   headers: HeadersFooters;
@@ -348,7 +352,7 @@ export interface PageBorderEdge {
  *  (`lineNumbering` undefined) ⇒ line numbering off. */
 export interface LineNumbering {
   /** `@w:countBy` — only lines whose number is a multiple of this display a
-   *  number. Required (absent ⇒ the whole struct is absent per §17.6.8). */
+   *  number. Never 0 (absent or 0 ⇒ the whole struct is absent per §17.6.8). */
   countBy: number;
   /** `@w:start` — the starting number after each restart. Default 1. */
   start: number;
@@ -1921,6 +1925,26 @@ export interface DocxStorySource {
   storyInstance: string;
   path: readonly number[];
 }
+
+/**
+ * A paragraph, or a part of its text, as an application keeps it.
+ *
+ * `paragraphId` is the `w14:paraId` of the paragraph, in any story or only in
+ * `story`; where several paragraphs have it, the quote has to fit in exactly
+ * one. `source` is a place in this very file. A paragraph is one text across all
+ * the pages it covers, and a header, footer or repeated table row is marked each
+ * time it is shown; a header or footer without a `w14:paraId` only in the section
+ * that `source` names.
+ */
+export type DocxPlace = (
+  | { paragraphId: string; story?: Pick<DocxStorySource, 'story' | 'storyInstance'>; source?: never }
+  | { source: DocxStorySource; paragraphId?: never; story?: never }
+) & {
+  /** A part of the paragraph's text; without it, all of it. The text is that
+   *  of {@link DocxTextRunInfo.text} in reading order, without list labels and
+   *  note numbers, in the view of tracked changes that is shown. */
+  quote?: TextQuote;
+};
 
 /** One heading of the document outline returned by
  * {@link DocxDocument.getOutline}: a body paragraph whose resolved ECMA-376

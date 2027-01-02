@@ -178,6 +178,7 @@ pub(crate) fn observe_primary_slide_xml(
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct SlideDescriptor {
     pub(crate) index: usize,
+    pub(crate) slide_id: Option<u32>,
     pub(crate) relationship_id: Option<String>,
 }
 
@@ -185,6 +186,7 @@ pub(crate) struct SlideDescriptor {
 pub(crate) struct LayoutSource {
     xml: Option<String>,
     rels: HashMap<String, String>,
+    smartart_drawings: HashMap<String, String>,
     dir: String,
     master_path: Option<String>,
     theme_override_xml: Option<String>,
@@ -314,6 +316,7 @@ pub(crate) fn bootstrap_presentation(
             let index = slide_descriptors.len();
             slide_descriptors.push(SlideDescriptor {
                 index,
+                slide_id: node.attribute("id").and_then(|id| id.parse().ok()),
                 relationship_id: attr_r(&node, "id"),
             });
         }
@@ -527,7 +530,8 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
         cache_usage,
         ..
     } = shared;
-    let slide = 'produce: {
+    let slide_id = descriptor.slide_id;
+    let mut slide = 'produce: {
         let idx = index;
         let r_id = &descriptor.relationship_id;
         let Some(r_id) = r_id.as_deref() else {
@@ -587,10 +591,12 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
                 let master_path = find_rel_target_by_type(&rels_xml, "/slideMaster")
                     .map(|target| resolve_path(path, &target));
                 let theme_override_xml = load_theme_override(path, &rels_xml, zip);
+                let smartart_drawings = build_smartart_drawings(&rels_xml, path, zip);
                 let source = LayoutSource {
                     theme_override_xml,
                     xml,
                     rels,
+                    smartart_drawings,
                     dir,
                     master_path,
                 };
@@ -625,21 +631,23 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
         };
 
         let empty_layout_rels = HashMap::new();
-        let (layout_xml, layout_rels, layout_part, master_path) = match raw.layout_source.as_deref()
-        {
-            Some(source) => (
-                source.xml.as_deref(),
-                &source.rels,
-                source.dir.as_str(),
-                source.master_path.as_deref(),
-            ),
-            None => (
-                None,
-                &empty_layout_rels,
-                "ppt/slideLayouts/slideLayout.xml",
-                None,
-            ),
-        };
+        let (layout_xml, layout_rels, layout_smartart_drawings, layout_part, master_path) =
+            match raw.layout_source.as_deref() {
+                Some(source) => (
+                    source.xml.as_deref(),
+                    &source.rels,
+                    &source.smartart_drawings,
+                    source.dir.as_str(),
+                    source.master_path.as_deref(),
+                ),
+                None => (
+                    None,
+                    &empty_layout_rels,
+                    &empty_layout_rels,
+                    "ppt/slideLayouts/slideLayout.xml",
+                    None,
+                ),
+            };
 
         // RB7: a slide part that couldn't be READ (recorded above) degrades to a
         // placeholder now, before any master/layout resolution touches it.
@@ -982,6 +990,7 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
             layout_xml,
             layout_rels,
             layout_part,
+            layout_smartart_drawings,
             bundle,
             effective_master.as_ref(),
             raw.index,
@@ -1030,6 +1039,8 @@ pub(crate) fn produce_slide_unit_with_journal<T>(
         slide.part_name = Some(raw.slide_path.clone());
         break 'produce slide;
     };
+
+    slide.slide_id = slide_id;
 
     // Package-wide resource poison always outranks the compatibility
     // placeholder paths above. Check immediately before emitting the unit so a

@@ -7,6 +7,17 @@ the corresponding minor release.
 
 ## 0.93.0 — unreleased
 
+### New
+
+- **Marks in Word files:** `createMarkSession()` on `DocxViewer` and
+  `DocxScrollViewer` highlights places that the application names: a paragraph,
+  by its `w14:paraId` or its place in the file, or a quote of its text. The
+  session says which places were found, brings one into view and tells where it
+  is on the screen.
+- **Ids from the file:** `docId` on `DocxDocument` and its model is the
+  `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
+  `p:sldId` id, which stays with the slide when the deck is reordered.
+
 ### Changes to check when upgrading
 
 - **`FindMatch.term`:** every match that `findText` returns now names the term
@@ -28,6 +39,24 @@ the corresponding minor release.
   now has the space, in `onTextRun` too; its width does not change.
   Such a phrase is still missed in stacked text and in lines with right-to-left
   text.
+
+### Fixed
+
+- **Word: line numbers that are turned off:** a section whose line numbers count by 0
+  was drawn with a number beside every line. It now has none, as in Word (#3243,
+  thanks to @isCopyman).
+- **PowerPoint: blank SmartArt:** a SmartArt graphic whose saved drawing holds no
+  shape, as some producers write it, was drawn as nothing. Its text
+  now shows as a list, as for SmartArt without a saved drawing (#3244, thanks to
+  @isCopyman).
+- **PowerPoint: SmartArt in nested groups and on layouts:** shapes in a group
+  within a group of the saved drawing were missing. SmartArt on a slide layout
+  showed its text as a list, or the drawing of another diagram, although it has a
+  saved drawing. Text in a turned or flipped group could be out of place.
+- **PowerPoint: WordArt effects and shrunk text in table cells:** PowerPoint
+  ignored both in the table cells that we measured, one with the "Inflate" effect
+  and one with text shrunk to 50 %. Such text is now flat and at its own size, and
+  rows of horizontal text grow for it.
 
 ## 0.92.2 — 2027-01-02
 

@@ -517,6 +517,7 @@ impl Context<'_> {
             theme: None,
             index: self.index,
             slide_number: usize::from(self.presentation.first_slide_number) + self.index,
+            slide_id: None,
             part_name: None,
             background,
             elements: self.elements,

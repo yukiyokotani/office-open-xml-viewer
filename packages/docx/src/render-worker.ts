@@ -79,6 +79,8 @@ import { paginateRenderWorkerDocumentProgressively } from './render-worker-progr
 import { PaginationAbortError } from './layout/pagination-scheduler.js';
 import { normalizeLayoutOptions } from './layout/options.js';
 import { documentOutlineForView } from './outline.js';
+import { locateDocxPlaces } from './places.js';
+import { placeLayoutAccess } from './place-layout-access.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import { collectSelectedDocxElementContexts, hitTestSelectedDocxElementContext } from './element-context.js';
 import { documentRenderCapabilities } from './vertical-render-capability.js';
@@ -622,6 +624,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
             comments: model.comments ?? [],
             footnotes: model.footnotes ?? [],
             endnotes: model.endnotes ?? [],
+            docId: model.docId,
           };
           let lastProgressMs = 0;
           const abort = new AbortController();
@@ -660,6 +663,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           comments: model.comments ?? [],
           footnotes: model.footnotes ?? [],
           endnotes: model.endnotes ?? [],
+          docId: model.docId,
           ...projectRenderWorkerLayoutMeta(layout, source, reviewIndexInput),
           ...(source.fatalParse === null
             ? {}
@@ -751,6 +755,16 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           showTrackedChanges: req.showTrackedChanges,
         });
         post({ type: 'outlineCollected', id, outline });
+        return;
+      }
+      if (req.type === 'locatePlaces') {
+        if (!doc) throw new Error('Document not loaded');
+        const located = locateDocxPlaces(doc.layoutServices, {
+          currentDate: req.currentDateMs,
+          defaultCurrentDateMs: doc.defaultCurrentDateMs,
+          showTrackedChanges: req.showTrackedChanges,
+        }, req, placeLayoutAccess);
+        post({ type: 'placesLocated', id, located });
         return;
       }
       if (req.type === 'hitTestElement') {
