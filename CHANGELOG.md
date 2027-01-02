@@ -55,6 +55,8 @@ the corresponding minor release.
   without a separator of their own read `Q3, 92` instead of `Q3 92`.
 - **Charts:** category names in the data labels of a 2-D column or bar chart
   follow the category axis where a series has a category list of its own.
+- **Charts:** treemap labels stand as near to the edge of their tile as in
+  Excel, so more of them fit on one line, and wrapped lines are centred.
 
 ## 0.92.2 — 2027-01-02
 

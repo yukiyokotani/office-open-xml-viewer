@@ -129,6 +129,13 @@ export function waterfallLabelStyle(
   };
 }
 
+/** The style of a label in a treemap tile. Excel adds an authored inset alone to
+ * the distance from the edges of the tile, not the defaults of `a:bodyPr`. Not measured with a
+ * manual layout, where the defaults stay. */
+export function treemapLabelStyle(style: DataLabelTextStyle): DataLabelTextStyle {
+  return { ...style, textBodyAuthored: false };
+}
+
 /** Resolve DrawingML body rotation for chart labels. ECMA-376 Part 1
  * §20.1.10.83 defines `vert` as 90° clockwise and `vert270` as 270°
  * clockwise. Other vertical modes require per-glyph layout and are retained in

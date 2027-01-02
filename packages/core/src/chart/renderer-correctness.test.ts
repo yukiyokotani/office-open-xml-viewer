@@ -26393,6 +26393,40 @@ describe('CH15 — chartEx treemap', () => {
       .toBeLessThanOrEqual(Math.min(...leaves.map(text => text.y - 9)));
   });
 
+  // Excel's PDFs for Windows and Mac (corpus specimen xlsx-017, sheet 4): with an
+  // empty a:bodyPr an 8 pt label stands 4 pt from the edges of its tile, and the
+  // lines of a wrapped one are centred on each other.
+  it('adds no default text inset to a treemap label and centres its wrapped lines', () => {
+    const render = (label: Partial<ChartSeriesDataLabels>, width = RECT.w) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'treemap',
+        series: [series({
+          values: [30],
+          seriesDataLabels: {
+            showVal: true, showCatName: true, showSerName: false, showPercent: false,
+            separator: ', ', position: 'inEnd', fontSizeHpt: 800, textBodyAuthored: true, ...label,
+          },
+        })],
+        chartexTreemap: { parentLabelLayout: 'none', rows: [{ path: ['September'], size: 30 }] },
+      }), { ...RECT, w: width }, 1);
+      return { tile: rec.strokeRects[0], texts: rec.texts };
+    };
+    const { tile, texts: [label] } = render({});
+    expect(label.text).toBe('September, 30');
+    expect(label.x - tile.x).toBeCloseTo(4, 5);
+    expect(render({ textLInsEmu: 127000 }).texts[0].x - label.x).toBeCloseTo(10, 5);
+
+    const [first, second] = render({}, 60).texts;
+    expect([first.text, second.text]).toEqual(['September,', '30']);
+    const middle = (text: TextCall) => text.x + (text.width ?? 0) / 2;
+    expect(first.align).toBe('left');
+    expect(middle(second)).toBeCloseTo(middle(first), 5);
+    // An authored alignment stays.
+    const left = render({ textAlign: 'l' }, 60).texts;
+    expect(left[1].x).toBeCloseTo(left[0].x, 5);
+  });
+
   it('maps a treemap outEnd value label to the Office-observed lower-left tile anchor', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({

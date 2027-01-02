@@ -118,7 +118,7 @@ import {
   type ChartExStyle,
 } from './renderer.js';
 import { resolveChartExLabel } from './chart-ex-label.js';
-import { waterfallLabelStyle } from './data-label-style.js';
+import { treemapLabelStyle, waterfallLabelStyle } from './data-label-style.js';
 
 /** Bound structured label-shape work owned by ChartEx hierarchy painters. */
 /** @internal Exported for resource-boundary regression tests. */
@@ -2399,7 +2399,7 @@ function renderTreemapChart(
             parentLabel.textStyle,
           ),
           undefined,
-          parentLabel.textStyle,
+          parentLabel.manualLayout ? parentLabel.textStyle : treemapLabelStyle(parentLabel.textStyle),
           ptToPx,
           parentLabel.labelBox,
           shapeRotationDeg,
@@ -2472,7 +2472,7 @@ function renderTreemapChart(
         leafLabel.textStyle,
       ),
       undefined,
-      leafLabel.textStyle,
+      leafLabel.manualLayout ? leafLabel.textStyle : treemapLabelStyle(leafLabel.textStyle),
       ptToPx,
       leafLabel.labelBox,
       shapeRotationDeg,
