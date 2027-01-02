@@ -7,7 +7,7 @@ import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources
 import { isBackwardSlideJump } from './slide-nav';
 import { buildPptxTextLayer } from './text-layer';
 import { buildPptxHighlightLayer, type PptxHighlightMatch } from './find-highlight-layer';
-import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
+import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
 import { PptxFindController, type PptxFindSession, type PptxMatchLocation } from './find';
 import { elementContextAtRender, PptxPresentation, viewerRenders, type LoadOptions } from './presentation';
 import { renderExtentsOf, type TableExtents } from './table-hit-extents';
@@ -20,8 +20,6 @@ import {
   type FindMatch,
   type FindMatchesOptions,
   type FindQuery, type FindSession,
-  copyFindQuery,
-  normalizeFindQuery,
   type OoxmlResourceMetrics,
   type ViewerContextMenuEvent,
   type ZoomableViewer,

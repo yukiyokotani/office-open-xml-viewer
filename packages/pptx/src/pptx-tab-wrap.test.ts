@@ -195,7 +195,9 @@ describe('issue #1006 — tab-led lines wrap; continuation re-anchors at text-le
     const first = lines[0];
     const a1 = first.runs.find((x) => x.text === 'A1')!;
     const b2 = first.runs.find((x) => x.text === 'B2')!;
-    const t01 = first.runs.find((x) => x.text === 't01')!;
+    // The space at which the cell wraps stays in the text, outside the width.
+    const t01 = first.runs.find((x) => x.text === 't01 ')!;
+    expect(t01.w).toBeCloseTo(60, 3);
     expect(a1.x).toBeCloseTo(0, 3);
     expect(b2.x).toBeCloseTo(100, 3);
     expect(t01.x).toBeCloseTo(200, 3);

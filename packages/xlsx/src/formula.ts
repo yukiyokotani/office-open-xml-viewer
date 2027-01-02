@@ -86,7 +86,7 @@ type Results = Map<string, EvalValue | FormulaFailure>;
  * names and date system of a loaded sheet never change, and the renderer
  * replaces the store together with the rules when it rebuilds a sheet's caches. */
 interface SheetStore {
-  /** By sheet; see `CellRef.sheet`. */
+  /** That of the sheet itself, without a key. */
   grids: Map<string | undefined, Grid>;
   /** What `measure` has asked about parts of the sheet. */
   facts: Map<string, Facts>;
@@ -127,13 +127,33 @@ export function beginFormulaPass({ store, date1904 }: SheetCtx): void {
   store.NOW = nowSerial(date1904);
 }
 
+/** The grids of other sheets, by the areas that a worksheet names, for all worksheets
+ *  that name the same. Nothing else keeps them, so that they are never more than
+ *  `MAX_GRIDS` times the cells; a dropped one is built again. */
+const sharedGrids = new WeakMap<readonly Cell[], Map<string, Grid>>();
+const MAX_GRIDS = 4;
+
+/** Forgets the grids of cells that are given up. */
+export const dropGrids = (cells: readonly Cell[]): void => { sharedGrids.delete(cells); };
+
 function gridOf({ store, cellIndex, sheets }: SheetCtx, sheet?: string): Grid {
-  const known = store.grids.get(sheet);
+  const other = sheet === undefined ? undefined : sheets!.find(({ name }) => name === sheet)!;
+  let grids: Map<string | undefined, Grid> = store.grids;
+  let key: string | undefined;
+  if (other) {
+    grids = sharedGrids.get(other.cells) ?? new Map<string, Grid>();
+    if (!grids.size) sharedGrids.set(other.cells, grids as Map<string, Grid>);
+    key = other.areas ?? JSON.stringify(other.ranges);
+  }
+  const known = grids.get(key);
   if (known) return known;
   const grid: Grid = { columns: new Map(), lastRow: 0, lastCol: 0 };
-  store.grids.set(sheet, grid);
+  if (other && grids.size >= MAX_GRIDS) grids.delete(grids.keys().next().value);
+  grids.set(key, grid);
   const unordered = new Set<Column>();
-  for (const cell of sheet === undefined ? cellIndex.values() : sheets!.find(({ name }) => name === sheet)!.cells) {
+  for (const cell of other?.cells ?? cellIndex.values()) {
+    // What else other worksheets name of it changes nothing here.
+    if (other && !other.ranges.some(({ top, left, bottom, right }) => top <= cell.row && left <= cell.col && bottom >= cell.row && right >= cell.col)) continue;
     const v = cellValueToEval(cell);
     if (v === null) continue;
     let column = grid.columns.get(cell.col);
@@ -706,6 +726,19 @@ function operandsOf(n: FormulaNode): FormulaNode[] {
   }
 }
 
+/** The last row with a value on the sheet of a reference, or if `n` is none, the rows
+ * it keeps. */
+function lastRowBehind(n: FormulaNode, cost: Cost, ctx: SheetCtx): number {
+  switch (n.t) {
+    case 'name': return lastRowBehind(n.body, cost, ctx);
+    case 'ref': return gridOf(ctx, n.ref.sheet).lastRow;
+    case 'range': return gridOf(ctx, n.a.sheet).lastRow;
+    case 'span': return lastRowBehind(n.l, cost, ctx);
+    case 'call': return n.name === 'INDIRECT' ? lastRowOf(ctx) : /^(INDEX|OFFSET)$/u.test(n.name) ? lastRowBehind(n.args[0]!, cost, ctx) : cost.rows;
+    default: return cost.rows;
+  }
+}
+
 /** What the parts of an expression cost together, and the largest of them. */
 function together(parts: Cost[]): Cost {
   const all: Cost = { rows: 1, cols: 1, height: 1, chars: 0, longest: 0, special: 0, wild: 0, long: 0, units: 0, inputs: [] };
@@ -1075,6 +1108,12 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place: boole
     const [sheet] = estimate.corners;
     if (/IFS?$|^(X?MATCH|.?LOOKUP)$/u.test(name)) {
       const criteria = args.flatMap((_, i) => (/IFS?$/u.test(name) ? isArea(i) : i) ? [] : [i]);
+      // `sameRows` keeps those of the longest sheet.
+      if (/IFS?$/u.test(name)) {
+        for (const [i, a] of parts.entries()) {
+          if (isArea(i) && a.rows < a.height) a.rows = Math.max(...parts.map((b, k) => (isArea(k) ? keptRows(a.height, a.cols, lastRowBehind(args[k]!, b, sheet)) : 0)));
+        }
+      }
       const moves = (axis: 'row' | 'col') => areas.inputs.some((input) => dependsOn(input.n, axis));
       estimate.units += hashing(all);
       const places = elements === 1 && criteria.every((c) => /^(lit|ref)$/u.test(unnamed(args[c]!).t)) ? estimate.times(moves('row'), moves('col')) : Infinity;
@@ -1916,8 +1955,8 @@ function callBuiltin(name: string, args: EvalValue[], ctx: SheetCtx): EvalValue 
     case 'COUNTIF':    return countIf(args[0]!, args[1]!);
     case 'SUMIF':
     case 'AVERAGEIF': {
-      const [source, , target] = args;
-      if (source instanceof EvalArray && target instanceof EvalArray && source.more !== target.more) throw new FormulaFailure('unsupported');
+      let [source, , target] = args;
+      if (source instanceof EvalArray && target instanceof EvalArray) [source, target] = sameRows([source, target]);
       return (name === 'SUMIF' ? sumIf : averageIf)(source!, args[1]!, elementOf(target ?? source!));
     }
     // ── Text ────────────────────────────────────────────────────────────────
@@ -2375,14 +2414,20 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
   }
   const rect = first ? ifsRect(argNodes[0]!, ctx) : null;
   if (rect && !sameShape(rect, shape!)) return shapeError();
-  const target = rect && sheetArea(rect, ctx);
-  // Long areas of sheets with data of different lengths keep different rows.
-  const { more } = criteria[0]!.values;
-  if ((target && target.more !== more) || criteria.some(({ values }) => values.more !== more)) throw new FormulaFailure('unsupported');
-  return selectIfs(name, criteria, target);
+  const areas = sameRows([...criteria.map(({ values }) => values), ...(rect ? [sheetArea(rect, ctx)] : [])]);
+  return selectIfs(name, criteria.map(({ match }, i) => ({ values: areas[i]!, match })), areas[criteria.length] ?? null);
 }
 
 interface IfsCriterion { values: EvalArray; match: Criterion }
+
+/** The areas of one height with the same rows kept: of sheets with data of different
+ * lengths, those of the longest. */
+function sameRows<T extends EvalArray[]>(areas: T): T {
+  if (areas.every(({ more }) => more === areas[0]!.more)) return areas;
+  if (areas.some(({ height }) => height !== areas[0]!.height)) throw new FormulaFailure('unsupported');
+  const rows = Math.max(...areas.map((area) => area.rows));
+  return areas.map((area) => area.keeping(rows)) as T;
+}
 
 /** The result of an *IFS function over the elements its criteria select. */
 function selectIfs(name: string, criteria: IfsCriterion[], target: EvalArray | null): EvalScalar {

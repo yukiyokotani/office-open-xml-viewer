@@ -22,6 +22,7 @@ export {
   type WorksheetCacheUsage,
   type WorksheetModelUsage,
 } from '../worksheet-resource-limits.js';
+export { FormulaCells, formulaSheetsOf, shareWorksheetCells } from '../formula-cells.js';
 export {
   bindWorksheetPolicy,
   getWorksheetPolicy,

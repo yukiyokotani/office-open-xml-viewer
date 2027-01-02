@@ -103,6 +103,7 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
       }
     } catch (error) {
       if (!live()) return [];
+      this.disengage();
       throw error;
     } finally {
       for (const [unit, entry] of collecting) if (entry.live === live) collecting.delete(unit);

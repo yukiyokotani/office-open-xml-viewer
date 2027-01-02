@@ -103,7 +103,9 @@ export function formatDateTimePicture(picture: string, date: Date): string | nul
     }
 
     // A run of the same letter is one picture item; its length selects the form.
-    if (/[A-Za-z]/.test(ch)) {
+    // `a` and `p` have no run form: only the meridiem below reads them, one
+    // letter at a time.
+    if (/[B-OQ-Zb-oq-z]/.test(ch)) {
       let j = i;
       while (j < n && picture[j] === ch) j++;
       const run = picture.slice(i, j);
@@ -135,11 +137,6 @@ export function formatDateTimePicture(picture: string, date: Date): string | nul
         piece = len >= 2 ? pad2(minute) : String(minute);
       } else if (ch === 's') {
         piece = len >= 2 ? pad2(second) : String(second);
-      } else if (lower === 'a' || lower === 'p') {
-        // AM/PM · am/pm · A/P · a/p meridiem. Word treats the whole "AM/PM"
-        // (or "A/P") — including the slash — as a single meridiem item; consume
-        // the letter, an optional "M"/"m", the slash, and the trailing token.
-        piece = null; // handled below via the meridiem matcher
       }
 
       if (piece !== null) {
@@ -147,12 +144,12 @@ export function formatDateTimePicture(picture: string, date: Date): string | nul
         i = j;
         continue;
       }
-      // Unsupported letter token (and not a meridiem handled below) → bail so the
-      // caller keeps the cached result.
-      if (!(lower === 'a' || lower === 'p')) return null;
+      // Unsupported letter token → bail so the caller keeps the cached result.
+      return null;
     }
 
-    // Meridiem: AM/PM, am/pm, A/P, a/p. Per the §17.16.4.1 example table the
+    // Meridiem: AM/PM, am/pm, A/P, a/p. Word treats the whole item, slash
+    // included, as one. Per the §17.16.4.1 example table the
     // emitted meridiem is ALWAYS uppercase regardless of the picture's case
     // (`… h:mm am/pm` → "5:28 PM"). Matched here (not as a single-letter run)
     // because it spans a "/" between two tokens.

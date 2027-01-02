@@ -18,9 +18,9 @@ import type { RenderPageOptions } from './types';
 import type { DocxTextRunInfo } from './renderer';
 import { buildDocxTextLayer } from './text-layer';
 import { buildDocxHighlightLayer, type DocxHighlightMatch } from './find-highlight-layer';
-import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
+import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
 import { DocxFindController, type DocxFindSession, type DocxMatchLocation } from './find';
-import { openExternalHyperlink, PT_TO_PX, nextZoomStep, prevZoomStep, clampScale, fitScale, defaultDpr, copyFindQuery, normalizeFindQuery } from '@silurus/ooxml-core';
+import { openExternalHyperlink, PT_TO_PX, nextZoomStep, prevZoomStep, clampScale, fitScale, defaultDpr } from '@silurus/ooxml-core';
 import type { FindHighlightColors, HyperlinkTarget, FindMatch, FindMatchesOptions, FindQuery, FindSession, OoxmlResourceMetrics, ViewerContextMenuEvent, ZoomableViewer } from '@silurus/ooxml-core';
 import {
   CallerCanvasMount,
@@ -613,17 +613,21 @@ export class DocxViewer implements ZoomableViewer {
     query = copyFindQuery(query);
     opts = { ...opts };
     // Preserve the established synchronous empty-query cancellation contract.
+    if (normalizeFindQuery(query).length === 0) {
+      session.clear();
+      this._redrawHighlights();
+      return [];
+    }
     // A real full-document search must wait for authoritative pagination or its
     // result would silently describe only the opening prefix.
-    if (normalizeFindQuery(query).length > 0 && !doc.layoutComplete) {
+    if (!doc.layoutComplete) {
       await this._errorRouter.ownBackgroundLifecycle(() => session.orDisposed(doc.waitUntilLayoutComplete()));
-      if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) {
-        return [];
-      }
+      if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) return [];
     }
     const matches = await this._errorRouter.ownAwaitable(
       () => session.find(query, opts),
     );
+    if (this._destroyed || this._doc !== doc || !session.isCurrent(request)) return [];
     // Redraw the current page's highlights (matches on it become visible without
     // navigating). Cheap DOM geometry — no page re-render.
     this._redrawHighlights();

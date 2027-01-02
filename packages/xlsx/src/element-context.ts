@@ -2,20 +2,18 @@ import {
   boundedChartContextText,
   MAX_CHART_CONTEXT_TEXT_CHARACTERS,
 } from '@silurus/ooxml-core/internal/chart-context';
-import { CONNECTOR_PRESETS, createAuxCanvas } from '@silurus/ooxml-core';
+import { createAuxCanvas } from '@silurus/ooxml-core';
 import type {
-  ChartAnchor,
-  ImageAnchor,
-  ShapeAnchor,
   ShapeInfo,
   ViewportRange,
   Worksheet,
 } from './types.js';
 import { HEADER_H, HEADER_W, getGridGeometryForWorksheet } from './renderer.js';
-import { hitSpreadsheetShapeStroke } from './render/shape.js';
+import { hitSpreadsheetShape } from './render/shape.js';
 import { sheetAnchoredRectX } from './render/sheet-position.js';
 import type { CellAnchorSizeFacts } from './internal/cell-anchor-geometry.js';
 import { resolveWorksheetAnchorRect } from './internal/initial-anchor-sizes.js';
+import { drawingsInPaintOrder, type AnchoredDrawing } from './internal/drawing-order.js';
 import { drawingPanes, type DrawingPane } from './internal/drawing-panes.js';
 import { inverseImageTransformPoint, rotatedImageBounds } from './internal/image-anchor-transform.js';
 import type { GridAxisGeometry } from './internal/grid-axis-geometry.js';
@@ -279,103 +277,87 @@ function baseContext(
   };
 }
 
+type DrawingOf<Kind extends AnchoredDrawing['kind']> = Extract<AnchoredDrawing, { kind: Kind }>;
+
 function hitChart(
   worksheet: Worksheet,
   sheetIndex: number,
+  { index, anchor }: DrawingOf<'chart'>,
   point: Readonly<{ x: number; y: number }>,
   context: AnchoredRectContext,
   maxTextCharacters: number,
 ): XlsxElementContext | null {
-  for (let index = worksheet.charts.length - 1; index >= 0; index--) {
-    const anchor: ChartAnchor = worksheet.charts[index];
-    const rect = anchoredCanvasRect(anchor, context);
-    if (!rect || !intersectsClip(rect, context) || !pointInRect(point, rect)) continue;
-    const bounded = boundedChartContextText(anchor.chart, maxTextCharacters);
-    return {
-      ...baseContext(
-        worksheet, sheetIndex, 'chart', index, anchor,
-        bounded.text, bounded.truncated, bounded.maxTextCharacters,
-      ),
-      seriesCount: anchor.chart.series.length,
-    };
-  }
-  return null;
+  const rect = anchoredCanvasRect(anchor, context);
+  if (!rect || !intersectsClip(rect, context) || !pointInRect(point, rect)) return null;
+  const bounded = boundedChartContextText(anchor.chart, maxTextCharacters);
+  return {
+    ...baseContext(
+      worksheet, sheetIndex, 'chart', index, anchor,
+      bounded.text, bounded.truncated, bounded.maxTextCharacters,
+    ),
+    seriesCount: anchor.chart.series.length,
+  };
 }
 
-let strokeHitContext: CanvasRenderingContext2D | undefined;
+let hitContext: CanvasRenderingContext2D | undefined;
 
 function hitShape(
   worksheet: Worksheet,
   sheetIndex: number,
+  { index, anchor, shapeIndex, shape }: DrawingOf<'shape'>,
   point: Readonly<{ x: number; y: number }>,
   context: AnchoredRectContext,
   maxTextCharacters: number,
 ): XlsxElementContext | null {
-  const groups = worksheet.shapeGroups ?? [];
-  for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex--) {
-    const anchor: ShapeAnchor = groups[groupIndex];
-    const rect = anchoredCanvasRect(anchor, context, true);
-    if (!rect) continue;
-    for (let shapeIndex = anchor.shapes.length - 1; shapeIndex >= 0; shapeIndex--) {
-      const shape = anchor.shapes[shapeIndex];
-      const shapeRect = {
-        x: rect.x + shape.x * rect.width,
-        y: rect.y + shape.y * rect.height,
-        width: shape.w * rect.width,
-        height: shape.h * rect.height,
-      };
-      const local = inverseImageTransformPoint(point, shapeRect, shape.rot, shape.flipH, shape.flipV);
-      const geom = shape.geom;
-      const name = geom.type === 'preset' ? geom.name.toLowerCase() : '';
-      if (shape.isConnector || CONNECTOR_PRESETS.has(name) || name === 'lineinv') {
-        if (!shape.strokeColor || !(shape.strokeWidth > 0)) continue;
-        strokeHitContext ??= (createAuxCanvas(1, 1)?.getContext('2d') ?? undefined) as CanvasRenderingContext2D | undefined;
-        const hit = strokeHitContext
-          ? hitSpreadsheetShapeStroke(
-            strokeHitContext, shape, shapeRect.width, shapeRect.height, context.scale,
-            local.x - shapeRect.x, local.y - shapeRect.y,
-          )
-          : pointInRect(local, shapeRect);
-        if (!hit) continue;
-      } else if (rect.width === 0 || rect.height === 0 || !pointInRect(local, shapeRect)) continue;
-      const bounded = shapeText(shape, maxTextCharacters);
-      return {
-        ...baseContext(
-          worksheet, sheetIndex, 'shape', groupIndex, anchor,
-          bounded.text, bounded.truncated, maxTextCharacters,
-        ),
-        shapeIndex,
-        shapeCount: anchor.shapes.length,
-        ...(shape.geom.type === 'image' ? { mimeType: shape.geom.mimeType } : {}),
-      };
-    }
-  }
-  return null;
+  const rect = anchoredCanvasRect(anchor, context, true);
+  if (!rect) return null;
+  const shapeRect = {
+    x: rect.x + shape.x * rect.width,
+    y: rect.y + shape.y * rect.height,
+    width: shape.w * rect.width,
+    height: shape.h * rect.height,
+  };
+  const local = inverseImageTransformPoint(point, shapeRect, shape.rot, shape.flipH, shape.flipV);
+  hitContext ??= (createAuxCanvas(1, 1)?.getContext('2d') ?? undefined) as CanvasRenderingContext2D | undefined;
+  const hit = hitContext
+    ? hitSpreadsheetShape(
+      hitContext, shape, shapeRect.width, shapeRect.height, context.scale,
+      local.x - shapeRect.x, local.y - shapeRect.y,
+    )
+    : pointInRect(local, shapeRect);
+  if (!hit) return null;
+  const bounded = shapeText(shape, maxTextCharacters);
+  return {
+    ...baseContext(
+      worksheet, sheetIndex, 'shape', index, anchor,
+      bounded.text, bounded.truncated, maxTextCharacters,
+    ),
+    shapeIndex,
+    shapeCount: anchor.shapes.length,
+    ...(shape.geom.type === 'image' ? { mimeType: shape.geom.mimeType } : {}),
+  };
 }
 
 function hitImage(
   worksheet: Worksheet,
   sheetIndex: number,
+  { index, anchor }: DrawingOf<'image'>,
   point: Readonly<{ x: number; y: number }>,
   context: AnchoredRectContext,
   maxTextCharacters: number,
 ): XlsxElementContext | null {
-  for (let index = worksheet.images.length - 1; index >= 0; index--) {
-    const anchor: ImageAnchor = worksheet.images[index];
-    const rect = anchoredCanvasRect(anchor, context);
-    if (!rect) continue;
-    const bounds = rotatedImageBounds(rect, anchor.rotation);
-    if (!intersectsClip(bounds, context)) continue;
-    const local = inverseImageTransformPoint(
-      point, rect, anchor.rotation, anchor.flipH, anchor.flipV,
-    );
-    if (!pointInRect(local, rect)) continue;
-    return {
-      ...baseContext(worksheet, sheetIndex, 'image', index, anchor, undefined, false, maxTextCharacters),
-      mimeType: anchor.svgImagePath ? 'image/svg+xml' : anchor.mimeType,
-    };
-  }
-  return null;
+  const rect = anchoredCanvasRect(anchor, context);
+  if (!rect) return null;
+  const bounds = rotatedImageBounds(rect, anchor.rotation);
+  if (!intersectsClip(bounds, context)) return null;
+  const local = inverseImageTransformPoint(
+    point, rect, anchor.rotation, anchor.flipH, anchor.flipV,
+  );
+  if (!pointInRect(local, rect)) return null;
+  return {
+    ...baseContext(worksheet, sheetIndex, 'image', index, anchor, undefined, false, maxTextCharacters),
+    mimeType: anchor.svgImagePath ? 'image/svg+xml' : anchor.mimeType,
+  };
 }
 
 /** Hit-test only on demand (normally pointerup): no per-frame spatial index. */
@@ -396,13 +378,17 @@ export function hitTestXlsxElementContext(
     MAX_CHART_CONTEXT_TEXT_CHARACTERS,
     Math.floor(requestedMaxTextCharacters),
   );
+  const topDown = drawingsInPaintOrder(worksheet).reverse();
   for (const context of anchoredContextsForViewport(worksheet, viewport)) {
     if (!pointInClip(point, context)) continue;
-    // Matches renderer paint order: images, shape groups, then charts.
-    const hit = hitChart(worksheet, sheetIndex, point, context, maxTextCharacters)
-      ?? hitShape(worksheet, sheetIndex, point, context, maxTextCharacters)
-      ?? hitImage(worksheet, sheetIndex, point, context, maxTextCharacters);
-    if (hit) return hit;
+    for (const drawing of topDown) {
+      const hit = drawing.kind === 'chart'
+        ? hitChart(worksheet, sheetIndex, drawing, point, context, maxTextCharacters)
+        : drawing.kind === 'shape'
+          ? hitShape(worksheet, sheetIndex, drawing, point, context, maxTextCharacters)
+          : hitImage(worksheet, sheetIndex, drawing, point, context, maxTextCharacters);
+      if (hit) return hit;
+    }
   }
   return null;
 }

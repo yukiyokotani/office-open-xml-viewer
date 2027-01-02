@@ -861,3 +861,9 @@ it('lets the code of the file win over the built-in, and a differential id witho
   expect(formatCellValue(numCell(2), authored)).toBe('2.0 EUR');
   expect(formatCellValue(numCell(2), authored, { numFmtId: 7, formatCode: '' })).toBe('$2.00 ');
 });
+
+it('repeats a long text no further than a cell can hold', () => {
+  const cell = { ...numCell(0), value: { type: 'text', text: 'x'.repeat(20_000) } } as Cell;
+  expect(formatCellValue(cell, styles('@@'))).toBe('x'.repeat(40_000));
+  expect(formatCellValue(cell, styles('@'.repeat(500)))).toBe('x'.repeat(40_000));
+});

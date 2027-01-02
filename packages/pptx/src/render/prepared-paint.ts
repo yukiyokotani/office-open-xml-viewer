@@ -1,7 +1,5 @@
 /** The two phases of a slide element with images: resolve first, then paint without yielding. */
 
-// ===== Element renderers =====
-
 /**
  * One slide-paint step whose asynchronous inputs (decoded images, posters) are
  * already resolved, so `paint` issues its canvas calls synchronously.

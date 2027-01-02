@@ -1481,6 +1481,9 @@ export type WorkerRequest =
    *  retained at parse time. Twin of pptx/docx `extractImage`; xlsx uses the
    *  `type` discriminant. */
   | { type: 'extractImage'; id: number; path: string }
+  /** The cells of other sheets that formulas need (formula-cells.ts). Answered
+   *  with bytes, as `extractImage` is. */
+  | { type: 'readFormulaCells'; id: number; request: import('./formula-cells.js').FormulaCellsRequest }
   | { type: 'resourceUsage'; id: number }
   /** Project the retained archive to GitHub-flavoured markdown
    *  (`XlsxArchive.to_markdown`, the handle already opened at `parse` — no

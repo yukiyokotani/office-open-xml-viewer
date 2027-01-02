@@ -143,7 +143,7 @@ function boxBlurPass(
       const row = y * w;
       // Seed the window [−r, r]: indices < 0 contribute 0 (zero padding).
       let acc = 0;
-      for (let k = 0; k <= r; k++) if (k < w) acc += src[row + k];
+      for (let k = 0; k <= Math.min(r, w - 1); k++) acc += src[row + k];
       for (let x = 0; x < w; x++) {
         dst[row + x] = acc * norm;
         const ai = x + r + 1;
@@ -155,7 +155,7 @@ function boxBlurPass(
   } else {
     for (let x = 0; x < w; x++) {
       let acc = 0;
-      for (let k = 0; k <= r; k++) if (k < h) acc += src[k * w + x];
+      for (let k = 0; k <= Math.min(r, h - 1); k++) acc += src[k * w + x];
       for (let y = 0; y < h; y++) {
         dst[y * w + x] = acc * norm;
         const ai = y + r + 1;
@@ -559,27 +559,44 @@ export function applyExtrusion(
   const srcA = new Uint8ClampedArray(w * h);
   for (let i = 0; i < w * h; i++) srcA[i] = px[i * 4 + 3];
 
+  // The wall is every transparent pixel that one step of the sweep covers. The
+  // silhouette moves by whole spans of its rows, so a deep extrusion costs its
+  // depth times those spans, not times every pixel. Rounding around 4096 absorbs
+  // the float noise of a half pixel, as rounding a pixel coordinate does.
   const steps = Math.max(1, Math.ceil(len));
-  const [r, g, b] = input.rgb;
+  const spans: number[][] = []; // start, end, … of the covered pixels per row
   for (let y = 0; y < h; y++) {
+    const row: number[] = [];
     for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (srcA[i] > 0) continue; // covered by the front face — wall hidden.
-      // Walk back toward the front face along the depth vector; if any sample
-      // along the sweep lands on the front silhouette, this pixel is side wall.
-      // Coords are region-local (the walk stays in-region — see the note above).
-      let onWall = false;
-      for (let s = 1; s <= steps; s++) {
-        const t = s / steps;
-        const sx = Math.round(x - dx * t);
-        const sy = Math.round(y - dy * t);
-        if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
-        if (srcA[sy * w + sx] > 0) {
-          onWall = true;
-          break;
+      const covered = srcA[y * w + x] > 0;
+      if (covered !== (row.length % 2 === 1)) row.push(x);
+    }
+    if (row.length % 2 === 1) row.push(w);
+    spans.push(row);
+  }
+  const [r, g, b] = input.rgb;
+  const edges = new Int32Array(w + 1); // +1 where a span starts, -1 past its end
+  for (let y = 0; y < h; y++) {
+    edges.fill(0);
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const moveX = Math.round(4096 - dx * t) - 4096;
+      const row = spans[y + Math.round(4096 - dy * t) - 4096];
+      if (!row) continue;
+      for (let k = 0; k < row.length; k += 2) {
+        const from = Math.max(0, row[k] - moveX);
+        const to = Math.min(w, row[k + 1] - moveX);
+        if (from < to) {
+          edges[from]++;
+          edges[to]--;
         }
       }
-      if (!onWall) continue;
+    }
+    let covering = 0;
+    for (let x = 0; x < w; x++) {
+      covering += edges[x];
+      const i = y * w + x;
+      if (covering === 0 || srcA[i] > 0) continue; // no wall, or behind the front face
       const o = i * 4;
       px[o] = r;
       px[o + 1] = g;

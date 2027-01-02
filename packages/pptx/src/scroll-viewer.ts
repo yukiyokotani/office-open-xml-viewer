@@ -1,4 +1,4 @@
-import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type FindQuery, type FindSession, copyFindQuery, normalizeFindQuery, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
+import { EMU_PER_PX, type FindMatch, type FindMatchesOptions, type FindQuery, type FindSession, type HyperlinkTarget, type OoxmlResourceMetrics, type ZoomableViewer, openExternalHyperlink } from '@silurus/ooxml-core';
 import { removedUseGoogleFonts } from '@silurus/ooxml-core/internal/font-sources';
 import { isBackwardSlideJump } from './slide-nav';
 import {
@@ -31,7 +31,7 @@ import { renderExtentsOf } from './table-hit-extents';
 import type { PptxScrollSlot as SlideSlot } from './scroll-slot';
 import { invalidatePptxRenderTarget, type PptxTextRunInfo } from './renderer';
 import { buildPptxTextLayer } from './text-layer';
-import { findSessionHandle } from '@silurus/ooxml-core/internal/find-controller';
+import { copyFindQuery, findSessionHandle, normalizeFindQuery } from '@silurus/ooxml-core/internal/find-controller';
 import { PptxFindController, type PptxFindSession, type PptxMatchLocation } from './find';
 import { buildPptxHighlightLayer } from './find-highlight-layer';
 import {
@@ -1342,12 +1342,11 @@ export class PptxScrollViewer implements ZoomableViewer {
     opts = { ...opts };
     if (normalizeFindQuery(query).length === 0) {
       // A progressive deck must clear existing highlights without waiting for
-      // slides that have not finished preparing. DOCX retains its layout wait.
+      // slides that have not finished preparing.
       session.clear();
       this._highlights.redrawAll();
       return [];
     }
-    session.engage();
     if (!presentation.layoutComplete) {
       await this._errorRouter.ownBackgroundLifecycle(
         () => session.orDisposed(presentation.waitUntilLayoutComplete()),

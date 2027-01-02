@@ -8,12 +8,19 @@ export interface DocxMatchLocation { page: number; }
  *  after the word it stands at (set by text-run-projection.ts). */
 type InternalDocxTextRunInfo = DocxTextRunInfo & { readonly __noteReference?: true };
 
-function sameParagraph(left: DocxTextRunInfo['source'], right: DocxTextRunInfo['source']): boolean {
-  return left === right || (left !== undefined && right !== undefined
-    && left.story === right.story
+/** Whether two paragraphs stand in the same text: the body, one cell, one text
+ * box, note, header or footer. The last step of a path is the paragraph's own
+ * place there. A run without a source (authored-locations.ts) can be anywhere. */
+function sameContainer(left: DocxTextRunInfo['source'], right: DocxTextRunInfo['source']): boolean {
+  return !left || !right || (left.story === right.story
     && left.storyInstance === right.storyInstance
     && left.path.length === right.path.length
-    && left.path.every((step, index) => step === right.path[index]));
+    && left.path.every((step, index) => index === left.path.length - 1 || step === right.path[index]));
+}
+
+function sameParagraph(left: DocxTextRunInfo['source'], right: DocxTextRunInfo['source']): boolean {
+  return left === right || (left !== undefined && right !== undefined
+    && sameContainer(left, right) && left.path.at(-1) === right.path.at(-1));
 }
 
 /** From the start of `before` to the start of `after`: along the line, which
@@ -30,12 +37,17 @@ function lineOffset(before: DocxTextRunInfo, after: DocxTextRunInfo): { along: n
 /** Whether a word may run from one run into the next. The index joins a page's
  * runs without a separator, so a paragraph end, a tab, an inline object, a
  * list label (text of no source run), a note's number and a manual line break
- * between them each end a word here. A word that layout wrapped or hyphenated
- * goes on: both of its parts come from one source run. */
+ * between them each end a word here. A word that layout wrapped goes on: both of
+ * its parts come from one source run or from two that follow each other, where
+ * a manual break is a source run between them. (An authored soft hyphen or a
+ * hidden deletion is one too, so a word wrapped right there ends.) So does one
+ * that a paragraph without an end of its own (a deleted paragraph mark, a
+ * dropped capital) shares with the paragraph it abuts on the line. */
 function runsAdjoin(runs: InternalDocxTextRunInfo[], left: number, right: number): boolean {
   const before = runs[left];
   const after = runs[right];
-  if (before.__noteReference || after.__noteReference || !sameParagraph(before.source, after.source)
+  const paragraph = sameParagraph(before.source, after.source);
+  if (before.__noteReference || after.__noteReference || (!paragraph && !sameContainer(before.source, after.source))
     || (before.sourceRunIndex === undefined) !== (after.sourceRunIndex === undefined)) return false;
   for (let between = left + 1; between < right; between++) {
     if (runs[between].inlineContent !== undefined) return false;
@@ -49,7 +61,9 @@ function runsAdjoin(runs: InternalDocxTextRunInfo[], left: number, right: number
   // start of the earlier, if no space stands between their boxes.
   if (rtl !== (after.direction === 'rtl')) return false;
   if (rtl) return sameLine && along - before.w < 0.01 && !/\s$/u.test(after.text) && !/^\s/u.test(before.text);
-  return before.sourceRunIndex === after.sourceRunIndex || sameLine;
+  if (!paragraph) return sameLine && Math.abs(along - before.w) < 0.01;
+  return sameLine || before.sourceRunIndex === after.sourceRunIndex
+    || (before.sourceRunIndex ?? NaN) + 1 === after.sourceRunIndex;
 }
 
 /** The default session of a viewer, or one forked from it. */
@@ -58,16 +72,18 @@ export type DocxFindSession = UnitFindController<DocxTextRunInfo, DocxMatchLocat
 /** DOCX names each unit as a page; search state and cancellation live in core. */
 export class DocxFindController extends UnitFindController<DocxTextRunInfo, DocxMatchLocation> {
   constructor(count: () => number, collectRuns: (page: number) => Promise<DocxTextRunInfo[]>) {
-    // A match is text a reader can see (overlay-geometry.ts): every glyph
+    // The index joins all runs of a page, but a match stays within one text
+    // (PPTX has the same rule). It is text a reader can see (overlay-geometry.ts): every glyph
     // it paints lies, at least in part, inside its clips, and it paints one.
     // An occurrence that takes in a hidden character is none, so the hidden
     // character cannot take a visible one away from the occurrence a reader
     // sees beside it.
     super(count, collectRuns, (page) => ({ page }), (runs, slices) => {
       let seen = false;
-      for (const slice of slices) {
+      for (const [index, slice] of slices.entries()) {
         const run = runs[slice.runIndex];
         if (run === undefined) return false;
+        if (index > 0 && !sameContainer(runs[slices[index - 1].runIndex].source, run.source)) return false;
         if (run.clips === undefined) {
           seen = true;
           continue;

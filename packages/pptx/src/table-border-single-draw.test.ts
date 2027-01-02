@@ -1680,6 +1680,14 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     expect(verticalAt(strokes, 60)).toHaveLength(1);
   });
 
+  it('draws spans of billions of rows and columns as spans to the table edge', () => {
+    const spanning = (columns: number, rows: number) => render(tableOf([
+      [cell({ borderL: ln() }), cell({ gridSpan: columns, rowSpan: rows, borderR: ln(), borderB: ln() })],
+      [cell({ borderB: ln() }), cell({ hMerge: true, vMerge: true })],
+    ], [COL, COL]));
+    expect(spanning(2_147_483_600, 2_147_483_600)).toEqual(spanning(1, 2));
+  });
+
   it('rtl (§21.1.3.13): shared vertical gridline still drawn once with the winner', () => {
     // A right-to-left table places logical column 0 at the physical RIGHT. Two
     // cells, logical [a, b]: a is physically RIGHT (x=60..120), b physically LEFT
