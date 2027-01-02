@@ -145,6 +145,30 @@ describe('table rows over balanced columns', () => {
     }
   });
 
+  // Windows Word PDFs, modes 14 and 15: the paragraph after the table anchors
+  // it. Where that no longer starts on the page around the table, both go to
+  // the next page, and this one is laid out without the table.
+  it.each([[0, 0], [45, 1]])('takes a margin table along with its anchor (%d words before it in its column)', async (more, page) => {
+    const before = Array.from({ length: 10 }, (_, index) => words(index * 90, 90)).join('').replaceAll('w0', 'x0');
+    const { text, layout } = await lineStarts(before + (more > 0 ? words(900, more) : '')
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-6000"') + words(900 + more, 90) + sectionEnd(2), 'nextPage');
+    expect(layout.pages.slice(0, 2).map(({ layers }) => layers.body.filter((node) => node.kind === 'table').length))
+      .toEqual(page === 0 ? [1, 0] : [0, 1]);
+    expect(text.some(({ x }) => x > 156 && x < 158)).toBe(page === 0);
+  });
+
+  // Windows Word PDF, mode 15. The line that ends at the table's top stays.
+  it('wraps the text of a section above around a margin table placed from its anchor', async () => {
+    const { text, layout } = await lineStarts(words(0, 180) + sectionEnd(1) + words(180, 10)
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1920"') + words(190, 90));
+    const top = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds.yPt;
+    const starts = new Map<number, number>();
+    for (const { x, y } of text) starts.set(y, Math.min(x, starts.get(y) ?? x));
+    const beside = [...starts].filter(([, x]) => x > 156).map(([y]) => y - top);
+    expect(beside).toHaveLength(6);
+    expect(beside[0]).toBeCloseTo(0, 4);
+  });
+
   // Windows Word PDFs, mode 15: the margins are those of the table's section,
   // not of the one the page starts with.
   it('places a margin table from the margins of its own section and wraps there', async () => {

@@ -260,6 +260,9 @@ type PageEntryResume = Readonly<{ entryIndex: number }> & (
   | Readonly<{ kind: 'table'; cursor: BodyTableContinuationCursor | undefined }>
 );
 
+/** Far below any distance that layout tells apart, far above its rounding. */
+const TOUCHING_LINE_INSET_PT = 1e-6;
+
 /** A paragraph of the live page that the layout can be repeated from. */
 type FlowMark = Readonly<{
   /** Its top-level body index. */
@@ -2067,7 +2070,12 @@ function* paginateBodyPassSteps(
   const placedTables = pagePlacedTables(input);
   const pageTables = {
     page: -1,
-    pins: new Map<string, Readonly<{ sourceIndex: number; anchor: PinnedTextTable['anchor'] }>>(),
+    pins: new Map<string, Readonly<{
+      sourceIndex: number;
+      /** Placed from its anchor paragraph, which must start on the page too. */
+      withAnchor: boolean;
+      anchor: PinnedTextTable['anchor'];
+    }>>(),
     /** The pinned tables that this layout of the page placed. */
     reached: new Set<string>(),
     moved: new Set<string>(),
@@ -2116,7 +2124,7 @@ function* paginateBodyPassSteps(
       if (box.xPt >= at.xPt - FLOAT_OVERLAP_EPS && box.yPt >= at.yPt - FLOAT_OVERLAP_EPS
         && box.xPt + box.widthPt <= at.xPt + at.widthPt + FLOAT_OVERLAP_EPS
         && box.yPt + box.heightPt <= at.yPt + at.heightPt + FLOAT_OVERLAP_EPS
-        && (tables.moved.has(key) || sameRect(at, box))) return;
+        && (pinned.withAnchor || tables.moved.has(key) || sameRect(at, box))) return;
       if (tables.moved.has(key)) releasePageTable(key);
       tables.moved.add(key);
     } else {
@@ -2133,22 +2141,30 @@ function* paginateBodyPassSteps(
         && meets(earlier.flowBounds))) return;
     }
     if (textTables.page === state.flow.pageIndex) textTables.pins.delete(key);
+    // Text wraps on exact coordinates: a line that touches a table placed from
+    // its anchor but for rounding must not meet the pinned box.
+    const insetPt = node.sectionFlowOwnership === 'page' ? 0 : Math.min(TOUCHING_LINE_INSET_PT, box.heightPt / 2);
     tables.pins.set(key, Object.freeze({
       sourceIndex: table.path[0]!,
+      withAnchor: node.sectionFlowOwnership !== 'page',
       anchor: Object.freeze({
         kind: 'floating-table' as const,
         occurrenceId: bodyRootFloatingTablePlacementKey(table, state.flow.pageIndex, 0, 0),
         tableSource: table,
-        bounds: Object.freeze({ ...box }),
+        bounds: Object.freeze({ ...box, yPt: box.yPt + insetPt, heightPt: box.heightPt - 2 * insetPt }),
       }),
     }));
     throw new PinnedTablePageReplay();
   };
   /** Before the live page closes: releases the last pinned table that the flow
-   * did not reach on it. */
+   * did not reach on it, or whose anchor paragraph does not start on it. */
   const settlePageTablesBeforePageClose = (): void => {
     if (pageTables.page !== state.flow.pageIndex) return;
-    const last = [...pageTables.pins].filter(([key]) => !pageTables.reached.has(key))
+    const flowed = state.pages.at(-1)!.accumulator.paint.reduce((end, { layer, node }) => (
+      layer === 'body' && (node.kind === 'paragraph' || node.kind === 'table') && node.ordinaryFlow
+        ? Math.max(end, node.source.path[0]!) : end), -1);
+    const last = [...pageTables.pins]
+      .filter(([key, pin]) => !pageTables.reached.has(key) || (pin.withAnchor && flowed < pin.sourceIndex))
       .sort(([, left], [, right]) => right.sourceIndex - left.sourceIndex)[0];
     if (last) releasePageTable(last[0]);
   };
