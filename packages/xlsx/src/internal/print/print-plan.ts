@@ -2,6 +2,7 @@ import type { Cell, PageBreak, Row, Styles, Worksheet } from '../../types.js';
 import { GridGeometry, MAX_WORKSHEET_COL, MAX_WORKSHEET_ROW } from '../grid-geometry.js';
 import { rowHeightToPx } from '../grid-metrics.js';
 import { DotAxis } from './dot-axis.js';
+import { lastAtMost } from './last-at-most.js';
 import { DOTS_PER_INCH, paperOf, type PaperDots } from './paper.js';
 import { printNameRanges, type NamedRange, type Span } from './print-names.js';
 import { usedRange } from './used-range.js';
@@ -93,9 +94,9 @@ export function printDigitWidth(advance: number, points: number): number {
 }
 
 /** Preliminary: a height prints larger or smaller than on the screen by the ratio
- *  of the default rows. */
+ *  of the default rows. Less than 7/8 of a dot is dropped. */
 function rowDots(points: number, metrics: PrintMetrics): number {
-  return Math.round((points * DOTS_PER_INCH * metrics.printDefaultRow) / (72 * metrics.screenDefaultRow));
+  return Math.floor((points * DOTS_PER_INCH * metrics.printDefaultRow) / (72 * metrics.screenDefaultRow) + 1 / 8);
 }
 
 const atScale = (dots: number, scale: number): number => Math.round((dots * scale) / 100);
@@ -167,14 +168,26 @@ export function planPrint(worksheet: Worksheet, styles: Styles, metrics: PrintMe
   const colAxis = colDots.map((dots) => atScale(dots, scale));
   const rowAxis = rowDotsAxis.map((dots) => atScale(dots, scale));
   // A fitted direction has no manual breaks.
-  const rowBreaks = fits && allowedRows !== 0 ? [] : settings.rowBreaks ?? [];
-  const colBreaks = fits && allowedCols !== 0 ? [] : settings.colBreaks ?? [];
+  const rowBreaks = manualBreaks(fits && allowedRows !== 0 ? [] : settings.rowBreaks, MAX_WORKSHEET_COL);
+  const colBreaks = manualBreaks(fits && allowedCols !== 0 ? [] : settings.colBreaks, MAX_WORKSHEET_ROW);
+  // Areas often share their rows or columns, and then the slices of them.
+  const rowSlices = new Map<string, readonly number[]>();
+  const colSlices = new Map<string, readonly number[]>();
+  const slices = (
+    known: Map<string, readonly number[]>, axis: DotAxis, range: Span, cross: Span,
+    breaks: ManualBreaks, titles: Span | undefined, room: number,
+  ): readonly number[] => {
+    const key = [range.first, range.last, room, ...(breaks.partial ? [cross.first, cross.last] : [])].join();
+    let starts = known.get(key);
+    if (!starts) known.set(key, starts = sliceStarts(axis, segments(range, cross, breaks), titles, room));
+    return starts;
+  };
   const ranges: PrintRange[] = [];
   let pageCount = 0;
   for (const { rows, cols } of wanted) {
     const heading = headingWidth(rows, scale);
-    const rowStarts = sliceStarts(rowAxis, segments(rows, cols, rowBreaks), titleRows, rowRoom(height) - headingHeight(scale));
-    const colStarts = sliceStarts(colAxis, segments(cols, rows, colBreaks), titleCols, columnRoom(width) - heading);
+    const rowStarts = slices(rowSlices, rowAxis, rows, cols, rowBreaks, titleRows, rowRoom(height) - headingHeight(scale));
+    const colStarts = slices(colSlices, colAxis, cols, rows, colBreaks, titleCols, columnRoom(width) - heading);
     ranges.push({ rows, cols, rowStarts, colStarts, pagesBefore: pageCount, headingWidth: heading });
     pageCount += rowStarts.length * colStarts.length;
   }
@@ -194,9 +207,8 @@ export function planPrint(worksheet: Worksheet, styles: Styles, metrics: PrintMe
 
 /** What stands on a page of the plan, counted from 0. */
 export function printPage(plan: PrintPlan, page: number): PrintPage {
-  const range = plan.ranges.find(({ pagesBefore, rowStarts, colStarts }) =>
-    pagesBefore <= page && page < pagesBefore + rowStarts.length * colStarts.length);
-  if (!range || !Number.isInteger(page)) throw new RangeError(`The plan has no page ${page}`);
+  if (!Number.isInteger(page) || page < 0 || page >= plan.pageCount) throw new RangeError(`The plan has no page ${page}`);
+  const range = plan.ranges[lastAtMost(plan.ranges, page, ({ pagesBefore }) => pagesBefore)];
   const index = page - range.pagesBefore;
   const perLine = plan.overThenDown ? range.colStarts.length : range.rowStarts.length;
   const [line, place] = [Math.floor(index / perLine), index % perLine];
@@ -238,34 +250,51 @@ function titlesBefore(titles: Span | undefined, first: number): Span | undefined
     ? { first: titles.first, last: Math.min(titles.last, first - 1) } : undefined;
 }
 
+interface ManualBreaks {
+  readonly sorted: readonly PageBreak[];
+  /** Whether one of them may not reach across the whole sheet. */
+  readonly partial: boolean;
+}
+
+function manualBreaks(breaks: readonly PageBreak[] = [], lastAcross: number): ManualBreaks {
+  const sorted = breaks.filter(({ man }) => man === true).sort((a, b) => a.id - b.id);
+  return { sorted, partial: sorted.some(({ min = 0, max = 0 }) => min > 0 || max < lastAcross - 1) };
+}
+
 /** The parts of a range between its manual breaks. `cross` is the other direction
  *  of the range: a break whose span does not touch it does not count. */
-function segments(range: Span, cross: Span, breaks: readonly PageBreak[]): Span[] {
-  const ends = breaks
-    .filter(({ id, min = 0, max = 0, man }) => man === true
-      && id >= range.first && id < range.last && min + 1 <= cross.last && max + 1 >= cross.first)
-    .map(({ id }) => id)
-    .sort((a, b) => a - b);
+function segments(range: Span, cross: Span, { sorted }: ManualBreaks): Span[] {
   const parts: Span[] = [];
   let first = range.first;
-  for (const last of [...ends, range.last]) {
-    if (last < first) continue;
-    parts.push({ first, last });
-    first = last + 1;
+  for (let at = lastAtMost(sorted, range.first - 1, ({ id }) => id, -1) + 1; sorted[at]?.id < range.last; at++) {
+    const { id, min = 0, max = 0 } = sorted[at];
+    if (id < first || min + 1 > cross.last || max + 1 < cross.first) continue;
+    parts.push({ first, last: id });
+    first = id + 1;
   }
+  parts.push({ first, last: range.last });
   return parts;
 }
 
+/** Preliminary: whether a part with nothing but hidden rows or columns prints, as a
+ *  blank page. One between two manual breaks does, one at an end of the range does
+ *  not, and neither does any part of a range that is hidden as a whole. */
+function printsHidden(axis: DotAxis, parts: readonly Span[], index: number): boolean {
+  return index > 0 && index < parts.length - 1
+    && axis.offsetOf(parts[parts.length - 1].last + 1) > axis.offsetOf(parts[0].first);
+}
+
 /** First row or column of each page. A page takes what fits beside its titles,
- *  and at least one that is not hidden. A part with nothing but hidden ones gets
- *  no page. Stops once there are more than `enough` pages. */
+ *  and at least one that is not hidden. Stops once there are more than `enough`
+ *  pages. */
 function sliceStarts(
   axis: DotAxis, parts: readonly Span[], titles: Span | undefined, room: number, enough = Infinity,
 ): number[] {
   const starts: number[] = [];
-  for (const part of parts) {
+  for (const [index, part] of parts.entries()) {
     const end = axis.offsetOf(part.last + 1);
     let first = part.first;
+    if (axis.offsetOf(first) === end && printsHidden(axis, parts, index)) starts.push(first);
     while (first <= part.last && axis.offsetOf(first) < end) {
       starts.push(first);
       if (starts.length > enough) return starts;

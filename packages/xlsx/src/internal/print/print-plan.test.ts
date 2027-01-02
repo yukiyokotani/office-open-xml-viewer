@@ -95,6 +95,12 @@ describe('sizes', () => {
     // 30, 20, 15 (default), 0 (hidden) and 15 pt, times 600 / 72 * 0.96
     expect([1, 2, 3, 4, 5].map((row) => rowAxis.sizeOf(row))).toEqual([240, 160, 120, 0, 120]);
   });
+  it('drops less than 7/8 of a dot of a height', () => {
+    // 8 dots a point: 144, 192 and 240 dots, less 1/10, 1/8 and 1/5 of a dot.
+    const height = (points: number) =>
+      plan(sheet(1, 1, { rowHeights: { 1: points } }), { printDefaultRow: 14.4 }).rowAxis.sizeOf(1);
+    expect([18 - 0.1 / 8, 24 - 0.125 / 8, 30 - 0.2 / 8].map(height)).toEqual([144, 192, 239]);
+  });
   it('rounds each row and column by itself at a scale', () => {
     const { rowAxis, colAxis, rowAxis: { offsetOf } } = plan(sheet(1, 1, withSettings({ pageSetup: { paperSize: 9, scale: 50 } })));
     expect([colAxis.sizeOf(1), rowAxis.sizeOf(1), offsetOf.call(rowAxis, 11)]).toEqual([215, 63, 630]);
@@ -185,6 +191,25 @@ describe('manual breaks', () => {
   it('ignores breaks that are automatic, repeated, outside or at the end', () => {
     const rowBreaks = [{ id: 20, min: 0, max: 16383 }, { id: 30, ...all }, { id: 30, ...all }, { id: 100, ...all }, { id: 200, ...all }];
     expect(broken({ rowBreaks })[0]).toEqual([1, 31, 79]);
+  });
+  it('prints a blank page for hidden rows between two breaks', () => {
+    const hidden = (first: number, last: number) =>
+      ({ rowHeights: Object.fromEntries(Array.from({ length: last - first + 1 }, (_, i) => [first + i, 0])) });
+    const at = (ids: number[], rows: Partial<Worksheet>) =>
+      broken({ rowBreaks: ids.map((id) => ({ id, ...all })) }, rows)[0];
+    expect(at([20, 40], hidden(21, 40))).toEqual([1, 21, 41, 89]);
+    const result = plan(sheet(60, 1, {
+      ...withSettings({ rowBreaks: [20, 40].map((id) => ({ id, ...all })) }), ...hidden(21, 40),
+    }));
+    expect(printPage(result, 1)).toMatchObject({ rows: { first: 21, last: 40 }, height: 0 });
+    // A break among hidden rows breaks at the next row that shows.
+    expect(at([30], hidden(21, 40))).toEqual([1, 31, 89]);
+    // Hidden ones at an end of the range, or in a range without any other.
+    const ends = { rowHeights: { ...hidden(1, 5).rowHeights, ...hidden(96, 100).rowHeights } };
+    expect(at([5, 95], ends)).toEqual([6, 54]);
+    expect(at([20, 40], hidden(1, 100))).toEqual([]);
+    const colBreaks = [1, 2].map((id) => ({ id, max: 1048575, man: true }));
+    expect(broken({ colBreaks }, { colWidths: { 2: 0 } })[1]).toEqual([1, 2, 3]);
   });
   it('counts a break whose span touches the range', () => {
     const at = (min: number, max: number) =>
@@ -410,7 +435,7 @@ describe('against a plain count, row by row', () => {
         ...names(undefined, titles ? `S!$1:$${titles}` : undefined),
       };
       const at = (scale: number) =>
-        points.map((height) => Math.round((Math.round((height * 600) / 72) * scale) / 100));
+        points.map((height) => Math.round((Math.floor((height * 600) / 72 + 1 / 8) * scale) / 100));
       expect(plan(sheet(count, 1, more)).ranges[0].rowStarts).toEqual(plainStarts(at(100), titles));
       let scale = 100;
       while (scale > 10 && plainStarts(at(scale), titles).length > allowed) scale--;
@@ -436,6 +461,13 @@ describe('cost', () => {
     expect(printPage(result, result.pageCount - 1)).toMatchObject({
       rows: { first: 1048561, last: 1048576 }, cols: { first: 16381, last: 16384 },
     });
+  });
+  it('keeps one list of slices for areas that share their rows', () => {
+    const colBreaks = [{ id: 1, min: 0, max: 99, man: true }];
+    const areas = names('S!$A$1:$C$200,S!$D$1:$F$200,S!$A$101:$C$300');
+    const { ranges } = plan(sheet(1, 1, { ...withSettings({ colBreaks }), ...areas }));
+    expect(ranges[1].rowStarts).toBe(ranges[0].rowStarts);
+    expect(ranges.map(({ colStarts }) => colStarts)).toEqual([[1, 2], [4], [1]]);
   });
   it('adds up stated and default sizes', () => {
     const axis = DotAxis.of(1048576, 2, Array.from({ length: 1000 }, (_, i) => [i + 1, 3] as const));

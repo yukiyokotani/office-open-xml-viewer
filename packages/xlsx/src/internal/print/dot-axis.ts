@@ -1,3 +1,5 @@
+import { lastAtMost } from './last-at-most.js';
+
 /** Sizes of the rows or columns of a sheet, as runs of equal size. The cost
  *  follows the rows that the sheet states, not the 1,048,576 that it has. */
 export class DotAxis {
@@ -71,16 +73,4 @@ export class DotAxis {
     const whole = Math.floor((offset - this.offsets[run]) / this.sizes[run]);
     return Math.min(end, this.starts[run] + whole) - 1;
   }
-}
-
-/** Position of the last of ascending values that is not above `value`. */
-function lastAtMost(values: readonly number[], value: number): number {
-  let low = 0;
-  let high = values.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (values[middle] <= value) low = middle + 1;
-    else high = middle;
-  }
-  return Math.max(0, low - 1);
 }
