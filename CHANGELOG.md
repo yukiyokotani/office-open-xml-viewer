@@ -12,6 +12,24 @@ the corresponding minor release.
 - **Ids from the file:** `docId` on `DocxDocument` and its model is the
   `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
   `p:sldId` id, which stays with the slide when the deck is reordered.
+- **PDF files from Node:** `toPdf()` on the DOCX and PPTX sessions of
+  `@silurus/ooxml/node` writes a PDF file whose text can be selected and searched.
+  It needs `skia-canvas` 4. DOC, PPT, ODT and ODP files work through their add-ons;
+  there is no PDF output for XLSX. The README lists the limits.
+- **Find several terms:** `findText()` of all six viewers also takes a list of
+  terms. Each can have its own highlight color, `caseSensitive` and `wholeWord`.
+  `wholeWord: true` skips matches inside a longer word.
+- **Several searches at once:** `createFindSession()` adds a search with its own
+  matches, highlights and position beside `findText()`.
+- **Excel conditional formats:** formulas can name other sheets, and tables or their
+  columns through defined names. More functions are evaluated, among them
+  `INDIRECT`, `OFFSET`, `SUBTOTAL`, `TEXT` and `XLOOKUP` (exact match), and so are
+  the formula rules that Excel 2010 and later store in an extension of the worksheet.
+  The README lists what is not evaluated.
+- **`skia-canvas` 4 in Node:** the project now tests with version 4 and advises it,
+  with `gpu: false`. Version 2 still works. Version 4 measures
+  and draws text and effects as a browser does, so lines can break elsewhere, and images
+  that your tests compare to the pixel need renewing. The README has the steps.
 
 ### Changes to check when upgrading
 
