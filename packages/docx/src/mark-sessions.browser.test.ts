@@ -132,6 +132,60 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     expect(worker).toEqual(main);
   }, 60_000);
 
+  it('marks parts of text of both directions where a browser sets them', async () => {
+    const lines: [text: string, rtl: boolean, parts: string[]][] = [
+      ['\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd Microsoft Office tools 2024 \u05d8\u05d5\u05d1', true,
+        ['\u05e9', '\u05d5\u05dd', '\u05e2\u05d5\u05dc', 'Microsoft', 'tools', '2024', 'ols 20', '\u05d8', '\u05d5\u05d1', '\u05dc\u05dd Micro']],
+      ['\u05de\u05d7\u05d9\u05e8 1,234.56 (\u05d1\u05e2\u05e8\u05da) 7-8!', true, ['1,234', '234.56', '(', '\u05d1\u05e2', ')', '7-8', '!']],
+      ['\u0645\u0631\u062d\u0628\u0627 \u0627\u0644\u0639\u0627\u0644\u0645 Word 2024', true, ['\u0627\u0644\u0639\u0627\u0644\u0645', 'Word', '2024']],
+      ['say \u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd one 12 \u05d8\u05d5\u05d1 end', false, ['say', '\u05e9\u05dc', '\u05dd \u05e2', 'one', '12', '\u05d5\u05d1', 'end']],
+    ];
+    const bytes = specimen(lines.map(([text, rtl], index) => para(`0000000${index + 1}`, text, rtl ? '<w:bidi/>' : '')
+      .replace('<w:r>', `<w:r><w:rPr>${rtl ? '<w:rtl/>' : ''}<w:sz w:val="14"/><w:szCs w:val="14"/></w:rPr>`)).join(''));
+    for (const mode of ['main', 'worker'] as const) {
+      const results = await page.evaluate(async ({ mode, bytes, lines }) => {
+        const api = (window as unknown as { marksTest: Viewers }).marksTest;
+        const host = document.getElementById('host') as HTMLDivElement;
+        host.replaceChildren();
+        const canvas = document.createElement('canvas');
+        host.append(canvas);
+        const viewer = new api.DocxViewer(canvas, { mode, width: 960 });
+        await viewer.load(new Uint8Array(bytes).buffer);
+        const session = viewer.createMarkSession();
+        const { _find: find } = viewer as unknown as { _find: import('./find').DocxFindController };
+        const out: { part: string; status: string; off: number }[] = [];
+        for (const [index, [text, rtl, parts]] of lines.entries()) {
+          const shown = await session.show(parts.map((part) => ({ paragraphId: `0000000${index + 1}`, quote: { text: part, occurrence: 0 } })));
+          const runs = find.pageRuns(0)!.filter(({ paragraphId }) => paragraphId === `0000000${index + 1}`);
+          const left = canvas.getBoundingClientRect().x + Math.min(...runs.map((run) => run.x));
+          const line = document.createElement('div');
+          line.textContent = text;
+          line.style.cssText = 'position:absolute;top:0;left:0;white-space:pre';
+          line.style.font = runs[0].font;
+          line.dir = rtl ? 'rtl' : 'ltr';
+          document.body.append(line);
+          for (const [at, part] of parts.entries()) {
+            const range = document.createRange();
+            const start = text.indexOf(part);
+            range.setStart(line.firstChild!, start);
+            range.setEnd(line.firstChild!, start + part.length);
+            const measured = (rects: Iterable<DOMRect>, from: number) => {
+              const all = [...rects].filter(({ width }) => width > 0);
+              return [Math.min(...all.map(({ x }) => x)) - from, Math.max(...all.map(({ right }) => right)) - from, all.reduce((sum, { width }) => sum + width, 0)];
+            };
+            const marked = measured(session.getClientRects(at), left);
+            const wanted = measured(range.getClientRects(), line.getBoundingClientRect().x);
+            out.push({ part, status: shown[at].status, off: Math.max(...marked.map((value, each) => Math.abs(value - wanted[each]))) });
+          }
+          line.remove();
+        }
+        viewer.destroy();
+        return out;
+      }, { mode, bytes, lines });
+      expect(results.filter(({ status, off }) => status !== 'shown' || !(off < 3))).toEqual([]);
+    }
+  }, 60_000);
+
   it.each(['DocxViewer', 'DocxScrollViewer'] as const)('marks what is selected in %s by its places, alike in both modes', async (name) => {
     const run = (text: string, rPr = '') => `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
     const lines = Array.from({ length: 16 }, () => '<w:r><w:br/></w:r>').join('');
