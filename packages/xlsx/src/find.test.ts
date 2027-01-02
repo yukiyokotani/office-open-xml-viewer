@@ -549,8 +549,9 @@ describe('the cost of a search', () => {
       }
       return best;
     };
-    ask(1024); // warm up
-    const [small, , large] = [8192, 16_384, 32_768].map(ask);
+    // `General"…"` of the longest code that is read (1024 characters).
+    ask(1015); // warm up
+    const [small, , large] = [254, 508, 1015].map(ask);
     // Four times the literals: about four times the work, where a scan of
     // the literals per query character took sixteen times (and seconds).
     expect(large).toBeLessThan(8 * small + 50);

@@ -51,6 +51,9 @@ describe('svgScalesWithTarget', () => {
     ['<svg width="100%" height="100%"/>', false],
     ['<svg width="10"/>', false],
     ['<!-- viewBox="0 0 1 1" --><svg stroke-width="1" height="1"><svg viewBox="0 0 1 1"/></svg>', false],
+    ['<svg/><!-- <!-- <svg viewBox="0 0 1 1"/>', false],
+    ['<!-- <svg viewBox="0 0 1 1"/>', false],
+    ['<svg <svg viewBox="0 0 1 1"/>', true],
   ])('%s: %s', async (source, expected) => {
     expect(await svgScalesWithTarget(new Blob([source]))).toBe(expected);
   });

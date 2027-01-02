@@ -1258,6 +1258,9 @@ function stackedRoom(
   return { indent: indent * cs, unzoomedHeight: row.offsetOf(bottom + 1) - row.offsetOf(top) - indent };
 }
 
+// ────────────────────────────────────────────────────────────────
+// Main render function
+// ────────────────────────────────────────────────────────────────
 export function renderViewport(
   ctx: CanvasRenderingContext2D,
   worksheet: Worksheet,
@@ -1636,10 +1639,6 @@ export function renderViewport(
     ctx.restore();
   }
 }
-
-// ────────────────────────────────────────────────────────────────
-// Image anchors  (ECMA-376 §20.5, <xdr:twoCellAnchor>)
-// ────────────────────────────────────────────────────────────────
 
 /** Paint worksheet drawing objects in their DrawingML document order. */
 function renderAnchoredDrawings(

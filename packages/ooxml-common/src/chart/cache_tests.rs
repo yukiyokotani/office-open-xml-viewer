@@ -18,6 +18,18 @@ mod tests {
     }
 
     #[test]
+    fn repeated_cell_range_fields_do_not_multiply_a_long_text() {
+        let xml = format!(
+            r#"<c:tx xmlns:c="{C_NS}" xmlns:a="{A_NS}"><a:p>{}</a:p></c:tx>"#,
+            r#"<a:fld type="CELLRANGE"/>"#.repeat(1000)
+        );
+        let doc = root_of(&xml);
+        let flat = |text: &str| flatten_rich_text(doc.root_element(), Some(text));
+        assert_eq!(flat("ab"), "ab".repeat(1000));
+        assert_eq!(flat(&"y".repeat(30_000)).len(), 30_000);
+    }
+
+    #[test]
     fn series_trendlines_parse() {
         // No trendline → None (byte-stable).
         let none = format!(r#"<c:ser xmlns:c="{C_NS}"/>"#);

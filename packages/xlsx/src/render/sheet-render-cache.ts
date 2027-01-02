@@ -86,9 +86,6 @@ function buildSparklineMap(worksheet: Worksheet): Map<string, SparklineModel> {
   return map;
 }
 
-// ────────────────────────────────────────────────────────────────
-// Main render function
-// ────────────────────────────────────────────────────────────────
 /** Viewport-independent lookups derived purely from a Worksheet. The workbook
  *  caches one Worksheet object per sheet, so this WeakMap hits on every scroll
  *  frame and only misses on a sheet switch / re-parse — avoiding a full-sheet
@@ -266,7 +263,7 @@ function sharesRenderIndexInputs(source: Worksheet, projection: Worksheet): bool
  *
  * `styles` must be the workbook styles the projection is painted with: the
  * source entry is validated (and, when absent, built) against their `dxfs`,
- * exactly as {@link renderViewport} validates it. Without them the inherited
+ * exactly as `renderViewport` (renderer.ts) validates it. Without them the inherited
  * entry would carry no dxfs, fail that check and be rebuilt (a full-sheet
  * cell index) on every frame that re-inherits it. */
 export function inheritSheetRenderCache(source: Worksheet, projection: Worksheet, styles: Styles): void {

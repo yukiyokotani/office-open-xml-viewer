@@ -145,6 +145,10 @@ export function imagePixelTransform(image: {
 }
 
 
+// ────────────────────────────────────────────────────────────────
+// Image anchors  (ECMA-376 §20.5, <xdr:twoCellAnchor>)
+// ────────────────────────────────────────────────────────────────
+
 export function renderImages(
   ctx: CanvasRenderingContext2D,
   ws: Worksheet,

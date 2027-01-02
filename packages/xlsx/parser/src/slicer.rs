@@ -320,7 +320,7 @@ pub(crate) fn parse_slicer_anchors(
                     // hidden slicer graphicFrame's own `<xdr:nvGraphicFramePr>/
                     // <xdr:cNvPr hidden="1">` marks it not rendered. This walk
                     // is independent of the shared shape walker in
-                    // drawing.rs::collect_shapes, so it needs its own check.
+                    // shape.rs::collect_shapes, so it needs its own check.
                     if crate::drawing::xdr_node_hidden(&frame) {
                         return None;
                     }
@@ -552,7 +552,7 @@ fn parse_slicer_element_style(
 /// §20.1.2.2.8 — an `<xdr:cNvPr hidden="1">` slicer graphicFrame is not
 /// rendered. `parse_slicer_anchors` resolves its graphicFrame via a manual
 /// `mc:AlternateContent` descent independent of the shared shape walker in
-/// `drawing.rs::collect_shapes`, so it needs its own hidden check.
+/// `shape.rs::collect_shapes`, so it needs its own hidden check.
 #[cfg(test)]
 mod hidden_tests {
     use super::*;
