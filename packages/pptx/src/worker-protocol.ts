@@ -43,6 +43,7 @@ export interface PptxEmbeddedFontRef {
 
 export interface PresentationBootstrapSlide {
   readonly index: number;
+  readonly slideId?: number;
   readonly partName?: string;
 }
 

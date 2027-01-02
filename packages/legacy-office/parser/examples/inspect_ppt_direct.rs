@@ -110,6 +110,7 @@ mod tests {
             theme: None,
             index: 0,
             slide_number: 1,
+            slide_id: None,
             part_name: None,
             background: Some(image("legacy-ppt/image/7")),
             elements: Vec::new(),

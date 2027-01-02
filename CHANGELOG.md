@@ -7,6 +7,12 @@ the corresponding minor release.
 
 ## 0.93.0 — unreleased
 
+### New
+
+- **Ids from the file:** `docId` on `DocxDocument` and its model is the
+  `w15:docId` of a Word file, and `slideId` on a PowerPoint slide is its
+  `p:sldId` id, which stays with the slide when the deck is reordered.
+
 ### Changes to check when upgrading
 
 - **`FindMatch.term`:** every match that `findText` returns now names the term

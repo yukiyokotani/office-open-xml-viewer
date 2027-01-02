@@ -275,6 +275,7 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
 }
 
 struct DocumentParseEnvironment {
+    doc_id: Option<String>,
     style_references: Vec<String>,
     rels_xml: String,
     rel_map: HashMap<String, String>,
@@ -441,6 +442,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
     // the settings' bidi language decides the actual complex-script face.
     let settings_path = find_rel_part(&rels_xml, "settings")
         .unwrap_or_else(|| Some("word/settings.xml".to_string()));
+    let mut doc_id = None;
     let mut document_settings: Option<crate::types::DocumentSettings> = None;
     let mut page_layout_settings: Option<crate::types::PageLayoutSettingsWire> = None;
     let mut note_layout_settings: Option<crate::types::NoteLayoutSettingsWire> = None;
@@ -460,6 +462,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         even_and_odd_headers = parse_even_and_odd_headers(&settings_xml);
         if let Ok(settings) = parse_guarded(&settings_xml) {
             let root = settings.root_element();
+            doc_id = parse_doc_id(root);
             display_background_shape = bool_prop(root, "displayBackgroundShape").unwrap_or(false);
             color_scheme_mapping = page_background::ColorSchemeMapping::parse(root);
             style_map.math_settings = crate::math::MathSettings::read(root);
@@ -502,6 +505,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
     let chart_map = load_chart_map(zip, &relationships, DOCUMENT_PART, &theme);
 
     DocumentParseEnvironment {
+        doc_id,
         rels_xml,
         rel_map,
         relationships,
@@ -1070,6 +1074,7 @@ fn finish_document_in_final_section(
     }
 
     Ok(Document {
+        doc_id: environment.doc_id,
         section,
         body,
         headers,
