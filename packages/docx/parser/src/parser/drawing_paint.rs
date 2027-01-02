@@ -105,49 +105,6 @@ pub(super) fn parse_shape_fill(
     FillSpec::Absent
 }
 
-/// Resolve WPS `a:lnRef` through the complete DrawingML style-matrix entry.
-/// `idx` is one-based and zero is the explicit no-style sentinel
-/// (ECMA-376 §20.1.4.1.30, §20.1.10.57). The reference color substitutes
-/// only `phClr`; a recipe with a concrete color remains valid when the optional
-/// color child is absent.
-fn resolve_wps_line_ref(
-    line_ref: roxmltree::Node,
-    theme: &ThemeColors,
-) -> Option<ooxml_common::line::LineProperties> {
-    use ooxml_common::theme::StyleMatrixLookup;
-
-    let index = line_ref.attribute("idx")?.parse::<usize>().ok()?;
-    let StyleMatrixLookup::Entry(entry) = theme.format_scheme.lookup_line_ref(index) else {
-        return None;
-    };
-    let entry_xml = entry.to_xml().ok()?;
-    let document = roxmltree::Document::parse(&entry_xml).ok()?;
-    let line = document.root_element().children().find(|node| {
-        node.is_element()
-            && node.tag_name().name() == "ln"
-            && ooxml_common::ns::is_a_ns(node.tag_name().namespace())
-    })?;
-    let reference_color = resolve_color_element(line_ref, theme);
-    let base_resolver = DocxSchemeResolver {
-        theme,
-        placeholder_color: None,
-    };
-    let resolver = ooxml_common::color::StyleMatrixColorResolver::new(
-        &base_resolver,
-        reference_color.as_deref(),
-    );
-    let mut properties = ooxml_common::line::parse_line_properties(
-        line,
-        &resolver,
-        ooxml_common::color::TintMode::WordLiteral,
-    );
-    if properties.paint.is_none() {
-        properties.paint = reference_color
-            .map(|color| ooxml_common::line::LinePaint::Solid { color: Some(color) });
-    }
-    Some(properties)
-}
-
 /// The `a:ln` of a `spPr`, completed by the theme line its `style` refers to.
 pub(super) fn effective_drawing_line(
     sp_pr: roxmltree::Node,
@@ -159,7 +116,17 @@ pub(super) fn effective_drawing_line(
             st.children()
                 .find(|n| n.is_element() && n.tag_name().name() == "lnRef")
         })
-        .and_then(|line_ref| resolve_wps_line_ref(line_ref, theme));
+        .and_then(|line_ref| {
+            ooxml_common::line::resolve_line_ref(
+                line_ref,
+                &theme.format_scheme,
+                &DocxSchemeResolver {
+                    theme,
+                    placeholder_color: None,
+                },
+                ooxml_common::color::TintMode::WordLiteral,
+            )
+        });
     let ln_node = sp_pr
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "ln");

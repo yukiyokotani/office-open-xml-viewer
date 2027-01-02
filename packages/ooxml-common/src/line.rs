@@ -5,9 +5,10 @@
 //! preserves `Option` presence: inheritance needs to distinguish an absent
 //! property from an explicit `<a:noFill>` or `<a:tailEnd type="none">`.
 
-use crate::color::{parse_color_node, ThemeResolver, TintMode};
+use crate::color::{parse_color_node, StyleMatrixColorResolver, ThemeResolver, TintMode};
 use crate::fill::{parse_grad_fill, parse_patt_fill, GradientFill, PatternFill};
 use crate::ns::is_a_ns;
+use crate::theme::{StyleMatrixLookup, ThemeFormatScheme};
 use roxmltree::Node;
 
 /// Availability ceiling for one DrawingML custom dash list. The schema leaves
@@ -256,6 +257,36 @@ pub fn parse_line_properties(
         head_end: a_child(line, "headEnd").map(parse_end),
         tail_end: a_child(line, "tailEnd").map(parse_end),
     }
+}
+
+/// Resolve a shape style's `a:lnRef` to the line recipe of the theme's format
+/// scheme. `idx` is one-based and zero means no style (ECMA-376 §20.1.4.2.19,
+/// §20.1.10.57). The optional color child of the reference replaces only
+/// `phClr`; a recipe with a fixed color is valid without it, and a recipe
+/// without paint takes the reference color.
+pub fn resolve_line_ref(
+    line_ref: Node<'_, '_>,
+    format_scheme: &ThemeFormatScheme,
+    resolver: &dyn ThemeResolver,
+    tint_mode: TintMode,
+) -> Option<LineProperties> {
+    let index = line_ref.attribute("idx")?.parse::<usize>().ok()?;
+    let StyleMatrixLookup::Entry(entry) = format_scheme.lookup_line_ref(index) else {
+        return None;
+    };
+    let entry_xml = entry.to_xml().ok()?;
+    let document = roxmltree::Document::parse(&entry_xml).ok()?;
+    let line = a_child(document.root_element(), "ln")?;
+    let reference_color = parse_color_node(line_ref, resolver, tint_mode);
+    let mut properties = parse_line_properties(
+        line,
+        &StyleMatrixColorResolver::new(resolver, reference_color.as_deref()),
+        tint_mode,
+    );
+    if properties.paint.is_none() {
+        properties.paint = reference_color.map(|color| LinePaint::Solid { color: Some(color) });
+    }
+    Some(properties)
 }
 
 #[cfg(test)]

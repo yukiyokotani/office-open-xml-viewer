@@ -135,48 +135,18 @@ pub(crate) fn resolve_xlsx_fill_ref(
     parse_xlsx_drawingml_fill(fill, &resolver)
 }
 
-/// Resolve an XLSX shape's `a:lnRef` against the complete DrawingML format
-/// scheme. ST_StyleMatrixColumnIndex is one-based and `0` means no style
-/// (§20.1.10.57). The optional reference color substitutes `phClr`; fixed
-/// colors in the recipe remain valid without it (§20.1.4.2.19).
+/// [`ooxml_common::line::resolve_line_ref`] with SpreadsheetML theme colors.
 pub(crate) fn resolve_xlsx_line_ref(
     line_ref: roxmltree::Node,
     theme_colors: &[String],
     format_scheme: &ThemeFormatScheme,
 ) -> Option<ooxml_common::line::LineProperties> {
-    use ooxml_common::theme::StyleMatrixLookup;
-
-    let index = line_ref.attribute("idx")?.parse::<usize>().ok()?;
-    let StyleMatrixLookup::Entry(entry) = format_scheme.lookup_line_ref(index) else {
-        return None;
-    };
-    let entry_xml = entry.to_xml().ok()?;
-    let document = roxmltree::Document::parse(&entry_xml).ok()?;
-    let line = document.root_element().children().find(|node| {
-        node.is_element()
-            && node.tag_name().name() == "ln"
-            && ooxml_common::ns::is_a_ns(node.tag_name().namespace())
-    })?;
-    let base_resolver = XlsxSchemeResolver { theme_colors };
-    let reference_color = ooxml_common::color::parse_color_node(
+    ooxml_common::line::resolve_line_ref(
         line_ref,
-        &base_resolver,
+        format_scheme,
+        &XlsxSchemeResolver { theme_colors },
         ooxml_common::color::TintMode::PowerPointLinear,
-    );
-    let resolver = ooxml_common::color::StyleMatrixColorResolver::new(
-        &base_resolver,
-        reference_color.as_deref(),
-    );
-    let mut properties = ooxml_common::line::parse_line_properties(
-        line,
-        &resolver,
-        ooxml_common::color::TintMode::PowerPointLinear,
-    );
-    if properties.paint.is_none() {
-        properties.paint = reference_color
-            .map(|color| ooxml_common::line::LinePaint::Solid { color: Some(color) });
-    }
-    Some(properties)
+    )
 }
 
 #[derive(Default)]
