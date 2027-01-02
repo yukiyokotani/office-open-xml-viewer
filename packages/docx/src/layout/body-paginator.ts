@@ -1663,17 +1663,19 @@ function* paginateBodyPassSteps(
     const planned = balances.get(target.flow.section.sectionOccurrenceId);
     return planned?.pageIndex === target.flow.pageIndex ? planned.targetPt : null;
   };
-  /** Whether the columns above `incoming` are balanced. */
-  const balancedBefore = (incoming: PageSectionRegionInput | undefined): boolean => (
-    owners.get(incoming?.sectionOccurrenceId ?? '')?.startType === 'continuous');
   const balancedOnce = new Set<string>();
+  /** The balanced sections that the next layout of the page shows beside other
+   * drawings. Their target is then taken again, once, from that layout, whose
+   * lines are as wide as the drawings leave them in each column. */
+  const balancedBesideDrawings = new Set<string>();
   /** The sections of the live page whose columns are still to be balanced. */
   const unbalancedRegions = (): readonly PageSectionRegionInput[] => {
     if (!settlesBalances) return [];
     const regions = state.pages.at(-1)?.accumulator.sectionRegions ?? [];
     return regions.filter(({ sectionOccurrenceId, section, columnIndexes }, index) => (
       section.columns.length > 1 && (columnIndexes?.length ?? section.columns.length) === section.columns.length
-      && !balances.has(sectionOccurrenceId) && balancedBefore(regions[index + 1])));
+      && !balances.has(sectionOccurrenceId)
+      && owners.get(regions[index + 1]?.sectionOccurrenceId ?? '')?.startType === 'continuous'));
   };
   state = setBodyBalanceTarget(state, balanceTargetFor(state));
   const factory = transitionFactory(owners, reserveForOpening);
@@ -2116,13 +2118,12 @@ function* paginateBodyPassSteps(
     return pageTables;
   };
   /** The sections of the live page above `region` that reach below `topPt` are
-   * balanced again: a table there wraps their columns, or no longer does. */
+   * balanced again: a table there wraps their columns, or no longer does. This
+   * holds for the balances that this pass settled, not for those it was given. */
   const rebalanceColumns = (region?: PageSectionRegionInput, topPt = Number.NEGATIVE_INFINITY): void => {
-    if (!settlesBalances) return;
-    const regions = state.pages.at(-1)!.accumulator.sectionRegions;
-    for (const [index, above] of regions.entries()) {
+    for (const above of state.pages.at(-1)!.accumulator.sectionRegions) {
       if (above === region) return;
-      if (above.blockEndPt > topPt && balancedBefore(regions[index + 1])) balances.delete(above.sectionOccurrenceId);
+      if (above.blockEndPt > topPt && balancedOnce.has(above.sectionOccurrenceId)) balances.delete(above.sectionOccurrenceId);
     }
   };
   const dropPageTablePins = (): boolean => {
@@ -2377,7 +2378,8 @@ function* paginateBodyPassSteps(
   /** Before the live page closes: settles the drawings that this layout of it
    * tested, and lays it out again while a drawing is left to test. */
   const settleHostDrawingsBeforePageClose = (): void => {
-    if (!settlesHostDrawings) return;
+    // Balanced columns come first: they move the anchors.
+    if (!settlesHostDrawings || unbalancedRegions().length > 0) return;
     const { pageIndex } = state.flow;
     if (hostDrawings.page !== pageIndex) resetHostDrawings(pageIndex);
     if (hostDrawings.dropped) return;
@@ -2386,6 +2388,7 @@ function* paginateBodyPassSteps(
       layer === 'body' && node.kind === 'paragraph' ? [node] : []));
     const defers = defersHostAnchors();
     let changed = false;
+    let changedTopPt = Number.POSITIVE_INFINITY;
     if (pins.size > 0) {
       const placed = placedHostDrawings(nodes);
       const pushed = [...pins.keys()].filter((key) => !placed.has(key)).sort((left, right) => compareDrawingSourceOrder(
@@ -2410,6 +2413,7 @@ function* paginateBodyPassSteps(
       }
       if (first !== undefined) changed = true;
       tested.clear();
+      if (changed) changedTopPt = Number.NEGATIVE_INFINITY;
     }
     // A pin that ended shaped this layout: the next one finds the places.
     if (!changed) {
@@ -2421,8 +2425,14 @@ function* paginateBodyPassSteps(
         pins.set(key, drawing);
         tested.add(key);
         hostDrawingRun.found = true;
+        changedTopPt = Math.min(changedTopPt, drawing.carry.exclusionBounds.yPt);
       }
       if (tested.size === 0) return;
+    }
+    for (const region of state.pages.at(-1)!.accumulator.sectionRegions) {
+      if (region.blockEndPt > changedTopPt && balancedOnce.has(region.sectionOccurrenceId)) {
+        balancedBesideDrawings.add(region.sectionOccurrenceId);
+      }
     }
     forgetPagePins();
     throw new PinnedTablePageReplay();
@@ -2443,23 +2453,47 @@ function* paginateBodyPassSteps(
    * page depends on it, so the page is laid out again from its start with the
    * target. One boundary is settled per layout, in source order: the sections
    * after it then lie where the balanced columns leave them. A section is
-   * balanced once, and again only when a table below it is pinned or placed
-   * again or a table leaves the page, so the page ends after finitely many
-   * layouts. */
+   * balanced once, and again only when a table or drawing that reaches it is
+   * pinned or placed again or leaves the page, so the page ends after finitely
+   * many layouts. */
   const settleBalanceBeforePageClose = (): void => {
-    for (const region of unbalancedRegions()) {
-      const regions = state.pages.at(-1)!.accumulator.sectionRegions;
+    const { accumulator } = state.pages.at(-1)!;
+    const regions = accumulator.sectionRegions;
+    const targetOf = (region: PageSectionRegionInput) => {
+      const incoming = regions[regions.indexOf(region) + 1]?.sectionOccurrenceId ?? '';
+      return owners.get(incoming)?.startType !== 'continuous' ? null : continuousBalanceTarget(
+        input, { layout: { pages: [finalizeLayoutPage(accumulator, CLOSED_PAGE_NUMBER, false)], diagnostics: [] }, allocations },
+        { outgoingSectionOccurrenceId: region.sectionOccurrenceId, incomingSectionOccurrenceId: incoming },
+      );
+    };
+    let moved = false;
+    for (const region of regions) {
       const { sectionOccurrenceId } = region;
-      const page = finalizeLayoutPage(state.pages.at(-1)!.accumulator, CLOSED_PAGE_NUMBER, false);
-      const target = continuousBalanceTarget(input, { layout: { pages: [page], diagnostics: [] }, allocations },
-        { outgoingSectionOccurrenceId: sectionOccurrenceId,
-          incomingSectionOccurrenceId: regions[regions.indexOf(region) + 1]!.sectionOccurrenceId });
+      if (!balancedBesideDrawings.delete(sectionOccurrenceId)) continue;
+      const before = balances.get(sectionOccurrenceId);
+      const target = targetOf(region);
+      if (!before || before.targetPt === target?.targetPt) continue;
+      if (target) balances.set(sectionOccurrenceId, target);
+      else balances.delete(sectionOccurrenceId);
+      moved = true;
+    }
+    if (moved) {
+      forgetPagePins();
+      throw new PinnedTablePageReplay();
+    }
+    for (const region of unbalancedRegions()) {
+      const { sectionOccurrenceId } = region;
+      const target = targetOf(region);
       if (target === null) continue;
       balances.set(sectionOccurrenceId, target);
-      if (!balancedOnce.has(sectionOccurrenceId)) settlePageTablesBeforeBalance(region);
+      if (!balancedOnce.has(sectionOccurrenceId)) {
+        settlePageTablesBeforeBalance(region);
+        // The drawings are found again where the balanced columns leave them;
+        // columns balanced again around a drawing leave it in place.
+        resetHostDrawings(-1);
+      }
       balancedOnce.add(sectionOccurrenceId);
       forgetPagePins();
-      resetHostDrawings(-1);
       throw new PinnedTablePageReplay();
     }
   };
@@ -8800,8 +8834,9 @@ function pageStartAnchorsIdentity(anchors: PageStartAnchors): string {
 /**
  * WORD_LATER_ANCHOR_EARLIER_LINE_WRAP / WORD_MODE14_TIGHT_ANCHOR_TOP_TOUCH:
  * the paragraph-relative wrapping drawings of a page that must also wrap
- * earlier lines of it. A drawing qualifies when its exclusion starts
- * above its anchor paragraph, or, for a compatibility-mode-14 wrapTight
+ * earlier lines of it. A drawing qualifies when it stands over the text of an
+ * earlier column or section, or when its exclusion starts above its anchor
+ * paragraph, or, for a compatibility-mode-14 wrapTight
  * drawing, when it starts exactly at the paragraph top and the paragraph's
  * first line could not be placed there. Each carries the geometry resolved in
  * this layout of the page (its first placement).
@@ -8885,7 +8920,8 @@ function hostDrawingsOverEarlierLines(
         ))?.paragraphTopPt
         : undefined;
       const touch = touchFromPt !== undefined;
-      if (!(topPt < paragraphTopPt) && !touch) continue;
+      const startsAbove = topPt < paragraphTopPt || touch;
+      if (!startsAbove && !crossesColumns) continue;
       const carry: CarriedHostAnchor = Object.freeze({
         bounds: Object.freeze({ ...collision.bounds }),
         exclusionBounds: Object.freeze({ ...exclusion.bounds }),
@@ -8910,7 +8946,7 @@ function hostDrawingsOverEarlierLines(
       let other = false;
       for (const { topPt: bandTopPt, bottomPt, node: { flowDomainId, flowBounds, ordinaryFlow } } of earlierBands) {
         if (!meets(bandTopPt, bottomPt - bandTopPt)) continue;
-        if (flowDomainId === node.flowDomainId) own = true;
+        if (flowDomainId === node.flowDomainId) own ||= startsAbove;
         else if (ordinaryFlow && crossesColumns && flowBounds.xPt < xPt + widthPt
           && flowBounds.xPt + flowBounds.widthPt > xPt) other = true;
       }

@@ -275,6 +275,16 @@ describe('table rows over balanced columns', () => {
     expect(Math.abs(ends[0]! - ends[1]!)).toBeLessThanOrEqual(24);
   });
 
+  it('balances the rest of a section that a table moving on leaves over two pages', async () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, index) => words(index, 1)).join('');
+    const tall = floatingTable('w:vertAnchor="text" w:horzAnchor="page" w:tblpX="1441" w:tblpY="-959"').replaceAll('w:val="240"', 'w:val="800"');
+    const { layout } = await paintedDocument(lines(11) + sectionEnd(1) + lines(35) + tall + lines(5) + sectionEnd(2) + lines(1),
+      { section: '<w:type w:val="continuous"/>', compatibilityMode: 14 });
+    const counts = layout.pages.map((laidOut) => [0, 1].map((column) => (
+      laidOut.layers.body.filter(({ kind, flowDomainId }) => kind === 'paragraph' && flowDomainId.endsWith(`253A1:column:${column}`)).length)));
+    expect(counts).toEqual([[35, 0], [3, 2]]);
+  });
+
   it('divides them alike with thick rules and without rules', async () => {
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 3)).toEqual([3, 2]);
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 0)).toEqual([3, 2]);

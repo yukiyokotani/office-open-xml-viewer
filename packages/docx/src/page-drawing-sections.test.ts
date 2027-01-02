@@ -100,6 +100,24 @@ describe('a page drawing anchored in a section that starts on the page', () => {
       expect(starts.slice(13, 17).every(([x]) => x === 157)).toBe(true);
     });
 
+  const columnBreak = '<w:r><w:br w:type="column"/></w:r>';
+  it.each([0, 24])('is wrapped by the first column when it starts %dpt below its anchor in the second', async (topPt) => {
+    const { runs, starts } = await lines(Array.from({ length: 12 }, (_, index) => words(index, 1)).join('')
+      + words(100, 1, columnBreak + drawing('margin', topPt, 'paragraph')) + ended(section(1440, 2)));
+    expect(runs.find(({ text }) => text.includes('w100'))!.x).toBeGreaterThan(310);
+    expect(starts.slice(0, 12).filter(([x]) => x === 157)).toHaveLength(6);
+  });
+
+  it('balances the columns above again around it', async () => {
+    const wide = drawing('margin', -120, 'paragraph').replace('<wp:posOffset>0<', `<wp:posOffset>${250 * 12700}<`).replaceAll('cy="914400"', `cy="${140 * 12700}"`);
+    const { layout } = await lines(words(0, 56) + words(56, 56) + ended(section(1440, 2))
+      + words(200, 10, wide) + words(210, 10) + ended(section(1440)));
+    const ends = [0, 1].map((column) => Math.max(...layout.pages[0]!.layers.body.flatMap((node) => (
+      node.kind === 'paragraph' && node.flowDomainId.endsWith(`253A0:column:${column}`) ? node.lines.map(({ bounds }) => bounds.yPt) : []))));
+    // The balance without the drawing would give 204.
+    expect(Math.max(...ends)).toBe(180);
+  });
+
   it('is wrapped by the first column when it is placed from its anchor in the second', async () => {
     const { runs, starts } = await lines(words(0, 20) + ended(section(1440))
       + words(100, 180) + words(280, 90, drawing('margin', -24, 'paragraph')) + ended(section(1440, 2)));

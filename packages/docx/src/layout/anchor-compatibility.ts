@@ -688,7 +688,7 @@ export const WORD_LATER_ANCHOR_EARLIER_LINE_WRAP = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'A paragraph-relative wrapping drawing also wraps the lines of earlier paragraphs on its page that it overlaps (modes 14 and 15, tight and square). The drawing keeps the position resolved when its anchor paragraph was first laid out; the earlier lines move, not the drawing. Earlier lines are those of the page, so the text of an earlier column or of the section above that it stands over wraps too, as it does around a drawing placed from the page and around a floating table placed from its anchor paragraph (word-page-anchor-region-registration, word-page-table-page-registration). It is registered where the text of the page starts then. Vertical sections are unmeasured and keep it in the column of its anchor.',
+  description: 'A paragraph-relative wrapping drawing also wraps the lines of earlier paragraphs on its page that it overlaps (modes 14 and 15, tight and square). The drawing keeps the position resolved when its anchor paragraph was first laid out; the earlier lines move, not the drawing. The text of an earlier column, or of a section above, that it stands over wraps too. That is not measured for such a drawing: it follows from what Word does around a drawing placed from the page and a floating table placed from its anchor paragraph (word-page-anchor-region-registration, word-page-table-page-registration). The drawing is then registered where the text of the page starts. Vertical sections keep it in the column of its anchor.',
 });
 
 export const WORD_SPACE_BEFORE_BELOW_FLOAT = defineCompatibilityRule({
