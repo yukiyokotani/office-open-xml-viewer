@@ -217,8 +217,29 @@ describe('table rows over balanced columns', () => {
       + words(360, 20) + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1200"') + words(380, 20));
     const box = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds;
     const anchor = text.find((run) => run.text.includes('w380'))!;
-    expect(anchor.y - box.yPt).toBeGreaterThan(48);
+    expect(anchor.y - box.yPt).toBeGreaterThan(60);
     expect(anchor.y - box.yPt).toBeLessThan(120);
+    // The columns are balanced again around the table.
+    const ends = [0, 1].map((column) => Math.max(...text.filter(({ x, y }) => y < anchor.y - 24 && (x > 310) === (column === 1)).map(({ y }) => y)));
+    expect(Math.abs(ends[0]! - ends[1]!)).toBeLessThan(25);
+  });
+
+  // Windows Word PDFs, modes 14 and 15: in columns filled one after the other
+  // the table stands over the text before it, far down the first column.
+  it.each([[14, false], [15, true]])('places a margin table before or after its columns are balanced (mode %d)', async (mode, afterBalance) => {
+    const { text, layout } = await lineStarts([0, 90, 180, 270].map((from) => words(from, 90)).join('')
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="-1200"') + words(360, 90) + sectionEnd(2), 'continuous', mode);
+    const top = layout.pages[0]!.layers.body.find((node) => node.kind === 'table')!.flowBounds.yPt;
+    expect(top > Math.max(...text.map(({ y }) => y))).toBe(!afterBalance);
+    expect(text.some(({ x }) => x > 156 && x < 158)).toBe(afterBalance);
+  });
+
+  // Windows Word PDFs, modes 14 and 15.
+  it('does not cut a floating table where its balanced columns end', async () => {
+    const { layout } = await lineStarts(words(0, 30) + sectionEnd(2, 'nextPage')
+      + floatingTable('w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="1" w:tblpY="1"') + `<w:p/>${sectionEnd(2, 'nextPage')}${words(30, 90)}`);
+    expect(layout.pages.map(({ layers }) => layers.body.flatMap((node) => (node.kind === 'table' ? [node.rows.length] : []))))
+      .toEqual([[], [6]]);
   });
 
   // Windows Word PDF, mode 15. The line that ends at the table's top stays.

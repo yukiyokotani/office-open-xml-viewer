@@ -373,6 +373,10 @@ export interface DocxCompatProfile {
    * @compatRule word-text-table-earlier-line-push
    */
   readonly textTableMovesEarlierLines: boolean;
+  /** `word-page-table-page-registration`: a floating table placed from its
+   * anchor in balanced columns has its place there. Otherwise one that stands
+   * over earlier text before the balance keeps that place. */
+  readonly marginTablePlacedAfterBalance: boolean;
   /**
    * Compatibility modes 11, 12, 14 and 15, and a Word document that states
    * none.
@@ -722,6 +726,7 @@ export function buildDocxCompatProfile(
     hostAnchorLineDeferral: settings?.__plainTableRowPagination === true ? 'none' : preMode15 ? 'paragraph' : 'line',
     neverTableSearch: settings?.__plainTableRowPagination === true ? 'below' : mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
+    marginTablePlacedAfterBalance: mode15,
     spaceBeforeFollowsFloatPush: measuredMode || (omitted && settings?.__plainTableRowPagination !== true),
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,

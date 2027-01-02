@@ -1660,6 +1660,16 @@ function* paginateBodyPassSteps(
     const planned = balances.get(target.flow.section.sectionOccurrenceId);
     return planned?.pageIndex === target.flow.pageIndex ? planned.targetPt : null;
   };
+  const balancedOnce = new Set<string>();
+  /** The sections of the live page whose columns are still to be balanced. */
+  const unbalancedRegions = (): readonly PageSectionRegionInput[] => {
+    if (!settlesBalances) return [];
+    const regions = state.pages.at(-1)?.accumulator.sectionRegions ?? [];
+    return regions.filter(({ sectionOccurrenceId, section, columnIndexes }, index) => (
+      section.columns.length > 1 && (columnIndexes?.length ?? section.columns.length) === section.columns.length
+      && !balances.has(sectionOccurrenceId)
+      && owners.get(regions[index + 1]?.sectionOccurrenceId ?? '')?.startType === 'continuous'));
+  };
   state = setBodyBalanceTarget(state, balanceTargetFor(state));
   const factory = transitionFactory(owners, reserveForOpening);
   // Source entry whose paragraph or keep-with-next set was relocated to a new
@@ -2075,12 +2085,15 @@ function* paginateBodyPassSteps(
       sourceIndex: number;
       /** Placed from its anchor paragraph. */
       withAnchor: boolean;
+      flowDomainId: string;
       /** The entry that must start on the page too (anchorEntryOf). */
       anchorEntryIndex: number;
       anchor: PinnedTextTable['anchor'];
     }>>(),
     /** The pinned tables that this layout of the page placed. */
     reached: new Set<string>(),
+    /** The tables placed from their anchors that this layout did not pin. */
+    unpinned: new Map<string, Readonly<{ table: SourceRef; node: TableLayout; entryIndex: number }>>(),
     moved: new Set<string>(),
     released: null as string | null,
     dropped: false,
@@ -2090,6 +2103,7 @@ function* paginateBodyPassSteps(
       pageTables.page = pageIndex;
       pageTables.pins.clear();
       pageTables.reached.clear();
+      pageTables.unpinned.clear();
       pageTables.moved.clear();
       pageTables.released = null;
       pageTables.dropped = false;
@@ -2124,6 +2138,55 @@ function* paginateBodyPassSteps(
     }
     return -1;
   };
+  const pinPageTable = (key: string, table: SourceRef, node: TableLayout, entryIndex: number): void => {
+    const withAnchor = node.sectionFlowOwnership !== 'page';
+    const box = node.flowBounds;
+    if (textTables.page === state.flow.pageIndex) textTables.pins.delete(key);
+    // Text wraps on exact coordinates: a line that touches a table placed from
+    // its anchor but for rounding must not meet the pinned box.
+    const insetPt = withAnchor ? Math.min(TOUCHING_LINE_INSET_PT, box.heightPt / 2) : 0;
+    pageTables.pins.set(key, Object.freeze({
+      sourceIndex: table.path[0]!,
+      withAnchor,
+      flowDomainId: node.flowDomainId,
+      anchorEntryIndex: withAnchor ? anchorEntryOf(entryIndex) : -1,
+      anchor: Object.freeze({
+        kind: 'floating-table' as const,
+        occurrenceId: bodyRootFloatingTablePlacementKey(table, state.flow.pageIndex, 0, 0),
+        tableSource: table,
+        bounds: Object.freeze({ ...box, yPt: box.yPt + insetPt, heightPt: box.heightPt - 2 * insetPt }),
+      }),
+    }));
+  };
+  /** The sections above `region` that reach below `topPt` are balanced again:
+   * a table there wraps their columns, or no longer does. */
+  const rebalanceColumnsAbove = (region: PageSectionRegionInput, topPt: number): void => {
+    for (const above of state.pages.at(-1)!.accumulator.sectionRegions) {
+      if (above === region) return;
+      if (above.blockEndPt > topPt) balances.delete(above.sectionOccurrenceId);
+    }
+  };
+  /** Before the columns of `region` are balanced for the first time: a table
+   * placed from its anchor there over earlier text keeps its place, or is
+   * placed again in the balanced columns (`word-page-table-page-registration`). */
+  const settlePageTablesBeforeBalance = (region: PageSectionRegionInput): void => {
+    if (pageTables.page !== state.flow.pageIndex || pageTables.dropped) return;
+    const domains = new Set(region.section.columns.map((_, index) => bodyFlowDomainId(state.flow.pageIndex, region.id, index)));
+    if (compat.marginTablePlacedAfterBalance) {
+      for (const [key, pin] of pageTables.pins) {
+        if (!pin.withAnchor || !domains.has(pin.flowDomainId)) continue;
+        pageTables.pins.delete(key);
+        pageTables.moved.delete(key);
+        rebalanceColumnsAbove(region, pin.anchor.bounds.yPt);
+      }
+      return;
+    }
+    for (const [key, { table, node, entryIndex }] of pageTables.unpinned) {
+      if (domains.has(node.flowDomainId) && textTables.page === state.flow.pageIndex && textTables.pins.has(key)) {
+        pinPageTable(key, table, node, entryIndex);
+      }
+    }
+  };
   /** The page-placed table that the flow just placed. */
   const settlePlacedPageTable = (table: SourceRef, entryIndex: number): void => {
     const key = sourceKey(table);
@@ -2136,6 +2199,7 @@ function* paginateBodyPassSteps(
       || (node.sectionFlowOwnership !== 'page' && !compat.textTableMovesEarlierLines)) return;
     const box = node.flowBounds;
     const pinned = tables.pins.get(key);
+    const withAnchor = node.sectionFlowOwnership !== 'page';
     if (pinned) {
       tables.reached.add(key);
       // Another float moved it, or notes cut it elsewhere, since it was pinned.
@@ -2148,6 +2212,11 @@ function* paginateBodyPassSteps(
       tables.moved.add(key);
     } else {
       if (tables.dropped) return;
+      if (withAnchor) {
+        tables.unpinned.set(key, { table, node, entryIndex });
+        // The columns above it are not where they will be.
+        if (unbalancedRegions().some((region) => region !== state.pages.at(-1)!.accumulator.sectionRegions.at(-1))) return;
+      }
       const meets = ({ xPt, yPt, widthPt, heightPt }: LayoutRect): boolean => (
         yPt < box.yPt + box.heightPt + distances.bottomPt && yPt + heightPt > box.yPt - distances.topPt
         && xPt < box.xPt + box.widthPt + distances.rightPt && xPt + widthPt > box.xPt - distances.leftPt
@@ -2159,21 +2228,8 @@ function* paginateBodyPassSteps(
         && (node.sectionFlowOwnership === 'page' || earlier.flowDomainId !== node.flowDomainId)
         && meets(earlier.flowBounds))) return;
     }
-    if (textTables.page === state.flow.pageIndex) textTables.pins.delete(key);
-    // Text wraps on exact coordinates: a line that touches a table placed from
-    // its anchor but for rounding must not meet the pinned box.
-    const insetPt = node.sectionFlowOwnership === 'page' ? 0 : Math.min(TOUCHING_LINE_INSET_PT, box.heightPt / 2);
-    tables.pins.set(key, Object.freeze({
-      sourceIndex: table.path[0]!,
-      withAnchor: node.sectionFlowOwnership !== 'page',
-      anchorEntryIndex: node.sectionFlowOwnership === 'page' ? -1 : anchorEntryOf(entryIndex),
-      anchor: Object.freeze({
-        kind: 'floating-table' as const,
-        occurrenceId: bodyRootFloatingTablePlacementKey(table, state.flow.pageIndex, 0, 0),
-        tableSource: table,
-        bounds: Object.freeze({ ...box, yPt: box.yPt + insetPt, heightPt: box.heightPt - 2 * insetPt }),
-      }),
-    }));
+    pinPageTable(key, table, node, entryIndex);
+    if (withAnchor) rebalanceColumnsAbove(state.pages.at(-1)!.accumulator.sectionRegions.at(-1)!, box.yPt - distances.topPt);
     throw new PinnedTablePageReplay();
   };
   /** Before the live page closes: releases the last pinned table that the flow
@@ -2182,6 +2238,8 @@ function* paginateBodyPassSteps(
    * its place here, whether or not it paints anything. */
   const settlePageTablesBeforePageClose = (overflows: boolean): void => {
     if (pageTables.page !== state.flow.pageIndex || pageTables.pins.size === 0) return;
+    // The page is laid out again with balanced columns first.
+    if (unbalancedRegions().length > 0) return;
     const live = currentEntryResume();
     const started = live.kind === 'paragraph' ? live.cursor?.boundary !== null
       : live.kind === 'table' && live.cursor !== undefined;
@@ -2361,7 +2419,6 @@ function* paginateBodyPassSteps(
   const forgetPagePins = (): void => {
     const { pageIndex } = state.flow;
     textTables.page = -1;
-    pageTables.page = -1;
     uprightPinPage = -1;
     uprightPinsDroppedPage = -1;
     for (const [key, page] of uprightReleasedOnPage) if (page === pageIndex) uprightReleasedOnPage.delete(key);
@@ -2373,22 +2430,20 @@ function* paginateBodyPassSteps(
    * page depends on it, so the page is laid out again from its start with the
    * target. One boundary is settled per layout, in source order: the sections
    * after it then lie where the balanced columns leave them. A section is
-   * balanced once, so the page ends after at most one layout per boundary. */
+   * balanced once, and again only when a table below it is pinned or placed
+   * again, so the page ends after finitely many layouts. */
   const settleBalanceBeforePageClose = (): void => {
-    if (!settlesBalances) return;
-    const { accumulator } = state.pages.at(-1)!;
-    const regions = accumulator.sectionRegions;
-    let page: ReturnType<typeof finalizeLayoutPage> | undefined;
-    for (let index = 0; index + 1 < regions.length; index += 1) {
-      const { sectionOccurrenceId, section } = regions[index]!;
-      const incoming = regions[index + 1]!.sectionOccurrenceId;
-      if (section.columns.length < 2 || balances.has(sectionOccurrenceId)
-        || owners.get(incoming)?.startType !== 'continuous') continue;
-      page ??= finalizeLayoutPage(accumulator, CLOSED_PAGE_NUMBER, false);
+    for (const region of unbalancedRegions()) {
+      const regions = state.pages.at(-1)!.accumulator.sectionRegions;
+      const { sectionOccurrenceId } = region;
+      const page = finalizeLayoutPage(state.pages.at(-1)!.accumulator, CLOSED_PAGE_NUMBER, false);
       const target = continuousBalanceTarget(input, { layout: { pages: [page], diagnostics: [] }, allocations },
-        { outgoingSectionOccurrenceId: sectionOccurrenceId, incomingSectionOccurrenceId: incoming });
+        { outgoingSectionOccurrenceId: sectionOccurrenceId,
+          incomingSectionOccurrenceId: regions[regions.indexOf(region) + 1]!.sectionOccurrenceId });
       if (target === null) continue;
       balances.set(sectionOccurrenceId, target);
+      if (!balancedOnce.has(sectionOccurrenceId)) settlePageTablesBeforeBalance(region);
+      balancedOnce.add(sectionOccurrenceId);
       forgetPagePins();
       resetHostDrawings(-1);
       throw new PinnedTablePageReplay();
@@ -6217,6 +6272,9 @@ function* paginateBodyPassSteps(
         && previousEntry.block.kind === 'paragraph'
         && previousEntry.block.keepNext === true;
       let complete = false;
+      // The balance cuts the flow. A floating table takes no place in it, so
+      // the end of the page cuts it, not that of the balanced column.
+      let passesBalance = false;
       let unwrappedLocation: BodyAcquisitionLocation | undefined;
       // WORD_BODY_TABLE_AT_STORY_TABLE: how the fragment `key` is being fitted
       // to the page's header and footer tables, and where it was first tried.
@@ -6240,7 +6298,7 @@ function* paginateBodyPassSteps(
       let rowEndsPhysicalPage = false;
       while (!complete) {
         const fragmentStartKey = tableFragmentStartKey(cursor);
-        const location = acquisitionLocation(state);
+        const location = acquisitionLocation(passesBalance ? setBodyBalanceTarget(state, null) : state);
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT (measured before mode 15
         // only): only a fragment that starts a physical page, in its first
         // column, whose own stories narrow its band (storyNarrowedPageStart).
@@ -6357,6 +6415,11 @@ function* paginateBodyPassSteps(
         let acquired = !state.flow.pageHasContent && noteController?.cutsFirstRow && availableBlockExtentPt > 0
           ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))
           : requestAt(availableBlockExtentPt);
+        if (!passesBalance && !cursor && acquired.nextCursor != null && block.kind === 'table'
+          && block.textAnchoredFloatingTable && activeBlockEndPt(state) < activeRegion(state).blockEndPt) {
+          passesBalance = true;
+          continue;
+        }
         // The reserve-free first pass opens every page with the band of its
         // margins. A page whose stories will narrow it is recognised there
         // only where that band cannot place the fragment either (a row whose
@@ -7228,6 +7291,7 @@ function* paginateBodyPassSteps(
       drawingReplayPending = false;
       candidateUprightEnd = null;
       pageTables.reached.clear();
+      pageTables.unpinned.clear();
       textTables.reached.clear();
       textTables.marks.length = 0;
       textTables.pins.forEach((pin, key) => textTables.pins.set(key, { ...pin, mark: undefined }));
