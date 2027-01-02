@@ -9797,6 +9797,36 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
     expect(labels[5].x - labels[4].x).toBeLessThan(step - 1);
   });
 
+  // Excel's PDFs for Windows and Mac (corpus specimen xlsx-018, sheet 4).
+  it('names a column after the category axis where its series has another list', () => {
+    const labels = { showVal: false, showCatName: true, showSerName: false, showPercent: false };
+    const count = () => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'clusteredBar', categories: ['A', 'B'],
+        series: [
+          series({ name: 'first', categories: ['A', 'B'], values: [1, 2], seriesDataLabels: labels }),
+          series({ name: 'second', categories: ['x', 'y'], values: [2, 3], seriesDataLabels: labels }),
+        ],
+      }), RECT, 1);
+      return ['A', 'B', 'x', 'y'].map(name => rec.texts.filter(({ text }) => text === name).length);
+    };
+    expect(count()).toEqual([3, 3, 0, 0]);
+  });
+
+  it('writes the date of the axis in the format of the series that supplies it', () => {
+    const labels = { showVal: false, showCatName: true, showSerName: false, showPercent: false };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBar', categories: ['45658', '45659'], catAxisHidden: true,
+      catAxisNumberFormat: { authoredCode: 'm/d/yyyy', sourceLinked: true },
+      series: [undefined, ['45658', '45660']].map((categories, index) => series({
+        name: `s${index}`, categories, values: [1, 2], catFormatCode: 'm/d/yyyy', seriesDataLabels: labels,
+      })),
+    } as Partial<ChartModel>), RECT, 1);
+    expect(rec.texts.map(({ text }) => text).filter(text => !/^[\d.]+$/.test(text)).sort()).toEqual(['1/1/2025', '1/1/2025', '1/2/2025', '1/2/2025']);
+  });
+
   it('does not bring back the label of a waterfall bar that ends outside the plot', () => {
     const top = (valMax: number): number => {
       const rec = recordingCtx();

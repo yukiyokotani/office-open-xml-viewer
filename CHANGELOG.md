@@ -53,6 +53,8 @@ the corresponding minor release.
   series names, so it no longer crosses the lowest label of the value axis.
 - **Charts:** data labels of a treemap, waterfall and other newer chart types
   without a separator of their own read `Q3, 92` instead of `Q3 92`.
+- **Charts:** category names in the data labels of a 2-D column or bar chart
+  follow the category axis where a series has a category list of its own.
 
 ## 0.92.2 — 2027-01-02
 
