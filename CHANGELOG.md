@@ -41,6 +41,9 @@ the corresponding minor release.
   shape, as some producers write it, was drawn as nothing. Its text
   now shows as a list, as for SmartArt without a saved drawing (#3244, thanks to
   @isCopyman).
+- **PowerPoint: WordArt effects and shrunk text in table cells:** PowerPoint ignores
+  both inside a table. Such text is now flat and at its own size, and rows of
+  horizontal text grow for it.
 
 ## 0.92.2 — 2027-01-02
 
