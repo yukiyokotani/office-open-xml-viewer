@@ -4958,7 +4958,7 @@ mod custom_path_arc_tests {
     /// only the variant tags, not the fields. Without a per-variant
     /// `rename_all`, `ArcTo { st_ang, sw_ang }` serialized as snake_case keys
     /// `st_ang`/`sw_ang`, which the TS renderer never reads — it reads
-    /// `cmd.stAng`/`cmd.swAng` (`render/shape-path.ts`), so the values came back
+    /// `cmd.stAng`/`cmd.swAng` (`renderer.ts`), so the values came back
     /// `undefined` → `NaN` and the arc failed to draw. Same root cause as the
     /// pptx fix in PR #489. This guards the JSON keys the renderer relies on.
     #[test]
