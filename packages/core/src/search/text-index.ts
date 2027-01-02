@@ -216,20 +216,30 @@ function codePointBefore(s: string, at: number): number | undefined {
  *  paragraph, a line or a cell. */
 export type RunAdjacency = (leftRun: number, rightRun: number) => boolean;
 
-/** Whether a word runs across offset `at`: a word character on both sides, and
- *  no seam between runs whose text is not continuous. */
-function isInsideWord(index: TextIndex, at: number, adjoins: RunAdjacency | undefined): boolean {
-  const { text, runStart } = index;
-  if (!isWordCodePoint(codePointBefore(text, at)) || !isWordCodePoint(text.codePointAt(at))) return false;
+/** Whether there is a word character on both sides of offset `at`. */
+function betweenWordCharacters({ text }: TextIndex, at: number): boolean {
+  return isWordCodePoint(codePointBefore(text, at)) && isWordCodePoint(text.codePointAt(at));
+}
+
+/** Whether offset `at` is a seam between runs whose text is not continuous. */
+function isBrokenSeam(index: TextIndex, at: number, adjoins: RunAdjacency): boolean {
   const run = runAtOffset(index, at);
-  if (!adjoins || runStart[run] !== at) return true;
-  return adjoins(runAtOffset(index, at - 1), run);
+  return index.runStart[run] === at && !adjoins(runAtOffset(index, at - 1), run);
 }
 
 /** Whether `[start, end)` of the indexed text stands as a whole word (see
- *  {@link FindMatchesOptions.wholeWord}). */
+ *  {@link FindMatchesOptions.wholeWord}): no word runs across either end, and
+ *  no two words that the index joined without a separator are read as one. */
 function isWholeWord(index: TextIndex, start: number, end: number, adjoins: RunAdjacency | undefined): boolean {
-  return !isInsideWord(index, start, adjoins) && !isInsideWord(index, end, adjoins);
+  for (const at of [start, end]) {
+    if (betweenWordCharacters(index, at) && !(adjoins && isBrokenSeam(index, at, adjoins))) return false;
+  }
+  if (!adjoins) return true;
+  const { runStart, runCount } = index;
+  for (let run = runAtOffset(index, start) + 1; run < runCount && runStart[run] < end; run++) {
+    if (betweenWordCharacters(index, runStart[run]) && isBrokenSeam(index, runStart[run], adjoins)) return false;
+  }
+  return true;
 }
 
 /**

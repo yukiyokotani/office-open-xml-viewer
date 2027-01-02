@@ -296,16 +296,16 @@ const scrollZoomMethods = (unit: 'page' | 'slide'): ApiMethod[] => [
   { sig: 'fitPage(): void', desc: `Zoom so a whole ${unit} fits inside the container.` },
 ];
 
-const XLSX_FIND_NOTE = ' With several terms, the matches of a cell come from the first of its texts (the full number, then the shorter forms a narrow cell can show) that has any match: for 0.6666666666 shown as 0.67, `["0.67", "0.6"]` finds only 0.6.';
+const XLSX_FIND_NOTE = ' With several terms, the matches of each term in a cell come from the first of the cell\'s texts (the full number, then the shorter forms a narrow cell can show) that has any: for 0.6666666666 shown as 0.67, `["0.67", "0.6"]` finds both.';
 
 // Shared find methods (IX2) — identical shape across all three viewers; only the
 // match location type differs (docx page / pptx slide / xlsx sheet+cell).
 const findMethods = (loc: string, note = ''): ApiMethod[] => [
-  { sig: `findText(query: string | readonly (string | { text: string; color?: string; caseSensitive?: boolean; wholeWord?: boolean })[], opts?: { caseSensitive?: boolean; wholeWord?: boolean }): Promise<FindMatch<${loc}>[]>`, desc: `Full-text search across the whole document; highlights every hit and returns them in document order. Each match carries \`matchIndex\`, the matched \`text\`, its \`location\`, and \`term\`, the index of its term in the query array (0 for a string). Pass several terms to highlight them all at once (where two overlap, the longer match wins, then the earlier one, then the earlier term); a term with a \`color\` is highlighted in it, and its matches carry that \`color\`. Case-insensitive by default; \`wholeWord\` skips hits inside a longer word. The \`opts\` are the defaults for terms that do not set their own.${note}` },
+  { sig: `findText(query: string | readonly (string | { text: string; color?: string; caseSensitive?: boolean; wholeWord?: boolean })[], opts?: { caseSensitive?: boolean; wholeWord?: boolean }): Promise<FindMatch<${loc}>[]>`, desc: `Full-text search across the whole document; highlights every hit and returns them in document order. Each match carries \`matchIndex\`, the matched \`text\`, its \`location\`, and \`term\`, the index of its term in the query array (0 for a string). Pass an array for terms that are navigated and cleared together (where two overlap, the longer match wins, then the earlier one, then the earlier term); a term with a \`color\` is highlighted in it, and its matches carry that \`color\`. Case-insensitive by default; \`wholeWord\` skips hits inside a longer word. The \`opts\` are the defaults for terms that do not set their own.${note}` },
   { sig: `findNext(): Promise<FindMatch<${loc}> | null>`, desc: 'Move to the next match (wrap-around), navigate to it if needed, and draw it in the active-match colour. Returns the now-active match, or null when there are none. Call findText first.' },
   { sig: `findPrev(): Promise<FindMatch<${loc}> | null>`, desc: 'Move to the previous match (wrap-around from first to last).' },
   { sig: 'clearFind(): void', desc: 'Clear the highlights and the position of this search. Searches made with createFindSession stay.' },
-  { sig: `createFindSession(): FindSession<${loc}>`, desc: 'Create a further search beside findText, with its own query, matches, highlights and position: `find(query, opts?)`, `next()`, `prev()`, `clear()` and `dispose()`. All sessions are painted together, created ones in the order of their creation and the findText one above them; only the last match that any session moved to is drawn as the active one. A new document, a new layout, a change of the tracked-changes view or of skipping hidden slides clears every session, and the handle stays usable; destroying the viewer disposes it.' },
+  { sig: `createFindSession(): FindSession<${loc}>`, desc: 'Create a further search beside findText, for a search that lives independently, with its own query, matches, highlights and position: `find(query, opts?)`, `next()`, `prev()`, `clear()` and `dispose()`. All sessions are painted together, created ones in the order of their creation and the findText one above them; only the last match that any session moved to is drawn as the active one. A new document, a new layout, a change of the tracked-changes view or of skipping hidden slides or sheets clears every session, and the handle stays usable; destroying the viewer disposes it.' },
 ];
 
 const FIND_HIGHLIGHT_COLORS: ApiOption = {
@@ -702,7 +702,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { name: 'enableElementSelection', type: 'boolean', def: 'false', desc: 'Enable read-only chart, picture, and shape selection with a non-editable outline and element context, without changing the underlying cell selection.' },
         { name: 'comments', type: 'boolean | XlsxCommentsOptions', def: 'true', desc: 'Show authored cell note or threaded-comment markers and their anchored read-only popup. Pass an options object to control resolved-thread visibility. Theme the popup with documented CSS custom properties or classes on the Viewer container.', detailsHref: '/review-ui', detailsLabel: 'Comment UI guide' },
         FIND_HIGHLIGHT_COLORS,
-        { name: 'hiddenSheetMode', type: "'show' | 'skip' | 'dim'", def: "'show'", desc: 'How hidden / very-hidden sheets (`<sheet state>`, §18.2.19) appear in the tab bar. `show` renders a tab like any other; `skip` hides the tab (`display:none`) and makes sequential navigation jump over it; `dim` renders the tab at reduced opacity. Mirrors pptx `hiddenSlideMode`.' },
+        { name: 'hiddenSheetMode', type: "'show' | 'skip' | 'dim'", def: "'show'", desc: 'How hidden / very-hidden sheets (`<sheet state>`, §18.2.19) appear in the tab bar. `show` renders a tab like any other; `skip` hides the tab (`display:none`) and makes sequential navigation jump over it, and findText does not match it (unless every sheet is hidden); `dim` renders the tab at reduced opacity. Mirrors pptx `hiddenSlideMode`.' },
         FONTS,
         CJK_FALLBACK,
         REGIONAL_FORMAT,
@@ -765,7 +765,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         ...findMethods('XlsxMatchLocation', XLSX_FIND_NOTE),
         { sig: 'setSelectionColor(color: string): void', desc: 'Change the selection accent color at runtime (any CSS color).' },
         { sig: 'get hiddenSheetMode(): "show" | "skip" | "dim"', desc: 'The current hidden-sheet mode.' },
-        { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime: restyle the tabs and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet.' },
+        { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime: restyle the tabs and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet. Entering or leaving `skip` clears the current search (matches and highlights); call findText again.' },
         { sig: 'get visibleSheetCount(): number', desc: 'Number of sheets that are not hidden; sheetCount stays the absolute count.' },
         { sig: 'getCellAt(clientX: number, clientY: number): CellAddress | null', desc: 'Hit-test a viewport coordinate to a cell address.' },
         { sig: 'get canvasElement(): HTMLCanvasElement', desc: 'The underlying canvas the grid is drawn on.' },
@@ -789,7 +789,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { name: 'enableElementSelection', type: 'boolean', def: 'false', desc: 'Enable read-only chart, picture, and shape selection with a non-editable outline and element context.' },
         { name: 'comments', type: 'boolean | XlsxCommentsOptions', def: 'true', desc: 'Show authored cell note or threaded-comment markers and their anchored read-only popup. Pass an options object to control resolved-thread visibility. Theme the popup with documented CSS custom properties or classes on the Viewer container.', detailsHref: '/review-ui', detailsLabel: 'Comment UI guide' },
         FIND_HIGHLIGHT_COLORS,
-        { name: 'hiddenSheetMode', type: "'show' | 'skip' | 'dim'", def: "'show'", desc: 'Controls sequential navigation and hidden-sheet visibility without adding tab chrome.' },
+        { name: 'hiddenSheetMode', type: "'show' | 'skip' | 'dim'", def: "'show'", desc: 'Controls sequential navigation and hidden-sheet visibility without adding tab chrome. In `skip`, findText does not match a hidden sheet (unless every sheet is hidden).' },
         { name: 'onViewportChange', type: '(offset: XlsxViewportOffset) => void', desc: 'Called with the clamped logical CSS-pixel offset after the active viewport moves. Horizontal x is measured from column A independently of browser RTL scrollLeft conventions. In worker mode it also fires once when a lagging frame lands and moves the cell geometry that getCellViewportRect() reports.' },
         FONTS,
         CJK_FALLBACK,
@@ -843,7 +843,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         ...findMethods('XlsxMatchLocation', XLSX_FIND_NOTE),
         { sig: 'setSelectionColor(color: string): void', desc: 'Change the selection accent color at runtime (any CSS color); the current selection repaints immediately.' },
         { sig: 'get hiddenSheetMode(): "show" | "skip" | "dim"', desc: 'The current hidden-sheet mode.' },
-        { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet.' },
+        { sig: 'setHiddenSheetMode(mode: "show" | "skip" | "dim"): Promise<void>', desc: 'Switch the hidden-sheet mode at runtime and re-render. Entering `skip` while on a hidden sheet advances to the nearest visible sheet. Entering or leaving `skip` clears the current search (matches and highlights); call findText again.' },
         { sig: 'get visibleSheetCount(): number', desc: 'Number of sheets that are not hidden; sheetCount stays the absolute count.' },
         { sig: 'get selectionState(): XlsxSelectionState | null', desc: 'Detached canonical state for the current selection.' },
         { sig: 'setSelection(input: string | XlsxSelectionState | null): void', desc: 'Set an A1 area, a complete canonical state, or clear the selection.' },

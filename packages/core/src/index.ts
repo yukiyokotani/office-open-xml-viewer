@@ -909,9 +909,6 @@ export { fontAdvanceBiasEm } from './text/font-advance-metrics';
 export {
   buildTextIndex,
   findMatches,
-  copyFindQuery,
-  normalizeFindQuery,
-  withFindColor,
   type SearchRun,
   type TextIndex,
   type MatchRunSlice,

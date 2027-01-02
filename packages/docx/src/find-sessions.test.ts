@@ -1,4 +1,4 @@
-import { afterEach, describe, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findSessionContract, type FindSessionFixture } from '@silurus/ooxml-core/testing/find-session-contract';
 import { DocxDocument } from './document.js';
 import { publishDocxLayout } from './document-layout-events.js';
@@ -66,6 +66,7 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
         'the tracked-changes view': () => viewer.setShowTrackedChanges(true),
       },
       errors,
+      engaged: () => (viewer as unknown as { _find: { anyEngaged: boolean } })._find.anyEngaged,
       failLayout: (error) => {
         fake.setLayoutFailure(error);
         publishDocxLayout(fake.asDoc(), { pageCount: 1, exact: false, complete: false, error });
@@ -95,4 +96,22 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
       _slots: Map<number, { highlightLayer: FakeEl }>;
     })._slots.get(0)?.highlightLayer);
   }));
+
+  it('draws nothing for a search that the end of the viewer stopped', async () => {
+    installFindDom();
+    const page = new DocxViewer(makeEl('canvas') as unknown as HTMLCanvasElement, { mode });
+    const scroll = new DocxScrollViewer(makeContainer(200, 300) as unknown as HTMLElement, { mode });
+    const redraws = [
+      vi.spyOn(page as unknown as { _redrawHighlights(): void }, '_redrawHighlights'),
+      vi.spyOn((scroll as unknown as { _highlights: { redrawAll(): void } })._highlights, 'redrawAll'),
+    ];
+    for (const [index, viewer] of [page, scroll].entries()) {
+      await fixture(viewer, () => undefined);
+      const pending = viewer.findText('alpha');
+      viewer.destroy();
+      redraws[index].mockClear();
+      expect(await pending).toEqual([]);
+      expect(redraws[index]).not.toHaveBeenCalled();
+    }
+  });
 });

@@ -555,19 +555,24 @@ text-run geometry beside each bitmap. `findText()`, `findNext()`, `findPrev()`,
 and `clearFind()` search the complete document, including virtualized pages or
 slides outside the mounted window. `findText()` also accepts several terms and
 highlights them together, and `{ wholeWord: true }` skips hits inside a longer
-word. A term given as `{ text, color, caseSensitive, wholeWord }` (only `text` is
-required) has its own highlight colour and options, and each match names its
-term by `term`, the index in the list, so one search can show different kinds of
-hit apart. In XLSX, the matches of a cell come from the first of its texts (the
-full number, then the shorter forms a narrow cell can show) that has any match,
-so a term found only in a later form is missed when another term matched.
-`createFindSession()` adds a further search beside these four methods:
-a `FindSession` has its own `find()`, `next()`, `prev()`, `clear()` and
+word. Pass an array for terms that are navigated and cleared together; create a
+session for a search that lives independently. In DOCX and PPTX a match stays
+within one text: the body, a shape, a table cell, a note. A term given as `{
+text, color, caseSensitive, wholeWord }` (only `text` is required) has its own
+highlight colour and options, and each match names its term by `term`, the
+index in the list, so one search can show different kinds of hit apart. In
+XLSX, the matches of each term in a cell come from the first of the cell's
+texts (the full number, then the shorter forms a narrow cell can show) that has
+any. `createFindSession()` adds a further search beside these four methods: a
+`FindSession` has its own `find()`, `next()`, `prev()`, `clear()` and
 `dispose()`, so highlights that an application keeps do not disturb the user's
 own search. All sessions are painted together, and the last match that any of
-them moved to is the active one. Loading another document clears every session.
-Set `findHighlightColors: { match, active }`
-on any viewer to override the two overlay backgrounds with CSS colors; use an
+them moved to is the active one. Every session loses its matches when a
+document is loaded, when a layout is published, when the display of tracked
+changes changes (DOCX) and when `setHiddenSlideMode` (PPTX) or
+`setHiddenSheetMode` (XLSX) enters or leaves `'skip'`, in which find leaves
+hidden slides and sheets out. Set `findHighlightColors: { match, active }` on
+any viewer to override the two overlay backgrounds with CSS colors; use an
 alpha color when the canvas text should remain visible through the highlight.
 
 **Selection context for AI/MCP.** Every Viewer exposes one read-only query,

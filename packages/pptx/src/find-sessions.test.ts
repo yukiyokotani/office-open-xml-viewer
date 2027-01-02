@@ -62,6 +62,7 @@ describe.each(['main', 'worker'] as const)('find sessions in %s mode', (mode) =>
         'leaving skip': () => viewer.setHiddenSlideMode('show'),
       },
       errors,
+      engaged: () => (viewer as unknown as { _find: { anyEngaged: boolean } })._find.anyEngaged,
       failLayout: (error) => fake.setLayoutProgress(1, false, error),
       incomplete: () => {
         fake.setLayoutProgress(1, false);

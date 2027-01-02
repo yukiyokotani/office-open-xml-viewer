@@ -17,13 +17,17 @@
  */
 import {
   buildTextIndex,
-  normalizeFindQuery,
-  withFindColor,
   type FindMatch,
   type FindMatchesOptions,
   type FindQuery,
 } from '@silurus/ooxml-core';
-import { FindCursor, findAcceptedMatches } from '@silurus/ooxml-core/internal/find-controller';
+import {
+  FindCursor,
+  findAcceptedMatches,
+  normalizeFindQuery,
+  withFindColor,
+  type SearchTerm,
+} from '@silurus/ooxml-core/internal/find-controller';
 import { formatA1 } from './a1.js';
 
 /** One cell's searchable content (1-based row/col + its rendered text). */
@@ -33,11 +37,11 @@ export interface FindCell {
   text: string;
   /** Other texts the cell may display. A General number shortens to its
    *  column width at paint (ECMA-376 §18.8.30), so find also matches each
-   *  shorter form; `text` is searched first, and the cell's matches come from
-   *  the first of these texts that has any, so no cell is counted twice.
-   *  They are asked for only when `text` has no match and read one at a time
-   *  up to the first that has one, so a search never holds the forms of a
-   *  whole sheet. The query is passed so that a cell none of whose forms can
+   *  shorter form; `text` is searched first, and the matches of a term come
+   *  from the first of these texts that has any, so no term counts a cell
+   *  twice. They are asked for only for the terms `text` does not hold and
+   *  read one at a time up to the first that has each, so a search never
+   *  holds the forms of a whole sheet. The query is passed so that a cell none of whose forms can
    *  contain it produces none. */
   alternates?: (query?: string) => Iterable<string>;
 }
@@ -185,9 +189,10 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
     // Each term as the index searches for it, where that is its lowercase.
     // (A term or a text whose lowercase changes its length is left to the
     // index, which folds it by code point.)
-    const probes = terms.map(({ text, caseSensitive }) => {
+    const probes = terms.map((term) => {
+      const { text, caseSensitive } = term;
       const needle = caseSensitive ? text : text.toLowerCase();
-      return { needle, caseSensitive, direct: needle.length === text.length };
+      return { term, needle, caseSensitive, direct: needle.length === text.length };
     });
     const folds = terms.some((term) => !term.caseSensitive);
     for (let sheet = 0; sheet < sheets; sheet++) {
@@ -207,20 +212,25 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
         // would search it and indexed only when that finds a term: the fold
         // of the index keeps the length of every text, so a term that is not
         // in the folded text has no match in its index either.
-        const matchText = (cell: FindCell, candidate: string): boolean => {
-          if (candidate === '') return false;
+        // Returns the terms that the text does not hold; one whose occurrences
+        // a longer match covers is held.
+        const matchText = (cell: FindCell, candidate: string, wanted: readonly SearchTerm[]): readonly SearchTerm[] => {
+          if (candidate === '') return wanted;
           const folded = folds ? candidate.toLowerCase() : candidate;
-          if (!probes.some(({ needle, caseSensitive, direct }) => caseSensitive
+          if (!probes.some(({ term, needle, caseSensitive, direct }) => wanted.includes(term) && (caseSensitive
             ? candidate.includes(needle)
-            : !direct || folded.length !== candidate.length || folded.includes(needle))) return false;
-          const hits = findAcceptedMatches(buildTextIndex([{ text: candidate }]), terms, () => true);
+            : !direct || folded.length !== candidate.length || folded.includes(needle)))) return wanted;
+          const index = buildTextIndex([{ text: candidate }]);
+          const hits = findAcceptedMatches(index, wanted, () => true);
           for (const tm of hits) {
             const slice = tm.slices[0];
             const text = candidate.slice(slice.start, slice.end);
             matches.push(withFindColor(
               { sheet, sheetName, row: cell.row, col: cell.col, text, term: tm.term }, tm.color));
           }
-          return hits.length > 0;
+          if (hits.length === 0 || !cell.alternates) return hits.length === 0 ? wanted : [];
+          return wanted.filter((term) => !hits.some((hit) => hit.term === term.term)
+            && findAcceptedMatches(index, [term], () => true).length === 0);
         };
         let sliceStart = this._schedule.now();
         let read = 0;
@@ -230,14 +240,16 @@ export class XlsxFindController extends FindCursor<XlsxResolvedMatch, XlsxMatchL
         try {
           for (let next = reader.next(); !next.done; next = reader.next()) {
             const cell = next.value;
-            if (!matchText(cell, cell.text) && cell.alternates) {
+            let missing = matchText(cell, cell.text, terms);
+            if (cell.alternates) {
               // Each term rules out the cells none of whose forms can contain
               // it; what the forms are does not depend on the term.
-              for (const { text } of terms) {
+              for (const { text } of missing) {
                 let possible = false;
                 for (const candidate of cell.alternates(text)) {
                   possible = true;
-                  if (matchText(cell, candidate)) break;
+                  missing = matchText(cell, candidate, missing);
+                  if (missing.length === 0) break;
                 }
                 if (possible) break;
               }
