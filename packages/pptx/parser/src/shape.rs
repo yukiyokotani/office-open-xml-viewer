@@ -1458,10 +1458,10 @@ fn parse_graphic_frame(
     // PowerPoint-prebaked drawing (`drawingN.xml` / `dsp:spTree`) when
     // Office persisted one — that carries the true layout geometry.
     //
-    // Fallback (PP3): when no drawing part exists, recover the diagram's
-    // *content* from its data model (`dataN.xml`) — every node's text,
-    // indented by its parent/child depth — as a bulleted list filling the
-    // frame. Layout-engine reconstruction (hierarchy/cycle geometry) is
+    // Fallback (PP3): when no drawing part exists, or the part holds no
+    // shape (issue #3244), recover the diagram's *content* from its data
+    // model (`dataN.xml`) — every node's text, indented by its parent/child
+    // depth — as a bulleted list filling the frame. Layout-engine reconstruction (hierarchy/cycle geometry) is
     // still not implemented; see `smartart_fallback`.
     if let Some(gd) = node
         .descendants()
@@ -1471,18 +1471,30 @@ fn parse_graphic_frame(
         if is_diagram_uri(&uri) {
             if let Some(rel_ids) = child(gd, "relIds") {
                 if let Some(dm_rid) = attr_r(&rel_ids, "dm") {
-                    if let Some(drawing_xml) = smartart_drawings.get(&dm_rid) {
-                        parse_smartart_drawing(drawing_xml, &t, theme, out, zip);
+                    let drawing_xml = smartart_drawings.get(&dm_rid);
+                    if drawing_xml
+                        .is_some_and(|xml| parse_smartart_drawing(xml, &t, theme, out, zip))
+                    {
                         return;
                     }
-                    // No prebaked drawing → data-model fallback. `rels` are
+                    // No prebaked shapes → data-model fallback. `rels` are
                     // the referencing part's, so `rels[dm_rid]` resolved
                     // against `slide_part` is the data part (§21.4.2.22
                     // relIds `r:dm`). Emits M (content list) or S
                     // (placeholder); either way this graphicData is a
-                    // diagram, so we return regardless of the outcome.
+                    // diagram, so we return regardless of the outcome. An
+                    // empty drawing of a diagram without text shows what it
+                    // is, nothing, so it gets no placeholder; nor does an
+                    // unreadable one.
                     crate::smartart_fallback::emit_smartart_fallback(
-                        &dm_rid, &t, slide_part, rels, theme, zip, out,
+                        &dm_rid,
+                        &t,
+                        slide_part,
+                        rels,
+                        theme,
+                        zip,
+                        out,
+                        drawing_xml.is_none(),
                     );
                     return;
                 }
@@ -1693,21 +1705,29 @@ fn parse_tx_xfrm(sp_node: roxmltree::Node<'_, '_>) -> Option<TextRect> {
     })
 }
 
+/// Returns whether the drawing holds a shape or connector, hidden or not. One
+/// that cannot be read, or has at most empty groups, holds none.
 fn parse_smartart_drawing(
     drawing_xml: &str,
     gf_xfrm: &Transform,
     theme: &HashMap<String, String>,
     out: &mut Vec<SlideElement>,
     zip: &mut PptxZip,
-) {
+) -> bool {
     let doc = match crate::parse_preflighted_pptx_xml(drawing_xml) {
         Ok(d) => d,
-        Err(_) => return,
+        Err(_) => return false,
     };
     let root = doc.root_element();
     let Some(sp_tree) = child(root, "spTree") else {
-        return;
+        return false;
     };
+    if !sp_tree
+        .descendants()
+        .any(|n| matches!(n.tag_name().name(), "sp" | "cxnSp"))
+    {
+        return false;
+    }
 
     // The colour map without a format scheme, in the type that every other
     // caller passes: a second theme type would compile the generic shape and
@@ -1807,6 +1827,7 @@ fn parse_smartart_drawing(
         // Translate all emitted elements by the graphicFrame's position.
         offset_slide_element(el, gf_xfrm.x, gf_xfrm.y);
     }
+    true
 }
 
 fn offset_slide_element(el: &mut SlideElement, dx: i64, dy: i64) {
@@ -3044,6 +3065,126 @@ mod smartart_hidden_tests {
         );
         let out = run(&xml);
         assert_eq!(out.len(), 1, "expected only the visible child: {out:?}");
+    }
+}
+
+#[cfg(test)]
+mod smartart_empty_drawing_tests {
+    //! Issue #3244: a drawing part that holds no shape draws nothing, so the
+    //! diagram's text comes from its data model.
+    use super::*;
+    use std::io::{Cursor, Write};
+
+    const NS: &str = concat!(
+        r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+        r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" "#,
+        r#"xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram""#
+    );
+    const TEXT: &str = "<dgm:t><a:bodyPr/><a:p><a:r><a:t>Manager</a:t></a:r></a:p></dgm:t>";
+    const HEAD: &str = r#"<dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/>"#;
+
+    fn tree(children: &str) -> String {
+        format!("<dsp:drawing {NS}><dsp:spTree>{HEAD}{children}</dsp:spTree></dsp:drawing>")
+    }
+
+    fn sp(hidden: &str) -> String {
+        format!(
+            r#"<dsp:sp><dsp:nvSpPr><dsp:cNvPr id="2" name=""{hidden}/><dsp:cNvSpPr/></dsp:nvSpPr>
+              <dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm>
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></dsp:spPr>
+              <dsp:txBody><a:bodyPr/><a:p><a:r><a:t>Drawn</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#
+        )
+    }
+
+    /// The texts of every shape a diagram frame emits. `drawing` is the text
+    /// of its drawing part, `t` the text body of its one node.
+    fn texts(drawing: Option<&str>, t: &str) -> Vec<String> {
+        let data = format!(
+            r#"<dgm:dataModel {NS}><dgm:ptLst><dgm:pt modelId="0" type="doc"/>
+              <dgm:pt modelId="1">{t}</dgm:pt></dgm:ptLst><dgm:cxnLst>
+              <dgm:cxn modelId="2" srcId="0" destId="1" srcOrd="0" destOrd="0"/></dgm:cxnLst></dgm:dataModel>"#
+        );
+        let mut buf = Vec::new();
+        let mut w = zip::ZipWriter::new(Cursor::new(&mut buf));
+        w.start_file(
+            "ppt/diagrams/data1.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        w.write_all(data.as_bytes()).unwrap();
+        w.finish().unwrap();
+        let mut zip = PptxZip::new(Cursor::new(buf)).unwrap();
+        let xml = format!(
+            r#"<p:graphicFrame {NS}><p:nvGraphicFramePr><p:cNvPr id="4" name=""/></p:nvGraphicFramePr>
+              <p:xfrm><a:off x="100" y="200"/><a:ext cx="914400" cy="914400"/></p:xfrm>
+              <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">
+                <dgm:relIds r:dm="rId2"/></a:graphicData></a:graphic></p:graphicFrame>"#
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let rels = HashMap::from([("rId2".to_owned(), "../diagrams/data1.xml".to_owned())]);
+        let drawings: HashMap<String, String> = drawing
+            .map(|xml| ("rId2".to_owned(), xml.to_owned()))
+            .into_iter()
+            .collect();
+        let mut out = Vec::new();
+        parse_sp_tree_node(
+            doc.root_element(),
+            &LayoutPlaceholders::default(),
+            "ppt/slides/slide1.xml",
+            &rels,
+            &drawings,
+            &mut zip,
+            &HashMap::new(),
+            &mut out,
+            false,
+            None,
+            DepthGuard::root(),
+        );
+        out.iter()
+            .map(|el| {
+                let SlideElement::Shape(shape) = el else {
+                    panic!("expected a shape, got {el:?}")
+                };
+                let body = shape.text_body.as_ref().unwrap();
+                match body.paragraphs[0].runs.first() {
+                    Some(TextRun::Text(run)) => run.text.clone(),
+                    other => panic!("expected text, got {other:?}"),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn drawing_without_a_shape_falls_back_to_the_data_model() {
+        let empty_group = format!("<dsp:grpSp>{HEAD}</dsp:grpSp>");
+        let no_tree = format!("<dsp:drawing {NS}/>");
+        for drawing in [
+            &tree(""),
+            &tree(&empty_group),
+            &no_tree,
+            "",
+            "<dsp:drawing>",
+        ] {
+            assert_eq!(texts(Some(drawing), TEXT), ["Manager"], "{drawing}");
+        }
+    }
+
+    #[test]
+    fn drawing_with_a_shape_is_replayed() {
+        assert_eq!(texts(Some(&tree(&sp(""))), TEXT), ["Drawn"]);
+        let group = format!("<dsp:grpSp>{HEAD}{}</dsp:grpSp>", sp(""));
+        assert_eq!(texts(Some(&tree(&group)), TEXT), ["Drawn"]);
+        // Shapes that the author hid stay hidden.
+        assert!(texts(Some(&tree(&sp(r#" hidden="1""#))), TEXT).is_empty());
+    }
+
+    /// Only a diagram without a drawing part gets the placeholder box.
+    #[test]
+    fn empty_drawing_of_a_diagram_without_text_stays_blank() {
+        assert!(texts(Some(&tree("")), "").is_empty());
+        assert_eq!(texts(None, ""), ["SmartArt"]);
     }
 }
 

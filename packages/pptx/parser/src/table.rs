@@ -803,6 +803,17 @@ fn parse_table_cell_with_chain(
         if let Some(direction) = text_direction.as_deref() {
             body.vert = direction.to_owned();
         }
+        // PowerPoint applies neither a text warp nor an autofit mode of bodyPr
+        // in a cell. In its PDFs of pptx-021 (Windows and Mac) a textInflate
+        // cell is flat text in a 24 pt row (slide 8, W1), three lines under
+        // normAutofit fontScale 50 % stay at 20 pt and grow the row to 72 pt
+        // (W3), and spAutoFit gives the rows of a plain cell (slide 5, D2).
+        // Measured in horizontal cells; other presets, lnSpcReduction and
+        // rotated cells are taken to follow.
+        body.text_warp = None;
+        body.auto_fit = "none".to_owned();
+        body.font_scale = None;
+        body.ln_spc_reduction = None;
         body
     });
 
@@ -1034,6 +1045,36 @@ mod table_tests {
         );
         assert_eq!(runs[0].font_family_ea.as_deref(), Some("MajorJpan"));
         assert_eq!(runs[1].font_family_cs.as_deref(), Some("MajorHebr"));
+    }
+
+    /// pptx-021 slide 8 (W1 and W3): PowerPoint draws cell text flat and at its
+    /// authored size whatever bodyPr says.
+    #[test]
+    fn table_cell_ignores_text_warp_and_autofit() {
+        for fit in [
+            r#"<a:prstTxWarp prst="textInflate"><a:avLst/></a:prstTxWarp>"#,
+            r#"<a:normAutofit fontScale="50000" lnSpcReduction="20000"/>"#,
+            "<a:spAutoFit/>",
+        ] {
+            let xml = format!(
+                r#"<a:tc xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:txBody>
+                  <a:bodyPr>{fit}</a:bodyPr><a:p><a:r><a:t>Hg</a:t></a:r></a:p></a:txBody></a:tc>"#
+            );
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let body = parse_table_cell(
+                doc.root_element(),
+                &HashMap::new(),
+                &HashMap::new(),
+                "ppt/slides/slide1.xml",
+                &TableTextLevels::default(),
+                &mut empty_zip(),
+            )
+            .text_body
+            .unwrap();
+            assert!(body.text_warp.is_none(), "{fit}");
+            assert_eq!(body.auto_fit, "none", "{fit}");
+            assert_eq!((body.font_scale, body.ln_spc_reduction), (None, None));
+        }
     }
 
     #[test]

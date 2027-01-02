@@ -115,6 +115,19 @@ pub(crate) fn parse_sp_geom(
     None
 }
 
+// ─── Shape group parsing ────────────────────────────────────────────────────
+//
+// ECMA-376 §20.5.2.17 `<xdr:grpSp>` / §20.1.9 DrawingML shapes. Each
+// top-level grpSp inside a twoCellAnchor has its own coordinate system:
+//   - grpSpPr/xfrm/off,ext     : group's position/size in parent coords
+//   - grpSpPr/xfrm/chOff,chExt : origin/extent of the group's child coords
+//
+// A child sp at child coord (cx, cy) maps to parent coord:
+//   parent.x = off.x + (cx - chOff.x) / chExt.cx * ext.cx
+//
+// For rendering, we chain these transforms down to the top-level grpSp and
+// then normalize each leaf shape's rect into [0,1] of the top-level ext.
+
 /// Recursively walk an `xdr:grpSp` / `xdr:sp` tree, chaining coordinate
 /// transforms, and push leaf shapes (normalized to [0,1] of `root_ext`) into
 /// `out`.

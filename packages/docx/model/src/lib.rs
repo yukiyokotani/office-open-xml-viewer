@@ -984,7 +984,7 @@ pub struct PageBorderEdge {
 pub struct LineNumbering {
     /// `@w:countBy` (§17.6.8): only lines whose number is an even multiple of this
     /// value display a number. Required for the struct to exist — an absent
-    /// `countBy` means NO line numbering, so the whole struct is `None` then.
+    /// or zero `countBy` means NO line numbering, so the whole struct is `None` then.
     pub count_by: i64,
     /// `@w:start` — the starting line number after each restart. Default 1.
     pub start: i64,
