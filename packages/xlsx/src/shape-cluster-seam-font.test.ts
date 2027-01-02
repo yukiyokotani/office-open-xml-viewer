@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { drawShapeText } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
 import type { ShapeTextRun } from './types.js';
 
 // A shape run's fallback stack follows the scripts of its text (fontStackFor).

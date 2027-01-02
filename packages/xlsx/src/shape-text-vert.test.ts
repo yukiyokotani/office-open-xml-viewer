@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PT_TO_PX, type MathNode } from '@silurus/ooxml-core';
-import { bindXlsxCanvasFonts, drawShapeText, prepareWorksheetMath } from './renderer.js';
+import { bindXlsxCanvasFonts } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
+import { prepareWorksheetMath } from './render/shape-math.js';
 import type { ShapeText, Worksheet } from './types.js';
 
 // Equations rasterize to a stub image: only their placement is recorded.
