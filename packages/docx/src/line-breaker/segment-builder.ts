@@ -2017,9 +2017,6 @@ function pushSegmentPiece(
   }); // glue applies only to a piece's FIRST segment
 }
 
-/** The shape request of one piece of the run's display text in the
- * language state `emissionState.r`, before its route language is acquired
- * (withAcquiredRouteLanguage). */
 /** WORD_TATE_CHU_YOKO_LINE_CELL: a tate-chu-yoko run without East Asian
  * characters takes the horizontal single line of its face along the column,
  * in a line of any spacing rule. Undefined where the face's box is unknown or
@@ -2050,6 +2047,9 @@ export function verticalGlyphFlow(
   return environment.verticalCJK === true || environment.verticalFrameLines === 'upright';
 }
 
+/** The shape request of one piece of the run's display text in the
+ * language state `emissionState.r`, before its route language is acquired
+ * (withAcquiredRouteLanguage). */
 function unpinnedPieceShapeRequest(
   emissionState: SegmentEmissionState,
   text: string,
@@ -2401,8 +2401,11 @@ function emitResolvedTextSegment(
     localFont, naturalMetricAllowed,
     fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
       environment.verticalCJK === true || environment.wordLineBoxes === true));
-  const tateChuYoko = verticalGlyphFlow(environment) && r.eastAsianVert === true;
-  const tateChuYokoLineCell = tateChuYoko ? tateChuYokoLineCellOf(text, localFont, environment) : undefined;
+  // The cells of a table were not measured: there the run stands upright in a
+  // tbRl section only, in a cell of one em.
+  const tateChuYoko = r.eastAsianVert === true
+    && (environment.verticalCellLines ? environment.verticalCJK === true : verticalGlyphFlow(environment));
+  const tateChuYokoLineCell = tateChuYoko && !environment.verticalCellLines ? tateChuYokoLineCellOf(text, localFont, environment) : undefined;
   const { lineMetric: eaLineMetric } = selectedFontLineMetric(localEaFloor, naturalMetricAllowed,
     fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
       environment.verticalCJK === true || environment.wordLineBoxes === true));
@@ -2603,7 +2606,7 @@ function emitResolvedTextSegment(
     kerning: effectiveKerningThreshold,
     // ECMA-376 §17.3.2.10 eastAsianLayout — 縦中横 is meaningful ONLY where
     // East Asian glyphs stand upright in vertical lines (a tbRl page, an
-    // eaVert text box, a tbRlV cell), so fold the vertical gate in HERE at build time
+    // eaVert text box), so fold the vertical gate in HERE at build time
     // (buildSegments receives it through LineLayoutEnvironment). Measure/paint then read a single
     // pre-gated flag. `vertCompress` rides only when `vert` is set (spec: it
     // is ignored otherwise).

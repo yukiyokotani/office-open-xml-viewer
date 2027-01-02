@@ -2637,11 +2637,10 @@ describe('the cell of a tate-chu-yoko run (WORD_TATE_CHU_YOKO_LINE_CELL)', () =>
     expect(run.paintOps[0]!.glyphBaseline).toBeUndefined();
   });
 
-  it('stands upright in an upright vertical cell, not in a turned one', () => {
+  it('leaves the run in a vertical table cell, which is not measured, on its side', () => {
     const digits = (textDirection: string) => layoutCellParagraph(
       [{ text: '\u6708' }, { text: '12', eastAsianVert: true }, { text: '\u65e5' }], textDirection,
     ).flatMap(textPlacements).find((entry) => entry.text === '12')!;
-    expect(digits('tbRlV')).toMatchObject({ tateChuYoko: true, paintOps: [{ glyphOrientation: 'upright' }] });
-    expect(digits('tbRl').tateChuYoko).toBeUndefined();
+    for (const direction of ['tbRlV', 'tbRl']) expect(digits(direction).tateChuYoko).toBeUndefined();
   });
 });

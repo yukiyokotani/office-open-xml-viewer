@@ -112,6 +112,7 @@ export function paragraphMeasurementEnvironment(
   };
   const verticalFrameLines = state.storyContext?.verticalCell ?? state.storyContext?.verticalFrameLines;
   if (verticalFrameLines) environment.verticalFrameLines = verticalFrameLines;
+  if (state.storyContext?.verticalCell) environment.verticalCellLines = true;
   if (state.storyContext?.verticalCellPictureTurn) environment.verticalCellPictureTurn = state.storyContext.verticalCellPictureTurn;
   // The flow of the story actually entered: an intrinsic cell measurement
   // enters a rotated cell its parent's environment does not show.

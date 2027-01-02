@@ -1136,6 +1136,8 @@ export interface LineLayoutEnvironment {
    * story or a vertical table cell): its lines take the vertical single line
    * of WORD_VERTICAL_LINE_CENTRED_BOX in their own horizontal partition. */
   readonly verticalFrameLines?: 'rotated' | 'upright';
+  /** {@link verticalFrameLines} are those of a vertical table cell. */
+  readonly verticalCellLines?: true;
   /** The paragraph's lines run in the physical horizontal direction: a
    * horizontal section's body, header, footer, note or table cell, in no
    * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby
