@@ -56,7 +56,7 @@ function containersOf(source: LayoutSourceStore): Containers {
       const signature = id !== undefined && /^(header|footer)/.test(`${ref.story === 'textbox' ? '' : ref.story}${ref.storyInstance}`)
         ? JSON.stringify([ref, id, block.runs], (name, value: unknown) =>
           // Drawings are numbered through the sections, and text in them names its own.
-          name === 'anchorOccurrenceId' ? undefined
+          name === 'anchorOccurrenceId' || name === 'occurrenceId' ? undefined
             : name === 'storyInstance' ? String(value).replace(/section:\d+:/, '') : value)
         : undefined;
       container = signature === undefined ? undefined : repeated.get(signature);

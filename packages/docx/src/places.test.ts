@@ -21,7 +21,9 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const V = 'urn:schemas-microsoft-com:vml';
 const PACKAGE = 'http://schemas.openxmlformats.org/package/2006';
 const TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
-const NS = `xmlns:w="${W}" xmlns:w14="${W14}" xmlns:m="${M}" xmlns:r="${R}" xmlns:v="${V}"`;
+const NS = `xmlns:w="${W}" xmlns:w14="${W14}" xmlns:m="${M}" xmlns:r="${R}" xmlns:v="${V}"`
+  + ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+  + ' xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
 const xml = (body: string) => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>${body}`);
 
 const run = (text: string, rPr = '') =>
@@ -229,9 +231,15 @@ describe('places in a document', () => {
     expect(pageCount()).toBe(2);
   });
 
-  it('takes an inherited header with a drawing as one paragraph', () => {
-    const shape = '<w:r><w:pict><v:shape id="s" type="#_x0000_t202" style="position:absolute;width:60pt;height:20pt">'
+  const vmlBox ='<w:r><w:pict><v:shape id="s" type="#_x0000_t202" style="position:absolute;width:60pt;height:20pt">'
       + `<v:textbox><w:txbxContent>${para(run('Box'), '0000000B')}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+  const drawnBox = '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+    + '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH>'
+    + '<wp:positionV relativeFrom="page"><wp:posOffset>127000</wp:posOffset></wp:positionV><wp:extent cx="762000" cy="254000"/><wp:wrapNone/><wp:docPr id="1" name="s"/>'
+    + '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/>'
+    + '<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="762000" cy="254000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>'
+    + `<wps:txbx><w:txbxContent>${para(run('Box'), '0000000B')}</w:txbxContent></wps:txbx><wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+  it.each([['VML', vmlBox], ['DrawingML', drawnBox]])('takes an inherited header with a %s drawing as one paragraph', (_name, shape) => {
     const two = `${para(run('a'))}<w:p><w:pPr>${sectPr(HEADER)}</w:pPr></w:p>${para(run('b'))}`;
     const { locate } = open(two, para(`${run('Head')}${shape}`, 'AAAA0001'));
     expect(locate({ paragraphId: 'AAAA0001' })).toEqual(shown([0, 'Head'], [1, 'Head']));
