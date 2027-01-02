@@ -30,6 +30,8 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
   private _control?: MarkControl<Place, Location>;
   /** While the marks are looked up again: the runs that they were found in. */
   private _before?: ReadonlyMap<number, Run[]>;
+  /** Units whose text was divided otherwise into runs since. */
+  private readonly _redivided = new Set<number>();
 
   constructor(
     private readonly _units: UnitFindController<Run & SearchRun, Location>,
@@ -84,6 +86,7 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
   /** The runs of a mounted unit that the marks are drawn on. Nothing when a
    *  change of layout has changed them and the marks are not found again yet. */
   drawnRuns(unit: number): Run[] | undefined {
+    if (this._redivided.has(unit)) return undefined;
     const now = this._units.drawnRuns(unit);
     const before = this._before ? this._before.get(unit) : now;
     return before === now || (now && JSON.stringify(before) === JSON.stringify(now)) ? now : undefined;
@@ -92,6 +95,7 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
   /** What to paint for the marks. */
   paint(found: readonly { unit: number; slices: MatchRunSlice[]; mark: number }[]): void {
     this._before = undefined;
+    this._redivided.clear();
     this._units.forgetReleased();
     this._matches = found.flatMap(({ unit, slices, mark }) => {
       const { color } = this.marks[mark];
@@ -104,12 +108,18 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
   protected override get _pending(): boolean { return this._before !== undefined; }
 
   protected override _paintable(): readonly ResolvedMatch[] {
-    if (!this._before) return this._matches;
+    if (!this._before && this._redivided.size === 0) return this._matches;
     const drawn = new Map<number, boolean>();
     return this._matches.filter(({ unit }) => {
       if (!drawn.has(unit)) drawn.set(unit, this.drawnRuns(unit) !== undefined);
       return drawn.get(unit);
     });
+  }
+
+  override redivided(unit: number): void {
+    if (!this._control || this.marks.length === 0) return;
+    this._redivided.add(unit);
+    this._control.relocate();
   }
 
   /** A change of layout leaves the marks, which are looked up again. Until
@@ -123,6 +133,7 @@ export class MarkCursor<Place, Location, Run = unknown> extends FindCursor<Resol
     super._drop(cancel);
     this.marks = [];
     this._before = undefined;
+    this._redivided.clear();
     this._reveals++;
     this._control?.drop();
   }
