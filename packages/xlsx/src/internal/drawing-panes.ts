@@ -29,16 +29,19 @@ export function drawingPanes(frame: {
   readonly scrollOffsetY: number;
   readonly headerW: number;
   readonly headerH: number;
+  /** The frozen pane's first row and column: 1, unless a page repeats titles. */
+  readonly frozenStartRow?: number;
+  readonly frozenStartCol?: number;
   readonly frozenW: number;
   readonly frozenH: number;
   readonly canvasW: number;
   readonly canvasH: number;
 }): DrawingPane[] {
   const frozenCols = {
-    startCol: 1, scrollOffsetX: 0, scrollAreaX: frame.headerW, scrollAreaW: frame.frozenW,
+    startCol: frame.frozenStartCol ?? 1, scrollOffsetX: 0, scrollAreaX: frame.headerW, scrollAreaW: frame.frozenW,
   };
   const frozenRows = {
-    startRow: 1, scrollOffsetY: 0, scrollAreaY: frame.headerH, scrollAreaH: frame.frozenH,
+    startRow: frame.frozenStartRow ?? 1, scrollOffsetY: 0, scrollAreaY: frame.headerH, scrollAreaH: frame.frozenH,
   };
   const scrollAreaX = frame.headerW + frame.frozenW;
   const scrollAreaY = frame.headerH + frame.frozenH;

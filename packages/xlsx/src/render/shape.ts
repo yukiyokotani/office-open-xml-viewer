@@ -9,7 +9,7 @@ import {
 } from '@silurus/ooxml-core';
 import { drawingMlTextRect } from '@silurus/ooxml-core/internal/drawingml-text';
 import type { Worksheet, ShapeInfo, ShapeAnchor } from '../types.js';
-import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
+import type { SheetAxis } from '../internal/grid-axis-geometry.js';
 import { resolveWorksheetAnchorRect } from '../internal/initial-anchor-sizes.js';
 import type { DrawingPane } from '../internal/drawing-panes.js';
 import { isOptionalImageUnavailable } from '../internal/optional-image-fallback.js';
@@ -48,8 +48,8 @@ function shapeInkBounds(
 export function renderShape(
   ctx: CanvasRenderingContext2D,
   ws: Worksheet,
-  colAxis: GridAxisGeometry,
-  rowAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
+  rowAxis: SheetAxis,
   cs: number,
   panes: readonly DrawingPane[],
   loadedImages: Map<string, CanvasImageSource | null> | undefined,
@@ -59,6 +59,7 @@ export function renderShape(
   anchor: ShapeAnchor,
   shape: ShapeInfo,
   cjkFallback?: CjkLang,
+  printed = false,
 ): void {
   // Same resolver as renderImages. Normalized child transforms below are
   // raw and only scale into this rectangle.
@@ -94,8 +95,9 @@ export function renderShape(
   // A picture leaf with a CT_Blip chain may paint an effect outset beyond
   // these rectangles; such leaves are not culled by them.
   const effectLeaf = shape.geom?.type === 'image' && blipEffectsMayExtendCoverage(shape.geom.blipEffects ?? []);
-  if (!effectLeaf && !placed.some(({ near }) => near)) return;
-  const ink = panes.length > 1 && shape.geom?.type !== 'image' ? shapeInkBounds(ctx, shape, sw, sh, cs) : null;
+  // On paper the part outside the box may stand on a page of its own.
+  if (!effectLeaf && !printed && !placed.some(({ near }) => near)) return;
+  const ink = (printed || panes.length > 1) && shape.geom?.type !== 'image' ? shapeInkBounds(ctx, shape, sw, sh, cs) : null;
   for (const { pane, clipX, x, y, meets, near } of placed) {
     if (!effectLeaf && !near
       && !(ink && meets({ ...ink, x: x + ink.x, y: y + ink.y }))) continue;

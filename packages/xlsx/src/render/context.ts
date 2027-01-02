@@ -6,7 +6,8 @@ import type {
 } from '@silurus/ooxml-core';
 import type { NumberCellFont } from './cell-text.js';
 import type { CfResult } from '../conditional-format.js';
-import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
+import type { SheetAxis } from '../internal/grid-axis-geometry.js';
+import type { PageLines, PageSelections } from './sheet-frame.js';
 
 interface TextRunBuffer {
   /** Runs reported by the pane that owns the cell, in paint order. */
@@ -26,8 +27,10 @@ export interface RenderContext {
   cfOf: (row: number, col: number) => CfResult;
   colWidths: number[];
   rowHeights: number[];
-  colAxis: GridAxisGeometry;
-  rowAxis: GridAxisGeometry;
+  colAxis: SheetAxis;
+  rowAxis: SheetAxis;
+  /** The rows at 100 %. */
+  unzoomedRowAxis: Pick<SheetAxis, 'offsetOf'>;
   frozenColWidths: number[];
   frozenRowHeights: number[];
   frozenW: number;
@@ -70,6 +73,12 @@ export interface RenderContext {
    *  (ECMA-376 §18.3.1.13). Used by `colWidthToPx` to convert character-
    *  unit column widths into pixels. */
   mdw: number;
+  /** See {@link SheetFrame.pixel}. */
+  pixel: number;
+  /** Set on a printed page only. */
+  pageLines?: PageLines;
+  /** See {@link PageSelections.width}. Set on a printed page only. */
+  selectionWidth?: PageSelections['width'];
   /** What was measured of each font a number cell of this render paints in
    *  ({@link numberCellFont}). */
   numberFonts: Map<string, NumberCellFont>;

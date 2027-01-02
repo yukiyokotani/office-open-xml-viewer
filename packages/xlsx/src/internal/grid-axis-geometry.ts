@@ -1,3 +1,7 @@
+/** What paint needs of an axis: the sizes of its rows or columns in the scaled CSS
+ *  px of one draw. */
+export type SheetAxis = Pick<GridAxisGeometry, 'offsetOf' | 'sizeOf' | 'bandsToCover'>;
+
 /** Sparse cumulative geometry for one worksheet row/column axis. */
 export class GridAxisGeometry {
   private readonly indices: number[];

@@ -2,7 +2,7 @@
 import { type CjkLang, EMU_PER_PX, isSymbolFontFamily } from '@silurus/ooxml-core';
 import type { Worksheet, CellFont, SlicerItem, SlicerStyle, SlicerElementStyle } from '../types.js';
 import { symbolPaint, type SymbolPaint } from '../symbol-paint.js';
-import type { GridAxisGeometry } from '../internal/grid-axis-geometry.js';
+import type { SheetAxis } from '../internal/grid-axis-geometry.js';
 import {
   themeCellFontByContext, symbolOracle, contextScoped, cachedThemeCellFont, cellFontFamilies,
   SYMBOL_UNICODE_FAMILIES,
@@ -40,8 +40,8 @@ const SLICER_ITEM_OFF_BD  = '#C6C6C6';
 export function renderSlicers(
   ctx: CanvasRenderingContext2D,
   ws: Worksheet,
-  colAxis: GridAxisGeometry,
-  rowAxis: GridAxisGeometry,
+  colAxis: SheetAxis,
+  rowAxis: SheetAxis,
   cs: number,
   startRow: number,
   startCol: number,

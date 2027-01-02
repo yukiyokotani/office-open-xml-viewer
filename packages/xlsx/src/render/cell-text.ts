@@ -780,7 +780,7 @@ export interface NumberCellFont {
 function numberCellFont(
   ctx: CanvasRenderingContext2D, fonts: Map<string, NumberCellFont>,
   font: CellFont, css: string, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
-  measure?: (text: string) => number,
+  pixel: number, measure?: (text: string) => number,
 ): NumberCellFont {
   const key = `${font.size}|${css}`;
   let entry = fonts.get(key);
@@ -791,7 +791,7 @@ function numberCellFont(
     const metric = numberCellMetric({
       exactDigitAdvance: measure ? paintedDigit * exactOverPaintedSize / cs
         : exactDigitAdvance(ctx, font, cjkFallback, paintedDigit),
-      paintedDigitAdvance: paintedDigit, exactOverPaintedSize, normalDigitWidth, cs,
+      paintedDigitAdvance: paintedDigit, exactOverPaintedSize, normalDigitWidth, cs, pixel,
     });
     entry = { metric, paintedDigit, rests: new Map() };
     fonts.set(key, entry);
@@ -818,7 +818,7 @@ const DIGIT_ALLOWANCE = 1.25;
  */
 export function fitNumberToCell(
   ctx: CanvasRenderingContext2D,
-  rc: Pick<RenderContext, 'numberFonts' | 'cs' | 'regionalFormat' | 'mdw'>,
+  rc: Pick<RenderContext, 'numberFonts' | 'cs' | 'regionalFormat' | 'mdw' | 'pixel'>,
   cell: Cell,
   formatted: FormattedCell,
   xf: CellXf,
@@ -843,7 +843,7 @@ export function fitNumberToCell(
   const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
   const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
   const { metric, paintedDigit, rests } =
-    numberCellFont(ctx, rc.numberFonts, fitFont, fitCss, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
+    numberCellFont(ctx, rc.numberFonts, fitFont, fitCss, rc.cs, cjkFallback, rc.mdw, rc.pixel, symbolMeasure);
   const measureRest = (text: string): number => {
     let width = rests.get(text);
     if (width === undefined) rests.set(text, width = measure(text));
