@@ -266,8 +266,43 @@ describe('table rows over balanced columns', () => {
     expect(text.filter(({ x, y }) => x < 144 + 80 && y > 72 + 75 + 12 && y < 72 + 75 + 72)).toEqual([]);
   });
 
+  it.each([260, 300])('balances columns of 2 x %d words around a page table that the flow reaches after them', async (count) => {
+    const wide = floatingTable('w:vertAnchor="page" w:horzAnchor="page" w:tblpX="1441" w:tblpY="2000"').replaceAll('1600', '4000');
+    const { layout } = await paintedDocument(words(0, count) + words(count, count) + sectionEnd(2) + words(700, 10) + wide + words(710, 20),
+      { section: '<w:type w:val="continuous"/>' });
+    const ends = [0, 1].map((column) => Math.max(...layout.pages[0]!.layers.body.flatMap((node) => (
+      node.kind === 'paragraph' && node.flowDomainId.endsWith(`253A0:column:${column}`) ? node.lines.map(({ bounds }) => bounds.yPt) : []))));
+    expect(Math.abs(ends[0]! - ends[1]!)).toBeLessThanOrEqual(24);
+  });
+
+  it('balances the rest of a section that a table moving on leaves over two pages', async () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, index) => words(index, 1)).join('');
+    const tall = floatingTable('w:vertAnchor="text" w:horzAnchor="page" w:tblpX="1441" w:tblpY="-959"').replaceAll('w:val="240"', 'w:val="800"');
+    const { layout } = await paintedDocument(lines(11) + sectionEnd(1) + lines(35) + tall + lines(5) + sectionEnd(2) + lines(1),
+      { section: '<w:type w:val="continuous"/>', compatibilityMode: 14 });
+    const counts = layout.pages.map((laidOut) => [0, 1].map((column) => (
+      laidOut.layers.body.filter(({ kind, flowDomainId }) => kind === 'paragraph' && flowDomainId.endsWith(`253A1:column:${column}`)).length)));
+    expect(counts).toEqual([[35, 0], [3, 2]]);
+  });
+
   it('divides them alike with thick rules and without rules', async () => {
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 3)).toEqual([3, 2]);
     expect(await rowsByColumn([1, 1, 1, 1, 1], 2, 0)).toEqual([3, 2]);
+  });
+
+  // word-page-table-page-registration, §17.18.77. Two columns of `above`
+  // lines, `below` lines of one column, a table `topPt` below the top margin.
+  it.each([
+    ['stays where the balance above makes room for it', 30, 20, 360, [15, 15], 1],
+    ['leaves the columns balanced without it when it moves on', 8, 46, 0, [4, 4], 2],
+  ])('a margin table at the page end %s', async (_, above, below, topPt, columns, pages) => {
+    const lines = (count: number) => Array.from({ length: count }, (__, index) => words(index, 1)).join('');
+    const wide = floatingTable(`w:vertAnchor="margin" w:horzAnchor="margin" w:tblpX="1" w:tblpY="${topPt * 20 || 1}"`).replaceAll('1600', '9200');
+    const { layout } = await paintedDocument(lines(above - 1) + sectionEnd(2).replace('<w:pPr>', '<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>')
+      .replace('</w:p>', '<w:r><w:t>m</w:t></w:r></w:p>') + lines(below) + wide + words(0, 1), { section: '<w:type w:val="continuous"/>' });
+    const inColumn = (column: number) => layout.pages[0]!.layers.body.slice(0, above)
+      .filter(({ flowDomainId }) => flowDomainId.endsWith(`column:${column}`)).length;
+    expect([inColumn(0), inColumn(1)]).toEqual(columns);
+    expect(layout.pages.length).toBe(pages);
   });
 });
