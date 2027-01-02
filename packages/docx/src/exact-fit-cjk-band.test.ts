@@ -100,4 +100,12 @@ describe('exact-fit CJK body band (#2102)', () => {
     expect(fitsLineWidth(120, band)).toBe(true);
     expect(fitsLineWidth(120.05, 120)).toBe(false);
   });
+
+  it('admits an exact fit whose advances carry the error of Canvas, and nothing of a twip', () => {
+    // Chromium measures an ideograph of a 9px web font as 9.00006103515625px;
+    // docx-187 sets fifty of them in the fifty 9.261475pt cells of its line.
+    const cells = 50 * (9 + 1071 / 4096);
+    expect(fitsLineWidth(50 * (9.00006103515625 + 1071 / 4096), cells)).toBe(true);
+    for (const band of [20, 468, 1584]) expect(fitsLineWidth(band + 0.05, band), String(band)).toBe(false);
+  });
 });

@@ -34,6 +34,8 @@ the corresponding minor release.
 - **Underlines and strikes:** in Chromium on Linux the lines of small text were up
   to four times too thick, and everywhere an underline moved down to clear letters
   such as g and p. It now lies where the font puts it, as in Word.
+- **Line ends on a character grid:** the last character that exactly fills a line
+  no longer moves to the next one because of a rounding error of the browser.
 
 ## 0.92.2 — 2027-01-02
 

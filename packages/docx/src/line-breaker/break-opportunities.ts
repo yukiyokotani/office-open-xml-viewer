@@ -61,7 +61,7 @@ import {
   isWordGlueCodeUnit,
   rebaseSeaBreaks,
 } from './text-runs.js';
-import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth } from './fit-search.js';
+import { fitCJKPrefix, fitsLineWidth, lineFitSlackPx } from './fit-search.js';
 import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandCentredEndPx, onDemandLineFacts, onDemandOverhangAdmits, onDemandPrefixFacts, onDemandUnitFacts, settledCompressionPx, trailingLatinWordStart, type OnDemandFacts } from './punctuation-on-demand.js';
 import { justifiedShares, justifiedSharesApply } from './justified-shares.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, measuredPrefix, kernedSpacePairAdvance, endsWithLatinGap, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
@@ -3121,7 +3121,7 @@ function splitSeaOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     snapToCharsClass(s, characterGrid) !== 'latin';
   // fitSeaWordPrefix compares exactly; DOCX admits a fit within the line-fit
   // round-off slack (fitsLineWidth).
-  const fitAvailable = available + LINE_FIT_EPSILON_PX;
+  const fitAvailable = available + lineFitSlackPx(available);
   const split = fitSeaWordPrefix(s.text, s.seaBreaks, 0, fitAvailable, measureSub, monotone);
   if (split >= s.text.length && requeueWiderWindow(context, s)) return;
   if (split > 0 && breakerState.currentLine.length === 0

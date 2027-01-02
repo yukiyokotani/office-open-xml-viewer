@@ -2,17 +2,22 @@ import type { MeasurementTextContext, VerticalGlyphMeasurementService } from '..
 import { textAdvanceWidth } from './advance.js';
 import { verticalRunInkExtra } from './vertical-text.js';
 
-/** Numerical tolerance of every line-fit admission, in device px. Line bands
- * are differences of authored twip geometry carried as binary64 pt values
- * (e.g. 595.3 - 56.7 - 56.7 - 361.9 = 119.99999999999994) and advances are sums of scaled
- * glyph widths, so content exactly as wide as its band can compare a few ulps
- * wider. An exact fit fits (issue #2102); this is round-off slack only, many
- * orders of magnitude below one twip, never an Office width allowance. */
-export const LINE_FIT_EPSILON_PX = 1e-9;
+/** Numerical tolerance of every line-fit admission in a band of `available`
+ * device px. Line bands are differences of authored twip geometry carried as
+ * binary64 pt values (e.g. 595.3 - 56.7 - 56.7 - 361.9 = 119.99999999999994),
+ * and Canvas gives the advance of a glyph with an error of its own: Chromium
+ * measures an ideograph of a 9px web font as 9.00006px, and fifty of them no
+ * longer fit in fifty cells of a character grid. Its error stays below 1/65536
+ * of the advance at 8px and above; twice that is the slack, which is less than
+ * one twip on the widest page Word makes (22in). An exact fit fits (issue
+ * #2102); this is round-off slack only, never an Office width allowance. */
+export function lineFitSlackPx(available: number): number {
+  return Math.max(1e-9, available / 32768);
+}
 
 /** The one line-fit predicate: `used` fits `available` at exact equality. */
 export function fitsLineWidth(used: number, available: number): boolean {
-  return used <= available + LINE_FIT_EPSILON_PX;
+  return used <= available + lineFitSlackPx(available);
 }
 
 export function fitCJKPrefix(

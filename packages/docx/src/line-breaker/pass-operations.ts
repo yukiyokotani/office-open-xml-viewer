@@ -113,7 +113,7 @@ import {
 import { rubyAscentReservePx } from './ruby-metrics.js';
 import { placedUnitOf, rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
-import { fitCJKPrefix, fitsLineWidth, LINE_FIT_EPSILON_PX } from './fit-search.js';
+import { fitCJKPrefix, fitsLineWidth } from './fit-search.js';
 import { rebaseSeaBreaks, breaksBetweenCharacters, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
@@ -3813,7 +3813,7 @@ export function performEmergencyTextSplit(
   // A note reference mark is one character to Word: placed whole or not at all.
   if (segment.noteMark === true) {
     operationState.reservePrefixWork(segment.text.length);
-    return forceAtLeastOne || strAdvance(segment, segment.text) <= available + LINE_FIT_EPSILON_PX ? segment.text.length : 0;
+    return forceAtLeastOne || fitsLineWidth(strAdvance(segment, segment.text), available) ? segment.text.length : 0;
   }
   let protectedOffsets = protectedNoBreakOffsets(segment);
   // The search reads a window from the text's start and widens it only while
