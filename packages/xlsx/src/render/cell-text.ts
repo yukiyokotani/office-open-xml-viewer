@@ -476,7 +476,7 @@ export function wrapTextLines(
 
 /** SpreadsheetML `wrapText` uses the shared cell host hook. It retains cell
  * overflow and terminal-space policy; DrawingML text boxes use the distinct
- * `a:txBody` break phase in `drawShapeText` (renderer.ts). */
+ * `a:txBody` break phase in `drawShapeText` (shape-text.ts). */
 export function wrapParagraphLines(
   ctx: CanvasRenderingContext2D, paragraph: string, maxWidth: number,
   measureWidth: (value: string) => number = (value) => ctx.measureText(value).width,

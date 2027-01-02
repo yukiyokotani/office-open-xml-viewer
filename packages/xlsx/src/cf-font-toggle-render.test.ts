@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyAutoRowHeights, renderViewport } from './renderer.js';
+import { applyAutoRowHeights } from './render/auto-row-height.js';
+import { renderViewport } from './renderer.js';
 import type { CellFont, CfRule, Dxf, PivotTableMetadata, Styles, Worksheet } from './types.js';
 
 // A conditional-formatting dxf is a differential format over the cell's own

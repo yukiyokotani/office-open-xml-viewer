@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
 import { canvasPaintingFaceBox, canvasShapeFontBoxProbe, shapeRunLineRatios } from './shape-office-line.js';
-import { drawShapeText, renderViewport } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
+import { renderViewport } from './renderer.js';
 import { fontSourcesByContext } from './render/cell-fonts.js';
 import type { ShapeText, ShapeTextRun, Styles, Worksheet } from './types.js';
 

@@ -208,8 +208,8 @@ export interface BodyTableSourceInput {
   readonly rowCount?: number;
   /** §17.4.57 page/margin-positioned table whose exclusion can affect earlier text. */
   readonly pageOwnedFloatingTable?: boolean;
-  /** One whose horizontal place is that of the page or its margins too: its
-   * distances from text. */
+  /** One whose horizontal place is that of the page or its margins, whatever
+   * its vertical place: its distances from text. */
   readonly pagePlacedFloatingTable?: TableTextDistances;
   /** §17.4.57 table positioned from its anchor paragraph. */
   readonly textAnchoredFloatingTable?: boolean;

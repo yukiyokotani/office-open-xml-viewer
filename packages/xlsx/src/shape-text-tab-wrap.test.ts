@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawShapeText } from './renderer.js';
+import { drawShapeText } from './render/shape-text.js';
 import type { ShapeParagraph, ShapeText } from './types.js';
 
 // The shared DrawingML breaker leaves a line-leading tab alone on its line
