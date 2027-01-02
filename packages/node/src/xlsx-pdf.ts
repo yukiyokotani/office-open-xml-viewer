@@ -6,7 +6,7 @@ import {
 import type { ParsedWorkbook, Worksheet } from '@silurus/ooxml-xlsx';
 import {
   clockFacts, DOTS_PER_INCH, paintSheetPage, planSheet, printedPageNumber, xlsxCjkFallback,
-  type PrintOptions, type SheetPrint,
+  type HeaderFooterPictures, type PrintOptions, type SheetPrint,
 } from '@silurus/ooxml-xlsx/internal/print';
 import { listedIndices, PdfRecorder } from './pdf.ts';
 import { withNodeCanvasRuntime, type NodeCanvasFactory } from './render.ts';
@@ -24,6 +24,8 @@ export interface XlsxPdfSource {
   /** Read a whole worksheet from the archive. */
   read(sheetIndex: number): Promise<Worksheet>;
   getImage(path: string, mimeType: string): Promise<Blob>;
+  /** The pictures of headers and footers in a part of the archive, as JSON. */
+  headerFooterPictures(part: string): Uint8Array;
 }
 
 /** The call's own copy of the caller's options. */
@@ -67,6 +69,16 @@ export async function exportXlsxPdf(
   };
   // Decoded pictures are kept by this function, and with it for this call only.
   const fetchImage = (path: string, mimeType: string): Promise<Blob> => source.getImage(path, mimeType);
+  // Sheets may share a part with the pictures of their headers.
+  const headerPictures = new Map<string, HeaderFooterPictures>();
+  const readPictures = (part: string): HeaderFooterPictures => {
+    const known = headerPictures.get(part);
+    if (known) return known;
+    const json = new TextDecoder().decode(source.headerFooterPictures(part));
+    const pictures: HeaderFooterPictures = new Map(JSON.parse(json));
+    headerPictures.set(part, pictures);
+    return pictures;
+  };
   try {
     const read = async (index: number): Promise<Worksheet> => {
       source.check();
@@ -87,7 +99,7 @@ export async function exportXlsxPdf(
       const worksheet = await read(index);
       const print = await withNodeCanvasRuntime(factory, async () => planSheet(measuring, worksheet, options));
       if (print.plan.pageCount === 0) continue;
-      // Preliminary: the numbers go on from sheet to sheet.
+      // As in Excel, the numbers go on from sheet to sheet.
       const firstNumber = printedPageNumber(worksheet.printSettings?.pageSetup, 0, nextNumber);
       planned.push({ index, print, pagesBefore: pageCount, firstNumber });
       pageCount += print.plan.pageCount;
@@ -122,7 +134,8 @@ export async function exportXlsxPdf(
           page: firstNumber + ordinal, pages: pageCount, sheet: all[index]!.name, file: '', path: '', ...clock,
         };
         await withNodeCanvasRuntime(factory, () => withBitmapCacheLease(fetchImage, undefined,
-          () => paintSheetPage(context, sheet, print, ordinal, facts, fetchImage, options)));
+          () => paintSheetPage(
+            context, sheet, print, ordinal, { facts, sheetOfPaper: page + 1, fetchImage, readPictures }, options)));
         await nextTurn();
       }
     }

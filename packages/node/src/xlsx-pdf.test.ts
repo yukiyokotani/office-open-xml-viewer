@@ -98,6 +98,12 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     await session.close();
   });
 
+  it('tells odd from even by the sheet of paper, not by the number', async () => {
+    const setup = '<pageSetup firstPageNumber="8" useFirstPageNumber="1"/><headerFooter differentOddEven="1"><oddHeader>odd&amp;P</oddHeader><evenHeader>even&amp;P</evenHeader></headerFooter>';
+    const session = await open(xlsx([{ name: 'A', pages: ['a'] }, { name: 'B', pages: ['b', 'c'], setup }]));
+    expect(texts(await session.toPdf())).toEqual(['A1of3a', 'even8b', 'odd9c']);
+    await session.close();
+  });
   it('runs calls that overlap one after the other, also after one that failed', async () => {
     const session = await open();
     const results = await Promise.allSettled([
@@ -276,13 +282,19 @@ describe.skipIf(!skia)('XLSX toPdf()', () => {
     const paint = canvas.getContext('2d');
     paint.fillStyle = '#c00';
     paint.fillRect(0, 0, 4, 4);
-    const session = await open(xlsx([{ name: 'A', pages: ['x'], setup: '<headerFooter><oddHeader>&amp;L&amp;G</oddHeader></headerFooter>' }], {
+    const png = new Uint8Array(await canvas.toBuffer('png'));
+    const book = (more: string) => xlsx([{ name: 'A', pages: ['x'], setup: '<headerFooter><oddHeader>&amp;L&amp;G</oddHeader></headerFooter>' }], {
       'xl/worksheets/_rels/sheet1.xml.rels': relationships([['rId1', 'vmlDrawing', '../drawings/vmlDrawing1.vml']]),
-      'xl/drawings/vmlDrawing1.vml': '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape id="LH" style="width:30pt;height:20pt"><v:imagedata o:relid="rId1"/></v:shape></xml>',
+      'xl/drawings/vmlDrawing1.vml': '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape id="LH" style="width:30pt;height:20pt"><v:imagedata o:relid="rId1"/></v:shape>' + more + '</xml>',
       'xl/drawings/_rels/vmlDrawing1.vml.rels': relationships([['rId1', 'image', '../media/image1.png']]),
-      'xl/media/image1.png': new Uint8Array(await canvas.toBuffer('png')),
-    }));
-    expect(Buffer.from(await session.toPdf()).toString('latin1')).toMatch(/\/Subtype \/Image/);
-    await session.close();
+      'xl/media/image1.png': png,
+    });
+    // Too many levels for the parser: no picture, and nothing else fails.
+    for (const [more, drawn] of [['', true], ['<a>'.repeat(300) + '</a>'.repeat(300), false]] as const) {
+      const session = await open(book(more));
+      expect(/\/Subtype \/Image/.test(Buffer.from(await session.toPdf()).toString('latin1'))).toBe(drawn);
+      await session.toPdf();
+      await session.close();
+    }
   });
 });

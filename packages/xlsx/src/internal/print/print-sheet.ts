@@ -13,7 +13,9 @@ import { virtualizedTextOverflowOverscan } from '../../render/text-overflow.js';
 import type { CellFont, Styles, Worksheet } from '../../types.js';
 import { MAX_WORKSHEET_COL } from '../grid-geometry.js';
 import type { PageFacts } from './header-footer.js';
-import { headerFooterPictureFrame, headerFooterPictureKey, headerFooterResources } from './header-footer-pictures.js';
+import {
+  headerFooterPictureFrame, headerFooterPictureKey, headerFooterResources, type HeaderFooterPictures,
+} from './header-footer-pictures.js';
 import { pageFrame, paintPrintPage } from './page-frame.js';
 import { paintHeaderFooter } from './paint-header-footer.js';
 import { DOTS_PER_INCH } from './paper.js';
@@ -25,6 +27,17 @@ const MEASURED_PX = 1000;
 const DEFAULT_FONT_SIZE = 11;
 
 type FetchImage = (path: string, mimeType: string) => Promise<Blob>;
+
+/** What the headers, the footers and the pictures of a page take from the document. */
+export interface PageSource {
+  /** What the codes of its header and footer stand for. */
+  readonly facts: PageFacts;
+  /** The page counted from 1 over all sheets that are printed. */
+  readonly sheetOfPaper: number;
+  readonly fetchImage: FetchImage;
+  /** The pictures of the headers and footers in a `legacyDrawingHF` part. */
+  readonly readPictures: (part: string) => HeaderFooterPictures;
+}
 
 /** What all sheets of a document are printed with. */
 export interface PrintOptions {
@@ -52,11 +65,10 @@ export function planSheet(ctx: CanvasRenderingContext2D, worksheet: Worksheet, o
 /** Paint one page, and load the pictures on it.
  *
  *  @param ctx measures CSS px from the corner of the paper
- *  @param page counted from 0 in the plan
- *  @param facts what the codes of its header and footer stand for */
+ *  @param page counted from 0 in the plan */
 export async function paintSheetPage(
   ctx: CanvasRenderingContext2D, worksheet: Worksheet, { plan, printDigit }: SheetPrint, page: number,
-  facts: PageFacts, fetchImage: FetchImage, { styles, cjkFallback, regionalFormat }: PrintOptions,
+  { facts, sheetOfPaper, fetchImage, readPictures }: PageSource, { styles, cjkFallback, regionalFormat }: PrintOptions,
 ): Promise<void> {
   if (worksheet.charts?.length) await ensureClassicChartRenderer();
   const own = printPage(plan, page);
@@ -74,11 +86,15 @@ export async function paintSheetPage(
     },
   });
   const { printSettings } = worksheet;
-  const headerImages = await headerFooterImages(printSettings, fetchImage);
+  const part = printSettings?.headerFooter && headerFooterResources(printSettings.headerFooter).__picturesPart;
+  const pictures: HeaderFooterPictures = part === undefined ? new Map() : readPictures(part);
+  const headerImages = await headerFooterImages(pictures, fetchImage);
   bindXlsxCanvasFonts(ctx, worksheet);
   // Preliminary: the header and footer lie behind the cells.
   if (printSettings) {
-    paintHeaderFooter(ctx, printSettings, plan, page, { facts, font: normalFont(worksheet), images: headerImages, cjkFallback });
+    paintHeaderFooter(ctx, printSettings, plan, page, {
+      facts, sheetOfPaper, font: normalFont(worksheet), pictures, images: headerImages, cjkFallback,
+    });
   }
   paintPrintPage(ctx, worksheet, styles, plan, own, printDigit, { loadedImages: images, regionalFormat }, cjkFallback);
 }
@@ -165,11 +181,10 @@ function textReach(
 /** The pictures of `&G` codes, decoded as those of a sheet are. One that cannot be
  *  decoded is left out. */
 async function headerFooterImages(
-  settings: Worksheet['printSettings'], fetchImage: FetchImage,
+  pictures: HeaderFooterPictures, fetchImage: FetchImage,
 ): Promise<ReadonlyMap<string, CanvasImageSource | null>> {
   const images = new Map<string, CanvasImageSource | null>();
-  const pictures = Object.values((settings?.headerFooter && headerFooterResources(settings.headerFooter).__pictures) ?? {});
-  await Promise.all(pictures.map(async (picture) => {
+  await Promise.all([...pictures.values()].map(async (picture) => {
     const { imagePath, mimeType, widthPt, heightPt, srcRect } = picture;
     try {
       images.set(headerFooterPictureKey(picture), await decodeImageSource(

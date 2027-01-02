@@ -422,6 +422,12 @@ export class XlsxWorkbookSessionImpl implements XlsxWorkbookSession {
       check,
       read: async (sheetIndex) => (await materializeWorksheetFromSession(this, sheetIndex, check)).worksheet,
       getImage: (path, mimeType) => this.getImage(path, mimeType),
+      headerFooterPictures: (part) => {
+        check();
+        const pictures = this.archive.header_footer_pictures!(part);
+        this.refreshResourceUsage();
+        return pictures;
+      },
     }, own));
     this.lastPdf = pdf.then(() => {}, () => {});
     return pdf;
