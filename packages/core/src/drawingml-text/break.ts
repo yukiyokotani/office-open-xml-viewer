@@ -34,6 +34,9 @@ export interface DrawingMlBrokenLine<T> {
   /** The text goes on in the next line: a soft wrap between two characters,
    * with no space dropped there and no tab or object beside it. */
   continues?: true;
+  /** The spaces that a soft wrap dropped after this line, which it neither
+   * measures nor paints. They are still part of the text. */
+  droppedSpaces?: string;
   /**
    * Indexes of input text runs that paint nothing (empty, or only trimmed or
    * wrapped spaces) but sit on this line. Their run properties (for example
@@ -1090,7 +1093,8 @@ export function breakDrawingMlText<T>(
       markLine(start, split);
       start = split;
       while (start < end && isSpace(atoms[start])) start++;
-      if (start === split && atoms[split - 1].type === 'text' && atoms[split]?.type === 'text') {
+      if (start > split) lines[lines.length - 1].droppedSpaces = ' '.repeat(start - split);
+      else if (atoms[split - 1].type === 'text' && atoms[split]?.type === 'text') {
         lines[lines.length - 1].continues = true;
       }
     }

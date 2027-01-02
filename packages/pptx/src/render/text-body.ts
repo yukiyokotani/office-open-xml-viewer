@@ -1985,8 +1985,13 @@ export function renderTextBody(
       }
 
       if (onTextRun && seg.text) {
+        // The spaces a wrap dropped end the run, as those that fit do, so that
+        // find and a copied selection keep the words apart. Not in a line with
+        // a right-to-left part, where they would move the text, nor after
+        // upright digits, whose box is filled by their text.
+        const spaces = li === segCount - 1 && !visual && !seg.uprightDigits ? entry.line.droppedSpaces ?? '' : '';
         const info: InternalTextRunInfo = {
-          text: seg.text,
+          text: seg.text + spaces,
           inShapeX: penX - bx,
           inShapeY: lineTop - by,
           w: segW + jext,

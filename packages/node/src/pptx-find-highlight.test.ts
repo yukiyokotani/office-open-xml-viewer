@@ -262,7 +262,7 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
     const sp = (id: number, paragraphs: string, bodyPr = '<a:bodyPr/>', cx = 8000000) =>
       `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody>${bodyPr}${paragraphs}</p:txBody></p:sp>`;
     const STACKED = '<a:bodyPr vert="wordArtVert"/>';
-    it.each([
+    it.each<[string, string, string[], string[] | 'the text of each line']>([
       ['a tab', sp(2, `<a:p>${ar('Total\tCo')}${ar('st', ' b="1"')}</a:p>`), ['Total', 'Cost'], ['co', 'st']],
       ['a shape, a paragraph and a manual break, none of which a term joins',
         sp(2, `<a:p>${ar('Total')}</a:p><a:p>${ar('cost')}<a:br/>${ar('Blue')}</a:p>`) + sp(3, `<a:p>${ar('sky')}</a:p>`),
@@ -276,10 +276,10 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
       ...[1000000, 1200000, 1400000, 1600000, 1800000, 2400000].map((cx) => [
         `a wrap between words in a shape of ${cx}`,
         sp(2, `<a:p>${ar('one two three four five six seven eight nine ten')}</a:p>`, '<a:bodyPr/>', cx),
-        'one two three four five six seven eight nine ten'.split(' '), ['onetwo', 'threefour', 'fivesix']] as const),
+        'one two three four five six seven eight nine ten'.split(' '), ['onetwo', 'threefour', 'fivesix']] satisfies [string, string, string[], string[]]),
       ...['ABC DEF GHI', 'ABCDEF GHI', 'AB\tCD', 'A\tB'].map((text) => [
         `a space or a tab of stacked text: ${JSON.stringify(text)}`,
-        sp(2, `<a:p>${ar(text)}</a:p>`, STACKED), text.split(/\s/), [text.replace(/\s/g, '')]] as const),
+        sp(2, `<a:p>${ar(text)}</a:p>`, STACKED), text.split(/\s/), [text.replace(/\s/g, '')]] satisfies [string, string, string[], string[]]),
     ])('ends a whole word at %s', async (_where, shapes, words, parts) => {
       const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
       const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -303,6 +303,10 @@ describe.skipIf(!skia || !pptxMod || !rendererMod || !findMod || !highlightMod |
         [...words, ...(typeof parts === 'string' ? runs.map((run) => run.text) : parts)], { wholeWord: true });
       if (typeof parts === 'string') expect(runs.length).toBeGreaterThan(1);
       expect(matches.map((m) => m.text)).toEqual(words);
+      // A phrase goes on over every wrap of a paragraph.
+      if (shapes.includes(words.join(' ')) && !shapes.includes('wordArtVert')) {
+        expect((await ctrl.find(words.join(' '))).map((m) => m.text)).toEqual([words.join(' ')]);
+      }
     });
   },
 );

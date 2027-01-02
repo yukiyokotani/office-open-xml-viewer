@@ -22,6 +22,10 @@ the corresponding minor release.
 - **Find in hidden sheets:** with `hiddenSheetMode: 'skip'`, find no longer
   matches hidden sheets, unless every sheet is hidden. Entering or leaving
   `'skip'` clears the current search. PowerPoint slides already worked so.
+- **PowerPoint text over a line wrap:** where a space did not fit at the end of
+  a line, it was missing from the text, so a phrase over that wrap was not
+  found and the two words were copied as one. The text run that ends the line
+  now has the space, in `onTextRun` too; its width does not change.
 
 ## 0.92.1 — 2027-01-01
 

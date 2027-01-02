@@ -932,6 +932,7 @@ export function layoutParagraph(
       ...(metricMarks.length > 0 ? { metricMarks } : {}),
       ...(line.endsWithBreak ? { endsWithBreak: true } : {}),
       ...(line.continues ? { continues: true } : {}),
+      ...(line.droppedSpaces ? { droppedSpaces: line.droppedSpaces } : {}),
     };
   });
 }
