@@ -96,6 +96,23 @@ it('gives each worksheet only the cells that its formulas name', async () => {
   }
 });
 
+it('leaves the cells that worksheets share out of JSON, and in a structured clone', async () => {
+  const bytes = workbook(2000, 16, 'COUNTIF(Data!$A$1:$B$2000,A1)=2');
+  const model = await materializeXlsxWorkbook(bytes);
+  // The cells of `Data` are written once, as its rows. With those of each `source` it would be 17 times.
+  const rows = JSON.stringify(model.worksheets[16]!.rows).length;
+  const text = JSON.stringify(model);
+  expect(JSON.stringify(formulaSheetsOf(model.worksheets[0]!)[0]!.source!.cells).length).toBeGreaterThan(rows / 2);
+  expect(text.length).toBeLessThan(rows * 1.5);
+  for (const worksheet of [...model.worksheets.slice(0, 2), ...await stream(bytes, [0, 1])]) {
+    expect(applies(worksheet)).toBe(true);
+    expect(applies(structuredClone(worksheet))).toBe(true);
+    const read = JSON.parse(JSON.stringify(worksheet)) as Worksheet;
+    expect(formulaSheetsOf(read)).toEqual([{ name: 'Data', ranges: [{ top: 1, left: 1, bottom: 2000, right: 2 }] }]);
+    expect(applies(read)).toBe(false);
+  }
+});
+
 it('reads the named cells of a sheet that is damaged behind them', async () => {
   const bytes = workbook(30, 1, 'COUNT(Data!$A$1:$A$9)=9', 1, 'AB', '</oops>');
   const { worksheets } = await materializeXlsxWorkbook(bytes);

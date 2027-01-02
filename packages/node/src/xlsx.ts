@@ -465,7 +465,13 @@ export async function materializeXlsxWorksheet(
   );
 }
 
-/** Materialize the complete workbook without reopening the package per sheet. */
+/**
+ * Materialize the complete workbook without reopening the package per sheet.
+ *
+ * `JSON.stringify` leaves out the cells of other sheets that the formulas of a worksheet's
+ * conditional formats name, which worksheets share. Those formulas cannot be evaluated on a
+ * worksheet read back from JSON. `structuredClone` keeps the cells.
+ */
 export async function materializeXlsxWorkbook(
   buffer: ArrayBuffer | Uint8Array,
   options: OpenXlsxWorkbookOptions = {},

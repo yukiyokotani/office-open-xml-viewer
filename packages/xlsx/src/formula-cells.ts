@@ -192,18 +192,26 @@ function attach(sheet: FormulaSheet, source: FormulaSource, enumerable: boolean)
   Object.defineProperty(sheet, 'source', { value: source, enumerable, configurable: true });
 }
 
+/** The cells that worksheets lent to the caller share. JSON has no references: it would
+ * repeat them for each worksheet, so they are left out. `structuredClone` copies the own
+ * properties and keeps them shared. */
+class LentCells implements FormulaSource {
+  readonly textBytes = 0;
+  constructor(readonly cells?: readonly Cell[]) {}
+  toJSON(): undefined { return undefined; }
+}
+
 const namedParts = new WeakMap<readonly Cell[], Map<string, FormulaSource>>();
 
 /** The cells within the areas, for all worksheets that name the same. */
 function namedPart({ cells }: FormulaSource, ranges: readonly WorksheetCellRange[]): FormulaSource {
-  if (!cells) return { textBytes: 0 };
+  if (!cells) return new LentCells();
   const parts = namedParts.get(cells) ?? new Map<string, FormulaSource>();
   namedParts.set(cells, parts);
   const key = JSON.stringify(ranges);
-  const part = parts.get(key) ?? {
-    cells: cells.filter(({ row: top, col: left }) => ranges.some((range) => contains(range, { top, left, bottom: top, right: left }))),
-    textBytes: 0,
-  };
+  const part = parts.get(key) ?? new LentCells(
+    cells.filter(({ row: top, col: left }) => ranges.some((range) => contains(range, { top, left, bottom: top, right: left }))),
+  );
   parts.set(key, part);
   return part;
 }
