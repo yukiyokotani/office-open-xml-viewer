@@ -2085,7 +2085,9 @@ function* paginateBodyPassSteps(
   // Termination: on a page each table is pinned at most once, given another
   // place at most once and released at most once, and a released table ends its
   // page, so a page is laid out at most twice per such table on it, plus
-  // twice, for each place its columns and drawings take (forgetPagePins). Only
+  // twice, for each place its columns and drawings take (forgetPagePins). Each
+  // of these can make balances stale, which adds at most one layout per
+  // balanced section and one for the tables that waited (waits). Only
   // the live page is read, so closed pages never change. A layout that holds
   // pins and fails is repeated without any (dropPageTablePins).
   const placedTables = pagePlacedTables(input);
@@ -2339,9 +2341,14 @@ function* paginateBodyPassSteps(
   //
   // Termination: a drawing of the page is settled once (kept, lost or
   // deferred) and each test settles at least one or takes out the ones after
-  // the first that failed, which the next test settles. So a page is laid out
-  // at most three times per such drawing on it. A layout that holds pins and
-  // fails is repeated without any, and the page then tests none
+  // the first that failed, which the next test settles: at most three layouts
+  // per drawing. Each of them can make the balance of every balanced section on
+  // the page stale, which adds at most one layout per section
+  // (settleStaleBalancesBeforePageClose), and the first balance of a section
+  // starts the tests again. So with d such drawings and b balanced sections a
+  // page is laid out at most 3d(b + 1) times for each of b + 1 starts. One
+  // drawing below one balanced section takes four layouts. A layout that holds
+  // pins and fails is repeated without any, and the page then tests none
   // (dropHostDrawingsAfterFailure).
   const hostDrawings = {
     page: -1,
@@ -2418,7 +2425,10 @@ function* paginateBodyPassSteps(
       for (const [key, pin] of pins) {
         const at = placed.get(key);
         // The lines it moved can take its anchor to a later column. In an
-        // earlier one it has another place.
+        // earlier one it has another place. That happens to a drawing too tall
+        // for the foot of its column, which moves on with its anchor line only
+        // while it is not registered (word-host-float-bottom-margin-deferral):
+        // it loses its pin, and the earlier column runs under it.
         if (at ? sameRect(at.bounds, pin.carry.bounds)
           && (defers ? columns.indexOf(at.flowDomainId) >= columns.indexOf(pin.flowDomainId) : at.flowDomainId === pin.flowDomainId)
           : defers) continue;
@@ -10153,10 +10163,12 @@ function continuousBalanceBoundaries(input: BodyLayoutInput): readonly Readonly<
 const betweenPassesByInput = new WeakMap<BodyLayoutInput, ReadonlySet<string>>();
 
 /** The sections whose columns are balanced between whole passes. Every pass
- * settles the other balances anew on its own pages, around the frames and
- * anchors it was given. But a floating table that the plan registers in one
- * column (pageAnchorDestinationPlan) has its column from the balanced pass:
- * the next one, before its balance, does not count the lines beside it. */
+ * settles the other balances anew on its own pages, around the anchors it was
+ * given. But a floating table that the plan registers in one column
+ * (pageAnchorDestinationPlan) has its column from the balanced pass: the next
+ * one, before its balance, does not count the lines beside it. And a text
+ * frame has the place that the pass before found for it (frameCarryPlan),
+ * which the columns of its section move. */
 function sectionsBalancedBetweenPasses(input: BodyLayoutInput): ReadonlySet<string> {
   let sections = betweenPassesByInput.get(input);
   if (!sections) {
@@ -10165,8 +10177,9 @@ function sectionsBalancedBetweenPasses(input: BodyLayoutInput): ReadonlySet<stri
     let { sectionOccurrenceId } = input.initialSection;
     for (const entry of input.sequence) {
       if (entry.kind === 'begin-section') ({ sectionOccurrenceId } = entry.section);
-      else if (entry.kind === 'body-block' && entry.block.kind === 'table' && entry.block.pageOwnedFloatingTable
-        && !placedTables.has(sourceKey(entry.block.source))) found.add(sectionOccurrenceId);
+      else if (entry.kind === 'body-block' && (entry.block.kind === 'table'
+        ? entry.block.pageOwnedFloatingTable && !placedTables.has(sourceKey(entry.block.source))
+        : entry.block.framed !== undefined)) found.add(sectionOccurrenceId);
     }
     betweenPassesByInput.set(input, sections = found);
   }
