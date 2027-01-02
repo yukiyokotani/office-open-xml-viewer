@@ -743,7 +743,7 @@ class XlsxViewerEngine implements ZoomableViewer {
       isRtl: () => this.isRtl,
       isDestroyed: () => this._destroyed,
       mergedCells: () => this.currentWorksheet?.mergeCells,
-      cellRect: (row, col) => this._mergedCellRect(row, col),
+      cellRect: (row, col) => this._mergedCellRect(row, col) ?? this._cellRect(row, col),
       screenX: (x, w) => this.screenX(x, w),
       reportError: (error) => this._reportRenderError(error),
     });

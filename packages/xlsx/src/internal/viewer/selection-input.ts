@@ -1045,6 +1045,8 @@ export class SelectionInput {
         const dx = e.clientX - this.pendingTap.x;
         const dy = e.clientY - this.pendingTap.y;
         if (dx * dx + dy * dy <= TAP_SLOP * TAP_SLOP) {
+          // Read before the application hears of the selection and can scroll.
+          const tapped = this.host.cellAt(e.clientX, e.clientY);
           this.applyPointerSelection(
             e.clientX,
             e.clientY,
@@ -1054,16 +1056,13 @@ export class SelectionInput {
             false,
           );
           // Touch / pen have no hover, so surface the comment popup on a tap
-          // Mouse uses hover.
-          const tapped = this.host.cellAt(e.clientX, e.clientY);
-          if (e.pointerType !== 'mouse' && tapped) {
-            const comment = this.host.comments.commentAt(tapped);
+          // or close it. Mouse uses hover.
+          if (e.pointerType !== 'mouse') {
+            this.host.hideCommentPopup();
+            const comment = tapped && this.host.comments.commentAt(tapped);
             if (comment) {
-              this.host.hideCommentPopup();
               void this.host.comments.show(tapped, comment)
                 .catch((error) => this.host.reportError(error));
-            } else {
-              this.host.hideCommentPopup();
             }
           }
           // IX1 — a touch/pen tap on a hyperlinked cell activates it.

@@ -66,7 +66,7 @@ function open(change: Partial<Worksheet> = {}, options: XlsxSheetViewerOptions =
 
 type Internals = { engine: {
   hyperlinks: { build(ws: Worksheet): void };
-  comments: { popup: FakeEl; setComments(comments: readonly XlsxComment[]): void };
+  comments: { popup: FakeEl; show(cell: object, comment: XlsxComment): Promise<void>; setComments(comments: readonly XlsxComment[]): void };
 } };
 
 const merged = { areas: [cells(3, 3, 6, 5)], activeAreaIndex: 0, activeCell: { row: 3, col: 3 }, extensionAnchor: { row: 3, col: 3 } };
@@ -259,6 +259,18 @@ describe('selecting merged cells', () => {
       click(7, 5, { pointerType });
       expect(opened()).toEqual([]);
     }
+    // Press and release on two cells of it, which are less than a slop apart.
+    const { y, h } = engine._cellRect(4, 3);
+    const across = (up: number) => {
+      send('pointerdown', 4, 3, { clientY: y + h - 2 });
+      send('pointerup', 4, 3, { clientY: y + h + up });
+      return opened();
+    };
+    expect(across(2)).toEqual(['https://a.test/']);
+    hyperlinks.build({ ...engine.currentWorksheet, hyperlinks: [{ row: 4, col: 3, url: 'https://c.test/' }] });
+    expect(across(2)).toEqual([]);
+    expect(across(-1)).toEqual(['https://c.test/']);
+    hyperlinks.build(engine.currentWorksheet);
     const cursor = (row: number, col: number) => { send('pointermove', row, col); return engine.scrollHost.style.cursor; };
     expect([cursor(4, 4), cursor(7, 5), cursor(6, 5)]).toEqual(['pointer', '', 'pointer']);
   });
@@ -270,7 +282,6 @@ describe('selecting merged cells', () => {
       const { comments } = (viewer as unknown as Internals).engine;
       comments.setComments([{ cellRef: 'C3', text: 'note' }]);
       const shown = async () => {
-        await vi.advanceTimersByTimeAsync(100);
         await vi.waitFor(() => expect(comments.popup.style.display).not.toBe('none'));
         return comments.popup.style.left;
       };
@@ -279,11 +290,20 @@ describe('selecting merged cells', () => {
       await vi.advanceTimersByTimeAsync(100);
       // Another cell of it does not start the wait again.
       send('pointermove', 4, 5);
+      const { show } = comments;
+      const shows = vi.spyOn(comments, 'show');
+      await vi.advanceTimersByTimeAsync(60);
+      expect(shows).toHaveBeenCalledOnce();
+      comments.show = show;
       expect(Number.parseFloat(await shown())).toBeGreaterThanOrEqual(last.x + last.w);
       send('pointermove', 7, 5);
       expect(comments.popup.style.display).toBe('none');
       click(6, 5, { pointerType: 'touch' });
       expect(Number.parseFloat(await shown())).toBeGreaterThanOrEqual(last.x + last.w);
+      // A tap on a header closes it.
+      click(1, 8, { pointerType: 'touch', clientY: 3 });
+      expect(viewer.selectionState?.areas).toEqual([{ kind: 'columns', firstColumn: 8, lastColumn: 8 }]);
+      expect(comments.popup.style.display).toBe('none');
     } finally {
       vi.useRealTimers();
     }
