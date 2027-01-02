@@ -6,12 +6,10 @@ import { bindWorksheetPolicy, getWorksheetPolicy } from './worksheet-policy-cont
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyAutoRowHeights,
-  bindXlsxCanvasFonts,
-  getGridGeometryForWorksheet,
   invalidateAutoRowHeights,
   markAutoRowHeightsPrepared,
-  rowHeightToPx,
-} from './renderer.js';
+} from './render/auto-row-height.js';
+import { bindXlsxCanvasFonts, getGridGeometryForWorksheet, rowHeightToPx } from './renderer.js';
 import { worksheetWithAutoRowHeights } from './render-orchestrator.js';
 import { GridGeometry } from './internal/grid-geometry.js';
 import { setRowResizeRanges } from './internal/row-resize-overrides.js';

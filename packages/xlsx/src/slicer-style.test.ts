@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SlicerStyle } from './types';
-import { drawSlicerFrame } from './renderer.js';
+import { drawSlicerFrame } from './render/slicer.js';
 
 describe('custom slicer styles', () => {
   it('draws selected items with the resolved font, green rounded border, and no default frame', () => {

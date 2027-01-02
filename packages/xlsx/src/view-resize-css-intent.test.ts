@@ -8,7 +8,8 @@ import {
   WorksheetViewProjectionCache,
   type WireSizeOverrides,
 } from './worker-protocol.js';
-import { colWidthToPx, inheritSheetRenderCache, pxToColWidth } from './renderer.js';
+import { colWidthToPx, pxToColWidth } from './renderer.js';
+import { inheritSheetRenderCache } from './render/sheet-render-cache.js';
 import { worksheetWithAutoRowHeights } from './render-orchestrator.js';
 import { createSheetViewModel } from './internal/sheet-viewer-runtime.js';
 import {

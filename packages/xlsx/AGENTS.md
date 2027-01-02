@@ -58,8 +58,9 @@ packages/xlsx/
 │   ├── index.ts         public API
 │   ├── types.ts         1:1 with the Rust output
 │   ├── workbook.ts      XlsxWorkbook
-│   ├── renderer.ts      Canvas 2D renderer (viewport, drawings, borders, headers)
-│   ├── render/          its cell font, cell text and cell decoration painters; never imports renderer.ts
+│   ├── renderer.ts      Canvas 2D renderer (viewport, cell regions, order of the drawings)
+│   ├── render/          its cell, header, picture, shape, chart and slicer painters, the sheet indexes and
+│   │                    automatic row heights; never imports renderer.ts
 │   ├── worker.ts / render-worker.ts  parse worker / render worker
 │   └── wasm/            wasm-pack output (generated, git-ignored)
 ├── public/demo/         tracked demo sample (sample-1.xlsx)

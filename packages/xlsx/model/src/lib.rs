@@ -1320,7 +1320,7 @@ pub enum ShapeTextRun {
     /// The enum-level `rename_all = "camelCase"` (tag = "type") renames only the
     /// variant tags, not the fields, so the multi-word `font_face` needs a
     /// per-variant `rename_all` to serialize as the camelCase key the TS
-    /// renderer reads (`renderer.ts`: `run.fontFace`). Without it the key lands
+    /// renderer reads (`shape-text.ts`: `run.fontFace`). Without it the key lands
     /// as snake_case, the renderer reads `undefined`, and the shape text's font
     /// face is silently ignored (falls back to the default stack). Same root
     /// cause as the pptx fix in PR #489 / the xlsx ArcTo fix in PR #491.
@@ -1375,7 +1375,7 @@ pub enum ShapeTextRun {
     ///
     /// Like `Text`, the multi-word `font_size` needs a per-variant
     /// `rename_all = "camelCase"` so it serializes as `fontSize` (the key the
-    /// renderer reads at `renderer.ts`: `run.fontSize`). Without it the
+    /// renderer reads at `shape-text.ts`: `run.fontSize`). Without it the
     /// snake_case key is read as `undefined` and the equation always falls back
     /// to the inherited/default size instead of its explicit `rPr@sz`.
     #[serde(rename_all = "camelCase")]
@@ -1514,7 +1514,7 @@ pub enum PathCmd {
     /// The enum-level `rename_all = "camelCase"` (tag = "op") renames only the
     /// variant tags, not the fields, so `st_ang`/`sw_ang` need a per-variant
     /// `rename_all` to serialize as the camelCase keys the TS renderer reads
-    /// (`renderer.ts`: `cmd.stAng`/`cmd.swAng`, then `/ 60000`). Without it the
+    /// (`shape-path.ts`: `cmd.stAng`/`cmd.swAng`, then `/ 60000`). Without it the
     /// keys land as snake_case, the renderer reads `undefined` → `NaN`, and the
     /// arc fails to draw. Same root cause as the pptx fix in PR #489. The raw
     /// 60000ths convention is unchanged (the renderer does the division).
