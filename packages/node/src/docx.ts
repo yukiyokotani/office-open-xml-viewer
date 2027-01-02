@@ -593,15 +593,16 @@ export class DocxDocumentSessionImpl extends DocxPictureSessionImpl implements D
     return this.paintPage(() => this.factory.createCanvas(1, 1), pageIndex, options);
   }
 
-  async toPdf(options: { readonly pages?: readonly number[]; readonly signal?: AbortSignal } = {}): Promise<Uint8Array> {
-    const { signal } = options;
+  async toPdf(options?: { readonly pages?: readonly number[]; readonly signal?: AbortSignal }): Promise<Uint8Array> {
+    // `null` from plain JavaScript means no options, too.
+    const { pages: listed, signal } = options ?? {};
     const check = (): void => {
       this.assertOpen();
       throwIfAborted(this.signal, ABORT_MESSAGE);
       throwIfAborted(signal, 'DOCX PDF export was aborted');
     };
     check();
-    const pages = Array.isArray(options.pages) ? Array.from<number>(options.pages) : options.pages;
+    const pages = Array.isArray(listed) ? Array.from<number>(listed) : listed;
     const { exportDocxPdf, PDF_PAGE } = await import('./pdf.ts');
     return exportDocxPdf({
       pageCount: this.pageCount,
