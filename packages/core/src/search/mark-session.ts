@@ -1,6 +1,6 @@
 /**
- * Places shown in a document: the application names them, the viewer finds,
- * highlights and steps through them. The types are generic over `Place`, how a
+ * Places shown in a document: the application names them, the viewer finds and
+ * highlights them and brings them into view. The types are generic over `Place`, how a
  * format names a spot in its file, and `Loc`, the location that its find
  * matches have as well.
  */
@@ -10,7 +10,7 @@ export interface Mark<Place> {
   place: Place;
   /** CSS background of the mark. Omit to use `findHighlightColors.match`. With
    *  `null` the mark is never painted, also when it is the active one; it can
-   *  still be stepped to and measured. */
+   *  still be brought into view and measured. */
   color?: string | null;
 }
 
@@ -49,9 +49,12 @@ export interface MarkMatch<Place, Loc> {
 }
 
 /**
- * One list of marks in a viewer. Sessions are independent of each other and of
- * find, and all paint at once. The viewer has one active highlight: the last one
- * that any of them moved to.
+ * One list of marks in a viewer. The application owns the list, its order and
+ * its meaning; the viewer resolves the marks, draws them and brings them into
+ * view.
+ *
+ * Sessions are independent of each other and of find, and all paint at once. The
+ * viewer has one active match: the last one that any of them moved to.
  *
  * Marks stay when the layout changes: they are looked up and painted again, and
  * results handed out before describe the earlier layout. Loading a document
@@ -63,19 +66,20 @@ export interface MarkSession<Place, Loc> {
    *  out. Resolves with `[]` when a later `show`, `clear`, `dispose` or document
    *  load replaced this call. */
   show(marks: readonly (Place | Mark<Place>)[]): Promise<MarkMatch<Place, Loc>[]>;
-  /** Make the next shown mark active and reveal it, wrapping around. The order
-   *  is the one given to `show`, not document order as in find. Resolves with
-   *  `null` when no mark is shown. */
-  next(): Promise<MarkMatch<Place, Loc> | null>;
-  /** Move to the previous shown mark, as {@link next} does to the next one. */
-  prev(): Promise<MarkMatch<Place, Loc> | null>;
+  /** Bring the mark into view and make it the viewer's one active match.
+   *  Resolves once this mark is looked up, without waiting for the others, with
+   *  its state now rather than that of `show`. Nothing moves when its status is
+   *  not `shown`. Resolves with `null` when there is no such index, or when a
+   *  newer `reveal`, `show`, `clear`, `dispose` or document load replaced this
+   *  call. */
+  reveal(markIndex: number): Promise<MarkMatch<Place, Loc> | null>;
   /** Where a shown mark is now, in CSS pixels of the browser's client area.
    *  Only what is mounted at the moment of the call is measured, so the list is
    *  empty for a mark on a page that is not. */
   getClientRects(markIndex: number): DOMRect[];
-  /** Drop the marks and their highlights. */
+  /** Drop the marks and their highlights, the active one included. */
   clear(): void;
   /** Clear the session and take it out of the viewer. Afterwards `show`
-   *  resolves with `[]` and `next` and `prev` with `null`. */
+   *  resolves with `[]` and `reveal` with `null`. */
   dispose(): void;
 }
