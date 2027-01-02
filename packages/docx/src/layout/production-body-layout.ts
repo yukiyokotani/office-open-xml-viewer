@@ -5681,6 +5681,7 @@ function resolveFrameBox(
     },
     anchorFrames: bodyAnchorReferenceFrames(state),
     ...(acquisition.pageOpeningMargins ? { pageOpeningMargins: acquisition.pageOpeningMargins } : {}),
+    acquireCompleteStory: completeTextBoxStoryAcquirerFor(state),
   });
   onAcquired?.(acquired);
   const box: FrameBox = {

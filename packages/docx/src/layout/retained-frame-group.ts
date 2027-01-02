@@ -10,7 +10,7 @@ import {
   commitParagraphWrapRegistry,
   createParagraphWrapRegistry,
 } from './paragraph-wrap-registry.js';
-import { referenceResultsOf } from './runtime-state.js';
+import { paragraphAcquisitionCacheOf, referenceResultsOf } from './runtime-state.js';
 import { wordFrameAuthoredWidthPt } from './anchor-compatibility.js';
 import { wordBorderedFrameExclusion, wordExactFrameBox } from './paint-compatibility.js';
 import { wordFramePositionExtendsLineBox } from './body-pagination-compatibility.js';
@@ -45,6 +45,9 @@ export interface RetainedFrameGroupOptions {
   readonly containerShading?: string | null;
   readonly anchorFrames: NonNullable<ParagraphAcquisitionOptions['anchorFrames']>;
   readonly pageOpeningMargins?: ParagraphAcquisitionOptions['pageOpeningMargins'];
+  /** Lays out the stories of the text boxes anchored in the members. Bound to
+   * the section and page of the frame, so its identity is part of the key. */
+  readonly acquireCompleteStory?: ParagraphAcquisitionOptions['acquireCompleteStory'];
   /** C1 still owns legacy frame placement in renderer. This point-space seam
    * lets retained acquisition choose final content geometry without depending
    * on display scale or renderer state. */
@@ -181,6 +184,9 @@ export function acquireRetainedFrameGroup(
     options.containerShading ?? null,
     frameFingerprintValue(options.anchorFrames),
     frameFingerprintValue(options.pageOpeningMargins ?? null),
+    options.acquireCompleteStory && options.environment.layoutServices
+      ? paragraphAcquisitionCacheOf(options.environment.layoutServices)?.objectIdentity(options.acquireCompleteStory) ?? null
+      : null,
   ]);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
@@ -259,6 +265,7 @@ export function acquireRetainedFrameGroup(
           trailingExtentPt: Math.max(context.spaceAfterPt, borderExtentPt),
           anchorFrames: options.anchorFrames,
           ...(options.pageOpeningMargins ? { pageOpeningMargins: options.pageOpeningMargins } : {}),
+          ...(options.acquireCompleteStory ? { acquireCompleteStory: options.acquireCompleteStory } : {}),
         },
       );
       const { measured, layout: fragment } = acquired;
