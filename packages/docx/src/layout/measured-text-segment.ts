@@ -1042,6 +1042,9 @@ export function textPlanSegment(
     paintOps, clusters: _clusters, ...style
   } = projected;
   const tateChuYokoCell = segment.tateChuYokoLineCell;
+  // The cell of WORD_TATE_CHU_YOKO_LINE_CELL has the room of the face's line
+  // along the column, so nothing is compressed there. A run wider than the
+  // line (four digits) is not narrowed across it (limit of that rule).
   const tateChuYokoScaleY = segment.tateChuYoko && segment.tateChuYokoCompress && !tateChuYokoCell
     ? (() => {
         if (!segment.textLayoutService || !segment.textShapeRequest) {
