@@ -32,8 +32,8 @@ use crate::{
     PptxZip,
 };
 use ooxml_common::blip::{
-    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_stretched_src_rect, Duotone,
-    SrcRect,
+    mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_stretched_margin,
+    parse_stretched_src_rect, Duotone, SrcRect,
 };
 use ooxml_common::custom_geometry::CustomTextRectangle;
 use ooxml_common::preset_geometry::{adjust_guides, guide_operand};
@@ -171,6 +171,8 @@ pub(crate) struct LayoutPlaceholders {
     pub(crate) by_idx_geometry: HashMap<u32, InheritedShapeGeometry>,
     /// Type-keyed geometry fallback for placeholders that do not declare `idx`.
     pub(crate) by_type_geometry: HashMap<String, InheritedShapeGeometry>,
+    /// `parse_master_geometry`.
+    pub(crate) master_geometry: HashMap<String, bool>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -256,6 +258,7 @@ pub(crate) struct InheritedBlipFill {
     /// MIME of the blip at `image_path`.
     pub(crate) mime_type: String,
     pub(crate) src_rect: Option<SrcRect>,
+    pub(crate) fill_margin: Option<SrcRect>,
     pub(crate) alpha: Option<f64>,
     /// ECMA-376 §20.1.8.23 `<a:duotone>` recolour on the layout placeholder's
     /// blipFill, resolved through the theme. Inherited onto the slide picture
@@ -861,6 +864,19 @@ impl LayoutPlaceholders {
                 None
             }
         })
+    }
+
+    /// Whether the layout slot states no geometry and neither does the master
+    /// placeholder of its type, which has to exist. PowerPoint draws no outline on a slide placeholder that states
+    /// none either, even with an `a:ln` of its own; its text stays (corpus
+    /// specimen pptx-034, Windows and Mac). A type that the master lacks, such
+    /// as `pic` or `chart`, was not measured and keeps its outline.
+    pub(crate) fn lacks_geometry(&self, ph_type: &str, ph_idx: Option<u32>) -> bool {
+        let slot_type = ph_idx
+            .and_then(|idx| self.by_idx_placeholder_type.get(&idx))
+            .map_or(ph_type, String::as_str);
+        self.lookup_geometry(ph_type, ph_idx).is_none()
+            && self.master_geometry.get(slot_type) == Some(&false)
     }
 }
 
@@ -1796,6 +1812,28 @@ pub(crate) fn parse_master_transforms(root: roxmltree::Node<'_, '_>) -> HashMap<
     map
 }
 
+/// Whether each placeholder of the master states a geometry, by its own type.
+pub(crate) fn parse_master_geometry(root: roxmltree::Node<'_, '_>) -> HashMap<String, bool> {
+    let mut map = HashMap::new();
+    if let Some(sp_tree) = child(root, "cSld").and_then(|n| child(n, "spTree")) {
+        for sp in sp_tree
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "sp")
+        {
+            let ph_node = sp
+                .descendants()
+                .find(|n| n.is_element() && n.tag_name().name() == "ph");
+            if let Some(ph) = ph_node {
+                let stated = child(sp, "spPr")
+                    .is_some_and(|p| child(p, "prstGeom").or(child(p, "custGeom")).is_some());
+                map.entry(attr(&ph, "type").unwrap_or_default())
+                    .or_insert(stated);
+            }
+        }
+    }
+    map
+}
+
 // Seeds layout placeholders from the master's per-type defaults (transforms,
 // alignment, spacing) before overlaying the layout's own placeholder props; the
 // many maps are the master inheritance sources, threaded through as-is.
@@ -1969,6 +2007,7 @@ pub(crate) fn parse_layout_placeholders(
                 image_path,
                 mime_type,
                 src_rect: parse_stretched_src_rect(bf),
+                fill_margin: parse_stretched_margin(bf),
                 alpha: None, /* alpha is baked by the ordered blip chain */
                 // §20.1.8.23 duotone on the layout placeholder blipFill, resolved
                 // through the theme; inherited onto the slide picture placeholder.
@@ -2483,6 +2522,7 @@ pub(crate) struct ParsedMaster {
     pub(crate) master_anchors: HashMap<String, String>,
     pub(crate) master_body_pr: HashMap<String, InheritedBodyPr>,
     pub(crate) master_transforms: HashMap<String, Transform>,
+    pub(crate) master_geometry: HashMap<String, bool>,
     pub(crate) master_level_paragraphs: HashMap<String, LevelParagraphs>,
     pub(crate) master_color: HashMap<String, String>,
 }
@@ -2640,6 +2680,7 @@ pub(crate) fn build_master_bundle(
         .map(parse_master_text_body_properties)
         .unwrap_or_default();
     let master_transforms = master_root.map(parse_master_transforms).unwrap_or_default();
+    let master_geometry = master_root.map(parse_master_geometry).unwrap_or_default();
     let master_level_paragraphs = master_root
         .map(|root| parse_master_level_paragraphs(root))
         .unwrap_or_default();
@@ -2686,6 +2727,7 @@ pub(crate) fn build_master_bundle(
         master_anchors,
         master_body_pr,
         master_transforms,
+        master_geometry,
         master_level_paragraphs,
         master_color,
     }

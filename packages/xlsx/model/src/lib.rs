@@ -1125,6 +1125,19 @@ pub enum ShapeFill {
     },
 }
 
+impl ShapeFill {
+    /// The single `#RRGGBB(AA)` color the model also keeps for a fill.
+    pub fn fallback_color(&self) -> Option<String> {
+        let hex = match self {
+            Self::Solid { color } | Self::Hatch { color, .. } => return Some(color.clone()),
+            Self::Gradient { stops, .. } => ooxml_common::fill::gradient_fallback_color(stops)?,
+            Self::Pattern { fg, .. } => fg,
+            Self::Image { .. } => return None,
+        };
+        Some(format!("#{}", hex.to_uppercase()))
+    }
+}
+
 /// How a picture fill covers its shape (ODF 1.3 Part 3 §20.341
 /// `style:repeat`).
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]

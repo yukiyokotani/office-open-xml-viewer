@@ -15,6 +15,7 @@ use ooxml_common::resource::OoxmlFormat;
 use ooxml_common::retained_package::{
     read_zip_bytes, read_zip_string, FormatPackage, RetainedPackage,
 };
+use ooxml_common::vml::parse_vml_fraction;
 use ooxml_common::xml_node::child as vml_direct_child;
 use ooxml_common::xml_node::{attr_flag, parse_st_on_off as parse_on_off};
 // Production parses go through `ooxml_common::depth::parse_guarded` (depth-guarded

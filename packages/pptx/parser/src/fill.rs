@@ -5,6 +5,7 @@
 //! Shared XML helpers (`child`, `children_vec`, `attr`, `attr_r`, `attr_i64`,
 //! `attr_f64`) stay in `lib.rs` and are imported here.
 
+use crate::line_style::to_arrow_end;
 use crate::theme::{
     theme_relationship_path, PptxRawSchemeResolver, PptxSchemeResolver, PptxThemeSource,
 };
@@ -12,6 +13,7 @@ use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, parse_preflighted_pptx_xml};
 use ooxml_common::blip::{mime_from_ext, parse_blip_duotone, parse_blip_effects, parse_src_rect};
 use ooxml_common::color::ThemeResolver;
+use ooxml_common::fill::gradient_fallback_color;
 use ooxml_common::xml_node::attr_flag;
 use std::collections::HashMap;
 
@@ -326,33 +328,17 @@ fn parse_blip_fill_with_color_resolver<F: FnMut(&str) -> Option<String>>(
     })
 }
 
-fn canvas_line_cap(cap: &str) -> Option<String> {
-    match cap {
-        "rnd" => Some("round".to_owned()),
-        "sq" => Some("square".to_owned()),
-        "flat" => Some("butt".to_owned()),
-        _ => None,
-    }
-}
-
 pub(crate) fn line_properties_to_stroke(
     line: &ooxml_common::line::LineProperties,
     fallback_color: Option<String>,
 ) -> Option<Stroke> {
-    use ooxml_common::line::{LineDash, LineEnd, LineJoin, LinePaint};
+    use ooxml_common::line::LinePaint;
 
     let (color, fill) = match line.paint.as_ref()? {
         LinePaint::NoFill => return None,
         LinePaint::Solid { color } => (color.clone().or(fallback_color)?, None),
         LinePaint::Gradient(Some(gradient)) => {
-            let color = gradient
-                .stops
-                .iter()
-                .rev()
-                .find(|stop| !stop.color.ends_with("00"))
-                .or_else(|| gradient.stops.last())?
-                .color
-                .clone();
+            let color = gradient_fallback_color(&gradient.stops)?.to_owned();
             (
                 color,
                 Some(Fill::Gradient {
@@ -378,52 +364,22 @@ pub(crate) fn line_properties_to_stroke(
             }),
         ),
     };
-    let dash_style = match line.dash.as_ref() {
-        Some(LineDash::Preset(Some(value))) if value != "solid" => Some(value.clone()),
-        _ => None,
-    };
-    let custom_dash = match line.dash.as_ref() {
-        Some(LineDash::Custom(stops)) => stops
-            .iter()
-            .map(|stop| StrokeDashSegment {
-                dash: stop.dash / 100_000.0,
-                space: stop.space / 100_000.0,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let (line_join, miter_limit) = match line.join.as_ref() {
-        Some(LineJoin::Round) => (Some("round".to_owned()), None),
-        Some(LineJoin::Bevel) => (Some("bevel".to_owned()), None),
-        Some(LineJoin::Miter { limit }) => (
-            Some("miter".to_owned()),
-            limit.map(|value| value as f64 / 100_000.0),
-        ),
-        None => (None, None),
-    };
-    let arrow = |end: &LineEnd| {
-        let kind = end.kind.clone().unwrap_or_else(|| "none".to_owned());
-        (kind != "none").then(|| ArrowEnd {
-            kind,
-            w: end.width.clone().unwrap_or_else(|| "med".to_owned()),
-            len: end.length.clone().unwrap_or_else(|| "med".to_owned()),
-        })
-    };
+    let (line_join, miter_limit) = line.canvas_join();
     Some(Stroke {
         color,
         width: line.width.unwrap_or(9525),
         fill,
-        dash_style,
-        custom_dash,
-        line_cap: line.cap.as_deref().and_then(canvas_line_cap),
+        dash_style: line.preset_dash(),
+        custom_dash: line.custom_dash(|dash, space| StrokeDashSegment { dash, space }),
+        line_cap: line.canvas_cap(),
         line_join,
         miter_limit,
         alignment: line
             .alignment
             .clone()
             .filter(|value| matches!(value.as_str(), "ctr" | "in")),
-        head_end: line.head_end.as_ref().and_then(arrow),
-        tail_end: line.tail_end.as_ref().and_then(arrow),
+        head_end: line.head_end.as_ref().and_then(to_arrow_end),
+        tail_end: line.tail_end.as_ref().and_then(to_arrow_end),
         cmpd: line.compound.clone().filter(|value| value != "sng"),
     })
 }

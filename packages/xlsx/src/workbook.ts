@@ -62,6 +62,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
+import { warnCustomWorkerRenderers } from '@silurus/ooxml-core/internal/custom-renderer-warning';
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
@@ -643,31 +644,7 @@ export class XlsxWorkbook {
     this.regionMap = this._mode === 'worker' ? undefined : opts.regionMap;
     this.chartEx = this._mode === 'worker' ? undefined : opts.chartEx;
     this.tiff = this._mode === 'worker' ? undefined : opts.tiff;
-    if (opts.math && this._mode === 'worker' && !rendererDescriptors?.math) {
-      console.warn(
-        "[ooxml] a custom math renderer cannot cross the worker boundary; equations will be skipped in mode: 'worker'. Use the math renderer from @silurus/ooxml/math.",
-      );
-    }
-    if (opts.threeD && this._mode === 'worker' && !rendererDescriptors?.threeD) {
-      console.warn(
-        "[ooxml] a custom 3-D chart renderer cannot cross the worker boundary; charts use their 2-D family fallback in mode: 'worker'. Use the renderer from @silurus/ooxml/three-d.",
-      );
-    }
-    if (opts.regionMap && this._mode === 'worker' && !rendererDescriptors?.regionMap) {
-      console.warn(
-        "[ooxml] a custom Region Map renderer cannot cross the worker boundary; geospatial charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/region-map.",
-      );
-    }
-    if (opts.chartEx && this._mode === 'worker' && !rendererDescriptors?.chartEx) {
-      console.warn(
-        "[ooxml] a custom ChartEx renderer cannot cross the worker boundary; ChartEx charts use the unsupported-chart placeholder in mode: 'worker'. Use the renderer from @silurus/ooxml/chart-ex.",
-      );
-    }
-    if (opts.tiff && this._mode === 'worker' && !rendererDescriptors?.tiff) {
-      console.warn(
-        "[ooxml] a custom TIFF codec cannot cross the worker boundary; recognized TIFF images will use an unavailable-image placeholder in mode: 'worker'. Use the codec from @silurus/ooxml/tiff to display them.",
-      );
-    }
+    if (this._mode === 'worker') warnCustomWorkerRenderers(opts, rendererDescriptors);
     // In worker mode the worker loads fonts before its first render
     // (rendering measures text), so the font sources are forwarded; the main
     // realm still loads them below for viewer geometry.

@@ -308,6 +308,11 @@ const findMethods = (loc: string, note = ''): ApiMethod[] => [
   { sig: `createFindSession(): FindSession<${loc}>`, desc: 'Create a further search beside findText, for a search that lives independently, with its own query, matches, highlights and position: `find(query, opts?)`, `next()`, `prev()`, `clear()` and `dispose()`. All sessions are painted together, created ones in the order of their creation and the findText one above them; only the last match that any session moved to is drawn as the active one. A new document, a new layout, a change of the tracked-changes view or of skipping hidden slides or sheets clears every session, and the handle stays usable; destroying the viewer disposes it.' },
 ];
 
+const markMethod = (place: string, loc: string, names: string): ApiMethod => ({
+  sig: `createMarkSession(): MarkSession<${place}, ${loc}>`,
+  desc: `Create a list of marks. A place names ${names}. \`show(places)\` highlights them and resolves with the status of each (\`shown\`, \`not-drawn\`, \`not-found\` or \`ambiguous\`) and its location; \`{ place, color }\` sets a colour, and \`null\` paints nothing. \`reveal(index)\` brings one into view as the active match, \`getClientRects(index)\` tells where it is now, and \`clear()\` and \`dispose()\` drop the marks. The application owns the list and its order. Marks stay when the layout changes; loading a document drops them.`,
+});
+
 const FIND_HIGHLIGHT_COLORS: ApiOption = {
   name: 'findHighlightColors',
   type: '{ match?: string; active?: string }',
@@ -584,6 +589,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'setShowTrackedChanges(value: boolean): Promise<void>', desc: 'Switch between the final view (false, default) and the tracked-change markup view (true) at runtime, re-rendering the current page against the selected layout variant.' },
         ...zoomMethods(true),
         ...findMethods('DocxMatchLocation'),
+        markMethod('DocxPlace', 'DocxMatchLocation', 'a paragraph, by its `w14:paraId` or structural source, and optionally a quote of its text'),
         { sig: 'get pageCount(): number', desc: 'Pages available so far (0 until loaded); authoritative only when layoutComplete is true.' },
         { sig: 'get currentPage(): number', desc: 'Current page index.' },
         { sig: 'get layoutComplete(): boolean', desc: 'True only after the authoritative document layout succeeds. It is false while progressive layout is publishing pages and remains false if background pagination fails; waitUntilLayoutComplete() reports that failure.' },
@@ -696,6 +702,7 @@ export const apiReference: Record<'docx' | 'xlsx' | 'pptx', ApiClass[]> = {
         { sig: 'goToComment(commentId: string, opts?: { pageIndex?: number; behavior?: "auto" | "smooth" }): Promise<boolean>', desc: 'Reveal and highlight a top-level DOCX comment. Omit pageIndex for its first rendered occurrence, or pass the page returned by getCommentThreads() to select that specific occurrence. Returns false when the locator has no rendered anchor. While the document is still loading, a comment that the pages laid out so far do not show is awaited until the complete layout; the call rejects if that layout fails or the viewer is destroyed.' },
         { sig: 'setShowTrackedChanges(value: boolean): Promise<void>', desc: 'Switch between the final view (false, default) and the tracked-change markup view (true) at runtime. Resolves after matching layout geometry is ready and mounted pages have been refreshed.' },
         ...findMethods('DocxMatchLocation'),
+        markMethod('DocxPlace', 'DocxMatchLocation', 'a paragraph, by its `w14:paraId` or structural source, and optionally a quote of its text'),
         { sig: 'setScale(scale: number): void', desc: 'Set the absolute zoom scale at runtime (clamped to the effective zoom range, which includes a width fit below zoomMin). Flicker-free. View-only.' },
         ...scrollZoomMethods('page'),
         { sig: 'relayout(): void', desc: 'Force a re-fit + re-mount of the visible window. Called automatically after load / resize / zoom; use it when the container resizes in a way a ResizeObserver cannot observe (e.g. a late web-font load). Idempotent.' },

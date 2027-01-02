@@ -985,7 +985,9 @@ impl Leaf {
             rot: 0.0,
             flip_h: false,
             flip_v: false,
-            fill_color: fill.as_ref().and_then(fill::fallback_color),
+            fill_color: fill
+                .as_ref()
+                .and_then(xlsx_model::ShapeFill::fallback_color),
             fill,
             stroke_width: line
                 .as_ref()

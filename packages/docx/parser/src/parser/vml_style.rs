@@ -137,7 +137,7 @@ pub(super) fn resolve_vml_stroke(
     let opacity = shape_stroke
         .and_then(|n| n.attribute("opacity"))
         .or_else(|| type_stroke.and_then(|n| n.attribute("opacity")))
-        .and_then(parse_vml_opacity);
+        .and_then(parse_vml_fraction);
     let color = color.map(|color| vml_color_alpha(color, opacity));
     ResolvedVmlStroke {
         color,
@@ -524,21 +524,6 @@ fn vml_system_color(name: &str) -> Option<&'static str> {
         "windowframe" => "646464",
         _ => return None,
     })
-}
-
-/// Parse a VML `<v:fill opacity>` value (§19.1.2.5). The opacity is a number in
-/// [0.0, 1.0] (default 1.0). Per the spec it may ALSO be written in 1/65536-ths
-/// with a trailing `f` (e.g. `52429f` = 52429/65536 ≈ 0.8). Returns the decoded
-/// fraction, or `None` when unparseable.
-pub(super) fn parse_vml_opacity(raw: &str) -> Option<f64> {
-    let raw = raw.trim();
-    if let Some(num) = raw.strip_suffix('%') {
-        return num.trim().parse::<f64>().ok().map(|n| n / 100.0);
-    }
-    if let Some(num) = raw.strip_suffix('f') {
-        return num.trim().parse::<f64>().ok().map(|n| n / 65536.0);
-    }
-    raw.parse::<f64>().ok()
 }
 
 /// Resolve `<v:textpath>` text and controls (Part 4 §19.1.2.23), including

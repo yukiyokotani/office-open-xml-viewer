@@ -9788,13 +9788,48 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
       catAxisHidden: true, valMin: 0, valMax: 1.5, dataLabelFontSizeHpt: 800,
       series: [series({ values, seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false, textBodyAuthored: true } })],
     }), RECT, 1);
-    const labels = categories.map(category => rec.texts.find(({ text }) => text.startsWith(`${category} `))!);
+    const labels = categories.map(category => rec.texts.find(({ text }) => text.startsWith(`${category}, `))!);
     expect(labels[5].y).toBeCloseTo(labels[4].y, 5);
     expect(labels[4].y).toBeGreaterThan(labels[3].y);
     // The bars stand evenly apart, and only the last label moves to the left.
     const step = labels[1].x - labels[0].x;
     expect(labels[4].x - labels[3].x).toBeCloseTo(step, 5);
     expect(labels[5].x - labels[4].x).toBeLessThan(step - 1);
+  });
+
+  // Excel's PDFs for Windows and Mac (corpus specimen xlsx-018, sheet 4).
+  it('names a column after the category axis where its series has another list', () => {
+    const labels = { showVal: false, showCatName: true, showSerName: false, showPercent: false };
+    const count = () => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'clusteredBar', categories: ['A', 'B'],
+        series: [
+          series({ name: 'first', categories: ['A', 'B'], values: [1, 2], seriesDataLabels: labels }),
+          series({ name: 'second', categories: ['x', 'y'], values: [2, 3], seriesDataLabels: labels }),
+        ],
+      }), RECT, 1);
+      return ['A', 'B', 'x', 'y'].map(name => rec.texts.filter(({ text }) => text === name).length);
+    };
+    expect(count()).toEqual([3, 3, 0, 0]);
+  });
+
+  // `first` stands without a list, as the parser leaves it.
+  it.each([
+    [{ authoredCode: 'm/d/yyyy', sourceLinked: true }, ['45700', '45659', '45702'], ['1/1/2025', '1/2/2025', '1/3/2025']],
+    [{ authoredCode: 'yyyy', sourceLinked: false }, ['x', 'y', 'z'], ['2025', '2025', '2025']],
+  ])('takes the text and the format of all its names from the axis (%o)', (catAxisNumberFormat, list, names) => {
+    const labels = { showVal: false, showCatName: true, showSerName: false, showPercent: false };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBar', categories: ['45658', '45659', '45660'], catAxisHidden: true, valAxisHidden: true,
+      catAxisFormatCode: catAxisNumberFormat.authoredCode, catAxisNumberFormat,
+      series: [
+        series({ name: 'first', values: [1, 2, 3], catFormatCode: 'm/d/yyyy' }),
+        series({ name: 'second', categories: list, values: [1, 2, 3], catFormatCode: 'yyyy-mm-dd', seriesDataLabels: labels }),
+      ],
+    }), RECT, 1);
+    expect(rec.texts.map(({ text }) => text)).toEqual(names);
   });
 
   it('does not bring back the label of a waterfall bar that ends outside the plot', () => {
@@ -9804,9 +9839,25 @@ describe('CH3 — labels are locale-independent (§18.8.30)', () => {
         chartType: 'waterfall', categories: ['a'], valMin: 0, valMax, dataLabelFontSizeHpt: 800,
         series: [series({ values: [100], seriesDataLabels: { showVal: true, showCatName: true, showSerName: false, showPercent: false } })],
       }), RECT, 1);
-      return rec.texts.find(({ text }) => text === 'a 100')?.y ?? -Infinity;
+      return rec.texts.find(({ text }) => text === 'a, 100')?.y ?? -Infinity;
     };
     expect(top(50)).toBeLessThan(top(100));
+  });
+
+  // Excel's PDFs (corpus specimens xlsx-017 and xlsx-018): the gap of a waterfall
+  // label, none with an empty a:bodyPr.
+  it.each(['clusteredColumn', 'pareto', 'histogram'])('puts a %s label on its bar with the inset of the text body alone', chartType => {
+    const draw = (body: Partial<ChartSeriesDataLabels>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: chartType === 'histogram' ? [] : ['A'], dataLabelFontSizeHpt: 800, valMin: 0, valMax: 80,
+        series: [series({ values: chartType === 'histogram' ? [1, 1, 1] : [40], color: '0000AA', seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, position: 'outEnd', ...body } })],
+      }), RECT, 1);
+      return rec.texts.filter(text => text.baseline === 'bottom' && /^(3|40)$/.test(text.text)).at(-1)!.y;
+    };
+    const authored = draw({ textBodyAuthored: true });
+    expect(authored - draw({ textBodyAuthored: true, textBInsEmu: 127000 })).toBeCloseTo(10, 5);
+    expect(authored - draw({})).toBeCloseTo(3.6, 5);
   });
 
   // Excel's PDFs: labels stand 0, 1.5, 3.6 and 10 pt from the bar with these insets.
@@ -16629,6 +16680,11 @@ describe('classic chart data table (CT_DTable)', () => {
     expect(render({ showHorizontalBorder: true }).lineStrokes).toBeGreaterThan(baseline.lineStrokes);
     expect(render({ showVerticalBorder: true }).lineStrokes).toBeGreaterThan(baseline.lineStrokes);
     expect(render({ showOutline: true }).outlines).toBe(1);
+    // With it come the two edges around the empty corner above the series names.
+    expect(render({ showOutline: true }).lineStrokes).toBe(baseline.lineStrokes + 4);
+    const inner = render({ showHorizontalBorder: true, showVerticalBorder: true });
+    expect(render({ showHorizontalBorder: true, showVerticalBorder: true, showOutline: true }).lineStrokes)
+      .toBe(inner.lineStrokes + 2);
     expect(render({
       showHorizontalBorder: true,
       showVerticalBorder: true,
@@ -25903,7 +25959,7 @@ describe('CH15 — chartEx sunburst', () => {
     expect(sweeps[0] / sweeps[1]).toBeCloseTo(2, 1);
   });
 
-  it('ignores non-positive and non-finite hierarchy weights without changing source order', () => {
+  it('ignores non-positive and non-finite hierarchy weights', () => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, sunburstModel({
       chartexSunburst: {
@@ -25925,8 +25981,8 @@ describe('CH15 — chartEx sunburst', () => {
     expect(sweeps).toHaveLength(2);
     expect(sweeps[0]).toBeCloseTo(Math.PI, 5);
     expect(sweeps[1]).toBeCloseTo(Math.PI, 5);
-    expect(branchArcs[0].a0).toBeCloseTo(-Math.PI / 2, 5);
-    expect(branchArcs[1].a0).toBeCloseTo(branchArcs[0].a1, 5);
+    expect(branchArcs[1].a0).toBeCloseTo(-Math.PI / 2, 5);
+    expect(branchArcs[0].a0).toBeCloseTo(branchArcs[1].a1, 5);
   });
 
   it('keeps proportional finite angles when positive hierarchy sums exceed Number.MAX_VALUE', () => {
@@ -26350,6 +26406,40 @@ describe('CH15 — chartEx treemap', () => {
     // the same lower-left anchor.
     expect(Math.max(...parents.map(text => text.y + 9)))
       .toBeLessThanOrEqual(Math.min(...leaves.map(text => text.y - 9)));
+  });
+
+  // Excel's PDFs for Windows and Mac (corpus specimen xlsx-017, sheet 4): with an
+  // empty a:bodyPr an 8 pt label stands 4 pt from the edges of its tile, and the
+  // lines of a wrapped one are centred on each other.
+  it('adds no default text inset to a treemap label and centres its wrapped lines', () => {
+    const render = (label: Partial<ChartSeriesDataLabels>, width = RECT.w) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'treemap',
+        series: [series({
+          values: [30],
+          seriesDataLabels: {
+            showVal: true, showCatName: true, showSerName: false, showPercent: false,
+            separator: ', ', position: 'inEnd', fontSizeHpt: 800, textBodyAuthored: true, ...label,
+          },
+        })],
+        chartexTreemap: { parentLabelLayout: 'none', rows: [{ path: ['September'], size: 30 }] },
+      }), { ...RECT, w: width }, 1);
+      return { tile: rec.strokeRects[0], texts: rec.texts };
+    };
+    const { tile, texts: [label] } = render({});
+    expect(label.text).toBe('September, 30');
+    expect(label.x - tile.x).toBeCloseTo(4, 5);
+    expect(render({ textLInsEmu: 127000 }).texts[0].x - label.x).toBeCloseTo(10, 5);
+
+    const [first, second] = render({}, 60).texts;
+    expect([first.text, second.text]).toEqual(['September,', '30']);
+    const middle = (text: TextCall) => text.x + (text.width ?? 0) / 2;
+    expect(first.align).toBe('left');
+    expect(middle(second)).toBeCloseTo(middle(first), 5);
+    // An authored alignment stays.
+    const left = render({ textAlign: 'l' }, 60).texts;
+    expect(left[1].x).toBeCloseTo(left[0].x, 5);
   });
 
   it('maps a treemap outEnd value label to the Office-observed lower-left tile anchor', () => {

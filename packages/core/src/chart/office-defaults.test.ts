@@ -59,7 +59,7 @@ const renderChart = (ctx: CanvasRenderingContext2D, chart: ChartModel, rect: typ
 const RECT = { x: 0, y: 0, w: 640, h: 360 };
 
 describe('sunburst order', () => {
-  it('starts with the largest sibling at every level and keeps equal ones in source order', () => {
+  it('starts with the largest sibling at every level and puts the last of equal ones first', () => {
     const root = buildSunburstTree([
       { path: ['A', 'a1'], size: 1 }, { path: ['A', 'a2'], size: 2 },
       { path: ['B', 'b1'], size: 4 }, { path: ['B', 'b2'], size: 4 },
@@ -70,7 +70,7 @@ describe('sunburst order', () => {
     const [a, b] = root.children;
     expect([a.label, b.label]).toEqual(['A', 'B']);
     expect([b.a0, a.a0]).toEqual([0, 8]);
-    expect(b.children.map(child => child.a0)).toEqual([0, 4]);
+    expect(b.children.map(child => child.a0)).toEqual([4, 0]);
     expect(a.children.map(child => child.a0)).toEqual([10, 8]);
   });
 });

@@ -126,31 +126,6 @@ pub(super) fn drawing_container_hidden(container: roxmltree::Node) -> bool {
         .unwrap_or(false)
 }
 
-/// True when a group member — a `<wps:wsp>` shape, a `<pic:pic>` picture, or a
-/// nested `<wpg:grpSp>` — carries a `hidden="1"` on its OWN non-visual
-/// properties (`wps:cNvPr` / `pic:cNvPr` / `wpg:cNvPr` inside its `nv*Pr`
-/// wrapper; ECMA-376 §20.1.2.2.8). Only the node's direct wrapper is inspected,
-/// never a descendant, so a group's own props are not confused with a nested
-/// member's. A hidden member is not rendered (a hidden `grpSp` elides its
-/// subtree). The top-level `<wp:docPr>` covers the whole drawing; this covers
-/// individual members of a `<wpg:wgp>` graphics group.
-pub(super) fn group_member_hidden(node: roxmltree::Node) -> bool {
-    for wrapper in &["nvSpPr", "nvPicPr", "nvGrpSpPr", "nvCxnSpPr"] {
-        if let Some(nv) = node
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == *wrapper)
-        {
-            if let Some(cnv) = nv
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "cNvPr")
-            {
-                return ooxml_common::drawing::nv_props_hidden(cnv);
-            }
-        }
-    }
-    false
-}
-
 /// The consumer's "application configuration" (ECMA-376 Part 3 §9.1): the set of
 /// namespace URIs this docx parser understands well enough to render the drawing
 /// content a run-level `<mc:Choice>` gates on. A `<mc:Choice Requires="…">` is

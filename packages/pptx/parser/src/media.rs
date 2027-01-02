@@ -1,10 +1,10 @@
 //! Audio and video elements.
 
 use crate::fill::parse_xfrm;
-use crate::non_visual::own_cnv_pr;
 use crate::types::*;
 use crate::{attr, attr_r, child, resolve_path};
 use ooxml_common::blip::mime_from_ext;
+use ooxml_common::drawing::own_cnv_pr;
 use std::collections::HashMap;
 
 /// If a `p:pic` declares an `a:audioFile` / `a:videoFile` in its `nvPr`

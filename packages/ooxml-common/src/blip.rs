@@ -152,15 +152,13 @@ pub fn parse_src_rect(blip_fill: Node<'_, '_>) -> Option<SrcRect> {
 /// `a:stretch/a:fillRect` (ECMA-376 §20.1.8.30) as one source rectangle. The
 /// source region spans the box less the fillRect insets, so an edge of the box
 /// lies at the matching place of the source, beyond the region's edge for a
-/// positive inset (a negative result, painted as a margin). A positive inset
-/// beside a cropped edge shows the cropped part in place of the margin. A
-/// fillRect that leaves no width or height is passed over.
+/// positive inset (a negative result, painted as a margin). Where such an edge
+/// is cropped as well, the cropped part lies in the margin, which
+/// [`parse_stretched_margin`] keeps bare. A fillRect that leaves no width or
+/// height is passed over.
 pub fn parse_stretched_src_rect(blip_fill: Node<'_, '_>) -> Option<SrcRect> {
     let src = parse_src_rect(blip_fill);
-    let Some(fill) = crate::xml_node::child(blip_fill, "stretch")
-        .and_then(crate::fill::parse_fill_rect)
-        .filter(|fill| 1.0 - fill.l - fill.r > 0.0 && 1.0 - fill.t - fill.b > 0.0)
-    else {
+    let Some(fill) = parse_open_fill_rect(blip_fill) else {
         return src;
     };
     let src = src.unwrap_or_default();
@@ -172,6 +170,30 @@ pub fn parse_stretched_src_rect(blip_fill: Node<'_, '_>) -> Option<SrcRect> {
         r: src.r - fill.r * across,
         b: src.b - fill.b * down,
     })
+}
+
+/// The margins that `a:fillRect` leaves beside a cropped edge, as fractions of
+/// the box: the one part of a stretched fill that the rectangle of
+/// [`parse_stretched_src_rect`] cannot hold. `None` without such an edge.
+/// PowerPoint leaves them unpainted (corpus specimen pptx-039).
+pub fn parse_stretched_margin(blip_fill: Node<'_, '_>) -> Option<SrcRect> {
+    let src = parse_src_rect(blip_fill)?;
+    let fill = parse_open_fill_rect(blip_fill)?;
+    let beside = |inset: f64, crop: f64| if crop > 0.0 { inset.max(0.0) } else { 0.0 };
+    let margin = SrcRect {
+        l: beside(fill.l, src.l),
+        t: beside(fill.t, src.t),
+        r: beside(fill.r, src.r),
+        b: beside(fill.b, src.b),
+    };
+    (margin.l + margin.t + margin.r + margin.b > 0.0).then_some(margin)
+}
+
+/// `a:stretch/a:fillRect` if it leaves some width and height.
+fn parse_open_fill_rect(blip_fill: Node<'_, '_>) -> Option<crate::fill::FillRect> {
+    crate::xml_node::child(blip_fill, "stretch")
+        .and_then(crate::fill::parse_fill_rect)
+        .filter(|fill| 1.0 - fill.l - fill.r > 0.0 && 1.0 - fill.t - fill.b > 0.0)
 }
 
 /// Parse `<a:blip><a:alphaModFix amt="…"/></a:blip>` from a `<*:blipFill>` node
@@ -1512,6 +1534,31 @@ mod tests {
                 r#"<a:srcRect l="10000"/><a:stretch><a:fillRect l="60000" r="60000"/></a:stretch>"#
             ),
             Some([0.1, 0.0, 0.0, 0.0])
+        );
+    }
+
+    /// Only an inset beside a cropped edge needs a margin of its own.
+    #[test]
+    fn a_stretched_fill_keeps_its_margin_beside_a_cropped_edge() {
+        let read = |inner: &str| {
+            let xml = format!(r#"<a:blipFill xmlns:a="{A_NS}"><a:blip/>{inner}</a:blipFill>"#);
+            let doc = Document::parse(&xml).unwrap();
+            parse_stretched_margin(doc.root_element()).map(|r| [r.l, r.t, r.r, r.b])
+        };
+        let stretch = |src: &str, fill: &str| {
+            format!("<a:srcRect {src}/><a:stretch><a:fillRect {fill}/></a:stretch>")
+        };
+        assert_eq!(
+            read(&stretch(r#"l="50000""#, r#"l="25000" t="10000""#)),
+            Some([0.25, 0.0, 0.0, 0.0])
+        );
+        assert_eq!(read(&stretch(r#"l="50000""#, r#"r="25000""#)), None);
+        assert_eq!(read(&stretch(r#"l="50000""#, r#"l="-25000""#)), None);
+        assert_eq!(read(&stretch(r#"l="-50000""#, r#"l="25000""#)), None);
+        assert_eq!(read(&stretch(r#"l="50000""#, r#"l="100000""#)), None);
+        assert_eq!(
+            read(r#"<a:stretch><a:fillRect l="25000"/></a:stretch>"#),
+            None
         );
     }
 

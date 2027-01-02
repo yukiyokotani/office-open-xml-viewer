@@ -5,7 +5,7 @@ import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } fr
 import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 import type { DataLabelRect } from '../data-label-layout.js';
 import type { RichDataLabelOptions } from '../rich-data-label.js';
-import type { DataLabelTextStyle } from '../data-label-style.js';
+import { chartExBarLabelStyle, type DataLabelTextStyle } from '../data-label-style.js';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
 
@@ -284,9 +284,16 @@ function* paintBarChart(
   // each label's own provenance (derived-category-labels.ts).
   const catNumericAt = (index: number): boolean | undefined => categoryNumericAt(cats, catsNumeric, index);
   const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
-  // A point label's category: the series' own entry, else the chart's, with
-  // the provenance of whichever list supplied it.
+  // Series on the chart's category axis whose own list differs from that axis.
+  // Every point label of such a series has the text of the axis (Excel's PDFs
+  // for Windows and Mac, corpus specimen xlsx-018, sheet 4). The specimen has no
+  // number format; that the text comes in the format of the axis is not measured.
+  const namedByAxis = new Set(chartModelIsChartEx(chart) ? [] : chart.series.filter(series =>
+    !isSecondarySeries(series) && series.categories?.some((label, index) => label !== cats[index])));
+  // Another point label's category: the series' own entry, else the chart's,
+  // with the provenance of whichever list supplied it.
   const pointCategoryText = (series: ChartSeries, index: number): ChartLabelSource => {
+    if (namedByAxis.has(series) && cats[index] != null) return withDerivedHeldBreaks(cats, index, categoryLabelAt(index));
     const own = series.categories?.[index];
     // A derived list (histogram bin labels) also carries the positions of
     // the separators its labels were generated with.
@@ -3398,7 +3405,8 @@ export function drawBarDataLabel(
   /** Base and end of the bar along the value axis ({@link barLabelSpan}). */
   uncut?: readonly [number, number],
   stacked = false,
-  /** Not for ChartEx, whose labels in Office are not measured. */
+  /** Not for ChartEx: there an outside label keeps its inset alone from the bar,
+   * and its room is not measured (Excel's PDFs of xlsx-017 and xlsx-018). */
   office = true,
 ): void {
   // The label stands where the uncut bar puts it, also beyond the plot, and only
@@ -3414,7 +3422,7 @@ export function drawBarDataLabel(
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office, stacked, held: held != null },
+    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office, stacked, held: held != null, gapPx: office ? undefined : 0 },
     layoutReferenceRect,
     fontSizePx,
     color ? `#${color}` : '#333',
@@ -3422,7 +3430,7 @@ export function drawBarDataLabel(
     layoutReferenceRect,
     rich,
     legendKey,
-    textStyle,
+    office || !textStyle ? textStyle : chartExBarLabelStyle(textStyle, position ?? 'outEnd'),
     ptToPx,
     labelBox,
     shapeRotationDeg,

@@ -575,6 +575,8 @@ export class CanvasViewerErrorRouter {
    * This is deliberately narrower than all Viewer promises: an unrelated find
    * or render operation must never suppress a terminal layout notification. */
   private backgroundLifecycleOwners = 0;
+  /** A background failure that the owners claimed and none has delivered. */
+  private claimed: Error | undefined;
 
   constructor(
     private readonly viewerName: string,
@@ -623,8 +625,17 @@ export class CanvasViewerErrorRouter {
     this.backgroundLifecycleOwners++;
     try {
       return await this.ownAwaitable(operation);
+    } catch (error) {
+      if (error === this.claimed) this.claimed = undefined;
+      throw error;
     } finally {
-      this.backgroundLifecycleOwners--;
+      // An operation can end without the lifecycle, for example when its caller
+      // replaced it. What the last owner leaves behind is for onError again.
+      if (--this.backgroundLifecycleOwners === 0 && this.claimed) {
+        const { claimed } = this;
+        this.claimed = undefined;
+        this.reportUndelivered(claimed);
+      }
     }
   }
 
@@ -634,6 +645,7 @@ export class CanvasViewerErrorRouter {
     const normalized = error instanceof Error ? error : new Error(String(error));
     if (explicitCallbackOwner || this.backgroundLifecycleOwners > 0) {
       this.markHandled(normalized);
+      if (!explicitCallbackOwner && error === normalized) this.claimed = normalized;
       return;
     }
     this.report(normalized);
