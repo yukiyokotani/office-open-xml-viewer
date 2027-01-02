@@ -117,6 +117,41 @@ describe.each([
     expect(await session.show([match.place!, place(0)])).toMatchObject([{ status: 'shown' }, { status: 'not-found' }]);
   });
 
+  it('finds the other places beside malformed ones', async () => {
+    const { viewer } = await open();
+    const malformed = [null, 5, {}, { slideId: 256 }, { slideId: {}, shapeId: '7' }, { slideId: 256, shapeId: null },
+      { slideId: 256, shapeId: '7', cell: 5 }, { slideId: 256, shapeId: '7', cell: {} }, { slideId: 256, shapeId: '7', quote: 5 },
+      { slideId: 256, shapeId: '7', quote: { text: null } }] as unknown as PptxPlace[];
+    const found = await viewer.createMarkSession().show([...malformed, place(0)]);
+    expect(found.map(({ status }) => status)).toEqual([...malformed.map(() => 'not-found'), 'shown']);
+  });
+
+  it('draws nothing of what was cleared while another slide is rendered', async () => {
+    const { viewer, boxes } = await open();
+    if (!(viewer instanceof PptxViewer)) return;
+    const layer = () => (viewer as unknown as { highlightLayer: FakeEl }).highlightLayer.children.length;
+    const session = viewer.createMarkSession();
+    for (const drop of [() => session.clear(), () => viewer.clearFind()]) {
+      await viewer.goToSlide(0);
+      await session.show([place(0)]);
+      await viewer.findText('beta');
+      expect(layer()).toBeGreaterThan(0);
+      const moved = viewer.goToSlide(1);
+      drop();
+      expect(layer()).toBe(0);
+      await moved;
+      viewer.clearFind();
+      session.clear();
+      expect(boxes(1)).toEqual([]);
+    }
+    await viewer.goToSlide(0);
+    await session.show([place(0)]);
+    const moved = viewer.goToSlide(1);
+    session.dispose();
+    expect(layer()).toBe(0);
+    await moved;
+  });
+
   it('does not choose between slides with one id', async () => {
     const { viewer } = await open({ ids: [256, 257, 257, 258] });
     expect(await viewer.createMarkSession().show([place(1)])).toMatchObject([{ status: 'ambiguous' }]);
