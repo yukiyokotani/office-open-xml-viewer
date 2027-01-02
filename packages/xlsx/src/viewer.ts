@@ -2294,12 +2294,12 @@ class XlsxViewerEngine implements ZoomableViewer {
     if (index !== this.currentSheet || !this.currentWorksheet) await this.navigateToSheet(index, signal);
     if (this.previewCompletion && !signal.aborted) await this.previewCompletion;
     if (signal.aborted || !this.currentWorksheet) return;
-    const { row, col } = getGridGeometryForWorksheet(this.currentWorksheet);
-    const firstShown = (axis: GridAxisGeometry, band: number) => axis.indexAt(axis.offsetOf(band)).index;
-    // The far end first: the start stays in view where not all of them fit. It
-    // can be hidden among the frozen bands, and the rest scroll.
+    const { freezeRows, freezeCols } = this.currentWorksheet;
+    // Frozen bands are always in view and scroll nothing.
+    const firstScrolling = (first: number, last: number, frozen = 0) => Math.min(last, Math.max(first, frozen + 1));
+    // The far end first: the start stays in view where not all of them fit.
     this._scrollCellIntoView(bottom, right);
-    this._scrollCellIntoView(firstShown(row, top), firstShown(col, left));
+    this._scrollCellIntoView(firstScrolling(top, bottom, freezeRows), firstScrolling(left, right, freezeCols));
     await this.renderCurrentSheet();
     this.updateSelectionOverlay();
     this.emitViewportChange();

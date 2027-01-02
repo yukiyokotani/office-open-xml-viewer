@@ -301,6 +301,54 @@ describe.each(['XlsxViewer', 'XlsxSheetViewer'] as const)('mark sessions in %s',
     expect(session.getClientRects(2)).toEqual([]);
   });
 
+  it('goes to the first cells of a range that scroll, past frozen ones', async () => {
+    const cells = (sheet: Worksheet) => {
+      sheet.rows.push({ index: 200, cells: [{ row: 200, col: 40, value: { type: 'text', text: 'end' } }] } as never);
+    };
+    for (const [freezeRows, freezeCols] of [[1, 0], [0, 1], [2, 2]]) {
+      const { viewer } = await open({ change: ([sheet]) => { cells(sheet); Object.assign(sheet, { freezeRows, freezeCols }); } });
+      const session = viewer.createMarkSession();
+      const refs = ['B:B', '5:5', 'A1:D200', 'A1:AN4', 'A1:AN200'];
+      await session.show([...refs.map((ref) => at(ref)), at('A1:B2')]);
+      for (const [index, ref] of refs.entries()) {
+        await viewer.setViewportOffset({ x: 0, y: 0 });
+        expect(await session.reveal(index)).toMatchObject({ status: 'shown' });
+        expect([ref, viewer.getViewportOffset()]).toEqual([ref, { x: 0, y: 0 }]);
+        // Back to the start of what scrolls, in the directions that the range fills.
+        const far = { x: 900, y: 1500 };
+        await viewer.setViewportOffset(far);
+        await session.reveal(index);
+        const { x, y } = viewer.getViewportOffset();
+        expect([ref, x < far.x, y < far.y]).toEqual([ref, !(ref === 'B:B' && freezeCols === 2), true]);
+      }
+      if (freezeRows === 2) {
+        await viewer.setViewportOffset({ x: 900, y: 1500 });
+        await session.reveal(refs.length);
+        expect(viewer.getViewportOffset()).toEqual({ x: 900, y: 1500 });
+      }
+    }
+  });
+
+  it('measures the viewport once for all marks, and draws only those in view', async () => {
+    const { viewer, engine, boxes } = await open({ change: ([sheet]) => {
+      sheet.freezeRows = 2;
+      sheet.rows.push({ index: 3000, cells: [] } as never);
+    } });
+    const session = viewer.createMarkSession();
+    await session.show(Array.from({ length: 2000 }, (_, index) => at(`A${index + 1}`)));
+    await viewer.setViewportOffset({ x: 0, y: 2000 });
+    const { host } = engine.finder as unknown as { host: { cellRect(row: number, col: number): unknown; scrollOffset(): unknown } };
+    const cellRect = vi.spyOn(host, 'cellRect');
+    const scrollOffset = vi.spyOn(host, 'scrollOffset');
+    (engine.finder as unknown as { updateOverlay(): void }).updateOverlay();
+    // Two frozen rows, and 27 of 20 px in the rest of the 580, the last cut off.
+    const drawn = boxes().length;
+    expect(drawn).toBeGreaterThanOrEqual(29);
+    expect(drawn).toBeLessThan(32);
+    expect(cellRect.mock.calls.length).toBeLessThan(80);
+    expect(scrollOffset).toHaveBeenCalledTimes(1);
+  });
+
   it('grows a range by the merged cells that it touches, but not whole rows and columns', async () => {
     const { viewer } = await open({ change: ([sheet]) => {
       // The range touches the first one only when it has grown by the second.

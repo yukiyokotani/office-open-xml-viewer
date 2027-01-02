@@ -30,7 +30,7 @@ function areaBounds(area: XlsxSelectionArea): CellBounds {
 }
 
 /** The cells of `area` with every merged cell that they touch, which the grid
- *  shows as one. Whole rows and columns stay as they are, as Excel selects them. */
+ *  shows as one, also through another merged cell. Whole rows and columns stay as they are, as Excel selects them. */
 function withMergedCells(area: CellBounds, merges: Worksheet['mergeCells']): CellBounds {
   const out = { ...area };
   const wholeRows = area.left === 1 && area.right === MAX_WORKSHEET_COL;

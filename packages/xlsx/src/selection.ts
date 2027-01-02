@@ -37,8 +37,8 @@ export interface XlsxSelectionState {
 export interface XlsxPlace {
   /** The name of the sheet, as in the file. */
   sheet: string;
-  /** A cell (`"B7"`), a range (`"B2:D9"`), or whole rows (`"2:4"`) or columns
-   *  (`"B:D"`). */
+  /** A cell (`"B7"`), a range (`"B2:D9"`), whole rows (`"2:4"`) or whole
+   *  columns (`"B:D"`), without the name of the sheet. */
   ref: string;
 }
 

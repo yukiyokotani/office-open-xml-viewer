@@ -177,12 +177,15 @@ export class FindAdapter {
     // once per match. Read every rect first, then attach the boxes.
     const boxes: HTMLElement[] = [];
     const sheet = this.host.currentSheet();
+    let visibleParts: ReturnType<FindAdapter['partsIn']> | undefined;
     for (const hl of this.controller.sheetHighlights(sheet)) {
       if (hl.area) {
         // Marks stay while hidden sheets are left out, but are not drawn there.
         if (this.host.skipsSheet(sheet)) continue;
+        const parts = (visibleParts ??= this.partsIn(ws))(hl.area);
+        if (parts.length === 0) continue;
         const { border, background } = findHighlightOverlayStyle(hl.active, colors, hl.color);
-        for (const { top, right, bottom, left, x, y, width, height } of this.visibleParts(ws, hl.area)) {
+        for (const { top, right, bottom, left, x, y, width, height } of parts) {
           const box = this.box(x, y, width, height, background);
           // Open where the cells go on beyond the pane.
           if (top) box.style.borderTop = border;
@@ -224,17 +227,25 @@ export class FindAdapter {
     return box;
   }
 
-  /** The parts of some cells of the displayed sheet that the panes show, as they
-   *  are on the screen, with the sides that are an edge of the cells. */
-  private visibleParts(ws: Worksheet, area: CellBounds) {
-    const { canvasArea } = this.host;
-    const panes = visiblePanes(
-      ws, this.host.scale(), canvasArea.clientWidth, canvasArea.clientHeight, this.host.scrollOffset());
-    return areaFragments(area, panes, (row, col) => this.host.cellRect(row, col)).map(
-      ({ x, y, x2, y2, top, bottom, left, right }) => ({
-        x: this.host.screenX(x, x2 - x), y, width: x2 - x, height: y2 - y, top, bottom,
-        ...(ws.rightToLeft ? { left: right, right: left } : { left, right }),
-      }));
+  /** Reads the parts of some cells of the displayed sheet that the panes show
+   *  now, as they are on the screen, with the sides that are an edge of the
+   *  cells. The viewport is measured once, as a sheet can have many marks. */
+  private partsIn(ws: Worksheet) {
+    const { clientWidth: width, clientHeight: height } = this.host.canvasArea;
+    const scale = this.host.scale();
+    const offset = this.host.scrollOffset();
+    const panes = visiblePanes(ws, scale, width, height, offset);
+    const { row, rows } = getGridGeometryForWorksheet(ws).visibleRange({
+      scale, width, height, scrollX: offset.x, scrollY: offset.y, headerWidth: HEADER_W, headerHeight: HEADER_H,
+    }).range;
+    const frozen = ws.freezeRows ?? 0;
+    return (area: CellBounds) =>
+      area.top > frozen && (area.top > row + rows || area.bottom < row) ? []
+        : areaFragments(area, panes, (r, c) => this.host.cellRect(r, c)).map(
+          ({ x, y, x2, y2, top, bottom, left, right }) => ({
+            x: this.host.screenX(x, x2 - x), y, width: x2 - x, height: y2 - y, top, bottom,
+            ...(ws.rightToLeft ? { left: right, right: left } : { left, right }),
+          }));
   }
 
   /** Search every sheet and highlight the matches (see XlsxViewer.findText). */
@@ -320,7 +331,7 @@ export class FindAdapter {
     // A transform of the page can draw the viewer larger or smaller.
     const scaleX = origin.width / canvasArea.clientWidth;
     const scaleY = origin.height / canvasArea.clientHeight;
-    return this.visibleParts(ws, area).map(({ x, y, width, height }) =>
+    return this.partsIn(ws)(area).map(({ x, y, width, height }) =>
       new DOMRect(origin.x + x * scaleX, origin.y + y * scaleY, width * scaleX, height * scaleY));
   }
 
