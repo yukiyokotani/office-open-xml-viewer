@@ -60,7 +60,7 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
       this._acceptMatch, this._includeUnit, this._runsAdjoin, this._cache);
   }
 
-  protected override _release(): void { this._runs.clear(); }
+  protected override _release(): void { this._runs = new Map(); }
 
   unitRuns(unit: number): Run[] | undefined { return this._cache._runs.get(unit); }
 
@@ -80,10 +80,13 @@ export class UnitFindController<Run extends SearchRun, Location> extends FindCur
 
   /** Collect the runs of `units` that are not known yet, for their highlights. */
   async ensureRuns(units: Iterable<number>): Promise<void> {
+    const known = this._cache._runs;
     for (const unit of units) {
-      if (this.unitRuns(unit)) continue;
+      if (known.has(unit)) continue;
       const runs = await this._collectRuns(unit);
-      if (!this.unitRuns(unit) && this.anyEngaged) this.setUnitRuns(unit, runs);
+      // Released meanwhile: these are the runs of a layout that is gone.
+      if (this._cache._runs !== known || !this.anyEngaged) return;
+      if (!known.has(unit)) known.set(unit, runs);
     }
   }
 

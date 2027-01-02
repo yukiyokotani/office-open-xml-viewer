@@ -33,8 +33,8 @@ const row = (content: string, trPr = '') => `<w:tr>${trPr ? `<w:trPr>${trPr}</w:
 const table = (...rows: string[]) => '<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
   + `<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>${rows.join('')}</w:tbl>`;
 // Pages of 300 x 300 pt with ten lines of 20 pt and a header.
-const sectPr = (header = '') => `<w:sectPr>${header}<w:pgSz w:w="6000" w:h="6000"/>`
-  + '<w:pgMar w:top="1000" w:right="1000" w:bottom="1000" w:left="1000" w:header="300" w:footer="300" w:gutter="0"/></w:sectPr>';
+const sectPr = (header = '', columns = '') => `<w:sectPr>${header}<w:pgSz w:w="6000" w:h="6000"/>`
+  + '<w:pgMar w:top="1000" w:right="1000" w:bottom="1000" w:left="1000" w:header="300" w:footer="300" w:gutter="0"/>' + `${columns}</w:sectPr>`;
 const HEADER = '<w:headerReference w:type="default" r:id="rIdHeader"/>';
 
 function measureContext(): CanvasRenderingContext2D {
@@ -218,6 +218,26 @@ describe('places in a document', () => {
     expect(locate({ paragraphId: '0000000C' })).toEqual(shown([1, 'cell 12']));
   });
 
+  it('keeps a row apart that is shown again in the next column', () => {
+    const narrow = (content: string) => row(content).replace('4000', '1500');
+    const head = para(run('Ti') + run('tle', '<w:b/>'), ID);
+    const rows = Array.from({ length: 14 }, (_, index) => narrow(para(run(`c${index}`))));
+    const columns = '<w:cols w:num="2" w:space="400"/>';
+    const { locate, pageCount } = open(`${table(narrow(head).replace('<w:tc>', '<w:trPr><w:tblHeader/></w:trPr><w:tc>'), ...rows)}<w:p><w:pPr>${sectPr(HEADER, columns)}</w:pPr></w:p>${para(run('end'))}`);
+    expect(locate(quoted('Ti'))).toEqual(shown([0, 'TiTi']));
+    expect(locate(quoted('Title'))).toEqual(shown([0, 'TitleTitle']));
+    expect(pageCount()).toBe(2);
+  });
+
+  it('takes an inherited header with a drawing as one paragraph', () => {
+    const shape = '<w:r><w:pict><v:shape id="s" type="#_x0000_t202" style="position:absolute;width:60pt;height:20pt">'
+      + `<v:textbox><w:txbxContent>${para(run('Box'), '0000000B')}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+    const two = `${para(run('a'))}<w:p><w:pPr>${sectPr(HEADER)}</w:pPr></w:p>${para(run('b'))}`;
+    const { locate } = open(two, para(`${run('Head')}${shape}`, 'AAAA0001'));
+    expect(locate({ paragraphId: 'AAAA0001' })).toEqual(shown([0, 'Head'], [1, 'Head']));
+    expect(locate({ paragraphId: '0000000B' })).toEqual(shown([0, 'Box'], [1, 'Box']));
+  });
+
   it('finds notes and text boxes in their own stories', () => {
     const box = '<w:r><w:pict><v:shape id="s" type="#_x0000_t202" style="position:absolute;width:120pt;height:40pt">'
       + `<v:textbox><w:txbxContent>${para(run('Boxed'), '0000000B')}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
@@ -234,5 +254,9 @@ describe('places in a document', () => {
     expect(locate({ paragraphId: '0000000F' }, early)).toEqual(none('not-drawn', false));
     expect(locate({ paragraphId: 'AAAA0001' }, early)).toMatchObject({ status: 'shown', settled: false });
     expect(locate({ paragraphId: 'FFFFFFFF' }, early)).toEqual(none('not-found'));
+    // A page without text inside a paragraph is not its end.
+    const gap = open(para(`${run('first')}<w:r><w:br w:type="page"/></w:r><w:r><w:br w:type="page"/></w:r>${run('second')}`, ID) + para(run('z')));
+    expect(gap.locate(quoted('second'), early)).toEqual(none('not-found', false));
+    expect(gap.locate(quoted('second'), { complete: false, pageCount: 3 })).toEqual(shown([2, 'second']));
   });
 });

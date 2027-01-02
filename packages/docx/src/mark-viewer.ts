@@ -16,10 +16,11 @@ interface DocxMarkHost {
   errors: CanvasViewerErrorRouter;
   mounted(): number[];
   layer(page: number): HTMLDivElement | null | undefined;
-  size(page: number): { width: number; height: number };
+  /** The CSS size of the page that `runs` were collected at. */
+  size(page: number, runs: readonly DocxTextRunInfo[]): { width: number; height: number };
   measure(font: string, lang?: string): (text: string) => number;
   redraw(): void;
-  reveal(at: LocatedPlace['units'][number]): Promise<void>;
+  reveal(at: LocatedPlace['units'][number], current: () => boolean): Promise<void>;
 }
 
 /** The mark sessions that both DOCX viewers create. */
@@ -30,12 +31,8 @@ export function createDocxMarkSession(
     ready: () => host.document() !== null,
     locate: (places) => documentLayoutRuntimeOf(host.document()!).locatePlaces!(places),
     location: (page) => ({ page }),
-    layout: (change) => {
-      const document = host.document();
-      return document ? host.errors.ownBackgroundLifecycle(
-        () => Promise.race([document.waitUntilLayoutComplete(), change]),
-      ) : change;
-    },
+    own: (wait) => host.errors.ownBackgroundLifecycle(wait),
+    layout: (change) => Promise.race([change, host.document()?.waitUntilLayoutComplete() ?? change]),
     async collect() {
       const document = host.document();
       if (find.anyEngaged && document) {
@@ -43,12 +40,12 @@ export function createDocxMarkSession(
       }
     },
     redraw: () => { if (host.document()) host.redraw(); },
-    reveal: (at) => host.reveal(at),
+    reveal: (at, current) => host.reveal(at, current),
     clientRects: (units) => units.flatMap(({ unit, slices }) => {
       const layer = host.mounted().includes(unit) ? host.layer(unit) : undefined;
       const runs = find.pageRuns(unit);
       if (!layer || !runs) return [];
-      const { width, height } = host.size(unit);
+      const { width, height } = host.size(unit, runs);
       return measureBoxes(layer, (into) => buildDocxHighlightLayer(
         into, runs, [{ slices, active: false }], width, height, (font, lang) => host.measure(font, lang)));
     }),

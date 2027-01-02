@@ -1932,8 +1932,9 @@ export interface DocxStorySource {
  * `paragraphId` is the `w14:paraId` of the paragraph, in any story or only in
  * `story`; where several paragraphs have it, the quote has to fit in exactly
  * one. `source` is a place in this very file. A paragraph is one text across all
- * the pages it covers, and a header, footer or repeated table row is marked on
- * every page that shows it.
+ * the pages it covers, and a header, footer or repeated table row is marked each
+ * time it is shown; a header or footer without a `w14:paraId` only in the section
+ * that `source` names.
  */
 export type DocxPlace = (
   | { paragraphId: string; story?: Pick<DocxStorySource, 'story' | 'storyInstance'>; source?: never }

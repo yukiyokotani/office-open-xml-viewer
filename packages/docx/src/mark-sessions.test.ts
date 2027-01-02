@@ -188,6 +188,107 @@ describe.each(['page', 'scroll'] as const)('mark sessions in the %s viewer', (ki
     expect(errors).toEqual([]);
   });
 
+  it('delivers a failure of the layout once while places are looked up', async () => {
+    const { viewer, engine, errors, locate } = await open();
+    engine().setLayoutComplete(false);
+    let found!: () => void;
+    const place0 = { status: 'not-drawn', settled: false, units: [] };
+    locate().mockImplementation(() => new Promise((resolve) => { found = () => resolve([place0]); }));
+    const error = new Error('layout');
+    const fail = () => {
+      engine().setLayoutFailure(error);
+      publishDocxLayout(engine().asDoc(), { pageCount: 3, exact: false, complete: false, error });
+    };
+    const session = viewer.createMarkSession();
+    const rejected = expect(session.show([place('late')])).rejects.toBe(error);
+    fail();
+    await new Promise((resolve) => setTimeout(resolve));
+    found();
+    await rejected;
+    expect(errors).toEqual([]);
+  });
+
+  it('reports a failure of the layout that a replaced call leaves behind', async () => {
+    const { viewer, engine, errors } = await open();
+    engine().setLayoutComplete(false);
+    const session = viewer.createMarkSession();
+    const pending = session.show([place('late')]);
+    const error = new Error('layout');
+    engine().setLayoutFailure(error);
+    publishDocxLayout(engine().asDoc(), { pageCount: 3, exact: false, complete: false, error });
+    session.clear();
+    expect(await pending).toEqual([]);
+    expect(errors).toEqual([error]);
+  });
+
+  it('finds marks that it cannot paint, and looks again after a failed lookup', async () => {
+    const { viewer, engine, errors, locate } = await open();
+    const session = viewer.createMarkSession();
+    const collect = vi.spyOn(engine(), 'collectPageRuns').mockRejectedValueOnce(new Error('runs'));
+    expect(await session.show([place('a')])).toMatchObject([{ status: 'shown' }]);
+    expect(errors).toMatchObject([{ message: 'runs' }]);
+    collect.mockRestore();
+    locate().mockRejectedValueOnce(new Error('lookup'));
+    await expect(session.show([place('a')])).rejects.toThrow('lookup');
+    expect(await session.reveal(0)).toMatchObject({ status: 'shown' });
+  });
+
+  it('looks up once for all that wait for the same layout', async () => {
+    const { viewer, engine, places, locate } = await open();
+    engine().setLayoutComplete(false);
+    const session = viewer.createMarkSession();
+    const pending = session.show([place('late')]);
+    const reveal = session.reveal(0);
+    await new Promise((resolve) => setTimeout(resolve));
+    places.set('late', at(0, 0, 5));
+    const before = locate().mock.calls.length;
+    engine().setLayoutComplete(true);
+    expect(await reveal).toMatchObject({ status: 'shown' });
+    expect(await pending).toMatchObject([{ status: 'shown' }]);
+    expect(locate()).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it('does not keep the runs of a layout that is gone', async () => {
+    const { viewer, engine, publish } = await open();
+    const session = viewer.createMarkSession();
+    const old = [{ text: 'old', x: 0, y: 0, w: 60, h: 12, fontSize: 12, font: '12px serif' }];
+    let late!: () => void;
+    vi.spyOn(engine(), 'collectPageRuns').mockImplementationOnce(() => new Promise((resolve) => { late = () => resolve(old as never); }));
+    void session.show([place('a')]);
+    await vi.waitFor(() => expect(late).toBeDefined());
+    await publish();
+    late();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(await viewer.findText('old')).toEqual([]);
+    expect(await viewer.findText('alpha')).not.toEqual([]);
+  });
+
+  it.runIf(kind === 'scroll')('neither scrolls nor fails for a reveal that was replaced', async () => {
+    const { viewer, engine, load } = await open();
+    const session = viewer.createMarkSession();
+    await session.show([place('far')]);
+    const scroll = (viewer as unknown as { _navigation: { scrollToPoint(): void } })._navigation;
+    const scrolled = vi.spyOn(scroll, 'scrollToPoint');
+    let settle!: { resolve(runs: never): void; reject(error: Error): void };
+    const collect = () => vi.spyOn(engine(), 'collectPageRuns')
+      .mockImplementationOnce(() => new Promise((resolve, reject) => { settle = { resolve, reject }; }));
+    collect();
+    const cleared = session.reveal(0);
+    await vi.waitFor(() => expect(settle).toBeDefined());
+    session.clear();
+    settle.resolve(engine().feedTextRuns as never);
+    expect(await cleared).toBeNull();
+    await session.show([place('far')]);
+    settle = undefined!;
+    collect();
+    const replaced = session.reveal(0);
+    await vi.waitFor(() => expect(settle).toBeDefined());
+    await load();
+    settle.reject(new Error('Document destroyed'));
+    expect(await replaced).toBeNull();
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
   it('ends with the viewer', async () => {
     const { viewer, engine } = await open();
     engine().setLayoutComplete(false);

@@ -529,6 +529,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     () => this.pageCount,
     (page) => this._collectPageRuns(page),
   );
+  private readonly _runWidths = new WeakMap<readonly DocxTextRunInfo[], number>();
   private readonly _highlights = new HighlightLayerController<PageSlot, DocxTextRunInfo, DocxMatchLocation>({
     slots: () => this._slots,
     active: () => this._find.anyEngaged,
@@ -536,7 +537,7 @@ export class DocxScrollViewer implements ZoomableViewer {
     setRuns: (unit, runs) => this._find.setPageRuns(unit, runs),
     paint: (unit, slot, runs, measure) => buildDocxHighlightLayer(
       slot.highlightLayer, runs, this._find.pageHighlights(unit),
-      this._pageWidthPx(unit), this._pageHeightPx(unit),
+      this._runsSize(unit, runs).width, this._runsSize(unit, runs).height,
       measure, this._opts.findHighlightColors,
     ),
     reveal: (unit) => this.scrollToPage(unit),
@@ -1058,7 +1059,10 @@ export class DocxScrollViewer implements ZoomableViewer {
           this._hyperlinkHandler(), (font) => this._highlights.measure(font), page);
       }
     }
-    if (wantedRuns) this._highlights.refreshRuns(page, runs);
+    if (wantedRuns && this._find.anyEngaged) {
+      this._runWidths.set(runs, this._canvasCssPx(canvas).width);
+      this._highlights.refreshRuns(page, runs);
+    }
     this._commitCommentRuns(page, slot, runs);
     this._highlights.redrawSlot(page, slot);
   }
@@ -1262,13 +1266,13 @@ export class DocxScrollViewer implements ZoomableViewer {
       errors: this._errorRouter,
       mounted: () => [...this._slots.keys()],
       layer: (page) => this._slots.get(page)?.highlightLayer,
-      size: (page) => ({ width: this._pageWidthPx(page), height: this._pageHeightPx(page) }),
+      size: (page, runs) => this._runsSize(page, runs),
       measure: (font) => this._highlights.measure(font),
       redraw: () => this._highlights.redrawAll(),
-      reveal: async (at) => {
+      reveal: async (at, current) => {
         // The runs that find keeps can be those of an earlier zoom.
         const point = markStart(await this._collectPageRuns(at.unit), at.slices);
-        if (this._destroyed) return;
+        if (!current()) return;
         if (point) this._navigation.scrollToPoint(at.unit, point.x, point.y);
         else this.scrollToPage(at.unit);
       },
@@ -1277,11 +1281,22 @@ export class DocxScrollViewer implements ZoomableViewer {
 
   private async _collectPageRuns(page: number): Promise<DocxTextRunInfo[]> {
     if (!this._doc) return [];
-    return this._doc.collectPageRuns(page, {
-      width: this._pageWidthPx(page),
+    const width = this._pageWidthPx(page);
+    const runs = await this._doc.collectPageRuns(page, {
+      width,
       currentDate: this._currentDate,
       ...(this._showTrackedChanges ? { showTrackedChanges: true } : {}),
     });
+    this._runWidths.set(runs, width);
+    return runs;
+  }
+
+  /** The CSS size that `page` had when `runs` were collected, which stay those
+   *  of an earlier zoom until the page is rendered again. */
+  private _runsSize(page: number, runs: readonly DocxTextRunInfo[]): { width: number; height: number } {
+    const now = this._pageWidthPx(page);
+    const width = this._runWidths.get(runs) ?? now;
+    return { width, height: this._pageHeightPx(page) * (width / now) };
   }
 
   private _commitCommentRuns(

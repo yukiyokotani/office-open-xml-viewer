@@ -79,6 +79,18 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
           marks: [0, 1].map((index) => list(session.getClientRects(index))),
           boxes: painted().length,
         };
+        // Before the page is rendered at the new zoom, as in onScaleChange.
+        const share = () => {
+          const page = (painted()[0].closest('div[style*=\"100%\"]') ?? host).getBoundingClientRect();
+          const [mark] = session.getClientRects(0);
+          return [(mark.x - page.x) / page.width, mark.width / page.width].map((value) => Math.round(value * 100));
+        };
+        const zoom = [share()];
+        if (viewer instanceof api.DocxScrollViewer) {
+          viewer.setScale(viewer.getScale() * 2);
+          zoom.push(share());
+          viewer.setScale(viewer.getScale() / 2);
+        }
         await session.reveal(2);
         const after = async () => {
           for (let i = 0; i < 100 && !painted().some((box) => box.style.background === findHighlightColors.active); i++) {
@@ -89,7 +101,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
         const revealed = await after();
         const area = host.getBoundingClientRect();
         viewer.destroy();
-        return { ...before, revealed, inView: revealed.every(([, y]) => y >= area.top && y < area.bottom) };
+        return { ...before, zoom, revealed, inView: revealed.every(([, y]) => y >= area.top && y < area.bottom) };
       }, { name, mode, bytes: specimen() }));
     }
     const [main, worker] = modes;
@@ -100,6 +112,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('marks in a browser', ()
     expect(main.painted).toContainEqual(main.marks[0][0]);
     expect(main.painted).not.toContainEqual(main.marks[1][0]);
     expect(main.boxes).toBe(main.painted.length);
+    expect(main.zoom.at(-1)).toEqual(main.zoom[0]);
     expect(main.revealed).toHaveLength(1);
     expect(main.inView).toBe(true);
     expect(worker).toEqual(main);

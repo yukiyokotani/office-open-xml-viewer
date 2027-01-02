@@ -4,7 +4,7 @@ import type { LayoutSourceStore } from './layout/layout-source-store.js';
 import { layoutOptionsForRender, type LayoutRenderSelectionInput } from './layout/options.js';
 import { layoutSourceStoreOf, layoutVariantStoreOf } from './layout/runtime-state.js';
 import { sourceKey } from './layout/source-key.js';
-import { textRunGeometryForPage } from './layout/text-index.js';
+import { reviewProjectionIndexForDocument, textRunGeometryForPage, type ReviewProjectionIndex } from './layout/text-index.js';
 import type { DocumentLayout, LayoutServices, SourceRef } from './layout/types.js';
 import { runTextVisible } from './overlay-geometry.js';
 import { textRunsForPage } from './text-run-projection.js';
@@ -54,7 +54,10 @@ function containersOf(source: LayoutSourceStore): Containers {
       // (§17.10.1), and the model has it in both. The same id, place and
       // content are the same paragraph.
       const signature = id !== undefined && /^(header|footer)/.test(`${ref.story === 'textbox' ? '' : ref.story}${ref.storyInstance}`)
-        ? JSON.stringify([ref.story, ref.storyInstance.replace(/section:\d+:/, ''), ref.path, id, block.runs])
+        ? JSON.stringify([ref, id, block.runs], (name, value: unknown) =>
+          // Drawings are numbered through the sections, and text in them names its own.
+          name === 'anchorOccurrenceId' ? undefined
+            : name === 'storyInstance' ? String(value).replace(/section:\d+:/, '') : value)
         : undefined;
       container = signature === undefined ? undefined : repeated.get(signature);
       if (container) {
@@ -86,6 +89,16 @@ interface Fragment {
   readonly end: number;
 }
 
+const INDEXES = new WeakMap<DocumentLayout, ReviewProjectionIndex>();
+
+/** Which pages hold which paragraphs, and which paragraphs are laid out to
+ * their end; without the geometry of their text. */
+function indexOf(layout: DocumentLayout): ReviewProjectionIndex {
+  let index = INDEXES.get(layout);
+  if (!index) INDEXES.set(layout, index = reviewProjectionIndexForDocument(layout));
+  return index;
+}
+
 /** The text of `containers` in reading order, once for each time it is shown:
  * a header on every page, a repeated table row where its table goes on. Runs
  * are listed from left to right; their ranges in the paragraph give the order
@@ -97,9 +110,10 @@ function shownTexts(layout: DocumentLayout, pageCount: number, containers: Reado
     for (const [key, order] of container.pieces) wanted.set(key, [container, order]);
     result.set(container, []);
   }
-  if (wanted.size === 0) return result;
-  for (let unit = 0; unit < pageCount; unit++) {
-    const onPage = new Map<Container, Fragment[]>();
+  const { sourcePages } = indexOf(layout);
+  const pages = new Set([...wanted.keys()].flatMap((key) => sourcePages.get(key) ?? []));
+  for (const unit of [...pages].filter((page) => page < pageCount).sort((left, right) => left - right)) {
+    const onPage = new Map<Container, Fragment[][]>();
     textRunGeometryForPage(layout, unit, 'line-content').forEach((geometry, runIndex) => {
       if (!('placement' in geometry) || !geometry.source) return;
       const [container, order] = wanted.get(sourceKey(geometry.source)) ?? [];
@@ -111,10 +125,13 @@ function shownTexts(layout: DocumentLayout, pageCount: number, containers: Reado
         start: placement.range.start, end: placement.range.end,
       };
       const known = onPage.get(container);
-      if (known) known.push(fragment);
-      else onPage.set(container, [fragment]);
+      // Text that is there already is shown again: the row in the next column.
+      if (!known) onPage.set(container, [[fragment]]);
+      else if (known.at(-1)!.some((other) => other.order === order && other.start < fragment.end && fragment.start < other.end)) {
+        known.push([fragment]);
+      } else known.at(-1)!.push(fragment);
     });
-    for (const [container, fragments] of onPage) {
+    for (const [container, showings] of onPage) for (const fragments of showings) {
       fragments.sort((left, right) => left.order - right.order || left.start - right.start);
       const texts = result.get(container)!;
       const before = texts.at(-1)?.at(-1);
@@ -170,13 +187,12 @@ export function locateDocxPlaces(
     return runTextVisible(runs[runIndex], start, end);
   };
 
-  return input.places.map((place, index) => {
-    const containers = candidates[index];
+  const index = indexOf(layout);
+  return input.places.map((place, at) => {
+    const containers = candidates[at];
     const settled = input.complete || containers.length === 0 || (!place.quote && containers.length > 1)
-      || containers.every((container) => {
-        const last = texts.get(container)!.at(-1)?.at(-1);
-        return container.source.story === 'body' && last !== undefined && last.unit < pageCount - 1;
-      });
+      || containers.every(({ source, pieces }) => source.story === 'body' && [...pieces.keys()].every((key) =>
+        index.completedSourceKeys.has(key) && (index.sourcePages.get(key)?.at(-1) ?? 0) < pageCount));
     const without = (status: MarkStatus): LocatedPlace => ({ status, settled, units: [] });
     if (containers.length === 0) return without('not-found');
     if (!place.quote && containers.length > 1) return without('ambiguous');

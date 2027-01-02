@@ -44,7 +44,7 @@ export interface MarkMatch<Place, Loc> {
   status: MarkStatus;
   /** Where the mark begins, when it is shown. */
   location?: Loc;
-  /** What a shown mark covers, in formats with pages or slides. */
+  /** What a shown mark covers, where the viewer reports it. */
   boxes?: readonly MarkBox[];
 }
 
@@ -74,8 +74,8 @@ export interface MarkSession<Place, Loc> {
    *  call. */
   reveal(markIndex: number): Promise<MarkMatch<Place, Loc> | null>;
   /** Where a shown mark is now, in CSS pixels of the browser's client area.
-   *  Only what is mounted at the moment of the call is measured, so the list is
-   *  empty for a mark on a page that is not. */
+   *  Only what is drawn at the moment of the call is measured, so the list is
+   *  empty for a mark on a page that is out of view or not rendered yet. */
   getClientRects(markIndex: number): DOMRect[];
   /** Drop the marks and their highlights, the active one included. */
   clear(): void;
