@@ -673,6 +673,20 @@ fn sheet_drawing_paths(archive: &mut crate::XlsxZip, sheet_path: &str) -> Vec<St
 }
 
 #[cfg(test)]
+mod marker_tests {
+    use super::*;
+
+    #[test]
+    fn drawing_marker_indices_preserve_conforming_off_grid_xsd_int_values() {
+        assert_eq!(parse_xdr_col("16384"), 16_384);
+        assert_eq!(parse_xdr_row("1048576"), 1_048_576);
+        assert_eq!(parse_xdr_col(&i32::MAX.to_string()), i32::MAX as u32);
+        assert_eq!(parse_xdr_row("-1"), 0);
+        assert_eq!(parse_xdr_col("2147483648"), 0);
+    }
+}
+
+#[cfg(test)]
 mod drawing_lifetime_tests {
     use ooxml_common::retained_package::FormatPackage;
     use std::{cell::Cell, io::Write};

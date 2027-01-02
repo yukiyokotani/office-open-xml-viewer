@@ -1043,7 +1043,7 @@ mod style_lnref_tests {
     /// `<a:lnRef idx="0"><a:scrgbClr r="0" g="0" b="0"/></a:lnRef>`). The child
     /// colour is only the phClr substitution that WOULD apply if a line style
     /// were selected; with idx=0 no style is selected, so no outline is drawn.
-    /// Must yield no stroke — matching pptx's `shape.rs` (idx==0 → None). Before
+    /// Must yield no stroke — matching pptx's `line_style.rs` (idx==0 → None). Before
     /// the fix xlsx read the colour and drew a spurious 0.75 pt black border.
     #[test]
     fn lnref_idx_zero_is_no_line() {
@@ -1822,7 +1822,7 @@ mod custom_path_arc_tests {
     /// only the variant tags, not the fields. Without a per-variant
     /// `rename_all`, `ArcTo { st_ang, sw_ang }` serialized as snake_case keys
     /// `st_ang`/`sw_ang`, which the TS renderer never reads — it reads
-    /// `cmd.stAng`/`cmd.swAng` (`renderer.ts`), so the values came back
+    /// `cmd.stAng`/`cmd.swAng` (`render/shape-path.ts`), so the values came back
     /// `undefined` → `NaN` and the arc failed to draw. Same root cause as the
     /// pptx fix in PR #489. This guards the JSON keys the renderer relies on.
     #[test]
