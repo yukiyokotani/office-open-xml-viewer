@@ -421,6 +421,22 @@ export function wordUniformSpacedTableBorderPt(
   return widths[0] ?? 0;
 }
 
+/** The shift of a mode 15 table by half the side rule at its aligned end, in
+ * the signed logical axis of {@link wordSpacedTableTranslationPt}: with cell
+ * spacing WORD_TABLE_CELL_SPACING_GEOMETRY, without it
+ * WORD_TABLE_SIDE_RULE_SHIFT. */
+export function wordMode15BorderShiftPt(input: Readonly<{
+  justification: string | null | undefined; bidi: boolean; leftRulePt: number; rightRulePt: number;
+}>): number {
+  const { justification, bidi } = input;
+  const leading = justification == null || justification === 'left' || justification === 'start';
+  const towardsRight = leading !== bidi;
+  const rulePt = towardsRight ? input.leftRulePt : input.rightRulePt;
+  const physicalBorderShift = justification === 'center' ? 0 : (towardsRight ? 1 : -1) * rulePt / 2;
+  const physicalShift = physicalBorderShift - (bidi ? rulePt / 2 : 0);
+  return bidi ? -physicalShift : physicalShift;
+}
+
 /** Signed logical-axis displacement; alignedTableOrigin reverses it for bidi.
  * WORD_TABLE_CELL_SPACING_GEOMETRY keeps border placement and the legacy hang
  * separate, with no half-border shift in the legacy modes. */
@@ -436,9 +452,8 @@ export function wordSpacedTableTranslationPt(input: Readonly<{
   // inside the side rule of the cell around it.
   const indent = leading ? input.indentPt + (input.hostRuleInsetPt?.leftPt ?? 0) : 0;
   if (input.compat.tableMode15Geometry) {
-    const physicalBorderShift = center ? 0 : (leading !== input.bidi ? 1 : -1) * input.borderPt / 2;
-    const physicalShift = physicalBorderShift - (input.bidi ? input.borderPt / 2 : 0);
-    return indent + (input.bidi ? -physicalShift : physicalShift);
+    return indent + wordMode15BorderShiftPt({ justification: input.justification, bidi: input.bidi,
+      leftRulePt: input.borderPt, rightRulePt: input.borderPt });
   }
   if (center || (leading && !input.indentAuthored)) return indent;
   const margin = leading ? input.leadingMarginPt : input.trailingMarginPt;
@@ -1482,7 +1497,7 @@ export const WORD_TABLE_CORNER_CELL_BORDERS = defineCompatibilityRule({
   id: 'word-table-corner-cell-borders',
   evidence: { kind: 'office-observation', syntheticFixtureId: 'docx-179-table-line-and-box-rules',
     application: 'Microsoft Word', version: '16.0.20625', platform: 'Windows' },
-  description: 'ECMA-376 §17.7.6 applies the first and last column formats of a table style after the first and last row formats. For the borders of a cell that belongs to both, Windows Word takes the edges the row format states before those of the column format: with the built-in Medium List 2 (tblLook 04A0 and 05E0, modes 14, 15 and none) the header row, which clears its side borders, has no vertical rule beside its first cell, and the last row keeps its top rule over the whole width, though the column formats state the opposite. The formats of the corner cells themselves still come last, and the other properties keep the order of §17.7.6.',
+  description: 'ECMA-376 §17.7.6 applies the first and last column formats of a table style after the first and last row formats. For the borders of a cell that belongs to both, Windows Word takes the edges the row format states before those of the column format: with the built-in Medium List 2 (tblLook 04A0 and 05E0, modes 14, 15 and none) the header row, which clears its side borders, has no vertical rule beside its first cell, and the last row keeps its top rule over the whole width, though the column formats state the opposite. The left and right borders of a row format are the ends of the row, and between its cells it speaks through insideV: a style whose header and last row clear only left and right keeps the rule of the first column beside its first cell in both rows (docx-179 B, Windows and macOS). This is applied to the corner cells where the column format states the rule; whether insideV of the table returns between the other cells of such a row was not measured, and the cleared sides still apply there. The formats of the corner cells themselves still come last, and the other properties keep the order of §17.7.6.',
 });
 
 export const WORD_TABLE_COMPOUND_BORDER_BAND = defineCompatibilityRule({
@@ -1494,7 +1509,31 @@ export const WORD_TABLE_COMPOUND_BORDER_BAND = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.4.66 gives w:sz of a table border as the width of a line but does not say how much room a border of several lines takes. Windows Word controls (384 three-row tables: double, triple and the nine thin/thick styles beside single, w:sz 4, 6, 12 and 24, on the outside and on the inside, from tblBorders and from tcBorders, automatic and exact 16pt rows, compatibility modes 14 and 15) reserve the whole band of lines and gaps, within 0.2pt: with w = w:sz / 8, double 3w, triple 5w, small gap w + 1.5 (w + 3 with three lines), medium gap 2w (3w), large gap w + 2.25 (2w + 3). These are the bands of word-paragraph-border-flow-reservation, and the band takes the place of a single rule everywhere: above and below the text, inside an exact row, at its full width. In mode 15 Word also moves a leading table to the right by half the band of its left border (0.25pt for a single w:sz 4, 7.5pt for a triple w:sz 24), which is left out. Wave and 3-D table borders were not measured and keep w. The conflict weight keeps the authored w:sz.',
+  description: 'ECMA-376 §17.4.66 gives w:sz of a table border as the width of a line but does not say how much room a border of several lines takes. Windows Word controls (384 three-row tables: double, triple and the nine thin/thick styles beside single, w:sz 4, 6, 12 and 24, on the outside and on the inside, from tblBorders and from tcBorders, automatic and exact 16pt rows, compatibility modes 14 and 15) reserve the whole band of lines and gaps, within 0.2pt: with w = w:sz / 8, double 3w, triple 5w, small gap w + 1.5 (w + 3 with three lines), medium gap 2w (3w), large gap w + 2.25 (2w + 3). These are the bands of word-paragraph-border-flow-reservation, and the band takes the place of a single rule everywhere: above and below the text, inside an exact row, at its full width. In mode 15 the table also moves by half the band of its left border (word-table-side-rule-shift). Wave and 3-D table borders were not measured and keep w. The conflict weight keeps the authored w:sz.',
+});
+
+export const WORD_TABLE_SIDE_RULE_SHIFT = defineCompatibilityRule({
+  id: 'word-table-side-rule-shift',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-179-table-line-and-box-rules',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.28 aligns a table with the text margins and does not say whether its grid or the outside of its side rules meets the margin. In compatibility mode 15 Word moves the whole table, text included, so that the rule stays inside: a leading table right by half the band of its left border (0.25pt for a single w:sz 4, 2.25pt for a double w:sz 12, 7.5pt for a triple w:sz 24; 384 compound border controls), a right-aligned one left by half its right border (docx-162 D), a centred one not at all (docx-162 B, C), a leading bidiVisual one left by its whole border (docx-045 with 0.5pt rules, as word-table-cell-spacing-geometry has it with spacing). A centred or trailing bidiVisual table follows that rule too, which is not measured without spacing. The Word PDFs of the tables of 30 other corpus documents (single w:sz 4 and 8, fixed and AutoFit) agree within 0.05pt. Mode 14 has no shift (docx-177). The width of the table does not change, so a table as wide as the text passes the other margin by the same amount. Where the rows have different side rules the first row decides; that is not measured, nor are adjacent tables with different side rules, which shift each by its own. A leading, unindented left-to-right table nested once moves by half its own rule from the content edge of its cell (docx-159 with sz 8 and no margins, docx-021 with sz 4 and omitted ones). Scope: tables of the body in horizontal text, without cell spacing, top-level or nested as above. Positioned tables are not covered, although Word moves them as well (docx-183 and docx-186, 0.21pt with sz 4 rules); other stories and vertical sections are not measured.',
+});
+
+export const WORD_FIXED_TABLE_CONTENT_INSET = defineCompatibilityRule({
+  id: 'word-fixed-table-content-inset',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-163-merged-cell-page-cut',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In compatibility mode 15 the content of a cell keeps clear of each side as word-autofit-content-resolution has it in an AutoFit table: by the cell margin (half a point when no layer authors one) or, if larger, by half the collapsed rule on that side. The Word PDFs of 20 corpus documents with tblLayout fixed put the text of the first column 0.60pt from the margin with zero margins and sz 4 rules (14 documents; 0.25pt of it is word-table-side-rule-shift), 1.08pt with sz 8 rules (docx-164) and 0.84pt with omitted margins and sz 4 rules (docx-163, 172, 183), each within 0.1pt. The line is narrower by it too: in docx-085 A text of 120.3pt beside a float wraps in the 119.9pt that are left between the float and the rule. Scope as word-table-side-rule-shift: tables of the body in horizontal text, without cell spacing, top-level or nested once.',
 });
 
 /** {@link WORD_TABLE_COMPOUND_BORDER_BAND}: the widths of a table border of

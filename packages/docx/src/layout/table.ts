@@ -1,3 +1,4 @@
+import { joinedTableRules } from './table-rule-rails.js';
 import { resolveBorderConflict, type BorderCandidate } from '../cell-border-conflict.js';
 import { retainedBorderTreatment } from './border-treatment.js';
 import { authoredParagraphSpacing, paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
@@ -1422,85 +1423,6 @@ function unionInkBounds(flowBounds: LayoutRect, borders: readonly ResolvedBorder
   return { xPt: left, yPt: top, widthPt: right - left, heightPt: bottom - top };
 }
 
-/** Recognize complete compound outer frames while retained geometry is still
- * being built. Paint must not infer table structure from independent segments. */
-function compoundBorderFrames(
-  borders: readonly ResolvedBorderSegment[],
-): NonNullable<TableLayout['compoundBorderFrames']> {
-  const groups = new Map<string, Array<Readonly<{
-    border: ResolvedBorderSegment;
-    index: number;
-  }>>>();
-  borders.forEach((border, index) => {
-    if (border.style !== 'compound' || !border.edge || border.edge === 'between') return;
-    const key = `${border.authoredStyle}\u0000${border.color}\u0000${border.widthPt}`;
-    const group = groups.get(key) ?? [];
-    group.push({ border, index });
-    groups.set(key, group);
-  });
-  const frames: NonNullable<TableLayout['compoundBorderFrames']>[number][] = [];
-  for (const group of groups.values()) {
-    const onEdge = (edge: ResolvedBorderSegment['edge']) =>
-      group.filter((item) => item.border.edge === edge);
-    const top = onEdge('top');
-    const right = onEdge('right');
-    const bottom = onEdge('bottom');
-    const left = onEdge('left');
-    if (!top.length || !right.length || !bottom.length || !left.length) continue;
-    const leftPt = Math.min(...top.flatMap(({ border }) => [border.from.xPt, border.to.xPt]));
-    const rightPt = Math.max(...top.flatMap(({ border }) => [border.from.xPt, border.to.xPt]));
-    const topPt = top[0]!.border.from.yPt;
-    const bottomPt = bottom[0]!.border.from.yPt;
-    const continuous = (
-      items: typeof group,
-      startPt: number,
-      endPt: number,
-      coordinate: (border: ResolvedBorderSegment) => readonly [number, number],
-    ): boolean => {
-      const intervals = items.map(({ border }) => coordinate(border))
-        .map(([start, end]) => [Math.min(start, end), Math.max(start, end)] as const)
-        .sort((a, b) => a[0] - b[0]);
-      if (intervals[0]?.[0] !== startPt) return false;
-      let cursor = startPt;
-      for (const interval of intervals) {
-        if (interval[0] > cursor) return false;
-        cursor = Math.max(cursor, interval[1]);
-      }
-      return cursor === endPt;
-    };
-    const isRectangle = top.every(({ border }) =>
-      border.from.yPt === topPt && border.to.yPt === topPt)
-      && bottom.every(({ border }) =>
-        border.from.yPt === bottomPt && border.to.yPt === bottomPt)
-      && left.every(({ border }) =>
-        border.from.xPt === leftPt && border.to.xPt === leftPt)
-      && right.every(({ border }) =>
-        border.from.xPt === rightPt && border.to.xPt === rightPt)
-      && continuous(top, leftPt, rightPt, (border) => [border.from.xPt, border.to.xPt])
-      && continuous(bottom, leftPt, rightPt, (border) => [border.from.xPt, border.to.xPt])
-      && continuous(left, topPt, bottomPt, (border) => [border.from.yPt, border.to.yPt])
-      && continuous(right, topPt, bottomPt, (border) => [border.from.yPt, border.to.yPt]);
-    if (!isRectangle) continue;
-    const representative = group[0]!.border;
-    frames.push({
-      bounds: {
-        xPt: leftPt,
-        yPt: topPt,
-        widthPt: rightPt - leftPt,
-        heightPt: bottomPt - topPt,
-      },
-      border: {
-        authoredStyle: representative.authoredStyle,
-        color: representative.color,
-        widthPt: representative.widthPt,
-        style: representative.style,
-      },
-      segmentIndexes: group.map(({ index }) => index),
-    });
-  }
-  return frames;
-}
-
 function intersectRects(left: LayoutRect, right: LayoutRect): LayoutRect | null {
   const xPt = Math.max(left.xPt, right.xPt);
   const yPt = Math.max(left.yPt, right.yPt);
@@ -1663,7 +1585,7 @@ export function layoutTable(
     widthPt,
   );
   const borders = materializeBorders(input, rowXPt, yPt, rowHeightsPt, boundaries);
-  const retainedCompoundFrames = compoundBorderFrames(borders);
+  const joinedRules = joinedTableRules(borders);
 
   const rowOffsets = [0];
   for (const height of rowHeightsPt) rowOffsets.push((rowOffsets.at(-1) ?? 0) + height);
@@ -1706,9 +1628,7 @@ export function layoutTable(
     columnWidthsPt: input.columnWidthsPt,
     rows,
     borders,
-    ...(retainedCompoundFrames.length
-      ? { compoundBorderFrames: retainedCompoundFrames }
-      : {}),
+    ...(joinedRules.length ? { joinedRules } : {}),
   };
   // The table layout is its own verified root, so consumers that retain only
   // `.layout` (body occurrence projection, table acquisition) hold a branded

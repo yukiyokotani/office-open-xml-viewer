@@ -13,7 +13,7 @@ import {
 } from './affine.js';
 import {
   oneDevicePixelCssWidth,
-  paintCompoundBorderFrame,
+  paintJoinedTableRules,
   paintStrokeSegment,
 } from './canvas-border.js';
 import { paintParagraphLayout, paragraphEscapesCellClip } from './canvas-text.js';
@@ -126,14 +126,14 @@ function paintTableBorders(node: TableLayout, context: CanvasPaintContext): void
   // hairline with at least one device pixel of coverage. Keep that distinction
   // in paint so layout/conflict resolution continues to use the OOXML width.
   const minimumCssWidthPx = oneDevicePixelCssWidth(context);
-  const framedSegments = new Set<number>();
-  for (const frame of node.compoundBorderFrames ?? []) {
-    if (paintCompoundBorderFrame(frame.bounds, frame.border, context)) {
-      frame.segmentIndexes.forEach((index) => framedSegments.add(index));
+  const joinedSegments = new Set<number>();
+  for (const rules of node.joinedRules ?? []) {
+    if (paintJoinedTableRules(rules, context)) {
+      rules.segmentIndexes.forEach((index) => joinedSegments.add(index));
     }
   }
   node.borders.forEach((border, index) => {
-    if (framedSegments.has(index)) return;
+    if (joinedSegments.has(index)) return;
     paintStrokeSegment(border, context, minimumCssWidthPx);
   });
 }

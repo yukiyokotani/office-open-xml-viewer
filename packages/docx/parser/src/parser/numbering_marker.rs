@@ -14,6 +14,7 @@ pub(super) fn resolve_numbering_marker(
     num_id: u32,
     num_level: u32,
     paragraph_mark_run: &RunFmt,
+    paragraph_bidi: bool,
     ppr: Option<roxmltree::Node>,
     theme: &ThemeColors,
 ) -> Option<NumberingInfo> {
@@ -35,6 +36,11 @@ pub(super) fn resolve_numbering_marker(
     ) = num_map.get_level(num_id, marker_level).map(|level| {
         let mut marker_run = paragraph_mark_run.clone();
         apply_run(&mut marker_run, &level.rpr);
+        // `word-numbering-marker-bidi-size`: in a right-to-left paragraph the
+        // label has the complex-script size (§17.3.2.39).
+        if paragraph_bidi && marker_run.rtl.is_none() {
+            marker_run.font_size = marker_run.font_size_cs.or(Some(10.0));
+        }
         (
             level.format.clone(),
             level.indent_left,
@@ -757,6 +763,24 @@ mod numbering_marker_color_tests {
             _ => None,
         })
         .expect("bullet paragraph present")
+    }
+
+    /// `word-numbering-marker-bidi-size`: the label of a right-to-left
+    /// paragraph has the complex-script size, 10pt where none is stated.
+    #[test]
+    fn a_label_of_a_right_to_left_paragraph_has_the_complex_script_size() {
+        let size = |lvl: &str, ppr: &str| {
+            let styles = format!(
+                r#"<w:styles{NS}><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="18"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
+            );
+            let para = bullet_para(lvl, "", ppr, &styles);
+            para.numbering.unwrap().font_facts.unwrap().font_size
+        };
+        let sized = r#"<w:rPr><w:sz w:val="40"/><w:szCs w:val="28"/></w:rPr>"#;
+        assert_eq!(size("", "<w:bidi/>"), Some(10.0));
+        assert_eq!(size(sized, "<w:bidi/>"), Some(14.0));
+        assert_eq!(size("", ""), Some(9.0));
+        assert_eq!(size(sized, r#"<w:bidi w:val="0"/>"#), Some(20.0));
     }
 
     /// §17.9.24 — a concrete `<w:color>` in the level rPr surfaces on

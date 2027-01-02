@@ -1019,12 +1019,34 @@ export interface ParagraphLayout extends LayoutNodeBase {
 
 export type ResolvedBorderSegment = BorderSegment;
 
-/** A point-space rectangular frame whose outer compound border segments are
- * painted as one joined unit. Layout owns rectangle recognition and segment
- * membership; paint owns only device-pixel rail projection. */
-export interface CompoundBorderFrameLayout {
-  readonly bounds: LayoutRect;
+/** An end of a {@link TableRuleRailLayout}: at `pt`, or at the outside of line
+ * `rail` of the crossing rule centred on `pt`. */
+export interface TableRuleRailEnd {
+  readonly pt: number;
+  readonly rail?: number;
+  /** The crossing rule's lines are mirrored. */
+  readonly mirrored?: true;
+}
+
+/** One line of a table rule of several lines, between two junctions. Lines
+ * are counted from the top or the left. */
+export interface TableRuleRailLayout {
+  readonly horizontal: boolean;
+  /** Centre line of the whole rule. */
+  readonly acrossPt: number;
+  readonly rail: number;
+  /** The rule's lines run from the authored last to the first one. */
+  readonly mirrored?: true;
+  readonly start: TableRuleRailEnd;
+  readonly end: TableRuleRailEnd;
+}
+
+/** Equal table rules of several lines that meet, painted in place of their
+ * segments. Layout owns the joints (table-rule-rails.ts); paint owns only the
+ * device-pixel projection. */
+export interface JoinedTableRulesLayout {
   readonly border: Pick<BorderSegment, 'authoredStyle' | 'color' | 'widthPt' | 'style'>;
+  readonly rails: readonly TableRuleRailLayout[];
   readonly segmentIndexes: readonly number[];
 }
 
@@ -1100,7 +1122,7 @@ export interface TableLayout extends LayoutNodeBase {
   readonly columnWidthsPt: readonly number[];
   readonly rows: readonly TableRowLayout[];
   readonly borders: readonly ResolvedBorderSegment[];
-  readonly compoundBorderFrames?: readonly CompoundBorderFrameLayout[];
+  readonly joinedRules?: readonly JoinedTableRulesLayout[];
   /** Clip for the table's own border pass when it differs from `clipBounds`:
    * a page-end-clipped fragment keeps its edge-centred side strokes whole
    * while content stays under `clipBounds`. */

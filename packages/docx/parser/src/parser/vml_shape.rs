@@ -829,7 +829,7 @@ mod vml_pict_tests {
 
     /// Part 4 §19.1.2.19/§19.1.2.21: the shape instance overrides its
     /// referenced shapetype, while the instance's child stroke overrides the
-    /// instance attributes. Stroke weight defaults to 1pt and a unitless value
+    /// instance attributes. Stroke weight defaults to 0.75pt and a unitless value
     /// is expressed in EMU.
     #[test]
     fn vml_stroke_cascade_and_units_follow_part4() {
@@ -871,7 +871,7 @@ mod vml_pict_tests {
         assert_eq!(shapes[1].stroke_width, 0.0);
 
         assert_eq!(shapes[2].stroke.as_deref(), Some("000000"));
-        assert!((shapes[2].stroke_width - 1.0).abs() < 1e-6);
+        assert!((shapes[2].stroke_width - 0.75).abs() < 1e-6);
         // An outline that states no join is round, a rectangle's sharp.
         assert_eq!(shapes[0].stroke_join.as_deref(), Some("round"));
         assert_eq!(shapes[2].stroke_join.as_deref(), Some("miter"));

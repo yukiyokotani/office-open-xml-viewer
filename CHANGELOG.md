@@ -114,6 +114,18 @@ the corresponding minor release.
 - **Horizontal digits in vertical text:** digits set side by side stand upright in
   vertical text boxes too, and take the height of their line along the column
   there and in vertical sections. Vertical table cells stay as they were.
+- **Table styles that clear the sides of a header:** the rule that the first column
+  has beside the first header cell stays where the style clears only the ends of the row.
+- **Double and triple table borders:** the lines join at the corners and crossings as in
+  Word, and the cells between them are closed boxes.
+- **Tables and the margin:** in documents of Word 2013 and later a table with side
+  borders starts half a border further in, and its text keeps clear of the borders.
+  Text that only just fitted a cell may wrap.
+- **Cells taller than a page:** the frame of a cell now encloses a nested row that runs
+  past the end of the page.
+- **Lists in right-to-left paragraphs:** bullets and numbers have the complex-script
+  size.
+- **VML shapes:** an outline that states no width is 0.75pt wide.
 
 ## 0.92.2 — 2027-01-02
 

@@ -393,6 +393,11 @@ export interface TableFragmentContext {
    * (every other table context, and before mode 15): the unit is clipped at
    * the band end (LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). */
   readonly overBandCellUnit?: 'unclipped';
+  /** Set by nestedTableFragmentContext with `overBandCellUnit`: a fragment
+   * whose unit is painted past the band keeps its whole extent, so the row
+   * around it, its rules included, encloses the unit as it does a line of its
+   * own (docx-109). Only the outermost fragment charges the band alone. */
+  readonly nestedInUnclippedRow?: true;
   /** Only over-capacity notes use the immutable source's cached suffix metrics. */
   readonly noteContinuation?: boolean;
   /** Recovery-only debit before immutable source scans, including cache misses.
@@ -862,6 +867,7 @@ function nestedTableFragmentContext(
     // which then keeps the clip it had before it was fragmented.
     ...(inherited.overBandCantSplitRow === 'continue'
       ? { reportsNoProgress: true as const } : { nestedBeforeMode15: true as const }),
+    ...(inherited.overBandCellUnit === 'unclipped' ? { nestedInUnclippedRow: true as const } : {}),
     availableHeightPt: bounds.heightPt,
     freshPageHeightPt: Math.max(0, freshHeightPt),
     placement: Object.freeze({
@@ -3253,6 +3259,7 @@ function materializeFragment(
   // fragment charges the band it was given, as the whole row of an empty
   // band does below.
   const pastBandHeightPt = !emptyBand && !clipAtPageEnd && paintsPastBand
+    && !(context.nestedInUnclippedRow && selected.some((row) => row.cellUnitPastBand === true || row.exactPastBand === true))
     ? Math.min(laidOut.advancePt, Math.max(0, context.availableHeightPt)) : undefined;
   // A row of exact height below repeated header rows is painted past the
   // band from its top for one fresh band (SelectedRow.exactClipPt,

@@ -3,7 +3,9 @@ import {
   docxBorderDashArray,
   doubleRailGeometry,
 } from '@silurus/ooxml-core';
-import type { BorderSegment, Matrix2DData, TextDecorationLayout } from '../layout/types.js';
+import type {
+  BorderSegment, JoinedTableRulesLayout, Matrix2DData, TableRuleRailEnd, TextDecorationLayout,
+} from '../layout/types.js';
 import {
   inverseMapAffinePoint,
   inverseMapAffineVector,
@@ -45,110 +47,60 @@ function compoundBorderBands(
   return { bands, spanDev: cursorDev };
 }
 
-function compoundFrameBandsOutsideToInside(
-  compound: Readonly<{ bands: readonly CompoundBand[]; spanDev: number }>,
-): readonly CompoundBand[] {
-  // ST_Border names compound rails from the cell interior toward the exterior
-  // (thinThick = thin inside, thick outside). Closed table frames start at the
-  // exterior edge, so reverse both order and offsets while retaining gaps.
-  return [...compound.bands].reverse().map((band) => ({
-    offsetDev: compound.spanDev - band.offsetDev - band.widthDev,
-    widthDev: band.widthDev,
-  }));
-}
-
-/** Paint a rectangular compound border as closed rails. A compound ST_Border
- * token orders its bands from the inside of the box toward the outside, so the
- * frame maps them to outside-in offsets and mirrors the bottom/right edges.
- * Painting the
- * four sides of each rail with overlapping corner rectangles preserves that
- * ordering and gives every rail a continuous join at all four corners. */
-export function paintCompoundBorderFrame(
-  bounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>,
-  border: Pick<BorderSegment, 'authoredStyle' | 'color' | 'widthPt' | 'style'>,
+/** Paint the retained lines of joined table rules, each end covering the line
+ * of the crossing rule it turns into. */
+export function paintJoinedTableRules(
+  { border, rails }: JoinedTableRulesLayout,
   context: CanvasPaintContext,
 ): boolean {
-  if (border.style !== 'compound') return false;
   const pointToCss = context.pointToCss ?? scaleAffine(context.scale);
-  // A skewed or rotated retained frame is no longer axis-aligned in final CSS
-  // space. Its individual sides still retain the compound treatment below;
-  // the closed-frame optimization is deliberately limited to exact rectangles.
-  if (pointToCss.b !== 0 || pointToCss.c !== 0 || pointToCss.a <= 0 || pointToCss.d <= 0) {
-    return false;
-  }
-  const topLeft = mapAffinePoint(pointToCss, { xPt: bounds.xPt, yPt: bounds.yPt });
-  const bottomRight = mapAffinePoint(pointToCss, {
-    xPt: bounds.xPt + bounds.widthPt,
-    yPt: bounds.yPt + bounds.heightPt,
-  });
-  const horizontal = compoundBorderBands(
-    border.authoredStyle,
-    border.widthPt * pointToCss.d,
-    context.dpr,
-  );
-  const vertical = compoundBorderBands(
-    border.authoredStyle,
-    border.widthPt * pointToCss.a,
-    context.dpr,
-  );
-  if (!horizontal || !vertical || horizontal.bands.length !== vertical.bands.length) return false;
-  const horizontalFrameBands = compoundFrameBandsOutsideToInside(horizontal);
-  const verticalFrameBands = compoundFrameBandsOutsideToInside(vertical);
-
-  const fillFinalRect = (x: number, y: number, width: number, height: number): boolean => {
-    const corners = [
-      { xPt: x, yPt: y }, { xPt: x + width, yPt: y },
-      { xPt: x, yPt: y + height }, { xPt: x + width, yPt: y + height },
-    ].map((point) => inverseMapAffinePoint(pointToCss, point));
-    if (corners.some((point) => point === null)) return false;
-    const local = corners.filter((point): point is { xPt: number; yPt: number } => point !== null);
-    const xs = local.map((point) => point.xPt);
-    const ys = local.map((point) => point.yPt);
-    context.ctx.fillRect(
-      Math.min(...xs),
-      Math.min(...ys),
-      Math.max(...xs) - Math.min(...xs),
-      Math.max(...ys) - Math.min(...ys),
-    );
-    return true;
+  // A rotated or skewed table has no device rows and columns to round to; its
+  // rules are then painted one by one.
+  if (pointToCss.b !== 0 || pointToCss.c !== 0 || pointToCss.a <= 0 || pointToCss.d <= 0) return false;
+  const { ctx, dpr } = context;
+  const x = { scaleDev: pointToCss.a * dpr, originDev: pointToCss.e * dpr };
+  const y = { scaleDev: pointToCss.d * dpr, originDev: pointToCss.f * dpr };
+  const bandsOf = (scaleDev: number): readonly CompoundBand[] | null => {
+    const widthCss = border.widthPt * scaleDev / dpr;
+    if (border.style === 'compound') return compoundBorderBands(border.authoredStyle, widthCss, dpr)?.bands ?? null;
+    const { railDev, gapDev } = doubleRailGeometry(widthCss, dpr);
+    return [{ offsetDev: 0, widthDev: railDev }, { offsetDev: railDev + gapDev, widthDev: railDev }];
   };
-
-  const leftStartDev = Math.round(topLeft.xPt * context.dpr - vertical.spanDev / 2);
-  const rightEndDev = Math.round(bottomRight.xPt * context.dpr + vertical.spanDev / 2);
-  const topStartDev = Math.round(topLeft.yPt * context.dpr - horizontal.spanDev / 2);
-  const bottomEndDev = Math.round(bottomRight.yPt * context.dpr + horizontal.spanDev / 2);
-  context.ctx.fillStyle = border.color;
-  for (let index = 0; index < horizontalFrameBands.length; index += 1) {
-    const horizontalBand = horizontalFrameBands[index]!;
-    const verticalBand = verticalFrameBands[index]!;
-    const leftDev = leftStartDev + verticalBand.offsetDev;
-    const rightDev = rightEndDev - verticalBand.offsetDev;
-    const topDev = topStartDev + horizontalBand.offsetDev;
-    const bottomDev = bottomEndDev - horizontalBand.offsetDev;
-    const leftCss = leftDev / context.dpr;
-    const rightCss = rightDev / context.dpr;
-    const topCss = topDev / context.dpr;
-    const bottomCss = bottomDev / context.dpr;
-    const verticalWidthCss = verticalBand.widthDev / context.dpr;
-    const horizontalWidthCss = horizontalBand.widthDev / context.dpr;
-    // Horizontal rails span through the vertical rails, and vice versa. The
-    // overlap is intentional: it closes both the inner and outer corner pixels.
-    if (!fillFinalRect(leftCss, topCss, rightCss - leftCss, horizontalWidthCss)) return false;
-    if (!fillFinalRect(
-      leftCss,
-      bottomCss - horizontalWidthCss,
-      rightCss - leftCss,
-      horizontalWidthCss,
-    )) return false;
-    if (!fillFinalRect(leftCss, topCss, verticalWidthCss, bottomCss - topCss)) return false;
-    if (!fillFinalRect(
-      rightCss - verticalWidthCss,
-      topCss,
-      verticalWidthCss,
-      bottomCss - topCss,
-    )) return false;
+  // A horizontal rule is as thick as the y scale makes it.
+  const rowBands = bandsOf(y.scaleDev);
+  const columnBands = bandsOf(x.scaleDev);
+  if (!rowBands || !columnBands) return false;
+  const span = (
+    bands: readonly CompoundBand[], centreDev: number, rail: number, isMirrored: boolean,
+  ): Readonly<{ lowDev: number; highDev: number }> => {
+    const last = bands.at(-1)!;
+    const spanDev = last.offsetDev + last.widthDev;
+    const band = bands[isMirrored ? bands.length - 1 - rail : rail]!;
+    const offsetDev = isMirrored ? spanDev - band.offsetDev - band.widthDev : band.offsetDev;
+    const lowDev = Math.round(centreDev - spanDev / 2) + offsetDev;
+    return { lowDev, highDev: lowDev + band.widthDev };
+  };
+  ctx.fillStyle = border.color;
+  for (const rail of rails) {
+    const [along, across] = rail.horizontal ? [x, y] : [y, x];
+    const [ownBands, crossingBands] = rail.horizontal ? [rowBands, columnBands] : [columnBands, rowBands];
+    const own = span(ownBands, rail.acrossPt * across.scaleDev + across.originDev, rail.rail, rail.mirrored === true);
+    const endDev = (end: TableRuleRailEnd, side: 'lowDev' | 'highDev'): number => {
+      const dev = end.pt * along.scaleDev + along.originDev;
+      return end.rail === undefined ? Math.round(dev)
+        : span(crossingBands, dev, end.rail, end.mirrored === true)[side];
+    };
+    const startDev = endDev(rail.start, 'lowDev');
+    const lengthDev = endDev(rail.end, 'highDev') - startDev;
+    if (lengthDev <= 0) continue;
+    const alongPt = (startDev - along.originDev) / along.scaleDev;
+    const acrossPt = (own.lowDev - across.originDev) / across.scaleDev;
+    const lengthPt = lengthDev / along.scaleDev;
+    const thicknessPt = (own.highDev - own.lowDev) / across.scaleDev;
+    if (rail.horizontal) ctx.fillRect(alongPt, acrossPt, lengthPt, thicknessPt);
+    else ctx.fillRect(acrossPt, alongPt, thicknessPt, lengthPt);
   }
-  context.ctx.setLineDash([]);
+  ctx.setLineDash([]);
   return true;
 }
 

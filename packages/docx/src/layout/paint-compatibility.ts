@@ -39,6 +39,19 @@ export const WORD_VML_HORIZONTAL_RULE_SHADING = defineCompatibilityRule({
   description: 'ECMA-376 Part 4 §19.1.2 gives a horizontal rule (o:hr) 3-D shading unless o:hrnoshade is true and leaves its appearance unspecified. Word paints the rule fill in both cases and, for a shaded rule only, a groove 0.24pt wide inside its edges: top and left #A0A0A0, bottom and right #E3E3E3 (the Windows default 3-D shadow and 3-D light colours), whatever the fill, with the top-right corner dark and the bottom-left corner light. Evidence: Windows PDF export of synthetic controls with 1.5pt #A0A0A0 and 12pt #FF0000 rules, shaded and hrnoshade: identical fills, and 0.24pt edges at 0.627 and 0.89 grey on the shaded rules only. The groove keeps that point thickness at every zoom and resolution: no control establishes a device-pixel rule on screen.',
 });
 
+/** Implemented by the parser (`resolve_vml_stroke`). */
+export const WORD_VML_DEFAULT_STROKE_WEIGHT = defineCompatibilityRule({
+  id: 'word-vml-default-stroke-weight',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-192',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 Part 4 §19.1.2.19 gives a VML outline without strokeweight a width of 1pt. Word draws it 0.75pt wide: every outline without a weight in corpus specimen docx-192 (right brace, smiley, curved arrow, can, arrow, arc, a filled path and a callout, with and without a shapetype) has this width in the PDF of Word for Windows and in that of Word for Mac, and the one with strokeweight 3pt has 3pt. All are v:shape elements of the body in compatibility mode 15; other elements (v:rect, v:roundrect, v:oval, v:line, group members), stories and modes take the same width unmeasured. The single edges of a box (o:left, o:top, o:right, o:bottom, o:column) are not covered and keep 1pt.',
+});
+
 export const WORD_TRACK_CHANGE_AUTHOR_PALETTE = defineCompatibilityRule({
   id: 'word-track-change-author-palette',
   evidence: {

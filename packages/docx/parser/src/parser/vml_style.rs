@@ -32,6 +32,10 @@ pub(super) struct ResolvedVmlFill {
     pub(super) incomplete: bool,
 }
 
+/// Width of an outline that states no weight: `word-vml-default-stroke-weight`
+/// (Part 4 §19.1.2.19 says 1pt).
+const VML_DEFAULT_STROKE_PT: f64 = 0.75;
+
 /// Resolve the Part 4 §19.1.2.19/§19.1.2.21 stroke cascade as one cohesive
 /// value. Instance properties override the referenced shapetype; within either
 /// layer a direct `<v:stroke>` child overrides the element attributes.
@@ -92,7 +96,7 @@ pub(super) fn resolve_vml_stroke(
                     .and_then(|node| node.attribute("strokeweight"))
                     .and_then(parse_vml_stroke_weight_pt)
             })
-            .unwrap_or(1.0)
+            .unwrap_or(VML_DEFAULT_STROKE_PT)
     } else {
         0.0
     };
@@ -166,8 +170,8 @@ pub(super) fn parse_vml_true_false(raw: &str) -> Option<bool> {
 }
 
 /// Part 4 §19.1.2.19 `strokeweight`: explicit CSS units convert normally, but
-/// a bare number is EMU (not points). The caller supplies the specified 1pt
-/// default when no valid value is present.
+/// a bare number is EMU (not points). The caller supplies
+/// [`VML_DEFAULT_STROKE_PT`] when no valid value is present.
 pub(super) fn parse_vml_stroke_weight_pt(raw: &str) -> Option<f64> {
     let value = raw.trim().to_ascii_lowercase();
     let has_unit = ["pt", "in", "cm", "mm", "pc", "px"]

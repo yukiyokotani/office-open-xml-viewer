@@ -665,8 +665,16 @@ pub(super) fn extract_simple_paragraph_text(
             return None;
         }
         let num_level = direct_ind.num_level.or(style_para.num_level).unwrap_or(0);
-        resolve_numbering_marker(num_map, num_id, num_level, &mark_run, ppr_node, theme)
-            .map(Box::new)
+        resolve_numbering_marker(
+            num_map,
+            num_id,
+            num_level,
+            &mark_run,
+            direct_ind.bidi.or(style_para.bidi) == Some(true),
+            ppr_node,
+            theme,
+        )
+        .map(Box::new)
     });
 
     // Drop a paragraph that is neither text nor image; keep image-only ones.
