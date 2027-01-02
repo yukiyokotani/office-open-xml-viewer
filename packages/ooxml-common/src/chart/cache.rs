@@ -915,7 +915,10 @@ pub(super) fn flatten_rich_text(rich_root: Node, cellrange_cache: Option<&str>) 
                 "fld" => {
                     let typ = c.attribute("type").unwrap_or("");
                     if typ == "CELLRANGE" {
-                        if let Some(s) = cellrange_cache {
+                        // The fields stop once the label has the length of its limit.
+                        if let Some(s) =
+                            cellrange_cache.filter(|_| out.len() < MAX_DATA_LABEL_RICH_SCALARS)
+                        {
                             out.push_str(s);
                         }
                     } else if let Some(t) = c.children().find(|n| n.tag_name().name() == "t") {
