@@ -255,16 +255,62 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
       expect(table.rows[0]!.cells[0]!.flowBounds.xPt - table.flowBounds.xPt).toBe(100);
     }
   });
+  describe('WORD_TABLE_SIDE_RULE_SHIFT and WORD_FIXED_TABLE_CONTENT_INSET', () => {
+    /** The grid edge of the table and its first cell's content from there. */
+    const collapsed = (o: Options) => {
+      const table = geometry({ spacing: 0, border: 24, margin: 0, ...o });
+      const cell = table.rows[0]!.cells[0]!;
+      return { xPt: table.flowBounds.xPt, insetPt: cell.contentBounds.xPt - cell.flowBounds.xPt };
+    };
+    it.each([
+      // 300pt tables with 3pt rules in the 468pt band from 72 to 540pt.
+      ['leading', {}, 73.5],
+      ['leading with an indent', { indent: 720 }, 109.5],
+      ['centred', { jc: 'center' }, 156],
+      ['right-aligned', { jc: 'right' }, 238.5],
+      ['leading bidiVisual', { bidi: true }, 237],
+      ['mode 14', { mode: 14 }, 72],
+      ['floating', { floating: true }, 72],
+    ] as [string, Options, number][])('places a %s table', (_name, options, expected) => {
+      expect(collapsed(options).xPt).toBeCloseTo(expected, 6);
+    });
+    it.each([
+      ['half the rule over zero margins', {}, 1.5],
+      ['the larger margin', { margin: 100 }, 5],
+      ['half a point without a margin', { margin: null, border: 4 }, 0.5],
+      ['nothing in mode 14', { mode: 14 }, 0],
+    ] as [string, Options, number][])('keeps the text clear by %s', (_name, options, expected) => {
+      expect(collapsed(options).insetPt).toBeCloseTo(expected, 6);
+    });
+    it('narrows the line by the clearance on both sides', () => {
+      // 16 characters of 6pt are 96pt; 3pt rules leave 97pt of 100pt, 4.5pt rules 95.5pt.
+      const lines = (border: number) => {
+        const text = geometry({ spacing: 0, border, margin: 0, texts: ['aaaaaaaa bbbbbbb', 'b', 'c'] })
+          .rows[0]!.cells[0]!.blocks[0]!.layout;
+        return text.kind === 'paragraph' ? text.lines.length : 0;
+      };
+      expect(lines(24)).toBe(1);
+      expect(lines(36)).toBe(2);
+    });
+  });
   it('pins no-spacing placement and preserves table geometry', () => {
     const cases = [null, 11, 12, 14, 15].flatMap((mode) => [false, true].flatMap((bidi) => ['left', 'center', 'end'].flatMap((jc) =>
       [false, true].map((auto) => ({ spacing: 0, mode, bidi, jc, auto, indent: 720, margin: 108 })))));
-    expectPlacementFingerprints(cases.filter((entry) => !entry.auto),
-      'b909e579c05f6f42243a097e042ba9a91ec41a0607c39d1620ec5fadce3304f3',
-      'a5057cd1335b87db674275e02171afff783d6763b076e8a15a17c551abc74d58');
+    const not15 = (entry: { mode: number | null }) => entry.mode !== 15;
+    expectPlacementFingerprints(cases.filter((entry) => !entry.auto && not15(entry)),
+      'aa3b4157d5a012a4aff4cfdfb8916e3e5bc30fce0cb5606c25e6f80403bd3528',
+      'e69085f983542ce43822060af48aebdd25c323f627b9ea0b07070dd62249c2f6');
+    // WORD_TABLE_SIDE_RULE_SHIFT and WORD_FIXED_TABLE_CONTENT_INSET hold in mode 15.
+    expectPlacementFingerprints(cases.filter((entry) => !entry.auto && !not15(entry)),
+      '87ee7f71bec2c3d63b958064209734c7beb1ad2923a6ee0af24cdbdc88eb4a03',
+      'fe48fcb08da5ca2f90daa174c372e6cded458bcb484d695f084a788492fabd39');
     // Unspaced AutoFit follows WORD_AUTOFIT_CONTENT_RESOLUTION.
-    expectPlacementFingerprints(cases.filter((entry) => entry.auto),
-      'dcc4c5263e3b374f8415400866915463ee6aa6d7d2e5fea299d9596b6cde5dfa',
-      'e5ad7d1eae10dd9540c7204ce992d7d3713092bbaf2a44652bb5f62f8efbd424');
+    expectPlacementFingerprints(cases.filter((entry) => entry.auto && not15(entry)),
+      'a7d75a9b580ff7b1f30d2d5cc6d19b8d0837d5111f898c3773cbe530206e5df8',
+      'e46e1b9a3a3fff873c9f019ababf28da2a1175c3561f14c399ff9d2875d4710b');
+    expectPlacementFingerprints(cases.filter((entry) => entry.auto && !not15(entry)),
+      '95ec723ddc2386410309cdc669180c2260111824c900bb6aa6586a9309a9cdc3',
+      '259bd794f96c742a3c175b22a6afa27093959900132bdd62b11e581978ce4690');
   });
   it('pins placement and preserves table geometry in unmeasured spacing classes', () => {
     expectPlacementFingerprints([{ asymmetric: true }, { cellBorder: true }, { rowSpacing: true }, { nested: true },

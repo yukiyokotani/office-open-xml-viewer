@@ -116,6 +116,9 @@ the corresponding minor release.
   cell stays where the style clears only the ends of the row.
 - **Double and triple table borders:** the lines join at the corners and crossings as in
   Word, and the cells between them are closed boxes.
+- **Tables and the margin:** in documents of Word 2013 and later a table with side
+  borders starts half a border further in, and its text keeps clear of the borders.
+  Text that only just fitted a cell may wrap.
 
 ## 0.92.2 — 2027-01-02
 
