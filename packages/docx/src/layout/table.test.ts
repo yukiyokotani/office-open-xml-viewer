@@ -244,20 +244,23 @@ describe('retained table layout', () => {
     }), placement(), services);
     const layout = result.layout as TableLayout;
 
-    // The frame joins the rules' centre lines: the top rule lies inside the
+    // The rules join on their centre lines: the top rule lies inside the
     // table below its edge, the bottom rule inside above the extended end.
     // A 1.5pt rule, its 0.75pt gap and 0.75pt line make a 3pt band
     // (WORD_TABLE_COMPOUND_BORDER_BAND).
-    expect(layout.compoundBorderFrames).toEqual([{
-      bounds: { xPt: 10, yPt: 21.5, widthPt: 100, heightPt: 20 },
-      border: {
-        authoredStyle: 'thinThickSmallGap',
-        color: '#000000',
-        widthPt: 3,
-        style: 'compound',
-      },
+    const [rules] = layout.joinedRules ?? [];
+    expect(layout.joinedRules).toHaveLength(1);
+    expect(rules).toMatchObject({
+      border: { authoredStyle: 'thinThickSmallGap', color: '#000000', widthPt: 3, style: 'compound' },
       segmentIndexes: [0, 1, 2, 3],
-    }]);
+    });
+    // Two lines on each side, from corner to corner.
+    expect(rules!.rails).toHaveLength(8);
+    expect(rules!.rails.filter(({ horizontal }) => horizontal)
+      .map(({ acrossPt, rail, start, end }) => [acrossPt, rail, start.pt, start.rail, end.pt, end.rail])).toEqual([
+      [21.5, 0, 10, 0, 110, 1], [21.5, 1, 10, 1, 110, 0],
+      [41.5, 0, 10, 1, 110, 0], [41.5, 1, 10, 0, 110, 1],
+    ]);
   });
 
   it('includes each collapsed horizontal rule once, in the row below it, and the bottom rule last', async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { joinedTableRules } from '../layout/table-rule-rails.js';
 import type {
   ParagraphLayout,
   ResolvedFloatingTablePlacementLayout,
@@ -117,23 +118,20 @@ describe('paintTableLayout', () => {
       color: '#000000', widthPt: 3, authoredStyle: 'thinThickSmallGap',
       style: 'compound' as const, dashPatternPt: [],
     };
+    const borders = [
+      { ...common, edge: 'top' as const, from: { xPt: 10, yPt: 20 }, to: { xPt: 90, yPt: 20 } },
+      { ...common, edge: 'right' as const, from: { xPt: 90, yPt: 20 }, to: { xPt: 90, yPt: 36 } },
+      { ...common, edge: 'bottom' as const, from: { xPt: 10, yPt: 36 }, to: { xPt: 90, yPt: 36 } },
+      { ...common, edge: 'left' as const, from: { xPt: 10, yPt: 20 }, to: { xPt: 10, yPt: 36 } },
+    ];
     const node = {
       ...source,
       rows: source.rows.map((row) => ({
         ...row,
         cells: row.cells.map((cell) => ({ ...cell, background: undefined, blocks: [] })),
       })),
-      borders: [
-        { ...common, edge: 'top' as const, from: { xPt: 10, yPt: 20 }, to: { xPt: 90, yPt: 20 } },
-        { ...common, edge: 'right' as const, from: { xPt: 90, yPt: 20 }, to: { xPt: 90, yPt: 36 } },
-        { ...common, edge: 'bottom' as const, from: { xPt: 10, yPt: 36 }, to: { xPt: 90, yPt: 36 } },
-        { ...common, edge: 'left' as const, from: { xPt: 10, yPt: 20 }, to: { xPt: 10, yPt: 36 } },
-      ],
-      compoundBorderFrames: [{
-        bounds: { xPt: 10, yPt: 20, widthPt: 80, heightPt: 16 },
-        border: common,
-        segmentIndexes: [0, 1, 2, 3],
-      }],
+      borders,
+      joinedRules: joinedTableRules(borders),
     } as TableLayout;
     const { paintTableLayout } = await import('./canvas-table.js');
 
@@ -142,16 +140,27 @@ describe('paintTableLayout', () => {
     const fills = operations.filter((operation) =>
       Array.isArray(operation) && operation[0] === 'fillRect') as number[][];
     expect(fills).toHaveLength(8);
-    // The first rail's top and left rectangles share the same outer corner;
-    // independent side painting used to stop both rectangles at the centerline.
-    expect(fills[0]?.slice(1, 3)).toEqual(fills[2]?.slice(1, 3));
-    expect((fills[0]?.[1] ?? 0) + (fills[0]?.[3] ?? 0))
-      .toBe((fills[1]?.[1] ?? 0) + (fills[1]?.[3] ?? 0));
-    // ST_Border compound tokens name their rails from the cell interior toward
-    // the exterior. Word therefore paints thinThickSmallGap with the thick rail
-    // outside the table frame and the thin rail inside it.
-    expect(fills[0]?.[4]).toBeGreaterThan(fills[4]?.[4] ?? 0);
-    expect(fills[2]?.[3]).toBeGreaterThan(fills[6]?.[3] ?? 0);
+    // Top, right, bottom and left rule, each with its first line at the top or
+    // left. The outer lines share the corners of the outer box, the inner ones
+    // those of the inner box.
+    const box = ([, x, y, width, height]: number[]) => [x, y, x! + width!, y! + height!];
+    const [topOuter, topInner, rightInner, rightOuter, bottomInner, bottomOuter, leftOuter, leftInner] = fills.map(box);
+    for (const [top, right, bottom, left] of [
+      [topOuter!, rightOuter!, bottomOuter!, leftOuter!], [topInner!, rightInner!, bottomInner!, leftInner!],
+    ] as const) {
+      expect(top.slice(0, 2)).toEqual(left.slice(0, 2));
+      expect(bottom.slice(2)).toEqual(right.slice(2));
+      expect([top[2], top[1]]).toEqual([right[2], right[1]]);
+      expect([bottom[0], bottom[3]]).toEqual([left[0], left[3]]);
+    }
+    // ST_Border compound tokens name their lines from the cell interior toward
+    // the exterior. Word therefore paints thinThickSmallGap with the thick line
+    // outside the table frame and the thin line inside it.
+    for (const [outer, inner, axis] of [
+      [topOuter, topInner, 1], [bottomOuter, bottomInner, 1], [leftOuter, leftInner, 0], [rightOuter, rightInner, 0],
+    ] as const) {
+      expect(outer![axis + 2]! - outer![axis]!).toBeGreaterThan(inner![axis + 2]! - inner![axis]!);
+    }
   });
 
   it.each([

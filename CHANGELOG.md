@@ -114,6 +114,8 @@ the corresponding minor release.
   there and in vertical sections. Vertical table cells stay as they were.
 - **Table styles that clear the sides of a header:** the rule beside the first header
   cell stays where the style clears only the ends of the row.
+- **Double and triple table borders:** the lines join at the corners and crossings as in
+  Word, and the cells between them are closed boxes.
 
 ## 0.92.2 — 2027-01-02
 
