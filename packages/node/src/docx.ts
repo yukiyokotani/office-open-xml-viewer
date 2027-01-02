@@ -157,6 +157,26 @@ export interface DocxDocumentSession
    * `showTrackedChanges` paints it. Rejects after `close()` and once the session's signal aborted.
    */
   getOutline(): Promise<readonly DocxOutlineEntry[]>;
+  /**
+   * Write the pages as one PDF file with selectable text and the exact page
+   * sizes. `pages` lists the pages to write as zero-based indices in ascending
+   * order, each once; the default is every page. The pages show what
+   * {@link renderPage} shows, tracked changes and comments included. The session
+   * stays open.
+   *
+   * The `factory` must make a canvas with `newPage()` and `toBuffer('pdf')`,
+   * which `skia-canvas` 4 has. It records every page before it writes the file,
+   * so memory grows with the number of pages: 0.7 to 1.2 GB was measured at
+   * about 150 pages. Equations are shapes without text; shadows and blurs are
+   * bitmaps of 72 pixels per inch.
+   *
+   * The result is the whole file or a rejection: `RangeError` for a wrong
+   * `pages` list or a page too large to draw, `TypeError` for a canvas that
+   * cannot write PDF, an `AbortError` once `signal` or the session's signal
+   * aborted, and an error for a closed session, for a document that could not be
+   * parsed and for a page that failed.
+   */
+  toPdf(options?: { readonly pages?: readonly number[]; readonly signal?: AbortSignal }): Promise<Uint8Array>;
 }
 
 /**
@@ -568,10 +588,43 @@ export class DocxDocumentSessionImpl extends DocxPictureSessionImpl implements D
       return Promise.reject(error);
     }
     this.pageSize(pageIndex);
+    return this.paintPage(() => this.factory.createCanvas(1, 1), pageIndex, options);
+  }
+
+  async toPdf(options: { readonly pages?: readonly number[]; readonly signal?: AbortSignal } = {}): Promise<Uint8Array> {
+    const { signal } = options;
+    const check = (): void => {
+      this.assertOpen();
+      throwIfAborted(this.signal, ABORT_MESSAGE);
+      throwIfAborted(signal, 'DOCX PDF export was aborted');
+    };
+    check();
+    const pages = options.pages === undefined ? undefined : Array.from(options.pages);
+    const { exportDocxPdf } = await import('./pdf.ts');
+    return exportDocxPdf({
+      pageCount: this.pageCount,
+      factory: this.factory,
+      pageSize: (pageIndex) => this.pageSize(pageIndex),
+      check,
+      paint: async (surface, pageIndex) => {
+        const failure = this.requireState().source.fatalParse;
+        if (failure !== null) throw new Error(`PDF export: the document could not be parsed: ${failure.message}`);
+        // At this width one unit of the surface is one point.
+        await this.paintPage(() => surface, pageIndex, { width: this.pageSize(pageIndex).widthPt, dpr: 1 });
+      },
+    }, pages);
+  }
+
+  /** Paint one page in its turn, into a canvas made when the turn comes. */
+  protected paintPage(
+    target: () => NodeCanvasLike,
+    pageIndex: number,
+    options: DocxPageRenderOptions,
+  ): Promise<NodeCanvasLike> {
     return this.enqueueRender(async () => {
       throwIfAborted(this.signal, ABORT_MESSAGE);
       const state = this.requireState();
-      const canvas = this.factory.createCanvas(1, 1);
+      const canvas = target();
       await withNodeCanvasRuntime(this.factory, () => renderLayoutSourceToCanvas(
         state.source,
         canvas as unknown as HTMLCanvasElement,

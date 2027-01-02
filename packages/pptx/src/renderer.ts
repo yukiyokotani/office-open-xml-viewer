@@ -1574,6 +1574,9 @@ type InternalSlideRenderOptions = SlideRenderOptions & {
   /** Called once the slide's paint has finished: not when a newer render
    *  superseded it or it failed. */
   onPaintComplete?: () => void;
+  /** Paint the slide at its exact size, not rounded to whole CSS pixels: the
+   *  target is a page with a fractional size (Node PDF export). */
+  exactSize?: boolean;
 };
 
 /**
@@ -1713,8 +1716,9 @@ async function renderSlideLeased(
   // draws cannot interleave.
   const targetWidth = opts.width ?? ((isHTMLCanvas(canvas) ? canvas.offsetWidth : 0) || 960);
   const scale = targetWidth / slideWidth;
-  const canvasW = Math.round(targetWidth);
-  const canvasH = Math.round(slideHeight * scale);
+  const wholePixels = opts.exactSize ? (size: number) => size : Math.round;
+  const canvasW = wholePixels(targetWidth);
+  const canvasH = wholePixels(slideHeight * scale);
 
   const dpr = opts.dpr ?? defaultDpr();
   // Clamp the backing store to browser canvas limits (RB5). A huge target width

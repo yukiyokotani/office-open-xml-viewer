@@ -33,6 +33,8 @@ import { applyTableRowHeightRule, markParsedPptxSlide } from './pptx-parsed-slid
 import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
 
 const ABORT_MESSAGE = 'PPTX presentation session was aborted';
+const CONSUMED_MESSAGE = 'PPTX presentation session is one-pass and was already consumed';
+const EMU_PER_PT = 12700;
 
 const getPptxWasmModule = createLazyWasmModule(() => resolveWasm(
     import.meta.url,
@@ -94,6 +96,35 @@ export interface PptxPresentationSession extends AsyncIterable<Slide> {
     options: PptxSessionRenderOptions,
   ): Promise<void>;
   slides(): AsyncGenerator<Slide, void, void>;
+  /**
+   * Write the slides as one PDF file with selectable text and the exact slide
+   * size. `slides` lists the slides to write as zero-based indices in ascending
+   * order, each once; the default is every slide that is not hidden, and a listed
+   * index selects a hidden one too. `factory` is as in {@link renderSlide}.
+   *
+   * This is the session's one pass: it reads the slides as {@link slides} does,
+   * rejects when they were already taken, and closes the session, also when it
+   * fails. A PDF and a PNG of one deck need two sessions.
+   *
+   * The `factory` must make a canvas with `newPage()` and `toBuffer('pdf')`,
+   * which `skia-canvas` 4 has. It records every slide before it writes the file,
+   * so memory grows with the number of slides: 0.7 to 1.2 GB was measured at
+   * about 150 pages. Equations are shapes without text; shadows and blurs are
+   * bitmaps of 72 pixels per inch.
+   *
+   * The result is the whole file or a rejection: `RangeError` for a wrong
+   * `slides` list, `TypeError` for a canvas that cannot write PDF, and an
+   * `AbortError` once `signal` or the session's signal aborted. A call that fails
+   * one of these checks at its start leaves the session usable. A slide that could
+   * not be parsed or drawn rejects too, and so do slides over the canvas limits
+   * and a deck of hidden slides only, with a `RangeError`. These are found while
+   * the slides are read, so the session is then closed.
+   */
+  toPdf(options: {
+    readonly factory: NodeCanvasFactory;
+    readonly slides?: readonly number[];
+    readonly signal?: AbortSignal;
+  }): Promise<Uint8Array>;
   close(): Promise<void>;
 }
 
@@ -238,9 +269,53 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
     options: PptxSessionRenderOptions,
   ): Promise<void> {
     this.assertOpen();
+    return this.paintSlide(canvas, slide, options);
+  }
+
+  async toPdf({ factory, slides, signal }: {
+    readonly factory: NodeCanvasFactory;
+    readonly slides?: readonly number[];
+    readonly signal?: AbortSignal;
+  }): Promise<Uint8Array> {
+    const checkSignals = (): void => {
+      throwIfAborted(this.signal, ABORT_MESSAGE);
+      throwIfAborted(signal, 'PPTX PDF export was aborted');
+    };
+    const assertUnread = (): void => {
+      this.assertOpen();
+      if (this.started) throw new Error(CONSUMED_MESSAGE);
+    };
+    assertUnread();
+    checkSignals();
+    const listed = slides === undefined ? undefined : Array.from(slides);
+    const { exportPptxPdf } = await import('./pdf.ts');
+    const size = { widthPt: this.slideWidth / EMU_PER_PT, heightPt: this.slideHeight / EMU_PER_PT };
+    return exportPptxPdf<Slide>({
+      slideCount: this.slideCount,
+      factory,
+      size,
+      checkSignals,
+      assertUnread,
+      read: (indices) => this.readSlides(indices),
+      // At this width one unit of the surface is one point. Only the single
+      // paint is queued: close() waits for the queue, and the pass closes.
+      paint: async (surface, slide) => {
+        this.assertOpen();
+        await this.paintSlide(surface, slide, { width: size.widthPt, dpr: 1, factory }, true);
+      },
+      fail: (error) => { this.metrics.fail(parseResourceLimitError(error) ?? error); },
+    }, listed);
+  }
+
+  private paintSlide(
+    canvas: NodeCanvasLike,
+    slide: Slide,
+    options: PptxSessionRenderOptions,
+    exactSize = false,
+  ): Promise<void> {
     return this.enqueueRender(async () => {
       throwIfAborted(this.signal, ABORT_MESSAGE);
-      const { renderSlideNode } = await import('./render.ts');
+      const { paintSlideNode, renderSlideNode } = await import('./render.ts');
       const presentation: Presentation = {
         slideWidth: this.slideWidth,
         slideHeight: this.slideHeight,
@@ -251,14 +326,17 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
         ...(this.bootstrap.hlinkColor ? { hlinkColor: this.bootstrap.hlinkColor } : {}),
         ...(this.bootstrap.folHlinkColor ? { folHlinkColor: this.bootstrap.folHlinkColor } : {}),
       };
-      await renderSlideNode(canvas, presentation, 0, {
+      const renderOptions = {
         ...options,
         cjkFallback: this.cjkFallback,
         math: this.math,
         regionalFormat: this.regionalFormat,
         fetchImage: this.fetchImage,
         fetchMedia: this.fetchMedia,
-      });
+      };
+      await (exactSize
+        ? paintSlideNode(canvas, presentation, 0, renderOptions, true)
+        : renderSlideNode(canvas, presentation, 0, renderOptions));
       throwIfAborted(this.signal, ABORT_MESSAGE);
     }).catch((error: unknown) => this.failOperation(error));
   }
@@ -267,13 +345,18 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
     return this.slides();
   }
 
-  async *slides(): AsyncGenerator<Slide, void, void> {
+  slides(): AsyncGenerator<Slide, void, void> {
+    return this.readSlides(Array.from({ length: this.slideCount }, (_, index) => index));
+  }
+
+  /** The one pass over the slides, limited to `indices` in their order. */
+  private async *readSlides(indices: readonly number[]): AsyncGenerator<Slide, void, void> {
     if (this.closed) throw new Error('PPTX presentation session is closed');
-    if (this.started) throw new Error('PPTX presentation session is one-pass and was already consumed');
+    if (this.started) throw new Error(CONSUMED_MESSAGE);
     this.started = true;
     let operationError: unknown;
     try {
-      for (let index = 0; index < this.slideCount; index += 1) {
+      for (const index of indices) {
         throwIfAborted(this.signal, ABORT_MESSAGE);
         const slide = await this.slideClient.load(index);
         if (!slide) throw new Error(`PPTX slide ${index} was not decoded`);
@@ -281,7 +364,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
           (operation) => operation(this.archive),
         ));
         this.metrics.observeUsage(this.usage);
-        this.consumedSlides = index + 1;
+        this.consumedSlides += 1;
         if (this.parsedTextChain) markParsedPptxSlide(slide);
         if (this.tableRowHeightRule) applyTableRowHeightRule(slide, this.tableRowHeightRule);
         yield slide;
