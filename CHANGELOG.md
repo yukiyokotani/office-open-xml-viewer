@@ -57,6 +57,27 @@ the corresponding minor release.
   ignored both in the table cells that we measured, one with the "Inflate" effect
   and one with text shrunk to 50 %. Such text is now flat and at its own size, and
   rows of horizontal text grow for it.
+- **PowerPoint:** a shape filled with a cropped picture keeps the margin that an
+  inset (`a:fillRect`) leaves on the cropped side. It used to show the cropped
+  part of the picture there.
+- **PowerPoint:** a placeholder whose slide, layout and master shapes all leave
+  out the geometry has no outline, as in PowerPoint. Its text is unchanged.
+- **Charts:** equal parts of a sunburst chart stand in the order of Excel, the
+  last one first.
+- **Charts:** the outline of a data table leaves out the empty corner above the
+  series names, so it no longer crosses the lowest label of the value axis.
+- **Charts:** data labels of a treemap, waterfall and other newer chart types
+  without a separator of their own read `Q3, 92` instead of `Q3 92`.
+- **Charts:** category names in the data labels of a 2-D column or bar chart
+  follow the category axis where a series has a category list of its own.
+- **Charts:** treemap labels stand as near to the edge of their tile as in
+  Excel, so more of them fit on one line, and wrapped lines are centred.
+- **Charts:** value labels of histogram and Pareto charts stand directly on
+  their bars, as waterfall labels do.
+- **Charts:** region maps draw the outline their series states around every
+  region, which keeps a region with a white value visible.
+- **Charts:** the side wall of 3-D pies and round columns no longer shows fine
+  light lines between its facets.
 
 ## 0.92.2 — 2027-01-02
 

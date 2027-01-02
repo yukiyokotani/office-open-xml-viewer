@@ -154,6 +154,30 @@ describe('offline ChartEx Region Map renderer', () => {
     expect(rec.nonFiniteArguments).toEqual([]);
   });
 
+  // Excel's PDFs for Windows and Mac (corpus specimen xlsx-017, sheet 7).
+  it('draws the outline of the series around every region', () => {
+    const outlines = (line: object) => {
+      const rec = recordingContext();
+      const strokes: [unknown, number][] = [];
+      const ctx = new Proxy(rec.ctx, {
+        get: (target, key) => key === 'stroke'
+          ? () => strokes.push([target.strokeStyle, target.lineWidth])
+          : Reflect.get(target, key),
+        set: (target, key, value) => Reflect.set(target, key, value),
+      });
+      const model = chart({ rows: [{ label: 'Canada', value: 1 }], geography: { projectionType: 'robinson', cachePresent: false } });
+      Object.assign(model.series[0], line);
+      expect(renderRegionMapChart(ctx, model, { x: 0, y: 0, w: 640, h: 360 }, 4)).toBe(true);
+      return strokes;
+    };
+    const plain = outlines({});
+    expect(new Set(plain.map(([color]) => color))).toEqual(new Set(['#FFFFFF']));
+    const black = outlines({ lineColor: '000000', lineWidthEmu: 12700 });
+    expect(black).toHaveLength(plain.length);
+    expect(black.every(([color, width]) => color === '#000000' && width === 4)).toBe(true);
+    expect(outlines({ lineHidden: true })).toEqual([]);
+  });
+
   // #2346: a numeric-source label paints the host decimal separator; the
   // geographic lookup still keys on the label and entity id as stored.
   it('localizes a numeric region label without touching the lookup key', () => {

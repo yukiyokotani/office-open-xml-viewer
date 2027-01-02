@@ -35,6 +35,8 @@ export interface SceneFace {
   outlineDash?: string;
   outlineCap?: CanvasLineCap;
   outlineJoin?: CanvasLineJoin;
+  /** Edges this facet of a curved side shares with its visible neighbours. */
+  sharedEdges?: [Point, Point][];
 }
 
 export interface MeshOutlineStyle {
@@ -263,6 +265,19 @@ export function projectThreeDMesh(
       const [startIndex, endIndex] = mesh.silhouetteEdges[index];
       addOutlineEdge(startIndex, endIndex);
     }
+  }
+  // The facets of a curved side are one surface: painted with separate
+  // antialiased edges they would let the background through between them.
+  if (!outlineOnly) for (let index = 0; index < sideCandidates.length; index++) {
+    const previous = sideCandidates[(index + sideCandidates.length - 1) % sideCandidates.length];
+    const current = sideCandidates[index];
+    if (previous === current || !current.face || !previous.face || !current.meshFace.smoothSurface) continue;
+    const edge: Point[] = [];
+    current.meshFace.indices.forEach((vertex, corner) => {
+      if (previous.meshFace.indices.includes(vertex)) edge.push(current.face!.points[corner]);
+    });
+    if (edge.length !== 2) continue;
+    for (const { face } of [previous, current]) (face!.sharedEdges ??= []).push([edge[0], edge[1]]);
   }
   const baseCapFacing = candidates.some(candidate =>
     candidate.meshFace.role === 'baseCap' && candidate.facing && candidate.face != null);
@@ -553,6 +568,19 @@ export function paintSceneFace(ctx: CanvasRenderingContext2D, item: SceneFace): 
     ctx.fill();
   } else {
     face(ctx, item.points, item.color, item.shade);
+    // An opaque colour covers the join; a translucent one would show twice.
+    if (item.sharedEdges && /^#[0-9a-f]{6}$/i.test(item.color)) {
+      ctx.beginPath();
+      for (const [from, to] of item.sharedEdges) {
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+      }
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 1;
+      ctx.lineCap = 'butt';
+      ctx.setLineDash([]);
+      ctx.stroke();
+    }
   }
   if (!item.outline) return;
   ctx.strokeStyle = item.outlineColor ?? 'rgba(0,0,0,0.42)';

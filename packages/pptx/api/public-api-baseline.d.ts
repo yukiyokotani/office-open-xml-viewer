@@ -1771,6 +1771,12 @@ export interface PictureElement {
         r: number;
         b: number;
     };
+    fillMargin?: {
+        l: number;
+        t: number;
+        r: number;
+        b: number;
+    };
     alpha?: number;
     duotone?: Duotone;
     blipEffects?: BlipEffect[];
