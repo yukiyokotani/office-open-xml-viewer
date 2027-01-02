@@ -2409,7 +2409,7 @@ export const WORD_DECIMAL_LINE_SPACING = defineCompatibilityRule({
   description: 'ECMA-376 §17.18.81 makes the bare form of w:spacing@w:line an integer. A producer of converted PDF pages writes it with decimals (w:line="254.44364547729492" w:lineRule="auto"), and Word reads the number: the Word for Windows PDF of such a document has 9 pages against 8 at single spacing, and all its 294 lines stand within 0.12pt of the layout that keeps the fraction, which cut off would add up to about 1pt on a page.',
 });
 
-/** Applied by the parser (parser.rs `parse_para_content`). */
+/** Applied by the parser (parser/paragraph_content.rs `parse_para_content`). */
 export const WORD_LINE_BREAK_OUTSIDE_RUN = defineCompatibilityRule({
   id: 'word-line-break-outside-run',
   evidence: {

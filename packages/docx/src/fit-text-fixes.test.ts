@@ -35,7 +35,7 @@ import type {
 //      gaps to the paragraph-justify distribution, so the line still reaches
 //      the right margin and the region's internal pitch stays the region's own.
 // (Finding numbers follow the review; 5/6/8 are Rust-side and pinned in
-// styles.rs / parser.rs.)
+// styles.rs / parser/run.rs.)
 // ─────────────────────────────────────────────────────────────────────────────
 
 const ENV = { pageIndex: 0, totalPages: 1 };
