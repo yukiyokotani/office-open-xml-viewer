@@ -27,10 +27,10 @@ export type Sections = { readonly [side in Side]: readonly SectionRun[] };
 export type Side = 'left' | 'center' | 'right';
 
 const SIDES: { readonly [code: string]: Side } = { L: 'left', C: 'center', R: 'right' };
-const FACTS: { readonly [code: string]: Exclude<keyof PageFacts, 'page'> } = {
-  N: 'pages', A: 'sheet', F: 'file', Z: 'path', D: 'date', T: 'time',
+const FACTS: { readonly [code: string]: Exclude<keyof PageFacts, 'page' | 'pages'> } = {
+  A: 'sheet', F: 'file', Z: 'path', D: 'date', T: 'time',
 };
-/** Preliminary: where a text before the first section code belongs. */
+/** Where a text before the first section code belongs in Excel. */
 const DEFAULT_SIDE: Side = 'center';
 const MAX_FONT_SIZE = 409;
 
@@ -46,14 +46,15 @@ export function printedPageNumber(setup: PageSetup = {}, page: number, automatic
  *  Office does so only where `differentOddEven` is false ([MS-OE376]).
  *  `pages` ends the ids of the shapes that hold its pictures.
  *  @param page counted from 0
- *  @param printed see {@link printedPageNumber}. Preliminary: it tells odd from even. */
+ *  @param sheetOfPaper the same page counted from 1 over all that is printed. In Excel
+ *  it tells odd from even, and not the number that `&P` prints. */
 export function headerFooterOfPage(
-  settings: HeaderFooter, page: number, printed: number,
+  settings: HeaderFooter, page: number, sheetOfPaper: number,
 ): { header?: string; footer?: string; pages: '' | 'EVEN' | 'FIRST' } {
   if (settings.differentFirst && page === 0) {
     return { header: settings.firstHeader, footer: settings.firstFooter, pages: 'FIRST' };
   }
-  if (settings.differentOddEven && printed % 2 === 0) {
+  if (settings.differentOddEven && sheetOfPaper % 2 === 0) {
     return { header: settings.evenHeader, footer: settings.evenFooter, pages: 'EVEN' };
   }
   return { header: settings.oddHeader, footer: settings.oddFooter, pages: '' };
@@ -68,8 +69,8 @@ export function clockFacts(now: Date): Pick<PageFacts, 'date' | 'time'> {
 }
 
 /** Reads the codes of a header or footer. A section given more than once goes on with
- *  its text. A code that is unknown or not painted is dropped, and its text kept: the
- *  latter are `&H` (shadow) and `&O` (outline). */
+ *  its text, as the standard permits; Excel prints the parts over each other. A code that is unknown or not painted is dropped, and its text kept: the
+ *  latter are `&H` (shadow) and `&O` (outline), which Excel does not print either. */
 export function headerFooterSections(
   text: string, facts: PageFacts, { font, themeColors }: HeaderFooterOptions,
 ): Sections {
@@ -102,8 +103,9 @@ export function headerFooterSections(
       if (size >= 1 && size <= MAX_FONT_SIZE) format.size = size;
     } else if ((found = take(/K(?:([0-9A-F]{6})|(\d\d[+-]\d{3}))/iy))) {
       format.color = found[1] ?? themeColors?.[found[2]];
-    } else if ((found = take(/P([+-]\d+)?/iy))) {
-      add(String(facts.page + Number(found[1] ?? 0)));
+    } else if ((found = take(/([PN])([+-]\d+)?/iy))) {
+      const number = found[1].toUpperCase() === 'P' ? facts.page : facts.pages;
+      add(String(number + Number(found[2] ?? 0)));
     } else {
       const letter = String.fromCodePoint(text.codePointAt(at) ?? 0).toUpperCase();
       at += letter.codePointAt(0)! > 0xffff ? 2 : 1;

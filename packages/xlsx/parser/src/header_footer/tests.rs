@@ -17,13 +17,24 @@ fn relationships(list: &[(&str, &str, &str)]) -> String {
     )
 }
 
-/// The settings of a sheet with this odd header and these VML shapes.
-fn load(header: &str, shapes: &str) -> HeaderFooter {
-    load_without(header, shapes, "")
+type Pictures = BTreeMap<String, HeaderFooterPicture>;
+
+/// The settings of a sheet with this odd header, and the pictures of these VML shapes.
+fn load(header: &str, shapes: &str) -> (HeaderFooter, Pictures) {
+    load_without(header, shapes, "", None)
 }
 
-/// As [`load`], from an archive without the part `missing`.
-fn load_without(header: &str, shapes: &str, missing: &str) -> HeaderFooter {
+/// In place of a missing part: the VML declares a hundred bytes.
+const FALSE_SIZE: &str = "false size";
+
+/// As [`load`], from an archive without the part `missing`, and with this limit for the
+/// inflated bytes of a part.
+fn load_without(
+    header: &str,
+    shapes: &str,
+    missing: &str,
+    limit: Option<u64>,
+) -> (HeaderFooter, Pictures) {
     let vml = format!(
         r#"<xml xmlns:v="{VML_NS}" xmlns:o="urn:schemas-microsoft-com:office:office">{shapes}</xml>"#
     );
@@ -51,8 +62,16 @@ fn load_without(header: &str, shapes: &str, missing: &str) -> HeaderFooter {
             .write_all(text.as_bytes())
             .expect("archive in memory");
     }
-    let mut archive =
-        XlsxZip::new(writer.finish().expect("archive in memory")).expect("archive in memory");
+    let mut data = writer.finish().expect("archive in memory").into_inner();
+    if missing == FALSE_SIZE {
+        let size = (vml.len() as u32).to_le_bytes();
+        for at in 0..data.len() - 4 {
+            if data[at..at + 4] == size {
+                data[at..at + 4].copy_from_slice(&100u32.to_le_bytes());
+            }
+        }
+    }
+    let mut archive = XlsxZip::open_container(data, limit, None).expect("archive in memory");
     let sheet = format!(
         r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{REL}"><sheetData/><legacyDrawingHF r:id="rId7"/></worksheet>"#
     );
@@ -68,7 +87,14 @@ fn load_without(header: &str, shapes: &str, missing: &str) -> HeaderFooter {
         &theme,
         &mut settings,
     );
-    settings
+    let pictures = settings
+        .pictures_part
+        .as_deref()
+        .map(|part| header_footer_pictures(&mut archive, part))
+        .unwrap_or_default();
+    // Nothing of this may fail the rest of the package.
+    archive.assert_healthy().expect("no limit is crossed");
+    (settings, pictures.into_iter().collect())
 }
 
 fn shape(id: &str, style: &str, data: &str) -> String {
@@ -80,6 +106,7 @@ const SIZE: &str = "position:absolute;width:60pt;height:0.5in";
 #[test]
 fn theme_codes_give_colours() {
     let colors: BTreeMap<_, _> = load("&L&K01+000a&k04-050b&K00FF00c&K99+000d&K04+0é0&K04", "")
+        .0
         .theme_colors
         .into_iter()
         .collect();
@@ -95,7 +122,7 @@ fn theme_codes_give_colours() {
     assert_eq!(colors.get("04-050"), half.as_ref());
     assert_eq!(colors.len(), 2);
     // A code that comes again adds nothing.
-    assert_eq!(load("&L&K01+000a&C&K01+000b", "").theme_colors.len(), 1);
+    assert_eq!(load("&L&K01+000a&C&K01+000b", "").0.theme_colors.len(), 1);
 }
 
 #[test]
@@ -119,7 +146,7 @@ fn shapes_of_the_sections_give_pictures() {
         shape("RF", SIZE, r#"o:relid="rId3""#),
     ]
     .concat();
-    let pictures: BTreeMap<_, _> = load("&L&G", &shapes).pictures.into_iter().collect();
+    let (_, pictures) = load("&L&G", &shapes);
     assert_eq!(
         pictures.keys().collect::<Vec<_>>(),
         ["CFEVEN", "LH", "RHFIRST"]
@@ -145,25 +172,50 @@ fn shapes_of_the_sections_give_pictures() {
 }
 
 #[test]
-fn a_text_without_the_code_reads_no_picture() {
-    assert!(load("&LA &&G", &shape("LH", SIZE, r#"o:relid="rId1""#))
-        .pictures
-        .is_empty());
+fn only_a_text_with_the_code_names_the_part() {
+    let shape = shape("LH", SIZE, r#"o:relid="rId1""#);
+    assert_eq!(load("&LA &&G", &shape).0.pictures_part, None);
+    assert_eq!(
+        load("&LA &g", &shape).0.pictures_part.as_deref(),
+        Some("xl/drawings/vmlDrawing2.vml")
+    );
 }
 
 #[test]
 fn a_part_that_cannot_be_read_gives_no_picture() {
     let picture = shape("LH", SIZE, r#"o:relid="rId1""#);
-    assert_eq!(load("&L&G", &picture).pictures.len(), 1);
+    assert_eq!(load("&L&G", &picture).1.len(), 1);
     for missing in [
         "xl/worksheets/_rels/sheet1.xml.rels",
         "xl/drawings/vmlDrawing2.vml",
         "xl/drawings/_rels/vmlDrawing2.vml.rels",
         "xl/media/image1.png",
     ] {
-        let settings = load_without("&L&G&K01+000", &picture, missing);
-        assert!(settings.pictures.is_empty(), "{missing}");
+        let (settings, pictures) = load_without("&L&G&K01+000", &picture, missing, None);
+        assert!(pictures.is_empty(), "{missing}");
         assert_eq!(settings.theme_colors.len(), 1);
     }
-    assert!(load("&L&G", "<broken").pictures.is_empty());
+    assert!(load("&L&G", "<broken").1.is_empty());
+}
+
+/// [`load_without`] asserts that the package can still be read.
+#[test]
+fn a_part_beyond_a_limit_gives_no_picture() {
+    let picture = shape("LH", SIZE, r#"o:relid="rId1""#);
+    let count = |more: &str, limit| {
+        let (_, pictures) = load_without("&L&G", &format!("{picture}{more}"), "", limit);
+        pictures.len()
+    };
+    let deep = |levels| format!("{}{}", "<a>".repeat(levels), "</a>".repeat(levels));
+    assert_eq!(count(&deep(255), None), 1);
+    assert_eq!(count(&deep(256), None), 0);
+    let blanks = " ".repeat(100_000);
+    assert_eq!(count(&blanks, Some(200_000)), 1);
+    assert_eq!(count(&blanks, Some(100_000)), 0);
+    let bomb = format!("{picture}{}", " ".repeat(300_000));
+    assert!(load_without("&L&G", &bomb, FALSE_SIZE, Some(200_000))
+        .1
+        .is_empty());
+    assert_eq!(count(&" ".repeat(MAX_PICTURES_BYTES as usize), None), 0);
+    assert_eq!(count(&"<a/>".repeat(MAX_PICTURES_NODES as usize), None), 0);
 }

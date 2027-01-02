@@ -2172,43 +2172,18 @@ pub struct HeaderFooter {
     )]
     #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, String>"))]
     pub theme_colors: Vec<(String, String)>,
-    /// Pictures of the `&G` codes, by the id of their shape in the
-    /// `legacyDrawingHF` part (§18.3.1.56): `L`, `C` or `R` for the section, `H` or `F`
-    /// for header or footer, and nothing, `EVEN` or `FIRST`. Internal as above.
-    #[serde(
-        rename = "__pictures",
-        skip_serializing_if = "Vec::is_empty",
-        serialize_with = "as_map"
-    )]
-    #[cfg_attr(
-        feature = "schema",
-        schemars(with = "BTreeMap<String, HeaderFooterPicture>")
-    )]
-    pub pictures: Vec<(String, HeaderFooterPicture)>,
+    /// The `legacyDrawingHF` part (§18.3.1.56), if the texts have a `&G` code. It is
+    /// read when a page is printed. Internal as above.
+    #[serde(rename = "__picturesPart", skip_serializing_if = "Option::is_none")]
+    pub pictures_part: Option<String>,
 }
 
 /// Pairs on the wire as an object, without the code of a map for a few entries.
-fn as_map<T: Serialize, S: serde::Serializer>(
-    pairs: &[(String, T)],
+fn as_map<S: serde::Serializer>(
+    pairs: &[(String, String)],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.collect_map(pairs.iter().map(|(key, value)| (key, value)))
-}
-
-/// A picture of a header or footer. Its place follows from the text, not from its
-/// shape.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct HeaderFooterPicture {
-    pub image_path: String,
-    pub mime_type: String,
-    pub width_pt: f64,
-    pub height_pt: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub src_rect: Option<SrcRect>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub blip_effects: Vec<BlipEffect>,
 }
 
 /// `<sheetPr><outlinePr>` display flags (ECMA-376 §18.3.1.61). When

@@ -51,7 +51,8 @@ describe('values', () => {
     expect(clockFacts(new Date('2027-01-02T23:04:59+09:00'))).toEqual({ date: '2027-01-02', time: '14:04' });
   });
   it('offset the page number', () => {
-    expect(texts('&L&P-5|&P+10|&P+|&P-&N|&P5')[0]).toBe('-4|11|1+|1-12|15');
+    expect(texts('&L&P-5|&P+10|&P+|&P-&N|&P5|&P +3')[0]).toBe('-4|11|1+|1-12|15|1 +3');
+    expect(texts('&L&N+2|&n-20')[0]).toBe('14|-8');
   });
   it('drops codes that mean nothing here and keeps the text', () => {
     expect(texts('&La&Hb&Oc&Qd&Kzz&"e&😀f&')[0]).toBe('abcdzzef');
@@ -109,8 +110,8 @@ describe('pages', () => {
       { header: 'first', footer: 'first foot', pages: 'FIRST' }, { header: 'even', footer: undefined, pages: 'EVEN' },
       { header: 'odd', footer: 'odd foot', pages: '' },
     ]);
-    // By the printed number, which may be negative.
-    expect([-2, -1].map((printed) => headerFooterOfPage(apart, 1, printed).header)).toEqual(['even', 'odd']);
+    // By the place in all that is printed: the second page of a sheet may be the third.
+    expect([3, 4].map((sheetOfPaper) => headerFooterOfPage(apart, 1, sheetOfPaper).header)).toEqual(['odd', 'even']);
   });
   it('are numbered from the first number of the sheet if it is used', () => {
     expect(printedPageNumber({ firstPageNumber: 7 }, 2)).toBe(3);

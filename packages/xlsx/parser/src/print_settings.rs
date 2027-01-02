@@ -90,7 +90,7 @@ pub(crate) fn parse_print_settings(root: Node) -> Option<PrintSettings> {
                     align_with_margins: boolean(node, "alignWithMargins"),
                     // See load_header_footer_resources.
                     theme_colors: Default::default(),
-                    pictures: Default::default(),
+                    pictures_part: None,
                 });
             }
             "rowBreaks" => settings.row_breaks = breaks(node, LAST_ROW, LAST_COLUMN),

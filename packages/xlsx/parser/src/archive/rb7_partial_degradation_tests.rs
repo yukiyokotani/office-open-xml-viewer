@@ -1165,9 +1165,17 @@ fn wasm_cursor_terminal_reuses_preview_parts_with_full_parse_parity() {
     assert_eq!(model["hyperlinks"].as_array().map(Vec::len), Some(1));
     assert_eq!(model["comments"].as_array().map(Vec::len), Some(1));
     assert_eq!(
-        model["printSettings"]["headerFooter"]["__pictures"]["LH"]["widthPt"],
-        60.0
+        model["printSettings"]["headerFooter"]["__picturesPart"],
+        "xl/drawings/vmlDrawing1.vml"
     );
+    let pictures: serde_json::Value = serde_json::from_slice(
+        &archive
+            .read_header_footer_pictures("xl/drawings/vmlDrawing1.vml")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pictures[0][0], "LH");
+    assert_eq!(pictures[0][1]["widthPt"], 60.0);
 }
 
 #[test]

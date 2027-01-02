@@ -1,21 +1,41 @@
 //! What the codes of a header or footer take from other parts: theme colours
 //! and the pictures of `legacyDrawingHF` (ECMA-376 §18.3.1.46, §18.3.1.56).
 
-use crate::ole_object::{load_legacy_vml_drawing, part_rels};
-use crate::types::{BlipEffect, HeaderFooter, HeaderFooterPicture};
+use crate::ole_object::{legacy_vml_part, part_rels};
+use crate::types::{BlipEffect, HeaderFooter, SrcRect};
 use crate::{resolve_zip_path, XlsxZip};
 use ooxml_common::blip::mime_from_ext;
-use ooxml_common::depth::parse_guarded;
+use ooxml_common::depth::{parse_guarded, parse_optional};
+use ooxml_common::rels::{parse_rels_document, TargetMode};
 use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::spreadsheet_color::{resolve_color, SpreadsheetColor};
 use ooxml_common::vml::{
     css_value, imagedata_crop, imagedata_rel_id, length_pt, parse_vml_fraction, picture_luminance,
 };
+use serde::Serialize;
 
 const VML_NS: &str = "urn:schemas-microsoft-com:vml";
+/// Limits of a part with pictures, which holds at most 18 shapes that count.
+const MAX_PICTURES_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PICTURES_NODES: u32 = 1 << 20;
 
-/// Fill the colours and pictures that the texts name. Nothing is read for texts
-/// without such codes, and a part that cannot be read gives no picture.
+/// A picture of a header or footer. Its place follows from the text, not from its
+/// shape.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HeaderFooterPicture {
+    image_path: String,
+    mime_type: String,
+    width_pt: f64,
+    height_pt: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    src_rect: Option<SrcRect>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    blip_effects: Vec<BlipEffect>,
+}
+
+/// Fill the colours that the texts name, and the part of their pictures. That part is
+/// not read here: most workbooks are never printed, and sheets may share a large one.
 pub(crate) fn load_header_footer_resources(
     archive: &mut XlsxZip,
     sheet_path: &str, // e.g. "worksheets/sheet1.xml"
@@ -48,13 +68,16 @@ pub(crate) fn load_header_footer_resources(
         }
     }
     if wants_pictures {
-        settings.pictures = pictures(archive, sheet_path, sheet_xml).unwrap_or_default();
+        let sheet_part = format!("xl/{sheet_path}");
+        let sheet_rels = part_rels(archive, &sheet_part);
+        settings.pictures_part = parse_guarded(sheet_xml)
+            .ok()
+            .and_then(|sheet| legacy_vml_part(&sheet, "legacyDrawingHF", &sheet_rels, &sheet_part));
     }
 }
 
-/// `KTTSNNN`: two digits of the theme colour, the sign of the tint and three
-/// digits of it, read as hundredths (preliminary). Excel writes `&K01+000`, a digit
-/// more than the `TTSNN` of the standard, which is not read.
+/// `KTTSNNN` (§18.3.1.46): two digits of the theme colour, the sign of the tint and
+/// three digits of it, in per cent.
 fn theme_color(code: &str, theme_colors: &[String]) -> Option<(String, String)> {
     let value = code.strip_prefix(['K', 'k'])?.get(..6)?;
     let (theme, tint) = value.split_at_checked(2)?;
@@ -74,17 +97,35 @@ fn theme_color(code: &str, theme_colors: &[String]) -> Option<(String, String)> 
     Some((value.to_string(), color))
 }
 
-fn pictures(
+/// The pictures of a `legacyDrawingHF` part (§18.3.1.56) by the id of their shape: `L`,
+/// `C` or `R` for the section, `H` or `F` for header or footer, and nothing, `EVEN` or
+/// `FIRST`. Whatever keeps the part from being read, the limits of the package
+/// included, gives no picture and no error.
+pub(crate) fn header_footer_pictures(
     archive: &mut XlsxZip,
-    sheet_path: &str,
-    sheet_xml: &str,
-) -> Option<Vec<(String, HeaderFooterPicture)>> {
-    let sheet = parse_guarded(sheet_xml).ok()?;
-    let sheet_part = format!("xl/{sheet_path}");
-    let sheet_rels = part_rels(archive, &sheet_part);
-    let (vml_xml, vml_rels, vml_part) =
-        load_legacy_vml_drawing(&sheet, "legacyDrawingHF", &sheet_rels, &sheet_part, archive)?;
-    let vml = parse_guarded(&vml_xml).ok()?;
+    vml_part: &str,
+) -> Vec<(String, HeaderFooterPicture)> {
+    pictures(archive, vml_part).unwrap_or_default()
+}
+
+/// The text of a part, unless it crosses a limit: then no limit is reported, as that
+/// would fail the whole package. No more is read than the size that the part declares.
+fn optional_part(archive: &mut XlsxZip, path: &str) -> Option<String> {
+    let operation = archive.operation().ok()?;
+    let (_, size) = operation.open_optional_entry(path)?;
+    if size > MAX_PICTURES_BYTES {
+        return None;
+    }
+    String::from_utf8(operation.read_head(path, size as usize).ok()?).ok()
+}
+
+fn pictures(archive: &mut XlsxZip, vml_part: &str) -> Option<Vec<(String, HeaderFooterPicture)>> {
+    let (folder, file) = vml_part.rsplit_once('/')?;
+    let rels_xml = optional_part(archive, &format!("{folder}/_rels/{file}.rels"))?;
+    let rels = parse_optional(&rels_xml, MAX_PICTURES_NODES)?;
+    let vml_rels = parse_rels_document(&rels);
+    let vml_xml = optional_part(archive, vml_part)?;
+    let vml = parse_optional(&vml_xml, MAX_PICTURES_NODES)?;
     let mut pictures = Vec::new();
     for shape in vml
         .descendants()
@@ -112,11 +153,13 @@ fn pictures(
         let (Some(width_pt), Some(height_pt), Some(target)) = (
             size("width"),
             size("height"),
-            imagedata_rel_id(data).and_then(|id| vml_rels.get(id)),
+            imagedata_rel_id(data)
+                .and_then(|id| vml_rels.get(id))
+                .filter(|rel| rel.mode == TargetMode::Internal),
         ) else {
             continue;
         };
-        let image_path = resolve_zip_path(&vml_part, target);
+        let image_path = resolve_zip_path(vml_part, &target.target);
         let mime_type = mime_from_ext(&image_path);
         if !mime_type.starts_with("image/") || archive.index_for_name(&image_path).is_none() {
             continue;

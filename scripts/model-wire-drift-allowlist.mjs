@@ -400,7 +400,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
     'ImageAnchor.__turnedBox: missing-in-ts': 'internal channel',
     'ShapeAnchor.__turnedBox: missing-in-ts': 'internal channel',
-    'HeaderFooter.__pictures: missing-in-ts': 'internal channel',
+    'HeaderFooter.__picturesPart: missing-in-ts': 'internal channel',
     'HeaderFooter.__themeColors: missing-in-ts': 'internal channel',
     // showValue="0"; read by conditional-format.ts through its own type.
     'CfRule<type=dataBar>.hideValue: missing-in-ts': 'internal channel',

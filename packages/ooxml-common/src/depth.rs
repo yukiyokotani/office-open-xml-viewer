@@ -370,6 +370,23 @@ pub fn parse_guarded(xml: &str) -> Result<roxmltree::Document<'_>, GuardedParseE
     roxmltree::Document::parse(xml).map_err(GuardedParseError::Xml)
 }
 
+/// Parse a part that the caller can do without, within the same depth and a node
+/// ceiling. XML beyond them is not read, which fails nothing else: unlike
+/// [`parse_guarded`], it does not poison the active package operation.
+pub fn parse_optional(xml: &str, nodes_limit: u32) -> Option<roxmltree::Document<'_>> {
+    if xml_too_deep(xml.as_bytes()) {
+        return None;
+    }
+    roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit,
+        },
+    )
+    .ok()
+}
+
 /// Parse depth-guarded XML with an explicit roxmltree node ceiling.
 ///
 /// This is defense in depth for callers that have already performed their own
